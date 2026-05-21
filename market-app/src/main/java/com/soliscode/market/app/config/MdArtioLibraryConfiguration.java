@@ -4,25 +4,20 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 
-import org.agrona.DirectBuffer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.engine.FixEngine;
 import uk.co.real_logic.artio.library.FixLibrary;
 import uk.co.real_logic.artio.library.LibraryConfiguration;
 import uk.co.real_logic.artio.library.LibraryConnectHandler;
-import uk.co.real_logic.artio.library.OnMessageInfo;
 import uk.co.real_logic.artio.library.SessionAcquireHandler;
 import uk.co.real_logic.artio.library.SessionExistsHandler;
-import uk.co.real_logic.artio.library.SessionHandler;
-import uk.co.real_logic.artio.messages.DisconnectReason;
-import uk.co.real_logic.artio.session.Session;
 
 /// T-0121 — `FixLibrary` infrastructure for the market-data role.
 ///
@@ -52,18 +47,32 @@ public class MdArtioLibraryConfiguration {
     /// Creates the configuration class. Bean methods do the actual wiring.
     public MdArtioLibraryConfiguration() { }
 
-    /// `SessionAcquireHandler` that logs every acquired session and
-    /// returns a no-op `SessionHandler`. Future T-0121 work replaces this
-    /// with the real MD message handler (decodes `35=V`, dispatches via
-    /// `MdFixAcceptorBridge`, etc.).
+    /// Default [MdRequestReceiver]. Logs every dispatch; replaced when
+    /// Step 3 of T-0121 rewires
+    /// [com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge] against
+    /// Artio's [uk.co.real_logic.artio.session.Session] and the bridge
+    /// becomes the production receiver.
     ///
-    /// @return the placeholder session-acquire handler
+    /// @return the placeholder receiver
     @Bean
-    public SessionAcquireHandler mdArtioSessionAcquireHandler() {
+    @ConditionalOnMissingBean(MdRequestReceiver.class)
+    public MdRequestReceiver mdArtioRequestReceiver() {
+        return new LoggingMdRequestReceiver();
+    }
+
+    /// `SessionAcquireHandler` that hands every acquired session a fresh
+    /// [MdArtioSessionHandler]. The handler decodes `35=V` via Artio's
+    /// [uk.co.real_logic.artio.otf.OtfParser] and dispatches the
+    /// subscribe / unsubscribe through the injected [MdRequestReceiver].
+    ///
+    /// @param receiver dispatch target for decoded `35=V`
+    /// @return the session-acquire handler
+    @Bean
+    public SessionAcquireHandler mdArtioSessionAcquireHandler(final MdRequestReceiver receiver) {
         return (session, acquiredInfo) -> {
             LOG.info("MD Artio session acquired: id={} compId={}/{}",
                     session.id(), session.compositeKey().localCompId(), session.compositeKey().remoteCompId());
-            return new NoOpSessionHandler();
+            return new MdArtioSessionHandler(receiver);
         };
     }
 
@@ -136,45 +145,6 @@ public class MdArtioLibraryConfiguration {
             final FixLibrary library,
             final ArtioProperties properties) {
         return new LibraryPoller(library, properties.marketData().libraryPollIdleMs());
-    }
-
-    /// No-op `SessionHandler` used by the placeholder acquire handler.
-    /// Future commits replace this with the real MD message handler.
-    private static final class NoOpSessionHandler implements SessionHandler {
-
-        @Override
-        public Action onMessage(final DirectBuffer buffer, final int offset, final int length,
-                                final int libraryId, final Session session,
-                                final int sequenceIndex, final long messageType,
-                                final long timestampInNs, final long position,
-                                final OnMessageInfo messageInfo) {
-            return Action.CONTINUE;
-        }
-
-        @Override
-        public void onTimeout(final int libraryId, final Session session) {
-            LOG.debug("MD Artio session timeout: libraryId={} session={}", libraryId, session.id());
-        }
-
-        @Override
-        public void onSlowStatus(final int libraryId, final Session session, final boolean hasBecomeSlow) {
-            LOG.debug("MD Artio session slow-status change: libraryId={} session={} slow={}",
-                    libraryId, session.id(), hasBecomeSlow);
-        }
-
-        @Override
-        public Action onDisconnect(final int libraryId, final Session session,
-                                   final DisconnectReason reason) {
-            LOG.info("MD Artio session disconnect: libraryId={} session={} reason={}",
-                    libraryId, session.id(), reason);
-            return Action.CONTINUE;
-        }
-
-        @Override
-        public void onSessionStart(final Session session) {
-            LOG.info("MD Artio session start: id={} compId={}/{}",
-                    session.id(), session.compositeKey().localCompId(), session.compositeKey().remoteCompId());
-        }
     }
 
     /// Background-thread driver for `library.poll(int)`. Polls until the
