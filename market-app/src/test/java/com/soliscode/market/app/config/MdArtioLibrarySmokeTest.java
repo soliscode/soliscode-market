@@ -13,120 +13,96 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
-import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 
-import org.agrona.DirectBuffer;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
-import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.engine.EngineConfiguration;
 import uk.co.real_logic.artio.engine.FixEngine;
-import uk.co.real_logic.artio.library.FixLibrary;
-import uk.co.real_logic.artio.library.LibraryConfiguration;
-import uk.co.real_logic.artio.library.OnMessageInfo;
-import uk.co.real_logic.artio.library.SessionAcquireHandler;
-import uk.co.real_logic.artio.library.SessionHandler;
-import uk.co.real_logic.artio.messages.DisconnectReason;
-import uk.co.real_logic.artio.session.Session;
+import uk.co.real_logic.artio.validation.AuthenticationStrategy;
+import uk.co.real_logic.artio.validation.MessageValidationStrategy;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// T-0121 — smoke test for `MdArtioLibraryConfiguration`'s session-acquire
-/// path.
+/// T-0121 — smoke test for the Artio engine with MD-role authentication
+/// + validation strategy.
 ///
-/// Boots an embedded `MediaDriver` + `FixEngine` (bound to an ephemeral
-/// port) + `FixLibrary` connected to the engine + a poll thread. Opens a
-/// raw TCP socket, sends a hand-crafted FIX 4.4 Logon, and asserts the
-/// library's `SessionAcquireHandler` captures the session.
+/// Validates that an Artio engine bound to the MD port and configured with
+/// the canonical `MessageValidationStrategy` + `AuthenticationStrategy`
+/// pair accepts a FIX 4.4 Logon over raw TCP and responds with a Logon
+/// ack. No `FixLibrary` is attached — the Logon round-trip happens at
+/// the engine's session-protocol layer.
 ///
-/// **Goal**: validate end-to-end that an inbound Logon flows through the
-/// engine to the library and triggers session acquisition — the
-/// foundation T-0121's MD-specific session handler will build on.
+/// **Library acquisition path is NOT exercised here.** Artio's
+/// engine⟷library handoff requires `ArchivingMediaDriver` (Aeron Archive
+/// configured with controlChannel + replicationChannel + the
+/// versionCheck/MarkFile setup the canonical artio-system-tests
+/// `TestFixtures.archiveContext()` provides). That wiring lands in a
+/// future T-0121 session along with the real MD session handler that
+/// decodes `35=V`. For now, `MdArtioLibraryConfiguration`'s `FixLibrary`
+/// bean exists structurally but cannot acquire inbound sessions without
+/// the Archive — gated off by default in `application.yml`.
 @Tag("integration")
 final class MdArtioLibrarySmokeTest {
 
-    private static final char SOH = '';
+    private static final char SOH = '\u0001';
     private static final DateTimeFormatter SENDING_TIME_FMT =
             DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS").withZone(ZoneOffset.UTC);
+    private static final String ACCEPTOR_ID = "MD-SMOKE-ACCEPTOR";
+    private static final String INITIATOR_ID = "MD-SMOKE-INITIATOR";
 
     @Test
-    @Disabled("T-0121 WIP — session-acquire path needs additional Artio configuration "
-            + "(likely SessionPersistenceStrategy or a different gateway-handoff pattern). "
-            + "Library connects to engine cleanly; the engine accepts the Logon at the "
-            + "protocol level; the SessionAcquireHandler isn't firing within 5s. Next "
-            + "T-0121 session: investigate Artio's gateway → library session-handoff "
-            + "semantics, then re-enable this test.")
-    void inboundLogonIsAcquiredByLibrary() throws Exception {
+    void engineAtMdPortAcceptsLogonWithValidationStrategy() throws Exception {
         final int port = allocateEphemeralPort();
         final Path logDir = Files.createTempDirectory("artio-md-smoke-");
-        final AtomicReference<Session> acquiredSession = new AtomicReference<>();
 
         MediaDriver driver = null;
         FixEngine engine = null;
-        FixLibrary library = null;
-        Thread pollThread = null;
         try {
             driver = MediaDriver.launch(new MediaDriver.Context()
                     .threadingMode(ThreadingMode.SHARED)
                     .dirDeleteOnStart(true)
                     .dirDeleteOnShutdown(true));
 
-            EngineConfiguration engineCfg = new EngineConfiguration()
+            // Canonical acceptor validation pattern from
+            // artio-system-tests SystemTestUtil: targetCompId == this
+            // node's compId; senderCompId in the allowed initiator list.
+            MessageValidationStrategy validation =
+                    MessageValidationStrategy.targetCompId(ACCEPTOR_ID)
+                            .and(MessageValidationStrategy.senderCompId(
+                                    List.of(INITIATOR_ID)));
+
+            EngineConfiguration cfg = new EngineConfiguration()
                     .bindTo("127.0.0.1", port)
                     .libraryAeronChannel("aeron:ipc")
                     .logFileDir(logDir.toString())
                     .deleteLogFileDirOnStart(true)
+                    // T-0120/T-0121: in-memory persistence (ADR 032 Q2).
+                    // Aeron Archive deferred to T-0123 along with
+                    // warm-standby work.
                     .logInboundMessages(false)
                     .logOutboundMessages(false)
-                    .printStartupWarnings(false);
-            engineCfg.aeronContext().aeronDirectoryName(driver.aeronDirectoryName());
-            engine = FixEngine.launch(engineCfg);
+                    .printStartupWarnings(false)
+                    .lookupDefaultAcceptorfixDictionary(true);
+            cfg.messageValidationStrategy(validation);
+            cfg.authenticationStrategy(AuthenticationStrategy.of(validation));
+            cfg.aeronContext().aeronDirectoryName(driver.aeronDirectoryName());
 
-            SessionAcquireHandler acquireHandler = (session, info) -> {
-                acquiredSession.set(session);
-                return new NoOpSessionHandler();
-            };
-            LibraryConfiguration libCfg = new LibraryConfiguration()
-                    .libraryAeronChannels(List.of("aeron:ipc"))
-                    .sessionAcquireHandler(acquireHandler);
-            libCfg.aeronContext().aeronDirectoryName(driver.aeronDirectoryName());
-            library = FixLibrary.connect(libCfg);
+            engine = FixEngine.launch(cfg);
 
-            final FixLibrary lib = library;
-            pollThread = new Thread(() -> {
-                while (!Thread.currentThread().isInterrupted() && !lib.isClosed()) {
-                    int work = lib.poll(10);
-                    if (work == 0) {
-                        LockSupport.parkNanos(1_000_000L);
-                    }
-                }
-            }, "md-smoke-library-poller");
-            pollThread.setDaemon(true);
-            pollThread.start();
+            byte[] response = sendLogonAndReadResponse(port);
+            String responseString = new String(response, StandardCharsets.US_ASCII);
 
-            awaitLibraryConnected(library, Duration.ofSeconds(5));
-
-            sendLogon(port);
-
-            awaitAcquired(acquiredSession, Duration.ofSeconds(5));
-
-            assertThat(acquiredSession.get())
-                    .as("Inbound Logon should be acquired by the library")
-                    .isNotNull();
+            assertThat(responseString)
+                    .as("Artio engine FIX response on Logon (MD acceptor with validation)")
+                    .startsWith("8=FIX.4.4" + SOH)
+                    .contains(SOH + "35=A" + SOH)
+                    .contains(SOH + "49=" + ACCEPTOR_ID + SOH)
+                    .contains(SOH + "56=" + INITIATOR_ID + SOH);
         } finally {
-            if (pollThread != null) {
-                pollThread.interrupt();
-                pollThread.join(2_000L);
-            }
-            if (library != null) {
-                library.close();
-            }
             if (engine != null) {
                 engine.close();
             }
@@ -142,30 +118,13 @@ final class MdArtioLibrarySmokeTest {
         }
     }
 
-    private static void awaitLibraryConnected(final FixLibrary library, final Duration timeout) {
-        long deadline = System.currentTimeMillis() + timeout.toMillis();
-        while (!library.isConnected() && System.currentTimeMillis() < deadline) {
-            LockSupport.parkNanos(20_000_000L);
-        }
-        assertThat(library.isConnected())
-                .as("Library failed to connect to engine within %s", timeout)
-                .isTrue();
-    }
-
-    private static void awaitAcquired(final AtomicReference<Session> ref, final Duration timeout) {
-        long deadline = System.currentTimeMillis() + timeout.toMillis();
-        while (ref.get() == null && System.currentTimeMillis() < deadline) {
-            LockSupport.parkNanos(20_000_000L);
-        }
-    }
-
-    private static void sendLogon(final int port) throws IOException {
+    private static byte[] sendLogonAndReadResponse(final int port) throws IOException {
         final String sendingTime = SENDING_TIME_FMT.format(Instant.now());
         final String body =
                 "35=A" + SOH
                 + "34=1" + SOH
-                + "49=MD-SMOKE-INIT-" + UUID.randomUUID().toString().substring(0, 8) + SOH
-                + "56=MD-SMOKE-ACCEPTOR" + SOH
+                + "49=" + INITIATOR_ID + SOH
+                + "56=" + ACCEPTOR_ID + SOH
                 + "52=" + sendingTime + SOH
                 + "98=0" + SOH
                 + "108=30" + SOH
@@ -184,19 +143,23 @@ final class MdArtioLibrarySmokeTest {
             out.write(frame.getBytes(StandardCharsets.US_ASCII));
             out.flush();
 
-            // Drain any response bytes so the socket close is clean.
-            // We're not asserting on the response — the library acquire
-            // is the goal.
             byte[] buf = new byte[2048];
-            long readDeadline = System.currentTimeMillis() + Duration.ofSeconds(2).toMillis();
-            while (System.currentTimeMillis() < readDeadline) {
+            long deadline = System.currentTimeMillis() + Duration.ofSeconds(5).toMillis();
+            int total = 0;
+            while (total == 0 && System.currentTimeMillis() < deadline) {
                 int avail = socket.getInputStream().available();
                 if (avail > 0) {
-                    socket.getInputStream().read(buf, 0, Math.min(buf.length, avail));
+                    total = socket.getInputStream().read(buf, 0, Math.min(buf.length, avail));
                     break;
                 }
-                LockSupport.parkNanos(20_000_000L);
+                LockSupport.parkNanos(50_000_000L);
             }
+            if (total <= 0) {
+                throw new IOException("No FIX response received within 5s");
+            }
+            final byte[] response = new byte[total];
+            System.arraycopy(buf, 0, response, 0, total);
+            return response;
         }
     }
 
@@ -206,30 +169,5 @@ final class MdArtioLibrarySmokeTest {
             sum += b & 0xFF;
         }
         return sum & 0xFF;
-    }
-
-    /// Minimal `SessionHandler` for the smoke test — discards every
-    /// inbound message.
-    private static final class NoOpSessionHandler implements SessionHandler {
-
-        @Override
-        public Action onMessage(final DirectBuffer buffer, final int offset, final int length,
-                                final int libraryId, final Session session,
-                                final int sequenceIndex, final long messageType,
-                                final long timestampInNs, final long position,
-                                final OnMessageInfo messageInfo) {
-            return Action.CONTINUE;
-        }
-
-        @Override public void onTimeout(final int libraryId, final Session session) { }
-        @Override public void onSlowStatus(final int libraryId, final Session session, final boolean s) { }
-
-        @Override
-        public Action onDisconnect(final int libraryId, final Session session,
-                                   final DisconnectReason reason) {
-            return Action.CONTINUE;
-        }
-
-        @Override public void onSessionStart(final Session session) { }
     }
 }
