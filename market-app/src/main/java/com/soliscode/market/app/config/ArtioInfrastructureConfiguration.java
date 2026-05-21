@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -89,7 +90,7 @@ public class ArtioInfrastructureConfiguration {
     @Bean(destroyMethod = "close")
     public FixEngine artioFixEngine(
             final ArtioProperties properties,
-            final org.springframework.beans.factory.ObjectProvider<MediaDriver> mediaDriver) {
+            final ObjectProvider<MediaDriver> mediaDriver) {
         // Force the driver bean to materialise (when present) before we
         // launch the engine, so the Aeron IPC directory is ready.
         final MediaDriver driver = mediaDriver.getIfAvailable();
