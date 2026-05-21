@@ -1,6 +1,6 @@
-# T-0121 handoff — Migrate market-data layer to Artio + validate perf (session 5+)
+# T-0121 handoff — Migrate market-data layer to Artio + validate perf (session 6+)
 
-**Status when this file was written**: 2026-05-21. T-0121 is in `## In Progress` on branch `T-0121-marketdata-artio-migration` (pushed to origin, 9 commits ahead of master). The Artio outbound framer + writer skeletons are in place with full unit coverage; the bridge rewire (Step 3) hasn't started.
+**Status when this file was written**: 2026-05-21 (after a second session). T-0121 is in `## In Progress` on branch `T-0121-marketdata-artio-migration` (pushed to origin, 11 commits ahead of master). Steps 1-3 are complete: the OTF-based session handler is wired in `MdArtioLibraryConfiguration`, the framer + parity test + writer + writer test prove the outbound path produces byte-equivalent FIX 4.4 wire bytes to QFJ, and the bridge exposes Artio-shaped subscribe/unsubscribe/disconnect callbacks plus an `ArtioSessionResolver` for the writer. Step 4 (production-wiring swap in `MarketDataFIXAcceptor` + `MdArtioFixWriterPool`) is the next item.
 
 **User constraint**: "keep pushing through T-0121. do not stop." No decomposition — ship every acceptance checkbox in the BOARD.md task body. The CLAUDE.md "No unilateral decomposition" rule applies.
 
@@ -33,6 +33,8 @@ The acceptance list is the BOARD.md T-0121 body. Ship all of it.
 | **`4ab125c`** | **Step 1: `MdArtioSessionHandler`** — OTF-decodes 35=V, dispatches via `MdRequestReceiver`. Replaces `NoOpSessionHandler` in `MdArtioLibraryConfiguration`. `MdArtioSessionHandlerSmokeTest` exercises engine + library + handler over TCP, asserts subscribe captured. |
 | **`801e3a5`** | **Step 2a: `MdArtioFixFramer` + `ArtioQfjFieldParityTest`** — assembles full FIX 4.4 wire bytes (header + body + checksum) for `Session.trySend(DirectBuffer, ...)`. Parity test proves byte-equivalent wire output to QFJ across `35=W/X/f/h` for fixed inputs (load-bearing for production swap in Step 4). |
 | **`26d4b46`** | **Step 2b: `MdArtioFixWriter` + `ArtioSessionResolver`** — parallel writer that drains the same SPSC FrameSlot queue, frames via `MdArtioFixFramer`, calls `Session.trySend`. `ArtioSessionResolver` is the seam for Step 3 (bridge supplies `F-038 Session → Artio Session` mapping). 6 unit tests cover routing, splice, back-pressure, initial-snapshot state transition. |
+| `0720b8d` | Handoff refresh after Steps 1 + 2 (superseded by this file). |
+| **`4087d5b`** | **Step 3: `MdFixAcceptorBridge` Artio-shaped subscribe/unsubscribe/disconnect** — adds `onSubscribeArtio` / `onUnsubscribeArtio` / `onSessionDisconnectArtio` alongside the QFJ-shaped methods, threads the Artio Session through to an internal `artioByF038` map, exposes the mapping as `ArtioSessionResolver` via `bridge.artioSessionResolver()`. QFJ methods stay in place pending Step 5. `MdFixAcceptorBridgeArtioTest` (5 tests) covers subscribe, resolver lookup, unsubscribe, multi-instrument disconnect cleanup, multi-session coexistence. Existing 18 QFJ-bridge tests stay green. |
 
 **Locked design choices — do not revisit any of these:**
 
@@ -71,7 +73,7 @@ From BOARD.md T-0121 body. Items already ticked are crossed out.
 - [ ] Rewrite `MarketDataFIXAcceptor` against Artio (Step 4).
 - [x] Rewrite `MdFixWriter` against `Session.trySend(DirectBuffer)` (now `MdArtioFixWriter` — parallel).
 - [ ] Rewrite `MdFixWriterPool` against Artio (deferred to Step 4 alongside acceptor wiring).
-- [ ] Rewire `MdFixAcceptorBridge` session callbacks (Step 3 — biggest pending refactor).
+- [x] Rewire `MdFixAcceptorBridge` session callbacks (parallel Artio-shaped API added; QFJ surface retired in Step 5).
 - [ ] Migrate `MarketDataTestClient` to Artio initiator (Step 6).
 - [ ] Retire `frameForSession` from `MdFixFormatPlugin` SPI (Step 5).
 - [ ] Delete `PreEncodedRaw*Message` family (4 classes) (Step 5).
@@ -108,31 +110,39 @@ fixmd/MergedDictionaryXml.java                                      — Step 4: 
 
 ---
 
-## 5. Commit plan from this point — pick up at Step 3
+## 5. Commit plan from this point — pick up at Step 4
 
-### Step 3: `MdFixAcceptorBridge` rewire (NEXT — largest single refactor)
-**Goal**: switch session callbacks from QFJ `SessionID` → Artio `Session` (long sessionId). Wire through to the F-038 subscription registry. The bridge's downstream API (matching-layer commands, status snapshots) stays put — only the QFJ adapter surface changes.
+### Step 4: `MarketDataFIXAcceptor` rewrite + `MdArtioFixWriterPool` (NEXT — production wiring swap)
 
-Concrete steps:
-1. **SubscriberSnapshot** gets an optional `uk.co.real_logic.artio.session.Session` field (nullable for tests; populated by bridge at subscribe time). Update `MdFixSubscriber` and `MdFixSubscriptionRegistry` constructors.
-2. **MdFixAcceptorBridge** sprouts new methods alongside the QFJ ones:
-   - `boolean onSubscribeArtio(Session artioSession, byte[] symbolAscii, int symbolLen, byte[] mdReqIdAscii, int mdReqIdLen, boolean incremental)` — mirrors the QFJ `onSubscribe(SessionID, int, byte[])` but takes the Artio session directly.
-   - `onUnsubscribeArtio(Session, byte[] symbolAscii, int symbolLen)`.
-   - `onSessionDisconnectArtio(Session)`.
-3. **MdRequestReceiver** in `market-app` becomes `MdFixAcceptorBridge` (or an adapter that delegates to it). The smoke test's `LoggingMdRequestReceiver` retires.
-4. The `sessionByQfjId` cache becomes `sessionByArtioId` (keyed by `session.id()`). Same lookup pattern.
-5. **`ArtioSessionResolver`** is implemented by the bridge: `subscriber -> subscriber.artioSession()`.
-
-Tests:
-- Extend `MdFixAcceptorBridgeTest` to cover the new Artio-shaped callbacks.
-- Existing QFJ tests stay green until Step 5 deletes the QFJ methods.
-
-### Step 4: `MarketDataFIXAcceptor` rewrite + Pool swap
 The top-level acceptor becomes thin under Artio — engine + library + session-acquire do the heavy lifting. The acceptor's job reduces to: own the writer pool, own the bridge, register the handler with the library, expose health/metrics. Likely < 200 lines (down from 483).
 
-Add `MdArtioFixWriterPool` parallel to `MdFixWriterPool` if needed; or modify `MdFixWriterPool` to hold `MdArtioFixWriter` instances.
+**Pieces needed**:
 
-Wire `MdArtioSessionHandler` against the bridge directly (retiring `LoggingMdRequestReceiver`).
+1. **`MdArtioFixWriterPool`** — parallel to `MdFixWriterPool` but holds `MdArtioFixWriter` instances. Sharded by `subscriberCompId.hashCode() % nWriters` (same scheme as today). Single-shard or per-thread; preserve the FrameSlotPool-per-writer model.
+
+2. **Glue class `MdArtioRequestAdapter`** (or inline in the acceptor) — implements [com.soliscode.market.app.config.MdRequestReceiver] by:
+   - resolving Symbol → instrumentId via the same `DepthCacheStore` scan the QFJ acceptor uses today (see `MarketDataFIXAcceptor.resolveInstrumentId`),
+   - applying the same reject-with-error paths (unknown symbol, dialect binding, session-subscription-limit, incremental disabled, max-symbols-per-request),
+   - delegating successful subscribes to `bridge.onSubscribeArtio(artioSession, instrumentId, mdReqIdAscii)`.
+   - Rejects go out via the Artio session as well — write a `35=Y MarketDataRequestReject` directly via `MdArtioFixFramer` + `Session.trySend`.
+
+3. **`MarketDataArtioAcceptor`** (new top-level class, replacing `MarketDataFIXAcceptor`) — owns:
+   - the `FixEngine` (bean from `MdArtioLibraryConfiguration` plus the `FixLibrary`);
+   - the `MdFixAcceptorBridge`;
+   - the `MdArtioFixWriterPool` driven by `bridge.artioSessionResolver()`;
+   - the `DepthCacheStore` for symbol → instrumentId resolution;
+   - the `MdArtioRequestAdapter` registered as the library's session handler (replacing `LoggingMdRequestReceiver`).
+   - `setPendingSnapshotWakeup` callback into the bridge so the snapshot-delivery thread unparks on subscribe.
+
+4. **MdArtioLibraryConfiguration update** — replace the placeholder `mdArtioRequestReceiver()` bean with one that returns the `MdArtioRequestAdapter` bound to the bridge.
+
+5. **Spring wiring** — replace the QFJ-based `MarketDataFIXAcceptor` bean with `MarketDataArtioAcceptor` in the config (`MarketDataConfiguration` or wherever the bean is declared). Keep the toggle path: `market.artio.market-data.enabled=true` brings up the Artio side; `false` keeps QFJ alive.
+
+**Tests for Step 4**:
+- Integration test stands up engine + library + MarketDataArtioAcceptor + a test client (Artio initiator); sends 35=V; asserts 35=W comes back.
+- Unit test for `MdArtioRequestAdapter` symbol → instrument resolution + reject paths.
+
+Once Step 4 lands, production tests can flip `market.artio.market-data.enabled=true` and exercise the full Artio path end-to-end.
 
 ### Step 5: Delete `PreEncodedRaw*` + `frameForSession` + `MdFixWriter` + `QfjMessageSink`
 After the new acceptor wires only the Artio path, the QFJ classes are dead. Delete:
@@ -189,11 +199,11 @@ mvn test
 ## 8. Branch state (push-ready)
 
 - Branch: `T-0121-marketdata-artio-migration` (origin)
-- Commits ahead of master: 9 (was 6, +3 this session)
-- Last commit: `26d4b46 T-0121: MdArtioFixWriter + ArtioSessionResolver`
-- Build: green (`mvn -DskipTests -Djacoco.check.skip=true install` + `mvn -pl market-marketdata,market-app test` all pass)
-- Static-analysis: green
-- Test counts: market-marketdata 339 ✓, market-app Artio suite 5 ✓
+- Commits ahead of master: 11 (was 6 at session 4 start, +5 this run)
+- Last commit: `4087d5b T-0121: MdFixAcceptorBridge Artio-shaped subscribe/unsubscribe/disconnect`
+- Build: green (`mvn -DskipTests -Djacoco.check.skip=true install` + targeted module tests all pass)
+- Static-analysis: green (Checkstyle + ErrorProne + NullAway)
+- Test counts: market-marketdata 344 ✓ (+5 new from MdFixAcceptorBridgeArtioTest), market-app Artio suite 5 ✓
 - Disabled tests on this branch: zero
 
 ---
@@ -207,6 +217,6 @@ git pull --ff-only
 mvn -DskipTests -Djacoco.check.skip=true install   # confirm baseline green
 ```
 
-Then start at **§5 Step 3: `MdFixAcceptorBridge` rewire**.
+Then start at **§5 Step 4: `MarketDataFIXAcceptor` rewrite + `MdArtioFixWriterPool`**.
 
 Per user directive: "do not stop" — execute the full acceptance list. If any item turns hard, fix the underlying issue rather than deferring. If something is genuinely impossible without external scope (a real ADR-amendment-level decision), stop and report.
