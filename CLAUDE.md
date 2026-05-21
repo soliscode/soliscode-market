@@ -98,9 +98,29 @@ updated: YYYY-MM-DD
 
 ### How to work a task
 
-1. **Starting work** — move the task block from `## Planned` to `## In Progress` in `BOARD.md`; update the `updated:` date.
+1. **Starting work** — create a git branch for the task (see "Git branching per task" below); move the task block from `## Planned` to `## In Progress` in `BOARD.md`; update the `updated:` date.
 2. **Finishing work** — **append** the block at the top of `BOARD-DONE.md`'s `## Done` section (newest completion first); tick every acceptance-criteria checkbox (`- [x]`); update `updated:`; remove the block from `BOARD.md`.
 3. **Dependency reconciliation** — after appending a task to `BOARD-DONE.md`, scan `BOARD.md`'s `## Blocked` for tasks whose entire `blocked-by:` list is now in `BOARD-DONE.md` and promote them to `## Planned` in `BOARD.md`.
+
+### Git branching per task
+
+**Every top-level task gets its own git branch.** The branch name MUST start with the task tag (e.g. `T-0120`); a short kebab-case slug describing the task follows. Examples:
+
+- `T-0120-artio-aeron-infrastructure`
+- `T-0121-marketdata-artio-migration`
+- `T-0035-security-status-broadcast`
+
+**When to branch.** At task-start time (step 1 of "How to work a task" above), before any code, design, or ledger edits. The very first action when picking up a task is `git checkout -b T-####-<slug>` off the current main branch tip. The task's `## Planned → ## In Progress` ledger move belongs on this branch, not on main.
+
+**Scope of the branch.** All work for the task — code changes, design docs, BOARD-edits moving the task from Planned → In Progress, BOARD-DONE updates moving it to Done, reconciliation note, sibling-link annotations on related tasks — lives on the task branch. Any out-of-band fix discovered during execution that the task body covers stays on the task branch too (per the no-decomposition rule).
+
+**Merging.** Land the branch back to main only after every acceptance checkbox is ticked and BOARD-DONE.md has the closing entry. Use a regular merge or squash per the user's preference; either way the branch name preserves the T-#### tag in `git log --first-parent`.
+
+**Sub-tasks / handoff branches.** Sub-tasks created mid-execution to track session-level progress (the harness `TaskCreate` items) live entirely on the parent task's branch; they don't get their own branches. The "one branch per top-level task" rule applies only to tasks filed in BOARD.md.
+
+**Design-only tasks.** Tasks that only edit docs (e.g. T-0119) still get their own branch — same rule. Branch name still starts with the task tag.
+
+**Don't reuse a branch across tasks.** Once a task closes and its branch is merged, that branch is done. The next task starts a fresh branch off the new main tip.
 
 ### How to create a task
 
