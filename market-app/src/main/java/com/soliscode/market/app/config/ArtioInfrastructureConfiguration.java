@@ -12,6 +12,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import com.soliscode.market.app.MarketProperties;
+
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
 import uk.co.real_logic.artio.engine.EngineConfiguration;
@@ -90,6 +92,7 @@ public class ArtioInfrastructureConfiguration {
     @Bean(destroyMethod = "close")
     public FixEngine artioFixEngine(
             final ArtioProperties properties,
+            final MarketProperties marketProperties,
             final ObjectProvider<MediaDriver> mediaDriver) {
         // Force the driver bean to materialise (when present) before we
         // launch the engine, so the Aeron IPC directory is ready.
@@ -112,15 +115,19 @@ public class ArtioInfrastructureConfiguration {
                 .printStartupWarnings(false);
 
         // T-0121: when the market-data Artio path is enabled, bind the
-        // engine to the MD port. Artio's EngineConfiguration binds to one
-        // host+port; T-0123 (OE/Admin/DC) will spawn per-role engines for
-        // the other roles per the empirical finding logged with T-0121.
+        // engine to the MD port. The port is sourced from
+        // `MarketProperties.marketData().port()` (the venue's legacy
+        // `market.market-data.port`) so that test configurations and
+        // production deployments don't have to duplicate the port number
+        // under `market.artio.market-data.port`. Artio's
+        // `EngineConfiguration` binds to one host+port; T-0123 (OE / Admin /
+        // DC) will spawn per-role engines for the other roles per the
+        // empirical finding logged with T-0121.
         if (properties.marketData().enabled()) {
-            cfg.bindTo(properties.engine().acceptorBindHost(),
-                    properties.marketData().port());
+            final int mdPort = marketProperties.marketData().port();
+            cfg.bindTo(properties.engine().acceptorBindHost(), mdPort);
             LOG.info("Artio FixEngine binding to MD port: {}:{}",
-                    properties.engine().acceptorBindHost(),
-                    properties.marketData().port());
+                    properties.engine().acceptorBindHost(), mdPort);
         }
 
         // Tie the engine to the embedded driver's aeron directory when present.
