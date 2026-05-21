@@ -377,12 +377,6 @@ final class MdFixEventDispatcherTest {
             return delegate.encodeTradingSessionStatusBody(event, buf, offset);
         }
         @Override
-        public int frameForSession(
-                final byte[] bodyBuf, final int bodyOffset, final int bodyLength,
-                final Session session, final byte[] outBuf, final int outOffset) {
-            return delegate.frameForSession(bodyBuf, bodyOffset, bodyLength, session, outBuf, outOffset);
-        }
-        @Override
         public Object parseDialectMdReqExtensions(
                 final Session session,
                 final com.soliscode.market.api.fixmd.spi.MdRequestView request) {

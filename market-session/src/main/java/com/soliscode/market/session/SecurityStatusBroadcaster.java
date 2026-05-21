@@ -13,6 +13,7 @@ import com.soliscode.market.api.features.MarketDataFeature;
 import com.soliscode.market.api.features.MarketFeatureSet;
 
 import quickfix.IntField;
+import quickfix.Message;
 import quickfix.Session;
 import quickfix.SessionID;
 import quickfix.SessionNotFound;
@@ -95,7 +96,7 @@ public final class SecurityStatusBroadcaster
     /// @param optedOutArg `true` to suppress broadcasts; `false` to resume
     public void setOptOut(final SessionID sessionId, final boolean optedOutArg) {
         if (optedOutArg) {
-            optedOut.put(sessionId, Boolean.TRUE);
+            optedOut.put(sessionId, true);
         } else {
             optedOut.remove(sessionId);
         }
@@ -209,7 +210,7 @@ public final class SecurityStatusBroadcaster
         /// @param sessionId target session
         /// @return `true` on successful enqueue (QFJ contract)
         /// @throws SessionNotFound if the target session is not active
-        boolean send(quickfix.Message msg, SessionID sessionId) throws SessionNotFound;
+        boolean send(Message msg, SessionID sessionId) throws SessionNotFound;
 
         /// Default production sender backed by QFJ's static dispatch.
         ///

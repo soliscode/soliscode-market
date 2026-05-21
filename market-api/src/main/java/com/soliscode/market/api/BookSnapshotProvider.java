@@ -38,7 +38,10 @@ public interface BookSnapshotProvider {
     ///   was taken (the matching primary's `lastAcceptedSeqNum` for the
     ///   instrument at snapshot time)
     /// @param body opaque snapshot bytes — format determined by the
-    ///   producer/consumer pair
+    ///   producer/consumer pair. The `byte[]` component is intentional
+    ///   (opaque wire payload, never compared) — ErrorProne's
+    ///   `ArrayRecordComponent` check is suppressed accordingly.
+    @SuppressWarnings("ArrayRecordComponent")
     record Snapshot(int instrumentId, long snapshotSeqNum, byte[] body) {
         public Snapshot {
             if (instrumentId <= 0) {

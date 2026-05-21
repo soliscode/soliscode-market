@@ -193,20 +193,6 @@ public final class SafePluginProxy implements MdFixFormatPlugin {
     }
 
     @Override
-    public int frameForSession(final byte[] bodyBuf, final int bodyOffset, final int bodyLength,
-                               final Session session, final byte[] outBuf, final int outOffset) {
-        try {
-            final int n = delegate.frameForSession(bodyBuf, bodyOffset, bodyLength,
-                    session, outBuf, outOffset);
-            onSuccess();
-            return n;
-        } catch (Throwable t) {
-            onFailure(t, "frameForSession", LAST_INSTRUMENT_UNKNOWN);
-            return 0;
-        }
-    }
-
-    @Override
     public @Nullable Object parseDialectMdReqExtensions(final Session session,
                                                         final MdRequestView request) {
         try {

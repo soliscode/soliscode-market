@@ -151,20 +151,6 @@ public interface MdFixFormatPlugin {
     /// @return number of bytes written, or `-1` on overflow
     int encodeTradingSessionStatusBody(TradingSessionStatusEvent event, byte[] buf, int offset);
 
-    /// Frames a previously-encoded body for a specific session by prepending the
-    /// standard FIX header and appending the trailer. Invoked on a writer thread;
-    /// MAY allocate.
-    ///
-    /// @param bodyBuf    buffer holding the encoded body bytes
-    /// @param bodyOffset starting offset of the body within `bodyBuf`
-    /// @param bodyLength length of the body in bytes
-    /// @param session    target FIX session
-    /// @param outBuf     output buffer
-    /// @param outOffset  starting offset within `outBuf`
-    /// @return number of bytes written to `outBuf`, or `-1` on overflow
-    int frameForSession(byte[] bodyBuf, int bodyOffset, int bodyLength,
-                        Session session, byte[] outBuf, int outOffset);
-
     /// Parses dialect-specific MDReqGrp extension fields from an inbound
     /// `MarketDataRequest (35=V)` and returns an opaque, immutable state object that
     /// the platform stores per-subscription and hands back on every subsequent encode

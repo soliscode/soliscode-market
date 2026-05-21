@@ -3,13 +3,8 @@ package com.soliscode.market.marketdata.fixmd.plugins.fix44standard;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import org.jspecify.annotations.Nullable;
 
@@ -33,8 +28,10 @@ import com.soliscode.market.marketdata.fixmd.reject.MdRejectReasonValues;
 /// Strangler-fig extraction of F-026's `SnapshotEncoder` / `DepthWriter` /
 /// `DeltaEncoder` — produces the same body tag set, same field ordering, and
 /// same numeric formatting (raw fixed-point prices, no decimal point) as the
-/// pre-migration F-026 wire output. Verified by `Fix44StandardPluginWireParityTest`
-/// against the original F-026 encoders.
+/// pre-migration F-026 wire output. Wire-byte equivalence to QFJ's
+/// `Session.sendToTarget` was historically verified by
+/// `Fix44StandardPluginWireParityTest` (retired in T-0121 — Artio's
+/// `MdArtioFixFramer` now owns wire framing; see `MdArtioProductionWiringIT`).
 ///
 /// **FIX body shape (per F-026):**
 ///   - `83=<RptSeq>` (when `rptSeq > 0`)
@@ -44,8 +41,9 @@ import com.soliscode.market.marketdata.fixmd.reject.MdRejectReasonValues;
 ///   - per ask: `269=1 | 270=<rawFixedPointPrice> | 271=<qty>`
 ///
 /// Trade and security-status bodies use the analogous structure. `MsgType (35)`
-/// is **not** emitted by the body encoders; it's inserted by [#frameForSession]
-/// in the standard FIX header position (after `9=BodyLength`).
+/// IS emitted by the body encoders as the first field; `MdArtioFixFramer`
+/// keeps it in the standard FIX header position (after `9=BodyLength`)
+/// and uses its trailing SOH to locate the splice point for `262=<MDReqID>`.
 public final class Fix44StandardPlugin implements MdFixFormatPlugin {
 
     /// Canonical `formatId` for this plugin.
@@ -57,17 +55,9 @@ public final class Fix44StandardPlugin implements MdFixFormatPlugin {
     private static final String BEGIN_STRING = "FIX.4.4";
     private static final int DEFAULT_MAX_BODY_BYTES = 8 * 1024;
 
-    private static final DateTimeFormatter SENDING_TIME_FMT =
-            DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS").withZone(ZoneOffset.UTC);
-    private static final byte[] BEGIN_STRING_BYTES = BEGIN_STRING.getBytes(StandardCharsets.US_ASCII);
-
-    // FIX tag numbers (FIX 4.4)
-    private static final int TAG_BODY_LENGTH = 9;
+    // FIX tag numbers (FIX 4.4) — body-only encoding; `MdArtioFixFramer`
+    // owns the standard header (8/9/34/49/52/56) and trailer (10).
     private static final int TAG_MSG_TYPE = 35;
-    private static final int TAG_MSG_SEQ_NUM = 34;
-    private static final int TAG_SENDER_COMP_ID = 49;
-    private static final int TAG_TARGET_COMP_ID = 56;
-    private static final int TAG_SENDING_TIME = 52;
     private static final int TAG_RPT_SEQ = 83;
     private static final int TAG_SYMBOL = 55;
     private static final int TAG_NO_MD_ENTRIES = 268;
@@ -104,7 +94,6 @@ public final class Fix44StandardPlugin implements MdFixFormatPlugin {
                     + "<fields></fields>"
                     + "</fix>";
 
-    private final ConcurrentHashMap<String, AtomicInteger> seqNumBySession = new ConcurrentHashMap<>();
 
     /// Splice offset recorded by the most recent `encodeBody*` call, per
     /// `MdFixFormatPlugin.lastMdReqIdSpliceOffset()`. Reset to `-1` at the start of
@@ -137,7 +126,7 @@ public final class Fix44StandardPlugin implements MdFixFormatPlugin {
 
     @Override
     public void stop() {
-        seqNumBySession.clear();
+        // No per-shutdown state.
     }
 
     @Override
@@ -259,68 +248,6 @@ public final class Fix44StandardPlugin implements MdFixFormatPlugin {
     }
 
     @Override
-    public int frameForSession(
-            final byte[] bodyBuf, final int bodyOffset, final int bodyLength,
-            final Session session, final byte[] outBuf, final int outOffset) {
-        if (bodyLength == 0) {
-            return 0;
-        }
-        // Body encoders emit `35=<MsgType><SOH>` as the first field. Find the
-        // end of that prefix (first SOH) so we can position 49/56/34/52 after
-        // MsgType per the FIX 4.4 standard-header order.
-        final int msgTypeEnd = findFirstSoh(bodyBuf, bodyOffset, bodyLength);
-        if (msgTypeEnd < 0) {
-            throw new IllegalStateException(
-                    "Body does not start with a SOH-terminated MsgType field");
-        }
-        final int msgTypeLength = msgTypeEnd - bodyOffset + 1;        // includes trailing SOH
-        final int remainingBodyLength = bodyLength - msgTypeLength;
-
-        final int seqNum = nextSeqNum(session);
-        final String sendingTime = SENDING_TIME_FMT.format(Instant.now());
-
-        // Compose everything that goes between `9=BodyLength` and `10=CheckSum`
-        // (the FIX "body length" is measured over this entire stretch).
-        final byte[] scratch = new byte[bodyLength + 256];
-        int sPos = 0;
-        System.arraycopy(bodyBuf, bodyOffset, scratch, sPos, msgTypeLength);
-        sPos += msgTypeLength;
-        sPos = FixTagWriter.writeStringField(scratch, sPos, TAG_SENDER_COMP_ID, session.senderCompId());
-        sPos = FixTagWriter.writeStringField(scratch, sPos, TAG_TARGET_COMP_ID, session.targetCompId());
-        sPos = FixTagWriter.writeIntField(scratch, sPos, TAG_MSG_SEQ_NUM, seqNum);
-        sPos = FixTagWriter.writeStringField(scratch, sPos, TAG_SENDING_TIME, sendingTime);
-        System.arraycopy(bodyBuf, bodyOffset + msgTypeLength, scratch, sPos, remainingBodyLength);
-        sPos += remainingBodyLength;
-        final int postBodyLenLength = sPos;
-
-        int pos = FixTagWriter.writeBytesField(outBuf, outOffset, 8,
-                BEGIN_STRING_BYTES, 0, BEGIN_STRING_BYTES.length);
-        pos = FixTagWriter.writeIntField(outBuf, pos, TAG_BODY_LENGTH, postBodyLenLength);
-        System.arraycopy(scratch, 0, outBuf, pos, postBodyLenLength);
-        pos += postBodyLenLength;
-
-        final int checksum = computeChecksum(outBuf, outOffset, pos - outOffset);
-        outBuf[pos++] = '1';
-        outBuf[pos++] = '0';
-        outBuf[pos++] = '=';
-        outBuf[pos++] = (byte) ('0' + (checksum / 100) % 10);
-        outBuf[pos++] = (byte) ('0' + (checksum / 10) % 10);
-        outBuf[pos++] = (byte) ('0' + checksum % 10);
-        outBuf[pos++] = FixTagWriter.SOH;
-        return pos - outOffset;
-    }
-
-    private static int findFirstSoh(final byte[] buf, final int offset, final int length) {
-        final int end = offset + length;
-        for (int i = offset; i < end; i++) {
-            if (buf[i] == FixTagWriter.SOH) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    @Override
     public @Nullable Object parseDialectMdReqExtensions(final Session session, final MdRequestView request) {
         return null;
     }
@@ -338,27 +265,4 @@ public final class Fix44StandardPlugin implements MdFixFormatPlugin {
         return pos - outOffset;
     }
 
-    /// Returns the per-session next `MsgSeqNum`. Test-only inspection helper.
-    ///
-    /// @param targetCompId the target CompID
-    /// @return the next sequence number that would be assigned
-    public int peekNextSeqNum(final String targetCompId) {
-        final AtomicInteger counter = seqNumBySession.get(targetCompId);
-        return counter == null ? 1 : counter.get() + 1;
-    }
-
-    private int nextSeqNum(final Session session) {
-        return seqNumBySession
-                .computeIfAbsent(session.targetCompId(), k -> new AtomicInteger())
-                .incrementAndGet();
-    }
-
-    private static int computeChecksum(final byte[] buf, final int offset, final int length) {
-        int sum = 0;
-        final int end = offset + length;
-        for (int i = offset; i < end; i++) {
-            sum += buf[i] & 0xFF;
-        }
-        return sum & 0xFF;
-    }
 }
