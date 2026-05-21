@@ -40,11 +40,14 @@
         <jctools.version>4.0.5</jctools.version>
         <sbe.version>1.37.1</sbe.version>
         <agrona.version>2.4.0</agrona.version>
-        <aeron.version>1.47.5</aeron.version>
-        <!-- T-0120: Artio FIX engine. Artio 0.168 targets Aeron 1.47.4
-             upstream; binary-compatible with our 1.47.5 pin (same minor
-             line). See ADR 032 / T-0120 for the Artio migration plan. -->
-        <artio.version>0.168</artio.version>
+        <aeron.version>1.51.0</aeron.version>
+        <!-- T-0120 / T-0121: Artio FIX engine. Artio 0.177 targets Aeron
+             1.51.0 upstream. Aeron version bumped from 1.47.5 → 1.51.0
+             in T-0121 to align with Artio's expectations + unblock the
+             ArchivingMediaDriver acquire path (Aeron 1.47.5 had a
+             versionCheck NPE in MarkFile init that 1.51.0 doesn't).
+             See ADR 032 / T-0120 / T-0121 for the Artio migration plan. -->
+        <artio.version>0.177</artio.version>
         <chronicle.queue.version>5.25ea3</chronicle.queue.version>
         <jetcd.version>0.7.7</jetcd.version>
         <spring.retry.version>2.0.7</spring.retry.version>

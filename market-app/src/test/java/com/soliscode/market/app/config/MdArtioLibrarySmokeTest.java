@@ -38,6 +38,7 @@ import uk.co.real_logic.artio.messages.DisconnectReason;
 import uk.co.real_logic.artio.session.Session;
 import uk.co.real_logic.artio.validation.AuthenticationStrategy;
 import uk.co.real_logic.artio.validation.MessageValidationStrategy;
+import uk.co.real_logic.artio.validation.SessionPersistenceStrategy;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -129,36 +130,44 @@ final class MdArtioLibrarySmokeTest {
         }
     }
 
-    /// T-0121 — full library-acquire smoke test. Currently disabled
-    /// pending resolution of an Aeron 1.47.5 ↔ Artio 0.168 cross-version
-    /// issue: `org.agrona.MarkFile.mapNewOrExistingMarkFile` raises
-    /// `NullPointerException: versionCheck must not be null` when
-    /// `ArchivingMediaDriver.launch(...)` initialises the Archive
-    /// mark-file. The same code path works in Artio's canonical
-    /// sample-server (which targets Aeron 1.47.4 upstream), so this is
-    /// almost certainly a small API drift between Aeron 1.47.4 and
-    /// 1.47.5 — not a fundamental design issue.
+    /// T-0121 — full library-acquire smoke test.
     ///
-    /// **Resolution paths for the next T-0121 session**:
-    ///   1. Bump Aeron to 1.49.x or 1.50.x and Artio to a matching
-    ///      version (0.172+ for 1.49.x; 0.175+ for 1.50.x). Risks: API
-    ///      changes in the Aeron path that AeronRelayChannel /
-    ///      Chronicle integrations depend on.
-    ///   2. Pin Aeron to 1.47.4 (matches Artio 0.168 upstream exactly).
-    ///      Risks: a downgrade from our current 1.47.5 — need to
-    ///      validate no security or bug fixes are lost.
-    ///   3. Skip Aeron Archive entirely for now — there are Artio
-    ///      configurations that don't require Archive (e.g.,
-    ///      `replayIndexFileRecordCapacity(0)` + minimal-persistence).
-    ///      Investigate.
+    /// **Status (T-0121 session 2 end)**: ArchivingMediaDriver launches
+    /// cleanly with Aeron 1.51.0 + Artio 0.177 (earlier versionCheck
+    /// NPE on Aeron 1.47.5 + Artio 0.168 resolved by the upgrade).
+    /// Library connects to the engine. Engine accepts the inbound
+    /// Logon at the TCP/protocol layer. But the
+    /// `SessionAcquireHandler` callback does NOT fire on the library —
+    /// the session stays at the engine instead of being released to
+    /// the library, even with:
+    ///   - `MessageValidationStrategy.targetCompId(...).and(senderCompId(...))`
+    ///   - `AuthenticationStrategy.of(validation)`
+    ///   - `lookupDefaultAcceptorfixDictionary(true)`
+    ///   - `SessionPersistenceStrategy.alwaysTransient()`
+    ///   - canonical sample-server Archive control/replication channels
+    ///   - both `sessionAcquireHandler` and `sessionExistsHandler` on
+    ///     the LibraryConfiguration
+    ///
+    /// **Next T-0121 session investigation paths**:
+    ///   1. Maybe the library needs to explicitly `requestSession(...)`
+    ///      after Logon (the engine "owns" the session until requested).
+    ///      Check Artio docs.
+    ///   2. Maybe `acceptorSessionAcquireHandler` (engine-side) is
+    ///      needed in addition to the library-side handler.
+    ///   3. Maybe the library needs `gatewayLibraryId(...)` configured
+    ///      to bind to the engine's default-library slot.
+    ///   4. Run an Artio-shipped sample-server unit test locally to
+    ///      confirm the engine+library pattern works in this environment
+    ///      at all (sanity check our setup vs Artio's reference).
     ///
     /// Until then `MdArtioLibraryConfiguration`'s `FixLibrary` bean
     /// exists structurally but cannot acquire inbound sessions —
     /// gated off by default in `application.yml`.
     @org.junit.jupiter.api.Disabled(
-            "T-0121 WIP — Aeron 1.47.5 + Artio 0.168 Archive cross-version mismatch. "
-            + "ArchivingMediaDriver.launch throws NPE on versionCheck in "
-            + "org.agrona.MarkFile. Resolution paths captured in the test's javadoc.")
+            "T-0121 WIP — Archive launches cleanly on Aeron 1.51.0 + Artio 0.177; "
+            + "library connects to engine; engine accepts inbound Logon. But "
+            + "SessionAcquireHandler does NOT fire on the library — session "
+            + "stays at the engine. Investigation paths captured in javadoc.")
     @Test
     void inboundLogonIsAcquiredByLibrary() throws Exception {
         final int port = allocateEphemeralPort();
@@ -198,7 +207,11 @@ final class MdArtioLibrarySmokeTest {
                     .logFileDir(logDir.toString())
                     .deleteLogFileDirOnStart(true)
                     .printStartupWarnings(false)
-                    .lookupDefaultAcceptorfixDictionary(true);
+                    .lookupDefaultAcceptorfixDictionary(true)
+                    // Transient persistence — sessions live only as long
+                    // as the engine; no replay index needed. Aligns with
+                    // ADR 032 Q2 (in-memory store).
+                    .sessionPersistenceStrategy(SessionPersistenceStrategy.alwaysTransient());
             engineCfg.messageValidationStrategy(validation);
             engineCfg.authenticationStrategy(AuthenticationStrategy.of(validation));
             engineCfg.aeronContext().aeronDirectoryName(driver.mediaDriver().aeronDirectoryName());
