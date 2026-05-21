@@ -1,0 +1,251 @@
+package com.soliscode.market.marketdata.fixmd;
+
+import java.util.Objects;
+import java.util.concurrent.locks.LockSupport;
+
+import org.jctools.queues.SpscArrayQueue;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import io.aeron.Publication;
+import io.micrometer.core.instrument.Counter;
+import uk.co.real_logic.artio.session.Session;
+
+/// T-0121 — per-writer drain thread that pulls [FrameSlot] records from a
+/// bounded SPSC queue, frames the wire bytes via [MdArtioFixFramer], and
+/// hands them to the subscriber's Artio [Session] via
+/// [Session#trySend(org.agrona.DirectBuffer, int, int, int, long)].
+///
+/// **Replaces** the legacy [MdFixWriter] which wrapped a `quickfix.Message`
+/// for QFJ's `Session.sendToTarget` path. Production wiring swaps in the
+/// new writer in Step 4 of the T-0121 migration. Until then both classes
+/// coexist on this branch.
+///
+/// **Routing.** [FrameSlot#msgType] selects the standard FIX 4.4 wire
+/// type — `'W'` snapshot, `'X'` incremental refresh, `'f'` security
+/// status, `'h'` trading session status — and is also packed into the
+/// `messageType` long passed to `trySend`.
+///
+/// **SeqNum**. Read from the session via [Session#lastSentMsgSeqNum] +
+/// 1. The writer is single-consumer; the only races on a given session's
+/// sequence are from concurrent QFJ traffic on the same session (impossible
+/// once the QFJ acceptor is retired in Step 4).
+///
+/// **Allocation profile.** The hot path
+/// (`poll → resolve → frame → trySend → release`) allocates only what
+/// `Session.trySend` chooses to. The framer's internal buffer is reused
+/// across slots.
+public final class MdArtioFixWriter implements Runnable {
+
+    private static final long PARK_NANOS = 100_000L;
+
+    /// Default-charset epoch-millis sending time. FIX 4.4 spec requires
+    /// `YYYYMMDD-HH:MM:SS.sss`; the framer's [MdArtioFixFramer]
+    /// renders epoch millis to that form.
+    private final Logger log = LoggerFactory.getLogger(MdArtioFixWriter.class);
+
+    private final int writerIndex;
+    private final SpscArrayQueue<FrameSlot> frameQueue;
+    private final FrameSlotPool slotPool;
+    private final ArtioSessionResolver sessionResolver;
+    private final Counter missedFramesCounter;
+    private final MdArtioFixFramer framer;
+
+    private volatile boolean running;
+    private volatile @Nullable Thread worker;
+
+    /// Creates a writer.
+    ///
+    /// @param writerIndexArg        non-negative ordinal; appears in the
+    ///                              drain-thread name
+    /// @param queueCapacity         SPSC queue capacity
+    /// @param slotPoolArg           pool the drained slots are released to
+    /// @param sessionResolverArg    `SubscriberSnapshot → Artio Session` lookup
+    /// @param missedFramesCounterArg Micrometer counter incremented on
+    ///                              overflow / send failure
+    /// @param frameBufferCapacity   framer output-buffer size in bytes
+    public MdArtioFixWriter(
+            final int writerIndexArg,
+            final int queueCapacity,
+            final FrameSlotPool slotPoolArg,
+            final ArtioSessionResolver sessionResolverArg,
+            final Counter missedFramesCounterArg,
+            final int frameBufferCapacity) {
+        if (writerIndexArg < 0) {
+            throw new IllegalArgumentException("writerIndex must be non-negative");
+        }
+        this.writerIndex = writerIndexArg;
+        this.frameQueue = new SpscArrayQueue<>(queueCapacity);
+        this.slotPool = Objects.requireNonNull(slotPoolArg, "slotPool");
+        this.sessionResolver = Objects.requireNonNull(sessionResolverArg, "sessionResolver");
+        this.missedFramesCounter = Objects.requireNonNull(missedFramesCounterArg, "missedFramesCounter");
+        this.framer = new MdArtioFixFramer(frameBufferCapacity);
+    }
+
+    /// Returns this writer's frame-slot pool.
+    ///
+    /// @return the slot pool
+    public FrameSlotPool slotPool() { return slotPool; }
+
+    /// Offers a populated slot to this writer's SPSC queue. Returns
+    /// `false` and increments the missed-frames counter on overflow.
+    ///
+    /// @param slot the populated slot
+    /// @return `true` if accepted; `false` on overflow
+    public boolean offer(final FrameSlot slot) {
+        if (frameQueue.offer(slot)) {
+            return true;
+        }
+        missedFramesCounter.increment();
+        slotPool.release(slot);
+        return false;
+    }
+
+    /// Returns the writer ordinal.
+    ///
+    /// @return the writer ordinal
+    public int writerIndex() { return writerIndex; }
+
+    /// Returns the current SPSC-queue size.
+    ///
+    /// @return the queue size
+    public int queueSize() { return frameQueue.size(); }
+
+    /// Starts the drain loop on a new daemon thread named
+    /// `md-artio-fix-writer-N`.
+    public void start() {
+        if (running) {
+            return;
+        }
+        running = true;
+        final Thread t = new Thread(this, "md-artio-fix-writer-" + writerIndex);
+        t.setDaemon(true);
+        this.worker = t;
+        t.start();
+    }
+
+    /// Signals shutdown and unparks the worker. Idempotent.
+    public void stop() {
+        running = false;
+        final Thread t = worker;
+        if (t != null) {
+            LockSupport.unpark(t);
+        }
+    }
+
+    @Override
+    public void run() {
+        while (running) {
+            final FrameSlot slot = frameQueue.poll();
+            if (slot == null) {
+                LockSupport.parkNanos(PARK_NANOS);
+                continue;
+            }
+            try {
+                processSlot(slot);
+            } catch (RuntimeException ex) {
+                log.warn("md-artio-fix-writer-{}: failed processing slot", writerIndex, ex);
+            } finally {
+                slotPool.release(slot);
+            }
+        }
+    }
+
+    /// Drains every pending slot from the SPSC queue synchronously on
+    /// the calling thread. Test-only — production drains via [#run()]
+    /// on the daemon thread.
+    ///
+    /// @return the number of slots processed
+    public int drainPending() {
+        int n = 0;
+        FrameSlot slot;
+        while ((slot = frameQueue.poll()) != null) {
+            try {
+                processSlot(slot);
+            } catch (RuntimeException ex) {
+                log.warn("md-artio-fix-writer-{}: failed processing slot", writerIndex, ex);
+            } finally {
+                slotPool.release(slot);
+            }
+            n++;
+        }
+        return n;
+    }
+
+    /// Processes a single slot. Public so unit tests can exercise the
+    /// SUB-7 / state-transition contract on the caller's thread.
+    ///
+    /// @param slot the populated slot to drain
+    public void processSlot(final FrameSlot slot) {
+        final SubscriberSnapshot subscriber = slot.subscriber();
+        final byte[] bodyBuf = slot.bodyBuf();
+        if (subscriber == null || bodyBuf == null || slot.bodyLength() == 0) {
+            return;
+        }
+
+        final Session session = sessionResolver.resolve(subscriber);
+        if (session == null || !session.isActive()) {
+            log.debug("md-artio-fix-writer-{}: no active session for subscriber", writerIndex);
+            subscriber.pendingFrames().decrementAndGet();
+            return;
+        }
+
+        final byte msgType = slot.msgType();
+        final int spliceOffset;
+        final byte[] mdReqId;
+        switch (msgType) {
+            case FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH,
+                 FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH -> {
+                spliceOffset = slot.spliceOffset();
+                mdReqId = subscriber.mdReqId();
+            }
+            case FrameSlot.MSG_TYPE_SECURITY_STATUS,
+                 FrameSlot.MSG_TYPE_TRADING_SESSION_STATUS -> {
+                // No MDReqID on 35=f / 35=h.
+                spliceOffset = -1;
+                mdReqId = MdArtioFramerConstants.EMPTY;
+            }
+            default -> {
+                log.warn("md-artio-fix-writer-{}: unknown msgType 0x{} — dropping slot",
+                        writerIndex, Integer.toHexString(msgType & 0xFF));
+                subscriber.pendingFrames().decrementAndGet();
+                return;
+            }
+        }
+
+        final int seqNum = session.lastSentMsgSeqNum() + 1;
+        final long sendingTimeEpochMs = System.currentTimeMillis();
+
+        framer.frame(
+                bodyBuf, slot.bodyOffset(), slot.bodyLength(),
+                mdReqId, 0, mdReqId.length, spliceOffset,
+                session.compositeKey().localCompId(),
+                session.compositeKey().remoteCompId(),
+                seqNum, sendingTimeEpochMs);
+
+        final long position = session.trySend(
+                framer.buffer(), framer.frameOffset(), framer.frameLength(),
+                seqNum, (long) msgType);
+
+        if (position < 0L) {
+            // BACK_PRESSURED / ADMIN_ACTION / NOT_CONNECTED — telemetry hook
+            // for the missed-frames counter; the dispatcher's coalesce gate
+            // will see pendingFrames drop and may upgrade the next event to
+            // a snapshot.
+            if (position == Publication.BACK_PRESSURED
+                    || position == Publication.ADMIN_ACTION) {
+                missedFramesCounter.increment();
+            }
+            log.debug("md-artio-fix-writer-{}: trySend failed position={} session={}",
+                    writerIndex, position, session.id());
+            subscriber.pendingFrames().decrementAndGet();
+            return;
+        }
+
+        if (slot.initialSnapshot()) {
+            subscriber.stateHolder().setState(SessionState.ACTIVE);
+        }
+        subscriber.pendingFrames().decrementAndGet();
+    }
+}
