@@ -111,6 +111,18 @@ public class ArtioInfrastructureConfiguration {
                 .logOutboundMessages(false)
                 .printStartupWarnings(false);
 
+        // T-0121: when the market-data Artio path is enabled, bind the
+        // engine to the MD port. Artio's EngineConfiguration binds to one
+        // host+port; T-0123 (OE/Admin/DC) will spawn per-role engines for
+        // the other roles per the empirical finding logged with T-0121.
+        if (properties.marketData().enabled()) {
+            cfg.bindTo(properties.engine().acceptorBindHost(),
+                    properties.marketData().port());
+            LOG.info("Artio FixEngine binding to MD port: {}:{}",
+                    properties.engine().acceptorBindHost(),
+                    properties.marketData().port());
+        }
+
         // Tie the engine to the embedded driver's aeron directory when present.
         if (driver != null) {
             cfg.aeronContext().aeronDirectoryName(driver.aeronDirectoryName());
@@ -119,8 +131,8 @@ public class ArtioInfrastructureConfiguration {
         }
 
         FixEngine engine = FixEngine.launch(cfg);
-        LOG.info("Artio FixEngine launched: logFileDir={} (no FIX session bindings yet — T-0120 scaffolding)",
-                logDir);
+        LOG.info("Artio FixEngine launched: logFileDir={} marketDataEnabled={}",
+                logDir, properties.marketData().enabled());
         return engine;
     }
 

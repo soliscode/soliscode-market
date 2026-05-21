@@ -136,6 +136,15 @@ market:
       acceptor-bind-host: 0.0.0.0
       # in-memory (T-0121 default) | aeron-archive (T-0123 warm-standby).
       message-store: in-memory
+    # T-0121: Market-data role. When enabled, the engine binds its
+    # acceptor to `port` and a FixLibrary is brought up to acquire
+    # incoming sessions. Today the no-op SessionAcquireHandler logs but
+    # doesn't process app messages; the real MD handler lands in
+    # subsequent commits on the T-0121 branch.
+    market-data:
+      enabled: false
+      port: 9877
+      library-poll-idle-ms: 1
 
   transport:
     type: IN_PROCESS
