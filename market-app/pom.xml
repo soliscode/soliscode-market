@@ -107,6 +107,25 @@
             <artifactId>aeron-archive</artifactId>
             <optional>true</optional>
         </dependency>
+        <!-- T-0120: Artio FIX engine. Aeron-driver is required at runtime for
+             the embedded Media Driver in ArtioInfrastructureConfiguration. -->
+        <dependency>
+            <groupId>io.aeron</groupId>
+            <artifactId>aeron-driver</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>uk.co.real-logic</groupId>
+            <artifactId>artio-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>uk.co.real-logic</groupId>
+            <artifactId>artio-codecs</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>uk.co.real-logic</groupId>
+            <artifactId>artio-system-tests</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>

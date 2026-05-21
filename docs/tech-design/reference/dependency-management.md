@@ -11,7 +11,9 @@
 | Java | 25 | All | Language runtime | GPL v2 + CE |
 | Maven | 3.9+ | All | Multi-module build | Apache 2.0 |
 | Spring Boot (`spring-boot-starter`, `spring-boot-starter-actuator`, `spring-boot-starter-webflux`) | 3.x | market-app | Lifecycle, DI, config binding, scheduled tasks, Actuator | Apache 2.0 |
-| QuickFIX/J | 2.x | market-session | FIX 4.4 session state, sequence numbers, heartbeats | QuickFIX License |
+| QuickFIX/J | 2.x | market-session, market-marketdata, market-admin, market-app, market-test-support, market-system-tests | FIX 4.4 session state, sequence numbers, heartbeats. **Being migrated out** under ADR 032 (T-0119 → T-0124). New code should not introduce QFJ imports; existing code is migrated phase-by-phase. | QuickFIX License |
+| Artio (`uk.co.real-logic:artio-core`, `artio-codecs`) | **0.168** | market-app | Real Logic FIX engine; built on Aeron. Replaces QFJ over the T-0120 → T-0124 migration. Artio 0.168 targets Aeron 1.47.4 upstream and is binary-compatible with our pinned Aeron 1.47.5 (same minor line). Pin Aeron and Artio together — bumping Artio typically requires bumping Aeron in lockstep. | Apache 2.0 |
+| Artio TestKit (`uk.co.real-logic:artio-system-tests`) | **0.168** | market-app (test) | TestKit initiator used by `ArtioInfrastructureSmokeTest` to verify Logon round-trip without a full Spring context. Test scope only. | Apache 2.0 |
 | JCTools | latest | market-transport | `MpscArrayQueue`, `SpscArrayQueue` for in-process transport | Apache 2.0 |
 | Real Logic SBE + Agrona | latest | market-transport | SBE generates Java codecs from XML schema; Agrona provides `DirectBuffer` | Apache 2.0 |
 | Aeron | **1.44.0** | market-transport (optional) | Real Logic Aeron IPC / UDP for `HighPerfTransport`; shares Agrona dependency. **Version pinning is mandatory:** the Aeron client jar and the Aeron media driver jar must be at the **identical** version; a mismatch causes silent data corruption or connection failure. Pin this version explicitly in the Maven BOM; do not allow transitive version drift. | Apache 2.0 |
