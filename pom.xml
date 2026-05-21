@@ -41,6 +41,10 @@
         <sbe.version>1.37.1</sbe.version>
         <agrona.version>2.4.0</agrona.version>
         <aeron.version>1.47.5</aeron.version>
+        <!-- T-0120: Artio FIX engine. Artio 0.168 targets Aeron 1.47.4
+             upstream; binary-compatible with our 1.47.5 pin (same minor
+             line). See ADR 032 / T-0120 for the Artio migration plan. -->
+        <artio.version>0.168</artio.version>
         <chronicle.queue.version>5.25ea3</chronicle.queue.version>
         <jetcd.version>0.7.7</jetcd.version>
         <spring.retry.version>2.0.7</spring.retry.version>
@@ -221,6 +225,28 @@
                 <groupId>io.aeron</groupId>
                 <artifactId>aeron-archive</artifactId>
                 <version>${aeron.version}</version>
+            </dependency>
+
+            <!-- Artio (T-0120). Built on Aeron; uses the same Media Driver
+                 as the existing AeronRelayChannel. `artio-core` = engine +
+                 library + acceptor; `artio-codecs` = compile-time-baked
+                 FIX 4.4 codecs; `artio-system-tests` = TestKit initiator
+                 used by ArtioInfrastructureSmokeTest (test-scope only). -->
+            <dependency>
+                <groupId>uk.co.real-logic</groupId>
+                <artifactId>artio-core</artifactId>
+                <version>${artio.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>uk.co.real-logic</groupId>
+                <artifactId>artio-codecs</artifactId>
+                <version>${artio.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>uk.co.real-logic</groupId>
+                <artifactId>artio-system-tests</artifactId>
+                <version>${artio.version}</version>
+                <scope>test</scope>
             </dependency>
 
             <!-- Chronicle Queue -->

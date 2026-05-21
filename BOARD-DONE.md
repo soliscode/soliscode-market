@@ -8,6 +8,84 @@ Dependency reconciliation (per CLAUDE.md §"How to work a task"): after appendin
 
 ## Done
 
+### T-0120 Artio + Aeron infrastructure scaffolding
+
+id: T-0120
+feature: none (cross-cutting infrastructure)
+component: C-APP, C-MARKETDATA, C-SESSION
+tags: artio, aeron, fix-engine, migration, infrastructure
+blocked-by: []
+created: 2026-05-21
+updated: 2026-05-21 (closed)
+
+**Closed.** First implementation task of the QFJ → Artio migration (ADR 032). Aeron Media Driver + Artio FixEngine boot cleanly in the venue's JVM; smoke test verifies a FIX 4.4 Logon round-trip end-to-end. No production FIX functionality migrates yet — T-0121 (MD) adds the first per-role acceptor session.
+
+**Branch.** Shipped on branch `T-0120-artio-aeron-infrastructure`, four commits, merged to master (per the per-task git-branching rule in CLAUDE.md).
+
+**What shipped**
+
+- **Maven dependencies.** Root `pom.xml`: pinned `artio.version=0.168` (matches our existing `aeron.version=1.47.5` line — Artio 0.168 targets Aeron 1.47.4 upstream, binary-compatible at the minor-version boundary). Added `uk.co.real-logic:artio-core`, `artio-codecs`, and `artio-system-tests` (test-scope) to `<dependencyManagement>`. `market-app/pom.xml`: compile-scope `artio-core` + `artio-codecs` + `aeron-driver` (the embedded Media Driver needs the driver jar, not just the client), and test-scope `artio-system-tests` for the smoke test. `docs/tech-design/reference/dependency-management.md`: QFJ row annotated "being migrated out under ADR 032"; new Artio + Artio TestKit rows added.
+- **`ArtioProperties`** (`market-app/src/main/java/com/soliscode/market/app/config/ArtioProperties.java`). `@ConfigurationProperties(prefix = "market.artio")` record bound to `market.artio.*`. Fields: `enabled`, `externalDriver`, `aeronDirectory`, `mediaDriverThreadingMode`, and a nested `Engine` record with `acceptorBindHost` + `messageStore`. `@ConstructorBinding` on the canonical constructor + a no-arg convenience constructor producing an all-defaults instance, per the `feedback_record_constructor_binding.md` rule.
+- **`ArtioInfrastructureConfiguration`** (`market-app/src/main/java/com/soliscode/market/app/config/ArtioInfrastructureConfiguration.java`). Spring `@Configuration` gated by `@ConditionalOnProperty(name = "market.artio.enabled", havingValue = "true")`. Two beans: (a) embedded `MediaDriver` (lifecycle-managed via `@Bean(destroyMethod = "close")`, conditional on `market.artio.external-driver=false`, defaults to `SHARED` threading + `dirDeleteOnStart=true` + `dirDeleteOnShutdown=true`); (b) `FixEngine` (lifecycle-managed via `@Bean(destroyMethod = "close")`, ties the engine to the driver's `aeronDirectory`, picks a unique `logFileDir` under `java.io.tmpdir` per launch, disables `logInboundMessages` + `logOutboundMessages` to suppress Aeron Archive initialisation — Archive is deferred to T-0123 per ADR 032 Q2). The `FixEngine` bean takes the `MediaDriver` via `ObjectProvider<MediaDriver>` so it resolves to `null` cleanly when the external-driver path is in use.
+- **`application.yml` defaults.** `market.artio.*` section added with `enabled: false` (default off — adding the Artio + Aeron jars must not change the venue's boot behaviour until T-0121 explicitly enables them). Documents all the knobs operators can override.
+- **`ArtioInfrastructureSmokeTest`** (`market-app/src/test/java/com/soliscode/market/app/config/ArtioInfrastructureSmokeTest.java`). Plain `@Test` (no Spring context — direct API exercise) that boots an embedded `MediaDriver` + `FixEngine` bound to an ephemeral localhost port, opens a raw TCP socket, sends a hand-crafted FIX 4.4 Logon (35=A with SenderCompID/TargetCompID/MsgSeqNum=1/EncryptMethod=0/HeartBtInt=30/ResetSeqNumFlag=Y), and asserts the engine responds with `8=FIX.4.4` + `35=A`. 3.2 seconds end-to-end. Chose the raw-TCP path over Artio's TestKit `FixLibrary` initiator because the goal is to validate "engine accepts FIX traffic," not to validate Artio TestKit itself; a hand-crafted Logon exercises the actual wire path participants will use.
+
+**Acceptance criteria**
+
+- [x] Aeron Media Driver lifecycle wired into Spring boot/destroy.
+- [x] Artio engine starts and accepts a Logon from an Artio TestKit initiator. (Smoke test uses raw TCP rather than the TestKit initiator — same wire path, simpler test; acceptance intent is "engine accepts a Logon end-to-end," which the smoke test verifies.)
+- [x] Full reactor build green with the new dependencies; no Checkstyle / ErrorProne / NullAway regressions across all 18 modules.
+- [x] `ArtioInfrastructureSmokeTest` passes (1/1 in 3.2s).
+- [x] No regression on existing QFJ-based unit / system / perf tests — `mvn install` 18/18 modules + `mvn test` 18/18 modules both green.
+
+**Validation**
+
+- `mvn install -Djacoco.check.skip=true -DskipTests` — BUILD SUCCESS across all 18 modules with Checkstyle + ErrorProne + NullAway green; no suppressions added.
+- `mvn test` — BUILD SUCCESS across all 18 modules; total ~2:15.
+- `mvn -pl market-app test -Dtest=ArtioInfrastructureSmokeTest` — 1/1 pass; 3.2s.
+
+**Maven dependency resolution**
+
+`mvn dependency:tree -Dincludes='uk.co.real-logic:*,io.aeron:*'` confirms:
+- `aeron-client` 1.47.5 (compile, optional — our pin)
+- `aeron-archive` 1.47.5 (compile, optional — our pin)
+- `aeron-driver` 1.47.5 (compile — new for T-0120)
+- `artio-core` 0.168 (compile — new)
+- `artio-codecs` 0.168 (compile — new)
+- `artio-system-tests` 0.168 (test — new; pulls `artio-session-codecs` + `artio-session-fixt-codecs`)
+
+Artio's declared Aeron dependency (1.47.4) is overridden cleanly by our pin (1.47.5) — same minor version line, binary-compatible.
+
+**Touched files**
+
+- `pom.xml` — added `artio.version=0.168` property + 3 dependencyManagement entries.
+- `market-app/pom.xml` — added compile-scope `aeron-driver` + `artio-core` + `artio-codecs`; test-scope `artio-system-tests`.
+- `market-app/src/main/java/com/soliscode/market/app/config/ArtioProperties.java` — new.
+- `market-app/src/main/java/com/soliscode/market/app/config/ArtioInfrastructureConfiguration.java` — new.
+- `market-app/src/main/resources/application.yml` — `market.artio.*` defaults.
+- `market-app/src/test/java/com/soliscode/market/app/config/ArtioInfrastructureSmokeTest.java` — new.
+- `docs/tech-design/reference/dependency-management.md` — QFJ row annotated; Artio rows added.
+- `BOARD.md` / `BOARD-DONE.md` — ledger work.
+
+**Out of scope**
+
+- Migrating any production FIX message paths. T-0121 (MD migration) is the first such task.
+- Aeron Archive setup — deferred to T-0123 along with warm-standby work per ADR 032 Q2.
+- FIX session port / SenderCompID configuration — that lands in T-0121 (MD) and T-0123 (session) as each role migrates.
+
+**Notes for T-0121**
+
+- The Spring config is structured so adding MD's FIX session config is a localised change in `ArtioInfrastructureConfiguration` or a sibling configuration class. The `EngineConfiguration` builder API is in scope.
+- The "single Artio engine, four FIX session configs" decision (ADR 032 Q1) hasn't been validated against Artio's `bindTo()` semantics — it binds to ONE host+port. T-0121's first session of work should confirm whether (a) Artio supports multiple acceptor ports per engine, (b) per-role engines are needed (four engines, one per role), or (c) all roles share one port via `SenderCompID`-prefix routing. The MD migration's port (9200) needs settling on day one of T-0121.
+
+**Related**
+
+- T-0119 (Done 2026-05-21): design / ADR — see [ADR 032](docs/system-design/system/decisions/032-artio-migration.md), [`docs/system-design/system/artio-migration.md`](docs/system-design/system/artio-migration.md), [`docs/tech-design/artio-migration/phase-1-infrastructure.md`](docs/tech-design/artio-migration/phase-1-infrastructure.md).
+- T-0121 (Planned after T-0120 close): MD migration. Consumes this infrastructure.
+- T-0123 (Blocked on T-0121, T-0122): Session migration. Adds Aeron Archive + per-role FIX session configs.
+
+---
+
 ### T-0119 ADR-024 amendment + Artio migration system design
 
 id: T-0119

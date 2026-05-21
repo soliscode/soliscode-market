@@ -1,7 +1,8 @@
 # BOARD
 
 Next task ID: T-0125
-Last reconciled: 2026-05-21 — twenty-eighth pass: **T-0119 closed → BOARD-DONE.md; T-0120 promoted Blocked → Planned.** Design-only task shipped end-to-end in a single session: (a) ADR-024 amended from "deferred" to "superseded by ADR 032" with refreshed surface inventory (187→215 files, 40-45k→53k LoC, 84→115 system tests, 660→293 tag-access sites recounted under stricter methodology). (b) **ADR 032 — Artio migration** (`docs/system-design/system/decisions/032-artio-migration.md`) — phased two-phase plan; four open questions resolved with rationale: single Artio engine with four FIX session configs (Q1), in-memory `MessageStore` for T-0121 with Aeron Archive deferred to T-0123 (Q2), relay-channel-driven standby for T-0121 with Library/Engine virtual-IP handoff for T-0123 (Q3), field-level parity not byte parity with `Fix44StandardPluginWireParityTest` retiring (Q4). F-038 plugin-contract preservation appendix folded in — external plugin authors do not need their own Artio codegen pipeline; outbound bytes pass through unchanged; inbound custom tags use Artio's `OtfFix` decoder via the existing `parseDialectMdReqExtensions` SPI; `frameForSession` + `PreEncodedRaw*Message` family retire as net deletions. (c) **System-design doc** (`docs/system-design/system/artio-migration.md`) — operational topology, dictionary codegen pipeline, dual-engine window strategy, observability. (d) **Tech-design folder** (`docs/tech-design/artio-migration/`) — eight files including per-task file-level commit lists, test plan with stop-and-report triggers, external-plugin migration note, and metric/log/dashboard transition plan. **ADR numbering note**: started as ADR 031 (next free slot); discovered mid-task that 031-fix-md-strangler-fig.md already existed; renumbered to ADR 032 before publication; all cross-references updated. T-0120 (Artio + Aeron infrastructure scaffolding) promoted from Blocked → Planned since its only blocker (T-0119) is now Done. Linear blocked-by chain still holds: T-0121 → [T-0120]; T-0122 → [T-0121]; T-0123 → [T-0121, T-0122]; T-0124 → [T-0123]. No code changes in this pass. Next task ID stays T-0125.
+Last reconciled: 2026-05-21 — twenty-ninth pass: **T-0120 closed → BOARD-DONE.md; T-0121 promoted Blocked → Planned.** First implementation task of the QFJ → Artio migration shipped end-to-end on branch `T-0120-artio-aeron-infrastructure` (four commits, merged to master) per the per-task git-branching rule in CLAUDE.md. (a) Maven dependencies: pinned `artio.version=0.168` (matches our Aeron 1.47.5 line; Artio 0.168 targets Aeron 1.47.4 upstream and is binary-compatible at the minor-version boundary); added `artio-core` + `artio-codecs` to compile scope in `market-app` plus `aeron-driver` (embedded Media Driver needs the driver jar, not just the client); `artio-system-tests` to test scope; `dependency-management.md` reference doc updated. (b) `ArtioProperties` — `@ConfigurationProperties` record bound to `market.artio.*` with nested `Engine` record. (c) `ArtioInfrastructureConfiguration` — Spring `@Configuration` gated by `market.artio.enabled=true`; provides embedded `MediaDriver` bean (lifecycle-managed; conditional on `external-driver=false`) and `FixEngine` bean (lifecycle-managed; ties to driver's `aeronDirectory`; in-memory persistence per ADR 032 Q2 — `logInbound`/`logOutbound` off to suppress Aeron Archive initialisation). (d) `application.yml` — `market.artio.*` defaults; `enabled: false` so adding the jars doesn't change boot behaviour until T-0121 flips the default. (e) `ArtioInfrastructureSmokeTest` — plain `@Test` boots `MediaDriver` + `FixEngine` bound to an ephemeral port, sends a hand-crafted FIX 4.4 Logon over raw TCP, asserts the engine responds with `35=A`. 3.2 seconds end-to-end. Full reactor `mvn install` + `mvn test` BUILD SUCCESS across all 18 modules with Checkstyle + ErrorProne + NullAway green; no QFJ regression. All 5 acceptance boxes ticked. **Open question flagged for T-0121's first session**: ADR 032 Q1 "single engine, four FIX session configs" needs validation against Artio's `bindTo()` semantics — three possible resolutions captured in the T-0121 task body. No tasks promoted from `## Blocked` other than T-0121 itself. T-0122 / T-0123 / T-0124 chain still intact. Next task ID stays T-0125.
+Previous reconcile: 2026-05-21 — twenty-eighth pass: **T-0119 closed → BOARD-DONE.md; T-0120 promoted Blocked → Planned.** Design-only task shipped end-to-end in a single session: (a) ADR-024 amended from "deferred" to "superseded by ADR 032" with refreshed surface inventory (187→215 files, 40-45k→53k LoC, 84→115 system tests, 660→293 tag-access sites recounted under stricter methodology). (b) **ADR 032 — Artio migration** (`docs/system-design/system/decisions/032-artio-migration.md`) — phased two-phase plan; four open questions resolved with rationale: single Artio engine with four FIX session configs (Q1), in-memory `MessageStore` for T-0121 with Aeron Archive deferred to T-0123 (Q2), relay-channel-driven standby for T-0121 with Library/Engine virtual-IP handoff for T-0123 (Q3), field-level parity not byte parity with `Fix44StandardPluginWireParityTest` retiring (Q4). F-038 plugin-contract preservation appendix folded in — external plugin authors do not need their own Artio codegen pipeline; outbound bytes pass through unchanged; inbound custom tags use Artio's `OtfFix` decoder via the existing `parseDialectMdReqExtensions` SPI; `frameForSession` + `PreEncodedRaw*Message` family retire as net deletions. (c) **System-design doc** (`docs/system-design/system/artio-migration.md`) — operational topology, dictionary codegen pipeline, dual-engine window strategy, observability. (d) **Tech-design folder** (`docs/tech-design/artio-migration/`) — eight files including per-task file-level commit lists, test plan with stop-and-report triggers, external-plugin migration note, and metric/log/dashboard transition plan. **ADR numbering note**: started as ADR 031 (next free slot); discovered mid-task that 031-fix-md-strangler-fig.md already existed; renumbered to ADR 032 before publication; all cross-references updated. T-0120 (Artio + Aeron infrastructure scaffolding) promoted from Blocked → Planned since its only blocker (T-0119) is now Done. Linear blocked-by chain still holds: T-0121 → [T-0120]; T-0122 → [T-0121]; T-0123 → [T-0121, T-0122]; T-0124 → [T-0123]. No code changes in this pass. Next task ID stays T-0125.
 Previous reconcile: 2026-05-21 — twenty-seventh pass: **QFJ → Artio migration spec filed (T-0119 through T-0124).** ADR-024 promoted from "deferred" to "active" — the HA-topology re-open trigger and the T-0115 latency anchor combine to make migration the right next step rather than continuing to shave the QFJ send path. Two-phase plan: **Phase 1 (T-0120 → T-0121 → T-0122) migrates the market-data layer first** (lowest blast radius, best perf proof point: validate the binary-venue 50–200 µs anchor on `MarketDataLatencyIT` before committing the session-layer rewrite). **Phase 2 (T-0123 → T-0124) migrates the session layer (OE + Admin + DropCopy) all-at-once** per ADR-024's "Why big-bang, not gradual" guidance — the warning is against permanent partial migration, not against phased risk-managed sequencing. T-0119 (design / ADR) ships first as the prerequisite for everything else; it includes an external-plugin-support appendix documenting that F-038's `MdFixFormatPlugin` SPI survives the migration with two net simplifications (`frameForSession` and the `PreEncodedRaw*Message` family retire — Artio owns framing) and that external plugin authors do not need their own Artio codegen pipeline (outbound bytes pass through; inbound custom tags use Artio's `OtfFix` on-the-fly decoder via the existing `parseDialectMdReqExtensions` SPI). T-0115 (QFJ writer-thread shave) stays in `## Planned` as a fallback — to be deprioritised or descoped on T-0121 close based on whether the Artio path delivers the latency win. Total estimate: ~21–28 focused sessions, consistent with ADR-024's 19–25 week guidance. T-0120–T-0124 filed under `## Blocked` with linear blocked-by chain. No tasks promoted from `## Blocked` in this pass. Next task ID bumped to T-0125.
 Previous reconcile: 2026-05-21 — twenty-sixth pass: **T-0117 closed → BOARD-DONE.md.** F-038 broker-pipeline integration for venue-wide `SystemEvent` matching events — the last T-0110 §10 risk #2 sibling. With T-0117 done, every `MatchingEventCodec` sub-type (`0x01`/`0x02`/`0x03`/`0x04`/`0x05`) is now fully implemented. (a) `MatchingEventCodec` `0x05` slot activated — `encodeSystemEvent(...)` + decode dispatch, `SYSTEM_EVENT_BODY_BYTES = 13` (subType:1 | eventCode:4 | eventTimeNanos:8 — no instrumentId, venue-wide). (b) `MdFixSubscriptionRegistry.uniqueSessionSubscribers()` — new volatile CoW-maintained dedup view holding exactly one `SubscriberSnapshot` per unique session, regardless of how many instruments the session subscribes to. Maintained on subscribe / unsubscribe (only drops when session has no remaining subs) / removeSession. (c) `MdFixEventDispatcher.dispatchSystemEvent` iterates the unique-session view, skips PENDING_SNAPSHOT, encodes via `plugin.encodeTradingSessionStatusBody` once per plugin per dispatch, offers a frame slot with new `MSG_TYPE_TRADING_SESSION_STATUS = 'h'`. (d) `MdFixAcceptorBridge.onSystemEvent` override + `SystemEventFlyweight` — implements `TradingSessionStatusEvent`, applies SBE→FIX 340 mapping at the flyweight (`1 SESSION_START→'4' PreOpen`, `2 SESSION_END→'3' Closed`, `3 MARKET_OPEN→'2' Open`, `4 MARKET_CLOSE→'3' Closed`, `5 MARKET_STATE_CHANGE→'6' RequestRejected`). (e) `RelayMatchingEventPublisher.onSystemEvent` encodes via the codec + publishes `MATCHING_EVENT` frame (instrumentId=0, venue-wide). (f) New `PreEncodedRawTradingSessionStatusMessage` wired into `MdFixWriter.processSlot` mirroring `PreEncodedRawSecurityStatusMessage`. (g) Tests: 2 codec round-trip + reject; 3 bridge (venue-wide one-per-session fan-out, PENDING skip, full SBE→FIX 340 mapping); 1 relay topology end-to-end primary→standby→35=h. Full reactor `mvn install` BUILD SUCCESS across all 18 modules with Checkstyle + ErrorProne + NullAway green, no suppressions; `mvn test` green; perf-IT triad (`BrokerPathLatencyIT`, `HotPathAllocationProfilingIT`, `MarketDataLatencyIT`) — 8/8 pass, no regression vs T-0035/T-0113/T-0116/T-0118 baseline. All 7 acceptance boxes ticked. **F-038 broker-pipeline is now complete for all matching events** — every `MatchingEventListener` callback has an end-to-end primary → relay → standby → FIX wire path. No tasks promoted from `## Blocked`. Next task ID stays T-0119.
 Previous reconcile: 2026-05-21 — twenty-fifth pass: **T-0116 closed → BOARD-DONE.md.** F-038 broker-pipeline integration for `Trade` matching events. (a) `MatchingEventCodec` `0x03` slot activated — `encodeTrade(...)` + decode dispatch, `TRADE_BODY_BYTES = 38`. (b) `MdFixAcceptorBridge.onTrade` listener override + new `TradeFlyweight` nested class (allocation-free; `EMPTY_FILL` sentinel for legacy `fill()` accessor). (c) `TradePrintEvent` SPI extended with `default long price()` / `default long quantity()` primitive accessors; `Fix44StandardPlugin.encodeTradePrintBody` reads via the primitives to keep the matching-dispatch path off the `FillEvent` record dereference. (d) `RelayMatchingEventPublisher.onTrade` encodes via the codec + publishes `MATCHING_EVENT` frame (frame `seq` = `tradeId` for monotonic stamping). (e) Tests: 3 codec round-trip + reject; 3 bridge dispatch/skip/no-op; 1 relay topology end-to-end primary→standby→35=X wire-parity; new `MatchingThreadHotPath.fanOutTrade` JMH `@Benchmark`. `HotPathAllocationProfilingIT` updated to loop over all `RunResult`s — both `fanOut` (BookDelta) and `fanOutTrade` clear the `< 1.0 B/op` operational floor. Full reactor `mvn install` BUILD SUCCESS across all 18 modules with Checkstyle + ErrorProne + NullAway green, no suppressions added; `mvn test` green; perf-IT triad (`BrokerPathLatencyIT`, `HotPathAllocationProfilingIT`, `MarketDataLatencyIT`) — 8/8 pass, no regression vs T-0035 / T-0113 / T-0118 baseline. All 7 acceptance boxes ticked. **The only `MatchingEventCodec` sub-type still unsupported is `0x05` (SystemEvent) — T-0117 remains the last open T-0110 §10 risk #2 sibling.** No tasks promoted from `## Blocked`. Next task ID stays T-0119.
@@ -53,6 +54,7 @@ Completed feature history is in git log and [`docs/tech-design/features/`](docs/
 ## In Progress
 
 ---
+
 
 ### T-0018 RFS (Request for Stream) market model — design and feature definition
 
@@ -195,48 +197,63 @@ Implementation is a follow-on task, blocked on completed and reviewed design doc
 
 ---
 
-### T-0120 Artio + Aeron infrastructure scaffolding
+### T-0121 Migrate market-data layer to Artio + validate perf
 
-id: T-0120
-feature: none (cross-cutting infrastructure)
-component: C-APP, C-MARKETDATA, C-SESSION
-tags: artio, aeron, fix-engine, migration, infrastructure
+id: T-0121
+feature: F-038 (FIX Market Data Plugins)
+component: C-MARKETDATA
+tags: artio, fix-engine, migration, market-data, fix-md-plugins, feature-038, performance
 blocked-by: []
 created: 2026-05-21
-updated: 2026-05-21 (T-0119 closed; promoted Blocked → Planned)
+updated: 2026-05-21 (T-0120 closed; promoted Blocked → Planned)
 
-**Origin.** Phase 1 / step 1 of the Artio migration (see T-0119 design package, now closed). Per the resolved design: single Aeron Media Driver + single Artio engine; in-memory `MessageStore` for Phase 1; Aeron Archive deferred to T-0123 with the warm-standby work. T-0120 brings up the shared infrastructure that T-0121 (MD migration) and T-0123 (session migration) consume. No FIX functionality migrates here — this task just verifies the new toolchain boots, accepts a Logon, and co-exists with the existing QFJ acceptors in the same JVM without interference. Full file-level commit list at [`docs/tech-design/artio-migration/phase-1-infrastructure.md`](docs/tech-design/artio-migration/phase-1-infrastructure.md).
+**Origin.** Phase 1 / step 2 — the "first task" of the market-data migration per the spec discussion (2026-05-21). MD is migrated first because it has the lowest blast radius (1 acceptor, simplest message types, no order-entry impact) and the best perf proof point (the latency target lives on this path). The perf validation is part of the acceptance bar — if T-0121 ships and p99 doesn't drop into the 200 µs–1 ms band, the case for Phase 2 (T-0123) weakens significantly and the user must re-decide before T-0123 starts.
 
 **Scope**
 
-- Add `io.aeron:aeron-driver`, `io.aeron:aeron-client`, `uk.co.real-logic:artio-core`, `artio-codecs` to `pom.xml` dependency management.
-- Wire an Aeron Media Driver in `market-app` with a managed-lifecycle Spring bean (embedded driver for dev/test, external driver for prod via `market.artio.external-driver=true`).
-- Add an `ArtioInfrastructureConfiguration` Spring config + `ArtioProperties` (`market.artio.*`) that brings up an empty Artio engine (in-memory `MessageStore`; no FIX sessions yet — those land in T-0121 / T-0123).
-- Build-and-test docs updated; `ArtioInfrastructureSmokeTest` wires an Artio acceptor + an Artio TestKit initiator and verifies a Logon round-trip.
+- Replace `MarketDataFIXAcceptor` (QFJ `Application`) with an Artio acceptor.
+- Migrate `MdFixWriterPool` / `MdFixWriter` to Artio's session library — direct write to an outbound `DirectBuffer`, eliminating `Session.sendToTarget → Message.toString → checksum → socket write` (the T-0115 hot path).
+- Migrate the F-038 plugin SPI per T-0119's appendix: plugins continue to produce raw FIX wire bytes; `frameForSession` retires (Artio owns framing); `PreEncodedRawIncrementalRefreshMessage` / `PreEncodedRawSnapshotMessage` / `PreEncodedRawSecurityStatusMessage` / `PreEncodedRawTradingSessionStatusMessage` retire (Artio's outbound buffer write replaces them). **Preserve the splice-offset MDReqID injection** — that's the per-subscriber rewrite point.
+- Migrate `MdFixAcceptorBridge` session-callback wiring (`onLogon` / `onLogout` / `onSubscribe` / `onUnsubscribe`) to Artio's session handler.
+- Migrate `MdFixSubscriptionRegistry` (no QFJ touchpoint today — should be a no-op).
+- Migrate `SessionDialectResolver` + `MdFixPluginRegistry` (plugin SPI + dictionary handling). Plugin `dictionarySource()` becomes a validation reference, not a runtime decoder generator.
+- Migrate `MarketDataTestClient` (test-support) to an Artio initiator.
+- Rewire all `market-marketdata` unit tests, the relay topology ITs, and `MarketDataLatencyIT`.
+
+**Open question to settle in T-0121's first session.** T-0120's close note flagged that the ADR 032 Q1 decision ("single Artio engine, four FIX session configs") hasn't been validated against Artio's `bindTo()` semantics — `EngineConfiguration.bindTo(host, port)` binds to ONE host+port. Three possible resolutions: (a) Artio supports multiple acceptor sockets per engine via a different API path; (b) per-role engines (four engines, one per role); (c) all roles share one port via `SenderCompID`-prefix routing. Settle this before writing the MD acceptor code; the MD port (9200) needs picking on day one of T-0121.
 
 **Acceptance**
 
-- [ ] Aeron Media Driver lifecycle wired into Spring boot/destroy.
-- [ ] Artio engine starts and accepts a Logon from an Artio TestKit initiator.
-- [ ] Full reactor build green with the new dependencies; no Checkstyle/ErrorProne/NullAway regressions.
-- [ ] `ArtioInfrastructureSmokeTest` passes.
-- [ ] No regression on existing QFJ-based unit / system / perf tests (Aeron Media Driver + empty Artio engine running alongside QFJ doesn't break anything).
+- [ ] Zero `quickfix.*` references in `market-marketdata/src/main`.
+- [ ] All `market-marketdata` unit tests pass under the migrated path.
+- [ ] `ChronicleRelayTopologyIntegrationTest` passes (primary→relay→standby→FIX wire for 35=W/X/f/h).
+- [ ] `MarketDataLatencyIT.md.snapshot-rtt` **p99 ≤ 1.0 ms; p50 ≤ 500 µs** (the T-0115 acceptance bar). Stretch goal: **p99 ≤ 200 µs** (the binary-venue anchor from `performance-targets.md §4.5`).
+- [ ] `HotPathAllocationProfilingIT` still reports `< 1.0 B/op` on matching-dispatch + relay-drain.
+- [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules.
+- [ ] `mvn test` green across all 18 modules — the session/admin/dropcopy layers still on QFJ continue to pass.
+- [ ] Dual-engine integration smoke test: a session-layer QFJ logon and an MD-layer Artio logon co-exist in the same JVM without interference.
+- [ ] At least one external dialect plugin in the test corpus exercises the OTF inbound path (custom tags walked through `parseDialectMdReqExtensions` over a `DirectBuffer` slice) to validate T-0119's appendix claim empirically before T-0123 starts.
 
 **Out of scope**
 
-- Migrating any production FIX message paths. T-0120 is infrastructure-only.
-- Aeron Archive setup — deferred to T-0123 along with warm-standby work.
-- FIX session port / SenderCompID configuration — that lands in T-0121 (MD) and T-0123 (session) as each role migrates.
+- Session layer / admin / drop copy — still on QFJ until Phase 2 (T-0123).
+- Removing QFJ from the dependency graph (T-0124).
+- The Phase 1 cleanup of dead QFJ MD code (T-0122).
+
+**Stop-and-report condition**
+
+If the p99 acceptance bar above is not met by the end of the migration, **stop and report** before declaring T-0121 closed. The perf claim is the entire justification for Phase 2; descoping it silently would invalidate the strategic rationale captured in ADR-024 and T-0119.
 
 **Estimate**
 
-~2–3 sessions.
+~4–6 sessions (the MD slice of ADR-024's 19–25 week total).
 
 **Related**
 
-- T-0119 (Done 2026-05-21): the design / ADR work this task consumes. See [ADR 032](docs/system-design/system/decisions/032-artio-migration.md), [`docs/system-design/system/artio-migration.md`](docs/system-design/system/artio-migration.md), [`docs/tech-design/artio-migration/`](docs/tech-design/artio-migration/).
-- T-0121: consumes the infrastructure for the market-data migration.
-- T-0123: consumes the infrastructure for the session-layer migration.
+- T-0119 (Done 2026-05-21): design / ADR — see [ADR 032](docs/system-design/system/decisions/032-artio-migration.md), [`docs/system-design/system/artio-migration.md`](docs/system-design/system/artio-migration.md), [`docs/tech-design/artio-migration/phase-1-marketdata.md`](docs/tech-design/artio-migration/phase-1-marketdata.md).
+- T-0120 (Done 2026-05-21): Aeron + Artio infrastructure scaffolding — this task consumes it.
+- T-0115 (Planned): QFJ writer-thread shave — fallback path. On T-0121 close (perf bar met) T-0115 should be re-decided (likely descoped). On T-0121 fail (perf bar missed) T-0115 returns to the critical path.
+- T-0122: Phase 1 cleanup task that runs after T-0121 stabilises.
 
 ---
 
@@ -855,64 +872,6 @@ Session-level features that real venues require but are either delegated to QFJ 
 ---
 
 ## Blocked
-
----
-
-### T-0121 Migrate market-data layer to Artio + validate perf
-
-id: T-0121
-feature: F-038 (FIX Market Data Plugins)
-component: C-MARKETDATA
-tags: artio, fix-engine, migration, market-data, fix-md-plugins, feature-038, performance
-blocked-by: [T-0120]
-created: 2026-05-21
-updated: 2026-05-21
-
-**Origin.** Phase 1 / step 2 — the "first task" of the market-data migration per the spec discussion (2026-05-21). MD is migrated first because it has the lowest blast radius (1 acceptor, simplest message types, no order-entry impact) and the best perf proof point (the latency target lives on this path). The perf validation is part of the acceptance bar — if T-0121 ships and p99 doesn't drop into the 200 µs–1 ms band, the case for Phase 2 (T-0123) weakens significantly and the user must re-decide before T-0123 starts.
-
-**Scope**
-
-- Replace `MarketDataFIXAcceptor` (QFJ `Application`) with an Artio acceptor.
-- Migrate `MdFixWriterPool` / `MdFixWriter` to Artio's session library — direct write to an outbound `DirectBuffer`, eliminating `Session.sendToTarget → Message.toString → checksum → socket write` (the T-0115 hot path).
-- Migrate the F-038 plugin SPI per T-0119's appendix: plugins continue to produce raw FIX wire bytes; `frameForSession` retires (Artio owns framing); `PreEncodedRawIncrementalRefreshMessage` / `PreEncodedRawSnapshotMessage` / `PreEncodedRawSecurityStatusMessage` / `PreEncodedRawTradingSessionStatusMessage` retire (Artio's outbound buffer write replaces them). **Preserve the splice-offset MDReqID injection** — that's the per-subscriber rewrite point.
-- Migrate `MdFixAcceptorBridge` session-callback wiring (`onLogon` / `onLogout` / `onSubscribe` / `onUnsubscribe`) to Artio's session handler.
-- Migrate `MdFixSubscriptionRegistry` (no QFJ touchpoint today — should be a no-op).
-- Migrate `SessionDialectResolver` + `MdFixPluginRegistry` (plugin SPI + dictionary handling). Plugin `dictionarySource()` becomes a validation reference, not a runtime decoder generator.
-- Migrate `MarketDataTestClient` (test-support) to an Artio initiator.
-- Rewire all `market-marketdata` unit tests, the relay topology ITs, and `MarketDataLatencyIT`.
-
-**Acceptance**
-
-- [ ] Zero `quickfix.*` references in `market-marketdata/src/main`.
-- [ ] All `market-marketdata` unit tests pass under the migrated path.
-- [ ] `ChronicleRelayTopologyIntegrationTest` passes (primary→relay→standby→FIX wire for 35=W/X/f/h).
-- [ ] `MarketDataLatencyIT.md.snapshot-rtt` **p99 ≤ 1.0 ms; p50 ≤ 500 µs** (the T-0115 acceptance bar). Stretch goal: **p99 ≤ 200 µs** (the binary-venue anchor from `performance-targets.md §4.5`).
-- [ ] `HotPathAllocationProfilingIT` still reports `< 1.0 B/op` on matching-dispatch + relay-drain.
-- [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules.
-- [ ] `mvn test` green across all 18 modules — the session/admin/dropcopy layers still on QFJ continue to pass.
-- [ ] Dual-engine integration smoke test: a session-layer QFJ logon and an MD-layer Artio logon co-exist in the same JVM without interference.
-- [ ] At least one external dialect plugin in the test corpus exercises the OTF inbound path (custom tags walked through `parseDialectMdReqExtensions` over a `DirectBuffer` slice) to validate T-0119's appendix claim empirically before T-0123 starts.
-
-**Out of scope**
-
-- Session layer / admin / drop copy — still on QFJ until Phase 2 (T-0123).
-- Removing QFJ from the dependency graph (T-0124).
-- The Phase 1 cleanup of dead QFJ MD code (T-0122).
-
-**Stop-and-report condition**
-
-If the p99 acceptance bar above is not met by the end of the migration, **stop and report** before declaring T-0121 closed. The perf claim is the entire justification for Phase 2; descoping it silently would invalidate the strategic rationale captured in ADR-024 and T-0119.
-
-**Estimate**
-
-~4–6 sessions (the MD slice of ADR-024's 19–25 week total).
-
-**Related**
-
-- T-0119 (Planned): design / ADR prerequisite.
-- T-0120 (Blocked): infrastructure prerequisite.
-- T-0115 (Planned): QFJ writer-thread shave — fallback path. On T-0121 close (perf bar met) T-0115 should be re-decided (likely descoped). On T-0121 fail (perf bar missed) T-0115 returns to the critical path.
-- T-0122: Phase 1 cleanup task that runs after T-0121 stabilises.
 
 ---
 

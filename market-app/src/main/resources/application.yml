@@ -116,6 +116,27 @@ market:
     # subscriber set is multi-dialect.
     default-dialect: fix.4.4.standard
 
+  # T-0120 / ADR 032 — Artio FIX engine infrastructure. Disabled by default
+  # so adding the Artio + Aeron jars doesn't change the venue's boot
+  # behaviour. Tests that need the infrastructure enable it explicitly
+  # (e.g., ArtioInfrastructureSmokeTest). T-0121 (MD migration) flips this
+  # default to `true` for the venue.
+  artio:
+    enabled: false
+    # When true, skip the embedded Media Driver and connect to an
+    # externally-launched driver via `aeron-directory`. Production
+    # deployments typically externalise the driver so a driver crash
+    # doesn't take down the JVM.
+    external-driver: false
+    # Empty ⇒ Aeron picks its default temp directory.
+    aeron-directory: ""
+    # SHARED (dev/test default) | DEDICATED (prod default for low latency).
+    media-driver-threading-mode: SHARED
+    engine:
+      acceptor-bind-host: 0.0.0.0
+      # in-memory (T-0121 default) | aeron-archive (T-0123 warm-standby).
+      message-store: in-memory
+
   transport:
     type: IN_PROCESS
     inbound-queue-capacity: 4096
