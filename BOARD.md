@@ -54,6 +54,51 @@ Completed feature history is in git log and [`docs/tech-design/features/`](docs/
 
 ---
 
+### T-0120 Artio + Aeron infrastructure scaffolding
+
+id: T-0120
+feature: none (cross-cutting infrastructure)
+component: C-APP, C-MARKETDATA, C-SESSION
+tags: artio, aeron, fix-engine, migration, infrastructure
+blocked-by: []
+created: 2026-05-21
+updated: 2026-05-21 (started on branch T-0120-artio-aeron-infrastructure)
+
+**Origin.** Phase 1 / step 1 of the Artio migration (see T-0119 design package, now closed). Per the resolved design: single Aeron Media Driver + single Artio engine; in-memory `MessageStore` for Phase 1; Aeron Archive deferred to T-0123 with the warm-standby work. T-0120 brings up the shared infrastructure that T-0121 (MD migration) and T-0123 (session migration) consume. No FIX functionality migrates here — this task just verifies the new toolchain boots, accepts a Logon, and co-exists with the existing QFJ acceptors in the same JVM without interference. Full file-level commit list at [`docs/tech-design/artio-migration/phase-1-infrastructure.md`](docs/tech-design/artio-migration/phase-1-infrastructure.md).
+
+**Scope**
+
+- Add `io.aeron:aeron-driver`, `io.aeron:aeron-client`, `uk.co.real-logic:artio-core`, `artio-codecs` to `pom.xml` dependency management.
+- Wire an Aeron Media Driver in `market-app` with a managed-lifecycle Spring bean (embedded driver for dev/test, external driver for prod via `market.artio.external-driver=true`).
+- Add an `ArtioInfrastructureConfiguration` Spring config + `ArtioProperties` (`market.artio.*`) that brings up an empty Artio engine (in-memory `MessageStore`; no FIX sessions yet — those land in T-0121 / T-0123).
+- Build-and-test docs updated; `ArtioInfrastructureSmokeTest` wires an Artio acceptor + an Artio TestKit initiator and verifies a Logon round-trip.
+
+**Acceptance**
+
+- [ ] Aeron Media Driver lifecycle wired into Spring boot/destroy.
+- [ ] Artio engine starts and accepts a Logon from an Artio TestKit initiator.
+- [ ] Full reactor build green with the new dependencies; no Checkstyle/ErrorProne/NullAway regressions.
+- [ ] `ArtioInfrastructureSmokeTest` passes.
+- [ ] No regression on existing QFJ-based unit / system / perf tests (Aeron Media Driver + empty Artio engine running alongside QFJ doesn't break anything).
+
+**Out of scope**
+
+- Migrating any production FIX message paths. T-0120 is infrastructure-only.
+- Aeron Archive setup — deferred to T-0123 along with warm-standby work.
+- FIX session port / SenderCompID configuration — that lands in T-0121 (MD) and T-0123 (session) as each role migrates.
+
+**Estimate**
+
+~2–3 sessions.
+
+**Related**
+
+- T-0119 (Done 2026-05-21): the design / ADR work this task consumes. See [ADR 032](docs/system-design/system/decisions/032-artio-migration.md), [`docs/system-design/system/artio-migration.md`](docs/system-design/system/artio-migration.md), [`docs/tech-design/artio-migration/`](docs/tech-design/artio-migration/).
+- T-0121: consumes the infrastructure for the market-data migration.
+- T-0123: consumes the infrastructure for the session-layer migration.
+
+---
+
 ### T-0018 RFS (Request for Stream) market model — design and feature definition
 
 id: T-0018
@@ -195,50 +240,6 @@ Implementation is a follow-on task, blocked on completed and reviewed design doc
 
 ---
 
-### T-0120 Artio + Aeron infrastructure scaffolding
-
-id: T-0120
-feature: none (cross-cutting infrastructure)
-component: C-APP, C-MARKETDATA, C-SESSION
-tags: artio, aeron, fix-engine, migration, infrastructure
-blocked-by: []
-created: 2026-05-21
-updated: 2026-05-21 (T-0119 closed; promoted Blocked → Planned)
-
-**Origin.** Phase 1 / step 1 of the Artio migration (see T-0119 design package, now closed). Per the resolved design: single Aeron Media Driver + single Artio engine; in-memory `MessageStore` for Phase 1; Aeron Archive deferred to T-0123 with the warm-standby work. T-0120 brings up the shared infrastructure that T-0121 (MD migration) and T-0123 (session migration) consume. No FIX functionality migrates here — this task just verifies the new toolchain boots, accepts a Logon, and co-exists with the existing QFJ acceptors in the same JVM without interference. Full file-level commit list at [`docs/tech-design/artio-migration/phase-1-infrastructure.md`](docs/tech-design/artio-migration/phase-1-infrastructure.md).
-
-**Scope**
-
-- Add `io.aeron:aeron-driver`, `io.aeron:aeron-client`, `uk.co.real-logic:artio-core`, `artio-codecs` to `pom.xml` dependency management.
-- Wire an Aeron Media Driver in `market-app` with a managed-lifecycle Spring bean (embedded driver for dev/test, external driver for prod via `market.artio.external-driver=true`).
-- Add an `ArtioInfrastructureConfiguration` Spring config + `ArtioProperties` (`market.artio.*`) that brings up an empty Artio engine (in-memory `MessageStore`; no FIX sessions yet — those land in T-0121 / T-0123).
-- Build-and-test docs updated; `ArtioInfrastructureSmokeTest` wires an Artio acceptor + an Artio TestKit initiator and verifies a Logon round-trip.
-
-**Acceptance**
-
-- [ ] Aeron Media Driver lifecycle wired into Spring boot/destroy.
-- [ ] Artio engine starts and accepts a Logon from an Artio TestKit initiator.
-- [ ] Full reactor build green with the new dependencies; no Checkstyle/ErrorProne/NullAway regressions.
-- [ ] `ArtioInfrastructureSmokeTest` passes.
-- [ ] No regression on existing QFJ-based unit / system / perf tests (Aeron Media Driver + empty Artio engine running alongside QFJ doesn't break anything).
-
-**Out of scope**
-
-- Migrating any production FIX message paths. T-0120 is infrastructure-only.
-- Aeron Archive setup — deferred to T-0123 along with warm-standby work.
-- FIX session port / SenderCompID configuration — that lands in T-0121 (MD) and T-0123 (session) as each role migrates.
-
-**Estimate**
-
-~2–3 sessions.
-
-**Related**
-
-- T-0119 (Done 2026-05-21): the design / ADR work this task consumes. See [ADR 032](docs/system-design/system/decisions/032-artio-migration.md), [`docs/system-design/system/artio-migration.md`](docs/system-design/system/artio-migration.md), [`docs/tech-design/artio-migration/`](docs/tech-design/artio-migration/).
-- T-0121: consumes the infrastructure for the market-data migration.
-- T-0123: consumes the infrastructure for the session-layer migration.
-
----
 
 ### T-0114 BrokerPathBenchmark — full broker → bridge → MdFixWriterPool JMH coverage
 
