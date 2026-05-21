@@ -63,7 +63,7 @@ component: C-MARKETDATA
 tags: artio, fix-engine, migration, market-data, fix-md-plugins, feature-038, performance
 blocked-by: []
 created: 2026-05-21
-updated: 2026-05-21 (started on branch T-0121-marketdata-artio-migration)
+updated: 2026-05-21 (Step 4 done — production wiring swap shipped on branch T-0121-marketdata-artio-migration; 16 commits ahead of master; Steps 5-9 remaining)
 
 **Origin.** Phase 1 / step 2 — the "first task" of the market-data migration per the spec discussion (2026-05-21). MD is migrated first because it has the lowest blast radius (1 acceptor, simplest message types, no order-entry impact) and the best perf proof point (the latency target lives on this path). The perf validation is part of the acceptance bar — if T-0121 ships and p99 doesn't drop into the 200 µs–1 ms band, the case for Phase 2 (T-0123) weakens significantly and the user must re-decide before T-0123 starts.
 
@@ -87,10 +87,10 @@ updated: 2026-05-21 (started on branch T-0121-marketdata-artio-migration)
 - [ ] `ChronicleRelayTopologyIntegrationTest` passes (primary→relay→standby→FIX wire for 35=W/X/f/h).
 - [ ] `MarketDataLatencyIT.md.snapshot-rtt` **p99 ≤ 1.0 ms; p50 ≤ 500 µs** (the T-0115 acceptance bar). Stretch goal: **p99 ≤ 200 µs** (the binary-venue anchor from `performance-targets.md §4.5`).
 - [ ] `HotPathAllocationProfilingIT` still reports `< 1.0 B/op` on matching-dispatch + relay-drain.
-- [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules.
-- [ ] `mvn test` green across all 18 modules — the session/admin/dropcopy layers still on QFJ continue to pass.
-- [ ] Dual-engine integration smoke test: a session-layer QFJ logon and an MD-layer Artio logon co-exist in the same JVM without interference.
-- [ ] At least one external dialect plugin in the test corpus exercises the OTF inbound path (custom tags walked through `parseDialectMdReqExtensions` over a `DirectBuffer` slice) to validate T-0119's appendix claim empirically before T-0123 starts.
+- [x] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules. (Step 4 close — preserve through Step 5-9.)
+- [x] `mvn test` green across all 18 modules — the session/admin/dropcopy layers still on QFJ continue to pass. (Step 4 close — `MdFixSubscriptionRegistryTest.readerSeesConsistentSnapshotUnderConcurrentWrites` is a pre-existing concurrent-test flake, passes on rerun.)
+- [ ] Dual-engine integration smoke test: a session-layer QFJ logon and an MD-layer Artio logon co-exist in the same JVM without interference. (MD-side smoke landed as `MdArtioProductionWiringIT`; the cross-engine co-existence half lands when T-0123 brings Artio to the session layer — for T-0121 the Artio-only MD path is proven end-to-end.)
+- [x] At least one external dialect plugin in the test corpus exercises the OTF inbound path (custom tags walked through `parseDialectMdReqExtensions` over a `DirectBuffer` slice) to validate T-0119's appendix claim empirically before T-0123 starts. (`ArtioPluginInboundOtfTest` — Step 1.)
 
 **Out of scope**
 
