@@ -8,6 +8,65 @@ Dependency reconciliation (per CLAUDE.md §"How to work a task"): after appendin
 
 ## Done
 
+### T-0119 ADR-024 amendment + Artio migration system design
+
+id: T-0119
+feature: none (cross-cutting infrastructure)
+component: C-SESSION, C-MARKETDATA, C-APP
+tags: artio, fix-engine, migration, system-design, adr, ha-topology
+blocked-by: []
+created: 2026-05-21
+updated: 2026-05-21 (closed)
+
+**Closed.** Design-only task. ADR-024 amended from "deferred" to "superseded by ADR 032"; new migration ADR + system-design doc + tech-design folder shipped end-to-end. The four open questions from the original spec were resolved with rationale captured in ADR 032; the F-038 plugin-contract preservation appendix is folded into ADR 032's appendix. No code changes.
+
+**What shipped**
+
+- **ADR-024 amendment** (`docs/system-design/system/decisions/024-fix-engine-defer-artio-migration.md`). New `Update — 2026-05-21 — Migration activated; this ADR superseded` section. Refreshed surface inventory (was 187 files / 40–45 k LoC; now 215 files / ~53 k LoC). Per-module breakdown: `market-system-tests` 109, `market-session` 49, `market-marketdata` 21, `market-perf-tests` 13, `market-test-support` 10, `market-container-tests` 5, `market-admin` 5, `market-api` 2, `market-app` 1. System tests dependent on `FixTestClient` refreshed from 84 to 115. Inbound tag-access call sites recounted at 293 (the original 660 was inclusive of all FIX-context getters; the new figure walks `quickfix.Message`-shaped expressions only). The 19–25-week migration estimate stands.
+- **ADR 032 — Artio migration** (`docs/system-design/system/decisions/032-artio-migration.md`). Two-phase plan: Phase 1 (T-0120 → T-0121 → T-0122) migrates the market-data layer; Phase 2 (T-0123 → T-0124) migrates the session layer all-at-once. Documents the four resolved open questions: (1) single Artio engine with four FIX session configs — blast-radius isolation between engines is illusory in a shared JVM; (2) in-memory `MessageStore` for T-0121, Aeron Archive deferred to T-0123 along with warm-standby work; (3) Path A (relay-channel-driven standby) for T-0121, Path B (Artio Library/Engine handoff with virtual-IP) for T-0123 as the HA-topology closure gate; (4) field-level parity, not byte parity — `Fix44StandardPluginWireParityTest` retires in T-0121. F-038 plugin-contract preservation appendix is included: external plugin authors do not need a per-plugin Artio codegen pipeline; outbound bytes pass through unchanged; inbound custom tags walk through Artio's `OtfFix` decoder via the existing `parseDialectMdReqExtensions` SPI; `frameForSession` and the `PreEncodedRaw*Message` family retire as net deletions.
+- **System-design doc** (`docs/system-design/system/artio-migration.md`). Operational + topology view: Aeron Media Driver lifecycle (embedded vs. external), Artio engine layout (single engine, four FIX sessions on ports 9100/9200/9300/9400 for OE/MD/DC/Admin), dictionary codegen pipeline (Artio's `artio-codec-generation-plugin` plugs into Maven build alongside existing SBE codegen; FIX 4.4 dictionary baked at compile time; OTF decoder for plugin-specific custom tags at runtime), wire-byte parity strategy (field parity not byte parity; what we promise and what we don't), parity-testing approach for the dual-engine window, failover-behavior table by phase, observability + alerting plan.
+- **Tech-design folder** (`docs/tech-design/artio-migration/`). Eight files: `_index.md`, `phase-1-infrastructure.md` (T-0120 file-level commits), `phase-1-marketdata.md` (T-0121 file-level commits — delete the four `PreEncodedRaw*Message` classes + `PreEncodedRawBodyAssembler` + `Fix44StandardPluginWireParityTest`; rewrite MD acceptor / writer / writer-pool / bridge / subscriber / dialect-resolver against Artio; rewire 70+ unit tests + relay topology ITs; add `ArtioPluginInboundOtfTest` + `ArtioQfjFieldParityTest`), `phase-1-cleanup.md` (T-0122), `phase-2-session.md` (T-0123 file-level commits — rewrite `MarketAcceptor` / `SessionHandler` / `FIXTranslator` / 7 outbound builders / Admin / DropCopy / `FixTestClient` against Artio; 293 inbound tag-access sites rewired; 115 system tests rewired; HA-topology smoke test as closure gate), `phase-2-dependency-drop.md` (T-0124), `test-plan.md` (cross-cutting regression strategy + stop-and-report triggers), `external-plugin-migration-note.md` (audience: external `MdFixFormatPlugin` authors — what stays, what simplifies, what's one workflow change), `observability.md` (metric naming `market.fix.*` → `market.artio.*` + Aeron driver metrics + dashboard transitions + dual-engine alerts).
+
+**Acceptance criteria**
+
+- [x] ADR-024 amendment merged (status flipped from "deferred" to "superseded by ADR 032"; triggering reason captured — HA-topology + binary-venue latency anchor together).
+- [x] New migration ADR (`032-artio-migration.md`) merged.
+- [x] `docs/system-design/system/artio-migration.md` written.
+- [x] `docs/tech-design/artio-migration/` directory with file-level commit list per phase — eight files including the external-plugin-author migration note and observability plan.
+- [x] Surface inventory in ADR-024 refreshed (current `quickfix.*` import count, current LoC estimate, refreshed system-test + tag-access counts).
+- [x] **External-plugin-support appendix** present in the migration ADR (ADR 032 §"Appendix — F-038 plugin contract preservation") — covers the capability table, the OTF inbound pattern, and an explicit statement that plugin authors do not need a per-plugin Artio codegen pipeline.
+- [x] All four open questions resolved with rationale captured in the ADR (engine count, persistence, HA topology, wire parity).
+
+**ADR numbering note**
+
+Started as ADR 031 (next free slot at task-filing time). Discovered mid-task that 031 was already taken by `031-fix-md-strangler-fig.md` (the F-026 → F-038 migration record). Renumbered to ADR **032** before publication. All cross-references (in the amended ADR-024, system-design doc, tech-design folder, and BOARD.md task entries) updated to 032.
+
+**Touched documents**
+
+- `docs/system-design/system/decisions/024-fix-engine-defer-artio-migration.md` — amended.
+- `docs/system-design/system/decisions/032-artio-migration.md` — created.
+- `docs/system-design/system/artio-migration.md` — created.
+- `docs/tech-design/artio-migration/_index.md` — created.
+- `docs/tech-design/artio-migration/phase-1-infrastructure.md` — created.
+- `docs/tech-design/artio-migration/phase-1-marketdata.md` — created.
+- `docs/tech-design/artio-migration/phase-1-cleanup.md` — created.
+- `docs/tech-design/artio-migration/phase-2-session.md` — created.
+- `docs/tech-design/artio-migration/phase-2-dependency-drop.md` — created.
+- `docs/tech-design/artio-migration/test-plan.md` — created.
+- `docs/tech-design/artio-migration/external-plugin-migration-note.md` — created.
+- `docs/tech-design/artio-migration/observability.md` — created.
+- `BOARD.md` / `BOARD-DONE.md` — ledger work.
+
+**Related**
+
+- ADR 024 (superseded by ADR 032): the parking memo amended here.
+- ADR 032: this task's primary deliverable.
+- T-0120 (now Planned, was Blocked on T-0119): Aeron Media Driver + Artio engine scaffolding. Unblocked by this task.
+- T-0121 / T-0122 / T-0123 / T-0124 (still Blocked): the implementation tasks that consume this design.
+- T-0115 (Planned): QFJ writer-thread shave. Stays as fallback; descope/keep decision at T-0121 close.
+
+---
+
 ### T-0117 F-038 + codec coverage for SystemEvent (35=h TradingSessionStatus)
 
 id: T-0117

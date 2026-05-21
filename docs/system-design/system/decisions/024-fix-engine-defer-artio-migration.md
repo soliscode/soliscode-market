@@ -1,5 +1,12 @@
 # Decision 024 — Defer QuickFIX/J → Artio migration pending T-0037 profiling
 
+**Status: SUPERSEDED 2026-05-21 by [ADR 032 — Artio migration](032-artio-migration.md).**
+
+This ADR is preserved as historical record. The "deferred" decision held from 2026-05-11 through 2026-05-21; the HA-topology re-open trigger (originally promoted to a first-class trigger on 2026-05-12) fired on 2026-05-21 with a committed warm-standby requirement, and the latency tail anchor in `performance-targets.md §4.5` (binary-venue 50–200 µs p99) reinforced the case. See the "Update — 2026-05-21" section at the end of this file and ADR 032 for the migration plan.
+
+The "Defer" decision below documents the reasoning that held during T-0037's findings (latency disproven on QFJ); the analysis of what Artio gives us, what it doesn't solve, and the HA-topology axis all remain accurate and carry forward into ADR 032's planning. Treat this ADR as the **why-we-migrate** record; ADR 032 is the **how-we-migrate** record.
+
+
 ## Decision
 
 The venue's FIX engine is QuickFIX/J (QFJ). Real Logic's [Artio](https://github.com/real-logic/artio) is the obvious alternative: same vendor as Aeron and SBE, single-threaded library model over Aeron transport, allocation-free codecs. A migration has been proposed (informally) on the strength of T-0037's latency-tail symptoms.
@@ -190,3 +197,28 @@ The "HA topology" trigger has been promoted to a first-class third re-open trigg
 - **The HA-topology case has no QFJ-only alternative.** If the venue commits to no-participant-reconnect-on-deploy or sub-second failover RTO, the right answer is to re-open this ADR and migrate, rather than engineer warm-standby capability on top of QFJ.
 
 No current planned task or committed SLA fires this trigger today. Recording the linkage so the next person who picks up the HA question doesn't have to re-derive the analysis.
+
+## Update — 2026-05-21 — Migration activated; this ADR superseded
+
+The HA-topology re-open trigger fired. The latency anchor in `performance-targets.md §4.5` (binary-venue 50–200 µs p99) was concurrently identified as out of reach on QFJ — the dominant residual cost is `Session.send → Message.toString → checksum → socket write` plus per-send `SessionID` allocation, all QFJ-internal. T-0115 (writer-thread shave on QFJ) was filed as a fallback but is now deprioritised pending T-0121's Artio-path validation.
+
+The migration plan lives in [ADR 032 — Artio migration](032-artio-migration.md). Six tasks filed on 2026-05-21:
+
+- **T-0119** (Planned) — ADR + design (this ADR amendment + ADR 032 + `docs/system-design/system/artio-migration.md` + tech-design folder).
+- **T-0120** (Blocked on T-0119) — Aeron Media Driver + Artio engine infrastructure scaffolding.
+- **T-0121** (Blocked on T-0120) — Market-data layer migration + perf validation. Phase 1 closes here.
+- **T-0122** (Blocked on T-0121) — Phase 1 cleanup; retire dead QFJ MD code.
+- **T-0123** (Blocked on T-0121 + T-0122) — Session layer migration (OE + Admin + DropCopy together). Phase 2 closes here; HA-topology smoke test is the closure gate.
+- **T-0124** (Blocked on T-0123) — Drop QFJ dependency from `pom.xml`; this ADR formally retired.
+
+**Refreshed surface inventory (2026-05-21):**
+
+- **215 files** import `quickfix.*` (up from 187 at the original decision time — feature work landed under the deferred status). ≈ 53 k LoC affected.
+- Per-module: `market-system-tests` 109, `market-session` 49, `market-marketdata` 21, `market-perf-tests` 13, `market-test-support` 10, `market-container-tests` 5, `market-admin` 5, `market-api` 2, `market-app` 1.
+- 7 outbound message builders unchanged (`ExecutionReportBuilder`, `TradeCaptureReportBuilder`, `OrderMassCancelReportBuilder`, `OrderMassActionReportBuilder`, `NewOrderSingleBuilder`, `OrderCancelRequestBuilder`, `OrderCancelReplaceRequestBuilder`).
+- **115 system tests** depend on `FixTestClient` (up from 84 — system-test surface grew).
+- **293 inbound tag-access call sites** (refreshed count via primitive `.getString/.getInt/.getChar/.getDouble/.getDecimal/.getUtcTimeStamp` walk over `quickfix.Message`-shaped expressions; the original 660 estimate was inclusive of all FIX-context getters).
+
+The 19–25-week migration estimate in §"Realistic migration cost" remains the working budget. The growth in surface (187→215 files, 84→115 system tests) doesn't materially shift the estimate — the bulk of the work is in the four `Application` rewrites and the FixTestClient rewire, both bounded constants.
+
+**No code changes in this update.** ADR 032 + the supporting design docs are the deliverable; implementation follows in T-0120 onward.
