@@ -19,6 +19,7 @@ import uk.co.real_logic.artio.library.LibraryConfiguration;
 import uk.co.real_logic.artio.library.LibraryConnectHandler;
 import uk.co.real_logic.artio.library.OnMessageInfo;
 import uk.co.real_logic.artio.library.SessionAcquireHandler;
+import uk.co.real_logic.artio.library.SessionExistsHandler;
 import uk.co.real_logic.artio.library.SessionHandler;
 import uk.co.real_logic.artio.messages.DisconnectReason;
 import uk.co.real_logic.artio.session.Session;
@@ -70,6 +71,14 @@ public class MdArtioLibraryConfiguration {
     /// Library poll happens on the [LibraryPoller] background thread; the
     /// library itself is lifecycle-managed (close on Spring destroy).
     ///
+    /// **Inbound session acquisition pattern.** Artio's engine fires
+    /// `sessionExistsHandler.onSessionExists` on every connected library
+    /// when an inbound Logon completes. The library must then explicitly
+    /// call `library.requestSession(sessionId, ...)` to take ownership —
+    /// `sessionAcquireHandler.onSessionAcquired` fires once the request
+    /// completes. The session-exists handler here issues that request
+    /// directly so all inbound MD sessions land at this library.
+    ///
     /// @param engine               the venue's Artio engine
     /// @param acquireHandler       session-acquire handler bean
     /// @return the connected library
@@ -77,9 +86,25 @@ public class MdArtioLibraryConfiguration {
     public FixLibrary mdArtioFixLibrary(
             final FixEngine engine,
             final SessionAcquireHandler acquireHandler) {
+        final FixLibrary[] libRef = new FixLibrary[1];
+        SessionExistsHandler existsHandler = (lib, sessionId, localCompId, localSubId, localLocId,
+                                              remoteCompId, remoteSubId, remoteLocId,
+                                              usernamePassword, logonReceivedSequenceNumber) -> {
+            LOG.info("MD Artio session exists at engine: id={} localCompId={} remoteCompId={}",
+                    sessionId, localCompId, remoteCompId);
+            FixLibrary current = libRef[0];
+            if (current != null) {
+                current.requestSession(
+                        sessionId,
+                        FixLibrary.NO_MESSAGE_REPLAY,
+                        FixLibrary.NO_MESSAGE_REPLAY,
+                        5_000L);
+            }
+        };
         LibraryConfiguration cfg = new LibraryConfiguration()
                 .libraryAeronChannels(List.of("aeron:ipc"))
                 .sessionAcquireHandler(acquireHandler)
+                .sessionExistsHandler(existsHandler)
                 .libraryConnectHandler(new LibraryConnectHandler() {
                     @Override
                     public void onConnect(final FixLibrary library) {
@@ -94,6 +119,7 @@ public class MdArtioLibraryConfiguration {
         cfg.aeronContext().aeronDirectoryName(engine.configuration().aeronContext().aeronDirectoryName());
 
         FixLibrary library = FixLibrary.connect(cfg);
+        libRef[0] = library;
         LOG.info("MD Artio FixLibrary launched: libraryId={}", library.libraryId());
         return library;
     }

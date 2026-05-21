@@ -26,6 +26,7 @@ import io.aeron.archive.ArchivingMediaDriver;
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
+import uk.co.real_logic.artio.Reply;
 import uk.co.real_logic.artio.engine.EngineConfiguration;
 import uk.co.real_logic.artio.engine.FixEngine;
 import uk.co.real_logic.artio.library.FixLibrary;
@@ -35,6 +36,7 @@ import uk.co.real_logic.artio.library.SessionAcquireHandler;
 import uk.co.real_logic.artio.library.SessionExistsHandler;
 import uk.co.real_logic.artio.library.SessionHandler;
 import uk.co.real_logic.artio.messages.DisconnectReason;
+import uk.co.real_logic.artio.messages.SessionReplyStatus;
 import uk.co.real_logic.artio.session.Session;
 import uk.co.real_logic.artio.validation.AuthenticationStrategy;
 import uk.co.real_logic.artio.validation.MessageValidationStrategy;
@@ -132,42 +134,18 @@ final class MdArtioLibrarySmokeTest {
 
     /// T-0121 — full library-acquire smoke test.
     ///
-    /// **Status (T-0121 session 2 end)**: ArchivingMediaDriver launches
-    /// cleanly with Aeron 1.51.0 + Artio 0.177 (earlier versionCheck
-    /// NPE on Aeron 1.47.5 + Artio 0.168 resolved by the upgrade).
-    /// Library connects to the engine. Engine accepts the inbound
-    /// Logon at the TCP/protocol layer. But the
-    /// `SessionAcquireHandler` callback does NOT fire on the library —
-    /// the session stays at the engine instead of being released to
-    /// the library, even with:
-    ///   - `MessageValidationStrategy.targetCompId(...).and(senderCompId(...))`
-    ///   - `AuthenticationStrategy.of(validation)`
-    ///   - `lookupDefaultAcceptorfixDictionary(true)`
-    ///   - `SessionPersistenceStrategy.alwaysTransient()`
-    ///   - canonical sample-server Archive control/replication channels
-    ///   - both `sessionAcquireHandler` and `sessionExistsHandler` on
-    ///     the LibraryConfiguration
+    /// **The handoff pattern**: in Artio, `sessionAcquireHandler` does
+    /// NOT fire automatically on inbound Logon. The engine holds the
+    /// session and fires `sessionExistsHandler.onSessionExists` to
+    /// notify libraries that a session is available. A library must
+    /// then call `library.requestSession(sessionId, ...)` to acquire
+    /// it — at which point `sessionAcquireHandler.onSessionAcquired`
+    /// fires for that library.
     ///
-    /// **Next T-0121 session investigation paths**:
-    ///   1. Maybe the library needs to explicitly `requestSession(...)`
-    ///      after Logon (the engine "owns" the session until requested).
-    ///      Check Artio docs.
-    ///   2. Maybe `acceptorSessionAcquireHandler` (engine-side) is
-    ///      needed in addition to the library-side handler.
-    ///   3. Maybe the library needs `gatewayLibraryId(...)` configured
-    ///      to bind to the engine's default-library slot.
-    ///   4. Run an Artio-shipped sample-server unit test locally to
-    ///      confirm the engine+library pattern works in this environment
-    ///      at all (sanity check our setup vs Artio's reference).
-    ///
-    /// Until then `MdArtioLibraryConfiguration`'s `FixLibrary` bean
-    /// exists structurally but cannot acquire inbound sessions —
-    /// gated off by default in `application.yml`.
-    @org.junit.jupiter.api.Disabled(
-            "T-0121 WIP — Archive launches cleanly on Aeron 1.51.0 + Artio 0.177; "
-            + "library connects to engine; engine accepts inbound Logon. But "
-            + "SessionAcquireHandler does NOT fire on the library — session "
-            + "stays at the engine. Investigation paths captured in javadoc.")
+    /// This is the pattern Artio's own
+    /// `AbstractGatewayToGatewaySystemTest.acquireAcceptingSession`
+    /// uses: await sessionExists → call requestSession → assert
+    /// acquire.
     @Test
     void inboundLogonIsAcquiredByLibrary() throws Exception {
         final int port = allocateEphemeralPort();
@@ -222,12 +200,14 @@ final class MdArtioLibrarySmokeTest {
                     .controlResponseChannel(ARCHIVE_CONTROL_RESPONSE_CHANNEL);
             engine = FixEngine.launch(engineCfg);
 
+            // Capture session ID when engine signals it exists.
+            final AtomicReference<Long> existingSessionId = new AtomicReference<>();
             SessionAcquireHandler acquireHandler = (session, info) -> {
                 acquiredSession.set(session);
                 return new NoOpSessionHandler();
             };
             SessionExistsHandler existsHandler =
-                    (lib, sid, lc, ls, ll, rc, rs, rl, ucp, lo) -> { };
+                    (lib, sid, lc, ls, ll, rc, rs, rl, ucp, lo) -> existingSessionId.set(sid);
             LibraryConfiguration libCfg = new LibraryConfiguration()
                     .libraryAeronChannels(List.of("aeron:ipc"))
                     .sessionAcquireHandler(acquireHandler)
@@ -250,10 +230,47 @@ final class MdArtioLibrarySmokeTest {
 
             awaitLibraryConnected(library, Duration.ofSeconds(5));
 
-            sendLogonAndAwaitAcquire(port, acquiredSession, Duration.ofSeconds(10));
+            // Send Logon; engine accepts, fires sessionExistsHandler.
+            sendLogonAndAwaitExists(port, existingSessionId, Duration.ofSeconds(10));
+
+            assertThat(existingSessionId.get())
+                    .as("Engine should signal session exists after inbound Logon")
+                    .isNotNull();
+
+            // Now request the session — sessionAcquireHandler fires
+            // synchronously when the request completes successfully.
+            Reply<SessionReplyStatus> reply = library.requestSession(
+                    existingSessionId.get(),
+                    FixLibrary.NO_MESSAGE_REPLAY,
+                    FixLibrary.NO_MESSAGE_REPLAY,
+                    Duration.ofSeconds(5).toMillis());
+            long deadline = System.currentTimeMillis() + Duration.ofSeconds(5).toMillis();
+            while (!reply.isExecuting() ? false : true) {
+                // Reply state machine: EXECUTING → COMPLETED|ERRORED|TIMED_OUT
+                if (reply.hasCompleted() || reply.hasErrored() || reply.hasTimedOut()) {
+                    break;
+                }
+                if (System.currentTimeMillis() > deadline) {
+                    break;
+                }
+                LockSupport.parkNanos(20_000_000L);
+            }
+
+            assertThat(reply.hasCompleted())
+                    .as("requestSession reply (status=%s)",
+                            reply.hasCompleted() ? reply.resultIfPresent() : reply)
+                    .isTrue();
+            assertThat(reply.resultIfPresent()).isEqualTo(SessionReplyStatus.OK);
+
+            // Wait briefly for the acquire callback to fire after the
+            // reply completes. May be the same poll cycle.
+            long acqDeadline = System.currentTimeMillis() + Duration.ofSeconds(3).toMillis();
+            while (acquiredSession.get() == null && System.currentTimeMillis() < acqDeadline) {
+                LockSupport.parkNanos(20_000_000L);
+            }
 
             assertThat(acquiredSession.get())
-                    .as("Inbound Logon should be acquired by the library")
+                    .as("sessionAcquireHandler should fire after requestSession completes")
                     .isNotNull();
         } finally {
             if (pollThread != null) {
@@ -319,9 +336,9 @@ final class MdArtioLibrarySmokeTest {
         }
     }
 
-    private static void sendLogonAndAwaitAcquire(final int port,
-                                                  final AtomicReference<Session> ref,
-                                                  final Duration timeout) throws IOException {
+    private static void sendLogonAndAwaitExists(final int port,
+                                                 final AtomicReference<Long> ref,
+                                                 final Duration timeout) throws IOException {
         final byte[] frame = buildLogonFrame();
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress("127.0.0.1", port),
