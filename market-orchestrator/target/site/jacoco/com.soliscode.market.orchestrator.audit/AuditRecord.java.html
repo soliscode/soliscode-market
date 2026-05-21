@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AuditRecord.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.audit</a> &gt; <span class="el_source">AuditRecord.java</span></div><h1>AuditRecord.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.audit;
+
+import java.util.Map;
+
+import org.jspecify.annotations.Nullable;
+
+/// Orchestrator audit record per Rule AUD-1/2/3.
+///
+/// Persisted to (a) the matching command log via the `AUDIT_EVENT` admin
+/// command type and (b) the orchestrator's local Chronicle Queue at
+/// `/var/lib/market/orchestrator/audit/`. The etcd mirror at
+/// `/market/orchestrator/audit-mirror/&lt;timestamp-uuid&gt;` provides
+/// cross-process visibility but is **not** the source of truth — that's
+/// the matching command log + local CQ pair.
+///
+/// @param recordId stable id (typically `epochMillis-uuid`)
+/// @param eventType operational event category
+/// @param operatorOrPolicy identity of the actor — operator name when
+///   originating from CLI/REST, policy-component identifier when from a
+///   failure detector / load balancer / engine pool manager
+/// @param preconditionSnapshot key→value snapshot of preconditions the
+///   orchestrator checked before acting (Rule AUD-3)
+/// @param actionDescription human-readable description of what was
+///   attempted
+/// @param outcome final outcome (`OK`, `FAILED`, `ABORTED`)
+/// @param errorMessage failure detail when outcome != OK
+/// @param atEpochMillis wall-clock timestamp
+public record AuditRecord(
+    String recordId,
+    EventType eventType,
+    String operatorOrPolicy,
+    Map&lt;String, String&gt; preconditionSnapshot,
+    String actionDescription,
+    Outcome outcome,
+    @Nullable String errorMessage,
+    long atEpochMillis
+) {
+<span class="fc" id="L38">    public AuditRecord {</span>
+<span class="pc bpc" id="L39" title="2 of 4 branches missed.">        if (recordId == null || recordId.isBlank()) {</span>
+<span class="nc" id="L40">            throw new IllegalArgumentException(&quot;recordId required&quot;);</span>
+        }
+<span class="pc bpc" id="L42" title="1 of 2 branches missed.">        if (eventType == null) {</span>
+<span class="nc" id="L43">            throw new IllegalArgumentException(&quot;eventType required&quot;);</span>
+        }
+<span class="pc bpc" id="L45" title="2 of 4 branches missed.">        if (operatorOrPolicy == null || operatorOrPolicy.isBlank()) {</span>
+<span class="nc" id="L46">            throw new IllegalArgumentException(&quot;operatorOrPolicy required&quot;);</span>
+        }
+<span class="pc bpc" id="L48" title="2 of 4 branches missed.">        if (actionDescription == null || actionDescription.isBlank()) {</span>
+<span class="nc" id="L49">            throw new IllegalArgumentException(&quot;actionDescription required&quot;);</span>
+        }
+<span class="pc bpc" id="L51" title="1 of 2 branches missed.">        if (outcome == null) {</span>
+<span class="nc" id="L52">            throw new IllegalArgumentException(&quot;outcome required&quot;);</span>
+        }
+<span class="pc bpc" id="L54" title="1 of 2 branches missed.">        preconditionSnapshot = preconditionSnapshot == null</span>
+<span class="pc" id="L55">            ? Map.of() : Map.copyOf(preconditionSnapshot);</span>
+<span class="fc" id="L56">    }</span>
+
+<span class="fc" id="L58">    public enum EventType {</span>
+<span class="fc" id="L59">        DEPLOY_STARTED,</span>
+<span class="fc" id="L60">        DEPLOY_ADVANCED,</span>
+<span class="fc" id="L61">        DEPLOY_COMPLETED,</span>
+<span class="fc" id="L62">        DEPLOY_ABORTED,</span>
+<span class="fc" id="L63">        DEPLOY_ROLLED_BACK,</span>
+<span class="fc" id="L64">        FAILOVER_INITIATED,</span>
+<span class="fc" id="L65">        FAILOVER_COMPLETED,</span>
+<span class="fc" id="L66">        MIGRATION_INITIATED,</span>
+<span class="fc" id="L67">        MIGRATION_COMPLETED,</span>
+<span class="fc" id="L68">        MIGRATION_ABORTED,</span>
+<span class="fc" id="L69">        KILL_SWITCH_INVOKED,</span>
+<span class="fc" id="L70">        HALT_INVOKED,</span>
+<span class="fc" id="L71">        PHASE_TRANSITION,</span>
+<span class="fc" id="L72">        EOD_RESET_STARTED,</span>
+<span class="fc" id="L73">        EOD_RESET_COMPLETED,</span>
+<span class="fc" id="L74">        COORDINATOR_LEASE_ACQUIRED,</span>
+<span class="fc" id="L75">        COORDINATOR_LEASE_LOST,</span>
+<span class="fc" id="L76">        QUORUM_LOST,</span>
+<span class="fc" id="L77">        QUORUM_RESTORED,</span>
+<span class="fc" id="L78">        CIRCUIT_OPEN,</span>
+<span class="fc" id="L79">        AUDIT_BACKPRESSURE</span>
+    }
+
+<span class="fc" id="L82">    public enum Outcome {</span>
+<span class="fc" id="L83">        OK,</span>
+<span class="fc" id="L84">        FAILED,</span>
+<span class="fc" id="L85">        ABORTED</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

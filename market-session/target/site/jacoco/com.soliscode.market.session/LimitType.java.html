@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>LimitType.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">LimitType.java</span></div><h1>LimitType.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.util.Locale;
+
+/// Risk limit type discriminator for the five-level precedence chain in `LimitResolver`.
+<span class="fc" id="L6">public enum LimitType {</span>
+    /// Maximum net long position.
+<span class="fc" id="L8">    MAX_NET_LONG_POSITION,</span>
+    /// Maximum net short position.
+<span class="fc" id="L10">    MAX_NET_SHORT_POSITION,</span>
+    /// Maximum gross position.
+<span class="fc" id="L12">    MAX_GROSS_POSITION,</span>
+    /// Maximum daily cumulative quantity.
+<span class="fc" id="L14">    MAX_DAILY_QTY,</span>
+    /// Maximum daily cumulative notional.
+<span class="fc" id="L16">    MAX_DAILY_NOTIONAL,</span>
+    /// Maximum open exposure per account.
+<span class="fc" id="L18">    MAX_OPEN_EXPOSURE,</span>
+    /// Maximum open exposure per firm.
+<span class="fc" id="L20">    MAX_FIRM_OPEN_EXPOSURE,</span>
+    /// Maximum single order notional.
+<span class="fc" id="L22">    MAX_ORDER_NOTIONAL;</span>
+
+    /// Returns the `ConfigProvider` key for this limit type.
+    ///
+    /// Maps the enum constant name to a dotted config key, e.g.
+    /// `MAX_ORDER_NOTIONAL` becomes `&quot;risk.max-order-notional&quot;`.
+    ///
+    /// @return the config key string
+    public String configKey() {
+<span class="fc" id="L31">        return &quot;risk.&quot; + name().toLowerCase(Locale.ROOT).replace('_', '-');</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

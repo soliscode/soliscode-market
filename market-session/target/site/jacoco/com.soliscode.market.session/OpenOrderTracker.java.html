@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>OpenOrderTracker.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">OpenOrderTracker.java</span></div><h1>OpenOrderTracker.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/// Tracks open order exposure per session for Rule R-2 (resting-order count) and Rule N-2
+/// (open exposure running sum).
+///
+/// Per-session object; single-threaded access (session thread only). No synchronization needed.
+public final class OpenOrderTracker {
+
+    private final int maxRestingOrders;
+    private final long maxOpenExposure;
+
+    /// Maps orderId to resting notional value.
+<span class="fc" id="L16">    private final Map&lt;Long, Long&gt; orderNotionals = new HashMap&lt;&gt;();</span>
+<span class="fc" id="L17">    private long totalExposure = 0;</span>
+
+    /// Creates a tracker with the given limits.
+    ///
+    /// @param maxRestingOrdersArg maximum resting order count; 0 = no limit
+    /// @param maxOpenExposureArg maximum open notional exposure; -1 = no limit
+<span class="fc" id="L23">    public OpenOrderTracker(final int maxRestingOrdersArg, final long maxOpenExposureArg) {</span>
+<span class="fc" id="L24">        this.maxRestingOrders = maxRestingOrdersArg;</span>
+<span class="fc" id="L25">        this.maxOpenExposure = maxOpenExposureArg;</span>
+<span class="fc" id="L26">    }</span>
+
+    /// Attempts to add a new order. Returns `false` if count or exposure limit exceeded.
+    ///
+    /// @param orderId the order identity
+    /// @param notional the notional value (price * qty)
+    ///
+    /// @return `true` if the order was added; `false` if rejected
+    public boolean tryAddOrder(final long orderId, final long notional) {
+<span class="fc bfc" id="L35" title="All 4 branches covered.">        if (maxRestingOrders &gt; 0 &amp;&amp; orderNotionals.size() &gt;= maxRestingOrders) {</span>
+<span class="fc" id="L36">            return false;</span>
+        }
+<span class="fc bfc" id="L38" title="All 4 branches covered.">        if (maxOpenExposure &gt; 0 &amp;&amp; totalExposure + notional &gt; maxOpenExposure) {</span>
+<span class="fc" id="L39">            return false;</span>
+        }
+<span class="fc" id="L41">        orderNotionals.put(orderId, notional);</span>
+<span class="fc" id="L42">        totalExposure += notional;</span>
+<span class="fc" id="L43">        return true;</span>
+    }
+
+    /// Removes an order (on fill, cancel, or expire event).
+    ///
+    /// @param orderId the order to remove
+    public void removeOrder(final long orderId) {
+<span class="fc" id="L50">        Long notional = orderNotionals.remove(orderId);</span>
+<span class="fc bfc" id="L51" title="All 2 branches covered.">        if (notional != null) {</span>
+<span class="fc" id="L52">            totalExposure -= notional;</span>
+        }
+<span class="fc" id="L54">    }</span>
+
+    /// Attempts a replace: checks the delta exposure. Returns `false` if the new
+    /// exposure would breach the limit.
+    ///
+    /// @param orderId the order identity
+    /// @param newNotional the new notional value after replacement
+    ///
+    /// @return `true` if the replace is allowed; `false` if rejected
+    public boolean tryReplaceOrder(final long orderId, final long newNotional) {
+<span class="fc" id="L64">        Long oldNotional = orderNotionals.get(orderId);</span>
+<span class="fc bfc" id="L65" title="All 2 branches covered.">        if (oldNotional == null) {</span>
+<span class="fc" id="L66">            return tryAddOrder(orderId, newNotional);</span>
+        }
+<span class="fc" id="L68">        long delta = newNotional - oldNotional;</span>
+<span class="pc bpc" id="L69" title="1 of 4 branches missed.">        if (maxOpenExposure &gt; 0 &amp;&amp; totalExposure + delta &gt; maxOpenExposure) {</span>
+<span class="fc" id="L70">            return false;</span>
+        }
+<span class="fc" id="L72">        orderNotionals.put(orderId, newNotional);</span>
+<span class="fc" id="L73">        totalExposure += delta;</span>
+<span class="fc" id="L74">        return true;</span>
+    }
+
+    /// Returns current open notional exposure.
+    /// @return the total open notional exposure
+    public long getExposure() {
+<span class="fc" id="L80">        return totalExposure;</span>
+    }
+
+    /// Returns current count of resting orders.
+    /// @return the number of resting orders
+    public int getRestingCount() {
+<span class="fc" id="L86">        return orderNotionals.size();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

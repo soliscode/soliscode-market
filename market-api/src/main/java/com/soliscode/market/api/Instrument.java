@@ -1,0 +1,167 @@
+package com.soliscode.market.api;
+
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
+
+/// A trading instrument registered with the exchange.
+///
+/// Combines static configuration (tick size, price bounds, lot size, etc.)
+/// with operator-controlled dynamic state (`halted`, `suspended`).
+/// Ingress-validated and runtime-mutable via `InstrumentService`.
+///
+/// **Field semantics:**
+/// - `id` — stable integer identity; unique, positive, never reused.
+/// - `symbol` — FIX Symbol (tag 55); unique, non-blank.
+/// - `tickSize` — minimum price increment (fixed-point × 10,000).
+/// - `minPrice` / `maxPrice` — price bounds (fixed-point × 10,000); 0 = no limit.
+/// - `lotSize` — minimum order quantity.
+/// - `maxOrderSize` — maximum single-order quantity; 0 = no limit.
+/// - `tradingMode` — ORDER, RFQ, or BOTH.
+/// - `minQty` / `maxQty` — order quantity bounds; 0 = no limit.
+/// - `priceBandEnabled` — whether price-band validation is active.
+/// - `priceBandReference` — reference type ("LAST_TRADE" or "BEST_OPPOSITE").
+/// - `priceBandWidthBps` — price band width in basis points.
+/// - `minDisplayQty` — minimum iceberg display quantity; 0 = no minimum.
+/// - `halted` — if true, `PreTradeValidator` rejects new orders with reason
+///   "Instrument halted". Cleared by `resumeInstrument`.
+/// - `suspended` — if true, new orders are rejected with reason
+///   "Instrument suspended". Distinct from `halted`: suspensions are
+///   longer-term regulatory or operational holds.
+/// - `groupId` — instrument group assignment (Feature 033). Non-blank;
+///   `"DEFAULT"` for unassigned. Reassignment goes through
+///   `UPDATE_INSTRUMENT` (the post-state Instrument carries the new
+///   groupId). The `InstrumentEffectiveConfigResolver` consumes this
+///   field to walk three-tier (instrument → group → venue) overrides.
+/// - `createdAtNanos` — wall-clock nanos when `CREATE_INSTRUMENT` committed.
+/// - `updatedAtNanos` — wall-clock nanos of the most recent mutation.
+///
+/// @param id               stable instrument identifier
+/// @param symbol           FIX Symbol (tag 55)
+/// @param tickSize         minimum price increment (fixed-point × 10,000)
+/// @param minPrice         minimum allowable price (fixed-point × 10,000); 0 = no minimum
+/// @param maxPrice         maximum allowable price (fixed-point × 10,000); 0 = no maximum
+/// @param lotSize          minimum order quantity
+/// @param maxOrderSize     maximum single-order quantity; 0 = no limit
+/// @param tradingMode      ORDER, RFQ, or BOTH
+/// @param minQty           minimum order quantity
+/// @param maxQty           maximum order quantity; 0 = no limit
+/// @param priceBandEnabled true if price-band validation is active
+/// @param priceBandReference reference type for price-band checks
+/// @param priceBandWidthBps price band width in basis points
+/// @param minDisplayQty    minimum iceberg display quantity; 0 = no minimum
+/// @param halted           true if the instrument is operator-halted
+/// @param suspended        true if the instrument is operator-suspended
+/// @param groupId          instrument group assignment (Feature 033); non-blank
+/// @param createdAtNanos   wall-clock nanos of creation (0 for YAML seed)
+/// @param updatedAtNanos   wall-clock nanos of the most recent mutation
+public record Instrument(
+        int id,
+        String symbol,
+        long tickSize,
+        long minPrice,
+        long maxPrice,
+        long lotSize,
+        long maxOrderSize,
+        TradingMode tradingMode,
+        long minQty,
+        long maxQty,
+        boolean priceBandEnabled,
+        @Nullable String priceBandReference,
+        int priceBandWidthBps,
+        long minDisplayQty,
+        boolean halted,
+        boolean suspended,
+        String groupId,
+        long createdAtNanos,
+        long updatedAtNanos
+) {
+
+    /// Compact constructor validating identity and symbol.
+    public Instrument {
+        if (id <= 0) {
+            throw new IllegalArgumentException("instrument id must be positive: " + id);
+        }
+        Objects.requireNonNull(symbol, "instrument symbol");
+        if (symbol.isBlank()) {
+            throw new IllegalArgumentException("instrument symbol must not be blank");
+        }
+        Objects.requireNonNull(tradingMode, "tradingMode");
+        if (tickSize <= 0) {
+            throw new IllegalArgumentException("tickSize must be positive: " + tickSize);
+        }
+        if (lotSize <= 0) {
+            throw new IllegalArgumentException("lotSize must be positive: " + lotSize);
+        }
+        Objects.requireNonNull(groupId, "groupId");
+        if (groupId.isBlank()) {
+            throw new IllegalArgumentException("groupId must not be blank");
+        }
+    }
+
+    /// Returns a copy of this instrument with `halted=true` and `updatedAtNanos`
+    /// set to the given timestamp.
+    ///
+    /// @param timestampNanos wall-clock nanos of the halt event
+    /// @return halted copy
+    public Instrument withHalted(final long timestampNanos) {
+        return new Instrument(id, symbol, tickSize, minPrice, maxPrice, lotSize, maxOrderSize,
+                tradingMode, minQty, maxQty, priceBandEnabled, priceBandReference,
+                priceBandWidthBps, minDisplayQty, true, suspended, groupId,
+                createdAtNanos, timestampNanos);
+    }
+
+    /// Returns a copy of this instrument with `halted=false` and `updatedAtNanos`
+    /// set to the given timestamp.
+    ///
+    /// @param timestampNanos wall-clock nanos of the resume event
+    /// @return resumed copy
+    public Instrument withResumed(final long timestampNanos) {
+        return new Instrument(id, symbol, tickSize, minPrice, maxPrice, lotSize, maxOrderSize,
+                tradingMode, minQty, maxQty, priceBandEnabled, priceBandReference,
+                priceBandWidthBps, minDisplayQty, false, suspended, groupId,
+                createdAtNanos, timestampNanos);
+    }
+
+    /// Returns a copy of this instrument with `suspended=true` and `updatedAtNanos`
+    /// set to the given timestamp.
+    ///
+    /// @param timestampNanos wall-clock nanos of the suspension event
+    /// @return suspended copy
+    public Instrument withSuspended(final long timestampNanos) {
+        return new Instrument(id, symbol, tickSize, minPrice, maxPrice, lotSize, maxOrderSize,
+                tradingMode, minQty, maxQty, priceBandEnabled, priceBandReference,
+                priceBandWidthBps, minDisplayQty, halted, true, groupId,
+                createdAtNanos, timestampNanos);
+    }
+
+    /// Returns a copy of this instrument with `suspended=false` and `updatedAtNanos`
+    /// set to the given timestamp.
+    ///
+    /// @param timestampNanos wall-clock nanos of the unsuspend event
+    /// @return unsuspended copy
+    public Instrument withUnsuspended(final long timestampNanos) {
+        return new Instrument(id, symbol, tickSize, minPrice, maxPrice, lotSize, maxOrderSize,
+                tradingMode, minQty, maxQty, priceBandEnabled, priceBandReference,
+                priceBandWidthBps, minDisplayQty, halted, false, groupId,
+                createdAtNanos, timestampNanos);
+    }
+
+    /// Returns a copy of this instrument assigned to the given group with
+    /// `updatedAtNanos` set to the given timestamp. Used for
+    /// instrument-to-group reassignment (Feature 033).
+    ///
+    /// @param newGroupId      the new group identifier (non-blank)
+    /// @param timestampNanos  wall-clock nanos of the reassignment
+    /// @return copy assigned to the new group
+    public Instrument withGroupId(final String newGroupId, final long timestampNanos) {
+        Objects.requireNonNull(newGroupId, "groupId");
+        if (newGroupId.isBlank()) {
+            throw new IllegalArgumentException("groupId must not be blank");
+        }
+        return new Instrument(id, symbol, tickSize, minPrice, maxPrice, lotSize, maxOrderSize,
+                tradingMode, minQty, maxQty, priceBandEnabled, priceBandReference,
+                priceBandWidthBps, minDisplayQty, halted, suspended, newGroupId,
+                createdAtNanos, timestampNanos);
+    }
+}

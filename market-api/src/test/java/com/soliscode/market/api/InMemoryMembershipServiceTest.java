@@ -1,0 +1,373 @@
+package com.soliscode.market.api;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Unit tests for [InMemoryMembershipService] covering CRUD, role gating,
+/// suspension, account resolution, and listener fan-out.
+@Tag("unit")
+class InMemoryMembershipServiceTest {
+
+    private final Principal operator = new Principal(
+            "admin", Set.of("VENUE_OPERATOR"), "test:operator");
+    private final Principal riskAdmin = new Principal(
+            "risk", Set.of("RISK_ADMIN"), "test:risk");
+    private final Principal firmAdmin = new Principal(
+            "firm-admin", Set.of("FIRM_ADMIN:1"), "test:firm");
+    private final Principal bystander = new Principal(
+            "bystander", Set.of(), "test:nobody");
+
+    @Test
+    void createFirm_appliesAndFiresListener() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        AtomicReference<Firm> heard = new AtomicReference<>();
+        svc.onFirmCreated((firm, by) -> heard.set(firm));
+
+        Firm result = svc.createFirm(
+                new NewFirmRequest(1, "alpha", true),
+                operator, "onboarding").get();
+
+        assertThat(result.id()).isEqualTo(1);
+        assertThat(result.suspended()).isFalse();
+        assertThat(svc.findFirm(1)).hasValue(result);
+        assertThat(heard.get()).isEqualTo(result);
+    }
+
+    @Test
+    void createFirm_rejectsDuplicateId() {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.applyFirmCreated(
+                new Firm(1, "original", false, false, 0L, 0L), Principal.SYSTEM);
+        assertThat(svc.createFirm(
+                new NewFirmRequest(1, "dup", false), operator, "test")
+                .isCompletedExceptionally()).isTrue();
+    }
+
+    @Test
+    void createFirm_rejectsMissingReason() {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        assertThat(svc.createFirm(
+                new NewFirmRequest(1, "alpha", false), operator, "  ")
+                .isCompletedExceptionally()).isTrue();
+    }
+
+    @Test
+    void createFirm_rejectsUnauthorizedPrincipal() {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        assertThat(svc.createFirm(
+                new NewFirmRequest(1, "alpha", false), bystander, "test")
+                .isCompletedExceptionally()).isTrue();
+    }
+
+    @Test
+    void suspendFirm_requiresRiskAdmin() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+
+        assertThat(svc.suspendFirm(1, bystander, "test")
+                .isCompletedExceptionally()).isTrue();
+        assertThat(svc.suspendFirm(1, firmAdmin, "test")
+                .isCompletedExceptionally()).isTrue(); // FIRM_ADMIN lacks RISK_ADMIN
+
+        svc.suspendFirm(1, riskAdmin, "compliance action").get();
+        assertThat(svc.findFirm(1).orElseThrow().suspended()).isTrue();
+    }
+
+    @Test
+    void suspendFirm_isIdempotent() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        svc.suspendFirm(1, riskAdmin, "first").get();
+
+        AtomicInteger count = new AtomicInteger();
+        svc.onFirmSuspended((f, p, r) -> count.incrementAndGet());
+        svc.suspendFirm(1, riskAdmin, "second").get();
+        assertThat(count.get())
+                .as("already-suspended suspendFirm is a no-op")
+                .isZero();
+    }
+
+    @Test
+    void resumeFirm_clearsSuspensionFlag() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        svc.suspendFirm(1, riskAdmin, "suspend").get();
+        assertThat(svc.findFirm(1).orElseThrow().suspended()).isTrue();
+
+        svc.resumeFirm(1, riskAdmin, "incident resolved").get();
+        assertThat(svc.findFirm(1).orElseThrow().suspended()).isFalse();
+    }
+
+    @Test
+    void updateFirm_partialUpdateKeepsUnspecifiedFields() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", true), operator, "setup").get();
+
+        svc.updateFirm(1, new FirmUpdate("alpha-renamed", null),
+                operator, "rename").get();
+
+        Firm post = svc.findFirm(1).orElseThrow();
+        assertThat(post.name()).isEqualTo("alpha-renamed");
+        assertThat(post.smpEnabled()).isTrue(); // unchanged
+    }
+
+    @Test
+    void updateFirm_rejectsEmptyUpdate() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        assertThat(svc.updateFirm(1,
+                new FirmUpdate(null, null), operator, "empty")
+                .isCompletedExceptionally()).isTrue();
+    }
+
+    @Test
+    @SuppressWarnings("NullAway")
+    void createAccount_updatesBothIdAndNameIndex() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+
+        Account account = svc.createAccount(
+                NewAccountRequest.of(10, 1, "BOOK-ALPHA"),
+                operator, "onboarding").get();
+
+        assertThat(account.id()).isEqualTo(10);
+        assertThat(svc.findAccount(10)).hasValue(account);
+        assertThat(svc.resolveAccountId("BOOK-ALPHA")).isEqualTo(10);
+        assertThat(svc.resolveAccountId("UNKNOWN")).isZero();
+        assertThat(svc.resolveAccountId(null)).isZero();
+    }
+
+    @Test
+    void createAccount_rejectsDuplicateName() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        svc.createAccount(NewAccountRequest.of(10, 1, "BOOK"), operator, "first").get();
+
+        assertThat(svc.createAccount(
+                NewAccountRequest.of(11, 1, "BOOK"), operator, "dup")
+                .isCompletedExceptionally()).isTrue();
+    }
+
+    @Test
+    void createAccount_rejectsUnknownFirm() {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        assertThat(svc.createAccount(
+                NewAccountRequest.of(10, 999, "orphan"), operator, "no firm")
+                .isCompletedExceptionally()).isTrue();
+    }
+
+    @Test
+    void updateAccount_riskFieldsRequireRiskAdmin() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        svc.createAccount(NewAccountRequest.of(10, 1, "BOOK"), operator, "setup").get();
+
+        AccountUpdate riskOnly = new AccountUpdate(
+                null, 5_000_000L, null, null, null, null, null, null);
+
+        assertThat(svc.updateAccount(10, riskOnly, firmAdmin, "tighten")
+                .isCompletedExceptionally())
+                .as("FIRM_ADMIN cannot touch risk fields without RISK_ADMIN")
+                .isTrue();
+
+        Account updated = svc.updateAccount(10, riskOnly, operator, "tighten").get();
+        assertThat(updated.maxOrderNotional()).isEqualTo(5_000_000L);
+    }
+
+    @Test
+    void closeAccount_leavesNameIndex_forHistoricalLookup() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        svc.createAccount(NewAccountRequest.of(10, 1, "BOOK"), operator, "setup").get();
+
+        svc.closeAccount(10, operator, "eod wind-down").get();
+        Account closed = svc.findAccount(10).orElseThrow();
+        assertThat(closed.closed()).isTrue();
+        // Name index retained so fills for historical orders still resolve
+        assertThat(svc.resolveAccountId("BOOK")).isEqualTo(10);
+    }
+
+    @Test
+    void listeners_fireForEachEvent() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        List<String> log = new CopyOnWriteArrayList<>();
+        svc.onFirmCreated((f, by) -> log.add("firmCreated:" + f.id()));
+        svc.onFirmSuspended((f, by, r) -> log.add("firmSuspended:" + f.id()));
+        svc.onFirmResumed((f, by, r) -> log.add("firmResumed:" + f.id()));
+        svc.onAccountCreated((a, by) -> log.add("accountCreated:" + a.id()));
+        svc.onAccountUpdated((p, c, by) -> log.add(
+                "accountUpdated:" + p.id() + "->" + c.name()));
+        svc.onAccountClosed((a, by, r) -> log.add("accountClosed:" + a.id()));
+
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        svc.suspendFirm(1, riskAdmin, "s").get();
+        svc.resumeFirm(1, riskAdmin, "r").get();
+        svc.createAccount(NewAccountRequest.of(10, 1, "BOOK"), operator, "setup").get();
+        svc.updateAccount(10, new AccountUpdate(
+                "BOOK-v2", null, null, null, null, null, null, null),
+                operator, "rename").get();
+        svc.closeAccount(10, operator, "cleanup").get();
+
+        assertThat(log).containsExactly(
+                "firmCreated:1",
+                "firmSuspended:1",
+                "firmResumed:1",
+                "accountCreated:10",
+                "accountUpdated:10->BOOK-v2",
+                "accountClosed:10");
+    }
+
+    @Test
+    void applyReplayed_hooks_skipValidation() {
+        // Direct apply hooks bypass role + reason checks (replay trust contract).
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.applyFirmCreated(new Firm(1, "alpha", false, false, 0L, 0L), bystander);
+        assertThat(svc.findFirm(1)).isPresent();
+    }
+
+    // ------------------------------------------------------------------
+    // Session section — Feature 031 Phase 4.1
+    // ------------------------------------------------------------------
+
+    @Test
+    void addSession_appliesAndFiresListener() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        AtomicReference<Session> heard = new AtomicReference<>();
+        svc.onSessionAdded((session, by) -> heard.set(session));
+
+        Session session = svc.addSession(
+                new NewSessionRequest("CLIENT1", "MARKET", 1,
+                        SessionType.ORDER_ENTRY, Set.of(), true),
+                operator, "onboarding").get();
+
+        assertThat(session.targetCompId()).isEqualTo("CLIENT1");
+        assertThat(session.removed()).isFalse();
+        assertThat(svc.findSession("MARKET", "CLIENT1")).hasValue(session);
+        assertThat(heard.get()).isEqualTo(session);
+    }
+
+    @Test
+    void addSession_rejectsUnknownFirm() {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        assertThat(svc.addSession(
+                new NewSessionRequest("CLIENT1", "MARKET", 999,
+                        SessionType.ORDER_ENTRY, Set.of(), false),
+                operator, "bad")
+                .isCompletedExceptionally()).isTrue();
+    }
+
+    @Test
+    void addSession_rejectsDuplicateTargetCompId() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        svc.addSession(new NewSessionRequest("CLIENT1", "MARKET", 1,
+                SessionType.ORDER_ENTRY, Set.of(), false), operator, "first").get();
+        assertThat(svc.addSession(
+                new NewSessionRequest("CLIENT1", "MARKET", 1,
+                        SessionType.ORDER_ENTRY, Set.of(), false),
+                operator, "dup")
+                .isCompletedExceptionally()).isTrue();
+    }
+
+    @Test
+    void addSession_rejectsUnauthorized() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        assertThat(svc.addSession(
+                new NewSessionRequest("CLIENT1", "MARKET", 1,
+                        SessionType.ORDER_ENTRY, Set.of(), false),
+                bystander, "nope")
+                .isCompletedExceptionally()).isTrue();
+
+        // FIRM_ADMIN of the right firm succeeds
+        svc.addSession(
+                new NewSessionRequest("CLIENT2", "MARKET", 1,
+                        SessionType.ORDER_ENTRY, Set.of(), false),
+                firmAdmin, "firm-admin ok").get();
+        assertThat(svc.findSession("MARKET", "CLIENT2")).isPresent();
+    }
+
+    @Test
+    void updateSession_partialUpdatePreservesUnchangedFields() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        svc.addSession(new NewSessionRequest("CLIENT1", "MARKET", 1,
+                SessionType.ORDER_ENTRY, Set.of(), true), operator, "setup").get();
+
+        svc.updateSession("MARKET", "CLIENT1", new SessionUpdate(null, false),
+                operator, "disable COD").get();
+
+        Session post = svc.findSession("MARKET", "CLIENT1").orElseThrow();
+        assertThat(post.cancelOnDisconnect()).isFalse();
+        assertThat(post.sessionType()).isEqualTo(SessionType.ORDER_ENTRY);
+        assertThat(post.senderCompId()).isEqualTo("MARKET"); // preserved
+    }
+
+    @Test
+    void updateSession_rejectsRemovedSession() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        svc.addSession(new NewSessionRequest("CLIENT1", "MARKET", 1,
+                SessionType.ORDER_ENTRY, Set.of(), false), operator, "setup").get();
+        svc.removeSession("MARKET", "CLIENT1", operator, "wind-down").get();
+
+        assertThat(svc.updateSession("MARKET", "CLIENT1",
+                new SessionUpdate(null, true), operator, "reactivate")
+                .isCompletedExceptionally())
+                .as("cannot update removed session")
+                .isTrue();
+    }
+
+    @Test
+    void removeSession_softDeletesAndFiresListener() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        svc.addSession(new NewSessionRequest("CLIENT1", "MARKET", 1,
+                SessionType.ORDER_ENTRY, Set.of(), false), operator, "setup").get();
+        AtomicReference<Session> removed = new AtomicReference<>();
+        svc.onSessionRemoved((session, by, reason) -> removed.set(session));
+
+        svc.removeSession("MARKET", "CLIENT1", operator, "wind-down").get();
+        assertThat(svc.findSession("MARKET", "CLIENT1").orElseThrow().removed()).isTrue();
+        assertThat(Objects.requireNonNull(removed.get()).removed()).isTrue();
+    }
+
+    @Test
+    void removeSession_isIdempotent() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        svc.addSession(new NewSessionRequest("CLIENT1", "MARKET", 1,
+                SessionType.ORDER_ENTRY, Set.of(), false), operator, "setup").get();
+        svc.removeSession("MARKET", "CLIENT1", operator, "first").get();
+
+        AtomicInteger count = new AtomicInteger();
+        svc.onSessionRemoved((s, by, r) -> count.incrementAndGet());
+        svc.removeSession("MARKET", "CLIENT1", operator, "second").get();
+        assertThat(count.get())
+                .as("second removeSession of already-removed session is a no-op")
+                .isZero();
+    }
+
+    @Test
+    void allSessions_returnsRemovedSessionsForAudit() throws Exception {
+        InMemoryMembershipService svc = new InMemoryMembershipService();
+        svc.createFirm(new NewFirmRequest(1, "alpha", false), operator, "setup").get();
+        svc.addSession(new NewSessionRequest("CLIENT1", "MARKET", 1,
+                SessionType.ORDER_ENTRY, Set.of(), false), operator, "setup").get();
+        svc.removeSession("MARKET", "CLIENT1", operator, "wind-down").get();
+
+        assertThat(svc.allSessions())
+                .as("removed sessions stay in the registry for audit")
+                .hasSize(1);
+    }
+}

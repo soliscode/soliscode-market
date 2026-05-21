@@ -1,0 +1,193 @@
+# Electronic Market — Persistence
+
+> Schema, migrations, storage engine, and caching strategy.
+
+---
+
+## 1. Storage Architecture
+
+Persistence is active only in Topology B (multi-process, single machine) and Topology C (multi-machine). Topology A is fully in-memory; all persistence calls are no-ops.
+
+| Data | Storage Engine | Durability | Notes |
+|------|---------------|-----------|-------|
+| Sequencer command log | Chronicle Queue (memory-mapped append-only) | OS page-cache (no fsync) | One segment file per calendar day (DAILY roll cycle); ~64 bytes per entry |
+| Matching event log | Chronicle Queue (memory-mapped append-only) | OS page-cache (no fsync) | ~128 bytes per entry; tailed independently by audit consumer |
+| Session OrderContext log | Chronicle Queue (memory-mapped append-only) | OS page-cache (no fsync) | 104-byte fixed-length binary records |
+| BookChanged event log | Chronicle Queue (memory-mapped append-only) | OS page-cache (no fsync) | Derived data; ~512 bytes variable; Topology B only |
+| Order book snapshots | Per-instrument binary files | Periodic (configurable interval, default 300s) | SBE-encoded OrderBook + StopList with CRC32 trailer |
+| Configuration (JDBC mode) | PostgreSQL (production) / H2 (test) | Transactional | Flyway-managed schema; tables for properties, instruments, sessions |
+| Watermarks | Small metadata files | Updated after each event batch | `WatermarkStore` (matching), `SessionEventLogWatermark` (session), `AuditEventLogWatermark` (audit) |
+| Reference prices | File (CSV) or JDBC table | On shutdown and periodic | Selected by `market.session.reference-price.store-type` |
+
+### fsync Policy
+
+All Chronicle Queue use cases use OS page-cache backing only -- no explicit `fsync` per write. Rationale:
+1. Process crashes do not affect the page cache (kernel preserves dirty pages across process termination)
+2. Hardware/power-failure durability is provided by infrastructure (redundant disks, battery-backed DRAM)
+3. fsync per write is incompatible with the 1 ms latency NFR (NVMe fsync takes 50-200 us)
+
+### Failure-Mode Policy
+
+| Chronicle Queue Use | Failure Policy | Reason |
+|---------------------|----------------|--------|
+| Sequencer command log | Log FATAL, terminate sequencer process | Cannot guarantee ordering; continuing risks log corruption |
+| Matching event log | Log FATAL, terminate matching process | Event log is audit record and recovery source; gap unacceptable |
+| Session OrderContext log | Log FATAL, terminate session process | Full OrderContextStore reconstruction requires complete log |
+| BookChanged event log | Log WARN, drop event, increment counter, continue | Derived data; market data consumer re-derives on restart |
+
+### Segment Sizing
+
+| Log | Estimated Entry Size | Estimated Daily Volume (10k orders/s) |
+|-----|---------------------|--------------------------------------|
+| Sequencer command log | 64 bytes (SBE + sequence header) | ~55 GB at max throughput |
+| Matching event log | 128 bytes (SBE MatchingEvent) | ~55 GB at max throughput |
+| Session OrderContext log | 256 bytes (variable) | ~1 GB typical |
+| BookChanged event log | 512 bytes (variable depth) | ~500 MB typical |
+
+`SingleChronicleQueueBuilder` default block size (64 MB) is appropriate for all four. No custom `blockSize` override needed.
+
+### Topology A: No-Ops
+
+In Topology A (`market.topology=single-process`):
+- `EventLogWriter` replaced by `NoOpEventLogWriter` (null object pattern)
+- `SequencerLogTransport` replaced by `InProcessSequencerTransport` (no log file)
+- `OrderContextStore` does not open a Chronicle Queue log
+- `WatermarkStore` replaced by an in-memory counter
+- `SnapshotWriter` and `SnapshotLoader` are not instantiated
+- `RecoveryHealthIndicator` reports UP immediately
+
+## 2. Schema
+
+### Configuration Tables (Flyway-Managed)
+
+#### market_config_properties
+
+| Field | Type | Indexed? | Description |
+|-------|------|----------|-------------|
+| key | VARCHAR(255) | Yes (PK) | Configuration property key |
+| value | VARCHAR(1000) | No | Configuration property value |
+
+#### market_instruments
+
+| Field | Type | Indexed? | Description |
+|-------|------|----------|-------------|
+| id | INTEGER | Yes (PK) | Instrument identifier |
+| symbol | VARCHAR(20) | Yes (UNIQUE) | Instrument symbol |
+| tick_size | INTEGER | No | Minimum price increment |
+| min_price | BIGINT | No | Minimum allowed price |
+| max_price | BIGINT | No | Maximum allowed price |
+| min_qty | BIGINT | No | Minimum order quantity |
+| max_qty | BIGINT | No | Maximum order quantity |
+| lot_size | INTEGER | No | Quantity must be a multiple of this |
+| pb_enabled | BOOLEAN | No | Price band enabled |
+| pb_reference | VARCHAR(20) | No | LAST_TRADE or BEST_OPPOSITE |
+| pb_width_bps | INTEGER | No | Price band width in basis points |
+
+#### market_sessions
+
+| Field | Type | Indexed? | Description |
+|-------|------|----------|-------------|
+| sender_comp_id | VARCHAR(64) | Yes (PK, composite) | FIX SenderCompID |
+| target_comp_id | VARCHAR(64) | Yes (PK, composite) | FIX TargetCompID |
+| heartbeat_interval | INTEGER | No | Default 30 |
+| cancel_on_disconnect | BOOLEAN | No | Default TRUE |
+
+#### market_session_instruments
+
+| Field | Type | Indexed? | Description |
+|-------|------|----------|-------------|
+| sender_comp_id | VARCHAR(64) | Yes (PK, composite) | FK to market_sessions |
+| target_comp_id | VARCHAR(64) | Yes (PK, composite) | FK to market_sessions |
+| instrument_id | INTEGER | Yes (PK, composite) | FK to market_instruments |
+
+#### market_reference_prices
+
+| Field | Type | Indexed? | Description |
+|-------|------|----------|-------------|
+| instrument_id | INTEGER | Yes (PK) | FK to market_instruments |
+| clob_last_px | BIGINT | No | Last CLOB trade price |
+| rfq_last_px | BIGINT | No | Last RFQ trade price |
+| last_update_source | VARCHAR(4) | No | 'CLOB' or 'RFQ' |
+| updated_at | TIMESTAMP | No | Default CURRENT_TIMESTAMP |
+
+### Session OrderContext Log (Chronicle Queue)
+
+| Field | Type | Size | Description |
+|-------|------|------|-------------|
+| orderId | long | 8 bytes | Internal order identifier |
+| sessionId | short | 2 bytes | Session identifier |
+| clOrdId | UTF-8, null-padded | 32 bytes | Client-assigned order ID |
+| origClOrdId | UTF-8, null-padded | 32 bytes | Original ClOrdID on cancel/replace |
+| side | byte | 1 byte | 0=Buy, 1=Sell |
+| ordStatus | byte | 1 byte | Current order status |
+| pendingReplace | boolean | 1 byte | Whether a cancel/replace is pending |
+| leavesQty | long | 8 bytes | Remaining open quantity |
+| cumQty | long | 8 bytes | Cumulative filled quantity |
+| price | long | 8 bytes | Order price |
+| eventType | byte | 1 byte | NEW / UPDATE / TERMINAL |
+| *(padding)* | -- | 2 bytes | |
+| **Total** | | **104 bytes** | |
+
+### Order Book Snapshot (Binary File)
+
+File format: per-instrument binary snapshot using SBE-encoded `OrderBook` + `StopList` state, followed by a CRC32 trailer.
+
+Naming convention: `{snapshot-dir}/{instrumentId}_{seqNo}.snap`
+
+## 3. Migrations
+
+| Strategy | Tool | Notes |
+|----------|------|-------|
+| Versioned SQL scripts | Flyway | Scripts named `V{N}__{description}.sql`; applied at startup; idempotent; H2 used for test scope |
+
+Migration files:
+- `V1__init_config_tables.sql` -- creates `market_config_properties`, `market_instruments`, `market_sessions`, `market_session_instruments`
+- `V2__add_reference_prices.sql` -- creates `market_reference_prices`
+
+Production uses PostgreSQL; test scope uses H2 with the same Flyway migrations.
+
+## 4. Recovery
+
+### Crash Recovery Protocol (Matching Layer, Topology B/C)
+
+1. `SnapshotLoader` scans `snapshot-dir`, loads the latest valid snapshot per instrument (CRC32 verified) into `OrderManager` and `ClobMatchingEngine`/`StopList`
+2. `SequencerLogReplayer` opens a Chronicle Queue tailer at the snapshot's `seqNo` position and replays commands via `InstrumentProcessor`; each command with `seqNo <= last-applied` (from `WatermarkStore`) is skipped
+3. On replay completion, `InstrumentProcessor` sets `RecoveryHealthIndicator` to RECOVERED
+4. `market-app` waits for `RecoveryHealthIndicator.isRecovered()` before opening the matching-layer transport endpoint
+
+### Crash Recovery Protocol (Session Layer, Topology B/C)
+
+1. `OrderContextStore` replays its Chronicle Queue log from the beginning; TERMINAL entries mark removable orders (retained in `clOrdId -> orderId` index for duplicate detection)
+2. `EventLogCatchUpReader` tails the matching-layer event log from the stored `SessionEventLogWatermark` position and processes missed fill events into the QFJ message store
+3. `RecoveryHealthIndicator` (session-scoped) sets RECOVERED when both steps complete
+4. QFJ acceptor is opened for Logon requests only after session recovery complete
+
+### Snapshot Strategy
+
+| Trigger | Format | Retention |
+|---------|--------|-----------|
+| `SnapshotScheduler` at `market.persistence.snapshot-interval-seconds` (default 300s); delivered as control message on matching thread's MPSC queue | SBE-encoded OrderBook + StopList per instrument with CRC32 trailer | At least two days of command log segments retained regardless of snapshot age; corrupt snapshots skipped (next-oldest attempted) |
+
+Snapshot consistency: synchronous serialization on the matching thread. Single-threaded ownership means no concurrent readers/writers during serialization -- no locks, copy-on-write, or sequence barriers required.
+
+### Command Log Lifecycle
+
+- Location: `market.persistence.command-log-dir`
+- File naming: `{command-log-dir}/{yyyyMMdd}.cq4`
+- Segment deletion eligibility: segment whose end sequence number <= latest confirmed snapshot's recorded position
+- Retention floor: at least two days of segments kept regardless of snapshot age
+
+### Event Log Lifecycle
+
+- Location: `market.persistence.event-log-dir`
+- File naming: `{event-log-dir}/{yyyyMMdd}.cq4`
+- Retention: `market.persistence.audit-log-retention-days` (independent of snapshot age)
+- Segment deletion: only segments older than retention period where audit consumer watermark has advanced past
+
+## 5. Caching
+
+| Cache | Scope | Eviction | Consistency |
+|-------|-------|----------|------------|
+| `LastTradePriceCache` | Per session thread | Manual (updated on each fill) | Eventual -- updated from MatchingEvent fills; CLOB and RFQ slots tracked separately |
+| `BestPriceCache` | Per session thread | Manual (updated from PriceReference events) | Eventual -- updated from templateId=3 events on per-session SPSC |
+| `DepthCache` | Market Data Consumer thread | Overwritten on each BookChanged event | Last-write-wins; kept current in both primary and standby roles |

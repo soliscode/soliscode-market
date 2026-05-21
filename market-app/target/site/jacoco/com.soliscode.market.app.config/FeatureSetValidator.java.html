@@ -1,0 +1,230 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>FeatureSetValidator.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">FeatureSetValidator.java</span></div><h1>FeatureSetValidator.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.soliscode.market.api.features.AuxChannelFeature;
+import com.soliscode.market.api.features.CrossMultilegFeature;
+import com.soliscode.market.api.features.MarketDataFeature;
+import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.api.features.MassOpFeature;
+import com.soliscode.market.api.features.OrderTypeFeature;
+import com.soliscode.market.api.features.PostTradeFeature;
+import com.soliscode.market.api.features.PreTradeFeature;
+import com.soliscode.market.api.features.QuoteFeature;
+import com.soliscode.market.api.features.SideFeature;
+import com.soliscode.market.api.features.TifFeature;
+
+/// Inter-feature dependency-rule validator (Feature 034).
+///
+/// Encodes the closed set of dependency rules in
+/// `docs/system-design/features/034-feature-catalog/requirements.md` §4.
+/// Returns one human-readable violation message per rule that is
+/// breached by the supplied [MarketFeatureSet]. Empty list = OK.
+///
+/// Plain Java collaborator — no Spring annotations. `MarketConfigValidator`
+/// invokes it as part of the existing fail-fast batch.
+public final class FeatureSetValidator {
+
+    /// Creates a validator instance. The validator is stateless; one
+    /// shared bean is enough.
+<span class="fc" id="L31">    public FeatureSetValidator() {}</span>
+
+    /// Runs every dependency rule against `set` and returns the list of
+    /// violation messages. Each message starts with the rule ID
+    /// (e.g. `&quot;D-09: ...&quot;`) so operators can correlate logs to the rule
+    /// table.
+    ///
+    /// @param set the resolved feature set to validate
+    /// @return a list of violation messages; empty when all rules pass
+    public List&lt;String&gt; validate(final MarketFeatureSet set) {
+<span class="fc" id="L41">        List&lt;String&gt; v = new ArrayList&lt;&gt;();</span>
+
+        // D-01: STOP_LIMIT requires STOP
+<span class="fc" id="L44">        require(v, &quot;D-01&quot;,</span>
+<span class="fc" id="L45">                set.supports(OrderTypeFeature.STOP_LIMIT),</span>
+<span class="fc" id="L46">                set.supports(OrderTypeFeature.STOP),</span>
+                &quot;STOP_LIMIT requires STOP. Add STOP to market.features.order-types.&quot;);
+
+        // D-02: GTD requires LIMIT
+<span class="fc" id="L50">        require(v, &quot;D-02&quot;,</span>
+<span class="fc" id="L51">                set.supports(TifFeature.GTD),</span>
+<span class="fc" id="L52">                set.supports(OrderTypeFeature.LIMIT),</span>
+                &quot;GTD requires LIMIT. Add LIMIT to market.features.order-types.&quot;);
+
+        // D-03: GTC requires LIMIT
+<span class="fc" id="L56">        require(v, &quot;D-03&quot;,</span>
+<span class="fc" id="L57">                set.supports(TifFeature.GTC),</span>
+<span class="fc" id="L58">                set.supports(OrderTypeFeature.LIMIT),</span>
+                &quot;GTC requires LIMIT. Add LIMIT to market.features.order-types.&quot;);
+
+        // D-04: OPG requires LIMIT
+<span class="fc" id="L62">        require(v, &quot;D-04&quot;,</span>
+<span class="fc" id="L63">                set.supports(TifFeature.OPG),</span>
+<span class="fc" id="L64">                set.supports(OrderTypeFeature.LIMIT),</span>
+                &quot;OPG requires LIMIT. Add LIMIT to market.features.order-types.&quot;);
+
+        // D-05: CLO requires LIMIT or MARKET
+<span class="fc" id="L68">        require(v, &quot;D-05&quot;,</span>
+<span class="fc" id="L69">                set.supports(TifFeature.CLO),</span>
+<span class="fc bfc" id="L70" title="All 4 branches covered.">                set.supports(OrderTypeFeature.LIMIT) || set.supports(OrderTypeFeature.MARKET),</span>
+                &quot;CLO requires LIMIT or MARKET. Add LIMIT or MARKET to market.features.order-types.&quot;);
+
+        // D-06: MASS_CANCEL requires at least one cancellable order type
+<span class="fc" id="L74">        boolean anyCancellable =</span>
+<span class="fc bfc" id="L75" title="All 2 branches covered.">                set.supports(OrderTypeFeature.LIMIT)</span>
+<span class="fc bfc" id="L76" title="All 2 branches covered.">                        || set.supports(OrderTypeFeature.MARKET)</span>
+<span class="fc bfc" id="L77" title="All 2 branches covered.">                        || set.supports(OrderTypeFeature.STOP)</span>
+<span class="fc bfc" id="L78" title="All 2 branches covered.">                        || set.supports(OrderTypeFeature.STOP_LIMIT);</span>
+<span class="fc" id="L79">        require(v, &quot;D-06&quot;,</span>
+<span class="fc" id="L80">                set.supports(MassOpFeature.MASS_CANCEL),</span>
+                anyCancellable,
+                &quot;MASS_CANCEL requires at least one cancellable order type &quot;
+                        + &quot;(LIMIT, MARKET, STOP, or STOP_LIMIT) in market.features.order-types.&quot;);
+
+        // D-08: BRACKET requires OCO
+<span class="fc" id="L86">        require(v, &quot;D-08&quot;,</span>
+<span class="fc" id="L87">                set.supports(OrderTypeFeature.BRACKET),</span>
+<span class="fc" id="L88">                set.supports(OrderTypeFeature.OCO),</span>
+                &quot;BRACKET requires OCO. Add OCO to market.features.order-types.&quot;);
+
+        // D-09: MASS_QUOTE requires RFQ
+<span class="fc" id="L92">        require(v, &quot;D-09&quot;,</span>
+<span class="fc" id="L93">                set.supports(QuoteFeature.MASS_QUOTE),</span>
+<span class="fc" id="L94">                set.supports(QuoteFeature.RFQ),</span>
+                &quot;MASS_QUOTE is enabled but RFQ is disabled. &quot;
+                        + &quot;Add RFQ to market.features.quote-management.&quot;);
+
+        // D-10: QUOTE_STATUS_REQUEST requires RFQ
+<span class="fc" id="L99">        require(v, &quot;D-10&quot;,</span>
+<span class="fc" id="L100">                set.supports(QuoteFeature.QUOTE_STATUS_REQUEST),</span>
+<span class="fc" id="L101">                set.supports(QuoteFeature.RFQ),</span>
+                &quot;QUOTE_STATUS_REQUEST requires RFQ. &quot;
+                        + &quot;Add RFQ to market.features.quote-management.&quot;);
+
+        // D-11: RFS requires RFQ
+<span class="fc" id="L106">        require(v, &quot;D-11&quot;,</span>
+<span class="fc" id="L107">                set.supports(QuoteFeature.RFS),</span>
+<span class="fc" id="L108">                set.supports(QuoteFeature.RFQ),</span>
+                &quot;RFS requires RFQ. Add RFQ to market.features.quote-management.&quot;);
+
+        // D-12: MULTILEG requires SECURITY_DEFINITION_REQUEST
+<span class="fc" id="L112">        require(v, &quot;D-12&quot;,</span>
+<span class="fc" id="L113">                set.supports(CrossMultilegFeature.MULTILEG),</span>
+<span class="fc" id="L114">                set.supports(CrossMultilegFeature.SECURITY_DEFINITION_REQUEST),</span>
+                &quot;MULTILEG requires SECURITY_DEFINITION_REQUEST. &quot;
+                        + &quot;Add SECURITY_DEFINITION_REQUEST to market.features.cross-and-multileg.&quot;);
+
+        // D-13: MULTI_LEG_TRADE_CAPTURE requires MULTILEG
+<span class="fc" id="L119">        require(v, &quot;D-13&quot;,</span>
+<span class="fc" id="L120">                set.supports(PostTradeFeature.MULTI_LEG_TRADE_CAPTURE),</span>
+<span class="fc" id="L121">                set.supports(CrossMultilegFeature.MULTILEG),</span>
+                &quot;MULTI_LEG_TRADE_CAPTURE requires MULTILEG. &quot;
+                        + &quot;Add MULTILEG to market.features.cross-and-multileg.&quot;);
+
+        // D-14: INCREMENTAL requires SNAPSHOT
+<span class="fc" id="L126">        require(v, &quot;D-14&quot;,</span>
+<span class="fc" id="L127">                set.supports(MarketDataFeature.INCREMENTAL),</span>
+<span class="fc" id="L128">                set.supports(MarketDataFeature.SNAPSHOT),</span>
+                &quot;INCREMENTAL requires SNAPSHOT. Add SNAPSHOT to market.features.market-data.&quot;);
+
+        // D-15: LULD_STATUS requires SECURITY_STATUS
+<span class="fc" id="L132">        require(v, &quot;D-15&quot;,</span>
+<span class="fc" id="L133">                set.supports(MarketDataFeature.LULD_STATUS),</span>
+<span class="fc" id="L134">                set.supports(MarketDataFeature.SECURITY_STATUS),</span>
+                &quot;LULD_STATUS requires SECURITY_STATUS. &quot;
+                        + &quot;Add SECURITY_STATUS to market.features.market-data.&quot;);
+
+        // D-16: SHORT_SALE_PRICE_TEST requires SELL_SHORT
+<span class="fc" id="L139">        require(v, &quot;D-16&quot;,</span>
+<span class="fc" id="L140">                set.supports(PreTradeFeature.SHORT_SALE_PRICE_TEST),</span>
+<span class="fc" id="L141">                set.supports(SideFeature.SELL_SHORT),</span>
+                &quot;SHORT_SALE_PRICE_TEST requires SELL_SHORT. &quot;
+                        + &quot;Add SELL_SHORT to market.features.sides.&quot;);
+
+        // D-17: SELL_SHORT_EXEMPT requires SELL_SHORT
+<span class="fc" id="L146">        require(v, &quot;D-17&quot;,</span>
+<span class="fc" id="L147">                set.supports(SideFeature.SELL_SHORT_EXEMPT),</span>
+<span class="fc" id="L148">                set.supports(SideFeature.SELL_SHORT),</span>
+                &quot;SELL_SHORT_EXEMPT requires SELL_SHORT. &quot;
+                        + &quot;Add SELL_SHORT to market.features.sides.&quot;);
+
+        // D-18: WASH_TRADE_PREVENTION requires SELF_MATCH_PREVENTION
+<span class="fc" id="L153">        require(v, &quot;D-18&quot;,</span>
+<span class="fc" id="L154">                set.supports(PreTradeFeature.WASH_TRADE_PREVENTION),</span>
+<span class="fc" id="L155">                set.supports(PreTradeFeature.SELF_MATCH_PREVENTION),</span>
+                &quot;WASH_TRADE_PREVENTION requires SELF_MATCH_PREVENTION. &quot;
+                        + &quot;Add SELF_MATCH_PREVENTION to market.features.pre-trade.&quot;);
+
+        // D-20: LOO requires LIMIT and OPG
+<span class="fc" id="L160">        requireBoth(v, &quot;D-20&quot;,</span>
+<span class="fc" id="L161">                set.supports(OrderTypeFeature.LOO),</span>
+<span class="fc" id="L162">                set.supports(OrderTypeFeature.LIMIT), &quot;LIMIT in market.features.order-types&quot;,</span>
+<span class="fc" id="L163">                set.supports(TifFeature.OPG), &quot;OPG in market.features.time-in-force&quot;,</span>
+                &quot;LOO&quot;);
+
+        // D-21: MOC requires MARKET and CLO
+<span class="fc" id="L167">        requireBoth(v, &quot;D-21&quot;,</span>
+<span class="fc" id="L168">                set.supports(OrderTypeFeature.MOC),</span>
+<span class="fc" id="L169">                set.supports(OrderTypeFeature.MARKET), &quot;MARKET in market.features.order-types&quot;,</span>
+<span class="fc" id="L170">                set.supports(TifFeature.CLO), &quot;CLO in market.features.time-in-force&quot;,</span>
+                &quot;MOC&quot;);
+
+        // D-22: LOC requires LIMIT and CLO
+<span class="fc" id="L174">        requireBoth(v, &quot;D-22&quot;,</span>
+<span class="fc" id="L175">                set.supports(OrderTypeFeature.LOC),</span>
+<span class="fc" id="L176">                set.supports(OrderTypeFeature.LIMIT), &quot;LIMIT in market.features.order-types&quot;,</span>
+<span class="fc" id="L177">                set.supports(TifFeature.CLO), &quot;CLO in market.features.time-in-force&quot;,</span>
+                &quot;LOC&quot;);
+
+        // D-23: MOO requires MARKET and OPG
+<span class="fc" id="L181">        requireBoth(v, &quot;D-23&quot;,</span>
+<span class="fc" id="L182">                set.supports(OrderTypeFeature.MOO),</span>
+<span class="fc" id="L183">                set.supports(OrderTypeFeature.MARKET), &quot;MARKET in market.features.order-types&quot;,</span>
+<span class="fc" id="L184">                set.supports(TifFeature.OPG), &quot;OPG in market.features.time-in-force&quot;,</span>
+                &quot;MOO&quot;);
+
+        // PEGGED requires at least one peg-types value (informational rule
+        // beyond §4 D-NN; a PEGGED venue with no peg type cannot route).
+<span class="fc bfc" id="L189" title="All 4 branches covered.">        if (set.supports(OrderTypeFeature.PEGGED) &amp;&amp; set.pegTypes().isEmpty()) {</span>
+<span class="fc" id="L190">            v.add(&quot;D-25: PEGGED is enabled but market.features.peg-types is empty. &quot;</span>
+                    + &quot;Add at least one peg type (PRIMARY, MIDPOINT, MARKET, BID_ASK, or LAST).&quot;);
+        }
+
+        // Reference unused-import suppressors: AuxChannelFeature is referenced
+        // implicitly because the validator's API exposes the entire feature set
+        // surface; explicit usage keeps the type imported even if no rule
+        // references it directly.
+        @SuppressWarnings(&quot;unused&quot;)
+<span class="fc" id="L199">        AuxChannelFeature auxAnchor = AuxChannelFeature.DROP_COPY;</span>
+
+<span class="fc" id="L201">        return v;</span>
+    }
+
+    private static void require(final List&lt;String&gt; out, final String ruleId,
+                                final boolean antecedent, final boolean consequent,
+                                final String message) {
+<span class="fc bfc" id="L207" title="All 4 branches covered.">        if (antecedent &amp;&amp; !consequent) {</span>
+<span class="fc" id="L208">            out.add(ruleId + &quot;: &quot; + message);</span>
+        }
+<span class="fc" id="L210">    }</span>
+
+    private static void requireBoth(final List&lt;String&gt; out, final String ruleId,
+                                    final boolean antecedent,
+                                    final boolean leftHeld,  final String leftDescription,
+                                    final boolean rightHeld, final String rightDescription,
+                                    final String compositeName) {
+<span class="fc bfc" id="L217" title="All 2 branches covered.">        if (!antecedent) {</span>
+<span class="fc" id="L218">            return;</span>
+        }
+<span class="pc bpc" id="L220" title="1 of 4 branches missed.">        if (!leftHeld &amp;&amp; !rightHeld) {</span>
+<span class="fc" id="L221">            out.add(ruleId + &quot;: &quot; + compositeName + &quot; requires both &quot;</span>
+                    + leftDescription + &quot; and &quot; + rightDescription + &quot;.&quot;);
+<span class="pc bpc" id="L223" title="1 of 2 branches missed.">        } else if (!leftHeld) {</span>
+<span class="fc" id="L224">            out.add(ruleId + &quot;: &quot; + compositeName + &quot; requires &quot; + leftDescription + &quot;.&quot;);</span>
+<span class="nc bnc" id="L225" title="All 2 branches missed.">        } else if (!rightHeld) {</span>
+<span class="nc" id="L226">            out.add(ruleId + &quot;: &quot; + compositeName + &quot; requires &quot; + rightDescription + &quot;.&quot;);</span>
+        }
+<span class="fc" id="L228">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

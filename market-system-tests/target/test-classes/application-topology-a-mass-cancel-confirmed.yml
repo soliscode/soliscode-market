@@ -1,0 +1,143 @@
+# Topology A variant for the T-0041 OrderMassCancelReport
+# total-affected-semantics system test (CONFIRMED branch).
+#
+# Configures the venue under `CONFIRMED` so the 35=r summary is
+# deferred until every per-order Cancel emits its ExecType=4 (or the
+# configured timeout fires).
+#
+# Distinct CompIDs (MCMARKET / MCCLIENT1 / MCMDCLIENT1) keep the QFJ
+# global session registry clear of other system-test contexts that
+# coexist in the same JVM.
+market:
+  config:
+    source: YAML
+  topology: SINGLE_PROCESS
+  transport:
+    type: IN_PROCESS
+    inbound-queue-capacity: 128
+    outbound-queue-capacity: 64
+  persistence:
+    enabled: false
+  metrics:
+    enabled: false
+  matching:
+    thread-count: 1
+    order-state-pool-size: 1024
+    cancel-replace-priority: RESET_ON_ANY_CHANGE
+    self-match-prevention: NONE
+    market-order-no-liquidity: CANCEL
+    market-order-price-protection: NONE
+    max-price-levels-per-instrument: 500
+    stop-trigger-mode: DEFERRED
+    stop-trigger-batch-size: 10
+    stop-cascade-depth-limit: 8
+    iceberg:
+      display-priority-rule: SAME_PRIORITY
+  pre-trade:
+    max-resting-orders: 512
+  market-data:
+    port: 0
+    depth: 5
+    io-threads: 1
+  order-entry:
+    port: 0
+  lease:
+    type: IN_MEMORY
+    ttl-seconds: 10
+    heartbeat-interval-seconds: 3
+  testing:
+    reset-enabled: true
+  admin:
+    enabled: false
+    fix:
+      enabled: false
+    rest:
+      enabled: false
+  rate-limit:
+    enabled: false
+  risk:
+    max-net-long-position: 1000000
+    max-net-short-position: 1000000
+    max-gross-position: 2000000
+    max-daily-qty: 1000000
+    max-daily-notional: 10000000000000
+    max-open-exposure: 10000000000000
+    max-firm-open-exposure: 10000000000000
+    max-order-notional: 10000000000000
+  drop-copy:
+    enabled: false
+  rfq:
+    enabled: false
+  instruments:
+    - id: 1
+      symbol: AAPL
+      tick-size: 1
+      min-price: 1
+      max-price: 10000000
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+  firms:
+    - name: "MassCancel Confirmed Test Firm"
+      id: 1
+      sessions:
+        - target-comp-id: MCCLIENT1
+          sender-comp-id: MCMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+  sessions:
+    acceptor-comp-id: MCMARKET
+    heartbeat-policy: SERVER_WINS
+    seq-num-reset-policy: CONTINUE
+    double-logon-policy: FORCE_LOGOUT_OLD
+    min-heartbeat-interval: 5
+    max-auth-failures: 5
+    auth-failure-window-seconds: 60
+    auth-lockout-seconds: 300
+    list:
+      - target-comp-id: MCMDCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+  session:
+    store-type: MEMORY
+    reference-price:
+      store-type: NONE
+    # T-0041: enable the CONFIRMED policy under test. Timeout kept
+    # generous so the happy path completes before the fallback
+    # fires; the timeout branch is verified at the unit level.
+    mass-cancel:
+      total-affected-semantics: CONFIRMED
+      confirmation-timeout-seconds: 10
+
+  # ---------- Feature 034 venue catalog ----------
+  features:
+    order-types:
+      - LIMIT
+    time-in-force:
+      - DAY
+    sides:
+      - BUY
+      - SELL
+    peg-types: []
+    exec-inst: []
+    mass-operations:
+      - MASS_CANCEL
+    quote-management: []
+    cross-and-multileg: []
+    post-trade: []
+    market-data:
+      - SNAPSHOT
+    pre-trade: []
+    session-layer: []
+    auxiliary-channels: []
+
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+      - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
+  main:
+    allow-bean-definition-overriding: false

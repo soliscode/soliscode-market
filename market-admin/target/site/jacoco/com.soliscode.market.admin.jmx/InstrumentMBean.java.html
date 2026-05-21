@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>InstrumentMBean.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-admin</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.admin.jmx</a> &gt; <span class="el_source">InstrumentMBean.java</span></div><h1>InstrumentMBean.java</h1><pre class="source lang-java linenums">package com.soliscode.market.admin.jmx;
+
+import java.util.Comparator;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
+
+import org.springframework.jmx.export.annotation.ManagedAttribute;
+import org.springframework.jmx.export.annotation.ManagedOperation;
+import org.springframework.jmx.export.annotation.ManagedOperationParameter;
+import org.springframework.jmx.export.annotation.ManagedOperationParameters;
+import org.springframework.jmx.export.annotation.ManagedResource;
+
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.Principal;
+
+/// JMX MBean facade for `InstrumentService`. Feature 031 Phase 6.
+///
+/// Exposes read-only queries and operator halt/resume/suspend/unsuspend via JMX
+/// for operators using legacy JMX tooling. Create/update operations require
+/// rich structured input and are intentionally REST-only.
+///
+/// Thread safety: all operations delegate to the thread-safe `InstrumentService`.
+@ManagedResource(
+        objectName = &quot;com.soliscode.market:type=Instruments,name=InstrumentService&quot;,
+        description = &quot;Instrument service — Feature 031 Phase 6&quot;)
+public class InstrumentMBean {
+
+    private final InstrumentService instrumentService;
+
+    /// Creates the MBean with the underlying service.
+    ///
+    /// @param instrumentServiceArg the instrument service to expose
+<span class="nc" id="L39">    public InstrumentMBean(final InstrumentService instrumentServiceArg) {</span>
+<span class="nc" id="L40">        this.instrumentService = instrumentServiceArg;</span>
+<span class="nc" id="L41">    }</span>
+
+    /// Returns the number of registered instruments.
+    ///
+    /// @return instrument count
+    @ManagedAttribute(description = &quot;Number of registered instruments&quot;)
+    public int getInstrumentCount() {
+<span class="nc" id="L48">        return instrumentService.allInstruments().size();</span>
+    }
+
+    /// Returns a summary of all instruments (one line per instrument).
+    ///
+    /// @return formatted instrument list
+    @ManagedAttribute(description = &quot;All instruments — id|symbol|halted|suspended per line&quot;)
+    public String getInstrumentSummary() {
+<span class="nc" id="L56">        return instrumentService.allInstruments().stream()</span>
+<span class="nc" id="L57">                .sorted(Comparator.comparingInt(Instrument::id))</span>
+<span class="nc" id="L58">                .map(i -&gt; i.id() + &quot;|&quot; + i.symbol()</span>
+<span class="nc" id="L59">                         + &quot;|halted=&quot; + i.halted()</span>
+<span class="nc" id="L60">                         + &quot;|suspended=&quot; + i.suspended())</span>
+<span class="nc" id="L61">                .collect(Collectors.joining(&quot;\n&quot;));</span>
+    }
+
+    /// Looks up an instrument by id.
+    ///
+    /// @param instrumentId instrument id
+    /// @return formatted instrument detail, or &quot;NOT_FOUND&quot;
+    @ManagedOperation(description = &quot;Find an instrument by id&quot;)
+    @ManagedOperationParameters(
+            @ManagedOperationParameter(name = &quot;instrumentId&quot;, description = &quot;Instrument id&quot;))
+    public String findInstrument(final int instrumentId) {
+<span class="nc" id="L72">        Optional&lt;Instrument&gt; maybeI = instrumentService.findInstrument(instrumentId);</span>
+<span class="nc" id="L73">        return maybeI.map(Object::toString).orElse(&quot;NOT_FOUND: instrument &quot; + instrumentId);</span>
+    }
+
+    /// Looks up an instrument by FIX symbol.
+    ///
+    /// @param symbol FIX Symbol (tag 55)
+    /// @return formatted instrument detail, or &quot;NOT_FOUND&quot;
+    @ManagedOperation(description = &quot;Find an instrument by FIX symbol&quot;)
+    @ManagedOperationParameters(
+            @ManagedOperationParameter(name = &quot;symbol&quot;, description = &quot;FIX Symbol (tag 55)&quot;))
+    public String findInstrumentBySymbol(final String symbol) {
+<span class="nc" id="L84">        Optional&lt;Instrument&gt; maybeI = instrumentService.findInstrumentBySymbol(symbol);</span>
+<span class="nc" id="L85">        return maybeI.map(Object::toString).orElse(&quot;NOT_FOUND: symbol &quot; + symbol);</span>
+    }
+
+    /// Halts trading on an instrument.
+    ///
+    /// @param instrumentId instrument id
+    /// @param reason        mandatory non-blank reason for audit
+    /// @return &quot;OK&quot; or error message
+    @ManagedOperation(description = &quot;Halt an instrument (same as POST /admin/instruments/{id}/halt)&quot;)
+    @ManagedOperationParameters({
+            @ManagedOperationParameter(name = &quot;instrumentId&quot;, description = &quot;Instrument id&quot;),
+            @ManagedOperationParameter(name = &quot;reason&quot;, description = &quot;Mandatory reason for audit&quot;)
+    })
+    public String haltInstrument(final int instrumentId, final String reason) {
+<span class="nc" id="L99">        return awaitVoid(instrumentService.haltInstrument(instrumentId, jmxPrincipal(), reason));</span>
+    }
+
+    /// Resumes a halted instrument.
+    ///
+    /// @param instrumentId instrument id
+    /// @param reason        mandatory non-blank reason for audit
+    /// @return &quot;OK&quot; or error message
+    @ManagedOperation(description = &quot;Resume a halted instrument (same as POST /admin/instruments/{id}/resume)&quot;)
+    @ManagedOperationParameters({
+            @ManagedOperationParameter(name = &quot;instrumentId&quot;, description = &quot;Instrument id&quot;),
+            @ManagedOperationParameter(name = &quot;reason&quot;, description = &quot;Mandatory reason for audit&quot;)
+    })
+    public String resumeInstrument(final int instrumentId, final String reason) {
+<span class="nc" id="L113">        return awaitVoid(instrumentService.resumeInstrument(instrumentId, jmxPrincipal(), reason));</span>
+    }
+
+    /// Suspends an instrument.
+    ///
+    /// @param instrumentId instrument id
+    /// @param reason        mandatory non-blank reason for audit
+    /// @return &quot;OK&quot; or error message
+    @ManagedOperation(description = &quot;Suspend an instrument (same as POST /admin/instruments/{id}/suspend)&quot;)
+    @ManagedOperationParameters({
+            @ManagedOperationParameter(name = &quot;instrumentId&quot;, description = &quot;Instrument id&quot;),
+            @ManagedOperationParameter(name = &quot;reason&quot;, description = &quot;Mandatory reason for audit&quot;)
+    })
+    public String suspendInstrument(final int instrumentId, final String reason) {
+<span class="nc" id="L127">        return awaitVoid(instrumentService.suspendInstrument(instrumentId, jmxPrincipal(), reason));</span>
+    }
+
+    /// Unsuspends an instrument.
+    ///
+    /// @param instrumentId instrument id
+    /// @param reason        mandatory non-blank reason for audit
+    /// @return &quot;OK&quot; or error message
+    @ManagedOperation(description = &quot;Unsuspend an instrument (same as POST /admin/instruments/{id}/unsuspend)&quot;)
+    @ManagedOperationParameters({
+            @ManagedOperationParameter(name = &quot;instrumentId&quot;, description = &quot;Instrument id&quot;),
+            @ManagedOperationParameter(name = &quot;reason&quot;, description = &quot;Mandatory reason for audit&quot;)
+    })
+    public String unsuspendInstrument(final int instrumentId, final String reason) {
+<span class="nc" id="L141">        return awaitVoid(instrumentService.unsuspendInstrument(instrumentId, jmxPrincipal(), reason));</span>
+    }
+
+    private static String awaitVoid(final CompletableFuture&lt;Void&gt; future) {
+        try {
+<span class="nc" id="L146">            future.get(5, TimeUnit.SECONDS);</span>
+<span class="nc" id="L147">            return &quot;OK&quot;;</span>
+<span class="nc" id="L148">        } catch (ExecutionException ex) {</span>
+<span class="nc" id="L149">            return &quot;ERROR: &quot; + ex.getCause();</span>
+<span class="nc" id="L150">        } catch (TimeoutException ex) {</span>
+<span class="nc" id="L151">            return &quot;ERROR: timed out&quot;;</span>
+<span class="nc" id="L152">        } catch (InterruptedException ex) {</span>
+<span class="nc" id="L153">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L154">            return &quot;ERROR: interrupted&quot;;</span>
+        }
+    }
+
+    private static Principal jmxPrincipal() {
+<span class="nc" id="L159">        return new Principal(&quot;jmx&quot;, Set.of(&quot;VENUE_OPERATOR&quot;), &quot;jmx:local&quot;);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

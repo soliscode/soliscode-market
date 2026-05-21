@@ -1,0 +1,96 @@
+package com.soliscode.market.session;
+
+/// Per-session continuous fractional token bucket for message rate limiting (Feature 027).
+///
+/// Single-threaded — used exclusively by the session thread (T1). No synchronization.
+///
+/// Created at Logon (filled to capacity), discarded at Logout.
+public final class WeightedTokenBucket {
+
+    private final double capacity;
+    private final double refillPerSecond;
+    private double tokens;
+    private long lastRefillNanos;
+    private boolean warningFiredThisCycle;
+
+    /// Creates a token bucket filled to capacity.
+    ///
+    /// @param capacityArg maximum token capacity (also initial fill)
+    /// @param refillPerSecondArg tokens added per second
+    public WeightedTokenBucket(final double capacityArg, final double refillPerSecondArg) {
+        this.capacity = capacityArg;
+        this.refillPerSecond = refillPerSecondArg;
+        this.tokens = capacityArg;
+        this.lastRefillNanos = System.nanoTime();
+        this.warningFiredThisCycle = false;
+    }
+
+    /// Attempts to consume `weight` tokens.
+    ///
+    /// @param weight token weight of the message
+    ///
+    /// @return `true` if tokens were available and consumed; `false` if insufficient
+    public boolean tryConsume(final double weight) {
+        refill();
+        if (tokens >= weight) {
+            tokens -= weight;
+            return true;
+        }
+        return false;
+    }
+
+    /// Refunds `weight` tokens (called when firm-level bucket
+    /// rejects after session bucket already consumed).
+    ///
+    /// @param weight token weight to refund
+    public void refund(final double weight) {
+        tokens = Math.min(capacity, tokens + weight);
+    }
+
+    /// Returns the current utilization percentage (0-100), where
+    /// 100% means the bucket is full. Lower values indicate higher
+    /// utilization.
+    ///
+    /// @return the utilization percentage
+    public double utilizationPct() {
+        refill();
+        return (tokens / capacity) * 100.0;
+    }
+
+    /// Returns `true` if the bucket utilization has fallen below
+    /// `thresholdPct` and a warning has not yet been sent this
+    /// cycle. Marks the warning as fired.
+    ///
+    /// @param thresholdPct utilization percentage threshold (0-100)
+    /// @return `true` if the warning should be fired
+    public boolean shouldFireWarning(final double thresholdPct) {
+        if (!warningFiredThisCycle && utilizationPct()
+                < thresholdPct) {
+            warningFiredThisCycle = true;
+            return true;
+        }
+        if (utilizationPct()
+                >= thresholdPct) {
+            warningFiredThisCycle = false;
+        }
+        return false;
+    }
+
+    /// Returns whether a warning has already been sent in the
+    /// current low-utilization cycle.
+    ///
+    /// @return `true` if the warning has been fired
+    public boolean isWarningFiredThisCycle() {
+        return warningFiredThisCycle;
+    }
+
+    private void refill() {
+        long now = System.nanoTime();
+        long elapsed = now - lastRefillNanos;
+        if (elapsed > 0) {
+            double toAdd = elapsed * refillPerSecond / 1_000_000_000.0;
+            tokens = Math.min(capacity, tokens + toAdd);
+            lastRefillNanos = now;
+        }
+    }
+}

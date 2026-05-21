@@ -1,0 +1,104 @@
+package com.soliscode.market.session;
+
+/// Tracks cumulative filled quantity for a single
+/// (accountId/firmId, instrumentId) pair.
+///
+/// All reads and writes are protected by `synchronized (this)` to
+/// support cross-session access for firm-level aggregation.
+///
+/// Thread safety: all public methods are synchronized on the record
+/// instance.
+public final class PositionRecord {
+
+    private long longQty;
+    private long shortQty;
+
+    /// Creates a position record with zero long and short quantities.
+    public PositionRecord() {
+        this(0L, 0L);
+    }
+
+    /// Creates a position record with the given initial quantities.
+    ///
+    /// @param longQtyArg initial long (buy-side) quantity
+    /// @param shortQtyArg initial short (sell-side) quantity
+    public PositionRecord(final long longQtyArg, final long shortQtyArg) {
+        this.longQty = longQtyArg;
+        this.shortQty = shortQtyArg;
+    }
+
+    /// Adds a fill to the appropriate side.
+    ///
+    /// @param side 0=Buy, 1=Sell
+    /// @param fillQty the filled quantity
+    public synchronized void addFill(final int side, final long fillQty) {
+        // Buy
+        if (side == 0) {
+            longQty += fillQty;
+        // Sell
+        } else {
+            shortQty += fillQty;
+        }
+    }
+
+    /// Resets to the given values (admin reset command).
+    ///
+    /// @param newLongQty the new long quantity
+    /// @param newShortQty the new short quantity
+    public synchronized void reset(final long newLongQty, final long newShortQty) {
+        this.longQty = newLongQty;
+        this.shortQty = newShortQty;
+    }
+
+    /// Returns the cumulative long (buy-side) quantity.
+    /// @return the long quantity
+    public synchronized long longQty() { return longQty; }
+    /// Returns the cumulative short (sell-side) quantity.
+    /// @return the short quantity
+    public synchronized long shortQty() { return shortQty; }
+
+    /// Net position: longQty - shortQty. Positive = net long;
+    /// negative = net short.
+    ///
+    /// @return the net position
+    public synchronized long netQty() { return longQty - shortQty; }
+
+    /// Gross position: longQty + shortQty.
+    ///
+    /// @return the gross position
+    public synchronized long grossQty() { return longQty + shortQty; }
+
+    /// Checks whether adding the given order would breach position
+    /// limits.
+    ///
+    /// @param side 0=Buy, 1=Sell
+    /// @param orderQty quantity of the proposed order
+    /// @param maxNetLong maximum net long position; -1 = no limit
+    /// @param maxNetShort maximum net short position; -1 = no limit
+    /// @param maxGross maximum gross position; -1 = no limit
+    /// @return `true` if within limits; `false` if breached
+    public synchronized boolean checkLimits(final int side, final long orderQty,
+            final long maxNetLong, final long maxNetShort, final long maxGross) {
+        long projectedLong = longQty;
+        long projectedShort = shortQty;
+        if (side == 0) {
+            projectedLong += orderQty;
+        } else {
+            projectedShort += orderQty;
+        }
+
+        long projectedNet = projectedLong - projectedShort;
+        long projectedGross = projectedLong + projectedShort;
+
+        if (maxNetLong > 0 && projectedNet > maxNetLong) {
+            return false;
+        }
+        if (maxNetShort > 0 && -projectedNet > maxNetShort) {
+            return false;
+        }
+        if (maxGross > 0 && projectedGross > maxGross) {
+            return false;
+        }
+        return true;
+    }
+}

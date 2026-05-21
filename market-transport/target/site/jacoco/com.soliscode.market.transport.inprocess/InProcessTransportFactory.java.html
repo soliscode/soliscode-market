@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>InProcessTransportFactory.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-transport</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.transport.inprocess</a> &gt; <span class="el_source">InProcessTransportFactory.java</span></div><h1>InProcessTransportFactory.java</h1><pre class="source lang-java linenums">package com.soliscode.market.transport.inprocess;
+
+/// Factory for creating `InProcessTransport` instances with consistent configuration.
+/// Centralises queue capacity defaults and mode selection.
+public class InProcessTransportFactory {
+
+    private final int queueCapacity;
+
+    /// Creates a factory with the given queue capacity.
+    ///
+    /// @param queueCapacityArg the capacity for all created queues (must be a power of 2)
+<span class="fc" id="L12">    public InProcessTransportFactory(final int queueCapacityArg) {</span>
+<span class="fc bfc" id="L13" title="All 2 branches covered.">        if (Integer.bitCount(queueCapacityArg) != 1) {</span>
+<span class="fc" id="L14">            throw new IllegalArgumentException(</span>
+                &quot;Queue capacity must be a power of 2, got: &quot; + queueCapacityArg);
+        }
+<span class="fc" id="L17">        this.queueCapacity = queueCapacityArg;</span>
+<span class="fc" id="L18">    }</span>
+
+    /// Creates an MPSC transport (multiple session threads → one consumer).
+    ///
+    /// @param &lt;C&gt; command type
+    /// @param &lt;E&gt; event type
+    /// @return a new MPSC transport
+    public &lt;C, E&gt; InProcessTransport&lt;C, E&gt; createMpsc() {
+<span class="fc" id="L26">        return new InProcessTransport&lt;&gt;(queueCapacity, InProcessTransport.QueueMode.MPSC);</span>
+    }
+
+    /// Creates an SPSC transport (one producer → one consumer).
+    ///
+    /// @param &lt;C&gt; command type
+    /// @param &lt;E&gt; event type
+    /// @return a new SPSC transport
+    public &lt;C, E&gt; InProcessTransport&lt;C, E&gt; createSpsc() {
+<span class="fc" id="L35">        return new InProcessTransport&lt;&gt;(queueCapacity, InProcessTransport.QueueMode.SPSC);</span>
+    }
+
+    /// Returns the configured queue capacity.
+    ///
+    /// @return the queue capacity
+    public int queueCapacity() {
+<span class="fc" id="L42">        return queueCapacity;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

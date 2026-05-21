@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>FirmUpdate.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">FirmUpdate.java</span></div><h1>FirmUpdate.java</h1><pre class="source lang-java linenums"><span class="fc" id="L1">package com.soliscode.market.api;</span>
+
+import org.jspecify.annotations.Nullable;
+
+/// Partial-update DTO for `MembershipService.updateFirm(firmId, FirmUpdate, ...)`.
+///
+/// Every field is nullable; null means &quot;leave unchanged.&quot; Suspension is
+/// mutated through dedicated `suspendFirm` / `resumeFirm` commands, not through
+/// this DTO — including a `suspended` field here would collide with those
+/// audit-trail-distinct operations.
+///
+/// @param name       new firm name, or null to leave unchanged
+/// @param smpEnabled new SMP flag, or null to leave unchanged
+public record FirmUpdate(
+        @Nullable String name,
+        @Nullable Boolean smpEnabled
+) {
+
+    /// Returns true if every field is null — i.e. the update is a no-op.
+    public boolean isEmpty() {
+<span class="pc bpc" id="L21" title="1 of 4 branches missed.">        return name == null &amp;&amp; smpEnabled == null;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

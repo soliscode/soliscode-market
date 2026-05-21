@@ -1,0 +1,25 @@
+spring:
+  config:
+    import: classpath:application-features-full.yml
+
+# Overlay profile for OTR REJECT system tests on Topology C.
+# Active alongside topology-c-primary. Enables OTR with REJECT action and
+# tight ratio threshold; sessions/firms/instruments inherited from
+# application-topology-c-primary.yml.
+
+market:
+  rate-limit:
+    enabled: true
+    session:
+      capacity: 1000000
+      refill-per-second: 100000
+    firm:
+      enabled: false
+    weights:
+      new-order: 1.0
+      cancel: 0.5
+      cancel-replace: 1.0
+    otr:
+      window-seconds: 60
+      max-ratio: 1.5
+      action: REJECT

@@ -1,0 +1,167 @@
+package com.soliscode.market.systemtest;
+
+import java.time.Duration;
+import java.util.UUID;
+
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+
+import com.soliscode.market.app.config.EodResetScheduler;
+import com.soliscode.market.test.TopologyCRelaySystemTest;
+import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+
+import quickfix.Message;
+import quickfix.field.MDEntryPx;
+import quickfix.field.MDEntrySize;
+import quickfix.field.MDEntryType;
+import quickfix.field.MDUpdateAction;
+import quickfix.field.MsgType;
+import quickfix.field.NoMDEntries;
+import quickfix.field.RptSeq;
+import quickfix.field.Symbol;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Feature 026 Phase F end-to-end system test for the real two-process
+/// Topology C split.
+///
+/// Spins up an embedded Aeron `MediaDriver` and two Spring Boot application
+/// contexts in one JVM:
+///
+/// - **Primary** (`MarketApplication` / `topology-c-primary`): matching +
+///   session + order-entry FIX acceptor + `BookChangeConsumer` publishing
+///   `SNAPSHOT` / `EMPTY_SNAPSHOT` / `DELTA` frames to an `AeronRelayChannel`
+///   (Aeron IPC). No market-data acceptor.
+///
+/// - **Relay** (`MarketDataRelayApplication` / `topology-c-relay`):
+///   subscribes to the same Aeron IPC channel, routes inbound frames through
+///   `RelayFrameDispatcher.onFrame`, serves the market-data FIX acceptor.
+///
+/// AC-IMD-23 (end-to-end): a `BookDelta` emitted by the primary's matching
+/// engine flows through the primary's `BookChangeConsumer`, is published as a
+/// `DELTA (0x05)` frame on the Aeron IPC channel, is polled and decoded by
+/// the relay's `RelayFramePollLoop`, and is fanned out to the incremental
+/// subscriber connected to the relay's FIX market-data acceptor.
+///
+/// AC-IMD-24 (end-to-end): a halt / EOD-cancel event produces an
+/// `EMPTY_SNAPSHOT (0x06)` frame through the Aeron relay channel and the
+/// relay dispatches it to all FIX subscribers as a full-depth-clear `35=W`.
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+class MarketDataRelayTopologyCSystemTest extends TopologyCRelaySystemTest {
+
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+
+    @Test
+    @Order(1)
+    void incrementalSubscribe_receivesInitialSnapshot_thenDelta_acrossAeronRelaySplit()
+            throws Exception {
+        marketDataClient.subscribeIncremental("AAPL");
+
+        Message snap = marketDataClient.awaitSnapshot("AAPL", TIMEOUT);
+        assertThat(snap.getHeader().getString(MsgType.FIELD)).isEqualTo("W");
+        assertThat(snap.getString(Symbol.FIELD)).isEqualTo("AAPL");
+        long baselineSeq = snap.isSetField(RptSeq.FIELD)
+                ? snap.getInt(RptSeq.FIELD) : 0L;
+
+        String orderId = UUID.randomUUID().toString().substring(0, 8);
+        orderEntryClient.send(NewOrderSingleBuilder.create()
+                .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
+                .quantity("75").price("96").build());
+        orderEntryClient.awaitExecReport(orderId, TIMEOUT);
+
+        Message inc = marketDataClient.awaitIncremental("AAPL", TIMEOUT);
+        assertThat(inc.getHeader().getString(MsgType.FIELD)).isEqualTo("X");
+        assertThat(inc.getInt(RptSeq.FIELD)).isGreaterThan((int) baselineSeq);
+        assertThat(inc.getInt(NoMDEntries.FIELD)).isGreaterThanOrEqualTo(1);
+
+        quickfix.fix44.MarketDataIncrementalRefresh.NoMDEntries entry =
+                new quickfix.fix44.MarketDataIncrementalRefresh.NoMDEntries();
+        inc.getGroup(1, entry);
+        assertThat(entry.getChar(MDUpdateAction.FIELD)).isEqualTo('0');
+        assertThat(entry.getChar(MDEntryType.FIELD)).isEqualTo(MDEntryType.BID);
+        assertThat(entry.getDouble(MDEntryPx.FIELD)).isEqualTo(96.0);
+        assertThat(entry.getDouble(MDEntrySize.FIELD)).isEqualTo(75.0);
+    }
+
+    /// AC-IMD-24 end-to-end: a halt / EOD-cancel event produces an
+    /// `EMPTY_SNAPSHOT (0x06)` frame on the Aeron relay channel that the
+    /// relay dispatches to all FIX subscribers as a full-depth-clear `35=W`.
+    ///
+    /// Flow: `EodResetScheduler.runEndOfDayReset()` sends `CANCEL_ALL_DAY`
+    /// through the matching transport. The matching engine cancels the
+    /// resting DAY order and emits `BookChanged(0 bids, 0 asks)`.
+    /// `BookChangeConsumer` detects the empty `DepthCacheEntry` and calls
+    /// `relayPublisher.publishEmptySnapshot`, writing an `EMPTY_SNAPSHOT`
+    /// frame on the Aeron IPC channel. The relay's `RelayFrameDispatcher`
+    /// routes it to every subscriber regardless of their `incremental` flag
+    /// (Rule IMD-09). The FIX client receives a `35=W` with `NoMDEntries=0`.
+    @Test
+    @Order(2)
+    void halt_broadcastsEmptySnapshot_throughAeronRelay() throws Exception {
+        // Subscribe full-refresh: initial baseline arrives via IMD-04 snapshot.
+        marketDataClient.subscribe("AAPL");
+        marketDataClient.awaitSnapshot("AAPL", TIMEOUT);
+
+        // Place a resting DAY limit buy so the book is non-empty before EOD.
+        String orderId = UUID.randomUUID().toString().substring(0, 8);
+        orderEntryClient.send(NewOrderSingleBuilder.create()
+                .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
+                .quantity("50").price("94").build());
+        orderEntryClient.awaitExecReport(orderId, TIMEOUT);
+
+        // EOD reset: CANCEL_ALL_DAY cancels the resting order and emits
+        // BookChanged(0, 0) → EMPTY_SNAPSHOT frame on the Aeron channel.
+        primaryContext().getBean(EodResetScheduler.class).runEndOfDayReset();
+
+        // AC-IMD-24: relay dispatches EMPTY_SNAPSHOT to all subscribers;
+        // the FIX client receives a 35=W with NoMDEntries=0.
+        Message emptySnap = marketDataClient.awaitSnapshotWith("AAPL", 0, 0, TIMEOUT);
+        assertThat(emptySnap.getHeader().getString(MsgType.FIELD)).isEqualTo("W");
+        assertThat(emptySnap.getString(Symbol.FIELD)).isEqualTo("AAPL");
+        assertThat(emptySnap.getInt(NoMDEntries.FIELD)).isZero();
+    }
+
+    /// AC-IMD-26 end-to-end: the `EMPTY_SNAPSHOT (0x06)` frame bypasses the
+    /// incremental flag — an incremental subscriber receives the full-depth-clear
+    /// `35=W` just as a snapshot subscriber does (Rule IMD-09).
+    ///
+    /// Flow: an incremental FIX subscriber receives the initial `35=W` baseline
+    /// and then a normal `35=X` delta when a DAY order arrives. When
+    /// `EodResetScheduler.runEndOfDayReset()` fires, the relay's
+    /// `RelayFrameDispatcher` clears the depth cache and dispatches the
+    /// `EMPTY_SNAPSHOT` frame to every subscriber regardless of the
+    /// `incremental` flag. The incremental-only subscriber receives a `35=W`
+    /// with `NoMDEntries=0`, not a `35=X`.
+    @Test
+    @Order(3)
+    void halt_broadcastsEmptySnapshot_toIncrementalSubscriber_throughAeronRelay()
+            throws Exception {
+        // Subscribe only as incremental — this client will normally receive 35=X
+        // incremental refreshes, never 35=W snapshots for book updates.
+        marketDataClient.subscribeIncremental("AAPL");
+        marketDataClient.awaitSnapshot("AAPL", TIMEOUT);  // initial 35=W baseline
+
+        // Place a resting DAY buy so the book is non-empty and the incremental
+        // subscriber receives at least one 35=X before halt.
+        String orderId = UUID.randomUUID().toString().substring(0, 8);
+        orderEntryClient.send(NewOrderSingleBuilder.create()
+                .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
+                .quantity("20").price("88").build());
+        orderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        marketDataClient.awaitIncremental("AAPL", TIMEOUT);  // 35=X: bid added to book
+
+        // EOD reset: CANCEL_ALL_DAY cancels the resting order and emits
+        // BookChanged(0, 0) → EMPTY_SNAPSHOT frame on the Aeron channel.
+        primaryContext().getBean(EodResetScheduler.class).runEndOfDayReset();
+
+        // AC-IMD-26: relay dispatches EMPTY_SNAPSHOT to ALL subscribers regardless
+        // of incremental flag; the FIX client receives a 35=W with NoMDEntries=0
+        // even though it subscribed as incremental.
+        Message emptySnap = marketDataClient.awaitSnapshotWith("AAPL", 0, 0, TIMEOUT);
+        assertThat(emptySnap.getHeader().getString(MsgType.FIELD)).isEqualTo("W");
+        assertThat(emptySnap.getString(Symbol.FIELD)).isEqualTo("AAPL");
+        assertThat(emptySnap.getInt(NoMDEntries.FIELD)).isZero();
+    }
+}

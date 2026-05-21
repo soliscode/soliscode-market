@@ -1,0 +1,65 @@
+package com.soliscode.market.rfq;
+
+import java.util.PriorityQueue;
+
+/// Arms a per-RFQ timer on entering `QUOTES_PRESENTED` state.
+///
+/// When `selection-timeout-seconds > 0` and the timer fires,
+/// submits a synthetic `SELECTION_TIMEOUT` command via
+/// `RfqTimerCommandPublisher`. The `RfqProcessor` state machine
+/// transitions to `EXPIRED` if it is still in `QUOTES_PRESENTED`
+/// at that point.
+///
+/// Thread safety: called from the RFQ timer thread only.
+public class SelectionTimeoutMonitor {
+
+    private final RfqTimerCommandPublisher timerPublisher;
+    private final long selectionTimeoutMs;
+    private final PriorityQueue<TimeoutEntry> timeoutQueue;
+
+    /// Creates a monitor with the given timeout.
+    ///
+    /// @param timerPublisherArg publisher for synthetic timer commands
+    /// @param selectionTimeoutSeconds timeout in seconds (0 disables)
+    public SelectionTimeoutMonitor(final RfqTimerCommandPublisher timerPublisherArg,
+                                   final int selectionTimeoutSeconds) {
+        this.timerPublisher = timerPublisherArg;
+        this.selectionTimeoutMs = (long) selectionTimeoutSeconds * 1000;
+        this.timeoutQueue = new PriorityQueue<>();
+    }
+
+    /// Returns whether selection timeout is enabled.
+    ///
+    /// @return `true` if timeout is positive
+    public boolean isEnabled() {
+        return selectionTimeoutMs > 0;
+    }
+
+    /// Arms a selection timeout for the given RFQ. Called when the window closes
+    /// (transition to QUOTES_PRESENTED).
+    ///
+    /// @param rfqId the RFQ identifier
+    public void arm(final long rfqId) {
+        if (selectionTimeoutMs <= 0) {
+            return;
+        }
+        long deadline = System.currentTimeMillis() + selectionTimeoutMs;
+        timeoutQueue.add(new TimeoutEntry(deadline, rfqId));
+        timerPublisher.scheduleSelectionTimeout(rfqId, deadline);
+    }
+
+    /// Cancels a pending selection timeout (RFQ reached terminal state).
+    ///
+    /// @param rfqId the RFQ identifier
+    public void cancel(final long rfqId) {
+        timeoutQueue.removeIf(e -> e.rfqId() == rfqId);
+    }
+
+    private record TimeoutEntry(long deadlineMs, long rfqId)
+            implements Comparable<TimeoutEntry> {
+        @Override
+        public int compareTo(final TimeoutEntry o) {
+            return Long.compare(deadlineMs, o.deadlineMs);
+        }
+    }
+}

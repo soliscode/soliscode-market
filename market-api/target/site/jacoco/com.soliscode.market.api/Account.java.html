@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>Account.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">Account.java</span></div><h1>Account.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+import java.util.Objects;
+
+/// A clearing/trading account at a firm.
+///
+/// Accounts are the per-book risk ledger. FIX orders carry an `Account` tag
+/// (tag 1) that maps to an integer `accountId`; fills post to the account.
+/// Per-account risk overrides live on this record; non-positive values are
+/// treated as &quot;no override&quot; and fall through to firm / venue levels.
+///
+/// Ingress-validated and runtime-mutable via `MembershipService.createAccount`
+/// / `updateAccount` / `closeAccount`.
+///
+/// **Risk override semantics.**
+/// Per-account risk overrides are declared here but **not yet consulted** by
+/// `LimitResolver` — the fields ship with Phase 3b for schema stability; a
+/// later phase threads them into the resolver's precedence chain. Non-positive
+/// (zero or negative) values mean &quot;no override at this level.&quot;
+///
+/// @param id              stable account identifier
+/// @param firmId          owning firm
+/// @param name            FIX Account tag value (tag 1) — e.g. &quot;BOOK-ALPHA&quot;
+/// @param closed          true once `CLOSE_ACCOUNT` has been applied; closed
+///                        accounts stay in the registry for audit but reject
+///                        new-order posting
+/// @param maxOrderNotional     per-order notional cap (0 = no override)
+/// @param maxOpenExposure      open-order exposure cap (0 = no override)
+/// @param maxNetLongPosition   net long limit (0 = no override)
+/// @param maxNetShortPosition  net short limit (0 = no override)
+/// @param maxGrossPosition     gross position limit (0 = no override)
+/// @param maxDailyQty          daily traded quantity cap (0 = no override)
+/// @param maxDailyNotional     daily traded notional cap (0 = no override)
+/// @param createdAtNanos       wall-clock nanos of creation (0 for YAML seed)
+/// @param updatedAtNanos       wall-clock nanos of the most recent mutation
+public record Account(
+        int id,
+        int firmId,
+        String name,
+        boolean closed,
+        long maxOrderNotional,
+        long maxOpenExposure,
+        long maxNetLongPosition,
+        long maxNetShortPosition,
+        long maxGrossPosition,
+        long maxDailyQty,
+        long maxDailyNotional,
+        long createdAtNanos,
+        long updatedAtNanos
+) {
+
+    /// Compact constructor validating identity and firm linkage.
+<span class="fc" id="L53">    public Account {</span>
+<span class="fc bfc" id="L54" title="All 2 branches covered.">        if (id &lt;= 0) {</span>
+<span class="fc" id="L55">            throw new IllegalArgumentException(&quot;account id must be positive: &quot; + id);</span>
+        }
+<span class="fc bfc" id="L57" title="All 2 branches covered.">        if (firmId &lt;= 0) {</span>
+<span class="fc" id="L58">            throw new IllegalArgumentException(&quot;account firmId must be positive: &quot; + firmId);</span>
+        }
+<span class="fc" id="L60">        Objects.requireNonNull(name, &quot;account name&quot;);</span>
+<span class="fc bfc" id="L61" title="All 2 branches covered.">        if (name.isBlank()) {</span>
+<span class="fc" id="L62">            throw new IllegalArgumentException(&quot;account name must not be blank&quot;);</span>
+        }
+<span class="fc" id="L64">    }</span>
+
+    /// Returns a copy of this account marked as closed and stamped with the
+    /// given timestamp.
+    ///
+    /// @param timestampNanos wall-clock nanos of the close event
+    /// @return closed copy
+    public Account withClosed(final long timestampNanos) {
+<span class="fc" id="L72">        return new Account(</span>
+<span class="fc" id="L73">                id, firmId, name, true,</span>
+<span class="fc" id="L74">                maxOrderNotional, maxOpenExposure,</span>
+<span class="fc" id="L75">                maxNetLongPosition, maxNetShortPosition, maxGrossPosition,</span>
+<span class="fc" id="L76">                maxDailyQty, maxDailyNotional,</span>
+<span class="fc" id="L77">                createdAtNanos, timestampNanos);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

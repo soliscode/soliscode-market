@@ -1,0 +1,280 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>OrderBook.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-matching</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.matching</a> &gt; <span class="el_source">OrderBook.java</span></div><h1>OrderBook.java</h1><pre class="source lang-java linenums">package com.soliscode.market.matching;
+
+import java.util.ArrayDeque;
+import java.util.function.BiConsumer;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.SortedLongKeyMap;
+
+/// Wraps `SortedLongKeyMap``&lt;ArrayDeque&lt;OrderEntry&gt;&gt;` for one side of the
+/// order book (bids or asks).
+///
+/// Bid side uses inverted keys (`Long.MAX_VALUE - price`) so that the best bid
+/// (highest price) appears at index 0 in ascending key order.
+///
+/// Thread safety: NOT thread-safe. Single-threaded access guaranteed by the
+/// owning `InstrumentProcessor`.
+public final class OrderBook {
+
+    private final SortedLongKeyMap&lt;ArrayDeque&lt;OrderEntry&gt;&gt; levels;
+    private final ArrayDequePool&lt;OrderEntry&gt; dequePool;
+    // true for bids
+    private final boolean invertedKeys;
+
+    /// Creates an order book side.
+    ///
+    /// @param maxLevels maximum number of distinct price levels
+    /// @param dequePoolArg shared pool of `ArrayDeque` instances
+    /// @param invertedKeysArg `true` for bids (inverted key ordering)
+    public OrderBook(final int maxLevels, final ArrayDequePool&lt;OrderEntry&gt; dequePoolArg,
+<span class="fc" id="L31">                     final boolean invertedKeysArg) {</span>
+<span class="fc" id="L32">        this.levels = new SortedLongKeyMap&lt;&gt;(maxLevels);</span>
+<span class="fc" id="L33">        this.dequePool = dequePoolArg;</span>
+<span class="fc" id="L34">        this.invertedKeys = invertedKeysArg;</span>
+<span class="fc" id="L35">    }</span>
+
+    // -------------------------------------------------------------------------
+    // Write operations
+    // -------------------------------------------------------------------------
+
+    /// Inserts an order at the tail of its price level. Claims a deque from the pool
+    /// if this is a new price level.
+    ///
+    /// @param entry the order entry to insert
+    public void insert(final OrderEntry entry) {
+<span class="fc" id="L46">        long key = toKey(entry.price());</span>
+<span class="fc" id="L47">        ArrayDeque&lt;OrderEntry&gt; deque = levels.get(key);</span>
+<span class="fc bfc" id="L48" title="All 2 branches covered.">        if (deque == null) {</span>
+<span class="fc" id="L49">            deque = dequePool.claim();</span>
+<span class="pc bpc" id="L50" title="1 of 2 branches missed.">            if (deque == null) {</span>
+<span class="nc" id="L51">                throw new PoolExhaustedException(&quot;ArrayDequePool exhausted — cannot create new price level&quot;);</span>
+            }
+<span class="fc" id="L53">            levels.put(key, deque);</span>
+        }
+<span class="fc" id="L55">        deque.addLast(entry);</span>
+<span class="fc" id="L56">    }</span>
+
+    /// Removes a specific order by orderId from the given price level. Returns the deque to
+    /// the pool if the level empties.
+    ///
+    /// @param orderId the order ID to remove
+    /// @param price the price of the order
+    ///
+    /// @return the removed `OrderEntry`, or `null` if not found
+    public @Nullable OrderEntry remove(final long orderId, final long price) {
+<span class="fc" id="L66">        long key = toKey(price);</span>
+<span class="fc" id="L67">        ArrayDeque&lt;OrderEntry&gt; deque = levels.get(key);</span>
+<span class="fc bfc" id="L68" title="All 2 branches covered.">        if (deque == null) {</span>
+<span class="fc" id="L69">            return null;</span>
+        }
+
+<span class="fc" id="L72">        OrderEntry found = null;</span>
+<span class="fc bfc" id="L73" title="All 2 branches covered.">        for (OrderEntry e : deque) {</span>
+<span class="fc bfc" id="L74" title="All 2 branches covered.">            if (e.orderId()</span>
+                    == orderId) {
+<span class="fc" id="L76">                found = e;</span>
+<span class="fc" id="L77">                break;</span>
+            }
+<span class="fc" id="L79">        }</span>
+<span class="fc bfc" id="L80" title="All 2 branches covered.">        if (found == null) {</span>
+<span class="fc" id="L81">            return null;</span>
+        }
+
+<span class="fc" id="L84">        deque.remove(found);</span>
+<span class="fc bfc" id="L85" title="All 2 branches covered.">        if (deque.isEmpty()) {</span>
+<span class="fc" id="L86">            levels.remove(key);</span>
+<span class="fc" id="L87">            dequePool.release(deque);</span>
+        }
+<span class="fc" id="L89">        return found;</span>
+    }
+
+    /// Updates the quantity of an existing order in place, preserving its price-time priority.
+    /// Used by cancel/replace for quantity-down (same price) to keep the order's queue position.
+    ///
+    /// @param orderId the order ID to update
+    /// @param price the price of the order (to locate the price level)
+    /// @param newQty the new quantity (must be positive)
+    ///
+    /// @return `true` if the entry was found and updated, `false` otherwise
+    public boolean updateQuantityInPlace(final long orderId, final long price, final long newQty) {
+<span class="fc" id="L101">        long key = toKey(price);</span>
+<span class="fc" id="L102">        ArrayDeque&lt;OrderEntry&gt; deque = levels.get(key);</span>
+<span class="pc bpc" id="L103" title="1 of 2 branches missed.">        if (deque == null) {</span>
+<span class="nc" id="L104">            return false;</span>
+        }
+<span class="pc bpc" id="L106" title="1 of 2 branches missed.">        for (OrderEntry e : deque) {</span>
+<span class="fc bfc" id="L107" title="All 2 branches covered.">            if (e.orderId() == orderId) {</span>
+<span class="fc" id="L108">                e.quantity(newQty);</span>
+<span class="fc" id="L109">                return true;</span>
+            }
+<span class="fc" id="L111">        }</span>
+<span class="nc" id="L112">        return false;</span>
+    }
+
+    /// Removes a specific order by orderId via linear scan across all price levels.
+    /// Acceptable for low-frequency paths (auction uncrossing) where the price is not known.
+    /// Returns the deque to the pool if the level empties.
+    ///
+    /// @param orderId the order ID to remove
+    /// @return the removed `OrderEntry`, or `null` if not found
+    public @Nullable OrderEntry removeById(final long orderId) {
+<span class="pc bfc" id="L122" title="All 2 branches covered.">        for (int i = 0; i &lt; levels.size(); i++) {</span>
+<span class="fc" id="L123">            ArrayDeque&lt;OrderEntry&gt; deque = levels.valueAt(i);</span>
+<span class="fc" id="L124">            OrderEntry found = null;</span>
+<span class="pc bpc" id="L125" title="1 of 2 branches missed.">            for (OrderEntry e : deque) {</span>
+<span class="pc bpc" id="L126" title="1 of 2 branches missed.">                if (e.orderId() == orderId) {</span>
+<span class="fc" id="L127">                    found = e;</span>
+<span class="fc" id="L128">                    break;</span>
+                }
+<span class="nc" id="L130">            }</span>
+<span class="pc bpc" id="L131" title="1 of 2 branches missed.">            if (found != null) {</span>
+<span class="fc" id="L132">                deque.remove(found);</span>
+<span class="pc bpc" id="L133" title="1 of 2 branches missed.">                if (deque.isEmpty()) {</span>
+<span class="fc" id="L134">                    long key = levels.keyAt(i);</span>
+<span class="fc" id="L135">                    levels.remove(key);</span>
+<span class="fc" id="L136">                    dequePool.release(deque);</span>
+                }
+<span class="fc" id="L138">                return found;</span>
+            }
+        }
+<span class="fc" id="L141">        return null;</span>
+    }
+
+    /// Peeks at (but does not remove) the head order at the best price level.
+    ///
+    /// @return the head `OrderEntry`, or `null` if the book is empty
+    public @Nullable OrderEntry peekBest() {
+<span class="fc bfc" id="L148" title="All 2 branches covered.">        if (levels.isEmpty()) {</span>
+<span class="fc" id="L149">            return null;</span>
+        }
+<span class="fc" id="L151">        ArrayDeque&lt;OrderEntry&gt; deque = levels.firstValue();</span>
+<span class="pc bpc" id="L152" title="1 of 2 branches missed.">        return deque.isEmpty() ? null : deque.peekFirst();</span>
+    }
+
+    /// Removes and returns the head order at the best price level.
+    /// Removes the level from the map and returns the deque to the pool if it empties.
+    ///
+    /// @return the removed head `OrderEntry`, or `null` if the book is empty
+    public @Nullable OrderEntry pollBest() {
+<span class="fc bfc" id="L160" title="All 2 branches covered.">        if (levels.isEmpty()) {</span>
+<span class="fc" id="L161">            return null;</span>
+        }
+<span class="fc" id="L163">        long key = levels.firstKey();</span>
+<span class="fc" id="L164">        ArrayDeque&lt;OrderEntry&gt; deque = levels.get(key);</span>
+<span class="pc bpc" id="L165" title="2 of 4 branches missed.">        if (deque == null || deque.isEmpty()) {</span>
+<span class="nc" id="L166">            return null;</span>
+        }
+
+<span class="fc" id="L169">        OrderEntry entry = deque.pollFirst();</span>
+<span class="fc bfc" id="L170" title="All 2 branches covered.">        if (deque.isEmpty()) {</span>
+<span class="fc" id="L171">            levels.remove(key);</span>
+<span class="fc" id="L172">            dequePool.release(deque);</span>
+        }
+<span class="fc" id="L174">        return entry;</span>
+    }
+
+    // -------------------------------------------------------------------------
+    // Read operations
+    // -------------------------------------------------------------------------
+
+    /// Returns the best price, or `Long.MIN_VALUE` if empty.
+    ///
+    /// @return best price (highest bid or lowest ask)
+    public long bestPrice() {
+<span class="fc bfc" id="L185" title="All 2 branches covered.">        if (levels.isEmpty()) {</span>
+<span class="fc" id="L186">            return Long.MIN_VALUE;</span>
+        }
+<span class="fc" id="L188">        long key = levels.firstKey();</span>
+<span class="fc bfc" id="L189" title="All 2 branches covered.">        return invertedKeys ? Long.MAX_VALUE - key : key;</span>
+    }
+
+    /// Returns `true` if the book has no resting orders.
+    ///
+    /// @return `true` if empty
+    public boolean isEmpty() {
+<span class="fc" id="L196">        return levels.isEmpty();</span>
+    }
+
+    /// Returns the underlying level map (read-only).
+    ///
+    /// @return the `SortedLongKeyMap` of price levels
+    public SortedLongKeyMap&lt;ArrayDeque&lt;OrderEntry&gt;&gt; levels() {
+<span class="fc" id="L203">        return levels;</span>
+    }
+
+    /// Returns the total number of resting orders across all levels.
+    ///
+    /// @return total resting order count
+    public int orderCount() {
+<span class="fc" id="L210">        int count = 0;</span>
+<span class="fc bfc" id="L211" title="All 2 branches covered.">        for (int i = 0; i &lt; levels.size(); i++) {</span>
+<span class="fc" id="L212">            count += levels.valueAt(i).size();</span>
+        }
+<span class="fc" id="L214">        return count;</span>
+    }
+
+    /// Iterates levels in price-priority order (best first) for sweep traversal.
+    /// No Iterator object is allocated.
+    ///
+    /// @param consumer receives (mapKey, deque) for each level; do not modify the map during iteration
+    public void forEachLevel(final BiConsumer&lt;Long, ArrayDeque&lt;OrderEntry&gt;&gt; consumer) {
+<span class="fc bfc" id="L222" title="All 2 branches covered.">        for (int i = 0; i &lt; levels.size(); i++) {</span>
+<span class="fc" id="L223">            consumer.accept(levels.keyAt(i), levels.valueAt(i));</span>
+        }
+<span class="fc" id="L225">    }</span>
+
+    /// Fills depth snapshot arrays. Prices are in price-priority order (best first).
+    /// For bids, prices are un-inverted (actual prices).
+    ///
+    /// @param depth maximum levels to include
+    /// @param prices output array for prices; length must be &gt;= depth
+    /// @param quantities output array for aggregate quantities; length must be &gt;= depth
+    ///
+    /// @return the number of levels actually written (min of depth and current level count)
+    public int depthSnapshot(final int depth, final long[] prices, final long[] quantities) {
+<span class="fc" id="L236">        int count = Math.min(depth, levels.size());</span>
+<span class="fc bfc" id="L237" title="All 2 branches covered.">        for (int i = 0; i &lt; count; i++) {</span>
+<span class="fc" id="L238">            long key = levels.keyAt(i);</span>
+<span class="fc bfc" id="L239" title="All 2 branches covered.">            long price = invertedKeys ? Long.MAX_VALUE - key : key;</span>
+<span class="fc" id="L240">            ArrayDeque&lt;OrderEntry&gt; deque = levels.valueAt(i);</span>
+<span class="fc" id="L241">            long qty = 0;</span>
+<span class="fc bfc" id="L242" title="All 2 branches covered.">            for (OrderEntry e : deque) {</span>
+<span class="pc bpc" id="L243" title="1 of 2 branches missed.">                qty += e.displayQty() &gt; 0 ? e.displayQty() : e.quantity();</span>
+<span class="fc" id="L244">            }</span>
+<span class="fc" id="L245">            prices[i] = price;</span>
+<span class="fc" id="L246">            quantities[i] = qty;</span>
+        }
+<span class="fc" id="L248">        return count;</span>
+    }
+
+    /// Returns a deque to the pool. Used by the sweep engine when it removes all entries
+    /// from a level via iterator and needs to clean up the empty deque.
+    ///
+    /// @param deque the empty deque to return to the pool
+    public void returnDeque(final ArrayDeque&lt;OrderEntry&gt; deque) {
+<span class="fc" id="L256">        deque.clear();</span>
+<span class="fc" id="L257">        dequePool.release(deque);</span>
+<span class="fc" id="L258">    }</span>
+
+    /// Removes all orders and price levels. Returns all deques to the pool.
+    /// Does NOT return OrderEntry instances to the OrderEntryPool — the caller
+    /// is responsible for pool management of order entries.
+    public void clear() {
+<span class="nc bnc" id="L264" title="All 2 branches missed.">        for (int i = 0; i &lt; levels.size(); i++) {</span>
+<span class="nc" id="L265">            ArrayDeque&lt;OrderEntry&gt; deque = levels.valueAt(i);</span>
+<span class="nc" id="L266">            deque.clear();</span>
+<span class="nc" id="L267">            dequePool.release(deque);</span>
+        }
+<span class="nc" id="L269">        levels.clear();</span>
+<span class="nc" id="L270">    }</span>
+
+    /// -------------------------------------------------------------------------
+    /// Internal helpers
+    /// -------------------------------------------------------------------------
+
+    private long toKey(final long price) {
+<span class="fc bfc" id="L277" title="All 2 branches covered.">        return invertedKeys ? Long.MAX_VALUE - price : price;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

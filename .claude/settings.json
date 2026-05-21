@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "WebFetch(*)",
+      "MCP(jdtls__*)",
+      "Edit(*)",
+      "Bash(*)",
+      "Write(*)"
+    ]
+  }
+}

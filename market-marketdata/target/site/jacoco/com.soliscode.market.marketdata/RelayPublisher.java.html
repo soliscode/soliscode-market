@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RelayPublisher.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">RelayPublisher.java</span></div><h1>RelayPublisher.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/// Used by the primary process to write `MATCHING_EVENT` frame bodies to
+/// the `RelayChannel`. One write per matching event regardless of the
+/// downstream relay count.
+///
+/// T-0110 strangled the F-026 substrate: the legacy `publish` /
+/// `publishDelta` / `publishEmptySnapshot` entry points were removed
+/// when the SNAPSHOT / DELTA / EMPTY_SNAPSHOT frame types disappeared.
+public class RelayPublisher {
+
+<span class="fc" id="L15">    private static final Logger log = LoggerFactory.getLogger(RelayPublisher.class);</span>
+
+    private final RelayChannel channel;
+
+    /// Creates a publisher writing to the given relay channel.
+    ///
+    /// @param channelArg the relay channel
+<span class="fc" id="L22">    public RelayPublisher(final RelayChannel channelArg) {</span>
+<span class="fc" id="L23">        this.channel = channelArg;</span>
+<span class="fc" id="L24">    }</span>
+
+    /// Publishes a `MATCHING_EVENT (0x07)` frame on the relay channel
+    /// (T-0110). `body` is the `MatchingEventCodec`-produced payload
+    /// (sub-type byte plus event fields). The frame header carries
+    /// `instrumentId` and `seq` redundantly with the body so the
+    /// relay-side consumer can route without decoding the codec body.
+    ///
+    /// @param instrumentId the instrument identity
+    /// @param seq          the per-instrument sequence number
+    /// @param body         the codec-encoded matching-event body
+    /// @param offset       start offset within `body`
+    /// @param length       number of valid bytes in `body`
+    public void publishMatchingEvent(final int instrumentId, final long seq,
+                                     final byte[] body, final int offset, final int length) {
+<span class="fc" id="L39">        boolean published = channel.publishFrame(</span>
+<span class="fc" id="L40">                RelayFrameType.MATCHING_EVENT.value(), instrumentId, seq,</span>
+                body, offset, length);
+<span class="pc bpc" id="L42" title="1 of 2 branches missed.">        if (!published) {</span>
+<span class="nc" id="L43">            log.warn(&quot;RelayChannel publishMatchingEvent failed for instrument {}: &quot;</span>
+                    + &quot;channel full or does not carry MATCHING_EVENT frames&quot;,
+<span class="nc" id="L45">                    instrumentId);</span>
+        }
+<span class="fc" id="L47">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

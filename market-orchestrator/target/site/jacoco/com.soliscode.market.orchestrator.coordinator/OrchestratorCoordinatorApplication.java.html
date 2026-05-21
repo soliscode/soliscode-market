@@ -1,0 +1,358 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>OrchestratorCoordinatorApplication.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.coordinator</a> &gt; <span class="el_source">OrchestratorCoordinatorApplication.java</span></div><h1>OrchestratorCoordinatorApplication.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.coordinator;
+
+import java.util.List;
+import java.util.function.Function;
+import java.util.function.IntFunction;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.event.EventListener;
+
+import com.soliscode.market.api.BookSnapshotProvider;
+import com.soliscode.market.api.InstrumentEventStream;
+import com.soliscode.market.orchestrator.audit.AuditMirror;
+import com.soliscode.market.orchestrator.deploy.DeployDriver;
+import com.soliscode.market.orchestrator.deploy.DeployPreconditionGate;
+import com.soliscode.market.orchestrator.deploy.DeployStateMachine;
+import com.soliscode.market.orchestrator.deploy.DeployStateStore;
+import com.soliscode.market.orchestrator.deploy.DeployStatus;
+import com.soliscode.market.orchestrator.deploy.DeployStepRecord;
+import com.soliscode.market.orchestrator.etcd.EtcdAuditMirror;
+import com.soliscode.market.orchestrator.etcd.EtcdCoordinatorLease;
+import com.soliscode.market.orchestrator.etcd.EtcdDeployStateStore;
+import com.soliscode.market.orchestrator.etcd.EtcdHandoffStore;
+import com.soliscode.market.orchestrator.etcd.EtcdHostStateStore;
+import com.soliscode.market.orchestrator.etcd.EtcdManifestStore;
+import com.soliscode.market.orchestrator.etcd.EtcdMigrationStore;
+import com.soliscode.market.orchestrator.etcd.EtcdSessionBindingStore;
+import com.soliscode.market.orchestrator.etcd.EtcdWorkerReportStore;
+import com.soliscode.market.orchestrator.failover.EtcdLeaseObserver;
+import com.soliscode.market.orchestrator.failover.FailoverPolicy;
+import com.soliscode.market.orchestrator.failover.FailoverRegistry;
+import com.soliscode.market.orchestrator.failover.LeaseObserver;
+import com.soliscode.market.orchestrator.failover.ShardFailoverConfig;
+import com.soliscode.market.orchestrator.failover.ShardFailoverHandler;
+import com.soliscode.market.orchestrator.handoff.SeqNumFencedHandoff;
+import com.soliscode.market.orchestrator.handoff.WorkerReportStore;
+import com.soliscode.market.orchestrator.host.HostStateStore;
+import com.soliscode.market.orchestrator.manifest.ManifestValidator;
+import com.soliscode.market.orchestrator.migration.InstrumentMigrator;
+import com.soliscode.market.orchestrator.migration.InstrumentMigrator.InstrumentTradabilityCheck;
+import com.soliscode.market.orchestrator.migration.MigrationRecord;
+import com.soliscode.market.orchestrator.session.SessionBindingStore;
+import com.soliscode.market.orchestrator.session.SessionFailoverPolicy;
+
+import io.etcd.jetcd.Client;
+
+/// Coordinator-side orchestrator entry point.
+///
+/// One instance per region. Owns the manifest, the deploy/migration
+/// state machines, the failover policy, and the session-binding store.
+/// Exposes [CoordinatorRestApi] over HTTP for the `orchestrator` CLI to
+/// drive deploys, migrations, drains, and session binds.
+///
+/// **High-availability**: a standby coordinator runs in parallel with
+/// the active and competes for [EtcdCoordinatorLease]; on active loss
+/// the standby acquires the lease and starts driving. v1 wires the
+/// lease but does not gate the REST surface on lease ownership — both
+/// instances respond, with the etcd CAS semantics in each store
+/// preventing split-brain writes. Phase 8 hardening can add a
+/// lease-aware HTTP filter that 503s on the standby.
+///
+/// **Component scope**: every collaborator landed in Phases 1–8a lives
+/// here. The migration path is wired with no-op `BookSnapshotProvider`
+/// / `InstrumentEventStream` stubs since the real matching-side impls
+/// are deferred to T-0092; the failover registry is wired empty for
+/// Topology B (single shard, no shard-level failover) and is populated
+/// at runtime from the loaded manifest in Topology C+.
+@SpringBootApplication
+@EnableConfigurationProperties(CoordinatorProperties.class)
+<span class="nc" id="L75">public class OrchestratorCoordinatorApplication {</span>
+
+<span class="nc" id="L77">    private static final Logger log = LoggerFactory.getLogger(OrchestratorCoordinatorApplication.class);</span>
+
+    public static void main(final String[] args) {
+<span class="nc" id="L80">        SpringApplication.run(OrchestratorCoordinatorApplication.class, args);</span>
+<span class="nc" id="L81">    }</span>
+
+    // ---- etcd client + stores -------------------------------------
+
+    @Bean(destroyMethod = &quot;close&quot;)
+    public Client etcdClient(final CoordinatorProperties props) {
+<span class="nc" id="L87">        return Client.builder()</span>
+<span class="nc" id="L88">            .endpoints(props.etcdEndpoints().split(&quot;,&quot;))</span>
+<span class="nc" id="L89">            .build();</span>
+    }
+
+    @Bean
+    public EtcdManifestStore manifestStore(final Client client, final CoordinatorProperties props) {
+<span class="nc" id="L94">        return new EtcdManifestStore(client, props.etcdManifestKey());</span>
+    }
+
+    @Bean
+    public DeployStateStore deployStateStore(final Client client, final CoordinatorProperties props) {
+<span class="nc" id="L99">        return new EtcdDeployStateStore(client, props.etcdDeploysKeyPrefix());</span>
+    }
+
+    @Bean
+    public EtcdMigrationStore migrationStore(final Client client, final CoordinatorProperties props) {
+<span class="nc" id="L104">        return new EtcdMigrationStore(client, props.etcdMigrationsKeyPrefix());</span>
+    }
+
+    @Bean
+    public SessionBindingStore sessionBindingStore(final Client client, final CoordinatorProperties props) {
+<span class="nc" id="L109">        return new EtcdSessionBindingStore(client, props.etcdSessionBindingsKeyPrefix());</span>
+    }
+
+    @Bean
+    public HostStateStore hostStateStore(final Client client, final CoordinatorProperties props) {
+<span class="nc" id="L114">        return new EtcdHostStateStore(client, props.etcdHostsKeyPrefix(), props.etcdHostsTtlSeconds());</span>
+    }
+
+    @Bean
+    public WorkerReportStore workerReportStore(final Client client) {
+<span class="nc" id="L119">        return new EtcdWorkerReportStore(client);</span>
+    }
+
+    @Bean
+    public EtcdHandoffStore handoffStore(final Client client, final CoordinatorProperties props) {
+<span class="nc" id="L124">        return new EtcdHandoffStore(client, props.etcdLeaseKeyPath() + &quot;/handoff&quot;);</span>
+    }
+
+    @Bean
+    public AuditMirror auditMirror(final Client client, final CoordinatorProperties props) {
+<span class="nc" id="L129">        return new EtcdAuditMirror(client, props.etcdAuditKeyPrefix());</span>
+    }
+
+    // ---- coordinator lease ----------------------------------------
+
+    @Bean(destroyMethod = &quot;close&quot;)
+    public EtcdCoordinatorLease coordinatorLease(final Client client, final CoordinatorProperties props) {
+<span class="nc" id="L136">        return new EtcdCoordinatorLease(client, props.etcdLeaseKeyPath(), props.leaseTtlSeconds());</span>
+    }
+
+    @Bean
+    public CoordinatorLeaseManager coordinatorLeaseManager(final EtcdCoordinatorLease lease,
+                                                              final CoordinatorProperties props) {
+<span class="nc" id="L142">        return new CoordinatorLeaseManager(</span>
+            lease,
+<span class="nc" id="L144">            props.coordinatorId(),</span>
+<span class="nc" id="L145">            props.leaseTtlSeconds(),</span>
+<span class="nc" id="L146">            () -&gt; log.info(&quot;Coordinator {} acquired lease&quot;, props.coordinatorId()),</span>
+<span class="nc" id="L147">            () -&gt; log.warn(&quot;Coordinator {} lost lease&quot;, props.coordinatorId()));</span>
+    }
+
+    // ---- deploy path ----------------------------------------------
+
+    @Bean
+    public DeployStateMachine deployStateMachine() {
+<span class="nc" id="L154">        return new DeployStateMachine();</span>
+    }
+
+    @Bean
+    public DeployPreconditionGate deployPreconditionGate(final CoordinatorProperties props) {
+<span class="nc" id="L159">        return DeployPreconditionGate.defaultGate(</span>
+<span class="nc" id="L160">            props.warmStabilitySeconds(),</span>
+<span class="nc" id="L161">            props.minEtcdQuorum());</span>
+    }
+
+    @Bean
+    public AgentClient agentClient(final CoordinatorProperties props,
+                                     final EtcdManifestStore manifestStore) {
+<span class="nc" id="L167">        Function&lt;String, String&gt; baseUrlFor = hostId -&gt; manifestStore.read()</span>
+<span class="nc" id="L168">            .map(EtcdManifestStore.ManifestWithRevision::manifest)</span>
+<span class="nc" id="L169">            .flatMap(m -&gt; m.hosts().stream()</span>
+<span class="nc" id="L170">                .filter(h -&gt; h.id().equals(hostId))</span>
+<span class="nc" id="L171">                .findFirst())</span>
+<span class="nc" id="L172">            .map(h -&gt; props.agentBaseUrlPattern().replace(&quot;{address}&quot;, h.address()))</span>
+<span class="nc" id="L173">            .orElseThrow(() -&gt; new IllegalStateException(</span>
+                &quot;No address known for host &quot; + hostId + &quot; — manifest missing or host not declared&quot;));
+<span class="nc bnc" id="L175" title="All 2 branches missed.">        return new HttpAgentClient(baseUrlFor, props.agentBearerToken() == null</span>
+<span class="nc" id="L176">            ? &quot;&quot; : props.agentBearerToken());</span>
+    }
+
+    @Bean
+    public DeployDriver.HostResolver hostResolver(final EtcdManifestStore manifestStore,
+                                                     final CoordinatorProperties props) {
+<span class="nc" id="L182">        return new ManifestHostResolver(</span>
+<span class="nc" id="L183">            () -&gt; manifestStore.read().map(EtcdManifestStore.ManifestWithRevision::manifest),</span>
+<span class="nc" id="L184">            props.transportRoot());</span>
+    }
+
+    @Bean
+    public DeployDriver.ContextProvider contextProvider(final HostStateStore hostStore,
+                                                          final CoordinatorProperties props,
+                                                          final EtcdMigrationStore migrationStore) {
+<span class="nc" id="L191">        return step -&gt; new DeployPreconditionGate.DeployContext(</span>
+<span class="nc" id="L192">            step.deployId(),</span>
+<span class="nc" id="L193">            step.processId(),</span>
+<span class="nc" id="L194">            step.state(),</span>
+<span class="nc" id="L195">            ageNanos(step),</span>
+<span class="nc" id="L196">            props.minEtcdQuorum(),</span>
+<span class="nc" id="L197">            hostStore.read(hostIdOf(step.processId())).isPresent(),</span>
+<span class="nc" id="L198">            migrationsTargetingHost(migrationStore, hostIdOf(step.processId())));</span>
+    }
+
+    @Bean
+    public DeployDriver deployDriver(final DeployStateStore stateStore,
+                                       final AgentClient agent,
+                                       final DeployStateMachine stateMachine,
+                                       final DeployPreconditionGate gate,
+                                       final DeployDriver.ContextProvider contextProvider,
+                                       final DeployDriver.HostResolver hostResolver) {
+<span class="nc" id="L208">        return new DeployDriver(stateStore, agent, stateMachine, gate, contextProvider, hostResolver);</span>
+    }
+
+    @Bean
+    public ManifestValidator manifestValidator() {
+<span class="nc" id="L213">        return new ManifestValidator();</span>
+    }
+
+    // ---- failover path --------------------------------------------
+
+    @Bean
+    public FailoverRegistry failoverRegistry() {
+        // v1: empty registry. Topology B has one matching shard but the
+        // smoke test does not exercise failover; T-0092's
+        // FailoverRtoSystemTest populates this from the manifest.
+<span class="nc" id="L223">        return new FailoverRegistry(List.&lt;ShardFailoverConfig&gt;of());</span>
+    }
+
+    @Bean(destroyMethod = &quot;close&quot;)
+    public LeaseObserver leaseObserver(final Client client, final FailoverRegistry registry) {
+<span class="nc" id="L228">        return new EtcdLeaseObserver(client, registry);</span>
+    }
+
+    @Bean
+    public IntFunction&lt;SeqNumFencedHandoff&gt; handoffForShard(final EtcdHandoffStore handoffStore) {
+<span class="nc" id="L233">        return shardId -&gt; new SeqNumFencedHandoff(handoffStore);</span>
+    }
+
+    @Bean
+    public ShardFailoverHandler shardFailoverHandler(final FailoverRegistry registry,
+                                                       final IntFunction&lt;SeqNumFencedHandoff&gt; handoffForShard,
+                                                       final WorkerReportStore reportStore,
+                                                       final AuditMirror auditMirror,
+                                                       final CoordinatorProperties props) {
+<span class="nc" id="L242">        return new ShardFailoverHandler(registry, handoffForShard, reportStore, auditMirror,</span>
+<span class="nc" id="L243">            props.handoffPhaseTimeout());</span>
+    }
+
+    @Bean
+    public FailoverPolicy failoverPolicy(final FailoverRegistry registry,
+                                            final LeaseObserver observer,
+                                            final ShardFailoverHandler handler) {
+<span class="nc" id="L250">        return new FailoverPolicy(registry, observer, handler);</span>
+    }
+
+    // ---- migration path (stub providers; real impls land in T-0092) -
+
+    @Bean
+    public BookSnapshotProvider bookSnapshotProvider() {
+<span class="nc" id="L257">        return instrumentId -&gt; {</span>
+<span class="nc" id="L258">            throw new UnsupportedOperationException(</span>
+                &quot;BookSnapshotProvider not wired in v1 — real impl lands in T-0092&quot;);
+        };
+    }
+
+    @Bean
+    public InstrumentEventStream instrumentEventStream() {
+<span class="nc" id="L265">        return new InstrumentEventStream() {</span>
+            @Override
+            public Subscription subscribe(final int instrumentId, final EventConsumer consumer) {
+<span class="nc" id="L268">                throw new UnsupportedOperationException(</span>
+                    &quot;InstrumentEventStream not wired in v1 — real impl lands in T-0092&quot;);
+            }
+<span class="nc" id="L271">            @Override public void close() { /* no-op */ }</span>
+        };
+    }
+
+    @Bean
+    public InstrumentTradabilityCheck instrumentTradabilityCheck() {
+        // v1: all instruments tradable. Real check consults the
+        // session layer's MarketStateManager (deferred wiring).
+<span class="nc" id="L279">        return instrumentId -&gt; true;</span>
+    }
+
+    @Bean
+    public InstrumentMigrator instrumentMigrator(final EtcdMigrationStore migrationStore,
+                                                   final EtcdHandoffStore handoffStore,
+                                                   final WorkerReportStore reportStore,
+                                                   final BookSnapshotProvider snapshotProvider,
+                                                   final InstrumentEventStream eventStream,
+                                                   final AuditMirror auditMirror,
+                                                   final InstrumentTradabilityCheck tradabilityCheck,
+                                                   final CoordinatorProperties props) {
+<span class="nc" id="L291">        InstrumentMigrator.Settings settings = new InstrumentMigrator.Settings(</span>
+<span class="nc" id="L292">            props.migrationCatchUpGapThreshold(),</span>
+<span class="nc" id="L293">            props.migrationSubscribeForwarderLagAbortThreshold(),</span>
+<span class="nc" id="L294">            props.migrationPhasePollInterval(),</span>
+<span class="nc" id="L295">            props.migrationPhaseTimeout());</span>
+<span class="nc" id="L296">        return new InstrumentMigrator(</span>
+            migrationStore,
+            new SeqNumFencedHandoff(handoffStore),
+            reportStore,
+            snapshotProvider,
+            eventStream,
+            auditMirror,
+            tradabilityCheck,
+            settings);
+    }
+
+    // ---- session + drain ------------------------------------------
+
+    @Bean
+    public SessionFailoverPolicy sessionFailoverPolicy(final SessionBindingStore store,
+                                                          final AuditMirror audit) {
+<span class="nc" id="L312">        return new SessionFailoverPolicy(store, audit);</span>
+    }
+
+    @Bean
+    public HostDrainer hostDrainer(final HostStateStore hostStore, final AgentClient agent, final AuditMirror audit) {
+<span class="nc" id="L317">        return new HostDrainer(hostStore, agent, audit);</span>
+    }
+
+    // ---- startup -------------------------------------------------
+
+    /// Resume non-terminal deploys on coordinator startup (Rule CRD-4).
+    @EventListener(ApplicationReadyEvent.class)
+    public void resumeInFlightDeploysOnStartup(final ApplicationReadyEvent event) {
+<span class="nc" id="L325">        DeployDriver driver = event.getApplicationContext().getBean(DeployDriver.class);</span>
+<span class="nc" id="L326">        DeployStateStore store = event.getApplicationContext().getBean(DeployStateStore.class);</span>
+<span class="nc" id="L327">        List&lt;String&gt; candidateDeployIds = store.listDeployIds();</span>
+<span class="nc bnc" id="L328" title="All 2 branches missed.">        if (candidateDeployIds.isEmpty()) {</span>
+<span class="nc" id="L329">            log.info(&quot;No in-flight deploys to resume&quot;);</span>
+<span class="nc" id="L330">            return;</span>
+        }
+<span class="nc" id="L332">        List&lt;DeployStatus&gt; resumed = driver.resumeInFlightDeploys(candidateDeployIds);</span>
+<span class="nc" id="L333">        log.info(&quot;Resumed {} in-flight deploy(s) on startup&quot;, resumed.size());</span>
+<span class="nc" id="L334">    }</span>
+
+    // ---- helpers --------------------------------------------------
+
+    private static String hostIdOf(final String processId) {
+<span class="nc" id="L339">        int sep = processId.indexOf(':');</span>
+<span class="nc bnc" id="L340" title="All 2 branches missed.">        return sep &gt; 0 ? processId.substring(0, sep) : processId;</span>
+    }
+
+    private static long ageNanos(final DeployStepRecord step) {
+<span class="nc" id="L344">        long startedAtNs = step.startedAtNs();</span>
+<span class="nc bnc" id="L345" title="All 2 branches missed.">        return startedAtNs &gt; 0 ? System.nanoTime() - startedAtNs : 0L;</span>
+    }
+
+    private static boolean migrationsTargetingHost(final EtcdMigrationStore store, final String hostId) {
+        // v1: conservative — flag the host as &quot;has migration in progress&quot;
+        // if any open migration exists. MigrationRecord carries shard ids
+        // not host ids, so we'd need a manifest lookup to do per-host
+        // filtering; T-0092 / Phase 8 hardening tightens this.
+<span class="nc" id="L353">        return store.readAll().stream()</span>
+<span class="nc" id="L354">            .map(MigrationRecord::phase)</span>
+<span class="nc bnc" id="L355" title="All 4 branches missed.">            .anyMatch(p -&gt; p != MigrationRecord.Phase.DONE &amp;&amp; p != MigrationRecord.Phase.ABORTED);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

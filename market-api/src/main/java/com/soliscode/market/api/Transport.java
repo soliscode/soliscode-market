@@ -1,0 +1,60 @@
+package com.soliscode.market.api;
+
+import java.util.function.Consumer;
+
+import org.jspecify.annotations.Nullable;
+
+/// Bidirectional transport channel between two layers.
+///
+/// `C` is the command type flowing from producer to consumer
+/// (e.g. `MatchingCommand` from session to matching).
+/// `E` is the event type flowing from consumer back to producer
+/// (e.g. `MatchingEvent` from matching to session).
+///
+/// Thread safety: implementations must document their threading contract.
+/// `send()` may be called from multiple threads (MPSC) or a single thread (SPSC)
+/// depending on the transport instance. `poll()` is always called from a single
+/// consumer thread.
+///
+/// @param <C> the command type flowing from producer to consumer
+/// @param <E> the event type flowing from consumer back to producer
+public interface Transport<C, E> extends AutoCloseable {
+
+    /// Sends a command to the consumer side.
+    ///
+    /// Backpressure: if the underlying buffer is full, this method returns `false`.
+    /// The caller must handle the rejection (e.g. reject the order, retry, or log).
+    /// This method never blocks.
+    ///
+    /// @param command the command to send; must not be null
+    ///
+    /// @return `true` if the command was enqueued; `false` if the buffer is full
+    boolean send(C command);
+
+    /// Polls for the next available event from the consumer side.
+    ///
+    /// Non-blocking. Returns `null` if no event is available.
+    ///
+    /// @return the next event, or `null` if the queue is empty
+    @Nullable E poll();
+
+    /// Drains up to `limit` events from the consumer side, passing each to the handler.
+    ///
+    /// More efficient than repeated `poll()` calls for batch processing.
+    /// Returns the number of events drained (0 to `limit`).
+    ///
+    /// @param handler callback invoked for each drained event; must not be null
+    /// @param limit maximum number of events to drain in this call
+    ///
+    /// @return the number of events drained
+    int drain(Consumer<E> handler, int limit);
+
+    /// Closes this transport and releases any associated resources.
+    ///
+    /// After `close()`, `send()` returns `false` and
+    /// `poll()` returns `null`. Idempotent. Overrides
+    /// `AutoCloseable.close()` with a narrower (no-throws) signature so
+    /// transport instances can be used with try-with-resources.
+    @Override
+    void close();
+}

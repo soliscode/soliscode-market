@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>PreEncodedRawIncrementalRefreshMessage.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">PreEncodedRawIncrementalRefreshMessage.java</span></div><h1>PreEncodedRawIncrementalRefreshMessage.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import quickfix.fix44.MarketDataIncrementalRefresh;
+
+/// Pre-encoded `35=X MarketDataIncrementalRefresh` that consumes plugin-emitted
+/// FIX body bytes plus a splice offset, writing the bytes to QFJ's serialization
+/// buffer with `262=&lt;mdReqId&gt;&lt;SOH&gt;` spliced in at the offset (the substrate's
+/// MDReqID injection mechanism — `substrate-refactor-design.md §3`).
+///
+/// The plugin's body bytes start with `35=&lt;MsgType&gt;&lt;SOH&gt;`; the assembler strips
+/// that prefix before writing to `calculateString` because QFJ writes
+/// `35=&lt;MsgType&gt;` itself in the standard FIX header position. The MDReqID is
+/// substrate-injected, not plugin-emitted, so each fan-out subscriber receives
+/// the same plugin body re-spliced with their own MDReqID.
+///
+/// One instance is pre-allocated per `IoThread`; `buildBody` is called before
+/// each `Session.sendToTarget`. Because the instance is reused, callers MUST
+/// NOT retain a reference across calls — capture `message.toString()` if a
+/// snapshot is needed.
+///
+/// **Thread safety**: not thread-safe; owned by the `IoThread` that drives
+/// delivery.
+public final class PreEncodedRawIncrementalRefreshMessage extends MarketDataIncrementalRefresh {
+
+    private final PreEncodedRawBodyAssembler assembler;
+
+    /// Creates a message with an internal buffer of the given capacity in chars.
+    ///
+    /// @param capacity maximum assembled body length (in chars / single-byte
+    ///                 ISO-8859-1 characters)
+<span class="fc" id="L31">    public PreEncodedRawIncrementalRefreshMessage(final int capacity) {</span>
+<span class="fc" id="L32">        this.assembler = new PreEncodedRawBodyAssembler(capacity);</span>
+<span class="fc" id="L33">    }</span>
+
+    /// Assembles the body bytes for one delivery.
+    ///
+    /// @param mdReqId       subscriber's MDReqID bytes (pre-encoded ASCII);
+    ///                      ignored when `spliceOffset &lt; 0`
+    /// @param mdReqIdOffset start offset within `mdReqId`
+    /// @param mdReqIdLength number of valid bytes
+    /// @param body          plugin-emitted body bytes; MUST start with
+    ///                      `35=X&lt;SOH&gt;`
+    /// @param bodyOffset    start offset within `body`
+    /// @param bodyLength    number of valid bytes
+    /// @param spliceOffset  body-relative offset where `262=&lt;mdReqId&gt;&lt;SOH&gt;` is
+    ///                      spliced, or `-1` for the no-splice path
+    public void buildBody(final byte[] mdReqId, final int mdReqIdOffset, final int mdReqIdLength,
+                          final byte[] body, final int bodyOffset, final int bodyLength,
+                          final int spliceOffset) {
+<span class="fc" id="L50">        assembler.buildBody(mdReqId, mdReqIdOffset, mdReqIdLength,</span>
+                body, bodyOffset, bodyLength, spliceOffset);
+<span class="fc" id="L52">    }</span>
+
+    @Override
+    protected void calculateString(final StringBuilder buffer,
+                                   final int[] preFields, final int[] postFields) {
+<span class="fc" id="L57">        assembler.appendTo(buffer);</span>
+<span class="fc" id="L58">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

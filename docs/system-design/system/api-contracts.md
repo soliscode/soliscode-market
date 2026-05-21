@@ -1,0 +1,757 @@
+# Electronic Market — API Contracts
+
+> Wire message definitions expressed in language-agnostic terms. FIX protocol field names and semantics are included here as they define the external API contract. For binary encoding specifics (SBE templateId values, DirectBuffer usage, generated codec location), see [../../tech-design/reference/framework-patterns.md](../../tech-design/reference/framework-patterns.md).
+
+---
+
+## 1. Wire Format Overview
+
+Both the order-entry port and the market data port use **FIX 4.4** (not FIX 4.2). All message types, field tags, and enumeration values in this document conform to the FIX 4.4 specification unless explicitly noted as extensions.
+
+The system uses three wire format strategies depending on the transport layer and message path:
+
+- **SBE (Simple Binary Encoding):** Fixed-size binary frames used for internal MatchingCommand, MatchingEvent, RfqCommand, and RfqEvent messages in multi-process topologies (Topology B/C). Allocation-free on the hot path; each message type has a fixed byte layout with explicit padding for alignment.
+- **In-process object references:** In Topology A (single-process), commands and events are passed as direct object references — no encoding or decoding is applied.
+- **FIX 4.4 protocol:** The external API between participants and the system uses FIX 4.4 tag-value encoding for all inbound and outbound messages.
+- **TextCodec (human-readable):** Pipe-delimited `key=value` pairs, one message per line. Used for debugging and testing. Covers MatchingCommand, MatchingEvent, BookChanged, PriceReference, RfqCommand, and RfqEvent. When `market.codec.type=TEXT` and `market.rfq.enabled=true`, the RFQ engine uses TextCodec for both RfqCommand and RfqEvent encoding.
+
+All internal prices are represented as signed 64-bit integer fixed-point values (price × 10,000); e.g. $1.23 = 12300. Numbers are decimal integers. Unused fields for a given command/event type are set to zero.
+
+---
+
+## 2. Message Definitions
+
+### MatchingCommand (Session Layer → Matching Layer)
+
+Sent from the session layer to the matching layer via the inbound MPSC transport channel. Contains only matching-critical fields; all session context is retained in the session layer.
+
+| Field | Data type | Size | Notes |
+|-------|-----------|------|-------|
+| Command type | Unsigned 8-bit integer | 1 byte | 1=NewOrder, 2=Cancel, 3=CancelReplace, 4=CancelAll, 5=StateTransition, 6=KillSwitchSession, 7=KillSwitchFirm, 8=KillSwitchAccount, 9=EodCut, 10=Reset (test-only, gated by config) |
+| Session identity | Unsigned 16-bit integer | 2 bytes | Upper 16 bits of order identity; set for CancelAll to identify session |
+| Instrument identity | Signed 32-bit integer | 4 bytes | Integer symbol mapping from config |
+| Order identity | Signed 64-bit integer | 8 bytes | Upper 16 bits = session identity; lower 48 bits = per-session counter |
+| Side | Unsigned 8-bit integer | 1 byte | 0=Buy, 1=Sell |
+| Order type | Unsigned 8-bit integer | 1 byte | 0=Limit, 1=Market, 2=IOC, 3=FOK, 4=Stop, 5=StopLimit |
+| Account identity | Signed 32-bit integer | 4 bytes | Integer account ID mapped by session layer from FIX tag 1 (Account); 0 if no account supplied or SMP=NONE |
+| Firm identity | Signed 32-bit integer | 4 bytes | Integer firm ID mapped by session layer from `ParticipantRegistry.firmId`; 0 if firm-level SMP is not configured |
+| Price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 for market orders |
+| Stop price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 if not applicable |
+| Quantity | Signed 64-bit integer | 8 bytes | Order quantity in shares/contracts |
+| Display quantity | Signed 64-bit integer | 8 bytes | Iceberg display clip size; 0 = non-iceberg (regular order); see [Feature 023](../features/023-iceberg-orders/requirements.md) |
+| Minimum quantity | Signed 64-bit integer | 8 bytes | Minimum fill quantity per execution (FIX tag 110); 0 if not specified |
+| Receipt timestamp | Signed 64-bit integer | 8 bytes | Nanosecond wall-clock timestamp captured by the session layer when the FIX message was fully parsed; used for audit trail (Feature 028). For synthetic commands generated within the matching layer (GTD expiry, CoD cancel, kill switch, iceberg refill, stop trigger conversion), set to the nanosecond wall-clock time at synthetic command generation. 0 in Topology A when audit is disabled. |
+| *(padding)* | — | 7 bytes | Alignment to 8-byte boundary |
+| Client order ID | Fixed ASCII string | 64 bytes | Null-padded UTF-8 encoding of FIX tag 11 (ClOrdID); used by `AuditEventConsumer` to produce self-contained CAT/MiFID II audit records without a side-channel lookup. 0-filled for CancelAll commands and for synthetic commands where no client ClOrdID exists. Off the hot path — the sequencer treats this field as opaque payload. |
+| **Total** | | **144 bytes** | |
+
+**Semantics:**
+- Contains matching-critical fields plus audit enrichment fields (`receiptTimestampNs`, `clOrdId`); all other session context stays in `OrderContextStore`
+- Unused fields for a given command type are set to zero
+- The sequencer does not read or validate `receiptTimestampNs` or `clOrdId` — they are opaque payload forwarded to the matching layer unchanged
+- In Topology A (in-process transport), passed as an object reference — no encoding applied
+- When `market.audit.enabled=false` (default in Topology A), `receiptTimestampNs` is 0 and `clOrdId` is 0-filled; the matching layer copies them into `MatchingEvent` unchanged
+
+> **Canonical byte count:** The 144-byte total in this table is the authoritative source. All other design documents that mention `MatchingCommand` size should reference this document rather than repeating the count. Do not update the byte count anywhere else without first updating this table.
+
+### MatchingEvent (Matching Layer → Session Layer)
+
+Sent from the matching layer to the session layer via the per-session SPSC transport channel.
+
+| Field | Data type | Size | Notes |
+|-------|-----------|------|-------|
+| Event type | Unsigned 8-bit integer | 1 byte | 1=ExecReport, 2=BookChanged (off-path), 3=PriceReference (session SPSC), 4=BustCorrection (session SPSC) |
+| Order identity | Signed 64-bit integer | 8 bytes | Key into session-layer order-context store |
+| Execution type | Unsigned 8-bit integer | 1 byte | 0=New, 1=PartialFill, 2=Fill, 3=Cancelled, 4=Rejected, 5=Replace, 6=Expired |
+| Fill price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 if no fill this event |
+| Fill quantity | Signed 64-bit integer | 8 bytes | Quantity of this fill; 0 if no fill |
+| Leaves quantity | Signed 64-bit integer | 8 bytes | Remaining open quantity |
+| Cumulative quantity | Signed 64-bit integer | 8 bytes | Total filled quantity to date |
+| Event sequence number | Signed 64-bit integer | 8 bytes | Chronicle Queue index in the matching event log at which this event was written; monotonically increasing per shard; 0 in Topology A (no event log) |
+| Receipt timestamp | Signed 64-bit integer | 8 bytes | Nanosecond wall-clock timestamp copied from `MatchingCommand.receiptTimestampNs`; 0 in Topology A when audit is disabled (Feature 028) |
+| Execution timestamp | Signed 64-bit integer | 8 bytes | Nanosecond wall-clock timestamp captured by the matching layer at the moment this event is produced; 0 in Topology A when audit is disabled (Feature 028) |
+| *(padding)* | — | 6 bytes | Alignment to 8-byte boundary |
+| Client order ID | Fixed ASCII string | 64 bytes | Null-padded UTF-8 encoding of FIX tag 11 (ClOrdID); copied from `MatchingCommand.clOrdId`. 0-filled for events with no originating client command (synthetic cancels, stop activations) (Feature 028) |
+| **Total** | | **136 bytes** | |
+
+**Semantics:**
+- One event per order state change or fill
+- Fill price and fill quantity are zero for non-fill events (New, Cancelled, Rejected, Replace)
+- `eventSeqNo` is assigned by `EventLogWriter` immediately after the Chronicle Queue append; it is unique and monotonically increasing per shard; the session layer uses it to discard duplicate events after matching-layer unplanned failover (see Feature 009 Rule P-17)
+- `receiptTimestampNs` and `executionTimestampNs` are 0 when `market.audit.enabled=false` (default in Topology A); the `AuditEventConsumer` reads these fields to produce CAT/MiFID II records
+- `clOrdId` is 0-filled for synthetic events (kill switch, GTD expiry, cancel-on-disconnect) that have no originating client `ClOrdID`
+
+#### ExecType SBE-to-FIX Mapping
+
+The `executionType` field uses internal numeric values. The SBE codec translates them to FIX 4.4 wire values in outbound `ExecutionReport (35=8)` messages:
+
+| SBE value | Meaning | FIX 4.4 `ExecType` (tag 150) |
+|-----------|---------|------------------------------|
+| 0 | New | `0` |
+| 1 | PartialFill | `F` (Trade) |
+| 2 | Fill | `F` (Trade) |
+| 3 | Cancelled | `4` |
+| 4 | Rejected | `8` |
+| 5 | Replace | `5` |
+| 6 | Expired | `C` |
+| 7 | TradeCancel (bust) | `H` | Emitted via `BustCorrectionEvent` (operationType=BUST); not a `MatchingEvent` executionType value — see BustCorrectionEvent section |
+| 8 | TradeCorrect (correction) | `G` | Emitted via `BustCorrectionEvent` (operationType=CORRECT); not a `MatchingEvent` executionType value — see BustCorrectionEvent section |
+
+**Note:** SBE values `1` (PartialFill) and `2` (Fill) are internal-only identifiers; both translate to FIX 4.4 `ExecType=F (Trade)` on the wire. They must not be confused with FIX 4.2 wire values `1` and `2` (which had the same labels) — those FIX 4.2 values are never emitted by this system.
+
+### PriceReference Event (Matching Layer → Session Layer, per-session SPSC)
+
+Emitted by the instrument processor whenever the best bid or best ask price changes for an instrument — the same trigger as the BookChanged event. Received by the session layer's best-price cache to support the `BEST_OPPOSITE` price band check in pre-trade validation. In single-process topology this is a direct object reference; in multi-process topology it is encoded on the same SPSC transport channel as execution reports.
+
+| Field | Data type | Size | Notes |
+|-------|-----------|------|-------|
+| Event type | Unsigned 8-bit integer | 1 byte | 3=PriceReference |
+| *(padding)* | — | 3 bytes | Alignment |
+| Instrument identity | Signed 32-bit integer | 4 bytes | |
+| Best bid price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 if no bid |
+| Best ask price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 if no ask |
+| **Total** | | **24 bytes** | |
+
+**Semantics:**
+- Emitted on the same trigger as BookChanged (best bid or best ask price change)
+- Used by session layer's price-band validator for BEST_OPPOSITE check
+- Best bid/ask price of 0 indicates no liquidity on that side
+
+### BustCorrectionEvent (Matching Layer → Session Layer)
+
+Sent from the matching layer to the session layer via the per-session SPSC transport channel (same channel as `MatchingEvent`), distinguished by event type byte `4`. Emitted when the matching layer has applied a bust or correction of a previously executed fill (Feature 022). The session layer uses this event to construct `ExecutionReport (ExecType=H or G)` messages, adjust risk accumulators, dispatch drop copy, and enqueue audit records.
+
+| Field | Data type | Size | Notes |
+|-------|-----------|------|-------|
+| Event type | Unsigned 8-bit integer | 1 byte | 4=BustCorrection |
+| Operation type | Unsigned 8-bit integer | 1 byte | 0=BUST, 1=CORRECT |
+| Result | Unsigned 8-bit integer | 1 byte | 0=OK, 1=FAILED (concurrent mutation detected; session layer logs failure and takes no further action) |
+| Held pending resume | Unsigned 8-bit integer | 1 byte | 1=at least one order returned to working state but held pending instrument resume; 0=not held |
+| *(padding)* | — | 4 bytes | Alignment to 8-byte boundary |
+| Fill identity | Signed 64-bit integer | 8 bytes | The fill being busted or corrected; maps to FIX `TradeReportID` and is used as the source for `ExecRefID` (tag 19) in bust/correction `ExecutionReport` messages |
+| Corrected fill identity | Signed 64-bit integer | 8 bytes | New fill identity assigned for the corrected fill (CORRECT only); 0 for BUST |
+| Buy order identity | Signed 64-bit integer | 8 bytes | Key into session-layer `OrderContextStore` for the buy-side order |
+| Sell order identity | Signed 64-bit integer | 8 bytes | Key into session-layer `OrderContextStore` for the sell-side order |
+| Buy cumQty | Signed 64-bit integer | 8 bytes | Adjusted cumulative quantity for the buy order after bust/correction |
+| Buy leavesQty | Signed 64-bit integer | 8 bytes | Adjusted remaining open quantity for the buy order |
+| Buy cumNotional | Signed 64-bit integer | 8 bytes | Adjusted cumulative notional for the buy order (fixed-point × 10,000); session layer uses `cumNotional / cumQty` to recompute `AvgPx` |
+| Buy OrdStatus | Unsigned 8-bit integer | 1 byte | Post-adjustment order status (SBE numeric: 0=New, 1=PartiallyFilled, 2=Filled, 3=Cancelled) |
+| *(padding)* | — | 7 bytes | Alignment to 8-byte boundary |
+| Sell cumQty | Signed 64-bit integer | 8 bytes | Adjusted cumulative quantity for the sell order after bust/correction |
+| Sell leavesQty | Signed 64-bit integer | 8 bytes | Adjusted remaining open quantity for the sell order |
+| Sell cumNotional | Signed 64-bit integer | 8 bytes | Adjusted cumulative notional for the sell order (fixed-point × 10,000) |
+| Sell OrdStatus | Unsigned 8-bit integer | 1 byte | Post-adjustment order status (same SBE numeric values as Buy OrdStatus) |
+| *(padding)* | — | 7 bytes | Alignment to 8-byte boundary |
+| Original exec ID | Fixed ASCII string | 64 bytes | `ExecID` of the original fill `ExecutionReport`; copied by the matching layer from the fill record store at event emission time; the session layer echoes this as `ExecRefID` (FIX tag 19) in the bust/correction `ExecutionReport` without a separate store lookup |
+| **Total** | | **168 bytes** | |
+
+**Semantics:**
+- If `result=FAILED`, the session layer takes no action beyond logging; this path occurs when two concurrent bust/correction commands race and the second arrives after the first has already applied its state change
+- If `heldPendingResume=1`, the session layer holds the re-entered order in a pending queue and re-submits it as a `MatchingCommand (NewOrder)` when it receives the instrument-resumed notification
+- `originalExecId` is supplied in the event so the session layer can populate `ExecRefID` without a separate fill record store lookup on the response path
+- Both buy and sell `OrderContext` entries are updated by the session layer regardless of which side triggered the bust/correction
+
+#### ExecType H and G: FIX Mapping for Bust/Correction
+
+The session layer constructs `ExecutionReport` messages with `ExecType=H (TradeCancel)` or `ExecType=G (TradeCorrect)` when processing a `BustCorrectionEvent`. These ExecType values are derived from the `operationType` field of `BustCorrectionEvent`, not from `MatchingEvent.executionType`:
+
+| BustCorrectionEvent `operationType` | FIX 4.4 `ExecType` (tag 150) | Description |
+|-------------------------------------|------------------------------|-------------|
+| 0 (BUST) | `H` | TradeCancel — the original fill is cancelled retroactively |
+| 1 (CORRECT) | `G` | TradeCorrect — the original fill is replaced with adjusted price and/or quantity |
+
+The `ExecRefID` (FIX tag 19) in these reports references the `ExecID` of the original fill `ExecutionReport`, sourced from the `originalExecId` field of `BustCorrectionEvent`. Both the buy-side and sell-side participants receive separate `ExecutionReport` messages.
+
+### BookChanged Event (Matching Layer → Market Data Layer, off-critical-path)
+
+Carries up to `market.market-data.depth` price levels per side. Since `depth` is fixed at startup, each instrument maintains a pool of pre-allocated `DirectBuffer`s — no per-event heap allocation on the matching thread. Buffer size depends on enabled field groups: `16 + depth × 32` bytes when `ORDER_COUNT` is disabled; `16 + depth × 40` bytes when `ORDER_COUNT` is enabled (the fixed header is 16 bytes: 8-byte sequence number + 4-byte instrument identity + 1-byte bid count + 1-byte ask count + 2-byte padding). After each book-changing operation, the instrument processor claims a buffer from the pool, writes the depth snapshot (O(depth) traversal of the order book's bid and ask sides), and enqueues the buffer reference to the market-data consumer. The consumer releases the buffer back to the pool after reading. See [../../features/006-market-data/design.md](../../features/006-market-data/design.md) for the full ownership protocol.
+
+| Field | Data type | Size | Notes |
+|-------|-----------|------|-------|
+| Sequence number | Signed 64-bit integer | 8 bytes | Per-instrument monotonic counter starting at 1; incremented on every `BookChanged` event published for this instrument. Encoded as FIX tag 83 (`RptSeq`) in outbound `MarketDataSnapshotFullRefresh (35=W)`. Never resets within a session; rolls over from `Long.MAX_VALUE` to 1 (not 0). Subscribers detect gaps by checking `RptSeq` continuity; a reconnect that delivers a full snapshot with a new `RptSeq` value renders any prior gap inconsequential. |
+| Instrument identity | Signed 32-bit integer | 4 bytes | |
+| Bid level count | Unsigned 8-bit integer | 1 byte | Number of bid levels in this message (≤ `depth`); fewer when book has less liquidity |
+| Ask level count | Unsigned 8-bit integer | 1 byte | Number of ask levels in this message (≤ `depth`) |
+| *(padding)* | — | 2 bytes | Alignment |
+| Bid prices | Signed 64-bit integer array | bidCount × 8 bytes | Fixed-point × 10,000; best bid first (descending price) |
+| Bid quantities | Signed 64-bit integer array | bidCount × 8 bytes | Aggregate quantity at each bid price level |
+| Ask prices | Signed 64-bit integer array | askCount × 8 bytes | Fixed-point × 10,000; best ask first (ascending price) |
+| Ask quantities | Signed 64-bit integer array | askCount × 8 bytes | Aggregate quantity at each ask price level |
+| Bid order counts | Signed 32-bit integer array | bidCount × 4 bytes | **ORDER_COUNT field group only.** Number of resting orders at each bid price level (FIX tag 346). Absent when ORDER_COUNT is not enabled. |
+| Ask order counts | Signed 32-bit integer array | askCount × 4 bytes | **ORDER_COUNT field group only.** Number of resting orders at each ask price level (FIX tag 346). Absent when ORDER_COUNT is not enabled. |
+| *(padding)* | — | 0–4 bytes | **ORDER_COUNT field group only.** Alignment to 8-byte boundary; 4 bytes when `(bidCount + askCount)` is odd, absent otherwise. |
+| **Total** (ORDER_COUNT disabled) | | **16 + (bidCount + askCount) × 16 bytes** | Max = 16 + depth × 32 bytes |
+| **Total** (ORDER_COUNT enabled) | | **16 + (bidCount + askCount) × 20 bytes + 0–4 padding** | Max = 16 + depth × 40 bytes |
+
+**Semantics:**
+- Sent on the off-critical-path queue after each book-changing operation
+- Buffer pooled per instrument to avoid heap allocation on matching thread; pool buffer size must be computed using the updated formula above
+- Level counts may be less than configured depth when book has less liquidity
+- Order count fields are absent from the buffer when ORDER_COUNT field group is not configured; the market-data consumer reads these fields only when the field group is enabled at startup
+- The `sequenceNumber` field starts at 1 when the matching process starts (or restarts); it is not persisted and resets to 1 on restart — subscribers must not rely on continuity across process restarts; reconnect delivers a full snapshot that implicitly resets the baseline
+
+### BookDelta Event (Matching Layer → Market Data Layer, off-critical-path)
+
+An incremental depth-of-book event carrying only the price levels that changed in a single book-changing operation (Feature 026). `BookDelta` and `BookChanged` events share a single per-instrument off-critical-path queue; a one-byte type prefix at the head of each buffer distinguishes event types (`0x01`=DELTA, `0x02`=SNAPSHOT). The market-data consumer applies `BookDelta` events to `DepthCache` in-place and encodes a `MarketDataIncrementalRefresh (35=X)` body once per event, then fans it out to incremental subscribers (`MDUpdateType=1`). Snapshot subscribers (`MDUpdateType=0`) receive no message for a `BookDelta` event.
+
+Buffers are pre-allocated from a per-instrument pool at startup, sized to `16 + max-delta-entries × 24` bytes. The pool is independent from the `BookChanged` pool.
+
+**Fixed header (16 bytes):**
+
+| Field | Data type | Size | Notes |
+|-------|-----------|------|-------|
+| Type byte | Unsigned 8-bit integer | 1 byte | `0x01` = DELTA; identifies this buffer on the shared off-critical-path queue |
+| Entry count | Unsigned 8-bit integer | 1 byte | Number of level entries in this event; 1–`market.market-data.incremental.max-delta-entries` |
+| *(padding)* | — | 2 bytes | Alignment |
+| Instrument identity | Signed 32-bit integer | 4 bytes | |
+| Sequence number | Signed 64-bit integer | 8 bytes | Per-instrument monotonic counter shared with `BookChanged`; increments on every `BookDelta` or `BookChanged` event emitted for this instrument. Encoded as FIX tag 83 (`RptSeq`) in outbound `MarketDataIncrementalRefresh (35=X)`. Starts at 1 when the matching process starts; not persisted; resets to 1 on restart. Subscribers detect gaps by checking `RptSeq` continuity; a non-contiguous `RptSeq` triggers re-subscription. |
+| **Fixed header total** | | **16 bytes** | |
+
+**Per level entry (24 bytes each, repeated `entryCount` times):**
+
+| Field | Data type | Size | Notes |
+|-------|-----------|------|-------|
+| Side | Unsigned 8-bit integer | 1 byte | 0=Buy, 1=Sell |
+| Update action | Unsigned 8-bit integer | 1 byte | 0=ADD (new level inserted), 1=MODIFY (quantity updated at existing level), 2=DELETE (level removed) |
+| *(padding / order count)* | — | 6 bytes | **ORDER_COUNT disabled:** 6 bytes padding. **ORDER_COUNT enabled:** 2 bytes padding followed by `Order count` (signed 32-bit integer, 4 bytes) carrying the resting order count at this level (FIX tag 346). Entry size is 24 bytes in both configurations. |
+| Price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; the price level that changed |
+| Quantity | Signed 64-bit integer | 8 bytes | Aggregate quantity at this level after the operation; 0 on DELETE |
+| **Per entry total** | | **24 bytes** | Fixed regardless of ORDER_COUNT configuration |
+
+**Max buffer size:** `16 + max-delta-entries × 24` bytes (ORDER_COUNT disabled or enabled — entry size is invariant).
+
+**Semantics:**
+- Emitted instead of `BookChanged` when `market.market-data.incremental.enabled=true` and the number of affected levels does not exceed `market.market-data.incremental.max-delta-entries`. When the limit is exceeded, a `BookChanged` (full snapshot) event is emitted instead, acting as an implicit re-sync for incremental subscribers.
+- Level entries are applied to `DepthCache` in order: ADD inserts at the correct sorted position (bids descending, asks ascending); MODIFY updates quantity at the matching price; DELETE removes the level. O(depth) per entry.
+- Pool exhaustion: event dropped, `market.data.book_changed.dropped` counter incremented; `DepthCache` not updated for the dropped event.
+- Slow incremental subscriber coalescing: the consumer's unified pending slot per subscriber is upgraded from a `35=X` body (DELTA) to a `35=W` body from `DepthCache` (SNAPSHOT) on second arrival; subscriber detects the gap via non-contiguous `RptSeq` and re-subscribes.
+- The `RptSeq` value on the initial snapshot delivered to a new incremental subscriber establishes its baseline; subsequent `35=X` messages must have contiguous `RptSeq` values.
+
+### RfqCommand (Session Layer → RFQ Engine)
+
+Sent from the session layer to the RFQ engine via the inbound MPSC transport channel. In Topology A (in-process transport), passed as an object reference — no encoding applied. In Topology B/C, encoded as a fixed-size binary frame. Unused fields for a given command type are set to zero.
+
+| Field | Data type | Size | Notes |
+|-------|-----------|------|-------|
+| Command type | Unsigned 8-bit integer | 1 byte | 1=QuoteRequest, 2=Quote, 3=QuoteCancel, 4=QuoteResponse, 5=TimerExpiry |
+| Session identity | Unsigned 16-bit integer | 2 bytes | Sender's sessionId; used to route RfqEvents back to the correct session SPSC |
+| Side | Unsigned 8-bit integer | 1 byte | 0=Buy, 1=Sell, 2=TwoWay; 0 if not applicable |
+| Timer type | Unsigned 8-bit integer | 1 byte | 1=WindowExpired, 2=QuoteExpired; 0 for non-timer commands |
+| Quote type | Unsigned 8-bit integer | 1 byte | 0=INDICATIVE, 1=TRADEABLE, 0xFF=NotSpecified. Set by `FIXTranslator` from FIX tag 537 or per-instrument/global default (Feature 011 Rule QT-1) |
+| *(padding)* | — | 2 bytes | Alignment |
+| RFQ identity | Signed 64-bit integer | 8 bytes | Unique RFQ id; mapped from FIX tag 131 (QuoteReqID) at the session layer |
+| Quote identity | Signed 64-bit integer | 8 bytes | Mapped from FIX tag 117 (QuoteID); 0 if not applicable |
+| Instrument identity | Signed 32-bit integer | 4 bytes | Integer symbol mapping from config; 0 for timer commands |
+| *(padding)* | — | 4 bytes | Alignment |
+| Bid price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 if not applicable |
+| Ask price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; 0 if not applicable |
+| Bid quantity | Signed 64-bit integer | 8 bytes | 0 if not applicable |
+| Ask quantity | Signed 64-bit integer | 8 bytes | 0 if not applicable |
+| Quantity | Signed 64-bit integer | 8 bytes | QuoteRequest: requested qty; QuoteResponse: execution qty; 0 otherwise |
+| **Total** | | **72 bytes** | |
+
+**Semantics:**
+- Unused fields for a given command type are set to zero
+- Timer commands are synthetic (no FIX origin); generated by QuoteWindowManager or PerQuoteExpiryMonitor
+
+### RfqEvent (RFQ Engine → Session Layer)
+
+Sent from the RFQ engine to the session layer via the per-session SPSC transport channel (same routing mechanism as `MatchingEvent`). In Topology A, passed as an object reference. Unused fields for a given event type are set to zero.
+
+| Field | Data type | Size | Notes |
+|-------|-----------|------|-------|
+| Event type | Unsigned 8-bit integer | 1 byte | 1=DEALER_INVITED, 2=QuoteStatusUpdate, 3=QuotePresented, 4=TradeExecuted, 5=RfqCancelled, 6=QuoteExpired |
+| Target session identity | Unsigned 16-bit integer | 2 bytes | Recipient sessionId; matches the per-session SPSC routing key |
+| Status | Unsigned 8-bit integer | 1 byte | QuoteStatus value for QuoteStatusUpdate; cancel/reject reason code for other events; 0 otherwise |
+| *(padding)* | — | 4 bytes | Alignment |
+| RFQ identity | Signed 64-bit integer | 8 bytes | |
+| Quote identity | Signed 64-bit integer | 8 bytes | 0 if not applicable |
+| Instrument identity | Signed 32-bit integer | 4 bytes | |
+| Side | Unsigned 8-bit integer | 1 byte | 0=Buy, 1=Sell; 0 if not applicable |
+| *(padding)* | — | 3 bytes | Alignment |
+| Price | Signed 64-bit integer | 8 bytes | Fixed-point × 10,000; set for QuotePresented and TradeExecuted |
+| Quantity | Signed 64-bit integer | 8 bytes | Set for DEALER_INVITED, QuotePresented, and TradeExecuted |
+| **Total** | | **48 bytes** | |
+
+**Semantics:**
+- **DEALER_INVITED (1):** sent to each eligible dealer; carries instrumentId, side, quantity
+- **QuoteStatusUpdate (2):** sent to the quoting dealer as `QuoteStatusReport` (35=AI); status=0 accepted, status=5 rejected
+- **QuotePresented (3):** sent to the requester for each quote in the selection window; one event per quote; carries quoteId, price, quantity
+- **TradeExecuted (4):** sent to both the requester and the winning dealer; carries price, quantity
+- **RfqCancelled (5):** sent to all active participants; status field carries cancellation reason
+- **QuoteExpired (6):** sent to the relevant dealer when a quote's individual validity period expires
+
+**FIX 4.4 deviation — MDEntryType=B (TradeVolume):** `MDEntryType=B` (TradeVolume) is defined in FIX 4.4 but its use within `MarketDataSnapshotFullRefresh` (35=W) — as SESSION_STATS last-trade volume — is non-standard; this deviation should be disclosed in FIX certification.
+
+### AdminCommand (Admin Process → Target Process)
+
+Sent from the `market-admin` process to a target process (session, sequencer, matching, or market data) via the `AdminTransport` channel. In Topology A (in-process), passed as a direct object reference. In Topology B/C, encoded as a length-prefixed SBE frame. SBE templateId=7.
+
+State-changing commands (types 1–9) are routed through the sequencer for deterministic ordering; read-only queries (types 14–21) go directly to the target process. Unused fields are set to zero.
+
+| Field | Data type | Size | Notes |
+|-------|-----------|------|-------|
+| Command type | Unsigned 8-bit integer | 1 byte | 1=HALT_INSTRUMENT, 2=RESUME_INSTRUMENT, 3=RESUME_INSTRUMENT_AUCTION, 4=SUSPEND_INSTRUMENT, 5=UNSUSPEND_INSTRUMENT, 6=TRIGGER_INTRADAY_AUCTION, 7=KILL_SWITCH_SESSION, 8=KILL_SWITCH_FIRM, 9=KILL_SWITCH_ACCOUNT, 10=SUSPEND_PARTICIPANT, 11=UNSUSPEND_PARTICIPANT, 12=BLOCK_TARGET, 13=UNBLOCK_TARGET, 14=QUERY_BLOCKED, 15=QUERY_INSTRUMENT_STATE, 16=QUERY_INSTRUMENT_BOOK, 17=QUERY_ALL_INSTRUMENTS, 18=QUERY_ALL_SESSIONS, 19=QUERY_SESSION_DETAIL, 20=QUERY_PARTICIPANT, 21=QUERY_SYSTEM_HEALTH, 22=CANCEL_ALL, 23=KILL_SWITCH_PARTICIPANT, 24=RELOAD_CONFIG |
+| *(padding)* | — | 1 byte | Alignment |
+| Session identity | Unsigned 16-bit integer | 2 bytes | Target sessionId for KILL_SWITCH_SESSION, SUSPEND_PARTICIPANT, QUERY_SESSION_DETAIL; 0 otherwise |
+| Instrument identity | Signed 32-bit integer | 4 bytes | Target instrumentId for instrument-scoped commands; 0 otherwise |
+| Correlation ID | Signed 64-bit integer | 8 bytes | Unique per-request identifier; echoed in `AdminResponse` for request/response matching |
+| Account identity | Signed 32-bit integer | 4 bytes | Target accountId for KILL_SWITCH_ACCOUNT; 0 otherwise |
+| Firm identity | Signed 32-bit integer | 4 bytes | Target firmId for KILL_SWITCH_FIRM; 0 otherwise |
+| Parameter | Signed 64-bit integer | 8 bytes | General-purpose integer parameter (e.g., participant lookup key); 0 if not applicable |
+| **Total** | | **32 bytes** | |
+
+**Semantics:**
+- Commands 1–9, 22–23 (state-changing, direct-to-MPSC): `AdminCommandHandler` translates each command to a `MatchingCommand` frame and enqueues it directly on the matching layer's MPSC queue — **bypassing the sequencer**. The wire-level translation is:
+
+  | AdminCommand type | AdminCommandType | MatchingCommand commandType | Notes |
+  |-------------------|------------------|-----------------------------|-------|
+  | 1 | HALT_INSTRUMENT | 5 (StateTransition) | Instrument state → HALTED |
+  | 2 | RESUME_INSTRUMENT | 5 (StateTransition) | Instrument state → CONTINUOUS |
+  | 3 | RESUME_INSTRUMENT_AUCTION | 5 (StateTransition) | Instrument state → INTRADAY_AUCTION |
+  | 4 | SUSPEND_INSTRUMENT | 5 (StateTransition) | Instrument state → SUSPENDED |
+  | 5 | UNSUSPEND_INSTRUMENT | 5 (StateTransition) | Instrument state → CONTINUOUS |
+  | 6 | TRIGGER_INTRADAY_AUCTION | 5 (StateTransition) | Instrument state → INTRADAY_AUCTION |
+  | 7 | KILL_SWITCH_SESSION | 6 (KillSwitchSession) | Cancel all orders + block entry for session |
+  | 8 | KILL_SWITCH_FIRM | 7 (KillSwitchFirm) | Cancel all orders + block entry for firm |
+  | 9 | KILL_SWITCH_ACCOUNT | 8 (KillSwitchAccount) | Cancel all orders + block entry for account |
+  | 22 | CANCEL_ALL | 4 (CancelAll) | Global cancel; sessId=0 (all sessions) |
+  | 23 | KILL_SWITCH_PARTICIPANT | 6 (KillSwitchSession) × N | One KillSwitchSession MatchingCommand per session belonging to the participant | The command is processed on the matching thread in MPSC arrival order. `AdminResponse(OK, sequenceNumber=0)` is returned once the command is enqueued; `sequenceNumber` is always 0 for admin commands because they are not sequencer-logged.
+- Commands 10–21 (read-only queries, direct): routed by `AdminCommandRouter` directly to the target process; `AdminResponse` carries the query result in the payload field.
+- **Race condition (FIFO-correct):** A state-changing admin command (e.g., `CANCEL_ALL`) and an in-flight client `NewOrder` that has already been sequencer-logged may both be present in the matching layer's MPSC queue concurrently. The MPSC queue is FIFO: whichever command arrives first is processed first. Two orderings are possible — (a) `NewOrder` first: the order rests briefly before being cancelled by the subsequent `CANCEL_ALL`; (b) `CANCEL_ALL` first: the order is processed against an already-halted book and rejected by the pre-match state check. Both outcomes are correct. This is the same FIFO-correct race as CoD `CancelAll` + stop-trigger (Feature 008). Operators should not assume a kill-switch cancels orders submitted in the same millisecond window.
+
+### AdminResponse (Target Process → Admin Process)
+
+Returned synchronously by the target process in response to an `AdminCommand`. In Topology A, returned as a direct object reference. In Topology B/C, encoded as a length-prefixed SBE frame. SBE templateId=8.
+
+| Field | Data type | Size | Notes |
+|-------|-----------|------|-------|
+| Status | Unsigned 8-bit integer | 1 byte | 1=OK, 2=TIMEOUT, 3=INVALID_STATE, 4=NOT_FOUND, 5=INTERNAL_ERROR |
+| *(padding)* | — | 7 bytes | Alignment to 8-byte boundary |
+| Correlation ID | Signed 64-bit integer | 8 bytes | Echoes the `correlationId` from the originating `AdminCommand` |
+| Sequence number | Signed 64-bit integer | 8 bytes | Reserved; always 0. Admin commands (types 1–9) bypass the sequencer and are not assigned sequence numbers. |
+| Payload | Fixed ASCII string | 256 bytes | Null-padded UTF-8 string. Empty for state-changing commands. For query commands, carries a JSON-encoded result (e.g., instrument state, book summary, session detail). Truncated to 255 characters plus null terminator if result exceeds buffer. |
+| **Total** | | **280 bytes** | |
+
+**Semantics:**
+- `status=OK` for state-changing commands (types 1–9) means the command has been enqueued on the matching layer's MPSC queue — not that the matching layer has applied it; operators should query instrument state to confirm application
+- `status=TIMEOUT` when the target process is unavailable; the admin process should retry
+- `status=INVALID_STATE` when a state-changing command is invalid for the current state (e.g., halt an already-halted instrument); returned by `AdminCommandHandler` before enqueueing
+- Query responses truncated to 255 characters indicate the caller should use a more specific query
+
+### FIX Protocol Messages (External API)
+
+The external API between participants and the system uses FIX 4.4. Key message types:
+
+#### Inbound (from participants)
+
+| MsgType | Name | Port | Purpose |
+|---------|------|------|---------|
+| D | NewOrderSingle | A (order entry) | Submit a new order |
+| F | OrderCancelRequest | A (order entry) | Cancel a resting order |
+| G | OrderCancelReplaceRequest | A (order entry) | Modify price or quantity of a resting order |
+| V | MarketDataRequest | B (market data) | Subscribe to or unsubscribe from market data for an instrument |
+| R | QuoteRequest | B-RFQ (RFQ port, default 9879) | Initiate an RFQ session (requester role) |
+| S | Quote | B-RFQ (RFQ port, default 9879) | Submit a quote for an active RFQ (dealer role) |
+| AJ | QuoteResponse | B-RFQ (RFQ port, default 9879) | Accept, counter, or pass a presented quote (requester role) |
+| Z | QuoteCancel | B-RFQ (RFQ port, default 9879) | Cancel an outstanding quote or an active RFQ |
+
+#### Outbound (to participants)
+
+| MsgType | Name | Port | Purpose |
+|---------|------|------|---------|
+| 8 | ExecutionReport | A (order entry) | Order state change notification |
+| 9 | OrderCancelReject | A (order entry) | Rejection of a cancel or cancel/replace request |
+| W | MarketDataSnapshotFullRefresh | B (market data) | Market depth snapshot after each book change; also used as re-sync baseline for incremental subscribers |
+| X | MarketDataIncrementalRefresh | B (market data) | Per-level incremental depth update (Feature 026); sent to `MDUpdateType=1` subscribers; carries `RptSeq` (tag 83) for gap detection and `NoMDEntries` repeating group with `MDUpdateAction`, `MDEntryType`, `MDEntryPx`, `MDEntrySize`, and optionally `NumberOfOrders` |
+| Y | MarketDataRequestReject | B (market data) | Rejection of a `MarketDataRequest`; key fields: MDReqID (tag 262), MDReqRejReason (tag 281: `0`=Unknown Symbol, `99`=Other), Text (tag 58) |
+| AI | QuoteStatusReport | B-RFQ (RFQ port, default 9879) | Quote submission confirmation; rejection notifications; RFQ lifecycle state notifications; done-away notifications (`QuoteStatus=17 Canceled, Text="Done Away"` when `done-away-notification=true`; `QuoteStatus=7 Expired` otherwise); timer-based quote or RFQ expiry (`QuoteStatus=7 Expired`); counter-price relay to targeted dealer (`QuoteStatus=16 Active, Text="Counter"` with counter price in `BidPx`/`OfferPx`) |
+| AG | QuoteRequestReject | B-RFQ (RFQ port, default 9879) | Rejection of a `QuoteRequest` that cannot be initiated |
+| AE | TradeCaptureReport | C (drop copy) | Post-trade fill report sent to drop copy sessions; see TradeCaptureReport section below |
+| j | BusinessMessageReject | A, B | Rejection of a structurally valid message received on the wrong port or with an unsupported MsgType for this session type |
+| 3 | Reject | A, B | Malformed or unrecognised message |
+
+#### Key FIX Fields
+
+| Tag | Name | Notes |
+|-----|------|-------|
+| 11 | ClOrdID | Client-assigned order identity; must be unique within a session |
+| 21 | HandlInst | Required on every `NewOrderSingle`; fixed value `1=AutomatedExecutionNoIntervention`; the system always handles orders automatically without manual intervention. A `NewOrderSingle` with `HandlInst` ≠ `1` is rejected with `ExecType=Rejected, OrdRejReason=11 (UnsupportedOrderCharacteristic)`. |
+| 41 | OrigClOrdID | The ClOrdID being cancelled or replaced |
+| 39 | OrdStatus | FIX 4.4 wire values: `0`=New, `1`=Partially Filled, `2`=Filled, `4`=Cancelled, `C`=Expired, `8`=Rejected. Internally the SBE codec maps `C` to numeric value 6. **Implementation note:** This system does not emit `OrdStatus=5` (Replaced) on cancel/replace confirmations — cancel/replace is signaled by `ExecType=5 (Replace)` with the order's current fill status (`OrdStatus=0`, `1`, or `2`). (`OrdStatus=5` is a valid FIX 4.4 enumeration value; this system simply does not use it.) Counterparty OMS systems must use `ExecType=5` as the replace confirmation signal, not `OrdStatus`. |
+| 20 | ExecTransType | FIX 4.2 field documented for reference only; fixed value `0=New`. Not present in FIX 4.4 — this system does not include ExecTransType in outbound ExecutionReports |
+| 150 | ExecType | FIX 4.4 wire values: `0`=New, `F`=Trade (partial or full fill), `4`=Cancelled, `5`=Replace, `8`=Rejected, `C`=Expired, `H`=TradeCancel (bust), `G`=TradeCorrect (correction). Internally the SBE codec uses numeric values 0–6 for normal execution events; `H` and `G` are derived from `BustCorrectionEvent.operationType` — see BustCorrectionEvent section and mapping table below |
+| 40 | OrdType | 1=Market, 2=Limit, 3=Stop, 4=StopLimit. A `NewOrderSingle` with an `OrdType` value not in this set is rejected at the session layer with `ExecType=Rejected, OrdStatus=Rejected, OrdRejReason=11 (UnsupportedOrderCharacteristic), Text="Unsupported OrdType value"`. |
+| 59 | TimeInForce | 0=Day, 1=GTC, 3=IOC, 4=FOK, 6=GTD |
+| 54 | Side | 1=Buy, 2=Sell |
+| 55 | Symbol | Instrument symbol |
+| 60 | TransactTime | Client timestamp; validated for staleness and future skew when `market.pre-trade.transact-time-max-age-seconds` is configured (no default — validation is disabled when the key is absent). Stale: `serverClock - transactTime > maxAgeSeconds` → `OrdRejReason=4`, `Text="TransactTime too old"`. Future skew: `transactTime - serverClock > maxAgeSeconds` → `OrdRejReason=4`, `Text="TransactTime too far in the future"`. Recommended value for MiFID II algorithmic trading: 2 (seconds). |
+| 432 | ExpireDate | Required for GTD orders |
+| 126 | ExpireTime | Optional for GTD; combined with ExpireDate |
+| 1 | Account | Used for self-match prevention detection |
+| 14 | CumQty | Total filled quantity |
+| 151 | LeavesQty | Remaining open quantity |
+| 6 | AvgPx | Average fill price (computed from cumulative notional) |
+| 31 | LastPx | Fill price for this event |
+| 32 | LastQty | Fill quantity for this event |
+| 58 | Text | Human-readable rejection reason |
+| 103 | OrdRejReason | 0=BrokerCredit, 1=Unknown symbol, 2=Exchange closed, 3=Order exceeds limit, 4=Too late to enter, 5=Unknown order (**`OrderCancelRequest`/`OrderCancelReplaceRequest` only** — FIX 4.4 reserves this code for cancel/cancel-replace requests referencing an unknown order; it is never emitted on `NewOrderSingle` rejects), 11=UnsupportedOrderCharacteristic, 99=Other. **Consolidated mapping:** For the complete mapping from each pre-trade validation rule (P-1, Q-1, I-1, N-1, etc.) to its emitted `OrdRejReason` code and `Text` value, see [Feature 004 Pre-Trade Checks requirements.md](../../features/004-pre-trade-checks/requirements.md) — the per-rule rejection table there is the normative source. |
+| 102 | CxlRejReason | 0=Too late to cancel, 1=Unknown order, 3=Order already in pending status |
+| 37 | OrderID | Server-assigned order identity; required on every `ExecutionReport` and `OrderCancelReject`; see OrderID generation below |
+| 17 | ExecID | Server-assigned execution identity; required on every `ExecutionReport`; unique across the lifetime of the system |
+| 434 | CxlRejResponseTo | 1=OrderCancelRequest, 2=OrderCancelReplaceRequest |
+
+#### RFQ Key FIX Fields
+
+| Tag | Name | Notes |
+|-----|------|-------|
+| 131 | QuoteReqID | Client-assigned RFQ identity on `QuoteRequest`; echoed on all outbound events for this RFQ session |
+| 117 | QuoteID | Dealer-assigned quote identity on `Quote`; echoed in `QuoteStatusReport` and `QuotePresented` events |
+| 693 | QuoteRespID | Client-assigned identity on `QuoteResponse`; echoed in the execution confirmation |
+| 297 | QuoteStatus | Used in `QuoteStatusReport (35=AI)`: `0`=Accepted (quote entered the RFQ session); `5`=Rejected (quote rejected by RFQ engine); `7`=Expired (timer-based expiry — `ValidUntilTime` elapsed, window closed with no trade, or RFQ cancelled/expired); `10`=Pending (dealer invitation — sent to each invited dealer when an RFQ window opens, `Text="Invitation to quote"`; FIX certification note: no standard FIX 4.4 "Invited" value exists; `10` is the closest semantically appropriate value); `16`=Active (two distinct usages — see disambiguation note below); `17`=Canceled (done-away notification — requester traded with another dealer, `Text="Done Away"`) |
+| 300 | QuoteRejectReason | Used in `QuoteStatusReport (35=AI)` when `QuoteStatus=5`. FIX 4.4 tag-300 values used by this system: `0`=Other (catch-all for all cases including authorization failures and late submissions — use `Text` (tag 58) to communicate the specific reason; e.g. `Text="Quote window has closed"` for late submissions); `5`=UnknownQuote (quote references an RFQ session the engine does not recognise); `6`=DuplicateQuote (dealer already submitted a quote for this RFQ; only one quote per dealer is permitted per session). **Note:** FIX 4.4 tag 300 value `4` = `InsufficientCredit` — this system does not use value `4`. Value `9` (NotAuthorizedToQuoteSecurity) belongs to tag 658 (`QuoteRequestRejectReason`), not tag 300 — it must not be encoded in `QuoteStatusReport`. |
+| 537 | QuoteType | `0`=Indicative (non-binding); `1`=Tradeable (binding, eligible for auto-selection) |
+
+##### QuoteStatus=16 (Active) — Client Disambiguation (Sequencing Risk)
+
+`QuoteStatus=16` is used for two distinct purposes. Clients must disambiguate by context:
+
+| Context | Sender | Distinguishing field(s) | Meaning |
+|---------|--------|------------------------|---------|
+| RFQ accepted acknowledgement | Server → Requester | `QuoteReqID` present; `QuoteID` absent; `Text` absent or `Text="RFQ accepted"` | Confirms the `QuoteRequest` has been processed and the quote window is open |
+| Counter-price relay | Server → targeted Dealer | `QuoteID` present; `Text="Counter"` with counter price in `BidPx`/`OfferPx` | Forwards the requester's counter-offer to the dealer for response |
+| COVER notification | Server → covered Dealer | `QuoteID` present; `Text="Cover"` | Informational only — requester has indicated this quote as a cover; no execution |
+
+**FIX certification guide note:** Counterparty systems must not treat `QuoteStatus=16` as a single-meaning value. The `Text` field (tag 58) and presence or absence of `QuoteID` (tag 117) are the normative disambiguation signals. This dual usage should be documented in the FIX certification materials distributed to all RFQ participants.
+| 115 | OnBehalfOfCompID | Used in dealer-facing messages when anonymisation is configured; carries the venue's identity rather than the requester's |
+| 262 | MDReqID | Client-assigned identity on `MarketDataRequest`; echoed in `MarketDataSnapshotFullRefresh` and `MarketDataRequestReject` |
+| 281 | MDReqRejReason | Used in `MarketDataRequestReject (35=Y)`: `0`=Unknown Symbol; `99`=Other (e.g. subscription limit exceeded) |
+
+#### ExecType: FIX 4.4 Symbolic → SBE Numeric Mapping
+
+In FIX 4.4, both partial and full fills are reported with `ExecType=F (Trade)`; this system emits only `ExecType=F` on the wire for all fills, regardless of whether the fill is partial or full. FIX 4.2 used separate values `ExecType=1 (Partial Fill)` and `ExecType=2 (Fill)` — those values are superseded in this system's external API. The SBE encoding retains the numeric values `1` (PartialFill) and `2` (Fill) internally to distinguish partial from full fills without an additional field. Feature 002 uses FIX 4.4 symbolic names; the table below maps between the external FIX 4.4 wire values and the internal SBE numeric values.
+
+| FIX 4.4 Symbolic | FIX 4.4 Value | SBE Numeric Value | Description |
+|-------------------|---------------|-------------------|-------------|
+| New | `0` | `0` | Order accepted |
+| Trade | `F` | `1` | Partial fill (`OrdStatus=1`, `leavesQty > 0`) |
+| Trade | `F` | `2` | Full fill (`OrdStatus=2`, `leavesQty = 0`) |
+| Cancelled | `4` | `3` | Order cancelled |
+| Replace | `5` | `5` | Cancel/replace accepted (note: `OrdStatus` carries current fill state — not `OrdStatus=5 (Replaced)`, which this system does not use; see Key FIX Fields tag 39 above) |
+| Rejected | `8` | `4` | Order rejected |
+| Expired | `C` | `6` | GTD order expired (`OrdStatus=C`, `leavesQty=0`) |
+
+The SBE codec distinguishes partial from full fill by checking `leavesQty`; the FIX session layer always emits `ExecType=F` on the wire. FIX wire values and SBE numeric values are identical only for New (`0`) and Replace (`5`). Cancelled (FIX `4` → SBE `3`), Rejected (FIX `8` → SBE `4`), and Expired (FIX `C` → SBE `6`) differ. The normative SBE numeric values are in [java-conventions.md Appendix: SBE Field Values](../../tech-design/reference/java-conventions.md).
+
+#### Stop Order Trigger Reporting (FIX 4.4 Convention)
+
+FIX 5.0+ defines `ExecType=W` (Triggered) for stop order triggers, but this value is not available in FIX 4.4. This system reports stop triggers using two `ExecType=New` reports:
+
+1. **At acceptance:** `ExecType=0 (New)`, `OrdType=3 (Stop)` or `OrdType=4 (StopLimit)`, `OrdStatus=0 (New)` — the stop order is accepted and resting in the stop list.
+2. **At trigger:** `ExecType=0 (New)`, `OrdType=1 (Market)` or `OrdType=2 (Limit)`, `OrdStatus=0 (New)` — the stop has triggered and converted to a market or limit order. The `OrdType` change from Stop/StopLimit to Market/Limit is the client's signal that a trigger has occurred.
+
+The trigger `ExecType=New` is emitted before the converted order's matching sweep begins. FIX clients receive the trigger report before any fill reports from the converted order. Both reports share the same `OrderID`.
+
+**Note:** The trigger `ExecType=New` report does **not** include `OrigClOrdID` (tag 41). Tag 41 is only present on `OrderCancelReplaceRequest` confirmations (`ExecType=Replace`). A client receiving the trigger report and seeing `ExecType=New` with a changed `OrdType` should not expect tag 41.
+
+**Stop trigger dual ExecType=New — client integration note:** Clients receive two `ExecType=New` reports for a stop order — one at submission (`OrdType=3 Stop` or `OrdType=4 StopLimit`) and one at trigger (`OrdType` changes to `1 Market` or `2 Limit` respectively). Clients must distinguish these by `OrdType`: the first New has the original stop `OrdType`; the second New has the converted `OrdType`. Both carry the same `OrderID` (tag 37).
+
+#### OrderID (Tag 37) Generation
+
+The internal `orderId` (a signed 64-bit integer with session and counter bits) is transmitted on the FIX wire only as a decimal string — never as a raw binary integer. The FIX wire `OrderID` (tag 37) is the decimal string representation of the internal `orderId`. `ExecutionReportBuilder` converts the internal `orderId` to its decimal string form when constructing each `ExecutionReport` and `OrderCancelReject`. This value is stable across the lifetime of an order — cancel/replace operations retain the same `OrderID`.
+
+`ExecID` (tag 17) is generated as a monotonically increasing decimal string by the session layer, unique across all sessions and restarts. The counter is persisted to ensure uniqueness across restarts.
+
+#### ExecutionReportBuilder: SBE-to-FIX Translation
+
+`ExecutionReportBuilder` performs the following translations when converting a `MatchingEvent` into a FIX `ExecutionReport`:
+
+1. **ExecType mapping:** SBE numeric values are translated to FIX 4.4 wire values — `1` (PartialFill) and `2` (Fill) both become `F` (Trade); SBE `3` (Cancelled) becomes FIX `4`; SBE `4` (Rejected) becomes FIX `8`; SBE `6` (Expired) becomes `C`. Only `0` (New) and `5` (Replace) have identical SBE and FIX 4.4 wire values.
+2. **OrdStatus derivation:** `OrdStatus` is derived from `leavesQty` and `execType` — not copied from the SBE event. If `leavesQty > 0` and the event is a fill, `OrdStatus=1` (Partially Filled); if `leavesQty = 0` and the event is a fill, `OrdStatus=2` (Filled).
+3. **OrderID/ExecID assignment:** Internal `orderId` is converted to decimal string for tag 37; `ExecID` is generated from the session layer's monotonic counter.
+4. **AvgPx computation:** Computed from `OrderContext.cumNotional / OrderContext.cumQty`; never carried on the matching wire format.
+5. **OrderContext enrichment:** `ClOrdID`, `Symbol`, `Side`, `Account`, and other session-level fields are read from `OrderContext` — not from the `MatchingEvent`.
+
+#### TradeCaptureReport (MsgType=AE) — Drop Copy
+
+Sent to drop copy sessions (port C) for every fill. Each report describes a single trade with both counterparty sides. See [../features/017-drop-copy/design.md](../features/017-drop-copy/design.md) for the full design.
+
+| Tag | Name | Notes |
+|-----|------|-------|
+| 571 | TradeReportID | Server-assigned unique trade identifier; monotonically increasing |
+| 487 | TradeReportTransType | 0=New (normal fill), 1=Cancel (trade bust), 2=Replace (trade correction). **Note:** when `TradeReportTransType=1 (Cancel)` or `2 (Replace)`, the `OrigTradeReportID` (tag 572) carrying the original `TradeReportID` must be included in the report to identify which trade is being corrected. |
+| 828 | TrdType | 0=Regular Trade |
+| 55 | Symbol | Instrument symbol |
+| 32 | LastQty | Fill quantity |
+| 31 | LastPx | Fill price |
+| 75 | TradeDate | Date of the trade (YYYYMMDD) |
+| 60 | TransactTime | Timestamp of the fill |
+| 17 | ExecID | Execution identity from the matching layer |
+| 552 | NoSides | Always 2 (buy side and sell side) |
+
+**NoSides repeating group** (two entries per report):
+
+| Tag | Name | Notes |
+|-----|------|-------|
+| 54 | Side | 1=Buy, 2=Sell |
+| 37 | OrderID | Server-assigned order identity |
+| 11 | ClOrdID | Client-assigned order identity |
+| 1 | Account | Client account (omitted if not set) |
+| 14 | CumQty | Cumulative filled quantity for this order |
+| 151 | LeavesQty | Remaining open quantity |
+| 39 | OrdStatus | 1=Partially Filled, 2=Filled |
+
+### Human-Readable Codec Format (TextCodec)
+
+When the text codec is active, commands and events are encoded as pipe-delimited `key=value` pairs, one message per line. Numbers are decimal integers; prices are fixed-point × 10,000 (e.g. 123.00 → `1230000`); symbolic enums (side, orderType, execType) are human-readable text names.
+
+#### MatchingCommand Field Mapping
+
+| `type=` value | Fields | Notes |
+|---------------|--------|-------|
+| `NewOrder` | `type`, `instId`, `orderId`, `side`, `orderType`, `acct`, `firmId`, `px`, `stopPx`, `qty`, `displayQty`, `minQty` | `stopPx=0` for non-stop orders; `acct=0` if SMP is disabled; `firmId=0` if firm-level SMP is not configured; `displayQty=0` for non-iceberg; `minQty=0` if not specified |
+| `Cancel` | `type`, `instId`, `orderId` | Instrument required to route to the correct `InstrumentProcessor` |
+| `CancelReplace` | `type`, `instId`, `orderId`, `side`, `px`, `qty` | `stopPx` included when modifying a stop or stop-limit order; omitted otherwise |
+| `CancelAll` | `type`, `sessId` | `sessId` identifies the session whose resting orders are to be cancelled |
+
+**Enum values:**
+
+| Field | Values |
+|-------|--------|
+| `side` | `B`=Buy, `S`=Sell |
+| `orderType` | `Limit`, `Market`, `IOC`, `FOK`, `Stop`, `StopLimit` |
+
+#### MatchingEvent Field Mapping
+
+| `type=` value | Fields | Notes |
+|---------------|--------|-------|
+| `ExecReport` | `type`, `orderId`, `execType`, `lastPx`, `lastQty`, `leavesQty`, `cumQty` | `lastPx=0`, `lastQty=0` for non-fill events (New, Cancelled, Rejected, Replace) |
+| `BookChanged` | `type`, `instId`, `bidPx{N}`, `bidQty{N}`, `bidOrdCnt{N}`, `askPx{N}`, `askQty{N}`, `askOrdCnt{N}` | One triple per configured depth level; N=1 is the best level; omitted if no liquidity on that side; `bidOrdCnt{N}` and `askOrdCnt{N}` fields present only when ORDER_COUNT field group is enabled |
+| `PriceReference` | `type`, `instId`, `bestBidPx`, `bestAskPx` | `bestBidPx=0` if no bid; `bestAskPx=0` if no ask |
+
+**Enum values:**
+
+| Field | Values |
+|-------|--------|
+| `execType` | `New`, `PartialFill`, `Fill`, `Cancelled`, `Rejected`, `Replace`, `Expired` |
+
+#### Examples
+
+```
+# NewOrder — limit buy
+type=NewOrder|instId=1|orderId=281474976710656|side=B|orderType=Limit|acct=42|px=1230000|stopPx=0|qty=100
+
+# NewOrder — market sell (no price)
+type=NewOrder|instId=1|orderId=281474976710657|side=S|orderType=Market|acct=42|px=0|stopPx=0|qty=50
+
+# Cancel
+type=Cancel|instId=1|orderId=281474976710656
+
+# CancelReplace — price change only
+type=CancelReplace|instId=1|orderId=281474976710656|side=B|px=1240000|qty=100
+
+# CancelAll — session disconnect
+type=CancelAll|sessId=1
+
+# ExecReport — acknowledged (New)
+type=ExecReport|orderId=281474976710656|execType=New|lastPx=0|lastQty=0|leavesQty=100|cumQty=0
+
+# ExecReport — partial fill
+type=ExecReport|orderId=281474976710656|execType=PartialFill|lastPx=1230000|lastQty=40|leavesQty=60|cumQty=40
+
+# ExecReport — cancelled
+type=ExecReport|orderId=281474976710656|execType=Cancelled|lastPx=0|lastQty=0|leavesQty=0|cumQty=40
+
+# BookChanged — depth=2
+type=BookChanged|instId=1|bidPx1=1230000|bidQty1=500|bidPx2=1229000|bidQty2=200|askPx1=1231000|askQty1=300|askPx2=1232000|askQty2=150
+
+# PriceReference
+type=PriceReference|instId=1|bestBidPx=1230000|bestAskPx=1231000
+```
+
+#### RfqCommand Field Mapping
+
+| `type=` value | Fields | Notes |
+|---------------|--------|-------|
+| `QuoteRequest` | `type`, `sessId`, `side`, `rfqId`, `instId`, `qty` | `side`: the requested side (`Buy`, `Sell`, `TwoWay`); `qty` is the requested quantity |
+| `Quote` | `type`, `sessId`, `rfqId`, `quoteId`, `instId`, `bidPx`, `askPx`, `bidQty`, `askQty` | Unused price/qty fields are `0`; one-sided quotes set unused side to `0` |
+| `QuoteCancel` | `type`, `sessId`, `rfqId`, `quoteId` | `quoteId=0` cancels the entire RFQ session; non-zero cancels a specific quote |
+| `QuoteResponse` | `type`, `sessId`, `rfqId`, `quoteId`, `side`, `px`, `qty` | `px=0` for non-counter responses (HIT_LIFT, PASS); `qty=0` for PASS |
+| `TimerExpiry` | `type`, `rfqId`, `quoteId`, `timerType` | Synthetic command; `quoteId=0` for window expiry; non-zero for per-quote expiry |
+
+**Enum values:**
+
+| Field | Values |
+|-------|--------|
+| `side` | `Buy`, `Sell`, `TwoWay` |
+| `timerType` | `WindowExpired`, `QuoteExpired` |
+
+#### RfqEvent Field Mapping
+
+| `type=` value | Fields | Notes |
+|---------------|--------|-------|
+| `DEALER_INVITED` | `type`, `targSessId`, `rfqId`, `instId`, `side`, `qty` | Sent to each eligible dealer; `side` is the requested side |
+| `QuoteStatusUpdate` | `type`, `targSessId`, `rfqId`, `quoteId`, `status` | `status=0` accepted; `status=5` rejected; sent to the quoting dealer |
+| `QuotePresented` | `type`, `targSessId`, `rfqId`, `quoteId`, `side`, `px`, `qty` | One event per presented quote; sent to requester; `px` is fixed-point × 10,000 |
+| `TradeExecuted` | `type`, `targSessId`, `rfqId`, `quoteId`, `side`, `px`, `qty` | Sent to both requester and winning dealer; `px` is the executed price |
+| `RfqCancelled` | `type`, `targSessId`, `rfqId`, `status` | `status` encodes cancellation reason code; 0 if none |
+| `QuoteExpired` | `type`, `targSessId`, `rfqId`, `quoteId` | `quoteId=0` for session-level expiry (all dealers terminal); non-zero for per-quote `ValidUntilTime` expiry |
+
+**Enum values:**
+
+| Field | Values |
+|-------|--------|
+| `side` | `Buy`, `Sell` |
+
+#### RFQ Examples
+
+```
+# QuoteRequest — requester buys 1000 units of instrument 5
+type=QuoteRequest|sessId=1|side=Buy|rfqId=9000000001|instId=5|qty=1000
+
+# Quote — dealer submits two-sided quote
+type=Quote|sessId=2|rfqId=9000000001|quoteId=8000000001|instId=5|bidPx=1229000|bidQty=1000|askPx=1231000|askQty=1000
+
+# QuoteCancel — dealer withdraws their quote
+type=QuoteCancel|sessId=2|rfqId=9000000001|quoteId=8000000001
+
+# QuoteResponse — requester accepts a quote (HIT_LIFT)
+type=QuoteResponse|sessId=1|rfqId=9000000001|quoteId=8000000001|side=Buy|px=0|qty=0
+
+# QuoteResponse — requester counters a quote
+type=QuoteResponse|sessId=1|rfqId=9000000001|quoteId=8000000001|side=Buy|px=1230000|qty=1000
+
+# TimerExpiry — window timer fired
+type=TimerExpiry|rfqId=9000000001|quoteId=0|timerType=WindowExpired
+
+# DEALER_INVITED — RFQ engine notifies dealer
+type=DEALER_INVITED|targSessId=2|rfqId=9000000001|instId=5|side=Buy|qty=1000
+
+# QuoteStatusUpdate — quote accepted
+type=QuoteStatusUpdate|targSessId=2|rfqId=9000000001|quoteId=8000000001|status=0
+
+# QuotePresented — requester sees a quote
+type=QuotePresented|targSessId=1|rfqId=9000000001|quoteId=8000000001|side=Buy|px=1231000|qty=1000
+
+# TradeExecuted — both sides notified
+type=TradeExecuted|targSessId=1|rfqId=9000000001|quoteId=8000000001|side=Buy|px=1231000|qty=1000
+
+# RfqCancelled — session-level cancellation
+type=RfqCancelled|targSessId=1|rfqId=9000000001|status=0
+```
+
+---
+
+## 3. Protocol Interactions
+
+### FIX Session Behaviour Notes
+
+**Heartbeat timeout:** Session-level heartbeat miss threshold and disconnection threshold are governed by QuickFIX/J default behaviour: after `HeartBtInt + tolerance` seconds (default tolerance: 10% or 10s, whichever is larger) without a message, the session sends a `TestRequest`; if no `Heartbeat` response arrives within the same window, the session is disconnected. These thresholds are not overridden by application config in v1.
+
+**ResendRequest gap-fill timeout:** QuickFIX/J re-sends `ResendRequest` on every session reconnect (after Logon) if the expected inbound sequence number is higher than received. There is no separate gap-fill timeout distinct from the heartbeat/test-request timeout (`HeartBtInt`, default 30 s). A persistent gap causes repeated `ResendRequest` on each reconnect cycle. There is no configurable application-level timeout for gap-fill completion in v1; QuickFIX/J's built-in session-level timeout (governed by `HeartBtInt`) determines when a session without progress is disconnected.
+
+### New Order Submission
+
+- **Request:** FIX NewOrderSingle (MsgType=D) from participant
+- **Response:** FIX ExecutionReport (MsgType=8) with ExecType=New (acknowledged) or ExecType=Trade (immediate fill for market/IOC/FOK orders)
+- **Error:** FIX ExecutionReport (MsgType=8) with ExecType=Rejected and OrdRejReason; or FIX Reject (MsgType=3) for malformed messages
+- **Idempotency:** No. Each NewOrderSingle with a unique ClOrdID creates a new order. Duplicate ClOrdID within a session is rejected.
+
+### Order Cancel
+
+- **Request:** FIX OrderCancelRequest (MsgType=F) from participant
+- **Response:** FIX ExecutionReport (MsgType=8) with ExecType=Cancelled
+- **Error:** FIX OrderCancelReject (MsgType=9) with CxlRejReason (0=Too late to cancel, 1=Unknown order, 3=Order already in pending status)
+- **Idempotency:** No. A cancel of an already-cancelled or filled order returns OrderCancelReject.
+
+### Order Cancel/Replace
+
+- **Request:** FIX OrderCancelReplaceRequest (MsgType=G) from participant
+- **Response:** FIX ExecutionReport (MsgType=8) with ExecType=Replace
+- **Error:** FIX OrderCancelReject (MsgType=9) with CxlRejReason. If a CancelReplaceRequest or CancelRequest arrives while pendingReplace=true, it is immediately rejected with CxlRejReason=3 (OrderAlreadyInPendingStatus) without forwarding to the matching queue.
+- **Idempotency:** No. Each request is processed independently.
+
+### Market Data Subscription
+
+- **Request:** FIX MarketDataRequest (MsgType=V) from participant
+- **Response:** FIX MarketDataSnapshotFullRefresh (MsgType=W) after each book change for subscribed instruments
+- **Error (unknown symbol):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=0 (Unknown Symbol)`, `Text="Unknown symbol"`
+- **Error (subscription or request limit exceeded):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=99 (Other)`, Text indicates which limit was exceeded
+- **MDReqID echo requirement:** tag 262 (`MDReqID`) MUST be echoed from the original `MarketDataRequest` in every `MarketDataRequestReject (35=Y)` message. FIX 4.4 requires this for client correlation. No `MarketDataRequestReject` is sent without the original `MDReqID` value present.
+- **Error (wrong port):** FIX BusinessMessageReject (MsgType=j), `BusinessRejectReason=3 (UnsupportedMessageType)` — `MarketDataRequest` received on the order-entry port (port A)
+- **Idempotency:** Conditional. Repeated subscription requests for the same instrument are idempotent.
+
+### Cross-Port Rejection Rules
+
+- **RFQ message on order-entry port (Port A):** `QuoteRequest` (35=R), `Quote` (35=S), `QuoteResponse` (35=AJ), or `QuoteCancel` (35=Z) received on Port A is rejected with `BusinessMessageReject (35=j, BusinessRejectReason=3 UnsupportedMessageType)`. No order-entry action is taken. The session layer does not forward the message.
+- **Order entry message on RFQ port (Port B-RFQ):** `NewOrderSingle` (35=D), `OrderCancelRequest` (35=F), or `OrderCancelReplaceRequest` (35=G) received on Port B-RFQ is rejected with `BusinessMessageReject (35=j, BusinessRejectReason=3 UnsupportedMessageType)`. No RFQ action is taken.
+
+### Feature-Catalog Rejection Rules
+
+When the venue feature catalog (`market.features`, see [architecture.md §5.12](architecture.md) and [Feature 034](../features/034-feature-catalog/_index.md)) disables a feature that an inbound message exercises, the platform replies with the canonical FIX 4.4 reject for that violation. The `Text (58)` value follows a uniform vocabulary `"Feature {CATEGORY}.{VALUE} is not enabled at this venue"` so participants and operators can mechanically correlate rejections to catalog entries.
+
+| Cause | Response | Code(s) | `Text (58)` |
+|-------|----------|---------|-------------|
+| Disabled / unknown `MsgType` (e.g. `OrderMassCancelRequest (35=q)` when `mass-operations.MASS_CANCEL` is off) | `BusinessMessageReject (35=j)` with `RefMsgType (372)` echoed | `BusinessRejectReason=3 (UnsupportedMessageType)` | `"Feature {CATEGORY}.{VALUE} is not enabled at this venue"` |
+| Disabled `OrdType` on `NewOrderSingle (35=D)` (e.g. `OrdType=Stop` when `order-types.STOP` is off) | `ExecutionReport (35=8)` `ExecType=8 (Rejected)`, `OrdStatus=8 (Rejected)` | `OrdRejReason=11 (UnsupportedOrderCharacteristic)` | `"Feature ORDER_TYPES.{VALUE} is not enabled at this venue"` |
+| Disabled `TimeInForce` on `NewOrderSingle` (e.g. `TimeInForce=GTC` when `time-in-force.GTC` is off) | `ExecutionReport (35=8)` `ExecType=8`, `OrdStatus=8` | `OrdRejReason=8 (UnknownOrInvalidTimeInForce)` | `"Feature TIME_IN_FORCE.{VALUE} is not enabled at this venue"` |
+| Disabled `Side` on `NewOrderSingle` (e.g. `Side=5 (SellShort)` when `sides.SELL_SHORT` is off) | `ExecutionReport (35=8)` `ExecType=8`, `OrdStatus=8` | `OrdRejReason=99 (Other)` | `"Feature SIDES.{VALUE} is not enabled at this venue"` |
+| Disabled `ExecInst` flag on `NewOrderSingle` | `ExecutionReport (35=8)` `ExecType=8`, `OrdStatus=8` | `OrdRejReason=11 (UnsupportedOrderCharacteristic)` | `"Feature EXEC_INST.{VALUE} is not enabled at this venue"` |
+| Disabled `PegPriceType` on `NewOrderSingle` (with `OrdType=PEGGED`) | `ExecutionReport (35=8)` `ExecType=8`, `OrdStatus=8` | `OrdRejReason=11 (UnsupportedOrderCharacteristic)` | `"Feature PEG_TYPES.{VALUE} is not enabled at this venue"` |
+| `MarketDataRequest (35=V)` with `MDUpdateType=1 (Incremental)` when `market-data.INCREMENTAL` is off | `MarketDataRequestReject (35=Y)` (with the original `MDReqID` echoed) | `MDReqRejReason=99 (Other)` | `"Feature MARKET_DATA.INCREMENTAL is not enabled at this venue"` |
+| Authorisation failure (e.g. `OrderMassActionRequest (35=CA)` on a non-admin session even though `MASS_ACTION` is enabled) | `BusinessMessageReject (35=j)` | `BusinessRejectReason=6 (Application Not Available)` | `"MASS_ACTION requires admin session"` |
+| Outbound feature disabled (e.g. `SECURITY_STATUS` off): platform does **not** emit `SecurityStatus (35=f)`. | *no message emitted* | n/a | n/a — absence is the signal |
+| Pre-trade behaviour disabled (e.g. `SELF_MATCH_PREVENTION` off): matching engine simply skips the SMP step. | *no participant-visible reject* | n/a | n/a — internal engine concern |
+| Inbound feature accepted in config but **unimplemented** (per `FeatureStatus.UNIMPLEMENTED("T-NNNN")`) | same response as the disabled-feature row above | same | `"Feature {CATEGORY}.{VALUE} is not yet implemented (T-NNNN); requests will be rejected"` (also logged as startup WARN) |
+
+`{CATEGORY}` is the SCREAMING_SNAKE_CASE category name (`ORDER_TYPES`, `TIME_IN_FORCE`, …); `{VALUE}` is the SCREAMING_SNAKE_CASE enum value. Operators reading rejection logs can grep their `market.features` config for the catalog entry directly. The reject paths reuse the existing `OrdRejReason` and `BusinessRejectReason` codes — no custom code is introduced — so off-the-shelf FIX clients continue to interpret the rejects without platform-specific code.
+
+### RFQ Lifecycle
+
+- **Request:** FIX QuoteRequest (35=R) from requester
+- **Response:** RfqEvent DEALER_INVITED to eligible dealers, then QUOTES_PRESENTED to requester after quote window closes
+- **Error:** RfqEvent RFQ_CANCELLED or RFQ_EXPIRED
+- **Idempotency:** No. Each QuoteRequest initiates a new RFQ session.
+
+### Quote Submission
+
+- **Request:** FIX Quote (35=S) from dealer
+- **Response:** RfqEvent QUOTE_STATUS_UPDATE (status=0 accepted)
+- **Error:** RfqEvent QUOTE_STATUS_UPDATE (status=5 rejected) or QUOTE_REJECTED
+- **FIX translation:** `QUOTE_REJECTED` internal RFQ events map to `QuoteStatusReport (35=AI, QuoteStatus=5 Rejected)` sent to the relevant dealer. `QUOTE_STATUS_UPDATE (status=5)` also maps to `QuoteStatusReport (35=AI, QuoteStatus=5 Rejected)`. Both represent dealer-facing quote rejection; the distinction is internal only.
+- **Idempotency:** No. Each quote submission is processed independently.
+
+### Quote Acceptance / Execution
+
+- **Request:** FIX QuoteResponse (35=AJ) with ACCEPT_QUOTE from requester
+- **Response:** RfqEvent TRADE_EXECUTED to both requester and winning dealer
+- **Error:** RfqEvent RFQ_CANCELLED if acceptance fails
+- **Idempotency:** No. Only the first acceptance is processed.
+
+---
+
+## 4. Error Codes
+
+| Code | Name | Description | Recovery |
+|------|------|-------------|----------|
+| OrdRejReason=0 | BrokerCredit | General rejection (catch-all for rejections not covered by other codes, including rate-limit exceeded, duplicate ClOrdID, stop price invalid, lot-size non-conformance, etc.) | Review order parameters |
+| OrdRejReason=0 | BrokerCredit (REJECT_IF_EMPTY) | Market order rejected because `no-liquidity` mode is `REJECT_IF_EMPTY` and the book is completely empty at submission | Check instrument liquidity before submitting market orders |
+| OrdRejReason=1 | Unknown symbol | Instrument symbol not found in config | Use a valid symbol |
+| OrdRejReason=2 | Exchange closed | Trading state does not accept this order type | Wait for appropriate trading phase |
+| OrdRejReason=3 | Order exceeds limit | Order fails pre-trade validation (e.g. price band check) | Adjust price or quantity |
+| OrdRejReason=4 | Too late to enter | Order arrived after market close or cutoff | Submit during active trading |
+| OrdRejReason=5 | Unknown order | Referenced order (by `OrigClOrdID`) not found. **This code applies only to `OrderCancelRequest` (35=F) and `OrderCancelReplaceRequest` (35=G); it is never emitted in response to `NewOrderSingle` (35=D).** FIX 4.4 reserves `OrdRejReason=5` specifically for cancel/cancel-replace requests that reference an unknown order; for unrecognised orders on a new-order flow a different rejection code is used. | Verify OrigClOrdID |
+| OrdRejReason=8 | UnknownOrInvalidTimeInForce | `TimeInForce` (tag 59) carries a value the venue does not enable (e.g. `TimeInForce=1 (GTC)` when `market.features.time-in-force` does not include `GTC`). Emitted by the feature-catalog gate in `FIXTranslator.translateNewOrderSingle`. | Use a `TimeInForce` value enabled at the venue; see startup banner `FEATURE_CATALOG time-in-force: [...]` |
+| OrdRejReason=11 | UnsupportedOrderCharacteristic | Order contains a field with an unsupported value (e.g. `HandlInst` ≠ 1, unsupported `OrdType`, `ExecInst` flag or `PegPriceType` not enabled by the feature catalog) | Correct the field value |
+| OrdRejReason=99 | Other | Unclassified rejection, price-level cap exceeded (matching layer rejection), or `Side` not enabled by the feature catalog (e.g. `Side=5 (SellShort)` when `sides.SELL_SHORT` is off) | Check Text field (tag 58) for details |
+| CxlRejReason=0 | Too late to cancel | Order already filled or in terminal state | No recovery needed |
+| CxlRejReason=1 | Unknown order | Cancel target not found | Verify OrigClOrdID |
+| CxlRejReason=3 | Order already in pending status | A CancelReplaceRequest is already pending for this order | Wait for pending operation to resolve before retrying |
+| QuoteStatus=0 | Quote accepted | Dealer's quote was accepted into the RFQ session | No action needed |
+| QuoteStatus=5 | Quote rejected | Dealer's quote was rejected by the RFQ engine | Review quote parameters and resubmit if RFQ is still active |
+
+---
+
+## 5. Versioning Strategy
+
+Not yet documented.

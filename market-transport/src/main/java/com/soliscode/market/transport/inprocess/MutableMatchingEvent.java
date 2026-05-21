@@ -1,0 +1,113 @@
+package com.soliscode.market.transport.inprocess;
+
+import com.soliscode.market.api.MatchingEvent;
+
+/// Mutable POJO implementation of `MatchingEvent`.
+///
+/// Pre-allocated and reused per `InstrumentProcessor`. Supports `.reset()`
+/// for object reuse without allocation.
+///
+/// Thread safety: NOT thread-safe. Single-threaded use assumed.
+public class MutableMatchingEvent implements MatchingEvent {
+
+    private int eventType;
+    private long orderId;
+    private int execType;
+    private long fillPrice;
+    private long fillQuantity;
+    private long leavesQuantity;
+    private long cumulativeQuantity;
+    private long eventSeqNo;
+    private long receiptTimestampNs;
+    private long executionTimestampNs;
+    private String clOrdId = "";
+
+    /// Creates a new mutable matching event with all fields zeroed.
+    public MutableMatchingEvent() {}
+
+    // --- MatchingEvent interface accessors ---
+
+    @Override public int eventType()              { return eventType; }
+    @Override public long orderId()               { return orderId; }
+    @Override public int execType()               { return execType; }
+    @Override public long fillPrice()             { return fillPrice; }
+    @Override public long fillQuantity()          { return fillQuantity; }
+    @Override public long leavesQuantity()        { return leavesQuantity; }
+    @Override public long cumulativeQuantity()    { return cumulativeQuantity; }
+    @Override public long eventSeqNo()            { return eventSeqNo; }
+    @Override public long receiptTimestampNs()    { return receiptTimestampNs; }
+    @Override public long executionTimestampNs()  { return executionTimestampNs; }
+    @Override public String clOrdId()             { return clOrdId; }
+
+    // --- Fluent mutators ---
+
+    /// Sets the event type.
+    /// @param v the event type value
+    /// @return this instance for chaining
+    public MutableMatchingEvent eventType(final int v)             { this.eventType = v;             return this; }
+    /// Sets the order ID.
+    /// @param v the order ID
+    /// @return this instance for chaining
+    public MutableMatchingEvent orderId(final long v)              { this.orderId = v;               return this; }
+    /// Sets the execution type.
+    /// @param v the exec type value
+    /// @return this instance for chaining
+    public MutableMatchingEvent execType(final int v)              { this.execType = v;              return this; }
+    /// Sets the fill price.
+    /// @param v the fill price in fixed-point representation
+    /// @return this instance for chaining
+    public MutableMatchingEvent fillPrice(final long v)            { this.fillPrice = v;             return this; }
+    /// Sets the fill quantity.
+    /// @param v the fill quantity
+    /// @return this instance for chaining
+    public MutableMatchingEvent fillQuantity(final long v)         { this.fillQuantity = v;          return this; }
+    /// Sets the leaves quantity.
+    /// @param v the remaining quantity
+    /// @return this instance for chaining
+    public MutableMatchingEvent leavesQuantity(final long v)       { this.leavesQuantity = v;        return this; }
+    /// Sets the cumulative quantity.
+    /// @param v the cumulative filled quantity
+    /// @return this instance for chaining
+    public MutableMatchingEvent cumulativeQuantity(final long v)   { this.cumulativeQuantity = v;    return this; }
+    /// Sets the event sequence number.
+    /// @param v the sequence number
+    /// @return this instance for chaining
+    public MutableMatchingEvent eventSeqNo(final long v)           { this.eventSeqNo = v;            return this; }
+    /// Sets the receipt timestamp in nanoseconds.
+    /// @param v the receipt timestamp
+    /// @return this instance for chaining
+    public MutableMatchingEvent receiptTimestampNs(final long v)   { this.receiptTimestampNs = v;    return this; }
+    /// Sets the execution timestamp in nanoseconds.
+    /// @param v the execution timestamp
+    /// @return this instance for chaining
+    public MutableMatchingEvent executionTimestampNs(final long v) { this.executionTimestampNs = v;  return this; }
+    /// Sets the client order ID.
+    /// @param v the client order ID (null treated as empty)
+    /// @return this instance for chaining
+    public MutableMatchingEvent clOrdId(final String v)            { this.clOrdId = v != null ? v : ""; return this; }
+
+    /// Resets all fields to zero / empty for object reuse.
+    public void reset() {
+        eventType = 0;
+        orderId = 0;
+        execType = 0;
+        fillPrice = 0;
+        fillQuantity = 0;
+        leavesQuantity = 0;
+        cumulativeQuantity = 0;
+        eventSeqNo = 0;
+        receiptTimestampNs = 0;
+        executionTimestampNs = 0;
+        clOrdId = "";
+    }
+
+    @Override
+    public String toString() {
+        return "MutableMatchingEvent{eventType=" + eventType
+            + ", orderId=" + orderId
+            + ", execType=" + execType
+            + ", fillPrice=" + fillPrice
+            + ", fillQuantity=" + fillQuantity
+            + ", leavesQuantity=" + leavesQuantity + "}";
+    }
+}

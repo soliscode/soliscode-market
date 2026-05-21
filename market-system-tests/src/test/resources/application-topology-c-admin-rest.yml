@@ -1,0 +1,21 @@
+spring:
+  config:
+    import: classpath:application-features-full.yml
+
+# Overlay profile for admin REST system tests on Topology C.
+# Activates alongside topology-c-primary to expose the admin REST API
+# with API key authentication. The primary context is booted with
+# WebApplicationType.SERVLET and --server.port=<ADMIN_SERVER_PORT>.
+#
+# The api-key must match what the topology-C admin REST tests send in the
+# X-Admin-Api-Key header (or whatever auth mechanism is wired).
+
+market:
+  admin:
+    enabled: true
+    command-rate-limit: 100
+    rest:
+      api-key: "test-admin-secret-key"
+      principal-name: "rest-admin"
+      roles:
+        - VENUE_OPERATOR

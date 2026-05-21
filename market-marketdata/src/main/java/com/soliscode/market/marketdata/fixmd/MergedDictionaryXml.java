@@ -1,0 +1,75 @@
+package com.soliscode.market.marketdata.fixmd;
+
+import java.util.List;
+import java.util.Objects;
+
+/// Internal value carrier produced by [DictionaryMerger].
+///
+/// Carries the merged FIX dictionary XML bytes plus diagnostic provenance for boot
+/// logging. The bytes are fed into `new quickfix.DataDictionary(InputStream)` for
+/// the platform's QFJ session binding, and wrapped in [QfjMergedFixDictionary] to
+/// expose the [com.soliscode.market.api.fixmd.spi.MergedFixDictionary] view to
+/// plugins.
+///
+/// Modelled as a final class rather than a `record` because the payload is a
+/// `byte[]` and record-component arrays compare by reference identity — and we
+/// don't want callers reasoning about `equals` / `hashCode` for a boot-time
+/// data carrier. Identity is the constructed instance; equality is not defined.
+public final class MergedDictionaryXml {
+
+    private final String formatId;
+    private final byte[] mergedXml;
+    private final int baseTagCount;
+    private final int overlayAddedTagCount;
+    private final List<String> appliedMessageExtensions;
+
+    public MergedDictionaryXml(
+            final String formatIdArg,
+            final byte[] mergedXmlArg,
+            final int baseTagCountArg,
+            final int overlayAddedTagCountArg,
+            final List<String> appliedMessageExtensionsArg) {
+        Objects.requireNonNull(formatIdArg, "formatId");
+        if (formatIdArg.isBlank()) {
+            throw new IllegalArgumentException("formatId must not be blank");
+        }
+        Objects.requireNonNull(mergedXmlArg, "mergedXml");
+        if (mergedXmlArg.length == 0) {
+            throw new IllegalArgumentException("mergedXml must not be empty");
+        }
+        if (baseTagCountArg < 0 || overlayAddedTagCountArg < 0) {
+            throw new IllegalArgumentException("tag counts must be non-negative");
+        }
+        Objects.requireNonNull(appliedMessageExtensionsArg, "appliedMessageExtensions");
+        this.formatId = formatIdArg;
+        this.mergedXml = mergedXmlArg;
+        this.baseTagCount = baseTagCountArg;
+        this.overlayAddedTagCount = overlayAddedTagCountArg;
+        this.appliedMessageExtensions = List.copyOf(appliedMessageExtensionsArg);
+    }
+
+    public String formatId() {
+        return formatId;
+    }
+
+    /// Returns the merged dictionary XML bytes. The reference is shared with the
+    /// caller for allocation-free access on the boot path; callers MUST NOT
+    /// mutate the array.
+    ///
+    /// @return the merged XML bytes
+    public byte[] mergedXml() {
+        return mergedXml;
+    }
+
+    public int baseTagCount() {
+        return baseTagCount;
+    }
+
+    public int overlayAddedTagCount() {
+        return overlayAddedTagCount;
+    }
+
+    public List<String> appliedMessageExtensions() {
+        return appliedMessageExtensions;
+    }
+}

@@ -1,0 +1,307 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MdFixPluginRegistry.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.fixmd</a> &gt; <span class="el_source">MdFixPluginRegistry.java</span></div><h1>MdFixPluginRegistry.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata.fixmd;
+
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
+import com.soliscode.market.api.fixmd.spi.PluginManifest;
+import com.soliscode.market.marketdata.fixmd.admin.AdminEventPool;
+import com.soliscode.market.marketdata.fixmd.admin.AdminEventQueue;
+import com.soliscode.market.marketdata.fixmd.admin.AdminEventWriterThread;
+import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
+
+import quickfix.ConfigError;
+import quickfix.DataDictionary;
+
+/// Catalogue of loaded FIX market-data plugins.
+///
+/// Responsibilities:
+///   - boot-time identity validation (FMP-3 uniqueness of `(formatId, schemaVersion)`);
+///   - overlay resolution (EXT-2 base-existence — DIA-7 enforcement lives in
+///     configuration validators);
+///   - dictionary merging via [DictionaryMerger] and pre-parsed `DataDictionary`
+///     instantiation (Decision 8);
+///   - wrapping every plugin in a [SafePluginProxy];
+///   - sequential lifecycle (`start` / `stop`) in load order.
+///
+/// Single-threaded during boot. After [#start()] returns the registry is read-only
+/// and accessed by [MdFixEventDispatcher], `MarketDataAcceptor`, and actuator
+/// contributors.
+public final class MdFixPluginRegistry {
+
+<span class="fc" id="L45">    private final Logger log = LoggerFactory.getLogger(MdFixPluginRegistry.class);</span>
+
+    private final List&lt;MdFixFormatPlugin&gt; rawPlugins;
+    private final DictionaryMerger merger;
+    private final MdFixMetrics metrics;
+    private final AdminEventQueue adminQueue;
+    private final AdminEventWriterThread adminWriter;
+    private final RegistryConfig config;
+
+<span class="fc" id="L54">    private final List&lt;SafePluginProxy&gt; proxies = new ArrayList&lt;&gt;();</span>
+<span class="fc" id="L55">    private final Map&lt;String, SafePluginProxy&gt; byFormatId = new HashMap&lt;&gt;();</span>
+<span class="fc" id="L56">    private final Map&lt;String, QfjMergedFixDictionary&gt; dictByFormatId = new HashMap&lt;&gt;();</span>
+<span class="fc" id="L57">    private final Map&lt;String, Integer&gt; formatIdToIndex = new HashMap&lt;&gt;();</span>
+<span class="fc" id="L58">    private final List&lt;Long&gt; loadDurationsNanos = new ArrayList&lt;&gt;();</span>
+<span class="fc" id="L59">    private final List&lt;PluginManifest&gt; manifests = new ArrayList&lt;&gt;();</span>
+
+    private boolean started;
+
+    public MdFixPluginRegistry(
+            final List&lt;MdFixFormatPlugin&gt; plugins,
+            final DictionaryMerger mergerArg,
+            final MdFixMetrics metricsArg,
+            final AdminEventQueue adminQueueArg,
+            final AdminEventWriterThread adminWriterArg,
+<span class="fc" id="L69">            final RegistryConfig configArg) {</span>
+<span class="fc" id="L70">        this.rawPlugins = List.copyOf(Objects.requireNonNull(plugins, &quot;plugins&quot;));</span>
+<span class="fc" id="L71">        this.merger = Objects.requireNonNull(mergerArg, &quot;merger&quot;);</span>
+<span class="fc" id="L72">        this.metrics = Objects.requireNonNull(metricsArg, &quot;metrics&quot;);</span>
+<span class="fc" id="L73">        this.adminQueue = Objects.requireNonNull(adminQueueArg, &quot;adminQueue&quot;);</span>
+<span class="fc" id="L74">        this.adminWriter = Objects.requireNonNull(adminWriterArg, &quot;adminWriter&quot;);</span>
+<span class="fc" id="L75">        this.config = Objects.requireNonNull(configArg, &quot;config&quot;);</span>
+<span class="fc" id="L76">    }</span>
+
+    /// Executes the boot sequence: validate identity, merge dictionaries, wrap
+    /// plugins, call `start` in load order. Throws on any rule violation.
+    public void start() {
+<span class="pc bpc" id="L81" title="1 of 2 branches missed.">        if (started) {</span>
+<span class="nc" id="L82">            throw new IllegalStateException(&quot;MdFixPluginRegistry already started&quot;);</span>
+        }
+<span class="fc" id="L84">        validateUniqueness();</span>
+
+<span class="fc" id="L86">        final Map&lt;String, MergedDictionaryXml&gt; mergedByFormat = mergeAllDictionaries();</span>
+
+<span class="fc" id="L88">        int index = 0;</span>
+<span class="fc bfc" id="L89" title="All 2 branches covered.">        for (final MdFixFormatPlugin plugin : rawPlugins) {</span>
+<span class="fc" id="L90">            final PluginManifest mf = plugin.manifest();</span>
+<span class="fc" id="L91">            final long t0 = System.nanoTime();</span>
+
+<span class="fc" id="L93">            final MergedDictionaryXml mergedForPlugin = mergedByFormat.get(mf.formatId());</span>
+<span class="pc bpc" id="L94" title="1 of 2 branches missed.">            if (mergedForPlugin == null) {</span>
+<span class="nc" id="L95">                throw new IllegalStateException(</span>
+<span class="nc" id="L96">                        &quot;No merged dictionary for plugin '&quot; + mf.formatId() + &quot;' (internal error)&quot;);</span>
+            }
+<span class="fc" id="L98">            final QfjMergedFixDictionary effective = wrapDictionary(mergedForPlugin);</span>
+<span class="fc" id="L99">            dictByFormatId.put(mf.formatId(), effective);</span>
+
+<span class="fc" id="L101">            final AdminEventPool pool = new AdminEventPool(config.adminEventPoolCapacity());</span>
+<span class="fc" id="L102">            adminWriter.registerPool(mf.formatId(), pool);</span>
+
+<span class="fc" id="L104">            final SafePluginProxy proxy = new SafePluginProxy(</span>
+                    plugin,
+                    mf,
+<span class="fc" id="L107">                    config.consecutiveFailures(),</span>
+<span class="fc" id="L108">                    config.windowNanos(),</span>
+                    metrics,
+                    adminQueue,
+                    pool,
+                    System::nanoTime);
+
+<span class="fc" id="L114">            final Optional&lt;MdFixFormatPlugin&gt; base = resolveBase(mf);</span>
+<span class="fc" id="L115">            final StartupContextImpl ctx = new StartupContextImpl(</span>
+<span class="fc" id="L116">                    base.orElse(null),</span>
+<span class="fc" id="L117">                    config.pluginConfig(mf.formatId()),</span>
+                    effective);
+            try {
+<span class="fc" id="L120">                proxy.start(ctx);</span>
+<span class="nc" id="L121">            } catch (Exception ex) {</span>
+<span class="nc" id="L122">                throw new IllegalStateException(</span>
+<span class="nc" id="L123">                        &quot;Plugin '&quot; + mf.formatId() + &quot;' failed to start&quot;, ex);</span>
+<span class="fc" id="L124">            }</span>
+
+<span class="fc" id="L126">            proxies.add(proxy);</span>
+<span class="fc" id="L127">            byFormatId.put(mf.formatId(), proxy);</span>
+<span class="fc" id="L128">            formatIdToIndex.put(mf.formatId(), index);</span>
+<span class="fc" id="L129">            loadDurationsNanos.add(System.nanoTime() - t0);</span>
+<span class="fc" id="L130">            manifests.add(mf);</span>
+<span class="fc" id="L131">            log.info(&quot;Loaded FIX MD plugin '{}' v{} (beginString={})&quot;,</span>
+<span class="fc" id="L132">                    mf.formatId(), mf.schemaVersion(), mf.beginString());</span>
+<span class="fc" id="L133">            index++;</span>
+<span class="fc" id="L134">        }</span>
+<span class="fc" id="L135">        started = true;</span>
+<span class="fc" id="L136">    }</span>
+
+    /// Shuts down plugins in load order. Best-effort — exceptions are logged but
+    /// never re-thrown.
+    public void stop() {
+<span class="nc bnc" id="L141" title="All 2 branches missed.">        for (final SafePluginProxy p : proxies) {</span>
+            try {
+<span class="nc" id="L143">                p.stop();</span>
+<span class="nc" id="L144">            } catch (Exception ex) {</span>
+<span class="nc" id="L145">                log.warn(&quot;Plugin '{}' threw on stop&quot;, p.manifest().formatId(), ex);</span>
+<span class="nc" id="L146">            }</span>
+<span class="nc" id="L147">        }</span>
+<span class="nc" id="L148">    }</span>
+
+    public MdFixFormatPlugin pluginByFormatId(final String formatId) {
+<span class="nc" id="L151">        final SafePluginProxy p = byFormatId.get(formatId);</span>
+<span class="nc bnc" id="L152" title="All 2 branches missed.">        if (p == null) {</span>
+<span class="nc" id="L153">            throw new IllegalArgumentException(&quot;No plugin loaded for formatId='&quot; + formatId + &quot;'&quot;);</span>
+        }
+<span class="nc" id="L155">        return p;</span>
+    }
+
+    public QfjMergedFixDictionary effectiveDictionary(final String formatId) {
+<span class="nc" id="L159">        final QfjMergedFixDictionary d = dictByFormatId.get(formatId);</span>
+<span class="nc bnc" id="L160" title="All 2 branches missed.">        if (d == null) {</span>
+<span class="nc" id="L161">            throw new IllegalArgumentException(&quot;No dictionary loaded for formatId='&quot; + formatId + &quot;'&quot;);</span>
+        }
+<span class="nc" id="L163">        return d;</span>
+    }
+
+    public DataDictionary qfjDictionary(final String formatId) {
+<span class="nc" id="L167">        return effectiveDictionary(formatId).qfjDictionary();</span>
+    }
+
+    public Collection&lt;PluginManifest&gt; loadedManifests() {
+<span class="nc" id="L171">        return Collections.unmodifiableList(manifests);</span>
+    }
+
+    /// Returns the plugin proxy at the given dense index.
+    ///
+    /// @param index the dense plugin index, in `[0, loadedManifests().size())`
+    /// @return the plugin proxy
+    public MdFixFormatPlugin pluginAtIndex(final int index) {
+<span class="nc bnc" id="L179" title="All 4 branches missed.">        if (index &lt; 0 || index &gt;= proxies.size()) {</span>
+<span class="nc" id="L180">            throw new IndexOutOfBoundsException(</span>
+<span class="nc" id="L181">                    &quot;Plugin index &quot; + index + &quot; out of range [0, &quot; + proxies.size() + &quot;)&quot;);</span>
+        }
+<span class="nc" id="L183">        return proxies.get(index);</span>
+    }
+
+    public int pluginIndex(final String formatId) {
+<span class="nc" id="L187">        final Integer idx = formatIdToIndex.get(formatId);</span>
+<span class="nc bnc" id="L188" title="All 2 branches missed.">        if (idx == null) {</span>
+<span class="nc" id="L189">            throw new IllegalArgumentException(&quot;No plugin loaded for formatId='&quot; + formatId + &quot;'&quot;);</span>
+        }
+<span class="nc" id="L191">        return idx;</span>
+    }
+
+    public Set&lt;String&gt; knownFormatIds() {
+<span class="nc" id="L195">        return Collections.unmodifiableSet(byFormatId.keySet());</span>
+    }
+
+    public long loadDurationNanos(final String formatId) {
+<span class="nc" id="L199">        return loadDurationsNanos.get(pluginIndex(formatId));</span>
+    }
+
+    private void validateUniqueness() {
+<span class="fc" id="L203">        final Set&lt;String&gt; seen = new HashSet&lt;&gt;();</span>
+<span class="fc bfc" id="L204" title="All 2 branches covered.">        for (final MdFixFormatPlugin p : rawPlugins) {</span>
+<span class="fc" id="L205">            final PluginManifest mf = p.manifest();</span>
+<span class="fc" id="L206">            final String key = mf.formatId() + &quot;/v&quot; + mf.schemaVersion();</span>
+<span class="fc bfc" id="L207" title="All 2 branches covered.">            if (!seen.add(key)) {</span>
+<span class="fc" id="L208">                throw new IllegalStateException(</span>
+                        &quot;Duplicate plugin identity '&quot; + key + &quot;' (FMP-3)&quot;);
+            }
+<span class="fc" id="L211">        }</span>
+<span class="fc" id="L212">    }</span>
+
+    private Map&lt;String, MergedDictionaryXml&gt; mergeAllDictionaries() {
+<span class="fc" id="L215">        final Map&lt;String, MergedDictionaryXml&gt; result = new HashMap&lt;&gt;();</span>
+
+<span class="fc bfc" id="L217" title="All 2 branches covered.">        for (final MdFixFormatPlugin plugin : rawPlugins) {</span>
+<span class="fc" id="L218">            final PluginManifest mf = plugin.manifest();</span>
+<span class="fc bfc" id="L219" title="All 2 branches covered.">            if (mf.extendsBase().isEmpty()) {</span>
+<span class="fc" id="L220">                try (InputStream src = plugin.dictionarySource()) {</span>
+<span class="fc" id="L221">                    result.put(mf.formatId(), merger.identity(src, mf.formatId()));</span>
+<span class="fc" id="L222">                } catch (Exception ex) {</span>
+<span class="fc" id="L223">                    throw new IllegalStateException(</span>
+<span class="fc" id="L224">                            &quot;Plugin '&quot; + mf.formatId() + &quot;' dictionarySource failed&quot;, ex);</span>
+<span class="fc" id="L225">                }</span>
+            }
+<span class="fc" id="L227">        }</span>
+<span class="fc bfc" id="L228" title="All 2 branches covered.">        for (final MdFixFormatPlugin plugin : rawPlugins) {</span>
+<span class="fc" id="L229">            final PluginManifest mf = plugin.manifest();</span>
+<span class="fc bfc" id="L230" title="All 2 branches covered.">            if (mf.extendsBase().isPresent()) {</span>
+<span class="fc" id="L231">                final String baseFormatId = mf.extendsBase().get();</span>
+<span class="fc" id="L232">                final MergedDictionaryXml baseMerged = result.get(baseFormatId);</span>
+<span class="pc bpc" id="L233" title="1 of 2 branches missed.">                if (baseMerged == null) {</span>
+<span class="fc" id="L234">                    throw new IllegalStateException(</span>
+<span class="fc" id="L235">                            &quot;Overlay plugin '&quot; + mf.formatId()</span>
+                                    + &quot;' references base '&quot; + baseFormatId
+                                    + &quot;' which is not loaded (EXT-2)&quot;);
+                }
+<span class="nc" id="L239">                try (InputStream baseStream = new ByteArrayInputStream(baseMerged.mergedXml());</span>
+<span class="nc" id="L240">                     InputStream overlayStream = plugin.dictionarySource()) {</span>
+<span class="nc" id="L241">                    result.put(mf.formatId(),</span>
+<span class="nc" id="L242">                            merger.merge(baseStream, overlayStream, mf.formatId(), baseFormatId));</span>
+<span class="nc" id="L243">                } catch (Exception ex) {</span>
+<span class="nc" id="L244">                    throw new IllegalStateException(</span>
+<span class="nc" id="L245">                            &quot;Overlay merge failed for '&quot; + mf.formatId() + &quot;'&quot;, ex);</span>
+<span class="nc" id="L246">                }</span>
+            }
+<span class="fc" id="L248">        }</span>
+<span class="fc" id="L249">        return result;</span>
+    }
+
+    private QfjMergedFixDictionary wrapDictionary(final MergedDictionaryXml merged) {
+        try {
+<span class="fc" id="L254">            final DataDictionary qfj = new DataDictionary(new ByteArrayInputStream(merged.mergedXml()));</span>
+<span class="fc" id="L255">            return new QfjMergedFixDictionary(merged, qfj);</span>
+<span class="nc" id="L256">        } catch (ConfigError ex) {</span>
+<span class="nc" id="L257">            throw new IllegalStateException(</span>
+<span class="nc" id="L258">                    &quot;Plugin '&quot; + merged.formatId() + &quot;' produced an invalid FIX dictionary (DIC-2)&quot;, ex);</span>
+        }
+    }
+
+    private Optional&lt;MdFixFormatPlugin&gt; resolveBase(final PluginManifest mf) {
+<span class="pc bpc" id="L263" title="1 of 2 branches missed.">        if (mf.extendsBase().isEmpty()) {</span>
+<span class="fc" id="L264">            return Optional.empty();</span>
+        }
+<span class="nc" id="L266">        final SafePluginProxy basePlugin = byFormatId.get(mf.extendsBase().get());</span>
+<span class="nc bnc" id="L267" title="All 2 branches missed.">        if (basePlugin == null) {</span>
+<span class="nc" id="L268">            throw new IllegalStateException(</span>
+<span class="nc" id="L269">                    &quot;Overlay '&quot; + mf.formatId() + &quot;' base '&quot; + mf.extendsBase().get()</span>
+                            + &quot;' must be loaded before this plugin (EXT-3)&quot;);
+        }
+<span class="nc" id="L272">        return Optional.of(basePlugin);</span>
+    }
+
+    /// Boot-time configuration handed to [MdFixPluginRegistry]. Values are typically
+    /// resolved from `market.md-fix.*` in `market-app`.
+    ///
+    /// @param consecutiveFailures      proxy failure-ring length (OBS-2 threshold)
+    /// @param windowNanos              proxy sliding-window length in nanoseconds
+    /// @param adminEventPoolCapacity   per-plugin admin-event pool size
+    /// @param pluginConfigByFormatId   per-plugin opaque config map (`config.*`)
+    public record RegistryConfig(
+            int consecutiveFailures,
+            long windowNanos,
+            int adminEventPoolCapacity,
+            Map&lt;String, Map&lt;String, String&gt;&gt; pluginConfigByFormatId) {
+
+<span class="fc" id="L288">        public RegistryConfig {</span>
+<span class="pc bpc" id="L289" title="1 of 2 branches missed.">            if (consecutiveFailures &lt;= 0) {</span>
+<span class="nc" id="L290">                throw new IllegalArgumentException(&quot;consecutiveFailures must be positive&quot;);</span>
+            }
+<span class="pc bpc" id="L292" title="1 of 2 branches missed.">            if (windowNanos &lt;= 0L) {</span>
+<span class="nc" id="L293">                throw new IllegalArgumentException(&quot;windowNanos must be positive&quot;);</span>
+            }
+<span class="pc bpc" id="L295" title="1 of 2 branches missed.">            if (adminEventPoolCapacity &lt;= 0) {</span>
+<span class="nc" id="L296">                throw new IllegalArgumentException(&quot;adminEventPoolCapacity must be positive&quot;);</span>
+            }
+<span class="fc" id="L298">            pluginConfigByFormatId = Map.copyOf(</span>
+<span class="fc" id="L299">                    Objects.requireNonNull(pluginConfigByFormatId, &quot;pluginConfigByFormatId&quot;));</span>
+<span class="fc" id="L300">        }</span>
+
+        Map&lt;String, String&gt; pluginConfig(final String formatId) {
+<span class="fc" id="L303">            return pluginConfigByFormatId.getOrDefault(formatId, Map.of());</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

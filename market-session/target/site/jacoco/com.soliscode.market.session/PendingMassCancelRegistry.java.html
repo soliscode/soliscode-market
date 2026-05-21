@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>PendingMassCancelRegistry.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">PendingMassCancelRegistry.java</span></div><h1>PendingMassCancelRegistry.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.jspecify.annotations.Nullable;
+
+/// Per-`SessionHandler` registry of in-flight mass-cancel requests
+/// awaiting per-order `ExecType=4` confirmations under `CONFIRMED`
+/// semantics (T-0041).
+///
+/// Each pending entry is keyed by the inbound 35=q's `ClOrdID`. The
+/// registry maps each cancelled `orderId` back to its parent
+/// `ClOrdID` so [SessionHandler#processExecReport] can decrement the
+/// expected count when a Cancel completion arrives. On hitting zero
+/// (or the timeout fallback), the registry's `emitted` guard ensures
+/// the 35=r summary is emitted exactly once.
+///
+/// Thread safety: invoked from the session thread (T1) for
+/// register/decrement, and from the scheduler thread for the timeout
+/// callback. Methods on individual entries are guarded by the
+/// per-entry `AtomicBoolean emitted` flag plus synchronisation on the
+/// registry instance for map mutation.
+final class PendingMassCancelRegistry {
+
+    /// Per-mass-cancel pending entry. Tracks how many per-order ER=4
+    /// confirmations are still expected, the count that have
+    /// confirmed so far, the request scope echoed onto the deferred
+    /// 35=r, and the scheduled timeout future (cancellable when the
+    /// last confirmation arrives first).
+    static final class PendingEntry {
+        final String clOrdId;
+        final char massCancelResponse;
+        final @Nullable String symbol;
+        int expectedCount;
+        int confirmedCount;
+        @Nullable ScheduledFuture&lt;?&gt; timeoutFuture;
+<span class="fc" id="L40">        final AtomicBoolean emitted = new AtomicBoolean(false);</span>
+
+        PendingEntry(final String clOrdIdArg, final char massCancelResponseArg,
+<span class="fc" id="L43">                     final @Nullable String symbolArg, final int expectedCountArg) {</span>
+<span class="fc" id="L44">            this.clOrdId = clOrdIdArg;</span>
+<span class="fc" id="L45">            this.massCancelResponse = massCancelResponseArg;</span>
+<span class="fc" id="L46">            this.symbol = symbolArg;</span>
+<span class="fc" id="L47">            this.expectedCount = expectedCountArg;</span>
+<span class="fc" id="L48">        }</span>
+    }
+
+    /// ClOrdID of the inbound 35=q -&gt; per-mass-cancel pending entry.
+<span class="fc" id="L52">    private final Map&lt;String, PendingEntry&gt; byClOrdId = new HashMap&lt;&gt;();</span>
+
+    /// orderId of an issued Cancel -&gt; the parent 35=q's ClOrdID.
+<span class="fc" id="L55">    private final Map&lt;Long, String&gt; orderIdToClOrdId = new HashMap&lt;&gt;();</span>
+
+<span class="fc" id="L57">    PendingMassCancelRegistry() {}</span>
+
+    /// Registers a new pending mass-cancel. Returns the entry for
+    /// the caller to populate the timeout future once scheduled.
+    synchronized PendingEntry register(final String clOrdId, final char massCancelResponse,
+                                       final @Nullable String symbol,
+                                       final Iterable&lt;Long&gt; dispatchedOrderIds,
+                                       final int expectedCount) {
+<span class="fc" id="L65">        PendingEntry entry = new PendingEntry(</span>
+                clOrdId, massCancelResponse, symbol, expectedCount);
+<span class="fc" id="L67">        byClOrdId.put(clOrdId, entry);</span>
+<span class="fc bfc" id="L68" title="All 2 branches covered.">        for (Long oid : dispatchedOrderIds) {</span>
+<span class="fc" id="L69">            orderIdToClOrdId.put(oid, clOrdId);</span>
+<span class="fc" id="L70">        }</span>
+<span class="fc" id="L71">        return entry;</span>
+    }
+
+    /// Records confirmation of one per-order Cancel (ER=4). Returns
+    /// the parent entry when this orderId belonged to a pending
+    /// mass-cancel; null otherwise.
+    synchronized @Nullable PendingEntry recordConfirmation(final long orderId) {
+<span class="fc" id="L78">        String clOrdId = orderIdToClOrdId.remove(orderId);</span>
+<span class="pc bpc" id="L79" title="1 of 2 branches missed.">        if (clOrdId == null) {</span>
+<span class="nc" id="L80">            return null;</span>
+        }
+<span class="fc" id="L82">        PendingEntry entry = byClOrdId.get(clOrdId);</span>
+<span class="pc bpc" id="L83" title="1 of 2 branches missed.">        if (entry == null) {</span>
+<span class="nc" id="L84">            return null;</span>
+        }
+<span class="fc" id="L86">        entry.confirmedCount++;</span>
+<span class="fc" id="L87">        return entry;</span>
+    }
+
+    /// Removes the pending entry for `clOrdId` and any remaining
+    /// orderId reverse-mappings owned by it. Called once the 35=r
+    /// summary has been emitted (whether via confirmation or
+    /// timeout).
+    synchronized void clear(final String clOrdId) {
+<span class="fc" id="L95">        PendingEntry entry = byClOrdId.remove(clOrdId);</span>
+<span class="pc bpc" id="L96" title="1 of 2 branches missed.">        if (entry == null) {</span>
+<span class="nc" id="L97">            return;</span>
+        }
+<span class="fc" id="L99">        orderIdToClOrdId.values().removeIf(clOrdId::equals);</span>
+<span class="fc" id="L100">    }</span>
+
+    /// Returns the pending entry for `clOrdId`, or null when none.
+    /// For test inspection.
+    synchronized @Nullable PendingEntry get(final String clOrdId) {
+<span class="fc" id="L105">        return byClOrdId.get(clOrdId);</span>
+    }
+
+    /// Returns the number of pending entries. For test inspection.
+    synchronized int size() {
+<span class="fc" id="L110">        return byClOrdId.size();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

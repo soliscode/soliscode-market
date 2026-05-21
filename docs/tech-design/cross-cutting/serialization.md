@@ -1,0 +1,208 @@
+# Electronic Market — Serialization
+
+> Wire format, codecs, schema management, and encoding strategy.
+
+---
+
+## 1. Codec Architecture
+
+| Codec | Format | Use Case |
+|-------|--------|----------|
+| `SbeCodec` | SBE (Simple Binary Encoding) | Production (Topology B/C); zero-copy flyweight encoders/decoders over pre-allocated `DirectBuffer`s |
+| `TextCodec` | Pipe-delimited `key=value` | Development and debugging; Jackson-based; covers MatchingCommand, MatchingEvent, BookChanged, PriceReference only |
+| In-process object references | None (direct pass) | Topology A (single-process); no encoding or decoding applied |
+
+Codec selection is driven by topology:
+- **Topology A:** `InProcessTransport` passes object references directly; no codec wired.
+- **Topology B/C:** `SocketTransport` or `HighPerfTransport` delegates to the configured `Codec` (`SBE` or `TEXT`). `HighPerfTransport` does not support text codec.
+
+`RfqCommand` and `RfqEvent` are not supported by `TextCodec` -- the RFQ engine uses `SbeCodec` in Topology B/C and direct object references in Topology A.
+
+## 2. Schema Definition
+
+| Schema File | Format | Generated Output |
+|------------|--------|-----------------|
+| `market-transport/src/main/resources/*.xml` | SBE XML | Generated Java codecs in `market-transport/target/generated-sources/` |
+
+SBE's code generator runs as a Maven plugin at `generate-sources` phase. The XML schema is the source of truth for all binary message layouts.
+
+## 3. Message Layout
+
+### MatchingCommand (144 bytes)
+
+| Field | Wire Type | Size | Encoding Notes |
+|-------|----------|------|---------------|
+| templateId (command type) | uint8 | 1 byte | 1=NewOrder, 2=Cancel, 3=CancelReplace, 4=CancelAll |
+| sessionId | uint16 | 2 bytes | Upper 16 bits of orderId; set for CancelAll |
+| instrumentId | int32 | 4 bytes | Integer symbol mapping from config |
+| orderId | int64 | 8 bytes | Upper 16 bits = sessionId, lower 48 bits = per-session counter |
+| side | uint8 | 1 byte | 0=Buy, 1=Sell |
+| orderType | uint8 | 1 byte | 0=Limit, 1=Market, 2=IOC, 3=FOK, 4=Stop, 5=StopLimit |
+| accountId | int32 | 4 bytes | Integer account ID; 0 if not supplied or SMP=NONE |
+| firmId | int32 | 4 bytes | Integer firm ID; 0 if not configured |
+| price | int64 | 8 bytes | Fixed-point x 10,000; 0 for market orders |
+| stopPrice | int64 | 8 bytes | Fixed-point x 10,000; 0 if not applicable |
+| quantity | int64 | 8 bytes | Order quantity |
+| displayQty | int64 | 8 bytes | Iceberg display clip size; 0 = non-iceberg |
+| minQuantity | int64 | 8 bytes | Minimum fill quantity; 0 if not specified |
+| *(padding)* | -- | 7 bytes | Alignment to 8-byte boundary |
+| receiptTimestampNs | int64 | 8 bytes | Nanosecond receipt timestamp captured in session layer (Feature 028); 0 for CancelAll |
+| clOrdId | char[64] | 64 bytes | Client order identity (FIX tag 11); null-padded; empty for CancelAll (Feature 028) |
+
+### MatchingEvent (44 bytes)
+
+| Field | Wire Type | Size | Encoding Notes |
+|-------|----------|------|---------------|
+| templateId (event type) | uint8 | 1 byte | 1=ExecReport, 2=BookChanged (off-path), 3=PriceReference |
+| orderId | int64 | 8 bytes | Key into session-layer OrderContextStore |
+| execType | uint8 | 1 byte | 0=New, 1=PartialFill, 2=Fill, 3=Cancelled, 4=Rejected, 5=Replace, 6=Expired |
+| fillPrice | int64 | 8 bytes | Fixed-point x 10,000; 0 if no fill |
+| fillQuantity | int64 | 8 bytes | 0 if no fill |
+| leavesQuantity | int64 | 8 bytes | Remaining open quantity |
+| cumulativeQuantity | int64 | 8 bytes | Total filled quantity to date |
+| *(padding)* | -- | 2 bytes | Alignment |
+
+### PriceReference Event (24 bytes)
+
+| Field | Wire Type | Size | Encoding Notes |
+|-------|----------|------|---------------|
+| templateId | uint8 | 1 byte | 3=PriceReference |
+| *(padding)* | -- | 3 bytes | Alignment |
+| instrumentId | int32 | 4 bytes | |
+| bestBidPrice | int64 | 8 bytes | Fixed-point x 10,000; 0 if no bid |
+| bestAskPrice | int64 | 8 bytes | Fixed-point x 10,000; 0 if no ask |
+
+### BookChanged Event (variable size)
+
+| Field | Wire Type | Size | Encoding Notes |
+|-------|----------|------|---------------|
+| instrumentId | int32 | 4 bytes | |
+| bidLevelCount | uint8 | 1 byte | <= configured `depth` |
+| askLevelCount | uint8 | 1 byte | <= configured `depth` |
+| *(padding)* | -- | 2 bytes | Alignment |
+| bidPrices | int64[] | bidCount x 8 bytes | Best bid first (descending) |
+| bidQuantities | int64[] | bidCount x 8 bytes | Aggregate per level |
+| askPrices | int64[] | askCount x 8 bytes | Best ask first (ascending) |
+| askQuantities | int64[] | askCount x 8 bytes | Aggregate per level |
+
+Total: `8 + (bidCount + askCount) x 16` bytes. Max = `8 + depth x 32` bytes.
+
+### RfqCommand (72 bytes)
+
+| Field | Wire Type | Size | Encoding Notes |
+|-------|----------|------|---------------|
+| commandType | uint8 | 1 byte | 1=QuoteRequest, 2=Quote, 3=QuoteCancel, 4=QuoteResponse, 5=TimerExpiry |
+| sessionId | uint16 | 2 bytes | Sender's sessionId |
+| side | uint8 | 1 byte | 0=Buy, 1=Sell, 2=TwoWay |
+| timerType | uint8 | 1 byte | 1=WindowExpired, 2=QuoteExpired; 0 for non-timer |
+| quoteType | uint8 | 1 byte | offset 5; 0=Indicative, 1=Tradeable, 2=RestrictedTradeable, 255=NotSpecified; set only for commandType=2 (Quote); 0 otherwise. See market-api.md §4.7. |
+| *(padding)* | -- | 2 bytes | Alignment to 8-byte boundary (offsets 6–7) |
+| rfqId | int64 | 8 bytes | |
+| quoteId | int64 | 8 bytes | 0 if not applicable |
+| instrumentId | int32 | 4 bytes | 0 for timer commands |
+| *(padding)* | -- | 4 bytes | |
+| bidPrice | int64 | 8 bytes | Fixed-point x 10,000 |
+| askPrice | int64 | 8 bytes | |
+| bidQuantity | int64 | 8 bytes | |
+| askQuantity | int64 | 8 bytes | |
+| quantity | int64 | 8 bytes | |
+
+### RfqEvent (48 bytes)
+
+| Field | Wire Type | Size | Encoding Notes |
+|-------|----------|------|---------------|
+| eventType | uint8 | 1 byte | 1=QuoteRequestBroadcast, 2=QuoteStatusUpdate, 3=QuotePresented, 4=TradeExecuted, 5=RfqCancelled, 6=QuoteExpired |
+| targetSessionId | uint16 | 2 bytes | Recipient sessionId |
+| status | uint8 | 1 byte | QuoteStatus or cancel/reject reason |
+| *(padding)* | -- | 4 bytes | |
+| rfqId | int64 | 8 bytes | |
+| quoteId | int64 | 8 bytes | |
+| instrumentId | int32 | 4 bytes | |
+| side | uint8 | 1 byte | 0=Buy, 1=Sell |
+| *(padding)* | -- | 3 bytes | |
+| price | int64 | 8 bytes | Fixed-point x 10,000 |
+| quantity | int64 | 8 bytes | |
+
+### AdminCommand (32 bytes, templateId=7)
+
+| Field | Wire Type | Size | Encoding Notes |
+|-------|----------|------|---------------|
+| commandType | uint8 | 1 byte | 1-26 per Rule AD-9 |
+| *(padding)* | — | 1 byte | |
+| sessionId | uint16 | 2 bytes | |
+| instrumentId | int32 | 4 bytes | |
+| firmId | int32 | 4 bytes | |
+| accountId | int32 | 4 bytes | |
+| parameter | int64 | 8 bytes | General-purpose; scope-dependent |
+| correlationId | int64 | 8 bytes | Generated by admin process (Rule AD-9) |
+
+### AdminResponse (280 bytes fixed, templateId=8)
+
+| Field | Wire Type | Size | Encoding Notes |
+|-------|----------|------|---------------|
+| status | uint8 | 1 byte | 0=OK, 1=ERROR, 2=INVALID_STATE, 3=NOT_FOUND, 4=TIMEOUT, 5=NOT_LEADER, 6=UNAUTHORIZED, 7=BAD_REQUEST, 8=RATE_LIMITED |
+| *(padding)* | — | 7 bytes | |
+| correlationId | int64 | 8 bytes | Matches originating AdminCommand |
+| sequenceNumber | int64 | 8 bytes | For sequenced commands; 0 otherwise |
+| payload | char[256] | 256 bytes | Null-padded ASCII; JSON-encoded for queries |
+
+### BustCorrectionEvent (168 bytes, templateId=9)
+
+| Field | Wire Type | Size | Encoding Notes |
+|-------|----------|------|---------------|
+| eventType | uint8 | 1 byte | Always 4 (BustCorrection) |
+| correctionType | uint8 | 1 byte | 0=Bust, 1=Correction |
+| sessionId | uint16 | 2 bytes | |
+| instrumentId | int32 | 4 bytes | |
+| fillIdentity | int64 | 8 bytes | TradeReportID of original fill |
+| correctedFillIdentity | int64 | 8 bytes | TradeReportID of correction (0 for bust) |
+| buyOrderId | int64 | 8 bytes | |
+| sellOrderId | int64 | 8 bytes | |
+| buyCumQty | int64 | 8 bytes | |
+| sellCumQty | int64 | 8 bytes | |
+| buyLeavesQty | int64 | 8 bytes | |
+| sellLeavesQty | int64 | 8 bytes | |
+| buyCumNotional | int64 | 8 bytes | |
+| sellCumNotional | int64 | 8 bytes | |
+| buyOrdStatus | uint8 | 1 byte | |
+| sellOrdStatus | uint8 | 1 byte | |
+| *(padding)* | — | 6 bytes | |
+| correctedPrice | int64 | 8 bytes | 0 for bust |
+| correctedQuantity | int64 | 8 bytes | 0 for bust |
+| originalExecId | char[64] | 64 bytes | Fixed ASCII |
+
+## 4. Versioning and Evolution
+
+- All internal prices are signed 64-bit integer fixed-point values (price x 10,000)
+- Unused fields for a given command/event type are set to zero
+- SBE schema is the source of truth; generated codecs are regenerated at build time
+
+## 5. Performance Characteristics
+
+| Codec | Encode Cost | Decode Cost | Allocation |
+|-------|------------|------------|------------|
+| `SbeCodec` | ~10-50 ns (flyweight wrap + field writes) | ~10-50 ns (flyweight wrap + field reads) | No -- pre-allocated `DirectBuffer`s, flyweight pattern |
+| `TextCodec` | Higher (string formatting) | Higher (string parsing) | Yes -- Jackson-based, allocates strings |
+| In-process | Zero | Zero | No -- direct object reference pass |
+
+### Zero-Copy Usage Pattern (SBE)
+
+```java
+// Pre-allocate buffers at startup (no per-call allocation)
+private final UnsafeBuffer commandBuffer = new UnsafeBuffer(new byte[144]);
+private final MatchingCommandEncoder encoder = new MatchingCommandEncoder();
+
+// Encode on each call (no allocation)
+public void send(MatchingCommand cmd) {
+    encoder.wrap(commandBuffer, 0);
+    encoder.templateId(1);
+    encoder.orderId(cmd.orderId());
+    // ... etc.
+    transport.send(commandBuffer);
+}
+```
+
+### templateId Routing
+
+- `MatchingCommand.templateId`: 1=NewOrder, 2=Cancel, 3=CancelReplace, 4=CancelAll
+- `MatchingEvent.templateId`: 1=ExecReport, 2=BookChanged (off-path queue), 3=PriceReference (session SPSC)

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>EventType.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">EventType.java</span></div><h1>EventType.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+/// Discriminator for MatchingEvent subtypes. The byte-0 field in the MatchingEvent SBE payload
+/// is named `eventType`. The SBE message envelope uses a separate `templateId` value;
+/// `eventType` is the payload-level discriminator used by application code.
+<span class="fc" id="L6">public enum EventType {</span>
+<span class="fc" id="L7">    /// Execution report (new, fill, cancel, reject, replace, expire).</span>
+<span class="fc" id="L8">    EXEC_REPORT(1),</span>
+<span class="fc" id="L9">    /// Book-changed depth snapshot for market data.</span>
+<span class="fc" id="L10">    BOOK_CHANGED(2),</span>
+<span class="fc" id="L11">    /// Price reference update (e.g. auction reference price).</span>
+<span class="fc" id="L12">    PRICE_REFERENCE(3),</span>
+<span class="fc" id="L13">    /// Bust or correction event (Feature 022).</span>
+<span class="fc" id="L14">    BUST_CORRECTION(4),</span>
+<span class="fc" id="L15">    /// Instrument or market phase transition notification (Feature 016).</span>
+<span class="fc" id="L16">    PHASE_CHANGE(5),</span>
+<span class="fc" id="L17">    /// Acknowledgement from matching layer after kill switch (Feature 020).</span>
+<span class="fc" id="L18">    KILL_SWITCH_ACK(6);</span>
+
+    private final int wireValue;
+
+<span class="fc" id="L22">    EventType(final int wireValueArg) {</span>
+<span class="fc" id="L23">        this.wireValue = wireValueArg;</span>
+<span class="fc" id="L24">    }</span>
+
+    /// Returns the SBE wire value for this event type.
+    ///
+    /// @return the wire value
+    public int wireValue() {
+<span class="fc" id="L30">        return wireValue;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

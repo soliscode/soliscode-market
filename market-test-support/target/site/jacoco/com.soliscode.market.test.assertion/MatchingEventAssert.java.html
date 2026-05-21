@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MatchingEventAssert.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test.assertion</a> &gt; <span class="el_source">MatchingEventAssert.java</span></div><h1>MatchingEventAssert.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test.assertion;
+
+import org.assertj.core.api.AbstractAssert;
+
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.MatchingEvent;
+
+/// AssertJ assertion extension for `MatchingEvent` domain objects.
+///
+/// Used in white-box integration tests where events are captured directly
+/// from the matching layer (e.g. via `CapturingTransport` or
+/// `InProcessMatchingDriver`).
+public class MatchingEventAssert extends AbstractAssert&lt;MatchingEventAssert, MatchingEvent&gt; {
+
+    /// Creates an assertion for the given matching event.
+    ///
+    /// @param actual the matching event to assert on
+    public MatchingEventAssert(final MatchingEvent actual) {
+<span class="nc" id="L19">        super(actual, MatchingEventAssert.class);</span>
+<span class="nc" id="L20">    }</span>
+
+    /// Asserts that the exec type matches the expected value.
+    ///
+    /// @param expected the expected exec type
+    /// @return this assertion for chaining
+    public MatchingEventAssert hasExecType(final ExecType expected) {
+<span class="nc" id="L27">        isNotNull();</span>
+<span class="nc" id="L28">        int wire = actual.execType();</span>
+<span class="nc bnc" id="L29" title="All 2 branches missed.">        if (wire != expected.wireValue()) {</span>
+<span class="nc" id="L30">            failWithMessage(&quot;Expected execType &lt;%s&gt; (wire=%d) but was wire=%d&quot;,</span>
+<span class="nc" id="L31">                expected, expected.wireValue(), wire);</span>
+        }
+<span class="nc" id="L33">        return this;</span>
+    }
+
+    /// Asserts that the order ID matches the expected value.
+    ///
+    /// @param expected the expected order ID
+    /// @return this assertion for chaining
+    public MatchingEventAssert hasOrderId(final long expected) {
+<span class="nc" id="L41">        isNotNull();</span>
+<span class="nc bnc" id="L42" title="All 2 branches missed.">        if (actual.orderId() != expected) {</span>
+<span class="nc" id="L43">            failWithMessage(&quot;Expected orderId &lt;%d&gt; but was &lt;%d&gt;&quot;, expected, actual.orderId());</span>
+        }
+<span class="nc" id="L45">        return this;</span>
+    }
+
+    /// Asserts that the fill price matches the expected value.
+    ///
+    /// @param expected the expected fill price
+    /// @return this assertion for chaining
+    public MatchingEventAssert hasFillPrice(final long expected) {
+<span class="nc" id="L53">        isNotNull();</span>
+<span class="nc bnc" id="L54" title="All 2 branches missed.">        if (actual.fillPrice() != expected) {</span>
+<span class="nc" id="L55">            failWithMessage(&quot;Expected fillPrice &lt;%d&gt; but was &lt;%d&gt;&quot;, expected, actual.fillPrice());</span>
+        }
+<span class="nc" id="L57">        return this;</span>
+    }
+
+    /// Asserts that the fill quantity matches the expected value.
+    ///
+    /// @param expected the expected fill quantity
+    /// @return this assertion for chaining
+    public MatchingEventAssert hasFillQuantity(final long expected) {
+<span class="nc" id="L65">        isNotNull();</span>
+<span class="nc bnc" id="L66" title="All 2 branches missed.">        if (actual.fillQuantity() != expected) {</span>
+<span class="nc" id="L67">            failWithMessage(&quot;Expected fillQuantity &lt;%d&gt; but was &lt;%d&gt;&quot;,</span>
+<span class="nc" id="L68">                expected, actual.fillQuantity());</span>
+        }
+<span class="nc" id="L70">        return this;</span>
+    }
+
+    /// Asserts that the leaves quantity matches the expected value.
+    ///
+    /// @param expected the expected leaves quantity
+    /// @return this assertion for chaining
+    public MatchingEventAssert hasLeavesQuantity(final long expected) {
+<span class="nc" id="L78">        isNotNull();</span>
+<span class="nc bnc" id="L79" title="All 2 branches missed.">        if (actual.leavesQuantity() != expected) {</span>
+<span class="nc" id="L80">            failWithMessage(&quot;Expected leavesQuantity &lt;%d&gt; but was &lt;%d&gt;&quot;,</span>
+<span class="nc" id="L81">                expected, actual.leavesQuantity());</span>
+        }
+<span class="nc" id="L83">        return this;</span>
+    }
+
+    /// Asserts that the cumulative quantity matches the expected value.
+    ///
+    /// @param expected the expected cumulative quantity
+    /// @return this assertion for chaining
+    public MatchingEventAssert hasCumulativeQuantity(final long expected) {
+<span class="nc" id="L91">        isNotNull();</span>
+<span class="nc bnc" id="L92" title="All 2 branches missed.">        if (actual.cumulativeQuantity() != expected) {</span>
+<span class="nc" id="L93">            failWithMessage(&quot;Expected cumulativeQuantity &lt;%d&gt; but was &lt;%d&gt;&quot;,</span>
+<span class="nc" id="L94">                expected, actual.cumulativeQuantity());</span>
+        }
+<span class="nc" id="L96">        return this;</span>
+    }
+
+    /// Asserts ExecType is FILL.
+    ///
+    /// @return this assertion for chaining
+    public MatchingEventAssert isFill() {
+<span class="nc" id="L103">        return hasExecType(ExecType.FILL);</span>
+    }
+
+    /// Asserts ExecType is PARTIAL_FILL.
+    ///
+    /// @return this assertion for chaining
+    public MatchingEventAssert isPartialFill() {
+<span class="nc" id="L110">        return hasExecType(ExecType.PARTIAL_FILL);</span>
+    }
+
+    /// Asserts ExecType is NEW.
+    ///
+    /// @return this assertion for chaining
+    public MatchingEventAssert isNew() {
+<span class="nc" id="L117">        return hasExecType(ExecType.NEW);</span>
+    }
+
+    /// Asserts ExecType is CANCELLED.
+    ///
+    /// @return this assertion for chaining
+    public MatchingEventAssert isCancelled() {
+<span class="nc" id="L124">        return hasExecType(ExecType.CANCELLED);</span>
+    }
+
+    /// Asserts ExecType is REJECTED.
+    ///
+    /// @return this assertion for chaining
+    public MatchingEventAssert isRejected() {
+<span class="nc" id="L131">        return hasExecType(ExecType.REJECTED);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

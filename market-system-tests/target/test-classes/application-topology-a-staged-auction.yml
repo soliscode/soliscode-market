@@ -1,0 +1,47 @@
+# Topology A overlay activating the STAGED auction entry policy
+# (Feature 035 / TT-8).
+#
+# Loaded as the second profile (after `topology-a`). The STAGED policy
+# is read once at `InstrumentProcessor` construction; it cannot be
+# flipped per-test, so STAGED scenarios run in a dedicated Spring
+# context with distinct CompIDs (`STMARKET` / `STCLIENT1` / `MDSTCLIENT1`)
+# to avoid QuickFIX/J static-registry collisions with the standard
+# `topology-a` context.
+spring:
+  config:
+    import: classpath:application-features-full.yml
+market:
+  matching:
+    auction:
+      entry-policy: STAGED
+      new-order-freeze-millis: 0
+      cancel-freeze-millis: 0
+      pending-queue-capacity: 4096
+  firms:
+    - name: "Staged Firm Alpha"
+      id: 1
+      sessions:
+        - target-comp-id: STCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: STCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+  sessions:
+    acceptor-comp-id: STMARKET
+    heartbeat-policy: SERVER_WINS
+    seq-num-reset-policy: CONTINUE
+    double-logon-policy: FORCE_LOGOUT_OLD
+    min-heartbeat-interval: 5
+    max-auth-failures: 5
+    auth-failure-window-seconds: 60
+    auth-lockout-seconds: 300
+    list:
+      - target-comp-id: MDSTCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+  drop-copy:
+    enabled: false

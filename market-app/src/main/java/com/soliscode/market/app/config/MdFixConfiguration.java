@@ -1,0 +1,320 @@
+package com.soliscode.market.app.config;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.ServiceLoader;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
+import com.soliscode.market.api.fixmd.spi.PluginManifest;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.fixmd.DictionaryMerger;
+import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+import com.soliscode.market.marketdata.fixmd.MdFixEventDispatcher;
+import com.soliscode.market.marketdata.fixmd.MdFixMessageSink;
+import com.soliscode.market.marketdata.fixmd.MdFixPluginRegistry;
+import com.soliscode.market.marketdata.fixmd.MdFixSubscriber;
+import com.soliscode.market.marketdata.fixmd.MdFixSubscriptionRegistry;
+import com.soliscode.market.marketdata.fixmd.MdFixWriterPool;
+import com.soliscode.market.marketdata.fixmd.QfjMessageSink;
+import com.soliscode.market.marketdata.fixmd.admin.AdminEventQueue;
+import com.soliscode.market.marketdata.fixmd.admin.AdminEventSink;
+import com.soliscode.market.marketdata.fixmd.admin.AdminEventWriterThread;
+import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
+import com.soliscode.market.session.dialect.SessionDialectResolver;
+
+import io.micrometer.core.instrument.MeterRegistry;
+
+/// Spring `@Configuration` wiring the F-038 FIX market-data plugin subsystem.
+///
+/// All beans are created only when `market.md-fix.enabled=true`; the default
+/// (`false`) leaves the subsystem dormant so existing topologies continue to use
+/// F-026's direct path without any plugin discovery.
+@Configuration
+@EnableConfigurationProperties(MdFixProperties.class)
+@ConditionalOnProperty(name = "market.md-fix.enabled", havingValue = "true")
+public class MdFixConfiguration {
+
+    /// Creates the configuration class. Bean methods do the actual wiring.
+    public MdFixConfiguration() { }
+
+    /// Holds the per-plugin and venue-wide Micrometer counters / gauges.
+    ///
+    /// @param meterRegistry the application meter registry
+    /// @return the metrics holder
+    @Bean
+    public MdFixMetrics mdFixMetrics(final MeterRegistry meterRegistry) {
+        return new MdFixMetrics(meterRegistry);
+    }
+
+    /// Bounded MPSC queue draining admin events from every [SafePluginProxy] to the
+    /// single [AdminEventWriterThread].
+    ///
+    /// @param properties the FIX MD properties tree
+    /// @return the admin-event queue
+    @Bean
+    public AdminEventQueue adminEventQueue(final MdFixProperties properties) {
+        return new AdminEventQueue(properties.adminPipeline().queueCapacity());
+    }
+
+    /// Default sink that logs drained admin events. In production this is replaced
+    /// by an `AdminBroadcastChannel`-backed sink wired in a separate configuration
+    /// (see [`project_admin_command_cross_process_gap.md`]).
+    ///
+    /// @return a no-op sink that lets the writer thread consume events without
+    ///         publishing
+    @Bean
+    public AdminEventSink adminEventSink() {
+        return event -> {
+            // P2 placeholder: cross-process AdminBroadcastChannel wiring lands in a
+            // follow-up task.
+        };
+    }
+
+    /// Single drain thread for the admin pipeline.
+    ///
+    /// @param queue the source queue
+    /// @param sink  the destination sink
+    /// @return the writer (lifecycle managed by the registry's start / stop hooks)
+    @Bean(destroyMethod = "stop")
+    public AdminEventWriterThread adminEventWriterThread(
+            final AdminEventQueue queue, final AdminEventSink sink) {
+        final AdminEventWriterThread thread = new AdminEventWriterThread(queue, sink);
+        thread.start();
+        return thread;
+    }
+
+    /// Boot-time-only dictionary merger.
+    ///
+    /// @return the merger
+    @Bean
+    public DictionaryMerger dictionaryMerger() {
+        return new DictionaryMerger();
+    }
+
+    /// Discovers `MdFixFormatPlugin` providers via `ServiceLoader` and builds the
+    /// per-plugin catalogue.
+    ///
+    /// @param merger      the dictionary merger
+    /// @param metrics     the metrics holder
+    /// @param queue       the admin-event queue
+    /// @param writer      the admin-event writer
+    /// @param properties  the FIX MD properties tree
+    /// @return the started registry
+    @Bean(destroyMethod = "stop")
+    public MdFixPluginRegistry mdFixPluginRegistry(
+            final DictionaryMerger merger,
+            final MdFixMetrics metrics,
+            final AdminEventQueue queue,
+            final AdminEventWriterThread writer,
+            final MdFixProperties properties) {
+
+        final List<MdFixFormatPlugin> plugins = discoverPlugins();
+        final Map<String, Map<String, String>> pluginConfig = new HashMap<>();
+        properties.plugins().forEach((id, entry) -> pluginConfig.put(id, entry.config()));
+
+        final long windowNanos =
+                (long) properties.pluginDegraded().windowSeconds() * 1_000_000_000L;
+        final MdFixPluginRegistry.RegistryConfig cfg = new MdFixPluginRegistry.RegistryConfig(
+                properties.pluginDegraded().consecutiveFailures(),
+                windowNanos,
+                properties.adminPipeline().perPluginPoolCapacity(),
+                pluginConfig);
+
+        final MdFixPluginRegistry registry = new MdFixPluginRegistry(
+                plugins, merger, metrics, queue, writer, cfg);
+        registry.start();
+        return registry;
+    }
+
+    /// Constructs the matching-thread event dispatcher. Fan-out work landed in
+    /// T-0109 sub-scope E.3: per-event subscriber iteration, encode-once per
+    /// plugin, per-subscriber [FrameSlot] populate + offer to the bound writer.
+    ///
+    /// @param registry       the plugin registry
+    /// @param subscriptions  the F-038 subscription registry (CoW snapshot reads)
+    /// @param writerPool     the per-session-affinity writer pool
+    /// @return the dispatcher
+    @Bean
+    public MdFixEventDispatcher mdFixEventDispatcher(
+            final MdFixPluginRegistry registry,
+            final MdFixSubscriptionRegistry subscriptions,
+            final MdFixWriterPool writerPool) {
+        return new MdFixEventDispatcher(registry, subscriptions, writerPool);
+    }
+
+    /// Lock-free CoW subscription registry shared between the QFJ session
+    /// threads (writers) and the matching dispatch thread (reader).
+    ///
+    /// @return the subscription registry
+    @Bean
+    public MdFixSubscriptionRegistry mdFixSubscriptionRegistry() {
+        return new MdFixSubscriptionRegistry();
+    }
+
+    /// Encapsulates the QFJ acceptor-side concerns: SessionID → F-038 Session
+    /// translation, subscribe / unsubscribe / disconnect delegation, synthetic
+    /// `InitialSnapshotRequest` queue per design.md §4.4.2, and dispatch
+    /// flyweights. `MarketDataFIXAcceptor` delegates to this bridge when the
+    /// F-038 plugin subsystem is enabled.
+    ///
+    /// @param dispatcher     the matching-thread dispatcher
+    /// @param subscriber     the subscribe-time helper
+    /// @param depthCacheStore the depth cache (drained by the snapshot loop)
+    /// @return the bridge
+    @Bean
+    public MdFixAcceptorBridge mdFixAcceptorBridge(
+            final MdFixEventDispatcher dispatcher,
+            final MdFixSubscriber subscriber,
+            final DepthCacheStore depthCacheStore) {
+        return new MdFixAcceptorBridge(dispatcher, subscriber, depthCacheStore);
+    }
+
+    /// Subscribe-time helper that resolves a session's `formatId` (via the
+    /// dialect resolver), looks up the dense plugin index, and registers a
+    /// `SubscriberSnapshot` in `PENDING_SNAPSHOT` state. Bridges the
+    /// session-layer dialect binding to the F-038 subscription registry.
+    ///
+    /// @param pluginRegistry       the plugin registry
+    /// @param subscriptionRegistry the F-038 subscription registry
+    /// @param dialectResolver      the session-layer dialect resolver
+    /// @return the subscriber
+    @Bean
+    public MdFixSubscriber mdFixSubscriber(
+            final MdFixPluginRegistry pluginRegistry,
+            final MdFixSubscriptionRegistry subscriptionRegistry,
+            final SessionDialectResolver dialectResolver) {
+        return new MdFixSubscriber(
+                pluginRegistry, subscriptionRegistry, dialectResolver::resolveFormatId);
+    }
+
+    /// Production [MdFixMessageSink] backed by QuickFIX/J — delegates to
+    /// `Session.sendToTarget`. Stateless and thread-safe; a single instance
+    /// serves every writer in the pool.
+    ///
+    /// @return the QFJ-backed sink
+    @Bean
+    public MdFixMessageSink mdFixMessageSink() {
+        return new QfjMessageSink();
+    }
+
+    /// Per-session-affinity writer pool. Each writer drains its own SPSC frame
+    /// queue, assembles the body via `PreEncodedRawBody*Message`, and sends via
+    /// the [MdFixMessageSink]. Sizing defaults match the design budget
+    /// (writer count = 1, queue + slot capacity = 1024, per-slot body buffer =
+    /// 8 KB) and will be made configurable in a follow-up sub-scope.
+    ///
+    /// @param registry the plugin registry
+    /// @param sink     the message sink
+    /// @param metrics  the metrics holder
+    /// @return the writer pool (not yet started — boot lifecycle starts it)
+    @Bean
+    public MdFixWriterPool mdFixWriterPool(
+            final MdFixPluginRegistry registry,
+            final MdFixMessageSink sink,
+            final MdFixMetrics metrics) {
+        final MdFixWriterPool pool = MdFixWriterPool.create(
+                /*writerCount=*/ 1,
+                /*queueCapacity=*/ 1024,
+                /*poolCapacity=*/ 1024,
+                registry, sink, metrics,
+                /*bodyBufferCapacity=*/ 8192);
+        pool.start();
+        return pool;
+    }
+
+    /// SenderCompID → formatId dialect resolver, seeded from
+    /// `market.md-fix.dialects.*` and `market.md-fix.migration.*`. The mapping
+    /// is mutable at runtime — admin paths (`MembershipService.addSession` etc.)
+    /// call `addMapping` / `removeMapping` on this resolver.
+    ///
+    /// @param properties the FIX MD properties tree
+    /// @param registry   the plugin registry — used as the manifest source for
+    ///                   the resolver's per-Logon plugin lookup
+    /// @return the dialect resolver
+    @Bean
+    public SessionDialectResolver sessionDialectResolver(
+            final MdFixProperties properties, final MdFixPluginRegistry registry) {
+        return new SessionDialectResolver(
+                properties.dialects(),
+                formatId -> registry.knownFormatIds().contains(formatId)
+                        ? Optional.of(manifestFor(registry, formatId))
+                        : Optional.empty(),
+                properties.hasDefaultDialect() ? properties.defaultDialect() : null);
+    }
+
+    /// Runs DIA-3 / DIA-7 / EXT-2 / MIG-4 cross-checks after the registry has
+    /// loaded plugins. Throws on first violation collection so boot fails fast.
+    ///
+    /// @param properties the FIX MD properties tree
+    /// @param registry   the plugin registry
+    /// @return the validator instance (its `validate()` is invoked once at boot
+    ///         by Spring's `InitializingBean` shim below)
+    @Bean
+    public MdFixPropertiesValidator mdFixPropertiesValidator(
+            final MdFixProperties properties, final MdFixPluginRegistry registry) {
+        final MdFixPropertiesValidator validator =
+                new MdFixPropertiesValidator(properties, registry);
+        validator.validate();
+        return validator;
+    }
+
+    /// Actuator `md.fix.plugins` info contributor.
+    ///
+    /// @param registry the plugin registry
+    /// @return the contributor
+    @Bean
+    public MdFixPluginsInfoContributor mdPluginsInfoContributor(final MdFixPluginRegistry registry) {
+        return new MdFixPluginsInfoContributor(registry);
+    }
+
+    /// Actuator `md.fix.sessions` info contributor.
+    ///
+    /// @param subscriptions the subscription registry
+    /// @param resolver      the dialect resolver
+    /// @return the contributor
+    @Bean
+    public MdSessionsInfoContributor mdSessionsInfoContributor(
+            final MdFixSubscriptionRegistry subscriptions,
+            final SessionDialectResolver resolver) {
+        return new MdSessionsInfoContributor(subscriptions, resolver);
+    }
+
+    /// Backing counter for the `md.fix.subscriptions.active` Micrometer gauge.
+    /// Producers (subscribe / unsubscribe) update this counter; the gauge reads
+    /// it on each scrape.
+    ///
+    /// @return a fresh counter, initialised to zero
+    @Bean
+    public AtomicLong mdFixActiveSubscriptions(
+            final MdFixMetrics metrics, final MdFixSubscriptionRegistry subscriptions) {
+        final AtomicLong counter = new AtomicLong(subscriptions.totalSubscriptions());
+        metrics.registerActiveSubscriptionsGauge(counter);
+        return counter;
+    }
+
+    private static PluginManifest manifestFor(
+            final MdFixPluginRegistry registry, final String formatId) {
+        return registry.loadedManifests().stream()
+                .filter(mf -> mf.formatId().equals(formatId))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException(
+                        "registry reports '" + formatId + "' loaded but no manifest available"));
+    }
+
+    private static List<MdFixFormatPlugin> discoverPlugins() {
+        final List<MdFixFormatPlugin> result = new ArrayList<>();
+        for (final MdFixFormatPlugin plugin : ServiceLoader.load(MdFixFormatPlugin.class)) {
+            result.add(plugin);
+        }
+        return result;
+    }
+}

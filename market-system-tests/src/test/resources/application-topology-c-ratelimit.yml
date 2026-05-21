@@ -1,0 +1,32 @@
+spring:
+  config:
+    import: classpath:application-features-full.yml
+
+# Overlay profile for rate-limit system tests on Topology C.
+# Active alongside topology-c-primary. Enables rate limiting with tight limits;
+# sessions/firms/instruments inherited from application-topology-c-primary.yml.
+
+market:
+  rate-limit:
+    enabled: true
+    session:
+      capacity: 10
+      refill-per-second: 5
+    firm:
+      enabled: true
+      capacity: 20
+      refill-per-second: 10
+      allow-lazy-buckets: false
+    weights:
+      new-order: 1.0
+      cancel: 0.5
+      cancel-replace: 1.0
+      quote-request: 1.0
+      quote: 1.0
+      quote-response: 1.0
+      quote-cancel: 0.5
+    warning-threshold-pct: 80.0
+    otr:
+      window-seconds: 60
+      max-ratio: 10000.0
+      action: MONITOR

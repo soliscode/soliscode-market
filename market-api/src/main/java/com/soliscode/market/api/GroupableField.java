@@ -1,0 +1,75 @@
+package com.soliscode.market.api;
+
+import java.time.Duration;
+import java.util.Set;
+
+/// The closed enumerated set of configuration fields that participate in
+/// three-tier (instrument → group → venue) resolution.
+///
+/// Each constant carries the runtime `Class<T>` of its value type, which
+/// the resolver's typed accessor (`InstrumentEffectiveConfigResolver
+/// .effectiveValue(int, GroupableField<T>)`) uses for an unchecked cast
+/// guarded by the per-field invariant declared here.
+///
+/// Adding a new group-able field is a one-line spec amendment plus an
+/// addition to `InstrumentGroup`, `InstrumentEffectiveConfig`, and the
+/// resolver's `resolve(int)` switch.
+///
+/// @param <T> the value type of the resolved field
+public final class GroupableField<T> {
+
+    /// Trading-schedule override, carried as opaque JSON at the
+    /// `market-api` layer (the structured `TradingScheduleConfig` lives
+    /// in `market-app`). Consumers that interpret the schedule deserialize
+    /// the JSON themselves.
+    public static final GroupableField<String> TRADING_SCHEDULE_JSON =
+            new GroupableField<>("TRADING_SCHEDULE_JSON", String.class);
+
+    /// RFQ quote-window duration override.
+    public static final GroupableField<Duration> RFQ_QUOTE_WINDOW =
+            new GroupableField<>("RFQ_QUOTE_WINDOW", Duration.class);
+
+    /// RFQ dealer allow-list override (set of CompId strings). The cast
+    /// to `Class<Set<String>>` is unchecked at runtime; consumer code
+    /// is type-safe in practice because the constant is the only producer.
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static final GroupableField<Set<String>> RFQ_DEALERS =
+            new GroupableField<>("RFQ_DEALERS", (Class) Set.class);
+
+    /// Price-band parameters override, carried as opaque JSON.
+    public static final GroupableField<String> PRICE_BAND_JSON =
+            new GroupableField<>("PRICE_BAND_JSON", String.class);
+
+    /// Risk-limit override (placeholder shape; F-018 owns the schema).
+    public static final GroupableField<RiskLimitsConfig> RISK_LIMITS =
+            new GroupableField<>("RISK_LIMITS", RiskLimitsConfig.class);
+
+    /// Session-type eligibility override (set of `TradingMode` values).
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static final GroupableField<Set<TradingMode>> SESSION_TYPE_ELIGIBILITY =
+            new GroupableField<>("SESSION_TYPE_ELIGIBILITY", (Class) Set.class);
+
+    private final String name;
+    private final Class<T> type;
+
+    private GroupableField(final String nameArg, final Class<T> typeArg) {
+        this.name = nameArg;
+        this.type = typeArg;
+    }
+
+    /// Returns the field's stable name (used in `sourceTier` JSON, audit
+    /// logs, and admin tooling).
+    public String name() {
+        return name;
+    }
+
+    /// Returns the runtime class of values this field carries.
+    public Class<T> type() {
+        return type;
+    }
+
+    @Override
+    public String toString() {
+        return name;
+    }
+}

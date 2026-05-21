@@ -1,0 +1,162 @@
+package com.soliscode.market.session;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.Transport;
+
+import quickfix.SessionID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// AC-COD-01, AC-COD-03, AC-COD-04, AC-COD-07, AC-COD-08, AC-COD-09:
+/// CancelOnDisconnectHandler unit tests.
+@Tag("unit")
+class CancelOnDisconnectHandlerTest {
+
+    private SessionRegistry sessionRegistry;
+    private OrderContextStore orderContextStore;
+    private PendingCancelAllRegistry pendingCancelAllRegistry;
+    private List<MatchingCommand> dispatchedCommands;
+    private CancelOnDisconnectHandler handler;
+
+    @BeforeEach
+    void setUp() {
+        sessionRegistry = new SessionRegistry();
+        orderContextStore = new OrderContextStore();
+        pendingCancelAllRegistry = new PendingCancelAllRegistry();
+
+        SessionDispatcherTest.FakeTransport shard0 = new SessionDispatcherTest.FakeTransport();
+        @SuppressWarnings("unchecked")
+        Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[]{shard0};
+        SessionDispatcher sessionDispatcher = new SessionDispatcher(shards, new int[]{0, 0});
+
+        CancelOnDisconnectHandler.CancelAllCommandFactory factory =
+                sessionId -> new SessionDispatcherTest.StubMatchingCommand(
+                        CommandType.CANCEL_ALL.wireValue(), 0, sessionId, 0);
+
+        handler = new CancelOnDisconnectHandler(
+                sessionRegistry, orderContextStore, sessionDispatcher,
+                pendingCancelAllRegistry, factory);
+
+        dispatchedCommands = shard0.sent();
+    }
+
+    private void registerSession(final boolean codEnabled) {
+        sessionRegistry.register(new SessionRegistry.SessionInfo(
+                "SENDER", "TARGET", 1, SessionRegistry.SessionType.ORDER_ENTRY,
+                Set.of(), codEnabled));
+        sessionRegistry.bindSessionId(42, Objects.requireNonNull(sessionRegistry.get("SENDER", "TARGET")));
+    }
+
+    private void addOpenOrder(final long orderId, final int sessionId) {
+        OrderContext immutable = new OrderContext(
+                orderId, "ORD-" + orderId, 1, sessionId,
+                0, 0, 0, 10000L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        orderContextStore.put(new MutableOrderContext(immutable, "AAPL", null));
+    }
+
+    private SessionID fixSessionId() {
+        return new SessionID("FIX.4.4", "SENDER", "TARGET");
+    }
+
+    // AC-COD-01: CoD=true with open orders dispatches CancelAll
+    @Test
+    void should_dispatchCancelAll_when_codEnabledAndOpenOrders() {
+        registerSession(true);
+        addOpenOrder(1L, 42);
+        addOpenOrder(2L, 42);
+        addOpenOrder(3L, 42);
+
+        handler.onDisconnect(42, fixSessionId());
+
+        assertThat(dispatchedCommands).hasSize(1);
+        assertThat(dispatchedCommands.get(0).commandType()).isEqualTo(CommandType.CANCEL_ALL.wireValue());
+        assertThat(dispatchedCommands.get(0).sessionId()).isEqualTo(42);
+    }
+
+    // AC-COD-01: register in PendingCancelAll
+    @Test
+    void should_registerInPendingCancelAll_when_cancelDispatched() {
+        registerSession(true);
+        addOpenOrder(1L, 42);
+        addOpenOrder(2L, 42);
+        addOpenOrder(3L, 42);
+
+        handler.onDisconnect(42, fixSessionId());
+
+        assertThat(pendingCancelAllRegistry.contains("SENDER", "TARGET")).isTrue();
+        assertThat(pendingCancelAllRegistry.containsSessionId(42)).isTrue();
+    }
+
+    // AC-COD-03: CoD=false no dispatch
+    @Test
+    void should_notDispatch_when_codDisabledForSession() {
+        registerSession(false);
+        addOpenOrder(1L, 42);
+
+        handler.onDisconnect(42, fixSessionId());
+
+        assertThat(dispatchedCommands).isEmpty();
+    }
+
+    @Test
+    void should_notRegisterPendingCancelAll_when_codDisabled() {
+        registerSession(false);
+        addOpenOrder(1L, 42);
+
+        handler.onDisconnect(42, fixSessionId());
+
+        assertThat(pendingCancelAllRegistry.contains("SENDER", "TARGET")).isFalse();
+    }
+
+    // No open orders
+    @Test
+    void should_notDispatch_when_noOpenOrders() {
+        registerSession(true);
+
+        handler.onDisconnect(42, fixSessionId());
+
+        assertThat(dispatchedCommands).isEmpty();
+        assertThat(pendingCancelAllRegistry.contains("SENDER", "TARGET")).isFalse();
+    }
+
+    // Mixed terminal and non-terminal orders
+    @Test
+    void should_countNonTerminalOrders_accurately() {
+        registerSession(true);
+        addOpenOrder(1L, 42);
+        addOpenOrder(2L, 42);
+        MutableOrderContext ctx = Objects.requireNonNull(orderContextStore.get(1L));
+        ctx.addFill(100L, 10000L);
+
+        handler.onDisconnect(42, fixSessionId());
+
+        assertThat(dispatchedCommands).hasSize(1);
+        assertThat(pendingCancelAllRegistry.contains("SENDER", "TARGET")).isTrue();
+    }
+
+    // Session with no orders
+    @Test
+    void should_handleCancelOnDisconnect_for_sessionWithoutAnyOrders() {
+        registerSession(true);
+        handler.onDisconnect(42, fixSessionId());
+        assertThat(dispatchedCommands).isEmpty();
+    }
+
+    // Unknown session (no participant info)
+    @Test
+    void should_noOp_when_sessionInfoNotFound() {
+        handler.onDisconnect(42, fixSessionId());
+        assertThat(dispatchedCommands).isEmpty();
+    }
+}

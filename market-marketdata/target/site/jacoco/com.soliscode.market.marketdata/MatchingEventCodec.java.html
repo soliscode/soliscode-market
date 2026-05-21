@@ -1,0 +1,498 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MatchingEventCodec.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">MatchingEventCodec.java</span></div><h1>MatchingEventCodec.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import java.util.Objects;
+
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.MatchingEventListener;
+import com.soliscode.market.api.TradingState;
+
+/// Flyweight encoder / decoder for the `RelayFrameType.MATCHING_EVENT`
+/// payload body (T-0110 §2 item 1). One frame body carries exactly one
+/// matching event, prefixed by a sub-type byte:
+///
+///   - `0x01` — `BookDelta` (full implementation)
+///   - `0x02` — `BookChanged` (full implementation)
+///   - `0x03` — `Trade` (reserved — see T-0110 §10 risk #2)
+///   - `0x04` — `SecurityState` (reserved)
+///   - `0x05` — `SystemEvent` (reserved)
+///
+/// Wire layout (all multi-byte fields big-endian, no schema versioning
+/// per T-0110 §2 item 1 — pre-production clean cut):
+///
+/// **BookDelta (`0x01`)**:
+///
+///     byte  0       : subType (0x01)
+///     bytes 1..4    : instrumentId (int)
+///     bytes 5..12   : sequenceNumber (long)
+///     bytes 13..14  : entryCount (short)
+///     bytes 15..    : entries — 20 bytes each:
+///                       byte 0        : side (0=bid, 1=ask)
+///                       byte 1        : updateAction (0=ADD, 1=MODIFY, 2=DELETE)
+///                       bytes 2..3    : orderCount (short)
+///                       bytes 4..11   : price (long, fixed-point × 10,000)
+///                       bytes 12..19  : quantity (long)
+///
+/// **BookChanged (`0x02`)**:
+///
+///     byte  0       : subType (0x02)
+///     bytes 1..4    : instrumentId (int)
+///     bytes 5..12   : sequenceNumber (long)
+///     bytes 13..14  : bidLevelCount (short)
+///     bytes 15..16  : askLevelCount (short)
+///     bytes 17..    : bid levels — 16 bytes each (bidPrice + bidQuantity)
+///                      then ask levels — 16 bytes each (askPrice + askQuantity)
+///
+/// **Allocation policy.** `decode(...)` re-wraps one of two pre-allocated
+/// flyweights (`BookDeltaFlyweight`, `BookChangedFlyweight`) over the
+/// caller's buffer and invokes the appropriate `MatchingEventListener`
+/// callback. Zero allocation per decoded event on the standby relay-drain
+/// thread (T-0110 §6).
+///
+/// **Thread safety.** Not safe for concurrent use. One codec per encoding
+/// thread (primary's `BookChangeConsumer`) and one per decoding thread
+/// (standby's `RelayMatchingEventConsumer`).
+<span class="fc" id="L55">public final class MatchingEventCodec {</span>
+
+    /// Sub-type byte for `BookDelta` payloads.
+    public static final byte SUBTYPE_BOOK_DELTA = 0x01;
+    /// Sub-type byte for `BookChanged` payloads.
+    public static final byte SUBTYPE_BOOK_CHANGED = 0x02;
+    /// Sub-type byte for `Trade` payloads (reserved, not yet implemented).
+    public static final byte SUBTYPE_TRADE = 0x03;
+    /// Sub-type byte for `SecurityState` payloads (reserved).
+    public static final byte SUBTYPE_SECURITY_STATE = 0x04;
+    /// Sub-type byte for `SystemEvent` payloads (reserved).
+    public static final byte SUBTYPE_SYSTEM_EVENT = 0x05;
+
+    /// Fixed prefix length for a `BookDelta` body (subType + instrumentId
+    /// + seq + entryCount).
+    public static final int BOOK_DELTA_HEADER_BYTES = 1 + 4 + 8 + 2;
+    /// Per-entry length inside a `BookDelta` body: `side(1) + updateAction(1)
+    /// + orderCount(2) + price(8) + quantity(8) = 20 bytes`. Matches the
+    /// retired `DeltaEncoder.SEG2_ENTRY_BYTES` layout.
+    public static final int BOOK_DELTA_ENTRY_BYTES = 20;
+
+    /// Fixed prefix length for a `BookChanged` body (subType + instrumentId
+    /// + seq + bidLevelCount + askLevelCount).
+    public static final int BOOK_CHANGED_HEADER_BYTES = 1 + 4 + 8 + 2 + 2;
+    /// Per-level length inside a `BookChanged` body (price + quantity).
+    public static final int BOOK_CHANGED_LEVEL_BYTES = 16;
+
+    /// Fixed length of a `SecurityState` body (T-0035 sub-scope A):
+    /// `subType:1 | instrumentId:4 | tradingStateOrdinal:1 | reasonCode:4
+    ///  | eventTimeNanos:8`.
+    public static final int SECURITY_STATE_BODY_BYTES = 1 + 4 + 1 + 4 + 8;
+
+    /// Fixed length of a `Trade` body (T-0116):
+    /// `subType:1 | instrumentId:4 | tradeId:8 | price:8 | quantity:8
+    ///  | aggressorIsBuy:1 | executionTimeNanos:8` = 38 bytes.
+    public static final int TRADE_BODY_BYTES = 1 + 4 + 8 + 8 + 8 + 1 + 8;
+
+    /// Fixed length of a `SystemEvent` body (T-0117):
+    /// `subType:1 | eventCode:4 | eventTimeNanos:8` = 13 bytes. No
+    /// instrumentId — system events are venue-wide.
+    public static final int SYSTEM_EVENT_BODY_BYTES = 1 + 4 + 8;
+
+<span class="fc" id="L97">    private static final byte[] EMPTY_BODY = new byte[0];</span>
+
+<span class="fc" id="L99">    private static final TradingState[] TRADING_STATES =</span>
+<span class="fc" id="L100">            TradingState.values();</span>
+
+<span class="fc" id="L102">    private final BookDeltaFlyweight bookDeltaFlyweight = new BookDeltaFlyweight();</span>
+<span class="fc" id="L103">    private final BookChangedFlyweight bookChangedFlyweight = new BookChangedFlyweight();</span>
+
+    /// Returns the maximum encoded size of a `BookDelta` body with up to
+    /// `maxEntries` per-level entries.
+    ///
+    /// @param maxEntries the maximum entry count
+    /// @return the maximum body length in bytes
+    public static int bookDeltaMaxSize(final int maxEntries) {
+<span class="fc" id="L111">        return BOOK_DELTA_HEADER_BYTES + maxEntries * BOOK_DELTA_ENTRY_BYTES;</span>
+    }
+
+    /// Returns the maximum encoded size of a `BookChanged` body with up to
+    /// `maxDepth` levels on each side.
+    ///
+    /// @param maxDepth the maximum per-side depth
+    /// @return the maximum body length in bytes
+    public static int bookChangedMaxSize(final int maxDepth) {
+<span class="fc" id="L120">        return BOOK_CHANGED_HEADER_BYTES + 2 * maxDepth * BOOK_CHANGED_LEVEL_BYTES;</span>
+    }
+
+    /// Encodes a `BookDelta` into `out` starting at `offset`. Returns the
+    /// number of bytes written.
+    ///
+    /// @param delta  the delta to encode
+    /// @param out    the output buffer
+    /// @param offset the start offset within `out`
+    /// @return number of bytes written
+    public int encodeBookDelta(final BookDelta delta, final byte[] out, final int offset) {
+<span class="fc" id="L131">        int entryCount = delta.entryCount();</span>
+<span class="fc" id="L132">        int off = offset;</span>
+<span class="fc" id="L133">        out[off++] = SUBTYPE_BOOK_DELTA;</span>
+<span class="fc" id="L134">        writeIntBE(out, off, delta.instrumentId());</span>
+<span class="fc" id="L135">        off += 4;</span>
+<span class="fc" id="L136">        writeLongBE(out, off, delta.sequenceNumber());</span>
+<span class="fc" id="L137">        off += 8;</span>
+<span class="fc" id="L138">        writeShortBE(out, off, (short) entryCount);</span>
+<span class="fc" id="L139">        off += 2;</span>
+<span class="fc bfc" id="L140" title="All 2 branches covered.">        for (int i = 0; i &lt; entryCount; i++) {</span>
+<span class="fc" id="L141">            out[off] = (byte) delta.side(i);</span>
+<span class="fc" id="L142">            out[off + 1] = (byte) delta.updateAction(i);</span>
+<span class="fc" id="L143">            writeShortBE(out, off + 2, (short) delta.orderCount(i));</span>
+<span class="fc" id="L144">            writeLongBE(out, off + 4, delta.price(i));</span>
+<span class="fc" id="L145">            writeLongBE(out, off + 12, delta.quantity(i));</span>
+<span class="fc" id="L146">            off += BOOK_DELTA_ENTRY_BYTES;</span>
+        }
+<span class="fc" id="L148">        return off - offset;</span>
+    }
+
+    /// Encodes a `BookChanged` into `out` starting at `offset`. Returns the
+    /// number of bytes written.
+    ///
+    /// @param book   the snapshot to encode
+    /// @param out    the output buffer
+    /// @param offset the start offset within `out`
+    /// @return number of bytes written
+    public int encodeBookChanged(final BookChanged book, final byte[] out, final int offset) {
+<span class="fc" id="L159">        int bidCount = book.bidLevelCount();</span>
+<span class="fc" id="L160">        int askCount = book.askLevelCount();</span>
+<span class="fc" id="L161">        int off = offset;</span>
+<span class="fc" id="L162">        out[off++] = SUBTYPE_BOOK_CHANGED;</span>
+<span class="fc" id="L163">        writeIntBE(out, off, book.instrumentId());</span>
+<span class="fc" id="L164">        off += 4;</span>
+<span class="fc" id="L165">        writeLongBE(out, off, book.sequenceNumber());</span>
+<span class="fc" id="L166">        off += 8;</span>
+<span class="fc" id="L167">        writeShortBE(out, off, (short) bidCount);</span>
+<span class="fc" id="L168">        off += 2;</span>
+<span class="fc" id="L169">        writeShortBE(out, off, (short) askCount);</span>
+<span class="fc" id="L170">        off += 2;</span>
+<span class="fc bfc" id="L171" title="All 2 branches covered.">        for (int i = 0; i &lt; bidCount; i++) {</span>
+<span class="fc" id="L172">            writeLongBE(out, off, book.bidPrice(i));</span>
+<span class="fc" id="L173">            writeLongBE(out, off + 8, book.bidQuantity(i));</span>
+<span class="fc" id="L174">            off += BOOK_CHANGED_LEVEL_BYTES;</span>
+        }
+<span class="fc bfc" id="L176" title="All 2 branches covered.">        for (int i = 0; i &lt; askCount; i++) {</span>
+<span class="fc" id="L177">            writeLongBE(out, off, book.askPrice(i));</span>
+<span class="fc" id="L178">            writeLongBE(out, off + 8, book.askQuantity(i));</span>
+<span class="fc" id="L179">            off += BOOK_CHANGED_LEVEL_BYTES;</span>
+        }
+<span class="fc" id="L181">        return off - offset;</span>
+    }
+
+    /// Encodes a `Trade` event into `out` starting at `offset`. Returns the
+    /// number of bytes written (always `TRADE_BODY_BYTES`). T-0116 wire format:
+    /// `subType:1 | instrumentId:4 | tradeId:8 | price:8 | quantity:8
+    ///  | aggressorIsBuy:1 | executionTimeNanos:8` = 38 bytes.
+    ///
+    /// @param instrumentId        the instrument that traded
+    /// @param tradeId             venue-unique trade identifier
+    /// @param price               execution price (fixed-point × 10,000)
+    /// @param quantity            executed quantity
+    /// @param aggressorIsBuy      `true` if the buy side was the aggressor
+    /// @param executionTimeNanos  venue-side execution timestamp
+    /// @param out                 the output buffer
+    /// @param offset              the start offset within `out`
+    /// @return number of bytes written
+    public int encodeTrade(final int instrumentId,
+                            final long tradeId,
+                            final long price,
+                            final long quantity,
+                            final boolean aggressorIsBuy,
+                            final long executionTimeNanos,
+                            final byte[] out, final int offset) {
+<span class="fc" id="L205">        int off = offset;</span>
+<span class="fc" id="L206">        out[off++] = SUBTYPE_TRADE;</span>
+<span class="fc" id="L207">        writeIntBE(out, off, instrumentId);</span>
+<span class="fc" id="L208">        off += 4;</span>
+<span class="fc" id="L209">        writeLongBE(out, off, tradeId);</span>
+<span class="fc" id="L210">        off += 8;</span>
+<span class="fc" id="L211">        writeLongBE(out, off, price);</span>
+<span class="fc" id="L212">        off += 8;</span>
+<span class="fc" id="L213">        writeLongBE(out, off, quantity);</span>
+<span class="fc" id="L214">        off += 8;</span>
+<span class="fc bfc" id="L215" title="All 2 branches covered.">        out[off++] = (byte) (aggressorIsBuy ? 1 : 0);</span>
+<span class="fc" id="L216">        writeLongBE(out, off, executionTimeNanos);</span>
+<span class="fc" id="L217">        off += 8;</span>
+<span class="fc" id="L218">        return off - offset;</span>
+    }
+
+    /// Encodes a `SystemEvent` into `out` starting at `offset`. Returns
+    /// the number of bytes written (always `SYSTEM_EVENT_BODY_BYTES`).
+    /// T-0117 wire format: `subType:1 | eventCode:4 | eventTimeNanos:8`.
+    /// SBE SystemEventCode semantics: `1=SESSION_START, 2=SESSION_END,
+    /// 3=MARKET_OPEN, 4=MARKET_CLOSE, 5=MARKET_STATE_CHANGE`.
+    ///
+    /// @param eventCode      the system-event code
+    /// @param eventTimeNanos venue-side timestamp
+    /// @param out            the output buffer
+    /// @param offset         the start offset within `out`
+    /// @return number of bytes written
+    public int encodeSystemEvent(final int eventCode, final long eventTimeNanos,
+                                  final byte[] out, final int offset) {
+<span class="fc" id="L234">        int off = offset;</span>
+<span class="fc" id="L235">        out[off++] = SUBTYPE_SYSTEM_EVENT;</span>
+<span class="fc" id="L236">        writeIntBE(out, off, eventCode);</span>
+<span class="fc" id="L237">        off += 4;</span>
+<span class="fc" id="L238">        writeLongBE(out, off, eventTimeNanos);</span>
+<span class="fc" id="L239">        off += 8;</span>
+<span class="fc" id="L240">        return off - offset;</span>
+    }
+
+    /// Encodes a `SecurityState` event into `out` starting at `offset`. Returns
+    /// the number of bytes written (always `SECURITY_STATE_BODY_BYTES`).
+    /// T-0035 sub-scope A wire format:
+    /// `subType:1 | instrumentId:4 | tradingStateOrdinal:1 | reasonCode:4
+    ///  | eventTimeNanos:8`.
+    ///
+    /// @param instrumentId    the affected instrument
+    /// @param state           the new trading state (ordinal encoded as 1 byte;
+    ///                        the `TradingState` enum has 10 values, fits in a byte)
+    /// @param reasonCode      reason code; `0` if none
+    /// @param eventTimeNanos  venue-side timestamp
+    /// @param out             the output buffer
+    /// @param offset          the start offset within `out`
+    /// @return number of bytes written
+    public int encodeSecurityState(final int instrumentId,
+                                   final TradingState state,
+                                   final int reasonCode,
+                                   final long eventTimeNanos,
+                                   final byte[] out, final int offset) {
+<span class="fc" id="L262">        int off = offset;</span>
+<span class="fc" id="L263">        out[off++] = SUBTYPE_SECURITY_STATE;</span>
+<span class="fc" id="L264">        writeIntBE(out, off, instrumentId);</span>
+<span class="fc" id="L265">        off += 4;</span>
+<span class="fc" id="L266">        out[off++] = (byte) state.ordinal();</span>
+<span class="fc" id="L267">        writeIntBE(out, off, reasonCode);</span>
+<span class="fc" id="L268">        off += 4;</span>
+<span class="fc" id="L269">        writeLongBE(out, off, eventTimeNanos);</span>
+<span class="fc" id="L270">        off += 8;</span>
+<span class="fc" id="L271">        return off - offset;</span>
+    }
+
+    /// Decodes the body at `in[offset..offset+length)` and dispatches the
+    /// event to the appropriate `MatchingEventListener` callback. The body
+    /// references handed to the listener are flyweights and are valid only
+    /// for the duration of the `decode` call.
+    ///
+    /// @param in     the input buffer
+    /// @param offset the start offset within `in`
+    /// @param length the body length in bytes
+    /// @param target the listener invoked once with the decoded event
+    /// @throws IllegalArgumentException if the sub-type byte is unknown or
+    ///         the buffer is shorter than the fixed prefix for the sub-type
+    public void decode(final byte[] in, final int offset, final int length,
+                       final MatchingEventListener target) {
+<span class="fc" id="L287">        Objects.requireNonNull(in, &quot;in&quot;);</span>
+<span class="fc" id="L288">        Objects.requireNonNull(target, &quot;target&quot;);</span>
+<span class="pc bpc" id="L289" title="1 of 2 branches missed.">        if (length &lt; 1) {</span>
+<span class="nc" id="L290">            throw new IllegalArgumentException(&quot;matching-event body too short: &quot; + length);</span>
+        }
+<span class="fc" id="L292">        byte subType = in[offset];</span>
+<span class="fc bfc" id="L293" title="All 6 branches covered.">        switch (subType) {</span>
+            case SUBTYPE_BOOK_DELTA -&gt; {
+<span class="fc bfc" id="L295" title="All 2 branches covered.">                if (length &lt; BOOK_DELTA_HEADER_BYTES) {</span>
+<span class="fc" id="L296">                    throw new IllegalArgumentException(</span>
+                            &quot;BookDelta body too short: &quot; + length);
+                }
+<span class="fc" id="L299">                bookDeltaFlyweight.wrap(in, offset);</span>
+<span class="fc" id="L300">                target.onBookDelta(bookDeltaFlyweight.instrumentId(), bookDeltaFlyweight);</span>
+<span class="fc" id="L301">            }</span>
+            case SUBTYPE_BOOK_CHANGED -&gt; {
+<span class="pc bpc" id="L303" title="1 of 2 branches missed.">                if (length &lt; BOOK_CHANGED_HEADER_BYTES) {</span>
+<span class="nc" id="L304">                    throw new IllegalArgumentException(</span>
+                            &quot;BookChanged body too short: &quot; + length);
+                }
+<span class="fc" id="L307">                bookChangedFlyweight.wrap(in, offset);</span>
+<span class="fc" id="L308">                target.onBookChanged(bookChangedFlyweight.instrumentId(), bookChangedFlyweight);</span>
+<span class="fc" id="L309">            }</span>
+            case SUBTYPE_SECURITY_STATE -&gt; {
+<span class="fc bfc" id="L311" title="All 2 branches covered.">                if (length &lt; SECURITY_STATE_BODY_BYTES) {</span>
+<span class="fc" id="L312">                    throw new IllegalArgumentException(</span>
+                            &quot;SecurityState body too short: &quot; + length);
+                }
+<span class="fc" id="L315">                final int instrumentId = readIntBE(in, offset + 1);</span>
+<span class="fc" id="L316">                final int stateOrdinal = in[offset + 5] &amp; 0xFF;</span>
+<span class="pc bpc" id="L317" title="1 of 2 branches missed.">                if (stateOrdinal &gt;= TRADING_STATES.length) {</span>
+<span class="nc" id="L318">                    throw new IllegalArgumentException(</span>
+                            &quot;SecurityState ordinal out of range: &quot; + stateOrdinal);
+                }
+<span class="fc" id="L321">                final TradingState state = TRADING_STATES[stateOrdinal];</span>
+<span class="fc" id="L322">                final int reasonCode = readIntBE(in, offset + 6);</span>
+<span class="fc" id="L323">                final long eventTimeNanos = readLongBE(in, offset + 10);</span>
+<span class="fc" id="L324">                target.onSecurityState(instrumentId, state, reasonCode, eventTimeNanos);</span>
+<span class="fc" id="L325">            }</span>
+            case SUBTYPE_TRADE -&gt; {
+<span class="fc bfc" id="L327" title="All 2 branches covered.">                if (length &lt; TRADE_BODY_BYTES) {</span>
+<span class="fc" id="L328">                    throw new IllegalArgumentException(</span>
+                            &quot;Trade body too short: &quot; + length);
+                }
+<span class="fc" id="L331">                final int instrumentId = readIntBE(in, offset + 1);</span>
+<span class="fc" id="L332">                final long tradeId = readLongBE(in, offset + 5);</span>
+<span class="fc" id="L333">                final long price = readLongBE(in, offset + 13);</span>
+<span class="fc" id="L334">                final long quantity = readLongBE(in, offset + 21);</span>
+<span class="fc bfc" id="L335" title="All 2 branches covered.">                final boolean aggressorIsBuy = in[offset + 29] != 0;</span>
+<span class="fc" id="L336">                final long executionTimeNanos = readLongBE(in, offset + 30);</span>
+<span class="fc" id="L337">                target.onTrade(instrumentId, tradeId, price, quantity,</span>
+                        aggressorIsBuy, executionTimeNanos);
+<span class="fc" id="L339">            }</span>
+            case SUBTYPE_SYSTEM_EVENT -&gt; {
+<span class="fc bfc" id="L341" title="All 2 branches covered.">                if (length &lt; SYSTEM_EVENT_BODY_BYTES) {</span>
+<span class="fc" id="L342">                    throw new IllegalArgumentException(</span>
+                            &quot;SystemEvent body too short: &quot; + length);
+                }
+<span class="fc" id="L345">                final int eventCode = readIntBE(in, offset + 1);</span>
+<span class="fc" id="L346">                final long eventTimeNanos = readLongBE(in, offset + 5);</span>
+<span class="fc" id="L347">                target.onSystemEvent(eventCode, eventTimeNanos);</span>
+<span class="fc" id="L348">            }</span>
+<span class="fc" id="L349">            default -&gt; throw new IllegalArgumentException(</span>
+                    &quot;unknown matching-event sub-type: 0x&quot;
+<span class="fc" id="L351">                            + Integer.toHexString(subType &amp; 0xFF));</span>
+        }
+<span class="fc" id="L353">    }</span>
+
+    /// Test-only: returns the pre-allocated `BookDelta` flyweight used by
+    /// the last `decode` call. Useful for unit tests that need to inspect
+    /// the flyweight outside of a listener callback. Not for production use.
+    ///
+    /// @return the flyweight
+    BookDelta lastDecodedBookDelta() {
+<span class="nc" id="L361">        return bookDeltaFlyweight;</span>
+    }
+
+    /// Test-only: returns the pre-allocated `BookChanged` flyweight used
+    /// by the last `decode` call.
+    ///
+    /// @return the flyweight
+    BookChanged lastDecodedBookChanged() {
+<span class="nc" id="L369">        return bookChangedFlyweight;</span>
+    }
+
+    // ------------------------------------------------------------------
+    // Big-endian primitive read / write helpers
+    // ------------------------------------------------------------------
+
+    private static void writeIntBE(final byte[] buf, final int off, final int value) {
+<span class="fc" id="L377">        buf[off] = (byte) (value &gt;&gt;&gt; 24);</span>
+<span class="fc" id="L378">        buf[off + 1] = (byte) (value &gt;&gt;&gt; 16);</span>
+<span class="fc" id="L379">        buf[off + 2] = (byte) (value &gt;&gt;&gt; 8);</span>
+<span class="fc" id="L380">        buf[off + 3] = (byte) value;</span>
+<span class="fc" id="L381">    }</span>
+
+    private static int readIntBE(final byte[] buf, final int off) {
+<span class="fc" id="L384">        return ((buf[off] &amp; 0xFF) &lt;&lt; 24)</span>
+                | ((buf[off + 1] &amp; 0xFF) &lt;&lt; 16)
+                | ((buf[off + 2] &amp; 0xFF) &lt;&lt; 8)
+                | (buf[off + 3] &amp; 0xFF);
+    }
+
+    private static void writeShortBE(final byte[] buf, final int off, final short value) {
+<span class="fc" id="L391">        buf[off] = (byte) (value &gt;&gt;&gt; 8);</span>
+<span class="fc" id="L392">        buf[off + 1] = (byte) value;</span>
+<span class="fc" id="L393">    }</span>
+
+    private static int readShortBE(final byte[] buf, final int off) {
+<span class="fc" id="L396">        return (((buf[off] &amp; 0xFF) &lt;&lt; 8) | (buf[off + 1] &amp; 0xFF)) &amp; 0xFFFF;</span>
+    }
+
+    private static void writeLongBE(final byte[] buf, final int off, final long value) {
+<span class="fc" id="L400">        buf[off] = (byte) (value &gt;&gt;&gt; 56);</span>
+<span class="fc" id="L401">        buf[off + 1] = (byte) (value &gt;&gt;&gt; 48);</span>
+<span class="fc" id="L402">        buf[off + 2] = (byte) (value &gt;&gt;&gt; 40);</span>
+<span class="fc" id="L403">        buf[off + 3] = (byte) (value &gt;&gt;&gt; 32);</span>
+<span class="fc" id="L404">        buf[off + 4] = (byte) (value &gt;&gt;&gt; 24);</span>
+<span class="fc" id="L405">        buf[off + 5] = (byte) (value &gt;&gt;&gt; 16);</span>
+<span class="fc" id="L406">        buf[off + 6] = (byte) (value &gt;&gt;&gt; 8);</span>
+<span class="fc" id="L407">        buf[off + 7] = (byte) value;</span>
+<span class="fc" id="L408">    }</span>
+
+    private static long readLongBE(final byte[] buf, final int off) {
+<span class="fc" id="L411">        return ((long) (buf[off] &amp; 0xFF) &lt;&lt; 56)</span>
+                | ((long) (buf[off + 1] &amp; 0xFF) &lt;&lt; 48)
+                | ((long) (buf[off + 2] &amp; 0xFF) &lt;&lt; 40)
+                | ((long) (buf[off + 3] &amp; 0xFF) &lt;&lt; 32)
+                | ((long) (buf[off + 4] &amp; 0xFF) &lt;&lt; 24)
+                | ((long) (buf[off + 5] &amp; 0xFF) &lt;&lt; 16)
+                | ((long) (buf[off + 6] &amp; 0xFF) &lt;&lt; 8)
+                | ((long) (buf[off + 7] &amp; 0xFF));
+    }
+
+    // ------------------------------------------------------------------
+    // Flyweights
+    // ------------------------------------------------------------------
+
+    /// Read-only flyweight over the `BookDelta` body. Reusable; `wrap`
+    /// before each read cycle.
+<span class="fc" id="L427">    private static final class BookDeltaFlyweight implements BookDelta {</span>
+<span class="fc" id="L428">        private byte[] buf = EMPTY_BODY;</span>
+        private int offset;
+
+        void wrap(final byte[] bufArg, final int offsetArg) {
+<span class="fc" id="L432">            this.buf = bufArg;</span>
+<span class="fc" id="L433">            this.offset = offsetArg;</span>
+<span class="fc" id="L434">        }</span>
+
+<span class="fc" id="L436">        @Override public int instrumentId() { return readIntBE(buf, offset + 1); }</span>
+<span class="fc" id="L437">        @Override public long sequenceNumber() { return readLongBE(buf, offset + 5); }</span>
+<span class="fc" id="L438">        @Override public int entryCount() { return readShortBE(buf, offset + 13); }</span>
+        @Override public int side(final int entry) {
+<span class="fc" id="L440">            return buf[entryOffset(entry)] &amp; 0xFF;</span>
+        }
+        @Override public int updateAction(final int entry) {
+<span class="fc" id="L443">            return buf[entryOffset(entry) + 1] &amp; 0xFF;</span>
+        }
+        @Override public int orderCount(final int entry) {
+<span class="fc" id="L446">            return readShortBE(buf, entryOffset(entry) + 2);</span>
+        }
+        @Override public long price(final int entry) {
+<span class="fc" id="L449">            return readLongBE(buf, entryOffset(entry) + 4);</span>
+        }
+        @Override public long quantity(final int entry) {
+<span class="fc" id="L452">            return readLongBE(buf, entryOffset(entry) + 12);</span>
+        }
+
+        private int entryOffset(final int entry) {
+<span class="fc" id="L456">            return offset + BOOK_DELTA_HEADER_BYTES + entry * BOOK_DELTA_ENTRY_BYTES;</span>
+        }
+    }
+
+    /// Read-only flyweight over the `BookChanged` body. Reusable; `wrap`
+    /// before each read cycle.
+<span class="fc" id="L462">    private static final class BookChangedFlyweight implements BookChanged {</span>
+<span class="fc" id="L463">        private byte[] buf = EMPTY_BODY;</span>
+        private int offset;
+
+        void wrap(final byte[] bufArg, final int offsetArg) {
+<span class="fc" id="L467">            this.buf = bufArg;</span>
+<span class="fc" id="L468">            this.offset = offsetArg;</span>
+<span class="fc" id="L469">        }</span>
+
+<span class="fc" id="L471">        @Override public int instrumentId() { return readIntBE(buf, offset + 1); }</span>
+<span class="fc" id="L472">        @Override public long sequenceNumber() { return readLongBE(buf, offset + 5); }</span>
+<span class="fc" id="L473">        @Override public int bidLevelCount() { return readShortBE(buf, offset + 13); }</span>
+<span class="fc" id="L474">        @Override public int askLevelCount() { return readShortBE(buf, offset + 15); }</span>
+
+        @Override public long bidPrice(final int level) {
+<span class="fc" id="L477">            return readLongBE(buf, bidLevelOffset(level));</span>
+        }
+        @Override public long bidQuantity(final int level) {
+<span class="fc" id="L480">            return readLongBE(buf, bidLevelOffset(level) + 8);</span>
+        }
+        @Override public long askPrice(final int level) {
+<span class="fc" id="L483">            return readLongBE(buf, askLevelOffset(level));</span>
+        }
+        @Override public long askQuantity(final int level) {
+<span class="fc" id="L486">            return readLongBE(buf, askLevelOffset(level) + 8);</span>
+        }
+
+        private int bidLevelOffset(final int level) {
+<span class="fc" id="L490">            return offset + BOOK_CHANGED_HEADER_BYTES + level * BOOK_CHANGED_LEVEL_BYTES;</span>
+        }
+
+        private int askLevelOffset(final int level) {
+<span class="fc" id="L494">            return bidLevelOffset(bidLevelCount()) + level * BOOK_CHANGED_LEVEL_BYTES;</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CoordinatorLeaseManager.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.coordinator</a> &gt; <span class="el_source">CoordinatorLeaseManager.java</span></div><h1>CoordinatorLeaseManager.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.coordinator;
+
+import java.time.Duration;
+import java.util.Optional;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.orchestrator.etcd.EtcdCoordinatorLease;
+
+/// Lifecycle wrapper around [EtcdCoordinatorLease].
+///
+/// On [#start()], runs an acquire-loop on a background thread: if the
+/// lease is unclaimed, tries to acquire; on success, starts a renew-loop
+/// that calls `keepAliveOnce` every `ttlSeconds / 3`. The wrapper exposes
+/// [#isActive()] for the rest of the coordinator's code to check whether
+/// it is the authoritative coordinator.
+///
+/// On lease loss (renew fails — partition, GC pause, etcd outage) the
+/// wrapper marks itself inactive, calls the optional [#onLost] callback,
+/// and re-enters the acquire-loop.
+///
+/// **State machine** (also per design.md §3.1):
+///
+/// ```
+///     STANDBY  ── tryAcquire succeeds ──▶  ACTIVE
+///     STANDBY  ◀── tryAcquire fails  ──────────── (keep polling)
+///     ACTIVE   ── keepAlive fails ──▶ STANDBY    (acquire-loop resumes)
+/// ```
+///
+/// Thread safety: [#isActive()] and [#currentHolder()] are safe to call
+/// from any thread; internal state is guarded by atomic / volatile.
+public final class CoordinatorLeaseManager implements AutoCloseable {
+
+<span class="nc" id="L42">    private static final Logger log = LoggerFactory.getLogger(CoordinatorLeaseManager.class);</span>
+
+    private final EtcdCoordinatorLease lease;
+    private final String coordinatorId;
+    private final long ttlSeconds;
+    private final long renewIntervalSeconds;
+    private final long acquirePollIntervalMillis;
+    private final Runnable onAcquired;
+    private final Runnable onLost;
+
+<span class="nc" id="L52">    private final AtomicBoolean running = new AtomicBoolean(false);</span>
+<span class="nc" id="L53">    private volatile boolean active = false;</span>
+<span class="nc" id="L54">    private volatile long currentLeaseId = -1L;</span>
+
+    private @Nullable ScheduledExecutorService scheduler;
+    private @Nullable ScheduledFuture&lt;?&gt; renewFuture;
+    private @Nullable Thread acquireThread;
+
+    public CoordinatorLeaseManager(final EtcdCoordinatorLease leaseArg,
+                                     final String coordinatorIdArg,
+                                     final long ttlSecondsArg,
+                                     final Runnable onAcquiredArg,
+<span class="nc" id="L64">                                     final Runnable onLostArg) {</span>
+<span class="nc" id="L65">        this.lease = leaseArg;</span>
+<span class="nc" id="L66">        this.coordinatorId = coordinatorIdArg;</span>
+<span class="nc" id="L67">        this.ttlSeconds = ttlSecondsArg;</span>
+<span class="nc" id="L68">        this.renewIntervalSeconds = Math.max(1, ttlSecondsArg / 3);</span>
+<span class="nc" id="L69">        this.acquirePollIntervalMillis = Math.max(100, ttlSecondsArg * 100L);</span>
+<span class="nc" id="L70">        this.onAcquired = onAcquiredArg;</span>
+<span class="nc" id="L71">        this.onLost = onLostArg;</span>
+<span class="nc" id="L72">    }</span>
+
+    /// Starts the acquire-loop. Returns immediately; readiness is signaled
+    /// via [#isActive()] (poll) or the `onAcquired` callback.
+    public void start() {
+<span class="nc bnc" id="L77" title="All 2 branches missed.">        if (!running.compareAndSet(false, true)) {</span>
+<span class="nc" id="L78">            return;</span>
+        }
+<span class="nc" id="L80">        scheduler = Executors.newSingleThreadScheduledExecutor(r -&gt; {</span>
+<span class="nc" id="L81">            Thread t = new Thread(r, &quot;coordinator-lease-renew-&quot; + coordinatorId);</span>
+<span class="nc" id="L82">            t.setDaemon(true);</span>
+<span class="nc" id="L83">            return t;</span>
+        });
+<span class="nc" id="L85">        acquireThread = new Thread(this::acquireLoop, &quot;coordinator-lease-acquire-&quot; + coordinatorId);</span>
+<span class="nc" id="L86">        acquireThread.setDaemon(true);</span>
+<span class="nc" id="L87">        acquireThread.start();</span>
+<span class="nc" id="L88">    }</span>
+
+    public boolean isActive() {
+<span class="nc" id="L91">        return active;</span>
+    }
+
+    public Optional&lt;String&gt; currentHolder() {
+<span class="nc" id="L95">        return lease.currentHolder();</span>
+    }
+
+    public String coordinatorId() {
+<span class="nc" id="L99">        return coordinatorId;</span>
+    }
+
+    @Override
+    public void close() {
+<span class="nc bnc" id="L104" title="All 2 branches missed.">        if (!running.compareAndSet(true, false)) {</span>
+<span class="nc" id="L105">            return;</span>
+        }
+<span class="nc" id="L107">        ScheduledFuture&lt;?&gt; f = renewFuture;</span>
+<span class="nc bnc" id="L108" title="All 2 branches missed.">        if (f != null) {</span>
+<span class="nc" id="L109">            f.cancel(true);</span>
+        }
+<span class="nc" id="L111">        ScheduledExecutorService s = scheduler;</span>
+<span class="nc bnc" id="L112" title="All 2 branches missed.">        if (s != null) {</span>
+<span class="nc" id="L113">            s.shutdownNow();</span>
+        }
+<span class="nc" id="L115">        Thread t = acquireThread;</span>
+<span class="nc bnc" id="L116" title="All 2 branches missed.">        if (t != null) {</span>
+<span class="nc" id="L117">            t.interrupt();</span>
+        }
+<span class="nc bnc" id="L119" title="All 4 branches missed.">        if (active &amp;&amp; currentLeaseId &gt;= 0) {</span>
+<span class="nc" id="L120">            lease.revoke(currentLeaseId);</span>
+        }
+<span class="nc" id="L122">        active = false;</span>
+<span class="nc" id="L123">        currentLeaseId = -1L;</span>
+<span class="nc" id="L124">    }</span>
+
+    private void acquireLoop() {
+<span class="nc bnc" id="L127" title="All 2 branches missed.">        while (running.get()) {</span>
+<span class="nc bnc" id="L128" title="All 2 branches missed.">            if (active) {</span>
+                // Already active — renew-loop handles transitions out of
+                // ACTIVE; just sleep until something changes.
+<span class="nc" id="L131">                LockSupport.parkNanos(Duration.ofMillis(acquirePollIntervalMillis).toNanos());</span>
+<span class="nc" id="L132">                continue;</span>
+            }
+            try {
+<span class="nc" id="L135">                Optional&lt;Long&gt; acquired = lease.tryAcquire(coordinatorId);</span>
+<span class="nc bnc" id="L136" title="All 2 branches missed.">                if (acquired.isPresent()) {</span>
+<span class="nc" id="L137">                    currentLeaseId = acquired.get();</span>
+<span class="nc" id="L138">                    active = true;</span>
+<span class="nc" id="L139">                    scheduleRenew();</span>
+                    try {
+<span class="nc" id="L141">                        onAcquired.run();</span>
+<span class="nc" id="L142">                    } catch (RuntimeException e) {</span>
+<span class="nc" id="L143">                        log.warn(&quot;onAcquired callback threw: {}&quot;, e.getMessage(), e);</span>
+<span class="nc" id="L144">                    }</span>
+                } else {
+<span class="nc" id="L146">                    LockSupport.parkNanos(</span>
+<span class="nc" id="L147">                        Duration.ofMillis(acquirePollIntervalMillis).toNanos());</span>
+                }
+<span class="nc" id="L149">            } catch (RuntimeException e) {</span>
+<span class="nc" id="L150">                log.warn(&quot;acquire attempt failed: {}&quot;, e.getMessage());</span>
+<span class="nc" id="L151">                LockSupport.parkNanos(</span>
+<span class="nc" id="L152">                    Duration.ofMillis(acquirePollIntervalMillis).toNanos());</span>
+<span class="nc" id="L153">            }</span>
+        }
+<span class="nc" id="L155">    }</span>
+
+    private void scheduleRenew() {
+<span class="nc" id="L158">        ScheduledExecutorService s = scheduler;</span>
+<span class="nc bnc" id="L159" title="All 2 branches missed.">        if (s == null) {</span>
+<span class="nc" id="L160">            return;</span>
+        }
+<span class="nc" id="L162">        renewFuture = s.scheduleAtFixedRate(</span>
+            this::tickRenew, renewIntervalSeconds, renewIntervalSeconds, TimeUnit.SECONDS);
+<span class="nc" id="L164">    }</span>
+
+    private void tickRenew() {
+<span class="nc" id="L167">        long leaseId = currentLeaseId;</span>
+<span class="nc bnc" id="L168" title="All 2 branches missed.">        if (leaseId &lt; 0) {</span>
+<span class="nc" id="L169">            return;</span>
+        }
+        boolean ok;
+        try {
+<span class="nc" id="L173">            ok = lease.keepAliveOnce(leaseId);</span>
+<span class="nc" id="L174">        } catch (RuntimeException e) {</span>
+<span class="nc" id="L175">            log.warn(&quot;keepAlive threw: {}&quot;, e.getMessage());</span>
+<span class="nc" id="L176">            ok = false;</span>
+<span class="nc" id="L177">        }</span>
+<span class="nc bnc" id="L178" title="All 2 branches missed.">        if (!ok) {</span>
+<span class="nc" id="L179">            log.warn(&quot;Coordinator lease lost (leaseId={}); transitioning to STANDBY&quot;, leaseId);</span>
+<span class="nc" id="L180">            active = false;</span>
+<span class="nc" id="L181">            currentLeaseId = -1L;</span>
+<span class="nc" id="L182">            ScheduledFuture&lt;?&gt; f = renewFuture;</span>
+<span class="nc bnc" id="L183" title="All 2 branches missed.">            if (f != null) {</span>
+<span class="nc" id="L184">                f.cancel(false);</span>
+            }
+            try {
+<span class="nc" id="L187">                onLost.run();</span>
+<span class="nc" id="L188">            } catch (RuntimeException e) {</span>
+<span class="nc" id="L189">                log.warn(&quot;onLost callback threw: {}&quot;, e.getMessage(), e);</span>
+<span class="nc" id="L190">            }</span>
+            // Acquire-loop notices active=false on its next iteration and
+            // resumes polling.
+        }
+<span class="nc" id="L194">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

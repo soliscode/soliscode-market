@@ -1,0 +1,208 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>OrderIdAllocator.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">OrderIdAllocator.java</span></div><h1>OrderIdAllocator.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/// Venue-wide allocator for the lower-48-bit counter portion of an
+/// [`orderId`][long] (ADR 022).
+///
+/// The legacy per-`SessionHandler` `orderCounter` resets to zero on every
+/// process restart, allowing two processes to issue identical `orderId`
+/// values for the same recycled `sessionId`. This class moves the counter
+/// to a venue-global, persistent allocator: every post-restart counter is
+/// strictly greater than every pre-restart counter, so no two `orderId`s
+/// collide across the venue's lifetime.
+///
+/// Persistence uses a forward-buffered watermark file (one little-endian
+/// `int64` at offset `0`). The on-disk value `B` is a *forward commitment*,
+/// not a high-water mark: &quot;no allocation will ever exceed `B`.&quot; When the
+/// in-memory counter approaches `B`, the allocator persists `B + N`
+/// (default `N = 10 000`) before allowing the next allocation. A crash
+/// mid-issue is harmless — the next process reads `B`, starts its counter
+/// at `B`, and issues `B + 1, B + 2, ...`, none of which can collide with
+/// anything the prior process issued (which was strictly less than `B`).
+///
+/// Hot-path cost: one CAS-loop atomic increment per allocation; one
+/// `FileChannel.force(true)` per `N` allocations. Allocation-free under
+/// the constitution's hot-path rule (N-03).
+///
+/// Thread safety: the lock-free fast path serves contended `allocateNext`
+/// calls without a monitor; the slow path (forward-buffer extension) takes
+/// a private monitor to serialise the disk write.
+public final class OrderIdAllocator {
+
+    /// Default forward-buffer width — one fsync per N allocations.
+    public static final long DEFAULT_FORWARD_BUFFER = 10_000L;
+
+<span class="fc" id="L47">    private static final Logger log = LoggerFactory.getLogger(OrderIdAllocator.class);</span>
+    private static final int RECORD_SIZE = Long.BYTES;
+
+    private final Path filePath;
+    private final long forwardBuffer;
+    @Nullable private FileChannel channel;
+<span class="fc" id="L53">    private final ByteBuffer buffer = ByteBuffer.allocate(RECORD_SIZE).order(ByteOrder.LITTLE_ENDIAN);</span>
+
+<span class="fc" id="L55">    private final AtomicLong counter = new AtomicLong(0L);</span>
+<span class="fc" id="L56">    private volatile long forwardBound = 0L;</span>
+
+    /// Creates an allocator backed by the given file path with the
+    /// default forward-buffer width.
+    ///
+    /// @param filePathArg path to the watermark file
+    public OrderIdAllocator(final String filePathArg) {
+<span class="nc" id="L63">        this(filePathArg, DEFAULT_FORWARD_BUFFER);</span>
+<span class="nc" id="L64">    }</span>
+
+    /// Creates an allocator backed by the given file path with a custom
+    /// forward-buffer width. Smaller widths produce more frequent fsyncs
+    /// (less wasted-orderId gap on crash); larger widths amortise I/O at
+    /// the cost of larger gaps.
+    ///
+    /// @param filePathArg path to the watermark file
+    /// @param forwardBufferArg forward-buffer width (must be positive)
+<span class="fc" id="L73">    public OrderIdAllocator(final String filePathArg, final long forwardBufferArg) {</span>
+<span class="pc bpc" id="L74" title="1 of 2 branches missed.">        if (forwardBufferArg &lt;= 0L) {</span>
+<span class="nc" id="L75">            throw new IllegalArgumentException(&quot;forwardBuffer must be positive: &quot; + forwardBufferArg);</span>
+        }
+<span class="fc" id="L77">        this.filePath = Paths.get(filePathArg);</span>
+<span class="fc" id="L78">        this.forwardBuffer = forwardBufferArg;</span>
+<span class="fc" id="L79">    }</span>
+
+    /// Opens the watermark file and resumes the counter at the persisted
+    /// forward bound. Must be called before [`allocateNext`][long]. A
+    /// missing or short file is treated as a fresh first boot — the
+    /// counter starts at `0` and the first `allocateNext()` call returns
+    /// `1` after persisting the initial forward bound.
+    ///
+    /// @throws IOException if the file cannot be opened
+    public void open() throws IOException {
+<span class="fc" id="L89">        channel = FileChannel.open(filePath,</span>
+                StandardOpenOption.READ,
+                StandardOpenOption.WRITE,
+                StandardOpenOption.CREATE);
+<span class="fc" id="L93">        long persisted = readPersisted();</span>
+<span class="fc" id="L94">        forwardBound = persisted;</span>
+<span class="fc" id="L95">        counter.set(persisted);</span>
+<span class="fc" id="L96">    }</span>
+
+    private long readPersisted() {
+<span class="fc" id="L99">        FileChannel ch = channel;</span>
+<span class="pc bpc" id="L100" title="1 of 2 branches missed.">        if (ch == null) {</span>
+<span class="nc" id="L101">            return 0L;</span>
+        }
+        try {
+<span class="fc" id="L104">            buffer.clear();</span>
+<span class="fc" id="L105">            ch.position(0);</span>
+<span class="fc" id="L106">            int bytesRead = ch.read(buffer);</span>
+<span class="fc bfc" id="L107" title="All 2 branches covered.">            if (bytesRead &lt; RECORD_SIZE) {</span>
+<span class="fc bfc" id="L108" title="All 2 branches covered.">                if (bytesRead &gt; 0) {</span>
+<span class="fc" id="L109">                    log.warn(&quot;OrderIdAllocator file too short ({} bytes) — starting from 0&quot;,</span>
+<span class="fc" id="L110">                            bytesRead);</span>
+                }
+<span class="fc" id="L112">                return 0L;</span>
+            }
+<span class="fc" id="L114">            buffer.flip();</span>
+<span class="fc" id="L115">            return buffer.getLong();</span>
+<span class="nc" id="L116">        } catch (IOException e) {</span>
+<span class="nc" id="L117">            log.warn(&quot;OrderIdAllocator read failed — starting from 0&quot;, e);</span>
+<span class="nc" id="L118">            return 0L;</span>
+        }
+    }
+
+    /// Returns the next venue-globally-unique counter value. The value is
+    /// strictly greater than every counter ever returned by this or any
+    /// prior process that opened the same file.
+    ///
+    /// @return the next counter value
+    /// @throws OrderIdAllocatorFsyncException if a forward-buffer
+    ///         persist fails (the venue must terminate to avoid issuing
+    ///         a non-durable counter)
+    public long allocateNext() {
+        while (true) {
+<span class="fc" id="L132">            long c = counter.get();</span>
+<span class="fc" id="L133">            long fb = forwardBound;</span>
+<span class="fc" id="L134">            long next = c + 1L;</span>
+<span class="fc bfc" id="L135" title="All 2 branches covered.">            if (next &lt; fb) {</span>
+<span class="fc bfc" id="L136" title="All 2 branches covered.">                if (counter.compareAndSet(c, next)) {</span>
+<span class="fc" id="L137">                    return next;</span>
+                }
+                // CAS lost — retry
+            } else {
+<span class="fc" id="L141">                extendForwardBound();</span>
+                // Fall through and retry the fast path with the new bound
+            }
+<span class="fc" id="L144">        }</span>
+    }
+
+    private synchronized void extendForwardBound() {
+        // Re-check under the monitor; another thread may have already
+        // advanced the bound.
+<span class="fc bfc" id="L150" title="All 2 branches covered.">        if (counter.get() + 1L &lt; forwardBound) {</span>
+<span class="fc" id="L151">            return;</span>
+        }
+<span class="fc" id="L153">        long newBound = forwardBound + forwardBuffer;</span>
+<span class="fc" id="L154">        persistToDisk(newBound);</span>
+<span class="fc" id="L155">        forwardBound = newBound;</span>
+<span class="fc" id="L156">    }</span>
+
+    private void persistToDisk(final long newBound) {
+<span class="fc" id="L159">        FileChannel ch = channel;</span>
+<span class="fc bfc" id="L160" title="All 2 branches covered.">        if (ch == null) {</span>
+<span class="fc" id="L161">            throw new OrderIdAllocatorFsyncException(</span>
+                    &quot;OrderIdAllocator not open&quot;, null);
+        }
+        try {
+<span class="fc" id="L165">            buffer.clear();</span>
+<span class="fc" id="L166">            buffer.putLong(newBound);</span>
+<span class="fc" id="L167">            buffer.flip();</span>
+<span class="fc" id="L168">            ch.position(0);</span>
+<span class="fc" id="L169">            ch.write(buffer);</span>
+<span class="fc" id="L170">            ch.force(true);</span>
+<span class="nc" id="L171">        } catch (IOException e) {</span>
+<span class="nc" id="L172">            throw new OrderIdAllocatorFsyncException(</span>
+                    &quot;Failed to persist orderId watermark &quot; + newBound, e);
+<span class="fc" id="L174">        }</span>
+<span class="fc" id="L175">    }</span>
+
+    /// Closes the underlying file channel. Subsequent calls to
+    /// [`allocateNext`][long] that need to extend the forward bound will
+    /// throw.
+    public void close() {
+<span class="fc" id="L181">        FileChannel ch = channel;</span>
+<span class="fc" id="L182">        channel = null;</span>
+<span class="pc bpc" id="L183" title="1 of 2 branches missed.">        if (ch != null) {</span>
+            try {
+<span class="fc" id="L185">                ch.close();</span>
+<span class="nc" id="L186">            } catch (IOException e) {</span>
+<span class="nc" id="L187">                log.warn(&quot;Failed to close OrderIdAllocator file channel&quot;, e);</span>
+<span class="fc" id="L188">            }</span>
+        }
+<span class="fc" id="L190">    }</span>
+
+    /// Thrown when persisting the forward bound fails. The session
+    /// process must terminate to avoid issuing a counter value that has
+    /// not been durably reserved — which would allow the same value to
+    /// be re-issued after a crash and reintroduce the cross-process
+    /// `orderId` collision this allocator exists to prevent.
+    public static final class OrderIdAllocatorFsyncException extends RuntimeException {
+        /// Creates an exception with the given message and cause.
+        ///
+        /// @param message the detail message
+        /// @param cause the underlying I/O failure (or `null` when
+        ///              raised before the channel was opened)
+        public OrderIdAllocatorFsyncException(final String message, final @Nullable Throwable cause) {
+<span class="fc" id="L204">            super(message, cause);</span>
+<span class="fc" id="L205">        }</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

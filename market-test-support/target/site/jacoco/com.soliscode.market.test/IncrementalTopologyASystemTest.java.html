@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncrementalTopologyASystemTest.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test</a> &gt; <span class="el_source">IncrementalTopologyASystemTest.java</span></div><h1>IncrementalTopologyASystemTest.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test;
+
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.MarketDataTestClient;
+
+/// JUnit 5 abstract base class for Feature 026 (incremental market data feed)
+/// system tests on Topology A.
+///
+/// Mirrors `TopologyASystemTest` but enables `market.market-data.incremental`
+/// and uses a distinct set of `SenderCompID` / `TargetCompID` pairs
+/// (`IMARKET`, `ICLIENT1`, `MDICLIENT1`) so the QuickFIX/J global session
+/// registry — keyed on `(FIXVersion, SenderCompID, TargetCompID)` — does not
+/// collide with the standard `topology-a` context running in the same JVM.
+///
+/// Uses `@DirtiesContext(AFTER_CLASS)` to free QFJ session state between
+/// test classes, matching the `CollarTopologyASystemTest` pattern.
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.NONE,
+    classes = com.soliscode.market.app.MarketApplication.class
+)
+@ActiveProfiles({&quot;topology-a&quot;, &quot;topology-a-incremental&quot;})
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+public abstract class IncrementalTopologyASystemTest {
+
+    /// The shared order entry FIX test client.
+    protected FixTestClient orderEntryClient;
+
+    /// The shared market data FIX test client.
+    protected MarketDataTestClient marketDataClient;
+
+    /// Creates an IncrementalTopologyASystemTest.
+<span class="nc" id="L46">    protected IncrementalTopologyASystemTest() {}</span>
+
+    /// Lazily-allocated ports so the bind window between
+    /// `ServerSocket.close()` and the QFJ acceptor's bind is small even when
+    /// many test classes load sequentially.
+    private static final class SharedPorts {
+<span class="nc" id="L52">        private static volatile int oePortValue = -1;</span>
+<span class="nc" id="L53">        private static volatile int mdPortValue = -1;</span>
+
+        static synchronized int oePort() {
+<span class="nc bnc" id="L56" title="All 2 branches missed.">            if (oePortValue &lt; 0) {</span>
+<span class="nc" id="L57">                oePortValue = SharedPortAllocator.allocate();</span>
+            }
+<span class="nc" id="L59">            return oePortValue;</span>
+        }
+
+        static synchronized int mdPort() {
+<span class="nc bnc" id="L63" title="All 2 branches missed.">            if (mdPortValue &lt; 0) {</span>
+<span class="nc" id="L64">                mdPortValue = SharedPortAllocator.allocate();</span>
+            }
+<span class="nc" id="L66">            return mdPortValue;</span>
+        }
+    }
+
+    private static final class SharedClients {
+        static volatile @Nullable FixTestClient orderEntryClient;
+        static volatile @Nullable MarketDataTestClient marketDataClient;
+<span class="nc" id="L73">        static volatile boolean initialized = false;</span>
+
+        static synchronized void ensureStarted(final Environment env) {
+<span class="nc bnc" id="L76" title="All 2 branches missed.">            if (initialized) {</span>
+<span class="nc" id="L77">                return;</span>
+            }
+
+<span class="nc" id="L80">            int oePort = env.getRequiredProperty(&quot;market.order-entry.port&quot;, Integer.class);</span>
+<span class="nc" id="L81">            int mdPort = env.getRequiredProperty(&quot;market.market-data.port&quot;, Integer.class);</span>
+
+<span class="nc" id="L83">            orderEntryClient = new FixTestClient(</span>
+<span class="nc" id="L84">                    FixTestClient.buildInitiatorSettings(oePort, &quot;ICLIENT1&quot;, &quot;IMARKET&quot;),</span>
+                    &quot;ICLIENT1&quot;, &quot;IMARKET&quot;);
+<span class="nc" id="L86">            orderEntryClient.start();</span>
+
+            // Relax QFJ's strict FIX 4.4 validation so it accepts the
+            // top-level RptSeq (tag 83) on 35=X messages — the placement
+            // Rule IMD-05 / Phase 2 chose, which is outside the FIX 4.4
+            // standard dictionary (real venues commonly use a custom one).
+            // Repeating-group parsing stays enabled so test assertions on
+            // NoMDEntries entries still work.
+<span class="nc" id="L94">            marketDataClient = new MarketDataTestClient(</span>
+<span class="nc" id="L95">                    MarketDataTestClient.buildInitiatorSettings(</span>
+                            mdPort, &quot;MDICLIENT1&quot;, &quot;IMARKET&quot;,
+                            /*relaxedFieldValidation=*/true),
+                    &quot;MDICLIENT1&quot;, &quot;IMARKET&quot;);
+<span class="nc" id="L99">            marketDataClient.start();</span>
+
+<span class="nc" id="L101">            initialized = true;</span>
+<span class="nc" id="L102">        }</span>
+    }
+
+    @DynamicPropertySource
+    static void configureProperties(final DynamicPropertyRegistry registry) {
+<span class="nc" id="L107">        registry.add(&quot;market.order-entry.port&quot;, SharedPorts::oePort);</span>
+<span class="nc" id="L108">        registry.add(&quot;market.market-data.port&quot;, SharedPorts::mdPort);</span>
+<span class="nc" id="L109">        registry.add(&quot;market.transport.type&quot;, () -&gt; &quot;IN_PROCESS&quot;);</span>
+<span class="nc" id="L110">        registry.add(&quot;market.persistence.enabled&quot;, () -&gt; &quot;false&quot;);</span>
+<span class="nc" id="L111">        registry.add(&quot;market.metrics.enabled&quot;, () -&gt; &quot;false&quot;);</span>
+<span class="nc" id="L112">    }</span>
+
+    @BeforeEach
+    void ensureClients(
+            final @Autowired Environment env,
+            final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
+            final @Autowired(required = false)
+            com.soliscode.market.app.config.TestResetService testResetService) {
+<span class="nc" id="L120">        SharedClients.ensureStarted(env);</span>
+<span class="nc" id="L121">        this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);</span>
+<span class="nc" id="L122">        this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);</span>
+
+<span class="nc bnc" id="L124" title="All 2 branches missed.">        if (testResetService != null) {</span>
+<span class="nc" id="L125">            testResetService.resetAll();</span>
+        }
+
+        // T-0052: open the market unconditionally on every @BeforeEach.
+        // `@DirtiesContext(AFTER_CLASS)` rebuilds the Spring context for
+        // each subclass, giving us a fresh `MarketStateManager` that
+        // defaults to closed. The previous `SharedClients.ensureStarted`
+        // gate guarded against repeated client creation but also skipped
+        // `open()` after the first JVM-wide call — so when this class
+        // ran after another `IncrementalTopologyASystemTest` subclass
+        // in the same fork, the new context's market stayed closed and
+        // every order rejected with &quot;Market not open for trading&quot;, with
+        // no resulting BookDelta and no 35=X to the subscriber. Also
+        // covers the case where a prior test invoked
+        // `EodResetScheduler.runEndOfDayReset()`, which transitions the
+        // market to CLOSED. `open()` is idempotent.
+<span class="nc" id="L141">        marketStateManager.open();</span>
+
+<span class="nc" id="L143">        orderEntryClient.clearCaptured();</span>
+<span class="nc" id="L144">        marketDataClient.clearCaptured();</span>
+<span class="nc" id="L145">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

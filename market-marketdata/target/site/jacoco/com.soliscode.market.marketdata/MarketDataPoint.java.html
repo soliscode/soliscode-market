@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketDataPoint.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">MarketDataPoint.java</span></div><h1>MarketDataPoint.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+/// Record carrying all data needed for a single time-series write.
+///
+/// @param instrumentId the instrument identity
+/// @param timestampNanos capture timestamp in nanoseconds
+/// @param bidCount number of valid bid levels
+/// @param askCount number of valid ask levels
+/// @param bidPrices bid price array (scaled longs)
+/// @param bidQtys bid quantity array
+/// @param askPrices ask price array (scaled longs)
+/// @param askQtys ask quantity array
+/// @param lastPx last trade price (scaled long)
+/// @param lastQty last trade quantity
+/// @param tradingStatus current trading status code
+/// @param highPx session high price (scaled long)
+/// @param lowPx session low price (scaled long)
+/// @param openPx session opening price (scaled long)
+/// @param closePx session closing price (scaled long)
+/// @param totalVolume cumulative session volume
+@SuppressWarnings(&quot;ArrayRecordComponent&quot;) // intentional: zero-allocation snapshot for sink batching
+<span class="fc" id="L22">public record MarketDataPoint(</span>
+    long instrumentId,
+    long timestampNanos,
+    int bidCount,
+    int askCount,
+    long[] bidPrices,
+    long[] bidQtys,
+    long[] askPrices,
+    long[] askQtys,
+    long lastPx,
+    long lastQty,
+    int tradingStatus,
+    long highPx,
+    long lowPx,
+    long openPx,
+    long closePx,
+    long totalVolume
+) {}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

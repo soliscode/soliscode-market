@@ -1,0 +1,86 @@
+package com.soliscode.market.api;
+
+/// Stable semantic causes for FIX `OrdRejReason` emission. Used by
+/// `RejectCodeMapper` (in `market-session`) to resolve a numeric
+/// `OrdRejReason` per the venue's configured mapping.
+///
+/// **Stability contract.** Once an enum value ships, its name and
+/// ordinal position are fixed (preset bundles index by `ordinal()`).
+/// New causes are appended at the end. Removing a cause requires a
+/// deprecation cycle.
+///
+/// See ADR 021 (`docs/system-design/system/decisions/021-configurable-reject-codes.md`)
+/// and the reject-code-mapping tech design under
+/// `docs/tech-design/reference/reject-code-mapping.md`.
+public enum RejectCause {
+    /// OrdType / TimeInForce coherence violation. e.g.
+    /// `OrdType=M` + `TIF=DAY` (a Market-on-Open requires `TIF=OPG`).
+    INCOHERENT_TIF_ORDTYPE,
+
+    /// Required Price is missing. e.g. LOO / LOC submitted without
+    /// the `Price` (44) field.
+    MISSING_REQUIRED_PRICE,
+
+    /// Price is set on an order type that must not carry one. e.g.
+    /// MOO / MOC submitted with the `Price` (44) field.
+    SPURIOUS_PRICE,
+
+    /// Stop / Stop-Limit submitted with a TIF that the platform
+    /// does not allow on stop orders. e.g. STOP + IOC.
+    INCOHERENT_STOP_TIF,
+
+    /// `OrdType` not supported by the venue (catalog-gated).
+    UNSUPPORTED_ORDER_TYPE,
+
+    /// `TimeInForce` not supported by the venue (catalog-gated).
+    UNSUPPORTED_TIME_IN_FORCE,
+
+    /// `Side` not supported by the venue (catalog-gated).
+    UNSUPPORTED_SIDE,
+
+    /// `ExecInst` flag not supported by the venue (catalog-gated)
+    /// or unparseable.
+    UNSUPPORTED_EXEC_INST,
+
+    /// `PegPriceType` not supported by the venue (catalog-gated).
+    UNSUPPORTED_PEG_TYPE,
+
+    /// Order arrived in a trading phase where it is not accepted.
+    /// e.g. MOO submitted during `CONTINUOUS` under STRICT entry
+    /// policy.
+    WRONG_TRADING_PHASE,
+
+    /// Order or cancel arrived during the configured auction
+    /// freeze window before `UNCROSSING`.
+    AUCTION_FREEZE,
+
+    /// Trading is suspended for the firm or the venue by an
+    /// active kill switch.
+    KILL_SWITCH_ACTIVE,
+
+    /// Symbol is not known to the venue.
+    UNKNOWN_SYMBOL,
+
+    /// `HandlInst` (21) carries a value the venue does not
+    /// support (only `1` automated-private is accepted).
+    INVALID_HANDL_INST,
+
+    /// `ClOrdID` (11) was previously used in this session.
+    DUPLICATE_CLORDID,
+
+    /// `PreTradeValidator` rejected the order with no
+    /// finer-grained cause yet wired through. Phase 2 may
+    /// refine this to specific causes (`WRONG_TRADING_PHASE`,
+    /// `AUCTION_FREEZE`, etc.) once the validator returns
+    /// structured cause information.
+    VALIDATION_FAILED,
+
+    /// Internal exception during translation; the order could
+    /// not be processed.
+    INTERNAL_ERROR,
+
+    /// Catch-all for `rejectOrder(reason)` callbacks that do not
+    /// carry an explicit cause. Back-compat with the no-code
+    /// reject path.
+    OTHER
+}

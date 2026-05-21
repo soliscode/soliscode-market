@@ -1,0 +1,267 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SessionDialectResolver.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session.dialect</a> &gt; <span class="el_source">SessionDialectResolver.java</span></div><h1>SessionDialectResolver.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session.dialect;
+
+import java.util.Collections;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.fixmd.spi.PluginManifest;
+
+/// Resolves an inbound FIX session's bound plugin at Logon time.
+///
+/// The resolver consults three inputs:
+///   - the live `SenderCompID → formatId` mapping seeded from
+///     `market.md-fix.dialects.*` at boot (DIA-1) and mutated at runtime by the
+///     admin command path (see `MembershipService.addSession` /
+///     `updateSession` / `removeSession`);
+///   - the `MdFixPluginRegistry`'s manifest catalogue, supplied as a `Function`
+///     so the resolver does not depend on the registry type directly (preserves
+///     `market-session` → `market-api` only, plus QuickFIX/J);
+///   - an optional `defaultFormatId` seeded from `market.md-fix.default-dialect`:
+///     when set, any SenderCompID with no explicit mapping is bound to this
+///     plugin. `BeginString` and `ApplVerID` validation still runs against the
+///     default plugin's manifest, so misconfiguration (e.g. a FIX.4.2 session
+///     landing on a FIX.4.4 default) still surfaces a clear reject.
+///
+/// The resolver returns a sealed [ResolutionResult]:
+///   - [ResolutionResult.BoundTo] — Logon may proceed; the platform binds the
+///     QuickFIX/J session to the named plugin's dictionary;
+///   - [ResolutionResult.RejectLogout] — the platform MUST send `Logout (35=5)`
+///     with the supplied `reasonText` in tag 58 and refuse the session.
+///
+/// **Reject tokens** mirror Rule DIA-2 / DIA-3 / DIA-4 / DIA-5 wire-format
+/// expectations: `INVALID_DIALECT_CONFIG: &lt;senderCompId&gt;`,
+/// `DIALECT_NOT_LOADED: &lt;formatId&gt;`, `BEGINSTRING_MISMATCH: expected=… received=…`,
+/// `APPLVERID_MISMATCH: expected=… received=…`.
+///
+/// **Runtime mutability.** Mapping mutations ([#addMapping], [#updateMapping],
+/// [#removeMapping], [#setDefaultDialect]) take effect at the next Logon for
+/// the affected `SenderCompID`; existing logged-in sessions retain their
+/// original plugin binding until they log out and back in (consistent with the
+/// existing `MembershipService` removal semantics — soft-delete with
+/// live-removal handled by the session-layer's Logout path, not by this
+/// resolver).
+///
+/// **Thread safety.** Backing map is a `ConcurrentHashMap`; the default formatId
+/// is a `volatile` reference. Lookups (typical: QuickFIX/J session threads at
+/// Logon) and admin-side mutations (admin command thread) are safe to interleave
+/// without external synchronisation.
+public final class SessionDialectResolver {
+
+    private static final String FIXT11 = &quot;FIXT.1.1&quot;;
+
+<span class="fc" id="L59">    private final Logger log = LoggerFactory.getLogger(SessionDialectResolver.class);</span>
+    private final ConcurrentHashMap&lt;String, String&gt; senderToFormatId;
+    private final Function&lt;String, Optional&lt;PluginManifest&gt;&gt; manifestLookup;
+    private volatile @Nullable String defaultFormatId;
+
+    public SessionDialectResolver(
+            final Map&lt;String, String&gt; senderToFormatIdArg,
+            final Function&lt;String, Optional&lt;PluginManifest&gt;&gt; manifestLookupArg,
+<span class="fc" id="L67">            final @Nullable String defaultFormatIdArg) {</span>
+<span class="fc" id="L68">        this.senderToFormatId = new ConcurrentHashMap&lt;&gt;(</span>
+<span class="fc" id="L69">                Objects.requireNonNull(senderToFormatIdArg, &quot;senderToFormatId&quot;));</span>
+<span class="fc" id="L70">        this.manifestLookup = Objects.requireNonNull(manifestLookupArg, &quot;manifestLookup&quot;);</span>
+<span class="fc" id="L71">        this.defaultFormatId = normaliseDefault(defaultFormatIdArg);</span>
+<span class="fc" id="L72">    }</span>
+
+    private static @Nullable String normaliseDefault(final @Nullable String value) {
+<span class="fc bfc" id="L75" title="All 2 branches covered.">        if (value == null) {</span>
+<span class="fc" id="L76">            return null;</span>
+        }
+<span class="fc" id="L78">        final String trimmed = value.trim();</span>
+<span class="fc bfc" id="L79" title="All 2 branches covered.">        return trimmed.isEmpty() ? null : trimmed;</span>
+    }
+
+    /// Adds a `SenderCompID → formatId` mapping, or replaces an existing entry.
+    /// Takes effect at the next Logon for the given `SenderCompID`; sessions
+    /// already logged on retain their original plugin binding.
+    ///
+    /// @param senderCompId the FIX `SenderCompID`
+    /// @param formatId     the plugin's `formatId`
+    /// @return the previous `formatId` bound to this `SenderCompID`, or `null`
+    public @Nullable String addMapping(final String senderCompId, final String formatId) {
+<span class="fc" id="L90">        Objects.requireNonNull(senderCompId, &quot;senderCompId&quot;);</span>
+<span class="fc" id="L91">        Objects.requireNonNull(formatId, &quot;formatId&quot;);</span>
+<span class="fc" id="L92">        final String prev = senderToFormatId.put(senderCompId, formatId);</span>
+<span class="fc bfc" id="L93" title="All 2 branches covered.">        if (prev == null) {</span>
+<span class="fc" id="L94">            log.info(&quot;Dialect mapping added: {} -&gt; {}&quot;, senderCompId, formatId);</span>
+<span class="pc bpc" id="L95" title="1 of 2 branches missed.">        } else if (!prev.equals(formatId)) {</span>
+<span class="fc" id="L96">            log.info(&quot;Dialect mapping updated: {}: {} -&gt; {}&quot;, senderCompId, prev, formatId);</span>
+        }
+<span class="fc" id="L98">        return prev;</span>
+    }
+
+    /// Alias for [#addMapping(String, String)] retained for clarity at admin
+    /// call sites that distinguish add vs. update.
+    ///
+    /// @param senderCompId the FIX `SenderCompID`
+    /// @param formatId     the new plugin's `formatId`
+    /// @return the previous `formatId`, or `null` if there was no prior mapping
+    public @Nullable String updateMapping(final String senderCompId, final String formatId) {
+<span class="fc" id="L108">        return addMapping(senderCompId, formatId);</span>
+    }
+
+    /// Removes the mapping for the given `SenderCompID`. Takes effect at the
+    /// next Logon attempt for that `SenderCompID` (subsequent Logons will be
+    /// rejected with `INVALID_DIALECT_CONFIG` unless `compatDefault44` applies).
+    /// Sessions already logged on are unaffected.
+    ///
+    /// @param senderCompId the FIX `SenderCompID`
+    /// @return the removed `formatId`, or `null` if there was no mapping
+    public @Nullable String removeMapping(final String senderCompId) {
+<span class="fc" id="L119">        Objects.requireNonNull(senderCompId, &quot;senderCompId&quot;);</span>
+<span class="fc" id="L120">        final String prev = senderToFormatId.remove(senderCompId);</span>
+<span class="fc bfc" id="L121" title="All 2 branches covered.">        if (prev != null) {</span>
+<span class="fc" id="L122">            log.info(&quot;Dialect mapping removed: {} (was -&gt; {})&quot;, senderCompId, prev);</span>
+        }
+<span class="fc" id="L124">        return prev;</span>
+    }
+
+    /// Runs the DIA-2 / DIA-3 / DIA-4 / DIA-5 checks in order. The first failure
+    /// short-circuits to [ResolutionResult.RejectLogout]; otherwise the method
+    /// returns [ResolutionResult.BoundTo] with the resolved manifest.
+    ///
+    /// @param senderCompId      `SenderCompID (49)` of the inbound Logon
+    /// @param beginString       `BeginString (8)` of the inbound Logon
+    /// @param defaultApplVerId  `DefaultApplVerID (1137)`; may be `null` for non-FIXT
+    /// @return the resolution result
+    public ResolutionResult resolveAtLogon(
+            final String senderCompId,
+            final String beginString,
+            final @Nullable String defaultApplVerId) {
+<span class="fc" id="L139">        Objects.requireNonNull(senderCompId, &quot;senderCompId&quot;);</span>
+<span class="fc" id="L140">        Objects.requireNonNull(beginString, &quot;beginString&quot;);</span>
+
+<span class="fc" id="L142">        final String configuredFormatId = senderToFormatId.get(senderCompId);</span>
+        final String formatId;
+<span class="fc bfc" id="L144" title="All 2 branches covered.">        if (configuredFormatId != null) {</span>
+<span class="fc" id="L145">            formatId = configuredFormatId;</span>
+        } else {
+<span class="fc" id="L147">            final String fallback = defaultFormatId;</span>
+<span class="fc bfc" id="L148" title="All 2 branches covered.">            if (fallback == null) {</span>
+<span class="fc" id="L149">                return new ResolutionResult.RejectLogout(</span>
+                        &quot;INVALID_DIALECT_CONFIG: &quot; + senderCompId);
+            }
+<span class="fc" id="L152">            log.debug(&quot;Default dialect: SenderCompID '{}' has no mapping; binding to '{}'&quot;,</span>
+                    senderCompId, fallback);
+<span class="fc" id="L154">            formatId = fallback;</span>
+        }
+
+<span class="fc" id="L157">        final Optional&lt;PluginManifest&gt; manifestOpt = manifestLookup.apply(formatId);</span>
+<span class="fc bfc" id="L158" title="All 2 branches covered.">        if (manifestOpt.isEmpty()) {</span>
+<span class="fc" id="L159">            return new ResolutionResult.RejectLogout(</span>
+                    &quot;DIALECT_NOT_LOADED: &quot; + formatId);
+        }
+<span class="fc" id="L162">        final PluginManifest manifest = manifestOpt.get();</span>
+
+<span class="fc bfc" id="L164" title="All 2 branches covered.">        if (!manifest.beginString().equals(beginString)) {</span>
+<span class="fc" id="L165">            return new ResolutionResult.RejectLogout(</span>
+<span class="fc" id="L166">                    &quot;BEGINSTRING_MISMATCH: expected=&quot; + manifest.beginString()</span>
+                            + &quot; received=&quot; + beginString);
+        }
+
+<span class="fc bfc" id="L170" title="All 2 branches covered.">        if (FIXT11.equals(manifest.beginString())) {</span>
+<span class="fc" id="L171">            final Optional&lt;String&gt; expected = manifest.applVerId();</span>
+<span class="fc bfc" id="L172" title="All 2 branches covered.">            if (expected.isEmpty()) {</span>
+<span class="fc" id="L173">                return new ResolutionResult.RejectLogout(</span>
+                        &quot;INVALID_DIALECT_CONFIG: missing ApplVerID for FIXT.1.1 plugin '&quot;
+                                + formatId + &quot;'&quot;);
+            }
+<span class="fc bfc" id="L177" title="All 4 branches covered.">            if (defaultApplVerId == null || !expected.get().equals(defaultApplVerId)) {</span>
+<span class="fc" id="L178">                return new ResolutionResult.RejectLogout(</span>
+<span class="fc" id="L179">                        &quot;APPLVERID_MISMATCH: expected=&quot; + expected.get()</span>
+<span class="fc bfc" id="L180" title="All 2 branches covered.">                                + &quot; received=&quot; + (defaultApplVerId == null ? &quot;&lt;absent&gt;&quot; : defaultApplVerId));</span>
+            }
+        }
+
+<span class="fc" id="L184">        return new ResolutionResult.BoundTo(formatId, manifest);</span>
+    }
+
+    /// Returns the `formatId` currently bound to the given `SenderCompID`, or
+    /// `Optional.empty()` if there is neither an explicit mapping nor a
+    /// `defaultFormatId`. Unlike [#resolveAtLogon] this performs **no**
+    /// `BeginString` or `ApplVerID` validation — those checks run at Logon
+    /// time; this lookup is the cheap subscribe-time resolution used after the
+    /// session is already bound.
+    ///
+    /// @param senderCompId the FIX `SenderCompID` (= `Session.targetCompId()`)
+    /// @return the bound `formatId`, including the default-dialect fallback
+    public Optional&lt;String&gt; resolveFormatId(final String senderCompId) {
+<span class="nc" id="L197">        Objects.requireNonNull(senderCompId, &quot;senderCompId&quot;);</span>
+<span class="nc" id="L198">        final String explicit = senderToFormatId.get(senderCompId);</span>
+<span class="nc bnc" id="L199" title="All 2 branches missed.">        if (explicit != null) {</span>
+<span class="nc" id="L200">            return Optional.of(explicit);</span>
+        }
+<span class="nc" id="L202">        return Optional.ofNullable(defaultFormatId);</span>
+    }
+
+    /// Returns an unmodifiable live view of the current mapping table for
+    /// actuator output. The view reflects subsequent mutations made through
+    /// [#addMapping], [#updateMapping], or [#removeMapping]; callers MUST NOT
+    /// mutate the underlying map directly.
+    ///
+    /// @return the `SenderCompID → formatId` mapping (live, unmodifiable view)
+    public Map&lt;String, String&gt; mappingTable() {
+<span class="fc" id="L212">        return Collections.unmodifiableMap(senderToFormatId);</span>
+    }
+
+    /// Returns the currently configured default `formatId`, or
+    /// `Optional.empty()` if no default is set.
+    ///
+    /// @return the default dialect, if any
+    public Optional&lt;String&gt; defaultDialect() {
+<span class="fc" id="L220">        return Optional.ofNullable(defaultFormatId);</span>
+    }
+
+    /// Sets (or clears) the default dialect at runtime. An empty or `null`
+    /// argument clears the default — subsequent unmapped Logons will be
+    /// rejected with `INVALID_DIALECT_CONFIG`. Mutations take effect on the
+    /// next Logon attempt; sessions already logged on are unaffected.
+    ///
+    /// @param formatId the new default `formatId`, or `null` / `&quot;&quot;` to clear
+    /// @return the previous default, or `null` if there was none
+    public @Nullable String setDefaultDialect(final @Nullable String formatId) {
+<span class="fc" id="L231">        final String previous = this.defaultFormatId;</span>
+<span class="fc" id="L232">        this.defaultFormatId = normaliseDefault(formatId);</span>
+<span class="pc bpc" id="L233" title="1 of 2 branches missed.">        if (!Objects.equals(previous, this.defaultFormatId)) {</span>
+<span class="fc" id="L234">            log.info(&quot;Default dialect changed: {} -&gt; {}&quot;, previous, this.defaultFormatId);</span>
+        }
+<span class="fc" id="L236">        return previous;</span>
+    }
+
+    /// Sealed return type of [#resolveAtLogon(String, String, String)].
+    ///
+    /// `BoundTo` means the session may proceed and bind to the named plugin's
+    /// dictionary. `RejectLogout` means the platform MUST issue
+    /// `Logout (35=5)` with `reasonText` in tag 58 and disconnect.
+    public sealed interface ResolutionResult permits ResolutionResult.BoundTo, ResolutionResult.RejectLogout {
+
+        /// Logon permitted; bind to this plugin.
+        ///
+        /// @param formatId the plugin's `formatId`
+        /// @param manifest the bound manifest
+        record BoundTo(String formatId, PluginManifest manifest) implements ResolutionResult {
+<span class="fc" id="L251">            public BoundTo {</span>
+<span class="fc" id="L252">                Objects.requireNonNull(formatId, &quot;formatId&quot;);</span>
+<span class="fc" id="L253">                Objects.requireNonNull(manifest, &quot;manifest&quot;);</span>
+<span class="fc" id="L254">            }</span>
+        }
+
+        /// Logon refused; send `Logout` with this `reasonText` in tag 58.
+        ///
+        /// @param reasonText the FIX `Text (58)` payload
+        record RejectLogout(String reasonText) implements ResolutionResult {
+<span class="fc" id="L261">            public RejectLogout {</span>
+<span class="fc" id="L262">                Objects.requireNonNull(reasonText, &quot;reasonText&quot;);</span>
+<span class="fc" id="L263">            }</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

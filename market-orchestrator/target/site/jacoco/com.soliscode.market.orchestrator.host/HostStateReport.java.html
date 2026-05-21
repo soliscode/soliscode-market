@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>HostStateReport.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.host</a> &gt; <span class="el_source">HostStateReport.java</span></div><h1>HostStateReport.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.host;
+
+import java.util.List;
+import java.util.Map;
+
+/// Snapshot a per-host orchestrator-agent publishes to etcd at
+/// `/market/orchestrator/hosts/&lt;hostId&gt;` so the coordinator can observe
+/// the host's state.
+///
+/// Per Rule AGT-5 the agent publishes at least once per
+/// `agent-report-interval-seconds` (default 2 s). The etcd key has a
+/// TTL of `2 ×` that interval; agent missing reports → key expires →
+/// coordinator detects host loss.
+///
+/// @param hostId stable host identifier
+/// @param agentVersion the agent's own version string (for deploy
+///   tracking)
+/// @param agentStartedAtNs `System.nanoTime()` when the agent started
+///   (zero if not reported)
+/// @param supervisedProcesses each supervised role and its current state
+/// @param lastReportAtEpochMillis wall-clock time the agent emitted this
+///   report (for staleness diagnostics; not the trust source — etcd's
+///   own modRevision is)
+public record HostStateReport(
+    String hostId,
+    String agentVersion,
+    long agentStartedAtNs,
+    Map&lt;String, ProcessReport&gt; supervisedProcesses,
+    long lastReportAtEpochMillis
+) {
+<span class="fc" id="L31">    public HostStateReport {</span>
+<span class="pc bpc" id="L32" title="2 of 4 branches missed.">        if (hostId == null || hostId.isBlank()) {</span>
+<span class="nc" id="L33">            throw new IllegalArgumentException(&quot;hostId required&quot;);</span>
+        }
+<span class="pc bpc" id="L35" title="1 of 2 branches missed.">        if (agentVersion == null) {</span>
+<span class="nc" id="L36">            throw new IllegalArgumentException(&quot;agentVersion required&quot;);</span>
+        }
+<span class="pc bpc" id="L38" title="1 of 2 branches missed.">        if (supervisedProcesses == null) {</span>
+<span class="nc" id="L39">            throw new IllegalArgumentException(&quot;supervisedProcesses required (may be empty)&quot;);</span>
+        }
+<span class="fc" id="L41">        supervisedProcesses = Map.copyOf(supervisedProcesses);</span>
+<span class="fc" id="L42">    }</span>
+
+    /// Per-process state inside a [HostStateReport].
+    ///
+    /// @param role the role (per `RoleSpec`)
+    /// @param pid OS PID; -1 when not running
+    /// @param healthState last `/actuator/health` outcome
+    /// @param uptimeNs nanoseconds since this process started; 0 if not running
+    /// @param recentRestarts list of restart timestamps (epoch millis) within
+    ///   the circuit-breaker window — for AGT-2 enforcement
+    public record ProcessReport(
+        String role,
+        long pid,
+        HealthState healthState,
+        long uptimeNs,
+        List&lt;Long&gt; recentRestarts
+    ) {
+<span class="fc" id="L59">        public ProcessReport {</span>
+<span class="pc bpc" id="L60" title="1 of 2 branches missed.">            if (role == null) {</span>
+<span class="nc" id="L61">                throw new IllegalArgumentException(&quot;role required&quot;);</span>
+            }
+<span class="pc bpc" id="L63" title="1 of 2 branches missed.">            if (healthState == null) {</span>
+<span class="nc" id="L64">                throw new IllegalArgumentException(&quot;healthState required&quot;);</span>
+            }
+<span class="pc bpc" id="L66" title="1 of 2 branches missed.">            recentRestarts = recentRestarts == null ? List.of() : List.copyOf(recentRestarts);</span>
+<span class="fc" id="L67">        }</span>
+    }
+
+<span class="fc" id="L70">    public enum HealthState {</span>
+<span class="fc" id="L71">        UP, OUT_OF_SERVICE, DOWN, UNKNOWN, NOT_RUNNING</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

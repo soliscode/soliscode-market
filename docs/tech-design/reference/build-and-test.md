@@ -1,0 +1,371 @@
+# Electronic Market — Build and CI
+
+> Maven commands, module graph, and test execution guide. For class locations, see [java-conventions.md](java-conventions.md). For dependency versions, see [dependency-management.md](dependency-management.md).
+
+---
+
+## 1. Build Commands
+
+All commands run from `market/`:
+
+| Command | Purpose |
+|---------|---------|
+| `mvn compile` | Compile all modules |
+| `mvn package` | Package (creates target/*.jar per module) |
+| `mvn exec:java -Dexec.mainClass="com.soliscode.MarketApplication"` | Run the application |
+| `mvn clean` | Clean build artifacts |
+| `mvn test` | Run all tests |
+| `mvn test -Dtest=ClobMatchingEngineTest` | Run a single test class |
+| `mvn test -Dtest=ClobMatchingEngineTest#priceTimePriority` | Run a single test method |
+| `java -jar market-matching/target/benchmarks.jar -f 1 -wi 5 -i 10` | Run JMH benchmarks (after `mvn package`) |
+
+## 2. Module Graph
+
+```mermaid
+graph TD
+    market_transport["market-transport"] --> market_api["market-api"]
+    market_session["market-session"] --> market_api
+    market_sequencer["market-sequencer"] --> market_api
+    market_sequencer --> market_transport
+    market_matching["market-matching"] --> market_api
+    market_rfq["market-rfq"] --> market_api
+    market_marketdata["market-marketdata"] --> market_api
+    market_audit["market-audit"] --> market_api
+    market_sink_questdb["market-sink-questdb"] --> market_marketdata
+    market_sink_timescaledb["market-sink-timescaledb"] --> market_marketdata
+    market_sink_influxdb["market-sink-influxdb"] --> market_marketdata
+    market_app["market-app"] --> market_session
+    market_app --> market_sequencer
+    market_app --> market_matching
+    market_app --> market_rfq
+    market_app --> market_marketdata
+    market_app --> market_audit
+    market_app --> market_transport
+    market_app -.-> market_sink_questdb
+    market_app -.-> market_sink_timescaledb
+    market_app -.-> market_sink_influxdb
+    market_metrics_prometheus["market-metrics-prometheus"] --> market_api
+    market_metrics_statsd["market-metrics-statsd"] --> market_api
+    market_app -.-> market_metrics_prometheus
+    market_app -.-> market_metrics_statsd
+    market_admin["market-admin"] --> market_api
+    market_admin --> market_transport
+    market_eod["market-eod"] --> market_api
+    market_app --> market_eod
+    market_test_support["market-test-support\n(test only)"] -.-> market_app
+    market_system_tests["market-system-tests\n(test only)"] -.-> market_app
+    market_system_tests -.-> market_test_support
+```
+
+> Dashed arrows from `market-test-support` and `market-system-tests` represent test-scope dependencies only. Neither module has any production runtime dependency and neither is activated by `mvn test` from the root.
+
+| Module | Depends On | Description |
+|--------|-----------|-------------|
+| `market-api` | (none) | Shared domain types and interfaces |
+| `market-transport` | market-api | Transport and codec implementations |
+| `market-session` | market-api | FIX session layer |
+| `market-sequencer` | market-api, market-transport | Sequencer layer (sole exception to layer isolation — wraps Chronicle Queue directly) |
+| `market-matching` | market-api | Matching layer |
+| `market-rfq` | market-api | RFQ engine |
+| `market-marketdata` | market-api | Market data broadcast |
+| `market-audit` | market-api | Off-critical-path audit services |
+| `market-sink-questdb` | market-marketdata | QuestDB time-series sink (optional) |
+| `market-sink-timescaledb` | market-marketdata | TimescaleDB time-series sink (optional) |
+| `market-sink-influxdb` | market-marketdata | InfluxDB time-series sink (optional) |
+| `market-metrics-prometheus` | market-api | Prometheus metrics export (optional) |
+| `market-metrics-statsd` | market-api | StatsD metrics export (optional) |
+| `market-admin` | market-api, market-transport | Admin interface |
+| `market-eod` | market-api | End-of-day processing: settlement position computation, file generation, daily volume reset (Feature 029) |
+| `market-app` | market-session, market-sequencer, market-matching, market-rfq, market-marketdata, market-audit, market-transport | Spring Boot entry point, DI wiring |
+| `market-test-support` | market-app (test scope) | **Test only.** Shared test infrastructure: `FixTestClient`, `MarketDataTestClient`, FIX message builders, AssertJ assertion extensions, and Spring Boot test base classes (`TopologyASystemTest`, `TopologyBSystemTest`). Depended on by `market-system-tests` and by individual module integration test source sets. Never on the production classpath. |
+| `market-system-tests` | market-app, market-test-support (both test scope) | **Test only.** End-to-end system tests exercising the full application via the external FIX wire API. Excluded from `mvn test` by default; run via `mvn test -pl market-system-tests -Dskip.system.tests=false`. See [system-tests.md](../system-tests.md). |
+
+`market-session`, `market-matching`, and `market-rfq` depend only on `market-api`. They never reference a `Transport` or `Codec` implementation — those are injected by `market-app` at startup. This is the compile-time enforcement of the layer-decoupling rule.
+
+`market-sequencer` is the sole exception: it depends on both `market-api` and `market-transport` because it wraps Chronicle Queue directly via `SequencerLogTransport` (see [ADR 010](../../system-design/system/decisions/010-sequencer.md)).
+
+`market-admin` depends on `market-api` and `market-transport` (for `AdminTransport` and SBE-encoded admin messages). It does not depend on any business-logic module — consistent with the layer isolation laws. In Topology A, `market-admin` components are embedded in `market-app`.
+
+### Persistence Modules (Optional)
+
+Command log I/O (`SequencerLogWriter`, `SequencerLogReplayer`) lives in `market-sequencer` — the sequencer is the sole writer of the command log (see [ADR 010](../../system-design/system/decisions/010-sequencer.md)). Matching-layer persistence (`EventLogWriter`, `SnapshotWriter`, `SnapshotLoader`, `WatermarkStore`) lives in `market-matching`. Chronicle Queue is an **optional dependency** of both `market-sequencer` and `market-matching` (present at runtime only in Topology B/C). The `market-app` module conditionally activates persistence components via `@ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")`; persistence beans are not instantiated in Topology A.
+
+The `OrderContextStore` persistence log in `market-session` follows the same Chronicle Queue pattern. On restart, the store is **fully** rebuilt by replaying the log from the beginning (hard requirement, P-08 — partial recovery is not acceptable). After the store rebuild, the session layer reads the matching-layer event log from its last watermark position to catch up on fills that arrived during the outage, then gates Logon requests until both replay steps are complete.
+
+### Time-Series Sink Modules (Optional)
+
+Three optional sink modules implement the `TimeSeriesSink` interface from `market-marketdata`. Each module is independent — only the module on the classpath is loaded at runtime via Spring Boot auto-configuration (`@ConditionalOnProperty`). Dashed arrows in the dependency graph indicate optional runtime dependencies.
+
+| Module | Database | Test Approach | Docker Required? |
+|--------|----------|---------------|-----------------|
+| `market-sink-questdb` | QuestDB (ILP) | Embedded `CairoEngine` — in-process, sub-second startup | No |
+| `market-sink-timescaledb` | TimescaleDB (JDBC) | Testcontainers with `timescaledb/timescaledb:latest-pg16` | Yes |
+| `market-sink-influxdb` | InfluxDB OSS v2 (HTTP) | Testcontainers with `influxdb:2.7` | Yes |
+
+To include a sink, add the module as a dependency of `market-app`:
+
+```xml
+<!-- market-app/pom.xml — include exactly one -->
+<dependency>
+  <groupId>com.soliscode</groupId>
+  <artifactId>market-sink-questdb</artifactId>
+  <optional>true</optional>
+</dependency>
+```
+
+The sink activates when `market.market-data.sink.enabled=true` and `market.market-data.sink.type` matches the module's auto-configuration property value (`questdb`, `timescaledb`, or `influxdb`).
+
+### Metrics Backend Modules (Optional)
+
+Metrics export backends follow the same auto-configuration pattern as time-series sinks. Each backend is an independent Maven module; only the module(s) on the classpath are loaded. Multiple backends can be active simultaneously.
+
+| Module | Backend | Registry |
+|--------|---------|----------|
+| `market-metrics-prometheus` | Prometheus pull (served at `/actuator/prometheus`) | `PrometheusMeterRegistry` |
+| `market-metrics-statsd` | StatsD push (UDP datagrams) | `StatsdMeterRegistry` |
+
+To include a backend, add the module as a dependency of `market-app`:
+
+```xml
+<!-- market-app/pom.xml — include one or both -->
+<dependency>
+  <groupId>com.soliscode</groupId>
+  <artifactId>market-metrics-prometheus</artifactId>
+  <optional>true</optional>
+</dependency>
+```
+
+Each module's auto-configuration creates the registry bean when it detects itself on the classpath. Spring Boot Actuator's `CompositeMeterRegistry` automatically aggregates all registry beans. `MetricsConfiguration` in `market-app` owns only the Agrona `CountersManager` and `MetricsReporter` bridge — it does not create any registry beans.
+
+## Queue Sizing Rationale
+
+The following formula guides capacity selection for each major queue. All capacities must be powers of 2 (required by JCTools).
+
+| Queue | Formula | Example | Config Key |
+|-------|---------|---------|-----------|
+| `MpscArrayQueue` (inbound command queue per session thread, session → sequencer) | `peak orders/s × expected sequencer latency headroom` | 10 000 orders/s × 0.01 s = 100; round up to nearest power of 2 = **128** | `market.transport.inbound-queue-capacity` |
+| `SpscArrayQueue` (outbound event queue per session, matching → session) | `peak fills/s × max session processing time` | 10 000 fills/s × 0.005 s = 50; round up = **64** | `market.transport.outbound-queue-capacity` |
+| `BookChanged` pool (market data, matching → market-data thread) | `max depth levels × instruments × snapshot burst factor` | Operator-sized based on deployment; no single formula applies universally | `market.market-data.pool-size` |
+
+**Notes:**
+- The inbound queue formula assumes the sequencer processes commands within 10 ms under peak load; size up if sequencer latency budget is larger.
+- The outbound queue formula assumes the session layer processes each event within 5 ms; size up for high-fanout sessions (e.g. sessions receiving fills for many instruments simultaneously).
+- The `BookChanged` pool must absorb bursts where all monitored instruments update simultaneously (e.g. index rebalance). A burst factor of 4–8× the depth × instrument count is a reasonable starting point.
+- All queue capacities are validated at startup by `MarketConfigValidator`; an undersized queue relative to `market.pre-trade.max-resting-orders` triggers a startup error.
+
+## 3. Code Generation
+
+| Generator | Input | Output | When |
+|-----------|-------|--------|------|
+| SBE compiler (`sbe-tool` Maven plugin) | XML schema in `market-transport/src/main/resources/` | Flyweight encoder/decoder classes in `market-transport/target/generated-sources/` | `generate-sources` Maven phase |
+
+SBE codecs are generated from an XML schema by a Maven plugin configured in `market-transport/pom.xml`:
+
+```xml
+<plugin>
+  <groupId>uk.co.real_logic</groupId>
+  <artifactId>sbe-tool</artifactId>
+  <executions>
+    <execution>
+      <phase>generate-sources</phase>
+      ...
+    </execution>
+  </executions>
+</plugin>
+```
+
+## 4. CI Pipeline
+
+Not yet documented.
+
+## 5. Local Development
+
+### Local Dev Setup
+
+Run once per clone:
+
+```bash
+./scripts/install-git-hooks.sh
+```
+
+This symlinks every script under `scripts/git-hooks/` into `.git/hooks/` (backing up any existing hook to `<name>.local`) so updates to the committed hook source flow through automatically. Re-running is safe.
+
+**Hooks installed:**
+
+| Hook | What it does | Bypass (use sparingly) |
+|---|---|---|
+| `pre-commit` | For each staged `.java`, resolves owning Maven module, runs `mvn -pl <modules> -am -DskipTests -Djacoco.check.skip=true validate compile test-compile`. Checkstyle and ErrorProne + NullAway run via Maven's normal validate / compile phases. The hook **never** passes `-Dcheckstyle.skip` or `-Derrorprone.severity=WARN` — those flags are explicitly prohibited by [CLAUDE.md §"Static-Analysis Gates — Definition of Done"](../../CLAUDE.md). | `git commit --no-verify` (WIP branches only; never on `main`) |
+| `pre-push` | Refuses force-pushes to `refs/heads/main` (any non-fast-forward push to main fails with a clear error). Other branches are unguarded — feature branches and WIP refs can force-push freely. | `git push --no-verify` (emergencies only) |
+
+**Static-analysis ratchet.** The parent POM's `errorprone.opts.checks` is the explicit ERROR-severity list. As of 2026-05-19 it gates:
+
+- `NullAway` — null-safety
+- `UnnecessarilyFullyQualified` — `java.util.Objects` written out when `Objects` is already imported
+- `ArrayRecordComponent` — `record` types with `byte[]` payloads (use a `final class` or `@SuppressWarnings` with justification)
+- `NonAtomicVolatileUpdate` — `volatile++` outside a `@SuppressWarnings`'d single-writer invariant (e.g., the seq-lock writer in `DepthCacheEntry`)
+- `UnusedVariable` — unused fields and parameters
+- `RedundantControlFlow` — dead `continue` / `break`
+- `BooleanLiteral` — `Boolean.TRUE` / `Boolean.FALSE` where the primitive literal suffices
+
+Adding a check to this list is a one-way ratchet: promote a check ONCE every existing finding for it is fixed or covered by `@SuppressWarnings` with a justification comment. Removing a check is a regression — file a paydown task first.
+
+**IntelliJ IDEA setup:**
+
+1. Install the *Checkstyle-IDEA* plugin (Preferences → Plugins → Marketplace).
+2. Configure it to use the project ruleset: Preferences → Tools → Checkstyle → add → `config/checkstyle/checkstyle.xml` → set as default → enable "Scan Test Sources".
+3. NullAway / ErrorProne run via the Maven import — no plugin setup needed; findings appear in the *Build* tool window when you run `mvn compile`.
+
+### Test Framework
+
+| Concern | Library |
+|---------|---------|
+| Test runner | JUnit 5 (Jupiter) |
+| Assertions | AssertJ |
+| Mocking | Mockito |
+| Benchmarks | JMH |
+| In-memory DB (tests) | H2 (test scope only) |
+
+**H2:** Declared with `test` scope; never included in production builds. Production JDBC config requires PostgreSQL to be reachable at startup.
+
+**JMH:** Benchmarks live in `market-matching`. Run after `mvn package` with the shaded benchmark JAR.
+
+**etcd (Topology B/C/D/E tests and HA tests):** Tests that exercise real etcd CAS / lease / watch semantics use the [`EtcdTestHarness`](../../../market-test-support/src/main/java/com/soliscode/market/test/etcd/EtcdTestHarness.java) — a `ProcessBuilder`-launched local etcd binary on ephemeral 127.0.0.1 ports, with health-wait + SIGTERM teardown. It avoids the Docker daemon dependency that Testcontainers requires (T-0081's spike hit a 37-minute Docker hang).
+
+Install the etcd binary once per dev host:
+
+- **macOS:** `brew install etcd`
+- **Debian / Ubuntu:** `apt install etcd-server etcd-client`
+- **Other:** download the official release tarball from etcd-io/etcd on GitHub; place the `etcd` binary on `$PATH` or in `/usr/local/bin`.
+
+Tests using the harness guard with `@EnabledIf("com.soliscode.market.test.etcd.EtcdTestHarness#isAvailable")` and skip cleanly when the binary isn't present. CI runners install etcd in the workflow setup step.
+
+### Configuration for Development
+
+#### Topology A (single process, no DB, no persistence)
+
+```yaml
+# application.yml
+market:
+  config:
+    source: YAML
+  topology: SINGLE_PROCESS
+  transport:
+    type: IN_PROCESS
+  persistence:
+    enabled: false
+  metrics:
+    enabled: false
+  order-entry:
+    port: 9876
+  market-data:
+    port: 9877
+    depth: 1
+  features:                                # Venue feature catalog (Feature 034)
+    order-types:        [LIMIT, MARKET, STOP, STOP_LIMIT, ICEBERG, PEGGED]
+    time-in-force:      [DAY, GTC, IOC, FOK, GTD]
+    sides:              [BUY, SELL]
+    peg-types:          [PRIMARY, MIDPOINT, MARKET, BID_ASK]
+    market-data:        [SNAPSHOT, INCREMENTAL]
+    pre-trade:          [SELF_MATCH_PREVENTION, PRICE_BAND, POSITION_LIMITS,
+                         OPEN_EXPOSURE_LIMITS, RATE_LIMITING, DUPLICATE_CLORDID_CHECK]
+    quote-management:   [RFQ]              # legacy market.rfq.enabled is the deprecation alias
+    auxiliary-channels: [DROP_COPY, ADMIN_REST]
+    session-layer:      [RESEND_REQUEST, CANCEL_ON_DISCONNECT, MULTI_SESSION_PER_FIRM]
+  instruments:
+    - id: 1
+      symbol: AAPL
+      tick-size: 1
+  firms:
+    - name: "Default Firm"
+      sessions:
+        - target-comp-id: CLIENT1
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+  sessions:
+    acceptor-comp-id: MARKET
+    list:
+      - target-comp-id: MDCLIENT1
+        session-type: MARKET_DATA
+```
+
+> **Test YAMLs** under `market-system-tests/`, `market-perf-tests/`, `market-container-tests/`, and topology test resources do not enumerate `market.features` directly. They import the platform-full baseline:
+>
+> ```yaml
+> spring.config.import: classpath:application-features-full.yml
+> ```
+>
+> `application-features-full.yml` (in `market-app/src/main/resources/`) enables every catalog value whose `FeatureStatus` is `Implemented`. Tests that need a restricted venue override the relevant `market.features.<category>` key — Spring's list-merging contract is replacement, so an override entirely supplants the baseline value for that category. See [Feature 034 design.md](../features/034-feature-catalog.md) and [assembly-and-config.md](../cross-cutting/assembly-and-config.md) for the full catalog schema and migration story.
+
+#### JDBC Config (multi-process topologies)
+
+```yaml
+# bootstrap section (always YAML)
+market:
+  config:
+    source: JDBC
+    datasource:
+      url: jdbc:postgresql://localhost:5432/market
+      username: market_user
+      password: secret
+```
+
+All `market.*` properties except `market.config.*` are then read from the `market_config_properties`, `market_instruments`, `market_sessions`, and `market_session_instruments` tables. Flyway migrations create the schema on startup.
+
+#### Multi-Process Profile Override
+
+```yaml
+# application-multi-process.yml
+market:
+  topology: MULTI_PROCESS_LOCAL
+  transport:
+    type: SOCKET
+    matching-host: localhost
+    matching-port: 7001
+    market-data-host: localhost
+    market-data-port: 7002
+  codec:
+    type: TEXT
+  persistence:
+    enabled: true
+```
+
+Activate with `spring.profiles.active=multi-process`.
+
+## 6. Recommended JVM Flags (Topology B/C Production)
+
+NFR N-01 (≤1 ms round-trip) and N-03 (allocation-free hot path) require a low-pause GC collector. ZGC with generational mode is the required configuration for production deployments.
+
+```bash
+# Minimum required flags for Topology B/C
+-XX:+UseZGC
+-XX:+ZGenerational
+-Xms8g -Xmx8g          # heap size: set min = max to prevent resizing pauses
+-XX:+AlwaysPreTouch     # pre-fault all heap pages at startup to avoid page-fault latency on first access
+-XX:+DisableExplicitGC  # prevent System.gc() calls from triggering pauses on the critical path
+
+# GC logging (for pause analysis; rotated to avoid disk pressure)
+-Xlog:gc*:file=logs/gc.log:time,uptime,level,tags:filecount=5,filesize=20m
+```
+
+**Why ZGC:** ZGC's concurrent collection keeps GC pauses under 1 ms even at multi-GB heap sizes, satisfying N-01. Shenandoah is an acceptable alternative; G1 is not recommended for Topology B/C (G1 pause targets are typically 10–200 ms). In Topology A (single-process development), any GC is acceptable — N-03 is relaxed in Topology A.
+
+**Heap sizing guidance:** Size the heap to hold the pre-allocated pools (`market.matching.order-state-pool-size` × `OrderState` footprint + `market.rfq.max-concurrent-rfqs` × `RfqProcessor` footprint + QFJ session state) with at least 3× headroom for live session data and off-heap structures.
+
+## 7. Topology B/C Deployment: Thread Affinity
+
+For Topology B and C production deployments, the matching thread(s) should be pinned to isolated CPU cores using OS-level CPU isolation. Recommended approach: (1) isolate CPUs in the kernel boot parameters with `isolcpus=N` or `nohz_full=N`; (2) use `taskset -c N java ...` to launch the matching process on the isolated core; (3) within the JVM, use Agrona's `AffinityLock.acquireLock(N)` in the `InstrumentProcessor` thread startup to pin the matching thread to core N. CPU isolation prevents OS scheduler interference and timer interrupts from disrupting the matching thread's latency profile.
+
+## 8. Warm-Up Procedure
+
+JIT compilation does not reach steady state immediately. Without warm-up, the first few minutes of production traffic execute interpreted or partially compiled code, which can exceed the N-01 latency budget.
+
+### Recommended warm-up sequence
+
+1. **Start the process** with the production JVM flags above, including `-XX:+AlwaysPreTouch`.
+2. **Send synthetic order flow** for at least 60 seconds at ≥10% of expected peak rate before admitting live clients. Use a dedicated warm-up session (`SenderCompID=WARMUP`) that is excluded from client-facing reporting.
+3. **Verify steady-state:** after warm-up, JMH benchmarks (or the built-in latency histogram at `/actuator/metrics/market.matching.roundtrip`) should show p99 ≤ 1 ms before the process is promoted to production.
+4. **Gate Logon:** `RecoveryHealthIndicator` already gates Logon until `OrderContextStore` rebuild and event log catch-up complete. Warm-up runs after this gate; the WARMUP session is the first admitted.
+
+### CI / integration test warm-up
+
+Integration tests run in Topology A where N-01 does not apply. No warm-up is required for CI runs.

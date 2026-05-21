@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ForceLogoutIoFilter.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">ForceLogoutIoFilter.java</span></div><h1>ForceLogoutIoFilter.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.io.IOException;
+
+import org.apache.mina.core.filterchain.IoFilterAdapter;
+import org.apache.mina.core.session.IoSession;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import quickfix.MessageUtils;
+import quickfix.Session;
+import quickfix.SessionID;
+import quickfix.field.MsgType;
+
+/// MINA filter that implements force-logout-old semantics for duplicate FIX logons.
+///
+/// Runs before QFJ's `AcceptorIoHandler` duplicate-connection check. When a Logon
+/// message arrives for a CompID whose `Session` is already connected (has a Responder),
+/// this filter authenticates the new logon and, on success, disconnects the old session
+/// before allowing the new connection to proceed. The old session's resting orders are
+/// preserved: `MarketAcceptor.markDisplacement` signals the `onLogout` path
+/// to skip cancel-on-disconnect for the displaced session.
+///
+/// Industry convention (CME iLink, NYSE Pillar, NASDAQ OUCH): displacement preserves
+/// the trader's resting book; COD fires only on genuine disconnects (graceful logout,
+/// TCP FIN, heartbeat timeout).
+///
+/// If the new logon fails authentication, the new TCP connection is closed and the old
+/// session is left untouched — preventing a hostile party who merely knows a CompID from
+/// displacing an authenticated session.
+public final class ForceLogoutIoFilter extends IoFilterAdapter {
+
+<span class="nc" id="L34">    private static final Logger log = LoggerFactory.getLogger(ForceLogoutIoFilter.class);</span>
+
+    private static final String DISPLACEMENT_REASON = &quot;Superseded by new logon from same CompID&quot;;
+
+    private static final long RESPONDER_CLEAR_TIMEOUT_MS = 500L;
+
+    private final PasswordAuthenticator authenticator;
+    private final MarketAcceptor marketAcceptor;
+
+    /// Creates a filter wired to the given authenticator and acceptor.
+    ///
+    /// @param authenticatorArg the password authenticator for validating displacement logons
+    /// @param marketAcceptorArg the market acceptor for marking displaced sessions
+<span class="nc" id="L47">    public ForceLogoutIoFilter(final PasswordAuthenticator authenticatorArg, final MarketAcceptor marketAcceptorArg) {</span>
+<span class="nc" id="L48">        this.authenticator = authenticatorArg;</span>
+<span class="nc" id="L49">        this.marketAcceptor = marketAcceptorArg;</span>
+<span class="nc" id="L50">    }</span>
+
+    @Override
+    public void messageReceived(final NextFilter next, final IoSession ioSession, final Object message)
+            throws Exception {
+<span class="nc bnc" id="L55" title="All 4 branches missed.">        if (message instanceof String fixMessage &amp;&amp; isLogon(fixMessage)) {</span>
+<span class="nc" id="L56">            SessionID sessionId = safeReverseSessionID(fixMessage);</span>
+<span class="nc bnc" id="L57" title="All 2 branches missed.">            if (sessionId != null) {</span>
+<span class="nc" id="L58">                Session existing = Session.lookupSession(sessionId);</span>
+<span class="nc bnc" id="L59" title="All 4 branches missed.">                if (existing != null &amp;&amp; existing.getResponder() != null) {</span>
+<span class="nc" id="L60">                    handleDuplicateLogon(fixMessage, existing, ioSession);</span>
+<span class="nc bnc" id="L61" title="All 2 branches missed.">                    if (ioSession.isClosing()) {</span>
+<span class="nc" id="L62">                        return;</span>
+                    }
+                }
+            }
+        }
+<span class="nc" id="L67">        next.messageReceived(ioSession, message);</span>
+<span class="nc" id="L68">    }</span>
+
+    private void handleDuplicateLogon(final String fixMessage, final Session existing, final IoSession ioSession) {
+<span class="nc" id="L71">        SessionID sessionId = existing.getSessionID();</span>
+<span class="nc" id="L72">        String compId = sessionId.getTargetCompID();</span>
+<span class="nc" id="L73">        String password = extractTag(fixMessage, 554);</span>
+
+<span class="nc bnc" id="L75" title="All 2 branches missed.">        if (!authenticator.authenticate(compId, password)) {</span>
+<span class="nc" id="L76">            log.warn(&quot;Rejecting displacement attempt — authentication failed for {}&quot;, sessionId);</span>
+<span class="nc" id="L77">            ioSession.closeNow();</span>
+<span class="nc" id="L78">            return;</span>
+        }
+
+<span class="nc" id="L81">        log.info(&quot;Displacing existing session {} due to new authenticated logon&quot;, sessionId);</span>
+<span class="nc" id="L82">        marketAcceptor.markDisplacement(sessionId);</span>
+        try {
+<span class="nc" id="L84">            existing.disconnect(DISPLACEMENT_REASON, false);</span>
+<span class="nc" id="L85">        } catch (IOException e) {</span>
+<span class="nc" id="L86">            log.warn(&quot;IO error disconnecting displaced session {}: {}&quot;, sessionId, e.toString());</span>
+<span class="nc" id="L87">        }</span>
+<span class="nc" id="L88">        waitForResponderCleared(existing);</span>
+<span class="nc" id="L89">    }</span>
+
+    private static boolean isLogon(final String fixMessage) {
+        try {
+<span class="nc" id="L93">            return MsgType.LOGON.equals(MessageUtils.getMessageType(fixMessage));</span>
+<span class="nc" id="L94">        } catch (Throwable t) {</span>
+<span class="nc" id="L95">            return false;</span>
+        }
+    }
+
+    private static @Nullable SessionID safeReverseSessionID(final String fixMessage) {
+        try {
+<span class="nc" id="L101">            return MessageUtils.getReverseSessionID(fixMessage);</span>
+<span class="nc" id="L102">        } catch (Exception e) {</span>
+<span class="nc" id="L103">            return null;</span>
+        }
+    }
+
+    private static @Nullable String extractTag(final String fixMessage, final int tag) {
+<span class="nc" id="L108">        String key = '\u0001' + Integer.toString(tag) + '=';</span>
+<span class="nc" id="L109">        int start = fixMessage.indexOf(key);</span>
+<span class="nc bnc" id="L110" title="All 2 branches missed.">        if (start &lt; 0) {</span>
+<span class="nc" id="L111">            String prefix = Integer.toString(tag) + '=';</span>
+<span class="nc bnc" id="L112" title="All 2 branches missed.">            if (fixMessage.startsWith(prefix)) {</span>
+<span class="nc" id="L113">                int end = fixMessage.indexOf('\u0001', prefix.length());</span>
+<span class="nc bnc" id="L114" title="All 2 branches missed.">                return end &lt; 0 ? null : fixMessage.substring(prefix.length(), end);</span>
+            }
+<span class="nc" id="L116">            return null;</span>
+        }
+<span class="nc" id="L118">        int valueStart = start + key.length();</span>
+<span class="nc" id="L119">        int end = fixMessage.indexOf('\u0001', valueStart);</span>
+<span class="nc bnc" id="L120" title="All 2 branches missed.">        return end &lt; 0 ? null : fixMessage.substring(valueStart, end);</span>
+    }
+
+    private static void waitForResponderCleared(final Session session) {
+<span class="nc" id="L124">        long deadline = System.currentTimeMillis() + RESPONDER_CLEAR_TIMEOUT_MS;</span>
+<span class="nc bnc" id="L125" title="All 4 branches missed.">        while (session.hasResponder() &amp;&amp; System.currentTimeMillis() &lt; deadline) {</span>
+            try {
+<span class="nc" id="L127">                Thread.sleep(5);</span>
+<span class="nc" id="L128">            } catch (InterruptedException e) {</span>
+<span class="nc" id="L129">                Thread.currentThread().interrupt();</span>
+<span class="nc" id="L130">                return;</span>
+<span class="nc" id="L131">            }</span>
+        }
+<span class="nc" id="L133">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

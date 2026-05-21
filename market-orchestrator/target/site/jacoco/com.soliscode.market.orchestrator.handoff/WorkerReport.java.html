@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>WorkerReport.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.handoff</a> &gt; <span class="el_source">WorkerReport.java</span></div><h1>WorkerReport.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.handoff;
+
+/// Snapshot a worker publishes to etcd so the coordinator can drive the
+/// handoff state machine.
+///
+/// All four seq-num fields default to zero; the coordinator interprets
+/// &quot;0&quot; as &quot;this worker has not yet observed the relevant event.&quot;
+///
+/// @param workerId identity of the worker that published this report
+/// @param lastAcceptedSeqNum the highest seq-num the worker has acknowledged
+///   accepting (monotonic; only used by the primary role)
+/// @param stopped `true` once the worker has stopped accepting further
+///   work (it has reached the fence value the coordinator set, or has been
+///   explicitly fenced out). Set by the worker when transitioning into the
+///   drained state.
+/// @param replayedSeqNum the highest seq-num the standby has replayed and
+///   is ready to resume from. Only meaningful when this worker is in the
+///   standby role.
+/// @param firstAcceptedAfterPromotion the first seq-num the worker accepts
+///   after promotion to primary. Should equal `fence + 1`. Zero until
+///   promotion completes.
+<span class="fc" id="L22">public record WorkerReport(</span>
+    String workerId,
+    long lastAcceptedSeqNum,
+    boolean stopped,
+    long replayedSeqNum,
+    long firstAcceptedAfterPromotion
+) {
+    public static WorkerReport empty(final String workerId) {
+<span class="fc" id="L30">        return new WorkerReport(workerId, 0, false, 0, 0);</span>
+    }
+
+    public WorkerReport withLastAccepted(final long seqNum) {
+<span class="fc" id="L34">        return new WorkerReport(workerId, seqNum, stopped, replayedSeqNum,</span>
+            firstAcceptedAfterPromotion);
+    }
+
+    public WorkerReport withStopped(final boolean isStopped) {
+<span class="fc" id="L39">        return new WorkerReport(workerId, lastAcceptedSeqNum, isStopped,</span>
+            replayedSeqNum, firstAcceptedAfterPromotion);
+    }
+
+    public WorkerReport withReplayed(final long seqNum) {
+<span class="fc" id="L44">        return new WorkerReport(workerId, lastAcceptedSeqNum, stopped, seqNum,</span>
+            firstAcceptedAfterPromotion);
+    }
+
+    public WorkerReport withFirstAcceptedAfterPromotion(final long seqNum) {
+<span class="fc" id="L49">        return new WorkerReport(workerId, lastAcceptedSeqNum, stopped,</span>
+            replayedSeqNum, seqNum);
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

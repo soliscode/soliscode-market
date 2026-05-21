@@ -1,0 +1,388 @@
+# Feature 029 — End-of-Day Processing: Requirements
+
+> See [design.md](design.md) for design decisions and approach.
+
+---
+
+## Derivation Notes
+
+| Decision | Choice | Rationale |
+|----------|--------|-----------|
+| EOD processor placement | A: Dedicated `market-eod` module — reads trade records from the event log or audit store; fully isolated; clean module boundary enforcing single-responsibility. | Keeps EOD computation completely off the critical path; the matching layer is unaffected. Isolation also allows independent scaling, restart, and versioning of the EOD pipeline without touching any other module. |
+| Administrative-cut snapshot strategy | A: Inject a synthetic `EOD_CUT` marker command into the sequencer log at cut time. The EOD processor tails the event log and processes all trade events up to the marker, then runs settlement. | Makes the business-day boundary a first-class durable event, enabling deterministic replay of settlement calculations. The cut position is recoverable from the log if the EOD process crashes mid-run. No distributed snapshot protocol is required. |
+| Position store ownership during EOD | A: EOD reads fills directly from the audit store / event log and independently computes settlement positions. Authoritative for settlement purposes, independent of risk store state, handles applied bust/corrections correctly. | The session-layer `PositionStore` is a risk accumulator, not a settlement ledger. Settlement must account for all busts and corrections applied during the day, which are recorded in the event log. Independent recomputation from the immutable log is deterministic and auditable. |
+| DailyVolumeStore and PositionStore reset timing | B: Reset triggered by a configured reset time independent of trading state (e.g., `market.eod.reset-time`). Works for both 24/7 and scheduled-close markets. Decouples risk accumulator lifecycle from settlement pipeline progress. | For 24/7 markets there is no `CLOSED` transition to signal reset. A configured wall-clock time provides a stable, predictable reset boundary that operators can align with the administrative cut. Decoupling from settlement pipeline progress means a slow settlement run does not delay risk accumulator resets for the next day. |
+| Settlement file format and delivery | A: Write a **net position summary** (one row per `(accountId, instrumentId)`) to a configurable output directory with a pluggable format (default CSV). Operator is responsible for onward delivery to their back-office or bilateral clearing counterparty. For trade-level CCP clearing, operators use the drop copy stream (Feature 017). CCP network submission is deferred to v2. | Clearing protocols vary across counterparties; a file drop is the lowest common denominator and avoids coupling the exchange to a specific clearing network. The net position summary is appropriate for bilateral clearing arrangements and end-of-day reconciliation. Individual trade records are already delivered in real time via drop copy (Feature 017, `TradeCaptureReport` 35=AE). |
+| Day order cancellation at administrative cut | A: Cancel Day (and GTD-past-expiry) orders at the administrative cut time via a synthetic `CancelAll(Day)` command injected into the sequencer log. Semantically correct; consistent with the scheduled-close `CancelAll` mechanism in Feature 016. | Routing through the sequencer log ensures the cancellation is applied at a deterministic log position, relative to all other commands. This prevents a Day order from surviving into the next business day in the matching layer's order book. Consistent with how Feature 016 Rule PH-8 cancels orders at `POST_CLOSE` expiry. |
+| Bust/correction during EOD window | B: EOD takes a snapshot at cut time (`EOD_CUT` marker position). Busts arriving before the settlement file is written are applied to the running computation. After the settlement file is written, any bust/correction for a same-day trade produces a separate correction record flagged for manual handling. | Busts processed before the file is written can be folded in without any change to the settlement pipeline. After the file is written, retroactive changes require a manual correction record rather than modifying the already-produced file, preserving the immutability of written settlement outputs. |
+
+---
+
+## Rules
+
+### Rule EOD-1 — Two Trigger Modes
+
+End-of-day processing is triggered by one of two modes, configured independently per instrument group or globally:
+
+| Mode | Trigger | Trading Impact |
+|------|---------|----------------|
+| **Scheduled close** | Instrument transitions from `POST_CLOSE` to `CLOSED` (Feature 016 Rule PH-8) | Trading has already stopped; EOD processing begins immediately after the `CLOSED` transition |
+| **Administrative cut** | A configured wall-clock time (`market.eod.admin-cut-time`) fires while the instrument remains in `CONTINUOUS` | Trading continues uninterrupted; EOD processes a point-in-time snapshot anchored at the cut position in the sequencer log |
+
+Both modes produce the same settlement output format and follow the same pipeline stages. The difference is solely in how the cut position is established and whether trading continues during settlement.
+
+### Rule EOD-2 — EOD_CUT Marker Injection
+
+At the administrative cut time (or immediately upon `CLOSED` transition for scheduled close), a synthetic `EOD_CUT` marker command is injected into the sequencer log for each affected matching shard. The marker carries:
+
+| Field | Description |
+|-------|-------------|
+| Business date | The calendar date this EOD run covers (UTC date at cut time) |
+| Instrument scope | All instruments covered by this sequencer shard, or a specific subset if per-instrument EOD dates differ |
+| Cut timestamp | Nanosecond wall-clock time at which the marker was generated |
+
+The `EOD_CUT` marker is an ordered log entry that establishes the definitive cut position: all fill events at log positions before the marker belong to the closing business day; all events after the marker belong to the next business day. The sequencer is the sole writer of this marker, consistent with its role as sole writer of all commands. The matching layer treats the marker as an opaque pass-through and does not act on it.
+
+### Rule EOD-3 — CancelAll(Day) at Administrative Cut
+
+Immediately before injecting the `EOD_CUT` marker, the EOD controller injects a synthetic `CancelAll(Day)` command into the sequencer log.
+
+The scope of `CancelAll(Day)` depends on the `market.sessions.gtc-carry-over` configuration:
+
+| `gtc-carry-over` | Orders cancelled by `CancelAll(Day)` |
+|-----------------|--------------------------------------|
+| `true` (default) | All resting orders with `TimeInForce=Day`; all resting orders with `TimeInForce=GTD` whose expiry date is on or before the cut date. **GTC orders are excluded** and remain resting in the book across the business-day boundary |
+| `false` | All resting orders with `TimeInForce=Day`; all resting orders with `TimeInForce=GTC` (functionally equivalent to Day in this mode); all resting orders with `TimeInForce=GTD` whose expiry date is on or before the cut date |
+
+The `true` default matches the FIX 4.4 specification of `TimeInForce=GTC` ("Good Till Cancelled", not "Good Till End-of-Day") and the convention of major equity venues (NYSE, Nasdaq, LSE all carry GTC across days by default). Operators that prefer GTC-as-Day semantics — for example, single-day-session venues without overnight risk infrastructure — set `gtc-carry-over=false` explicitly. See [ADR-019](../../system/decisions/019-gtc-carry-over-default.md) for the full rationale.
+
+**Stop list inclusion:** `CancelAll(Day)` includes stop list orders in `RESTING` (`PENDING_TRIGGER`) state with the applicable `TimeInForce` values. A Day-TIF stop order that has not triggered by cut time is cancelled from the stop list; the participant receives an `ExecutionReport` (35=8, `ExecType=4 Cancelled`, `Text="Day stop order cancelled at EOD"`). This is consistent with the principle that `TimeInForce=Day` governs the order's lifetime regardless of which data structure holds it. Stop list orders in `TRIGGERED_PENDING` or `REMOVED` state are not affected by this sweep (see TRIGGERED_PENDING treatment below).
+
+**TRIGGERED_PENDING stops at EOD:** A stop order in `TRIGGERED_PENDING` state has already submitted its synthetic `MatchingCommand` to the sequencer before `CancelAll(Day)` is injected. Because the sequencer assigns monotonic sequence numbers in submission order, the triggered stop's command (sequence `S`) precedes `CancelAll(Day)` (sequence `S+N`) in the log. The matching engine applies the triggered stop's command first — the resulting market or limit order enters the CLOB book — and `CancelAll(Day)` then cancels it as a Day book order. No special handling for `TRIGGERED_PENDING` stops is required beyond ensuring `CancelAll(Day)` uses the same sequencer injection path. **Race condition exclusion:** the sequencer injection lock prevents concurrent submission of the triggered stop's synthetic command and `CancelAll(Day)` within a single JVM process; in Topology B/C where the matching process and EOD controller are separate processes, the sequencer serializes them at the injection API boundary.
+
+The sequence of injected commands at cut time is:
+1. `CancelAll(Day)` — cancels orders per the scope table above (including RESTING stop list orders)
+2. `EOD_CUT` — marks the log position as the cut boundary
+
+Both commands are injected atomically into the same shard's sequencer log (assigned consecutive sequence numbers). This ensures the cancellations are applied before the cut boundary is established.
+
+**FIX delivery of cancellations:** The matching layer produces a `CancelledEvent` for each order cancelled by `CancelAll(Day)`. The session layer processes these events via the standard event-log catch-up path (Feature 014, Rule SL-03) and delivers an `ExecutionReport` (35=8) with `ExecType=4 (Cancelled)`, `OrdStatus=4 (Cancelled)`, and `Text="Day order cancelled at EOD"` to each connected participant session that owns a cancelled order. Participants whose FIX session is not currently connected at cut time will receive the `ExecutionReport` messages via standard FIX sequence-number gap-fill (`ResendRequest`) on reconnect, served from the QFJ `MessageStore`.
+
+**GTD orders cancelled by `CancelAll(Day)` that are past their `ExpireTime`** receive `ExecType=4 (Cancelled)` — not `ExecType=C (Expired)`. This is intentional: these orders are cancelled by the EOD `CancelAll(Day)` sweep, not by the intraday `GtdExpiryMonitor`. The `Text` field distinguishes the cause: `"Day order cancelled at EOD"` for Day-TIF orders; `"GTD order cancelled at EOD"` for past-expiry GTD orders. The natural intraday GTD expiry path (fired by `GtdExpiryMonitor`) continues to use `ExecType=C (Expired)`. Participants that track order lifecycle by `ExecType` value should treat both `ExecType=4` and `ExecType=C` as order termination; the `Text` field is the authoritative source of the specific termination reason.
+
+**PRE_OPEN re-validation (gtc-carry-over=true only):** When the instrument transitions to `PRE_OPEN` at next-day open, the session layer re-validates all resting GTC orders against:
+- Current price band limits (Rule P-3 — orders outside the new day's band are cancelled with `ExecType=Expired`)
+- Participant authorization (Rule A-2 — orders for sessions whose symbol authorization has been revoked are cancelled)
+- Instrument state (Rule TM-1 — orders for instruments whose trading mode no longer permits ORDER entry are cancelled)
+
+Re-validation is applied to resting CLOB book orders only; GTC orders in the stop list survive without re-validation (their trigger price is independent of today's price band).
+
+### Rule EOD-4 — Settlement Position Computation
+
+The EOD processor independently computes settlement positions by reading fill events from the event log (Topology B/C) or from the audit store (when the event log is not directly accessible). It scans all fill events and bust/correction events for the business day up to and including the `EOD_CUT` marker position:
+
+1. For each fill event: add the fill quantity to the gross traded quantity for the instrument; accumulate buy-side and sell-side filled quantities per account.
+2. For each bust event: reverse the original fill's contribution from the running totals.
+3. For each correction event: reverse the original fill's contribution and apply the corrected fill's values.
+
+The settlement position for each `(accountId, instrumentId)` pair is:
+- `netPosition = longQty - shortQty` where `longQty` is total buy fills and `shortQty` is total sell fills, after all applicable busts and corrections
+- `grossTraded = longQty + shortQty`
+
+This computation is performed from raw event log data, independent of the session-layer `PositionStore`, to ensure accuracy even when the `PositionStore` has been reset or administratively adjusted.
+
+### Rule EOD-5 — Settlement Modes
+
+Two settlement modes are supported and independently configurable:
+
+| Mode | Description | Trigger |
+|------|-------------|---------|
+| **EOD batch** | Settlement calculations run once at EOD for all trades in the completed business day. All fills from the business day are included in a single settlement run. | `EOD_CUT` marker processed |
+| **Continuous (rolling)** | Each fill carries its own settlement date (T+N from execution date, where N is a per-instrument configuration). Settlement processing runs continuously, resolving fills as their settlement date matures. | Scheduled daily job checks for fills whose settlement date equals today |
+
+Both modes can be active simultaneously for different instruments. The settlement mode is a per-instrument configuration choice, independent of the trigger mode.
+
+In **EOD batch** mode, all fills executed on the business day (up to the `EOD_CUT` position) are included in the settlement file for that day.
+
+In **continuous (rolling)** mode, each fill record carries a computed settlement date (`executionDate + settlementLagDays`). The EOD processor, running daily, collects all fills whose settlement date equals the current business date and produces a settlement file for those fills only.
+
+### Rule EOD-6 — Settlement File Generation
+
+The EOD processor writes one settlement file per business day per shard, to the configured output directory. The file is produced only after all fill and bust/correction events up to the `EOD_CUT` position have been processed. The settlement file is not written incrementally; it is written atomically by writing to a temporary file and renaming it to the final path.
+
+**Network filesystem caveat:** atomic rename (`Files.move` with `ATOMIC_MOVE`) is guaranteed on local POSIX filesystems. On network filesystems (NFS, SMB), atomicity is not guaranteed and the rename may be non-atomic or fail. Operators deploying to network filesystems must use a local staging path and copy-then-verify rather than atomic rename.
+
+**Default CSV format:** one row per `(accountId, instrumentId)` with the following columns:
+
+| Column | Description |
+|--------|-------------|
+| `businessDate` | The calendar date of the EOD run (ISO-8601, e.g. `2026-03-20`) |
+| `accountId` | Integer account identity |
+| `instrumentId` | Integer instrument identity |
+| `symbol` | Human-readable instrument symbol |
+| `longQty` | Total buy-side filled quantity |
+| `shortQty` | Total sell-side filled quantity |
+| `netQty` | `longQty - shortQty` |
+| `grossTraded` | `longQty + shortQty` |
+| `settledFillCount` | Number of fills included in this settlement |
+| `settlementDate` | The settlement value date (may differ from business date in continuous mode) |
+
+The settlement file format is pluggable. The default implementation writes CSV. A custom format may be registered by providing an alternative implementation. The format is selected by `market.eod.settlement-format` (default `CSV`).
+
+**File naming convention:** `settlement_{businessDate}_{shardId}.{format-extension}` (e.g., `settlement_2026-03-20_0.csv`)
+
+**File integrity:** the settlement file includes a trailer record with: (1) total record count, (2) a `ControlSum` quantity checksum. The file format is: N data records followed by a TRAILER record with fields: `RecordCount=N`, `ControlSum=<sum>`. Downstream systems must validate `RecordCount` and `ControlSum` before processing.
+
+`ControlSum` is defined as `sum(abs(netQty))` across all data rows — a unitless quantity total. It is not a notional value (price × quantity), because instruments in the same shard may be denominated in different currencies or have different price scales, making a single cross-instrument notional sum meaningless. The quantity checksum provides a simple integrity guard against truncated or duplicated rows without requiring a reference price.
+
+> **Scope boundary — net position summary only:** The settlement file is a **net position summary**, not a trade-level clearing file. It contains one row per `(accountId, instrumentId)` pair with aggregated quantities for the business day; it does not contain individual trade records, execution prices, trade IDs, counterparty identifiers, or settlement instruction details. This file is suitable for: (1) end-of-day position reconciliation, (2) daily risk and compliance reporting, (3) bilateral clearing arrangements where a clearing counterparty accepts net positions by explicit agreement.
+>
+> **Trade-level clearing data:** Operators requiring individual trade records for CCP clearing submission must use the drop copy stream (Feature 017). The `TradeCaptureReport` (35=AE) messages delivered via drop copy carry individual fill details (price, quantity, execution timestamp, trade ID) and constitute the trade-level data source for clearing in v1. Submission of individual trade records to a CCP network is out of scope for v1; see design.md §Scope.
+
+### Rule EOD-6a — Settlement File Scope and Delivery
+
+The settlement file is a **net position summary** and is not a clearing submission artifact. CCP clearing network submission is out of scope for v1. Delivery of the settlement file to clearing counterparties, back-office systems, or regulators is the operator's sole responsibility. The EOD module writes the file to the configured output directory and takes no further action; no delivery acknowledgement is tracked by the system.
+
+Regulatory transaction reporting (e.g., MiFIR Article 26 T+1 NCA reporting) is likewise out of scope for v1. Operators building T+1 reporting pipelines should use the real-time drop copy stream (Feature 017, `TradeCaptureReport` 35=AE), which delivers individual fill details in real time and constitutes the trade-level data source for clearing in v1.
+
+### Rule EOD-7 — Pluggable Settlement Format
+
+The settlement file format is provided by a pluggable interface. Implementations receive the computed settlement position records and write them to a provided output stream. The format interface decouples the position computation from the wire format. The output stream target is determined by the output directory configuration; the format implementation does not control file naming or directory structure.
+
+### Rule EOD-8 — DailyVolumeStore and PositionStore Reset
+
+Both `DailyVolumeStore` and `PositionStore` (Feature 018) are reset at the configured reset time `market.eod.reset-time`, independent of trading state and independent of settlement pipeline completion:
+
+- `DailyVolumeStore` is reset to zero for all `(accountId, instrumentId)` and `(firmId, instrumentId)` pairs. This replaces the market-open reset defined in Feature 018 Rule DV-2 for deployments where `market.eod.reset-time` is configured. Both reset paths produce identical results; they differ only in trigger.
+- `PositionStore` is **not** automatically reset by EOD. Positions are cumulative across trading days per Feature 018 Rule PS-1. Operators may reset positions via the administrative position reset command (Feature 018 Rule RL-ADMIN-2) when required by their clearing workflow. The cumulative nature is intentional: N-3 position limit headroom at next-day open reflects closing positions from the prior business day, giving participants an accurate view of their remaining capacity.
+
+The `market.eod.reset-time` configuration is optional. When absent, the existing `DailyVolumeStore` reset behavior from Feature 018 Rule DV-2 (triggered at market open) remains active.
+
+### Rule EOD-9 — Bust Handling During EOD Window
+
+The EOD processor distinguishes two time windows relative to the settlement file write:
+
+**Before the settlement file is written (pre-snapshot window):** Any bust or correction event for a same-day fill that arrives in the event log before the EOD processor has written the settlement file is included in the running computation. The EOD processor reads the event log sequentially; busts and corrections are applied to the accumulating position totals as they are encountered, exactly as described in Rule EOD-4.
+
+**After the settlement file is written (post-snapshot window):** Any bust or correction for a same-day fill that is recorded in the event log after the settlement file has been written produces a separate correction record. This correction record is written to the configured output directory with a distinct filename (`settlement_{businessDate}_{shardId}_correction_{correctionSeqNo}.csv`). The correction record is flagged with `requiresManualHandling=true` and carries the fill identity, original settlement values, corrected values, operator identity, and correction timestamp. The settlement file itself is not modified.
+
+The EOD processor maintains a durable watermark recording the event log position up to which it has committed computation for the current business day. The bust/correction synchronization point is this watermark: if the watermark equals or exceeds the `EOD_CUT` position and the settlement file has been written, subsequent busts for same-day fills produce correction records rather than modifying the written file.
+
+### Rule EOD-10 — EOD Module Isolation
+
+The EOD processor runs in a dedicated module (`market-eod`) that:
+
+- Depends only on `market-api` (domain types and event schemas) and the audit store interface; it does not depend on `market-session`, `market-matching`, `market-sequencer`, `market-transport`, or any framework annotations.
+- Reads from the event log (Topology B/C) via the standard log tailer interface, or from the audit store if the event log is not directly accessible.
+- Writes only to the settlement output directory and the correction record directory; it does not write to the sequencer log, the event log, or any matching-layer or session-layer data store.
+- Communicates its intent to inject `EOD_CUT` and `CancelAll(Day)` commands by calling the sequencer's command injection API, not by writing directly to the log.
+
+### Rule EOD-11 — EOD_CUT Marker Recovery
+
+The `EOD_CUT` marker is durable in the sequencer log. If the EOD processor crashes after the marker is injected but before the settlement file is written, it resumes from its durable watermark on restart and continues processing events from that position. The `EOD_CUT` marker is encountered again during replay; the processor recognizes the marker for the current business date and continues the settlement computation from the watermark without re-processing events before the watermark.
+
+Duplicate settlement file writes are prevented by the atomic rename: if the settlement file already exists at the target path, the EOD processor logs a WARN and does not overwrite it. Operators must manually remove the existing file if a re-run is required.
+
+### Rule EOD-12 — Continuous Settlement Mode: T+N Processing
+
+In continuous (rolling) settlement mode, the EOD processor runs a daily settlement resolution job. For each fill whose `settlementDate` equals the current business date:
+
+1. The fill is included in today's rolling settlement file.
+2. If the fill has been busted before the settlement file is written, it is excluded from the settlement file (the bust is already applied per Rule EOD-4).
+3. If a fill's settlement date falls on a non-business day (weekend or configured holiday), it matures on the next configured business day.
+
+The settlement lag `N` (in calendar days) is configured per instrument via `market.instruments[*].eod.settlement-lag-days`. The default is 2 (T+2).
+
+### Rule EOD-13 — Multiple Instruments with Different Settlement Dates
+
+When a shard contains instruments with different settlement lag values (or different settlement calendars), the EOD processor handles each instrument's settlement independently:
+
+- The `EOD_CUT` marker establishes the cut position for all instruments in the shard simultaneously.
+- For EOD batch mode instruments: all fills up to the cut are included regardless of individual instrument settlement lag.
+- For continuous mode instruments: fills are grouped by their computed `settlementDate`; only fills maturing today are included in today's settlement file; future-dated fills are deferred to their settlement date.
+- A single settlement file may contain rows for multiple instruments with different settlement value dates (when mixed modes are in use); the `settlementDate` column distinguishes them.
+
+### Rule EOD-14 — Recovery During System Restart
+
+If the system restarts during an EOD run (after the `EOD_CUT` marker is in the log but before the settlement file is written), the EOD processor resumes from its last committed watermark. The event log provides all events in order from the watermark forward. The processor re-accumulates position totals from the watermark to the `EOD_CUT` position and completes the settlement file as normal.
+
+Two distinct crash sub-cases are handled at restart, both checked before accumulation begins:
+
+**Sub-case A — crash before `EOD_CUT` injection** (i.e., `CancelAll(Day)` was injected at sequence N but `EOD_CUT` at N+1 was not): detected by the EOD controller by scanning the command log for the `EOD_CUT` marker at the expected sequence position. If absent, the controller re-injects both `CancelAll(Day)` and `EOD_CUT` at new sequence numbers. The watermark is not consulted for this sub-case — no accumulation pass could have started without a confirmed `EOD_CUT` sequence number. The re-injection is idempotent: Day orders already cancelled by the prior `CancelAll(Day)` are no longer in the book; a second `CancelAll(Day)` applied to an empty Day order set is a no-op per Feature 009 Rule P-02.
+
+**Sub-case B — crash after `EOD_CUT` injection but before settlement file write**: detected by the EOD processor by finding the settlement file absent at the final path. The processor resumes from its durable watermark (if present) or replays from the start of the business day if the watermark is also absent.
+
+The recovery check for CancelAll(Day) queries the command log (not the event log). The command log entry for CancelAll(Day) is a BulkCancelCommand with Scope=DAY. The matching engine's idempotency guard (P-02) prevents re-execution of this command if it is found in the command log during recovery.
+
+### Rule EOD-16 — Next-Day Open Sequence
+
+After EOD processing completes, the system enters PRE_OPEN for the next business day. The sequence is:
+
+1. `DailyVolumeStore` reset for all instruments
+2. GTD order expiry scan (cancels any GTD orders whose `ExpireTime` has passed). GTD cancellation execution reports do not update `DailyVolumeStore`; consistent with Feature 018 Rule OE-1 which credits fills only.
+3. GTC order re-validation against new-day price limits and collar configurations
+4. Stop list scan to validate TRIGGERED_PENDING orders (cancel any whose trigger conditions are no longer valid)
+5. TradingState transition to PRE_OPEN for all instruments
+6. `OpenOrderTracker` re-initialised from the recovered `OrderContextStore` (Feature 018 Rule OE-2). This reflects any GTC orders that survived re-validation and any resting orders carried over from before the EOD cut.
+
+This sequence must complete before the FIX acceptor begins accepting new orders for the next day.
+
+**Scheduled-close markets:** the next-day PRE_OPEN transition time is governed by the `TradingScheduler` (Feature 016); no additional minimum wait is imposed by the EOD module. **24/7 markets** using administrative cut mode: the instrument remains in `CONTINUOUS` throughout EOD processing; no PRE_OPEN transition is required after an administrative cut. Steps 1–6 still execute at `market.eod.reset-time`; the FIX acceptor continues to accept orders without interruption.
+
+### Rule EOD-15 — Observability
+
+The EOD processor exposes the following metrics and log events:
+
+| Metric / Event | Type | Description |
+|----------------|------|-------------|
+| `eod.run.started` | Log (INFO) | Emitted when an EOD run begins, with business date, trigger mode, and cut timestamp |
+| `eod.cut.injected` | Log (INFO) | Emitted when `EOD_CUT` and `CancelAll(Day)` markers are injected into the sequencer log |
+| `eod.settlement.fills-processed` | Counter | Number of fill records accumulated in the current run |
+| `eod.settlement.busts-applied` | Counter | Number of bust events applied during the current run |
+| `eod.settlement.corrections-applied` | Counter | Number of correction events applied during the current run |
+| `eod.settlement.file.written` | Log (INFO) | Emitted when the settlement file is written successfully, with file path and row count |
+| `eod.correction-record.written` | Log (WARN) | Emitted for each post-snapshot bust/correction that produces a manual correction record |
+| `eod.run.completed` | Log (INFO) | Emitted when the full EOD run completes, with elapsed time |
+| `eod.run.failed` | Log (ERROR) | Emitted on EOD pipeline failure with error detail |
+
+---
+
+## Acceptance Criteria
+
+| ID | Criterion | Verification |
+|----|-----------|-------------|
+| AC-EOD-01 | Scheduled-close trigger: when instrument transitions to `CLOSED`, the EOD processor begins its run; a settlement file is produced in the configured output directory before the next business day's `PRE_OPEN` | Integration |
+| AC-EOD-02 | Administrative-cut trigger: at `market.eod.admin-cut-time`, `CancelAll(Day)` and `EOD_CUT` marker commands are injected into the sequencer log; trading continues on instruments in `CONTINUOUS` | Integration |
+| AC-EOD-03 | `EOD_CUT` marker appears in the sequencer log at a position that is strictly after the `CancelAll(Day)` command for the same cut | Integration |
+| AC-EOD-04 | All resting Day orders are absent from the order book after the matching layer applies the `CancelAll(Day)` command | Integration |
+| AC-EOD-04b | `gtc-carry-over=false`: all resting GTC orders are absent from the order book after `CancelAll(Day)` | Integration |
+| AC-EOD-04c | `gtc-carry-over=true`: all resting GTC orders remain in the order book after `CancelAll(Day)` and survive into the next business day | Integration |
+| AC-EOD-05 | All resting GTD orders whose expiry date is on or before the cut date are cancelled by the `CancelAll(Day)` command | Integration |
+| AC-EOD-05a | Session layer delivers `ExecutionReport` (35=8, `ExecType=4 Cancelled`, `OrdStatus=4 Cancelled`) to connected participant sessions for each order cancelled by `CancelAll(Day)`; `Text="Day order cancelled at EOD"` for Day-TIF orders; `Text="GTD order cancelled at EOD"` for past-expiry GTD orders cancelled by the sweep; participants not connected at cut time receive the `ExecutionReport` via gap-fill on reconnect | Integration |
+| AC-EOD-28 | Day-TIF stop order in `RESTING` (`PENDING_TRIGGER`) state at EOD cut time is cancelled by `CancelAll(Day)`; participant receives `ExecutionReport` (35=8, `ExecType=4 Cancelled`, `Text="Day stop order cancelled at EOD"`); stop is removed from the StopList | Integration |
+| AC-EOD-29 | `TRIGGERED_PENDING` Day stop at EOD cut time: the stop's synthetic command sequence number is lower than `CancelAll(Day)`'s sequence number; the resulting book order (market or limit) is cancelled by `CancelAll(Day)`; participant receives `ExecutionReport` (`ExecType=4 Cancelled`) for the triggered order; no duplicate cancellation events are produced | Integration |
+| AC-EOD-26 | `gtc-carry-over=true`: GTC orders failing PRE_OPEN price band re-validation are cancelled with `ExecType=Expired` before Logon is admitted | Integration |
+| AC-EOD-27 | `gtc-carry-over=true`: GTC orders passing all PRE_OPEN re-validation checks remain resting with their original time priority | Integration |
+| AC-EOD-06 | Settlement file contains one row per `(accountId, instrumentId)` pair with a non-zero fill count; rows with zero activity are omitted | Integration |
+| AC-EOD-07 | Settlement file `longQty` and `shortQty` match the sum of fill quantities from the event log for the business day, after applying all busts and corrections up to the `EOD_CUT` position | Integration |
+| AC-EOD-08 | A bust event recorded before the settlement file is written reduces the `longQty` or `shortQty` in the settlement output; the busted fill is not counted | Integration |
+| AC-EOD-09 | A bust event recorded after the settlement file is written produces a separate correction record file; the original settlement file is not modified | Integration |
+| AC-EOD-10 | Correction record file contains `requiresManualHandling=true`, original settlement values, corrected values, operator identity, and correction timestamp | Integration |
+| AC-EOD-11 | Settlement file is written atomically (temporary file then rename); a partially written file is never observed at the final path | Integration + System[^eod11] |
+| AC-EOD-12 | Settlement file format defaults to CSV; all required columns are present with correct values | Integration |
+| AC-EOD-13 | Custom settlement format registered via `market.eod.settlement-format`: settlement file is written in the custom format, not CSV | Integration |
+| AC-EOD-14 | `DailyVolumeStore` reset occurs at `market.eod.reset-time` independent of settlement pipeline completion; risk counters are zero immediately after reset | Integration |
+| AC-EOD-15 | EOD processor crash after `EOD_CUT` injection but before settlement file write: on restart, processor resumes from watermark, re-accumulates correctly, and produces the settlement file without duplicating events before the watermark | Integration |
+| AC-EOD-16 | 24/7 instrument (never transitions to `CLOSED`): administrative-cut mode produces a complete settlement file covering fills up to the cut position; continuous trading resumes without interruption | Integration |
+| AC-EOD-17 | Continuous (rolling) settlement mode: fill with settlement lag T+2 appears in the settlement file two business days after execution, not on the execution day | Integration |
+| AC-EOD-18 | Continuous mode: a fill whose settlement date falls on a configured holiday is deferred to the next configured business day | Integration |
+| AC-EOD-19 | Two instruments with different `settlement-lag-days` in the same shard: their fills appear in different daily settlement files corresponding to their respective settlement dates | Integration |
+| AC-EOD-20 | Settlement position is computed from the event log independently of the session-layer `PositionStore`; a prior administrative `PositionStore` reset does not affect settlement output | Integration |
+| AC-EOD-21 | `market-eod` module has no compile-time dependency on `market-session`, `market-matching`, `market-sequencer`, or `market-transport` | Code review |
+| AC-EOD-22 | EOD run does not block or slow the matching thread; matching throughput is unaffected during an active settlement computation | Integration |
+| AC-EOD-23 | `eod.settlement.file.written` log event emitted with correct file path and row count on successful completion | Integration |
+| AC-EOD-24 | `eod.run.failed` log event emitted on pipeline failure; prior settlement file (if any) is not modified | Integration |
+| AC-EOD-24b | On I/O error during settlement file write, `eod.run.failed` is emitted and no partial file is observable at the final settlement path (the temp-then-rename pattern ensures partial writes remain at the temp location and are discarded on the next attempt) | Integration |
+| AC-EOD-25 | System restart during EOD run: `CancelAll(Day)` already applied; re-injection on restart is a no-op for the matching layer (no duplicate cancellations) | Integration |
+
+[^eod11]: System: `EndOfDaySystemTest.settlementFileWritten_atomicRename` —
+    drives the live `EodController` bean from a fully wired Topology A Spring
+    context, asserts the settlement file appears at the configured output
+    directory and the temp file is gone after the atomic rename. The
+    `EodEventSource` is currently a no-op stub in `EodConfiguration`, so the
+    written file contains zero records; the test exercises the in-process
+    pipeline up to and including `Files.move(... ATOMIC_MOVE)`.
+
+## Phase 6.2 deferral — remaining EOD system tests
+
+The following Phase 6.2 system tests from the test-coverage plan are
+**deferred** because the production wiring they would exercise is missing:
+
+- `eodCut_dayOrdersCancelled_gtcSurvive` — `EodController.runAdminCut` does not
+  call any matching-layer `CancelAll(Day)` path.
+  [`EodController.runNextDayInit`](../../../../market-eod/src/main/java/com/soliscode/market/eod/EodController.java)
+  is documented as "implemented by market-app's EodResetScheduler", and no
+  such scheduler exists in `market-app`.
+- `closingPriceStoreUpdated` — `ClosingPriceStore` is updated only by
+  `AuctionManager.runAuction(..., isClosingAuction=true)` (Feature 016), and
+  there is no production driver that emits a closing-auction state transition
+  via `InstrumentProcessor.handleStateTransition` (see the Feature 016
+  Phase 6.1 deferral note for details). The EOD pipeline does not write
+  closing prices.
+- `dailyVolumeStoreReset_atResetTime` — `DailyVolumeStore` lives in
+  `market-session` but is not wired into any EOD-driven path. There is no
+  Spring bean / scheduler in `market-app` that calls `DailyVolumeStore.reset`
+  on a schedule keyed off `market.eod.reset-time`.
+- `correctionRecord_postSnapshotBust` — depends on Phase 7.2
+  (post-snapshot bust/correction record file generation) which has not yet
+  shipped.
+
+The Topology A `EodConfiguration` provides a no-op `EodEventSource` and a
+no-op `SequencerInjectionPort`, so even the parts of the pipeline that DO
+exist (`EodProcessor.run` accumulation loop) cannot consume real fills today.
+When the topology-A in-process EOD event source and the day-order cancel
+fan-out land, the deferred tests should be added.
+
+---
+
+## Configuration
+
+| Parameter | Values | Default | Description |
+|-----------|--------|---------|-------------|
+| `market.eod.trigger-mode` | `SCHEDULED_CLOSE`, `ADMIN_CUT` | `SCHEDULED_CLOSE` | EOD trigger mode. `SCHEDULED_CLOSE` fires when the instrument transitions to `CLOSED`. `ADMIN_CUT` fires at the configured wall-clock time regardless of trading state. |
+| `market.eod.admin-cut-time` | HH:mm (local) | required if `trigger-mode=ADMIN_CUT` | Wall-clock time at which the administrative cut is performed. Ignored when `trigger-mode=SCHEDULED_CLOSE`. |
+| `market.eod.reset-time` | HH:mm (local) | none (uses Feature 018 market-open reset) | Time at which `DailyVolumeStore` is reset, independent of settlement pipeline progress. When absent, Feature 018 Rule DV-2 market-open reset applies. |
+| `market.eod.settlement-mode` | `EOD_BATCH`, `CONTINUOUS` | `EOD_BATCH` | Settlement mode. May be overridden per instrument via `market.instruments[*].eod.settlement-mode`. |
+| `market.eod.settlement-format` | `CSV`, or custom identifier | `CSV` | Settlement file format. Custom formats registered by providing a pluggable format implementation. |
+| `market.eod.output-dir` | filesystem path | required | Directory to which settlement files are written. Must be writable by the EOD process. |
+| `market.eod.correction-output-dir` | filesystem path | same as `output-dir` | Directory to which post-snapshot bust/correction records are written. Defaults to the same directory as settlement files. |
+| `market.instruments[*].eod.settlement-mode` | `EOD_BATCH`, `CONTINUOUS` | inherits global `settlement-mode` | Per-instrument settlement mode override. |
+| `market.instruments[*].eod.settlement-lag-days` | integer >= 0 | `2` | Number of calendar days from execution date to settlement value date (T+N). Used only when `settlement-mode=CONTINUOUS`. |
+| `market.eod.business-calendar` | calendar identifier or list of holiday dates | none (all calendar days are business days) | Business calendar used to adjust settlement dates that fall on non-business days. |
+| `market.sessions.gtc-carry-over` | boolean | `true` | When `true` (default), GTC orders survive the business-day boundary; PRE_OPEN re-validation is applied at next-day open. When `false`, GTC orders are cancelled at EOD cut alongside Day orders (GTC = Day). The `true` default matches FIX 4.4 GTC semantics and industry convention (NYSE/Nasdaq/LSE). Must be consistent with the TradingScheduler configuration and `cancel-on-disconnect` settings. See [ADR-019](../../system/decisions/019-gtc-carry-over-default.md). |
+
+---
+
+## Edge Cases
+
+- **Bust arriving before the settlement file is written:** The EOD processor reads the event log sequentially. If a `BustTrade` event for a same-day fill is encountered before the `EOD_CUT` position is reached and before the settlement file is written, the bust is applied to the running computation (Rule EOD-9). The fill's contribution is removed from `longQty` or `shortQty`. The settlement output reflects the net position after the bust.
+
+- **Bust arriving after the settlement file is written:** The settlement file is immutable once written. The EOD processor detects that its watermark is past the `EOD_CUT` position and the settlement file exists. It writes a separate correction record flagged for manual handling (Rule EOD-9). The original file is not modified. The clearing counterparty must be notified via the operator's out-of-band correction process.
+
+- **24/7 market with no `CLOSED` transition:** The instrument never transitions to `CLOSED`. The administrative-cut trigger (`market.eod.trigger-mode=ADMIN_CUT`) must be used. At the configured cut time, the `CancelAll(Day)` and `EOD_CUT` marker commands are injected; the instrument remains in `CONTINUOUS` throughout. The EOD processor computes settlement from the event log up to the `EOD_CUT` position while the matching engine continues processing subsequent commands (Rule EOD-1).
+
+- **Multiple instruments with different settlement dates (T+N):** Different settlement lag values produce different settlement value dates per instrument. In continuous mode, fills mature on different calendar days. The EOD processor groups fills by settlement date and produces settlement file content for each settlement date encountered. The settlement date column distinguishes rows belonging to different value dates within the same run (Rule EOD-13).
+
+- **EOD triggered during system restart/recovery:** If the system was restarted mid-EOD run, the EOD processor resumes from its durable watermark. The `EOD_CUT` marker is already in the log. The processor re-scans from the watermark to the `EOD_CUT` position, re-accumulates without re-processing events before the watermark, and completes the settlement file (Rule EOD-14). The atomic rename prevents partial files from being observed at the final path.
+
+- **Clock skew at cut time:** The `EOD_CUT` marker carries the nanosecond wall-clock time at which the marker was generated. If clock skew exists between the EOD controller and the sequencer, the marker's `cutTimestamp` reflects the EOD controller's clock. This timestamp is informational; the definitive boundary is the log position of the `EOD_CUT` marker, not the timestamp value. Log position is immune to clock skew.
+
+- **Empty business day (no fills executed):** The settlement file is still produced but contains no data rows. An INFO log event records zero fills processed. This is a valid outcome for instruments with no trading activity. The empty business day marker file is written per-shard (not per-instrument). A shard with no trades produces a single empty-day marker file. Instruments within a shard do not produce individual empty-day files.
+
+- **Shard contains instruments with mixed trigger modes:** Not supported. All instruments in a shard share the same `EOD_CUT` marker. Per-instrument trigger-mode differences are resolved by assigning instruments with different trigger requirements to different shards (via the instrument-to-shard assignment in config).
+
+- **Settlement file already exists at the target path (re-run scenario):** The EOD processor logs a WARN and does not overwrite the file. The operator must manually remove or rename the existing file before triggering a re-run. This prevents silent overwriting of a settlement file that may already have been delivered to the clearing counterparty.
+
+- **Continuous mode: fill maturity date falls on a non-business day:** The settlement date is adjusted to the next configured business day per `market.eod.business-calendar`. If no business calendar is configured, all calendar days are treated as business days and no adjustment is made (Rule EOD-12).
+
+---
+
+## Dependencies
+
+| Feature | Relationship |
+|---------|-------------|
+| [016 — Market Phases and Auctions](../016-market-phases-auctions/requirements.md) | Scheduled-close trigger relies on the `POST_CLOSE → CLOSED` transition (Rule PH-8); `CancelAll(Day)` at cut is consistent with Rule PH-8's order cancellation at end of POST_CLOSE. **Closing price publication** (official closing price derived from the closing auction uncrossing price, daily OHLCV statistics, VWAP) is a Feature 016 / market data layer responsibility and is not in scope for the EOD module. |
+| [018 — Pre-Trade Risk Limits](../018-pre-trade-risk-limits/requirements.md) | `DailyVolumeStore` reset at `market.eod.reset-time` supersedes or complements the market-open reset in Rule DV-2; Rule RL-ADMIN-2 and RL-ADMIN-3 are available for post-settlement position and volume adjustments |
+| [022 — Trade Bust / Correction](../022-trade-bust-correction/requirements.md) | Bust and correction events in the event log must be folded into settlement computation (pre-snapshot) or produce manual correction records (post-snapshot); synchronization point between EOD and bust processor defined in Rule EOD-9 |
+| [028 — Order Audit Trail](../028-order-audit-trail/requirements.md) | The audit store is an alternative source of fill and bust/correction records when the event log is not directly accessible to the EOD processor; the `AuditEventConsumer` watermark and idempotent upsert model apply |
+| [010 — Sequencer](../../system/decisions/010-sequencer.md) | The sequencer is the sole writer of the durable command log; the EOD controller injects `EOD_CUT` and `CancelAll(Day)` commands via the sequencer's command injection API, not by writing directly to the log |
+| [005 — Persistence and Recovery](../../system/decisions/005-persistence-recovery.md) | The event log (owned by the matching layer) is the primary source of fill events for EOD computation in Topology B/C; the EOD processor tails the event log via the standard log tailer interface |
+| [021 — Operator Admin API](../021-operator-admin-api/requirements.md) | The administrative-cut trigger may also be invoked manually via the operator admin API (in addition to the scheduled wall-clock trigger); the admin API routes the cut command to the EOD controller |
+
+> **Test profile note (gtc-carry-over default flip):** Existing F-029 system tests (and any downstream test that asserts the canonical GTC-cancelled-at-EOD behaviour) were authored against the prior `false` default. Those tests must override the configuration to `gtc-carry-over: false` in their test profile to remain valid. Tests asserting the new canonical "GTC survives EOD" behaviour (AC-EOD-04c) run under the default and require no override. This is implementation work, flagged here so it is not lost during the doc-to-code stage.
+
+## Change Log
+
+| Date | Change | Driver |
+|------|--------|--------|
+| 2026-05-04 | Flipped `market.sessions.gtc-carry-over` default from `false` to `true`; updated Rule EOD-3 scope table and Configuration table accordingly; added FIX-spec / industry-convention rationale and ADR-019 cross-reference; added test-profile note flagging that pre-existing system tests need an explicit `gtc-carry-over: false` override. | T-0025 (F-035 design review T1-4) |

@@ -1,0 +1,83 @@
+package com.soliscode.market.orchestrator.etcd;
+
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.market.orchestrator.handoff.WorkerReport;
+import com.soliscode.market.orchestrator.handoff.WorkerReportStore;
+
+import io.etcd.jetcd.ByteSequence;
+import io.etcd.jetcd.Client;
+import io.etcd.jetcd.kv.GetResponse;
+
+/// Per-worker report store. Each worker publishes a [WorkerReport] under
+/// `/market/orchestrator/workers/<workerId>`; the coordinator reads them
+/// to drive the handoff state machine via
+/// [SeqNumFencedHandoff.WorkerReportPoller].
+public final class EtcdWorkerReportStore implements WorkerReportStore {
+
+    public static final String WORKERS_KEY_PREFIX = "/market/orchestrator/workers/";
+
+    private final Client client;
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    public EtcdWorkerReportStore(final Client clientArg) {
+        this.client = clientArg;
+    }
+
+    /// Publishes a worker's current report. Called by the worker process.
+    @Override
+    public void publish(final String workerId, final WorkerReport report) {
+        try {
+            byte[] body = mapper.writeValueAsBytes(report);
+            client.getKVClient().put(
+                ByteSequence.from(WORKERS_KEY_PREFIX + workerId, StandardCharsets.UTF_8),
+                ByteSequence.from(body)).get(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("interrupted publishing worker report", e);
+        } catch (ExecutionException | TimeoutException | java.io.IOException e) {
+            throw new RuntimeException("failed publishing worker report", e);
+        }
+    }
+
+    @Override
+    public WorkerReport read(final String workerId) {
+        try {
+            GetResponse resp = client.getKVClient().get(
+                ByteSequence.from(WORKERS_KEY_PREFIX + workerId,
+                    StandardCharsets.UTF_8))
+                .get(5, TimeUnit.SECONDS);
+            if (resp.getKvs().isEmpty()) {
+                return WorkerReport.empty(workerId);
+            }
+            return mapper.readValue(
+                resp.getKvs().get(0).getValue().getBytes(),
+                WorkerReport.class);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("interrupted reading worker report", e);
+        } catch (ExecutionException | TimeoutException | java.io.IOException e) {
+            throw new RuntimeException("failed reading worker report", e);
+        }
+    }
+
+    @Override public long lastAcceptedSeqNum(final String workerId) {
+        return read(workerId).lastAcceptedSeqNum();
+    }
+
+    @Override public boolean isStopped(final String workerId) {
+        return read(workerId).stopped();
+    }
+
+    @Override public long replayedSeqNum(final String workerId) {
+        return read(workerId).replayedSeqNum();
+    }
+
+    @Override public long firstAcceptedAfterPromotion(final String workerId) {
+        return read(workerId).firstAcceptedAfterPromotion();
+    }
+}

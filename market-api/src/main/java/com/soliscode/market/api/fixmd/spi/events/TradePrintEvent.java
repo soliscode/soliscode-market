@@ -1,0 +1,60 @@
+package com.soliscode.market.api.fixmd.spi.events;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.FillEvent;
+
+/// Read-only view handed to
+/// [com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin#encodeTradePrintBody]
+/// for each public trade print.
+public interface TradePrintEvent {
+
+    /// Returns the instrument identifier this trade covers.
+    ///
+    /// @return the instrument ID
+    int instrumentId();
+
+    /// Returns the FIX `Symbol (55)` string for the instrument.
+    ///
+    /// @return the instrument symbol; never `null`
+    CharSequence symbol();
+
+    /// Returns the per-instrument monotonic `RptSeq` value to emit (FIX tag 83).
+    ///
+    /// @return the report sequence number
+    long rptSeq();
+
+    /// Returns the fill event whose public-print attributes (price, quantity,
+    /// execution date) are emitted on the wire.
+    ///
+    /// @return the fill event
+    FillEvent fill();
+
+    /// Returns the trade price (fixed-point × 10,000). T-0116: primitive
+    /// accessor so allocation-free flyweights can populate price + quantity
+    /// without constructing a `FillEvent` record per event. The default
+    /// delegates to [#fill()] for legacy implementers.
+    ///
+    /// @return the trade price
+    default long price() {
+        return fill().fillPrice();
+    }
+
+    /// Returns the trade quantity. T-0116: primitive accessor — see
+    /// [#price()] for rationale.
+    ///
+    /// @return the trade quantity
+    default long quantity() {
+        return fill().fillQuantity();
+    }
+
+    /// Returns the event-emit time in nanoseconds since the Unix epoch.
+    ///
+    /// @return the sending-time timestamp
+    long sendingTimeNanos();
+
+    /// Returns the opaque plugin-local subscription state, or `null`.
+    ///
+    /// @return the per-subscription plugin state, or `null`
+    @Nullable Object pluginLocalState();
+}

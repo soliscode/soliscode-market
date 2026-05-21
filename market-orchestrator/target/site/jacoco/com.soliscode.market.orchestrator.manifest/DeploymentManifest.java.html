@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DeploymentManifest.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.manifest</a> &gt; <span class="el_source">DeploymentManifest.java</span></div><h1>DeploymentManifest.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.manifest;
+
+import java.util.List;
+
+/// The orchestrator's authoritative description of a deployment: which
+/// hosts exist, which roles run on each, which artefact + config to
+/// deploy, where to find secrets, where to send observability data.
+///
+/// Persisted in etcd at `/market/orchestrator/manifest` by
+/// [com.soliscode.market.orchestrator.etcd.EtcdManifestStore]; validated
+/// at write time by [ManifestValidator] against the per-topology rules
+/// from ADR-027.
+///
+/// @param version monotonic version of the manifest schema (start at 1)
+/// @param topology canonical topology kind (A / B / C / D / E)
+/// @param region region identifier (e.g. `us-east-prod`); required for
+///   Topology B+ since etcd keys are region-scoped
+/// @param artifact deployable artefact + config overlay
+/// @param hosts host inventory and per-host role assignments
+/// @param secrets where to find runtime secrets
+/// @param observability observability endpoints
+public record DeploymentManifest(
+    int version,
+    TopologyKind topology,
+    String region,
+    ArtifactSpec artifact,
+    List&lt;HostSpec&gt; hosts,
+    SecretsSpec secrets,
+    ObservabilitySpec observability
+) {
+<span class="fc" id="L31">    public DeploymentManifest {</span>
+<span class="pc bpc" id="L32" title="1 of 2 branches missed.">        if (version &lt;= 0) {</span>
+<span class="nc" id="L33">            throw new IllegalArgumentException(&quot;Manifest version must be positive&quot;);</span>
+        }
+<span class="pc bpc" id="L35" title="1 of 2 branches missed.">        if (topology == null) {</span>
+<span class="nc" id="L36">            throw new IllegalArgumentException(&quot;Manifest.topology is required&quot;);</span>
+        }
+<span class="pc bpc" id="L38" title="2 of 4 branches missed.">        if (region == null || region.isBlank()) {</span>
+<span class="nc" id="L39">            throw new IllegalArgumentException(&quot;Manifest.region is required&quot;);</span>
+        }
+<span class="pc bpc" id="L41" title="1 of 2 branches missed.">        if (artifact == null) {</span>
+<span class="nc" id="L42">            throw new IllegalArgumentException(&quot;Manifest.artifact is required&quot;);</span>
+        }
+<span class="pc bpc" id="L44" title="2 of 4 branches missed.">        if (hosts == null || hosts.isEmpty()) {</span>
+<span class="nc" id="L45">            throw new IllegalArgumentException(&quot;Manifest.hosts is required and non-empty&quot;);</span>
+        }
+<span class="pc bpc" id="L47" title="1 of 2 branches missed.">        if (secrets == null) {</span>
+<span class="nc" id="L48">            throw new IllegalArgumentException(&quot;Manifest.secrets is required&quot;);</span>
+        }
+<span class="pc bpc" id="L50" title="1 of 2 branches missed.">        if (observability == null) {</span>
+<span class="nc" id="L51">            throw new IllegalArgumentException(&quot;Manifest.observability is required&quot;);</span>
+        }
+<span class="fc" id="L53">        hosts = List.copyOf(hosts);</span>
+<span class="fc" id="L54">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

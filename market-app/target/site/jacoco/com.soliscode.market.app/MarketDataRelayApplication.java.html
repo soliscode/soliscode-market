@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketDataRelayApplication.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app</a> &gt; <span class="el_source">MarketDataRelayApplication.java</span></div><h1>MarketDataRelayApplication.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.SpringBootConfiguration;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Import;
+
+import com.soliscode.market.app.config.ConfigBroadcastConfiguration;
+import com.soliscode.market.app.config.MarketDataConfiguration;
+import com.soliscode.market.app.config.MarketDataRelayAeronConfiguration;
+import com.soliscode.market.app.config.MarketDataRelayConfiguration;
+import com.soliscode.market.app.config.MarketDataStandbyConfiguration;
+import com.soliscode.market.app.config.RelayConfigServiceSupport;
+import com.soliscode.market.app.membership.MembershipConfiguration;
+
+/// Feature 026 Phase E2a: dedicated Spring Boot entry point for the
+/// market-data **relay** process (Topology B/C).
+///
+/// Unlike `MarketApplication`, this class does NOT use
+/// `@SpringBootApplication` — the default component-scan would pull in
+/// matching, session, sequencer, and audit beans. The relay process is
+/// market-data only; it tails a Chronicle Queue `RelayChannel`, decodes
+/// inbound frames, and serves a FIX `MarketData` acceptor. It does not
+/// host matching. It does not host session/order-entry. It does not host
+/// the sequencer.
+///
+/// Wiring strategy: `@SpringBootConfiguration` + `@EnableAutoConfiguration`
+/// gives us Spring Boot's infrastructure (metrics, logging, actuator) but
+/// no component scan. Domain beans are wired explicitly via `@Import`:
+///
+/// - `MarketDataConfiguration` — the acceptor substrate (SubscriptionRegistry,
+///   IoDispatcher, IoThread[], MarketDataFIXAcceptor, DepthCacheStore,
+///   SnapshotEncoder, MarketDataLeaseHolder, etc.). Its class-level
+///   `@Profile(&quot;!topology-b-primary &amp; !topology-c-primary&quot;)` admits
+///   `topology-b-relay` / `topology-c-relay`.
+/// - `MarketDataRelayConfiguration` — the Chronicle tailer, relay-side
+///   `RelayFrameDispatcher` with cache-applying DELTA routing, the
+///   frame-poll loop thread, and a market-data lease manager for the
+///   acceptor substrate.
+///
+/// Sets the profile from `market.topology` — `MULTI_PROCESS_LOCAL_RELAY`
+/// → `topology-b-relay`, `MULTI_MACHINE_RELAY` → `topology-c-relay`.
+@SpringBootConfiguration
+@EnableAutoConfiguration
+@EnableConfigurationProperties(MarketProperties.class)
+@Import({
+        MarketDataConfiguration.class,
+        MarketDataRelayConfiguration.class,
+        MarketDataStandbyConfiguration.class,
+        MarketDataRelayAeronConfiguration.class,
+        RelayConfigServiceSupport.class,
+        ConfigBroadcastConfiguration.class,
+        MembershipConfiguration.class
+})
+// Not `final` — `MarketApplication`'s component-scan sweeps
+// `com.soliscode.market.app` and tries to CGLIB-enhance every
+// `@Configuration` it finds (indirectly, via `@SpringBootConfiguration`).
+// A final class can't be enhanced, which crashes primary-context startup.
+public class MarketDataRelayApplication {
+
+    /// Protected no-op constructor — Spring Boot entry point only, not
+    /// instantiated directly.
+<span class="nc" id="L64">    protected MarketDataRelayApplication() {</span>
+        // Spring Boot entry point; not instantiated.
+<span class="nc" id="L66">    }</span>
+
+    /// Application entry point.
+    ///
+    /// @param args command-line arguments
+    public static void main(final String[] args) {
+<span class="nc" id="L72">        SpringApplication app = new SpringApplication(MarketDataRelayApplication.class);</span>
+
+<span class="nc" id="L74">        String topology = System.getProperty(&quot;market.topology&quot;,</span>
+<span class="nc" id="L75">                System.getenv().getOrDefault(&quot;MARKET_TOPOLOGY&quot;,</span>
+                        &quot;MULTI_PROCESS_LOCAL_RELAY&quot;));
+
+<span class="nc bnc" id="L78" title="All 3 branches missed.">        String profile = switch (topology) {</span>
+<span class="nc" id="L79">            case &quot;MULTI_PROCESS_LOCAL_RELAY&quot; -&gt; &quot;topology-b-relay&quot;;</span>
+<span class="nc" id="L80">            case &quot;MULTI_MACHINE_RELAY&quot;       -&gt; &quot;topology-c-relay&quot;;</span>
+<span class="nc" id="L81">            default -&gt; throw new IllegalArgumentException(</span>
+                    &quot;MarketDataRelayApplication requires MULTI_PROCESS_LOCAL_RELAY &quot;
+                            + &quot;or MULTI_MACHINE_RELAY topology; got &quot; + topology);
+        };
+
+<span class="nc" id="L86">        app.setAdditionalProfiles(profile);</span>
+<span class="nc" id="L87">        app.run(args);</span>
+<span class="nc" id="L88">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

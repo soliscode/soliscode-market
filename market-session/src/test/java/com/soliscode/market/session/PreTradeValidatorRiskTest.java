@@ -1,0 +1,427 @@
+package com.soliscode.market.session;
+
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.InMemoryInstrumentService;
+import com.soliscode.market.api.InMemoryMembershipService;
+import com.soliscode.market.api.InMemorySystemConfigService;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.Side;
+import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.api.TradingState;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// PreTradeValidator steps 23-26: notional cap (N-1), open exposure (N-2), firm exposure (N-2F),
+/// position limit (N-3), daily volume (N-4).
+///
+/// AC-018-*, AC-PT-54 through AC-PT-80.
+@Tag("unit")
+class PreTradeValidatorRiskTest {
+
+    private InMemoryInstrumentService instrumentService;
+    private PositionStore positionStore;
+    private DailyVolumeStore dailyVolumeStore;
+    private OpenOrderTracker openOrderTracker;
+    private FirmOpenOrderTracker firmOpenOrderTracker;
+    private LimitResolver limitResolver = makeLimitResolver(new RiskConfig(-1, -1, -1, -1, -1, -1, -1, -1));
+
+    @BeforeEach
+    void setUp() {
+        instrumentService = new InMemoryInstrumentService();
+        instrumentService.applyInstrumentCreated(
+                new Instrument(1, "AAPL", 1, 0, 0, 1, 0, TradingMode.ORDER, 0, 0, false, null, 0, 0,
+                        false, false, "DEFAULT", 0, 0),
+                Principal.SYSTEM);
+
+        positionStore = new PositionStore();
+        dailyVolumeStore = new DailyVolumeStore();
+        // unlimited by default
+        openOrderTracker = new OpenOrderTracker(0, -1);
+        firmOpenOrderTracker = new FirmOpenOrderTracker(Map.of(10, 10_000_000L));
+    }
+
+    private PreTradeValidator makeValidator(final RiskConfig riskConfig) {
+        MarketStateManager marketStateManager = new MarketStateManager();
+        marketStateManager.open();
+        SessionTradingStateCache tradingStateCache = new SessionTradingStateCache();
+        tradingStateCache.setState(1, TradingState.CONTINUOUS);
+        SessionRegistry sessionRegistry = new SessionRegistry();
+        sessionRegistry.register(new SessionRegistry.SessionInfo(
+                "SENDER", "TARGET", 0, SessionRegistry.SessionType.ORDER_ENTRY,
+                Set.of(), true));
+        sessionRegistry.bindSessionId(1, Objects.requireNonNull(sessionRegistry.get("SENDER", "TARGET")));
+
+        limitResolver = makeLimitResolver(riskConfig);
+
+        return new PreTradeValidator(
+                instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
+                marketStateManager, tradingStateCache, sessionRegistry,
+                new KillSwitchRegistry(),
+                new InMemoryMembershipService(),
+                new RateLimitChecker(MessageWeightTable.allOnes(),
+                        new FirmTokenBucketRegistry(), false, null, null, null),
+                positionStore, dailyVolumeStore, openOrderTracker, firmOpenOrderTracker, limitResolver,
+                Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
+    }
+
+    private OrderContext buyOrder(final long price, final long qty) {
+        return new OrderContext(
+                (1L << 48) | 1L, "ORD-001", 1, 1,
+                Side.BUY.wireValue(), OrderType.LIMIT.wireValue(), 0,
+                price, qty, 0L, 0L, 1, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+    }
+
+    private OrderContext buyOrderWithFirm(final long price, final long qty, final int firmId) {
+        return new OrderContext(
+                (1L << 48) | 1L, "ORD-001", 1, 1,
+                Side.BUY.wireValue(), OrderType.LIMIT.wireValue(), 0,
+                price, qty, 0L, 0L, 1, firmId, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+    }
+
+    private OrderContext sellOrder(final long price, final long qty) {
+        return new OrderContext(
+                (1L << 48) | 1L, "ORD-001", 1, 1,
+                Side.SELL.wireValue(), OrderType.LIMIT.wireValue(), 0,
+                price, qty, 0L, 0L, 1, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+    }
+
+    private @Nullable String validate(final PreTradeValidator validator, final OrderContext ctx, final int firmId) {
+        return validator.validate(ctx, 1, null, "D", firmId, "SENDER", 0, System.currentTimeMillis());
+    }
+
+    // --- Step 23: N-1 notional cap ---
+
+    @Test
+    void should_reject_when_orderNotionalExceedsLimit_N1() {
+        // maxOrderNotional = 1,000,000 (price * qty must be <= this)
+        RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, -1, 1_000_000L);
+        PreTradeValidator validator = makeValidator(config);
+
+        // price=10000, qty=200 => notional = 2,000,000 > 1,000,000
+        String result = validate(validator, buyOrder(10_000L, 200L), 0);
+        assertThat(result).contains("Order notional exceeds maximum");
+    }
+
+    @Test
+    void should_accept_when_orderNotionalWithinLimit_N1() {
+        RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, -1, 1_000_000L);
+        PreTradeValidator validator = makeValidator(config);
+
+        // price=10000, qty=50 => notional = 500,000 <= 1,000,000
+        String result = validate(validator, buyOrder(10_000L, 50L), 0);
+        assertThat(result).isNull();
+    }
+
+    @Test
+    void should_skip_N1_when_limitNotConfigured() {
+        RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, -1, -1);
+        PreTradeValidator validator = makeValidator(config);
+
+        // Very large order should pass when limit is -1
+        String result = validate(validator, buyOrder(100_000L, 100_000L), 0);
+        assertThat(result).isNull();
+    }
+
+    // --- Step 24: N-2 open exposure ---
+
+    @Test
+    void should_reject_when_openExposureLimitExceeded_N2() {
+        // maxOpenExposure = 500,000
+        RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, 500_000L, -1, -1);
+        // Pre-set existing exposure
+        openOrderTracker = new OpenOrderTracker(0, 500_000L);
+        openOrderTracker.tryAddOrder(1L, 400_000L);
+        PreTradeValidator validator = makeValidatorWithTracker(config, openOrderTracker);
+
+        // New order notional = 10_000 * 20 = 200_000; projected = 400_000 + 200_000 = 600,000 > 500,000
+        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        assertThat(result).contains("Open exposure limit exceeded");
+    }
+
+    @Test
+    void should_accept_when_openExposureWithinLimit_N2() {
+        RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, 500_000L, -1, -1);
+        openOrderTracker = new OpenOrderTracker(0, 500_000L);
+        openOrderTracker.tryAddOrder(1L, 200_000L);
+        PreTradeValidator validator = makeValidatorWithTracker(config, openOrderTracker);
+
+        // New order notional = 10_000 * 20 = 200_000; projected = 200_000 + 200_000 = 400,000 <= 500,000
+        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        assertThat(result).isNull();
+    }
+
+    // --- Step 24a: N-2F firm open exposure ---
+
+    @Test
+    void should_reject_when_firmExposureLimitExceeded_N2F() {
+        RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, 1_000_000L, -1);
+        // Pre-load firm exposure
+        firmOpenOrderTracker = new FirmOpenOrderTracker(Map.of(10, 1_000_000L));
+        firmOpenOrderTracker.tryAddOrder(10, 900_000L);
+        PreTradeValidator validator = makeValidatorWithFirmTracker(config, firmOpenOrderTracker);
+
+        // New order notional = 10_000 * 20 = 200,000 would breach 1M limit
+        String result = validate(validator, buyOrderWithFirm(10_000L, 20L, 10), 10);
+        assertThat(result).contains("Firm open exposure limit exceeded");
+    }
+
+    @Test
+    void should_accept_when_firmExposureWithinLimit_N2F() {
+        RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, 1_000_000L, -1);
+        firmOpenOrderTracker = new FirmOpenOrderTracker(Map.of(10, 1_000_000L));
+        firmOpenOrderTracker.tryAddOrder(10, 500_000L);
+        PreTradeValidator validator = makeValidatorWithFirmTracker(config, firmOpenOrderTracker);
+
+        // New order notional = 10_000 * 20 = 200,000; total = 700,000 <= 1M
+        String result = validate(validator, buyOrderWithFirm(10_000L, 20L, 10), 10);
+        assertThat(result).isNull();
+    }
+
+    @Test
+    void should_skip_N2F_when_firmIdIsZero() {
+        RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, 1_000_000L, -1);
+        PreTradeValidator validator = makeValidator(config);
+
+        // firmId=0 => skip firm exposure check
+        String result = validate(validator, buyOrder(10_000L, 200L), 0);
+        assertThat(result).isNull();
+    }
+
+    // --- Step 25: N-3 position limit ---
+
+    @Test
+    void should_reject_when_positionLimitBreached_N3() {
+        RiskConfig config = new RiskConfig(100L, -1, -1, -1, -1, -1, -1, -1);
+        PreTradeValidator validator = makeValidator(config);
+        // long=90
+        positionStore.onFill(1, 1, 0, 90L);
+
+        // Buy 20 => projected net long = 110 > 100
+        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        assertThat(result).contains("Position limit exceeded");
+    }
+
+    @Test
+    void should_accept_when_withinPositionLimit_N3() {
+        RiskConfig config = new RiskConfig(100L, -1, -1, -1, -1, -1, -1, -1);
+        PreTradeValidator validator = makeValidator(config);
+        // long=50
+        positionStore.onFill(1, 1, 0, 50L);
+
+        // Buy 20 => projected net long = 70 <= 100
+        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        assertThat(result).isNull();
+    }
+
+    @Test
+    void should_reject_shortPosition_when_exceeded_N3() {
+        RiskConfig config = new RiskConfig(-1, 100L, -1, -1, -1, -1, -1, -1);
+        PreTradeValidator validator = makeValidator(config);
+        // short=90
+        positionStore.onFill(1, 1, 1, 90L);
+
+        // Sell 20 => projected net short = 110 > 100
+        String result = validate(validator, sellOrder(10_000L, 20L), 0);
+        assertThat(result).contains("Position limit exceeded");
+    }
+
+    @Test
+    void should_skip_N3_when_allPositionLimitsDisabled() {
+        RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, -1, -1);
+        PreTradeValidator validator = makeValidator(config);
+        positionStore.onFill(1, 1, 0, 999_999L);
+
+        String result = validate(validator, buyOrder(10_000L, 999_999L), 0);
+        assertThat(result).isNull();
+    }
+
+    // --- Step 26: N-4 daily volume ---
+
+    @Test
+    void should_reject_when_dailyQtyExceeded_N4() {
+        RiskConfig config = new RiskConfig(-1, -1, -1, 100L, -1, -1, -1, -1);
+        PreTradeValidator validator = makeValidator(config);
+        dailyVolumeStore.onFill(1, 1, 90L, 0L);
+
+        // Buy 20 => projected daily qty = 90 + 20 = 110 > 100
+        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        assertThat(result).contains("Daily volume limit exceeded");
+    }
+
+    @Test
+    void should_reject_when_dailyNotionalExceeded_N4() {
+        RiskConfig config = new RiskConfig(-1, -1, -1, -1, 1_000_000L, -1, -1, -1);
+        PreTradeValidator validator = makeValidator(config);
+        dailyVolumeStore.onFill(1, 1, 0L, 900_000L);
+
+        // Buy: price=10_000, qty=20 => notional=200_000; projected = 900_000 + 200_000 > 1M
+        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        assertThat(result).contains("Daily volume limit exceeded");
+    }
+
+    @Test
+    void should_accept_when_withinDailyLimits_N4() {
+        RiskConfig config = new RiskConfig(-1, -1, -1, 100L, 1_000_000L, -1, -1, -1);
+        PreTradeValidator validator = makeValidator(config);
+        dailyVolumeStore.onFill(1, 1, 50L, 250_000L);
+
+        // Buy: qty=20, notional=10_000*20=200_000; projected qty=70<=100, notional=450_000<=1M
+        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        assertThat(result).isNull();
+    }
+
+    @Test
+    void should_skip_N4_when_dailyLimitsDisabled() {
+        RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, -1, -1);
+        PreTradeValidator validator = makeValidator(config);
+        dailyVolumeStore.onFill(1, 1, 999_999L, 999_999_999L);
+
+        String result = validate(validator, buyOrder(10_000L, 20L), 0);
+        assertThat(result).isNull();
+    }
+
+    // --- Backward compatibility: null stores ---
+
+    @Test
+    void should_passThrough_when_positionStoreIsNull() {
+        RiskConfig config = new RiskConfig(100L, 100L, 100L, -1, -1, -1, -1, -1);
+        PreTradeValidator validator = makeValidatorNullStores(config);
+
+        // Even with tight position limits, null store means check is skipped
+        String result = validate(validator, buyOrder(10_000L, 999L), 0);
+        assertThat(result).isNull();
+    }
+
+    @Test
+    void should_passThrough_when_dailyVolumeStoreIsNull() {
+        RiskConfig config = new RiskConfig(-1, -1, -1, 1L, 1L, -1, -1, -1);
+        PreTradeValidator validator = makeValidatorNullStores(config);
+
+        String result = validate(validator, buyOrder(10_000L, 999L), 0);
+        assertThat(result).isNull();
+    }
+
+    @Test
+    void should_passThrough_when_openOrderTrackerIsNull() {
+        RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, 1L, -1, -1);
+        PreTradeValidator validator = makeValidatorNullStores(config);
+
+        String result = validate(validator, buyOrder(10_000L, 999L), 0);
+        assertThat(result).isNull();
+    }
+
+    @Test
+    void should_passThrough_when_limitResolverIsNull() {
+        // Uses the older constructor that passes null for all risk stores
+        MarketStateManager msm = new MarketStateManager();
+        msm.open();
+        SessionTradingStateCache tc = new SessionTradingStateCache();
+        tc.setState(1, TradingState.CONTINUOUS);
+        SessionRegistry pr = new SessionRegistry();
+        pr.register(new SessionRegistry.SessionInfo(
+                "SENDER", "TARGET", 0, SessionRegistry.SessionType.ORDER_ENTRY,
+                Set.of(), true));
+        pr.bindSessionId(1, Objects.requireNonNull(pr.get("SENDER", "TARGET")));
+
+        PreTradeValidator validator = new PreTradeValidator(
+                instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
+                msm, tc, pr,
+                new KillSwitchRegistry(),
+                new InMemoryMembershipService(),
+                new RateLimitChecker(MessageWeightTable.allOnes(),
+                        new FirmTokenBucketRegistry(), false, null, null, null),
+                Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
+
+        String result = validate(validator, buyOrder(10_000L, 999L), 0);
+        assertThat(result).isNull();
+    }
+
+    // --- helpers ---
+
+    private PreTradeValidator makeValidatorWithTracker(final RiskConfig riskConfig, final OpenOrderTracker tracker) {
+        MarketStateManager msm = new MarketStateManager();
+        msm.open();
+        SessionTradingStateCache tc = new SessionTradingStateCache();
+        tc.setState(1, TradingState.CONTINUOUS);
+        SessionRegistry pr = new SessionRegistry();
+        pr.register(new SessionRegistry.SessionInfo(
+                "SENDER", "TARGET", 0, SessionRegistry.SessionType.ORDER_ENTRY,
+                Set.of(), true));
+        pr.bindSessionId(1, Objects.requireNonNull(pr.get("SENDER", "TARGET")));
+        return new PreTradeValidator(
+                instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
+                msm, tc, pr, new KillSwitchRegistry(),
+                new InMemoryMembershipService(),
+                new RateLimitChecker(MessageWeightTable.allOnes(),
+                        new FirmTokenBucketRegistry(), false, null, null, null),
+                positionStore, dailyVolumeStore, tracker, firmOpenOrderTracker,
+                makeLimitResolver(riskConfig),
+                Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
+    }
+
+    private PreTradeValidator makeValidatorWithFirmTracker(final RiskConfig riskConfig,
+                                                           final FirmOpenOrderTracker firmTracker) {
+        MarketStateManager msm = new MarketStateManager();
+        msm.open();
+        SessionTradingStateCache tc = new SessionTradingStateCache();
+        tc.setState(1, TradingState.CONTINUOUS);
+        SessionRegistry pr = new SessionRegistry();
+        pr.register(new SessionRegistry.SessionInfo(
+                "SENDER", "TARGET", 0, SessionRegistry.SessionType.ORDER_ENTRY,
+                Set.of(), true));
+        pr.bindSessionId(1, Objects.requireNonNull(pr.get("SENDER", "TARGET")));
+        return new PreTradeValidator(
+                instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
+                msm, tc, pr, new KillSwitchRegistry(),
+                new InMemoryMembershipService(),
+                new RateLimitChecker(MessageWeightTable.allOnes(),
+                        new FirmTokenBucketRegistry(), false, null, null, null),
+                positionStore, dailyVolumeStore, openOrderTracker, firmTracker,
+                makeLimitResolver(riskConfig),
+                Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
+    }
+
+    private static LimitResolver makeLimitResolver(final RiskConfig riskConfig) {
+        InMemorySystemConfigService svc =
+                new InMemorySystemConfigService();
+        for (LimitType type : LimitType.values()) {
+            // applyReplayed bypasses ingress validation — preserves the
+            // "-1L means no limit configured" test sentinel on risk keys
+            // whose validators would reject non-positive values.
+            svc.applyReplayed(Objects.requireNonNull(RiskKeys.BY_LIMIT_TYPE.get(type)),
+                    riskConfig.limitFor(type));
+        }
+        return new LimitResolver(svc);
+    }
+
+    private PreTradeValidator makeValidatorNullStores(final RiskConfig riskConfig) {
+        MarketStateManager msm = new MarketStateManager();
+        msm.open();
+        SessionTradingStateCache tc = new SessionTradingStateCache();
+        tc.setState(1, TradingState.CONTINUOUS);
+        SessionRegistry pr = new SessionRegistry();
+        pr.register(new SessionRegistry.SessionInfo(
+                "SENDER", "TARGET", 0, SessionRegistry.SessionType.ORDER_ENTRY,
+                Set.of(), true));
+        pr.bindSessionId(1, Objects.requireNonNull(pr.get("SENDER", "TARGET")));
+        return new PreTradeValidator(
+                instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
+                msm, tc, pr, new KillSwitchRegistry(),
+                new InMemoryMembershipService(),
+                new RateLimitChecker(MessageWeightTable.allOnes(),
+                        new FirmTokenBucketRegistry(), false, null, null, null),
+                null, null, null, null, makeLimitResolver(riskConfig),
+                Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
+    }
+}

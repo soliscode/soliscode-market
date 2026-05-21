@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ExecType.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">ExecType.java</span></div><h1>ExecType.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+/// Execution type for MatchingEvent. SBE wire values 0-6 are sequential for encoding efficiency.
+/// Translation to FIX 4.4 wire values happens in ExecutionReportBuilder in market-session.
+<span class="fc" id="L5">public enum ExecType {</span>
+<span class="fc" id="L6">    /// New order acknowledged (FIX 4.4: '0').</span>
+<span class="fc" id="L7">    NEW(0),</span>
+<span class="fc" id="L8">    /// Partial fill (FIX 4.4: 'F', leavesQty &gt; 0).</span>
+<span class="fc" id="L9">    PARTIAL_FILL(1),</span>
+<span class="fc" id="L10">    /// Full fill (FIX 4.4: 'F', leavesQty = 0).</span>
+<span class="fc" id="L11">    FILL(2),</span>
+<span class="fc" id="L12">    /// Order cancelled (FIX 4.4: '4', SBE wire value 3).</span>
+<span class="fc" id="L13">    CANCELLED(3),</span>
+<span class="fc" id="L14">    /// Order rejected (FIX 4.4: '8', SBE wire value 4).</span>
+<span class="fc" id="L15">    REJECTED(4),</span>
+<span class="fc" id="L16">    /// Order replaced (FIX 4.4: '5').</span>
+<span class="fc" id="L17">    REPLACE(5),</span>
+<span class="fc" id="L18">    /// Order expired (FIX 4.4: 'C').</span>
+<span class="fc" id="L19">    EXPIRED(6),</span>
+<span class="fc" id="L20">    /// Trade bust cancel (FIX 4.4: 'H').</span>
+<span class="fc" id="L21">    BUST_CANCEL(7),</span>
+<span class="fc" id="L22">    /// Trade bust correction (FIX 4.4: 'G').</span>
+<span class="fc" id="L23">    BUST_CORRECT(8);</span>
+
+    private final int wireValue;
+
+<span class="fc" id="L27">    ExecType(final int wireValueArg) {</span>
+<span class="fc" id="L28">        this.wireValue = wireValueArg;</span>
+<span class="fc" id="L29">    }</span>
+
+    /// Returns the SBE wire value for this exec type.
+    ///
+    /// @return the wire value
+    public int wireValue() {
+<span class="fc" id="L35">        return wireValue;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

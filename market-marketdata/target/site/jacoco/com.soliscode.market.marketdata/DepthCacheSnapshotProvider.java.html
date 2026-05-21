@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DepthCacheSnapshotProvider.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">DepthCacheSnapshotProvider.java</span></div><h1>DepthCacheSnapshotProvider.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.marketdata.spi.MdSbeSnapshotProvider;
+
+/// `MdSbeSnapshotProvider` implementation backed by `DepthCacheStore` (T-0104).
+///
+/// Adapts the per-instrument `DepthCacheEntry` mutated by the
+/// `BookChangeConsumer` thread into a `BookChanged` flyweight readable by
+/// off-thread callers — `FixControlPlane.deliverSnapshot()` on a QFJ session
+/// thread, and the periodic-refresh thread (T-0099 N5).
+///
+/// **Concurrency: seq-lock retry.** Each `DepthCacheEntry` carries a
+/// `volatile int generation` bracketed odd → even by its writer methods. This
+/// reader retries until two volatile reads of `generation` return the same
+/// even value, guaranteeing the payload reads between them observe a
+/// consistent snapshot. With a single writer the retry rate is bounded by
+/// the writer's update rate; in practice retries are vanishingly rare.
+///
+/// **Flyweight reuse.** A per-instance `ReusableBookChanged` is overwritten
+/// in place each call. The contract on `MdSbeSnapshotProvider.bookChangedFor` is
+/// that the returned reference is valid only until the next call from the
+/// same thread, so this class is **not thread-safe by itself**; each caller
+/// thread must hold its own instance, or external synchronisation must
+/// serialise calls. Production wiring satisfies this — the FIX control plane
+/// invokes deliverSnapshot serially on the QFJ session thread, and the
+/// periodic-refresh service uses its own dedicated thread (each gets its
+/// own adapter bean if both paths are wired separately).
+public final class DepthCacheSnapshotProvider implements MdSbeSnapshotProvider {
+
+    /// Default seq-lock retry cap. Each retry is a handful of volatile reads
+    /// + an O(depth) array copy (a few µs). Under normal contention the
+    /// retry count is 0 or 1; the cap is a defensive bound against a
+    /// pathological/stuck writer (e.g., a writer thread halted mid-update
+    /// leaves the generation in an odd state forever). 1024 is generous
+    /// enough that real contention never trips it, while bounding the
+    /// wasted CPU at ~10 ms even at depth=50.
+    public static final int DEFAULT_MAX_RETRIES = 1024;
+
+<span class="fc" id="L44">    private static final Logger LOG = LoggerFactory.getLogger(DepthCacheSnapshotProvider.class);</span>
+
+    private final DepthCacheStore store;
+    private final ReusableBookChanged flyweight;
+    private final int maxRetries;
+
+    /// Creates an adapter over the given store with the default retry cap.
+    ///
+    /// @param storeArg per-instrument depth state (read-only access here)
+    /// @param maxDepthArg the maximum `depth()` across all instruments in
+    ///                    the store; flyweight arrays are sized to this
+    public DepthCacheSnapshotProvider(final DepthCacheStore storeArg, final int maxDepthArg) {
+<span class="fc" id="L56">        this(storeArg, maxDepthArg, DEFAULT_MAX_RETRIES);</span>
+<span class="fc" id="L57">    }</span>
+
+    /// Creates an adapter with an explicit retry cap. Intended for tests
+    /// that need to exercise the cap-exceeded path; production wiring uses
+    /// the two-arg constructor.
+    ///
+    /// @param storeArg per-instrument depth state
+    /// @param maxDepthArg flyweight array size
+    /// @param maxRetriesArg seq-lock retry cap; non-positive values are
+    ///                      treated as `DEFAULT_MAX_RETRIES`
+    public DepthCacheSnapshotProvider(final DepthCacheStore storeArg,
+                                       final int maxDepthArg,
+<span class="fc" id="L69">                                       final int maxRetriesArg) {</span>
+<span class="fc" id="L70">        this.store = storeArg;</span>
+<span class="fc" id="L71">        this.flyweight = new ReusableBookChanged(maxDepthArg);</span>
+<span class="pc bpc" id="L72" title="1 of 2 branches missed.">        this.maxRetries = maxRetriesArg &gt; 0 ? maxRetriesArg : DEFAULT_MAX_RETRIES;</span>
+<span class="fc" id="L73">    }</span>
+
+    @Override
+    public @Nullable BookChanged bookChangedFor(final int instrumentId) {
+<span class="fc" id="L77">        DepthCacheEntry entry = store.get(instrumentId);</span>
+<span class="fc bfc" id="L78" title="All 2 branches covered.">        if (entry == null) {</span>
+<span class="fc" id="L79">            return null;</span>
+        }
+<span class="fc bfc" id="L81" title="All 2 branches covered.">        if (!flyweight.readFrom(instrumentId, entry, maxRetries)) {</span>
+<span class="fc" id="L82">            LOG.warn(&quot;DepthCacheSnapshotProvider: seq-lock retry cap ({}) exceeded for &quot;</span>
+                    + &quot;instrumentId={} (entry.generation={}). Returning null snapshot. &quot;
+                    + &quot;Likely cause: writer thread stalled mid-update or extreme contention.&quot;,
+<span class="fc" id="L85">                    maxRetries, instrumentId, entry.generation());</span>
+<span class="fc" id="L86">            return null;</span>
+        }
+<span class="fc" id="L88">        return flyweight;</span>
+    }
+
+    /// In-place flyweight populated from a `DepthCacheEntry` using a
+    /// seq-lock retry loop. Holds pre-allocated price/quantity arrays
+    /// sized to the largest instrument depth in the store.
+    private static final class ReusableBookChanged implements BookChanged {
+
+        private int instrumentId;
+        private long sequenceNumber;
+        private int bidLevelCount;
+        private int askLevelCount;
+        private final long[] bidPrices;
+        private final long[] bidQtys;
+        private final long[] askPrices;
+        private final long[] askQtys;
+
+<span class="fc" id="L105">        ReusableBookChanged(final int maxDepth) {</span>
+<span class="fc" id="L106">            this.bidPrices = new long[maxDepth];</span>
+<span class="fc" id="L107">            this.bidQtys = new long[maxDepth];</span>
+<span class="fc" id="L108">            this.askPrices = new long[maxDepth];</span>
+<span class="fc" id="L109">            this.askQtys = new long[maxDepth];</span>
+<span class="fc" id="L110">        }</span>
+
+        /// Reads the entry into this flyweight using a bounded seq-lock
+        /// retry loop. Returns `true` on success; `false` if the retry cap
+        /// was exhausted without observing two agreeing even-`generation`
+        /// reads (a &quot;stuck writer&quot; signal — the caller should treat this
+        /// as transient unavailability).
+        boolean readFrom(final int instrumentIdArg, final DepthCacheEntry entry,
+                         final int maxRetries) {
+<span class="fc" id="L119">            this.instrumentId = instrumentIdArg;</span>
+<span class="fc bfc" id="L120" title="All 2 branches covered.">            for (int attempt = 0; attempt &lt; maxRetries; attempt++) {</span>
+<span class="fc" id="L121">                int g1 = entry.generation();</span>
+<span class="fc bfc" id="L122" title="All 2 branches covered.">                if ((g1 &amp; 1) != 0) {</span>
+<span class="fc" id="L123">                    Thread.onSpinWait();</span>
+<span class="fc" id="L124">                    continue;</span>
+                }
+<span class="fc" id="L126">                this.sequenceNumber = entry.lastSequenceNumber();</span>
+<span class="fc" id="L127">                this.bidLevelCount = entry.bidCount();</span>
+<span class="fc" id="L128">                this.askLevelCount = entry.askCount();</span>
+<span class="fc bfc" id="L129" title="All 2 branches covered.">                for (int i = 0; i &lt; bidLevelCount; i++) {</span>
+<span class="fc" id="L130">                    bidPrices[i] = entry.bidPrice(i);</span>
+<span class="fc" id="L131">                    bidQtys[i] = entry.bidQty(i);</span>
+                }
+<span class="fc bfc" id="L133" title="All 2 branches covered.">                for (int i = 0; i &lt; askLevelCount; i++) {</span>
+<span class="fc" id="L134">                    askPrices[i] = entry.askPrice(i);</span>
+<span class="fc" id="L135">                    askQtys[i] = entry.askQty(i);</span>
+                }
+<span class="fc" id="L137">                int g2 = entry.generation();</span>
+<span class="fc bfc" id="L138" title="All 2 branches covered.">                if (g1 == g2) {</span>
+<span class="fc" id="L139">                    return true;</span>
+                }
+<span class="fc" id="L141">                Thread.onSpinWait();</span>
+            }
+<span class="fc" id="L143">            return false;</span>
+        }
+
+<span class="fc" id="L146">        @Override public long sequenceNumber() { return sequenceNumber; }</span>
+<span class="fc" id="L147">        @Override public int instrumentId() { return instrumentId; }</span>
+<span class="fc" id="L148">        @Override public int bidLevelCount() { return bidLevelCount; }</span>
+<span class="fc" id="L149">        @Override public int askLevelCount() { return askLevelCount; }</span>
+<span class="fc" id="L150">        @Override public long bidPrice(final int level) { return bidPrices[level]; }</span>
+<span class="fc" id="L151">        @Override public long bidQuantity(final int level) { return bidQtys[level]; }</span>
+<span class="fc" id="L152">        @Override public long askPrice(final int level) { return askPrices[level]; }</span>
+<span class="fc" id="L153">        @Override public long askQuantity(final int level) { return askQtys[level]; }</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

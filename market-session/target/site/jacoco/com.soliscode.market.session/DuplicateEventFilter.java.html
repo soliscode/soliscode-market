@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DuplicateEventFilter.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">DuplicateEventFilter.java</span></div><h1>DuplicateEventFilter.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import com.soliscode.market.api.MatchingEvent;
+
+/// Per-session duplicate event detection using `eventSeqNo` from `MatchingEvent`.
+///
+/// In Topology B/C, after an unplanned matching-layer failover, the same `MatchingEvent`s
+/// may be replayed from the event log before the session layer has a chance to update its watermark.
+/// This filter discards events whose `eventSeqNo` is not strictly greater than the last
+/// processed value, ensuring each event is acted on exactly once.
+///
+/// In Topology A, `eventSeqNo()` is always `0` — the filter is a no-op (all events
+/// pass).
+///
+/// Thread safety: single-threaded per session. Each `SessionHandler` owns its own instance;
+/// no sharing across sessions.
+public final class DuplicateEventFilter {
+
+    private final long[] lastProcessedEventSeqNo;
+
+    /// Creates a filter with one high-water mark slot per shard.
+    ///
+    /// @param shardCount number of matching shards
+<span class="fc" id="L24">    public DuplicateEventFilter(final int shardCount) {</span>
+<span class="fc" id="L25">        this.lastProcessedEventSeqNo = new long[shardCount];</span>
+<span class="fc" id="L26">    }</span>
+
+    /// Returns `true` if the event should be processed, `false` if it is a duplicate.
+    ///
+    /// @param event the matching event
+    /// @param shardId the shard index this event arrived from
+    /// @return `true` if the event should be processed
+    public boolean accept(final MatchingEvent event, final int shardId) {
+<span class="fc" id="L34">        long seqNo = event.eventSeqNo();</span>
+<span class="fc bfc" id="L35" title="All 4 branches covered.">        if (seqNo &gt; 0 &amp;&amp; seqNo &lt;= lastProcessedEventSeqNo[shardId]) {</span>
+<span class="fc" id="L36">            return false;</span>
+        }
+<span class="fc bfc" id="L38" title="All 2 branches covered.">        if (seqNo &gt; lastProcessedEventSeqNo[shardId]) {</span>
+<span class="fc" id="L39">            lastProcessedEventSeqNo[shardId] = seqNo;</span>
+        }
+<span class="fc" id="L41">        return true;</span>
+    }
+
+    /// Primes the high-water mark for the given shard after event-log catch-up.
+    /// Called by `EventLogCatchUpReader` before any session thread accesses the filter.
+    ///
+    /// @param shardId the shard index
+    /// @param highWaterEventSeqNo the last event sequence number processed during catch-up
+    public void primeFromCatchUp(final int shardId, final long highWaterEventSeqNo) {
+<span class="fc bfc" id="L50" title="All 2 branches covered.">        if (highWaterEventSeqNo &gt; lastProcessedEventSeqNo[shardId]) {</span>
+<span class="fc" id="L51">            lastProcessedEventSeqNo[shardId] = highWaterEventSeqNo;</span>
+        }
+<span class="fc" id="L53">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

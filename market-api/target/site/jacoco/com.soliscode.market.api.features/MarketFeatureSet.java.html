@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketFeatureSet.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api.features</a> &gt; <span class="el_source">MarketFeatureSet.java</span></div><h1>MarketFeatureSet.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api.features;
+
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Set;
+
+/// Immutable resolved venue feature catalog. Holds 13 read-only
+/// [EnumSet] fields, one per category, and exposes one allocation-free
+/// `supports(...)` overload per category enum so consumers do a single
+/// bitmap test on the hot path.
+///
+/// Constructed once at `ApplicationContext` refresh by
+/// `FeatureCatalogConfiguration`; injected by constructor into every
+/// consumer (`SessionHandler`, `FIXTranslator`,
+/// `MarketDataRequestHandler`, `AdminFIXHandler`, the matching engine).
+/// V1 catalog is restart-only (see ADR 017 §3 and Feature 034 R-13);
+/// the set never mutates after construction.
+///
+/// @param orderTypes        enabled values from [OrderTypeFeature]
+/// @param timeInForce       enabled values from [TifFeature]
+/// @param sides             enabled values from [SideFeature]
+/// @param pegTypes          enabled values from [PegTypeFeature]
+/// @param execInst          enabled values from [ExecInstFeature]
+/// @param massOperations    enabled values from [MassOpFeature]
+/// @param quoteManagement   enabled values from [QuoteFeature]
+/// @param crossAndMultileg  enabled values from [CrossMultilegFeature]
+/// @param postTrade         enabled values from [PostTradeFeature]
+/// @param marketData        enabled values from [MarketDataFeature]
+/// @param preTrade          enabled values from [PreTradeFeature]
+/// @param sessionLayer      enabled values from [SessionLayerFeature]
+/// @param auxChannels       enabled values from [AuxChannelFeature]
+public record MarketFeatureSet(
+        Set&lt;OrderTypeFeature&gt; orderTypes,
+        Set&lt;TifFeature&gt; timeInForce,
+        Set&lt;SideFeature&gt; sides,
+        Set&lt;PegTypeFeature&gt; pegTypes,
+        Set&lt;ExecInstFeature&gt; execInst,
+        Set&lt;MassOpFeature&gt; massOperations,
+        Set&lt;QuoteFeature&gt; quoteManagement,
+        Set&lt;CrossMultilegFeature&gt; crossAndMultileg,
+        Set&lt;PostTradeFeature&gt; postTrade,
+        Set&lt;MarketDataFeature&gt; marketData,
+        Set&lt;PreTradeFeature&gt; preTrade,
+        Set&lt;SessionLayerFeature&gt; sessionLayer,
+        Set&lt;AuxChannelFeature&gt; auxChannels) {
+
+    /// Canonical constructor: defensive-copies each [EnumSet] into an
+    /// unmodifiable view so the published [MarketFeatureSet] cannot be
+    /// mutated through a leaked reference. `null` sets are normalised
+    /// to empty.
+<span class="fc" id="L51">    public MarketFeatureSet {</span>
+<span class="fc" id="L52">        orderTypes       = freeze(orderTypes,       OrderTypeFeature.class);</span>
+<span class="fc" id="L53">        timeInForce      = freeze(timeInForce,      TifFeature.class);</span>
+<span class="fc" id="L54">        sides            = freeze(sides,            SideFeature.class);</span>
+<span class="fc" id="L55">        pegTypes         = freeze(pegTypes,         PegTypeFeature.class);</span>
+<span class="fc" id="L56">        execInst         = freeze(execInst,         ExecInstFeature.class);</span>
+<span class="fc" id="L57">        massOperations   = freeze(massOperations,   MassOpFeature.class);</span>
+<span class="fc" id="L58">        quoteManagement  = freeze(quoteManagement,  QuoteFeature.class);</span>
+<span class="fc" id="L59">        crossAndMultileg = freeze(crossAndMultileg, CrossMultilegFeature.class);</span>
+<span class="fc" id="L60">        postTrade        = freeze(postTrade,        PostTradeFeature.class);</span>
+<span class="fc" id="L61">        marketData       = freeze(marketData,       MarketDataFeature.class);</span>
+<span class="fc" id="L62">        preTrade         = freeze(preTrade,         PreTradeFeature.class);</span>
+<span class="fc" id="L63">        sessionLayer     = freeze(sessionLayer,     SessionLayerFeature.class);</span>
+<span class="fc" id="L64">        auxChannels      = freeze(auxChannels,      AuxChannelFeature.class);</span>
+<span class="fc" id="L65">    }</span>
+
+    /// Returns a [MarketFeatureSet] with every category empty.
+    /// Convenience for tests and the default-disabled platform contract.
+    ///
+    /// @return an empty resolved feature set
+    public static MarketFeatureSet empty() {
+<span class="fc" id="L72">        return new MarketFeatureSet(</span>
+<span class="fc" id="L73">                EnumSet.noneOf(OrderTypeFeature.class),</span>
+<span class="fc" id="L74">                EnumSet.noneOf(TifFeature.class),</span>
+<span class="fc" id="L75">                EnumSet.noneOf(SideFeature.class),</span>
+<span class="fc" id="L76">                EnumSet.noneOf(PegTypeFeature.class),</span>
+<span class="fc" id="L77">                EnumSet.noneOf(ExecInstFeature.class),</span>
+<span class="fc" id="L78">                EnumSet.noneOf(MassOpFeature.class),</span>
+<span class="fc" id="L79">                EnumSet.noneOf(QuoteFeature.class),</span>
+<span class="fc" id="L80">                EnumSet.noneOf(CrossMultilegFeature.class),</span>
+<span class="fc" id="L81">                EnumSet.noneOf(PostTradeFeature.class),</span>
+<span class="fc" id="L82">                EnumSet.noneOf(MarketDataFeature.class),</span>
+<span class="fc" id="L83">                EnumSet.noneOf(PreTradeFeature.class),</span>
+<span class="fc" id="L84">                EnumSet.noneOf(SessionLayerFeature.class),</span>
+<span class="fc" id="L85">                EnumSet.noneOf(AuxChannelFeature.class));</span>
+    }
+
+    // Per-category accessors — one allocation-free EnumSet.contains per overload.
+    /// True if the venue catalog enables this order type.
+    /// @param v the value to test
+    /// @return whether the value is enabled
+<span class="fc" id="L92">    public boolean supports(final OrderTypeFeature v)     { return orderTypes.contains(v); }</span>
+    /// True if the venue catalog enables this time-in-force.
+    /// @param v the value to test
+    /// @return whether the value is enabled
+<span class="fc" id="L96">    public boolean supports(final TifFeature v)            { return timeInForce.contains(v); }</span>
+    /// True if the venue catalog enables this side.
+    /// @param v the value to test
+    /// @return whether the value is enabled
+<span class="fc" id="L100">    public boolean supports(final SideFeature v)           { return sides.contains(v); }</span>
+    /// True if the venue catalog enables this peg type.
+    /// @param v the value to test
+    /// @return whether the value is enabled
+<span class="fc" id="L104">    public boolean supports(final PegTypeFeature v)        { return pegTypes.contains(v); }</span>
+    /// True if the venue catalog enables this exec-inst flag.
+    /// @param v the value to test
+    /// @return whether the value is enabled
+<span class="fc" id="L108">    public boolean supports(final ExecInstFeature v)       { return execInst.contains(v); }</span>
+    /// True if the venue catalog enables this mass-operation.
+    /// @param v the value to test
+    /// @return whether the value is enabled
+<span class="fc" id="L112">    public boolean supports(final MassOpFeature v)         { return massOperations.contains(v); }</span>
+    /// True if the venue catalog enables this quote-management feature.
+    /// @param v the value to test
+    /// @return whether the value is enabled
+<span class="fc" id="L116">    public boolean supports(final QuoteFeature v)          { return quoteManagement.contains(v); }</span>
+    /// True if the venue catalog enables this cross / multi-leg feature.
+    /// @param v the value to test
+    /// @return whether the value is enabled
+<span class="fc" id="L120">    public boolean supports(final CrossMultilegFeature v)  { return crossAndMultileg.contains(v); }</span>
+    /// True if the venue catalog enables this post-trade feature.
+    /// @param v the value to test
+    /// @return whether the value is enabled
+<span class="fc" id="L124">    public boolean supports(final PostTradeFeature v)      { return postTrade.contains(v); }</span>
+    /// True if the venue catalog enables this market-data feature.
+    /// @param v the value to test
+    /// @return whether the value is enabled
+<span class="fc" id="L128">    public boolean supports(final MarketDataFeature v)     { return marketData.contains(v); }</span>
+    /// True if the venue catalog enables this pre-trade behaviour.
+    /// @param v the value to test
+    /// @return whether the value is enabled
+<span class="fc" id="L132">    public boolean supports(final PreTradeFeature v)       { return preTrade.contains(v); }</span>
+    /// True if the venue catalog enables this session-layer feature.
+    /// @param v the value to test
+    /// @return whether the value is enabled
+<span class="fc" id="L136">    public boolean supports(final SessionLayerFeature v)   { return sessionLayer.contains(v); }</span>
+    /// True if the venue catalog enables this auxiliary channel.
+    /// @param v the value to test
+    /// @return whether the value is enabled
+<span class="fc" id="L140">    public boolean supports(final AuxChannelFeature v)     { return auxChannels.contains(v); }</span>
+
+    /// Generic accessor for any [CatalogValue]. Useful in MsgType-gate
+    /// code that looks up a value through a `Map&lt;String, CatalogValue&gt;`
+    /// — the dispatch through the marker interface is one virtual call,
+    /// avoiding a chain of `instanceof` tests at the call site.
+    ///
+    /// @param value any catalog value
+    /// @return whether the value is enabled in the resolved set
+    public boolean supports(final CatalogValue value) {
+<span class="pc bpc" id="L150" title="11 of 14 branches missed.">        return switch (value) {</span>
+<span class="fc" id="L151">            case OrderTypeFeature v     -&gt; supports(v);</span>
+<span class="nc" id="L152">            case TifFeature v           -&gt; supports(v);</span>
+<span class="nc" id="L153">            case SideFeature v          -&gt; supports(v);</span>
+<span class="nc" id="L154">            case PegTypeFeature v       -&gt; supports(v);</span>
+<span class="nc" id="L155">            case ExecInstFeature v      -&gt; supports(v);</span>
+<span class="nc" id="L156">            case MassOpFeature v        -&gt; supports(v);</span>
+<span class="fc" id="L157">            case QuoteFeature v         -&gt; supports(v);</span>
+<span class="nc" id="L158">            case CrossMultilegFeature v -&gt; supports(v);</span>
+<span class="nc" id="L159">            case PostTradeFeature v     -&gt; supports(v);</span>
+<span class="fc" id="L160">            case MarketDataFeature v    -&gt; supports(v);</span>
+<span class="nc" id="L161">            case PreTradeFeature v      -&gt; supports(v);</span>
+<span class="nc" id="L162">            case SessionLayerFeature v  -&gt; supports(v);</span>
+<span class="nc" id="L163">            case AuxChannelFeature v    -&gt; supports(v);</span>
+<span class="nc" id="L164">            default -&gt; throw new IllegalArgumentException(</span>
+<span class="nc" id="L165">                    &quot;Unknown CatalogValue subtype: &quot; + value.getClass().getName());</span>
+        };
+    }
+
+    private static &lt;E extends Enum&lt;E&gt;&gt; Set&lt;E&gt; freeze(final Set&lt;E&gt; in, final Class&lt;E&gt; type) {
+<span class="pc bpc" id="L170" title="1 of 4 branches missed.">        if (in == null || in.isEmpty()) {</span>
+<span class="fc" id="L171">            return Collections.unmodifiableSet(EnumSet.noneOf(type));</span>
+        }
+<span class="fc bfc" id="L173" title="All 2 branches covered.">        EnumSet&lt;E&gt; copy = (in instanceof EnumSet&lt;E&gt; es) ? EnumSet.copyOf(es) : EnumSet.copyOf(in);</span>
+<span class="fc" id="L174">        return Collections.unmodifiableSet(copy);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

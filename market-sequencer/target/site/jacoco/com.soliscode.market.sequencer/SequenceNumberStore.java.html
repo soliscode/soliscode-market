@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SequenceNumberStore.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-sequencer</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.sequencer</a> &gt; <span class="el_source">SequenceNumberStore.java</span></div><h1>SequenceNumberStore.java</h1><pre class="source lang-java linenums">package com.soliscode.market.sequencer;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/// Reads/writes the last-assigned sequence number to a small metadata file.
+///
+/// The file contains a single 8-byte long value. Read on startup to determine the starting
+/// sequence number. Written on graceful shutdown.
+///
+/// On crash recovery, the authoritative sequence number is derived from the Chronicle Queue log
+/// tail. This file is an optimization to avoid scanning the entire log on a clean restart.
+///
+/// Thread safety: NOT thread-safe. Accessed only during startup and shutdown by the sequencer
+/// thread.
+public final class SequenceNumberStore {
+
+<span class="fc" id="L25">    private static final Logger log = LoggerFactory.getLogger(SequenceNumberStore.class);</span>
+
+    private final Path metadataPath;
+
+    /// Creates a store backed by the given metadata file.
+    ///
+    /// @param metadataPathArg path to the sequence number metadata file
+<span class="fc" id="L32">    public SequenceNumberStore(final Path metadataPathArg) {</span>
+<span class="fc" id="L33">        this.metadataPath = metadataPathArg;</span>
+<span class="fc" id="L34">    }</span>
+
+    /// Reads the last-assigned sequence number.
+    ///
+    /// @return the last sequence number, or `0` if the file does not exist (fresh start)
+    public long read() {
+<span class="fc bfc" id="L40" title="All 2 branches covered.">        if (!Files.exists(metadataPath)) {</span>
+<span class="fc" id="L41">            log.info(&quot;Sequence number metadata not found at {} — starting from 0&quot;, metadataPath);</span>
+<span class="fc" id="L42">            return 0L;</span>
+        }
+        try {
+<span class="fc" id="L45">            byte[] bytes = Files.readAllBytes(metadataPath);</span>
+<span class="fc bfc" id="L46" title="All 2 branches covered.">            if (bytes.length &lt; Long.BYTES) {</span>
+<span class="fc" id="L47">                log.warn(&quot;Sequence number metadata truncated — falling back to 0&quot;);</span>
+<span class="fc" id="L48">                return 0L;</span>
+            }
+<span class="fc" id="L50">            return ByteBuffer.wrap(bytes).getLong();</span>
+<span class="nc" id="L51">        } catch (IOException e) {</span>
+<span class="nc" id="L52">            log.warn(&quot;Failed to read sequence number metadata — falling back to 0&quot;, e);</span>
+<span class="nc" id="L53">            return 0L;</span>
+        }
+    }
+
+    /// Writes the last-assigned sequence number atomically using write-to-temp + atomic rename.
+    ///
+    /// @param sequenceNumber the last-assigned sequence number
+    /// @throws UncheckedIOException if the write fails
+    public void write(final long sequenceNumber) {
+        try {
+<span class="fc" id="L63">            Path temp = metadataPath.resolveSibling(metadataPath.getFileName() + &quot;.tmp&quot;);</span>
+<span class="fc" id="L64">            ByteBuffer buf = ByteBuffer.allocate(Long.BYTES);</span>
+<span class="fc" id="L65">            buf.putLong(sequenceNumber);</span>
+<span class="fc" id="L66">            Files.write(temp, buf.array());</span>
+<span class="fc" id="L67">            Files.move(temp, metadataPath,</span>
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
+<span class="fc" id="L70">        } catch (IOException e) {</span>
+<span class="fc" id="L71">            throw new UncheckedIOException(&quot;Failed to persist sequence number &quot; + sequenceNumber, e);</span>
+<span class="fc" id="L72">        }</span>
+<span class="fc" id="L73">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

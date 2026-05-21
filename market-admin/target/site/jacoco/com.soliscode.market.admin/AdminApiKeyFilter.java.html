@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminApiKeyFilter.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-admin</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.admin</a> &gt; <span class="el_source">AdminApiKeyFilter.java</span></div><h1>AdminApiKeyFilter.java</h1><pre class="source lang-java linenums">package com.soliscode.market.admin;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Optional;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import com.soliscode.market.admin.auth.AdminCredential;
+import com.soliscode.market.admin.auth.AdminCredentialsStore;
+import com.soliscode.market.api.Principal;
+
+/// Header-key authentication filter for the admin REST API.
+///
+/// Resolves incoming `X-Admin-Key` header values against an
+/// `AdminCredentialsStore` and attaches a `Principal` (name + roles +
+/// origin) to the servlet request under `AdminApiKeyFilter.REQUEST_ATTRIBUTE`
+/// so downstream controllers can make role-based authorization decisions
+/// against `ConfigKey.requiredRole`.
+///
+/// The store is built either from a YAML credentials file
+/// (`market.admin.rest.credentials-path`, Feature 031 Phase 3) or as a
+/// single-user synthetic store from the legacy Phase 2 fields
+/// (`market.admin.rest.{api-key, principal-name, roles}`) when no file
+/// is configured. See `AdminCredentialsStore.singleUser(...)` +
+/// `AdminCredentialsStore.loadFromFile(...)`.
+public class AdminApiKeyFilter extends OncePerRequestFilter {
+
+    /// Request attribute name under which the authenticated `Principal`
+    /// is exposed to downstream filters + controllers.
+    public static final String REQUEST_ATTRIBUTE = &quot;marketAdminPrincipal&quot;;
+
+<span class="fc" id="L40">    private static final Logger log = LoggerFactory.getLogger(AdminApiKeyFilter.class);</span>
+    private static final String HEADER_NAME = &quot;X-Admin-Key&quot;;
+
+    private final AdminCredentialsStore store;
+
+    /// Creates a filter backed by the given credentials store.
+    ///
+    /// @param storeArg the credentials store (required; may be empty to
+    ///              reject every request)
+<span class="fc" id="L49">    public AdminApiKeyFilter(final AdminCredentialsStore storeArg) {</span>
+<span class="pc bpc" id="L50" title="1 of 2 branches missed.">        if (storeArg == null) {</span>
+<span class="nc" id="L51">            throw new IllegalArgumentException(&quot;store is required&quot;);</span>
+        }
+<span class="fc" id="L53">        this.store = storeArg;</span>
+<span class="fc" id="L54">    }</span>
+
+    /// Legacy constructor — single API key, default
+    /// `rest-admin` name, `VENUE_OPERATOR` role. Kept for
+    /// backwards compatibility with Phase 2 wiring. Feature 031 Phase 3
+    /// callers should construct an `AdminCredentialsStore` directly.
+    ///
+    /// @param expectedKey the API key value (required)
+    public AdminApiKeyFilter(final String expectedKey) {
+<span class="fc" id="L63">        this(AdminCredentialsStore.singleUser(</span>
+<span class="fc" id="L64">                &quot;rest-admin&quot;, expectedKey, List.of(&quot;VENUE_OPERATOR&quot;)));</span>
+<span class="fc" id="L65">    }</span>
+
+    /// Legacy constructor — named single-user identity. Kept for
+    /// backwards compatibility with Phase 2 wiring.
+    ///
+    /// @param expectedKey   the API key value
+    /// @param principalName the principal name
+    /// @param roles         the role list
+    public AdminApiKeyFilter(final String expectedKey,
+                             final String principalName,
+                             final List&lt;String&gt; roles) {
+<span class="fc" id="L76">        this(AdminCredentialsStore.singleUser(principalName, expectedKey, roles));</span>
+<span class="fc" id="L77">    }</span>
+
+    @Override
+    protected void doFilterInternal(
+            final HttpServletRequest request,
+            final HttpServletResponse response,
+            final FilterChain filterChain) throws ServletException, IOException {
+
+<span class="fc" id="L85">        String providedKey = request.getHeader(HEADER_NAME);</span>
+<span class="fc" id="L86">        Optional&lt;AdminCredential&gt; maybeMatch = store.findByApiKey(providedKey);</span>
+<span class="fc bfc" id="L87" title="All 2 branches covered.">        if (maybeMatch.isEmpty()) {</span>
+<span class="fc" id="L88">            log.warn(&quot;Admin API unauthorized request from {} to {}&quot;,</span>
+<span class="fc" id="L89">                     request.getRemoteAddr(), request.getRequestURI());</span>
+<span class="fc" id="L90">            response.setHeader(&quot;WWW-Authenticate&quot;, &quot;ApiKey&quot;);</span>
+<span class="fc" id="L91">            response.sendError(HttpServletResponse.SC_UNAUTHORIZED,</span>
+                    &quot;Missing or invalid &quot; + HEADER_NAME + &quot; header&quot;);
+<span class="fc" id="L93">            return;</span>
+        }
+<span class="fc" id="L95">        Principal principal = maybeMatch.get()</span>
+<span class="fc" id="L96">                .toPrincipal(&quot;rest:&quot; + request.getRemoteAddr());</span>
+<span class="fc" id="L97">        request.setAttribute(REQUEST_ATTRIBUTE, principal);</span>
+<span class="fc" id="L98">        filterChain.doFilter(request, response);</span>
+<span class="fc" id="L99">    }</span>
+
+    @Override
+    protected boolean shouldNotFilter(final HttpServletRequest request) {
+        // Only filter /admin/** paths
+<span class="fc" id="L104">        String path = request.getRequestURI();</span>
+<span class="fc bfc" id="L105" title="All 4 branches covered.">        return path == null || !path.startsWith(&quot;/admin&quot;);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

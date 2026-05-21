@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>TopologyASystemTest.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test</a> &gt; <span class="el_source">TopologyASystemTest.java</span></div><h1>TopologyASystemTest.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test;
+
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.MarketDataTestClient;
+
+/// JUnit 5 abstract base class for Phase 1 system tests.
+///
+/// Manages the Spring Boot application context lifecycle, random port wiring,
+/// and FIX client lifecycle for Topology A (single-process, InProcessTransport,
+/// no persistence).
+///
+/// All subclasses share a single Spring application context and a single set
+/// of FIX test clients (CLIENT1 + MDCLIENT1). The clients are created once on
+/// first use and reused across all test classes to avoid QFJ session state
+/// issues from repeated connect/disconnect cycles.
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.NONE,
+    classes = com.soliscode.market.app.MarketApplication.class
+)
+@ActiveProfiles(&quot;topology-a&quot;)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+public abstract class TopologyASystemTest {
+
+    /// The shared order entry FIX test client.
+    protected FixTestClient orderEntryClient;
+
+    /// The shared market data FIX test client.
+    protected MarketDataTestClient marketDataClient;
+
+    /// Creates a TopologyASystemTest.
+<span class="nc" id="L43">    protected TopologyASystemTest() {}</span>
+
+    /// Shared port holder — allocated once per JVM, guaranteeing all subclasses
+    /// contribute identical values to `@DynamicPropertySource` and thus
+    /// share the same cached Spring application context.
+    private static final class SharedPorts {
+<span class="nc" id="L49">        static final int OE_PORT = SharedPortAllocator.allocate();</span>
+<span class="nc" id="L50">        static final int MD_PORT = SharedPortAllocator.allocate();</span>
+<span class="nc" id="L51">        static final int DC_PORT = SharedPortAllocator.allocate();</span>
+<span class="nc" id="L52">        static final String DC_STORE_PATH =</span>
+<span class="nc" id="L53">                System.getProperty(&quot;java.io.tmpdir&quot;)</span>
+                + java.io.File.separator + &quot;market-test-dc-store-&quot;
+<span class="nc" id="L55">                + ProcessHandle.current().pid() + &quot;-&quot; + System.nanoTime();</span>
+
+        static String dcStorePath() {
+<span class="nc" id="L58">            return DC_STORE_PATH;</span>
+        }
+    }
+
+    /// Shared FIX client holder — created once per JVM on first access.
+    /// All test classes share these clients to avoid QFJ session state issues
+    /// from repeated connect/disconnect with the same CompID pair.
+    private static final class SharedClients {
+        static volatile @Nullable FixTestClient orderEntryClient;
+        static volatile @Nullable MarketDataTestClient marketDataClient;
+<span class="nc" id="L68">        static volatile boolean initialized = false;</span>
+
+        static synchronized void ensureStarted(final Environment env,
+                final com.soliscode.market.session.MarketStateManager marketStateManager) {
+<span class="nc bnc" id="L72" title="All 2 branches missed.">            if (initialized) {</span>
+<span class="nc" id="L73">                return;</span>
+            }
+<span class="nc" id="L75">            marketStateManager.open();</span>
+
+<span class="nc" id="L77">            int oePort = env.getRequiredProperty(&quot;market.order-entry.port&quot;, Integer.class);</span>
+<span class="nc" id="L78">            int mdPort = env.getRequiredProperty(&quot;market.market-data.port&quot;, Integer.class);</span>
+
+<span class="nc" id="L80">            orderEntryClient = new FixTestClient(</span>
+<span class="nc" id="L81">                    FixTestClient.buildInitiatorSettings(oePort, &quot;CLIENT1&quot;, &quot;MARKET&quot;),</span>
+                    &quot;CLIENT1&quot;, &quot;MARKET&quot;);
+<span class="nc" id="L83">            orderEntryClient.start();</span>
+
+<span class="nc" id="L85">            marketDataClient = new MarketDataTestClient(</span>
+<span class="nc" id="L86">                    MarketDataTestClient.buildInitiatorSettings(mdPort, &quot;MDCLIENT1&quot;, &quot;MARKET&quot;),</span>
+                    &quot;MDCLIENT1&quot;, &quot;MARKET&quot;);
+<span class="nc" id="L88">            marketDataClient.start();</span>
+
+<span class="nc" id="L90">            initialized = true;</span>
+<span class="nc" id="L91">        }</span>
+    }
+
+    @DynamicPropertySource
+    static void configureProperties(final DynamicPropertyRegistry registry) {
+<span class="nc" id="L96">        registry.add(&quot;market.order-entry.port&quot;, () -&gt; SharedPorts.OE_PORT);</span>
+<span class="nc" id="L97">        registry.add(&quot;market.market-data.port&quot;, () -&gt; SharedPorts.MD_PORT);</span>
+<span class="nc" id="L98">        registry.add(&quot;market.drop-copy.port&quot;, () -&gt; SharedPorts.DC_PORT);</span>
+        // Per-JVM-run unique directory for the drop-copy FileStore so stale
+        // seqnum files from prior test runs never leak into this JVM.
+        // AC-DC-06 relies on persistent seqnums within one test method.
+<span class="nc" id="L102">        registry.add(&quot;market.drop-copy.store-path&quot;, SharedPorts::dcStorePath);</span>
+<span class="nc" id="L103">        registry.add(&quot;market.transport.type&quot;, () -&gt; &quot;IN_PROCESS&quot;);</span>
+<span class="nc" id="L104">        registry.add(&quot;market.persistence.enabled&quot;, () -&gt; &quot;false&quot;);</span>
+<span class="nc" id="L105">        registry.add(&quot;market.metrics.enabled&quot;, () -&gt; &quot;false&quot;);</span>
+<span class="nc" id="L106">    }</span>
+
+    @BeforeEach
+    void ensureClients(
+            final @Autowired Environment env,
+            final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
+            final @Autowired(required = false)
+            com.soliscode.market.app.config.TestResetService testResetService) {
+<span class="nc" id="L114">        SharedClients.ensureStarted(env, marketStateManager);</span>
+<span class="nc" id="L115">        this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);</span>
+<span class="nc" id="L116">        this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);</span>
+
+        // Reset all matching and session state between test methods
+<span class="nc bnc" id="L119" title="All 2 branches missed.">        if (testResetService != null) {</span>
+<span class="nc" id="L120">            testResetService.resetAll();</span>
+        }
+<span class="nc" id="L122">        orderEntryClient.clearCaptured();</span>
+<span class="nc" id="L123">        marketDataClient.clearCaptured();</span>
+<span class="nc" id="L124">    }</span>
+
+    /// Creates an additional order entry client for multi-session tests.
+    /// The target CompID must be registered in the test YAML sessions list.
+    ///
+    /// Callers are responsible for calling `stop()` on the returned
+    /// client in `@AfterEach` to free the QFJ session for reuse.
+    ///
+    /// @param senderCompId the SenderCompID (must match a configured TargetCompID)
+    ///
+    /// @return a started FixTestClient
+    protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
+<span class="nc" id="L136">        FixTestClient client = new FixTestClient(</span>
+<span class="nc" id="L137">                FixTestClient.buildInitiatorSettings(SharedPorts.OE_PORT, senderCompId, &quot;MARKET&quot;),</span>
+                senderCompId, &quot;MARKET&quot;);
+<span class="nc" id="L139">        client.start();</span>
+<span class="nc" id="L140">        return client;</span>
+    }
+
+    /// Creates a drop-copy client that connects to the dedicated DC port.
+    /// The senderCompId must match a configured DROP_COPY session's TargetCompID.
+    ///
+    /// @param senderCompId the SenderCompID for the drop-copy client
+    /// @return a started FixTestClient connected to the drop-copy port
+    protected FixTestClient dropCopyClient(final String senderCompId) {
+<span class="nc" id="L149">        return dropCopyClient(senderCompId, /* resetOnLogon */ true);</span>
+    }
+
+    /// Overload that lets callers disable `ResetOnLogon` -- required for
+    /// the reconnect/resend scenario (AC-DC-06) where the drop-copy client
+    /// preserves seqnums so the server can replay missed
+    /// `TradeCaptureReport`s from its `FileStore`.
+    ///
+    /// @param senderCompId the SenderCompID for the drop-copy client
+    /// @param resetOnLogon whether to reset sequence numbers on logon
+    /// @return a started FixTestClient connected to the drop-copy port
+    protected FixTestClient dropCopyClient(final String senderCompId, final boolean resetOnLogon) {
+<span class="nc" id="L161">        FixTestClient client = new FixTestClient(</span>
+<span class="nc" id="L162">                FixTestClient.buildInitiatorSettings(</span>
+                        SharedPorts.DC_PORT, senderCompId, &quot;MARKET&quot;, resetOnLogon),
+                senderCompId, &quot;MARKET&quot;);
+<span class="nc" id="L165">        client.start();</span>
+<span class="nc" id="L166">        return client;</span>
+    }
+
+    /// Finds a free port by binding a server socket to port 0 and immediately closing it.
+    ///
+    /// @return a free port number
+    protected static int findFreePort() {
+<span class="nc" id="L173">        try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {</span>
+<span class="nc" id="L174">            return ss.getLocalPort();</span>
+<span class="nc" id="L175">        } catch (java.io.IOException e) {</span>
+<span class="nc" id="L176">            throw new RuntimeException(&quot;Failed to find free port&quot;, e);</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

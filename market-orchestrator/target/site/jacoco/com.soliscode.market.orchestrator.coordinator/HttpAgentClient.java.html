@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>HttpAgentClient.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.coordinator</a> &gt; <span class="el_source">HttpAgentClient.java</span></div><h1>HttpAgentClient.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.coordinator;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Function;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.market.orchestrator.host.HostStateReport;
+
+/// Production `java.net.http.HttpClient`-backed implementation of
+/// [AgentClient]. Talks to the agent on each host via the REST API from
+/// Phase 2 ([com.soliscode.market.orchestrator.agent.AgentRestApi]).
+///
+/// **Auth**: v1 uses a shared bearer token configured per coordinator.
+/// Production hardens to mTLS — out of scope for this phase but
+/// documented in F-036 design.md §1.3.
+public final class HttpAgentClient implements AgentClient {
+
+<span class="nc" id="L30">    private static final Logger log = LoggerFactory.getLogger(HttpAgentClient.class);</span>
+<span class="nc" id="L31">    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(10);</span>
+
+    private final HttpClient http;
+    private final Function&lt;String, String&gt; baseUrlFor;
+    private final String bearerToken;
+    private final ObjectMapper mapper;
+
+<span class="nc" id="L38">    public HttpAgentClient(final Function&lt;String, String&gt; baseUrlForArg, final String bearerTokenArg) {</span>
+<span class="nc" id="L39">        this.http = HttpClient.newBuilder()</span>
+<span class="nc" id="L40">            .connectTimeout(Duration.ofSeconds(2))</span>
+<span class="nc" id="L41">            .build();</span>
+<span class="nc" id="L42">        this.baseUrlFor = baseUrlForArg;</span>
+<span class="nc" id="L43">        this.bearerToken = bearerTokenArg;</span>
+<span class="nc" id="L44">        this.mapper = new ObjectMapper();</span>
+<span class="nc" id="L45">    }</span>
+
+    @Override
+    public ProcessLaunchResult startProcess(final String hostId, final String role, final List&lt;String&gt; command) {
+        String body;
+        try {
+<span class="nc" id="L51">            body = mapper.writeValueAsString(java.util.Map.of(&quot;command&quot;, command));</span>
+<span class="nc" id="L52">        } catch (JsonProcessingException e) {</span>
+<span class="nc" id="L53">            throw new AgentCallException(&quot;failed to encode start request&quot;, e);</span>
+<span class="nc" id="L54">        }</span>
+<span class="nc" id="L55">        HttpResponse&lt;String&gt; resp = call(hostId,</span>
+            &quot;POST&quot;, &quot;/processes/&quot; + role + &quot;/start&quot;, body);
+<span class="nc" id="L57">        JsonNode node = parse(resp.body());</span>
+<span class="nc" id="L58">        long pid = node.path(&quot;pid&quot;).asLong(-1);</span>
+<span class="nc" id="L59">        return new ProcessLaunchResult(role, pid, command);</span>
+    }
+
+    @Override
+    public boolean stopProcess(final String hostId, final String role) {
+<span class="nc" id="L64">        HttpResponse&lt;String&gt; resp = call(hostId,</span>
+            &quot;POST&quot;, &quot;/processes/&quot; + role + &quot;/stop&quot;, &quot;&quot;);
+<span class="nc" id="L66">        return parse(resp.body()).path(&quot;graceful&quot;).asBoolean(false);</span>
+    }
+
+    @Override
+    public Optional&lt;ProcessStatusResult&gt; processStatus(final String hostId, final String role) {
+        HttpResponse&lt;String&gt; resp;
+        try {
+<span class="nc" id="L73">            resp = call(hostId, &quot;GET&quot;, &quot;/processes/&quot; + role + &quot;/status&quot;, null);</span>
+<span class="nc" id="L74">        } catch (AgentCallException e) {</span>
+<span class="nc bnc" id="L75" title="All 4 branches missed.">            if (e.getMessage() != null &amp;&amp; e.getMessage().contains(&quot;status=404&quot;)) {</span>
+<span class="nc" id="L76">                return Optional.empty();</span>
+            }
+<span class="nc" id="L78">            throw e;</span>
+<span class="nc" id="L79">        }</span>
+<span class="nc" id="L80">        JsonNode n = parse(resp.body());</span>
+<span class="nc" id="L81">        return Optional.of(new ProcessStatusResult(</span>
+<span class="nc" id="L82">            n.path(&quot;role&quot;).asText(role),</span>
+<span class="nc" id="L83">            n.path(&quot;running&quot;).asBoolean(false),</span>
+<span class="nc" id="L84">            n.path(&quot;pid&quot;).asLong(-1),</span>
+<span class="nc" id="L85">            n.path(&quot;startedAtNs&quot;).asLong(0),</span>
+<span class="nc" id="L86">            n.path(&quot;lastExitCode&quot;).asInt(-1),</span>
+<span class="nc" id="L87">            n.path(&quot;circuitBreakerOpen&quot;).asBoolean(false)));</span>
+    }
+
+    @Override
+    public Optional&lt;HostStateReport&gt; hostReport(final String hostId) {
+        HttpResponse&lt;String&gt; resp;
+        try {
+<span class="nc" id="L94">            resp = call(hostId, &quot;GET&quot;, &quot;/host-report&quot;, null);</span>
+<span class="nc" id="L95">        } catch (AgentCallException e) {</span>
+<span class="nc" id="L96">            log.warn(&quot;hostReport({}) failed: {}&quot;, hostId, e.getMessage());</span>
+<span class="nc" id="L97">            return Optional.empty();</span>
+<span class="nc" id="L98">        }</span>
+        try {
+<span class="nc" id="L100">            return Optional.of(mapper.readValue(resp.body(), HostStateReport.class));</span>
+<span class="nc" id="L101">        } catch (java.io.IOException e) {</span>
+<span class="nc" id="L102">            throw new AgentCallException(&quot;failed to decode hostReport&quot;, e);</span>
+        }
+    }
+
+    @Override
+    public void resetBreaker(final String hostId, final String role) {
+<span class="nc" id="L108">        call(hostId, &quot;POST&quot;, &quot;/processes/&quot; + role + &quot;/breaker/reset&quot;, &quot;&quot;);</span>
+<span class="nc" id="L109">    }</span>
+
+    private HttpResponse&lt;String&gt; call(final String hostId, final String method, final String path, final String body) {
+<span class="nc" id="L112">        String url = baseUrlFor.apply(hostId) + &quot;/agent/v1&quot; + path;</span>
+<span class="nc" id="L113">        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))</span>
+<span class="nc" id="L114">            .timeout(DEFAULT_TIMEOUT)</span>
+<span class="nc" id="L115">            .header(&quot;Authorization&quot;, &quot;Bearer &quot; + bearerToken);</span>
+<span class="nc bnc" id="L116" title="All 3 branches missed.">        switch (method) {</span>
+<span class="nc" id="L117">            case &quot;GET&quot; -&gt; b.GET();</span>
+            case &quot;POST&quot; -&gt; {
+<span class="nc" id="L119">                b.header(&quot;Content-Type&quot;, &quot;application/json&quot;);</span>
+<span class="nc bnc" id="L120" title="All 2 branches missed.">                b.POST(body == null</span>
+<span class="nc" id="L121">                    ? HttpRequest.BodyPublishers.noBody()</span>
+<span class="nc" id="L122">                    : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));</span>
+<span class="nc" id="L123">            }</span>
+<span class="nc" id="L124">            default -&gt; throw new AgentCallException(&quot;unsupported method &quot; + method);</span>
+        }
+        try {
+<span class="nc" id="L127">            HttpResponse&lt;String&gt; resp = http.send(b.build(), HttpResponse.BodyHandlers.ofString());</span>
+<span class="nc bnc" id="L128" title="All 2 branches missed.">            if (resp.statusCode() / 100 != 2) {</span>
+<span class="nc" id="L129">                throw new AgentCallException(&quot;agent &quot; + hostId + &quot; &quot; + method + &quot; &quot; + path</span>
+<span class="nc" id="L130">                    + &quot; status=&quot; + resp.statusCode() + &quot; body=&quot; + resp.body());</span>
+            }
+<span class="nc" id="L132">            return resp;</span>
+<span class="nc" id="L133">        } catch (java.io.IOException e) {</span>
+<span class="nc" id="L134">            throw new AgentCallException(&quot;agent &quot; + hostId + &quot; &quot; + method + &quot; &quot; + path</span>
+<span class="nc" id="L135">                + &quot; I/O error: &quot; + e.getMessage(), e);</span>
+<span class="nc" id="L136">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L137">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L138">            throw new AgentCallException(&quot;interrupted calling agent &quot; + hostId, e);</span>
+        }
+    }
+
+    private JsonNode parse(final String body) {
+        try {
+<span class="nc" id="L144">            return mapper.readTree(body);</span>
+<span class="nc" id="L145">        } catch (JsonProcessingException e) {</span>
+<span class="nc" id="L146">            throw new AgentCallException(&quot;malformed agent response body&quot;, e);</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

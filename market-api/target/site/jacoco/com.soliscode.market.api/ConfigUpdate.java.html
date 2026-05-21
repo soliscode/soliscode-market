@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ConfigUpdate.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">ConfigUpdate.java</span></div><h1>ConfigUpdate.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+/// One entry in a batch-atomic `SystemConfigService.applyAll(...)` call.
+///
+/// The record binds a typed `ConfigKey&lt;T&gt;` to a proposed new value of the
+/// same type. Batching guarantees that all validators run against the
+/// proposed post-state and either all updates apply or none do.
+///
+/// Example:
+/// ```java
+/// service.applyAll(List.of(
+///     new ConfigUpdate&lt;&gt;(RiskKeys.MAX_ORDER_NOTIONAL, 20_000_000L),
+///     new ConfigUpdate&lt;&gt;(RiskKeys.MAX_DAILY_QTY, 500_000L)),
+///   principal, &quot;raise for month-end&quot;);
+/// ```
+///
+/// @param key the typed config key
+/// @param value the proposed new value
+/// @param &lt;T&gt; the value type
+public record ConfigUpdate&lt;T&gt;(ConfigKey&lt;T&gt; key, T value) {
+
+    /// Compact constructor — enforces non-null key. Value may be null only
+    /// when the key's type explicitly admits it (rare).
+<span class="nc" id="L24">    public ConfigUpdate {</span>
+<span class="nc bnc" id="L25" title="All 2 branches missed.">        if (key == null) {</span>
+<span class="nc" id="L26">            throw new IllegalArgumentException(&quot;ConfigUpdate.key must be non-null&quot;);</span>
+        }
+<span class="nc" id="L28">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

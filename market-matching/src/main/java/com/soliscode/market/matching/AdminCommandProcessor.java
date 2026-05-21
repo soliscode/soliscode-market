@@ -1,0 +1,356 @@
+package com.soliscode.market.matching;
+
+import org.agrona.collections.Long2ObjectHashMap;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.AdminCommand;
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.BustEventListener;
+import com.soliscode.market.api.ConfigProvider;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.TradingState;
+
+/// Applies sequenced admin commands arriving via `InstrumentRouter`.
+///
+/// Handles instrument state transitions (`InstrumentStateStore.transition()`) and
+/// kill-switch commands (`OrderManager.cancelAllForSession/Firm/Account()`).
+/// Runs on thread 0 by convention (the admin-routing matching thread).
+///
+/// Thread safety: NOT thread-safe. Called exclusively from the matching thread (thread 0).
+public final class AdminCommandProcessor {
+
+    private static final Logger log = LoggerFactory.getLogger(AdminCommandProcessor.class);
+
+    // indexed by instrumentId
+    private final InstrumentStateStore[] stateStores;
+    // all processors for kill-switch fan-out
+    private final InstrumentProcessor[]  processors;
+
+    // Feature 022: fill index and pool for bust/correction
+    private final Long2ObjectHashMap<FillEntry> fillIndex;
+    private final @Nullable FillEntryPool fillEntryPool;
+
+    // Runtime config provider for UPDATE_CONFIG commands
+    private final @Nullable ConfigProvider configProvider;
+
+    // Feature 022 × 029: listener fired after post-settlement busts (set by market-app)
+    private @Nullable BustEventListener bustEventListener;
+
+    // Pre-allocated event for bust/correction emission
+    private final ClobMatchingEngine.MutableMatchingEventImpl bustEvent;
+
+    /// Creates an admin command processor with all dependencies.
+    ///
+    /// @param stateStoresArg per-instrument state stores; index == instrumentId
+    /// @param processorsArg all instrument processors (for kill-switch fan-out)
+    /// @param fillEntryPoolArg pool for fill entries; null if disabled
+    /// @param fillIndexCapacity capacity for the fill index; 0 to disable
+    /// @param configProviderArg runtime config provider; null if config updates disabled
+    public AdminCommandProcessor(final InstrumentStateStore[] stateStoresArg,
+                                  final InstrumentProcessor[] processorsArg,
+                                  final @Nullable FillEntryPool fillEntryPoolArg,
+                                  final int fillIndexCapacity,
+                                  final @Nullable ConfigProvider configProviderArg) {
+        this.stateStores    = stateStoresArg;
+        this.processors     = processorsArg;
+        this.fillEntryPool  = fillEntryPoolArg;
+        this.fillIndex      = new Long2ObjectHashMap<>(Math.max(fillIndexCapacity, 16), 0.6f);
+        this.configProvider = configProviderArg;
+        this.bustEvent      = new ClobMatchingEngine.MutableMatchingEventImpl();
+    }
+
+    /// Backward-compatible constructor for bust/correction without config updates.
+    ///
+    /// @param stateStoresArg per-instrument state stores; index == instrumentId
+    /// @param processorsArg all instrument processors (for kill-switch fan-out)
+    /// @param fillEntryPoolArg pool for fill entries; null if disabled
+    /// @param fillIndexCapacity capacity for the fill index; 0 to disable
+    public AdminCommandProcessor(final InstrumentStateStore[] stateStoresArg,
+                                  final InstrumentProcessor[] processorsArg,
+                                  final @Nullable FillEntryPool fillEntryPoolArg,
+                                  final int fillIndexCapacity) {
+        this(stateStoresArg, processorsArg, fillEntryPoolArg, fillIndexCapacity, null);
+    }
+
+    /// Backward-compatible constructor for code that does not use
+    /// bust/correction or config updates.
+    ///
+    /// @param stateStoresArg per-instrument state stores; index == instrumentId
+    /// @param processorsArg all instrument processors (for kill-switch fan-out)
+    public AdminCommandProcessor(final InstrumentStateStore[] stateStoresArg,
+                                  final InstrumentProcessor[] processorsArg) {
+        this(stateStoresArg, processorsArg, null, 0, null);
+    }
+
+    /// Processes a sequenced admin command. Called by `InstrumentRouter` after the
+    /// command has been read from the sequencer log.
+    ///
+    /// @param seqNo the sequence number assigned to this command
+    /// @param command the decoded admin command
+    public void onCommand(final long seqNo, final AdminCommand command) {
+        int type = command.commandType();
+        AdminCommandType cmdType;
+        try {
+            cmdType = resolveType(type);
+        } catch (IllegalArgumentException e) {
+            log.warn("AdminCommandProcessor: unknown command type {}", type);
+            return;
+        }
+
+        if (cmdType.isKillSwitch()) {
+            handleKillSwitch(command, cmdType);
+            return;
+        }
+
+        // Runtime config update
+        if (cmdType == AdminCommandType.UPDATE_CONFIG) {
+            handleUpdateConfig(command);
+            return;
+        }
+
+        // Feature 022: bust/correction
+        if (cmdType == AdminCommandType.BUST_TRADE) {
+            handleBust(command, seqNo);
+            return;
+        }
+        if (cmdType == AdminCommandType.CORRECT_TRADE) {
+            handleCorrect(command, seqNo);
+            return;
+        }
+
+        // Instrument state transitions (types 1–6)
+        int instrumentId = command.instrumentId();
+        TradingState targetState = resolveTargetState(command, cmdType);
+        if (targetState == null) {
+            log.warn("AdminCommandProcessor: cannot resolve target state for type {}", type);
+            return;
+        }
+
+        if (instrumentId == -1) {
+            // Apply to all instruments
+            for (int i = 0; i < stateStores.length; i++) {
+                InstrumentStateStore store = stateStores[i];
+                if (store != null) {
+                    store.transition(i, targetState);
+                }
+            }
+        } else if (instrumentId >= 0 && instrumentId < stateStores.length
+                   && stateStores[instrumentId] != null) {
+            stateStores[instrumentId].transition(instrumentId, targetState);
+        } else {
+            log.warn("AdminCommandProcessor: instrumentId {} out of range", instrumentId);
+        }
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Internal helpers
+    /// -------------------------------------------------------------------------
+
+    private void handleUpdateConfig(final AdminCommand command) {
+        if (configProvider == null) {
+            log.warn("UPDATE_CONFIG received but no ConfigProvider is configured");
+            return;
+        }
+        String key = command.configKey();
+        if (key == null || key.isEmpty()) {
+            log.warn("UPDATE_CONFIG received with empty config key");
+            return;
+        }
+        long value = command.parameter();
+        configProvider.set(key, value);
+        log.info("Config updated via admin command: {} = {}", key, value);
+    }
+
+    private void handleKillSwitch(final AdminCommand command, final AdminCommandType cmdType) {
+        for (InstrumentProcessor processor : processors) {
+            if (processor == null) {
+                continue;
+            }
+            if (cmdType == AdminCommandType.KILL_SWITCH_SESSION) {
+                processor.onKillSwitchSession(command.sessionId());
+            } else if (cmdType == AdminCommandType.KILL_SWITCH_FIRM) {
+                processor.onKillSwitchFirm(command.firmId());
+            } else if (cmdType == AdminCommandType.KILL_SWITCH_ACCOUNT) {
+                processor.onKillSwitchAccount(command.accountId());
+            }
+        }
+    }
+
+    @SuppressWarnings("UnusedVariable") // command kept for future per-command state lookup
+    private @Nullable TradingState resolveTargetState(final AdminCommand command, final AdminCommandType cmdType) {
+        return switch (cmdType) {
+            case HALT_INSTRUMENT          -> TradingState.HALTED;
+            case RESUME_INSTRUMENT        -> TradingState.CONTINUOUS;
+            case RESUME_INSTRUMENT_AUCTION -> TradingState.OPENING_AUCTION;
+            case SUSPEND_INSTRUMENT       -> TradingState.SUSPENDED;
+            case UNSUSPEND_INSTRUMENT     -> TradingState.CONTINUOUS;
+            case TRIGGER_INTRADAY_AUCTION -> TradingState.INTRADAY_AUCTION;
+            default                       -> null;
+        };
+    }
+
+    private static AdminCommandType resolveType(final int wireValue) {
+        for (AdminCommandType t : AdminCommandType.values()) {
+            if (t.wireValue()
+                    == wireValue) {
+                return t;
+            }
+        }
+        throw new IllegalArgumentException("Unknown AdminCommandType wire value: " + wireValue);
+    }
+
+    // -------------------------------------------------------------------------
+    // Feature 022: Fill index management
+    // -------------------------------------------------------------------------
+
+    /// Records a fill in the fill index. Called by InstrumentProcessor after each fill.
+    ///
+    /// @param fillId unique fill identity
+    /// @param buyOrderId buy-side order ID
+    /// @param sellOrderId sell-side order ID
+    /// @param fillPrice fill price (fixed-point x 10,000)
+    /// @param fillQty fill quantity
+    public void recordFill(final long fillId, final long buyOrderId, final long sellOrderId,
+                           final long fillPrice, final long fillQty) {
+        if (fillEntryPool == null) {
+            // bust/correction not enabled
+            return;
+        }
+        FillEntry entry = fillEntryPool.claim();
+        if (entry != null) {
+            entry.fillId(fillId);
+            entry.buyOrderId(buyOrderId);
+            entry.sellOrderId(sellOrderId);
+            entry.fillPrice(fillPrice);
+            entry.fillQty(fillQty);
+            entry.busted(false);
+            fillIndex.put(fillId, entry);
+        } else {
+            log.warn("FillEntryPool exhausted; fill {} will not be bustable", fillId);
+        }
+    }
+
+    /// Returns the fill index for read access (used by InstrumentProcessor).
+    ///
+    /// @return the fill index map keyed by fill ID
+    public Long2ObjectHashMap<FillEntry> fillIndex() {
+        return fillIndex;
+    }
+
+    /// Sets the post-settlement bust listener. Called by market-app wiring after EOD beans load.
+    ///
+    /// @param listener listener to fire when a fill is busted post-settlement; null disables
+    public void setBustEventListener(final @Nullable BustEventListener listener) {
+        this.bustEventListener = listener;
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Feature 022: Bust handling
+    /// -------------------------------------------------------------------------
+
+    private void handleBust(final AdminCommand command, final long seqNo) {
+        long fillId = command.fillId();
+        FillEntry entry = fillIndex.get(fillId);
+        if (entry == null || entry.busted()) {
+            log.warn("bust-correction.late-failure fillId={} commandType=BUST_TRADE seqNo={}",
+                     fillId, seqNo);
+            return;
+        }
+
+        // Mark as busted and emit events for both sides
+        entry.busted(true);
+        long buyOrderId = entry.buyOrderId();
+        long sellOrderId = entry.sellOrderId();
+        long originalFillPrice = entry.fillPrice();
+        long originalFillQty = entry.fillQty();
+
+        // Remove from index and release to pool
+        fillIndex.remove(fillId);
+        if (fillEntryPool != null) {
+            fillEntryPool.release(entry);
+        }
+
+        // Emit BustCancel event for buy-side order
+        emitBustCorrectionEvent(buyOrderId, originalFillPrice, originalFillQty,
+                                fillId, ExecType.BUST_CANCEL.wireValue());
+
+        // Emit BustCancel event for sell-side order
+        emitBustCorrectionEvent(sellOrderId, originalFillPrice, originalFillQty,
+                                fillId, ExecType.BUST_CANCEL.wireValue());
+
+        if (bustEventListener != null) {
+            bustEventListener.onBustedFill(fillId, originalFillPrice, originalFillQty);
+        }
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Feature 022: Correction handling
+    /// -------------------------------------------------------------------------
+
+    private void handleCorrect(final AdminCommand command, final long seqNo) {
+        long fillId = command.fillId();
+        FillEntry entry = fillIndex.get(fillId);
+        if (entry == null || entry.busted()) {
+            log.warn("bust-correction.late-failure fillId={} commandType=CORRECT_TRADE seqNo={}",
+                     fillId, seqNo);
+            return;
+        }
+
+        long correctedPrice = command.correctedPrice() > 0 ? command.correctedPrice() : entry.fillPrice();
+        long correctedQty = command.correctedQty() > 0 ? command.correctedQty() : entry.fillQty();
+
+        long buyOrderId = entry.buyOrderId();
+        long sellOrderId = entry.sellOrderId();
+
+        // Mark original as busted
+        entry.busted(true);
+        fillIndex.remove(fillId);
+
+        // Record corrected fill with a derived fillId
+        long correctedFillId = fillId ^ 0x8000_0000_0000_0000L;
+        if (fillEntryPool != null) {
+            // Reuse the entry for the corrected fill
+            entry.fillId(correctedFillId);
+            entry.fillPrice(correctedPrice);
+            entry.fillQty(correctedQty);
+            entry.busted(false);
+            fillIndex.put(correctedFillId, entry);
+        }
+
+        // Emit BustCorrect event for buy-side order
+        emitBustCorrectionEvent(buyOrderId, correctedPrice, correctedQty,
+                                fillId, ExecType.BUST_CORRECT.wireValue());
+
+        // Emit BustCorrect event for sell-side order
+        emitBustCorrectionEvent(sellOrderId, correctedPrice, correctedQty,
+                                fillId, ExecType.BUST_CORRECT.wireValue());
+    }
+
+    private void emitBustCorrectionEvent(final long orderId, final long fillPrice, final long fillQty,
+                                          final long fillId, final int execType) {
+        bustEvent.reset();
+        bustEvent.eventType(1)
+                 .orderId(orderId)
+                 .execType(execType)
+                 .fillPrice(fillPrice)
+                 .fillQuantity(fillQty)
+                 .leavesQuantity(0)
+                 .cumulativeQuantity(0)
+                 .eventSeqNo(0)
+                 // fillId carried via fillId() so DuplicateEventFilter is not triggered
+                 .fillId(fillId)
+                 .receiptTimestampNs(0)
+                 .executionTimestampNs(System.nanoTime())
+                 .clOrdId("");
+
+        // Route event via all processors (the session layer will determine
+        // the correct session from the orderId's upper 16 bits)
+        for (InstrumentProcessor processor : processors) {
+            if (processor != null) {
+                processor.routeBustCorrectionEvent(bustEvent);
+            }
+        }
+    }
+}

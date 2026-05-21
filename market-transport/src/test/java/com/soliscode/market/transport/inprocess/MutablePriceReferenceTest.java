@@ -1,0 +1,62 @@
+package com.soliscode.market.transport.inprocess;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@Tag("unit")
+class MutablePriceReferenceTest {
+
+    @Test
+    void should_initializeAllFieldsToZero() {
+        MutablePriceReference pr = new MutablePriceReference();
+        assertThat(pr.eventType()).isEqualTo(0);
+        assertThat(pr.instrumentId()).isEqualTo(0);
+        assertThat(pr.bestBidPrice()).isEqualTo(0L);
+        assertThat(pr.bestAskPrice()).isEqualTo(0L);
+    }
+
+    @Test
+    void should_setAndGetAllFields() {
+        MutablePriceReference pr = new MutablePriceReference()
+                .eventType(3)
+                .instrumentId(5)
+                .bestBidPrice(10000L)
+                .bestAskPrice(10100L);
+
+        assertThat(pr.eventType()).isEqualTo(3);
+        assertThat(pr.instrumentId()).isEqualTo(5);
+        assertThat(pr.bestBidPrice()).isEqualTo(10000L);
+        assertThat(pr.bestAskPrice()).isEqualTo(10100L);
+    }
+
+    @Test
+    void should_resetAllFieldsToZero() {
+        MutablePriceReference pr = new MutablePriceReference()
+                .eventType(3)
+                .instrumentId(5)
+                .bestBidPrice(10000L)
+                .bestAskPrice(10100L);
+
+        pr.reset();
+
+        assertThat(pr.eventType()).isEqualTo(0);
+        assertThat(pr.instrumentId()).isEqualTo(0);
+        assertThat(pr.bestBidPrice()).isEqualTo(0L);
+        assertThat(pr.bestAskPrice()).isEqualTo(0L);
+    }
+
+    @Test
+    void should_supportFluentChaining() {
+        MutablePriceReference pr = new MutablePriceReference()
+                .eventType(1)
+                .instrumentId(2)
+                .bestBidPrice(3L)
+                .bestAskPrice(4L);
+
+        // Verify chaining returned the same instance
+        assertThat(pr.eventType()).isEqualTo(1);
+        assertThat(pr.bestAskPrice()).isEqualTo(4L);
+    }
+}

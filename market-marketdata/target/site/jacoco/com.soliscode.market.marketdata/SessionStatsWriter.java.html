@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SessionStatsWriter.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">SessionStatsWriter.java</span></div><h1>SessionStatsWriter.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import java.nio.charset.StandardCharsets;
+
+/// FieldWriter implementation. Appends MDEntryType=7 (High), 8 (Low), 4 (Opening), 5 (Closing),
+/// B (TradeVolume) entries.
+///
+/// Active when SESSION_STATS is in market.market-data.fields.
+/// Entries with zero price are omitted.
+public class SessionStatsWriter implements FieldWriter {
+
+    private static final byte SOH = 1;
+
+    /// Creates a new session-stats writer.
+<span class="fc" id="L15">    public SessionStatsWriter() {}</span>
+
+    @Override
+    public int write(final byte[] buffer, final int offset, final DepthCacheEntry entry) {
+<span class="fc" id="L19">        int pos = offset;</span>
+        // High price (MDEntryType=7)
+<span class="fc bfc" id="L21" title="All 2 branches covered.">        if (entry.highPx()</span>
+            != 0) {
+<span class="fc" id="L23">            pos = writeEntry(buffer, pos, &quot;7&quot;, entry.highPx());</span>
+        }
+        // Low price (MDEntryType=8)
+<span class="fc bfc" id="L26" title="All 2 branches covered.">        if (entry.lowPx()</span>
+            != 0) {
+<span class="fc" id="L28">            pos = writeEntry(buffer, pos, &quot;8&quot;, entry.lowPx());</span>
+        }
+        // Opening price (MDEntryType=4)
+<span class="fc bfc" id="L31" title="All 2 branches covered.">        if (entry.openPx()</span>
+            != 0) {
+<span class="fc" id="L33">            pos = writeEntry(buffer, pos, &quot;4&quot;, entry.openPx());</span>
+        }
+        // Closing price (MDEntryType=5)
+<span class="fc bfc" id="L36" title="All 2 branches covered.">        if (entry.closePx()</span>
+            != 0) {
+<span class="fc" id="L38">            pos = writeEntry(buffer, pos, &quot;5&quot;, entry.closePx());</span>
+        }
+        // Trade volume (MDEntryType=B)
+<span class="fc bfc" id="L41" title="All 2 branches covered.">        if (entry.totalVolume()</span>
+            != 0) {
+<span class="fc" id="L43">            pos = writeTagValue(buffer, pos, 269, &quot;B&quot;);</span>
+<span class="fc" id="L44">            pos = writeTagValue(buffer, pos, 271, entry.totalVolume());</span>
+        }
+<span class="fc" id="L46">        return pos;</span>
+    }
+
+    private int writeEntry(final byte[] buffer, final int offset, final String mdEntryType, final long price) {
+<span class="fc" id="L50">        int pos = writeTagValue(buffer, offset, 269, mdEntryType);</span>
+<span class="fc" id="L51">        pos = writeTagValue(buffer, pos, 270, price);</span>
+<span class="fc" id="L52">        return pos;</span>
+    }
+
+    private int writeTagValue(final byte[] buf, final int off, final int tag, final String value) {
+<span class="fc" id="L56">        byte[] tagBytes = Integer.toString(tag).getBytes(StandardCharsets.US_ASCII);</span>
+<span class="fc" id="L57">        int pos = off;</span>
+<span class="fc" id="L58">        System.arraycopy(tagBytes, 0, buf, pos, tagBytes.length);</span>
+<span class="fc" id="L59">        pos += tagBytes.length;</span>
+<span class="fc" id="L60">        buf[pos++] = '=';</span>
+<span class="fc" id="L61">        byte[] valBytes = value.getBytes(StandardCharsets.US_ASCII);</span>
+<span class="fc" id="L62">        System.arraycopy(valBytes, 0, buf, pos, valBytes.length);</span>
+<span class="fc" id="L63">        pos += valBytes.length;</span>
+<span class="fc" id="L64">        buf[pos++] = SOH;</span>
+<span class="fc" id="L65">        return pos;</span>
+    }
+
+    private int writeTagValue(final byte[] buf, final int off, final int tag, final long value) {
+<span class="fc" id="L69">        return writeTagValue(buf, off, tag, Long.toString(value));</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ExecInstCancelReplacePolicy.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">ExecInstCancelReplacePolicy.java</span></div><h1>ExecInstCancelReplacePolicy.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+/// Policy applied when an inbound `OrderCancelReplaceRequest (35=G)`
+/// carries an `ExecInst (tag 18)` value that differs from the resting
+/// order's parsed flag set. T-0028 shipped the `REJECT_ON_CHANGE`
+/// default; T-0043 makes the choice configurable so operators can pick
+/// the venue's policy.
+///
+/// Configured under `market.session.exec-inst.cancel-replace-policy`.
+<span class="fc" id="L10">public enum ExecInstCancelReplacePolicy {</span>
+    /// Inbound `ExecInst` differing from the resting order's flag set
+    /// rejects the cancel/replace with `CxlRejReason=2`. The resting
+    /// order is left untouched; the participant must cancel and resubmit
+    /// to change ExecInst.
+<span class="fc" id="L15">    REJECT_ON_CHANGE,</span>
+    /// The new `ExecInst` replaces the resting order's flag set
+    /// wholesale. Re-validates against the catalog so a disabled flag
+    /// still rejects with `OrdRejReason=11`.
+<span class="fc" id="L19">    ALLOW_CHANGE,</span>
+    /// The inbound `ExecInst` is silently dropped and the resting
+    /// order's original flag set is preserved. The 35=8 Replace ER
+    /// echoes the preserved flags so the client can compare to its sent
+    /// message and detect the policy.
+<span class="fc" id="L24">    PRESERVE_ORIGINAL</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

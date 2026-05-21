@@ -1,0 +1,333 @@
+package com.soliscode.market.session;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+import org.jspecify.annotations.Nullable;
+
+/// Thread-safe map of orderId to `MutableOrderContext`, with a
+/// secondary index on clOrdId.
+///
+/// In Topology B/C backed by a Chronicle Queue append log for crash
+/// recovery. Inject an `OrderContextLogWriter` via `setLogWriter()`
+/// before the FIX acceptor starts accepting logons. Call `replay()`
+/// to rebuild state from the log after a restart.
+///
+/// Thread safety: session thread (T1) reads and writes; recovery
+/// thread performs bulk rebuild. For Topology A (single session
+/// thread) -- not thread-safe, no synchronization needed.
+public final class OrderContextStore {
+
+    private final Map<Long, MutableOrderContext> byOrderId    = new HashMap<>();
+    private final Map<String, Long>              clOrdIdIndex = new HashMap<>();
+
+    private @Nullable OrderContextLogWriter logWriter;
+
+    /// Creates an empty order context store.
+    public OrderContextStore() {}
+
+    /// Attaches a Chronicle Queue-backed log writer for Topology B/C
+    /// persistence. When set, every `put()`, `remove()`, and
+    /// `updateClOrdId()` call appends a log record so the store can
+    /// be rebuilt after a restart via `replay()`.
+    ///
+    /// @param writer the log writer to attach; must not be null
+    public void setLogWriter(final OrderContextLogWriter writer) {
+        this.logWriter = writer;
+    }
+
+    /// Rebuilds in-memory state by replaying all records in the
+    /// attached log writer's Chronicle Queue. No-op when no log
+    /// writer has been set.
+    ///
+    /// Must be called before `EventLogCatchUpReader.catchUp()` so
+    /// that order context metadata is present when fill events are
+    /// replayed.
+    public void replay() {
+        if (logWriter != null) {
+            logWriter.replayInto(this);
+        }
+    }
+
+    /// Stores the given `MutableOrderContext`. Overwrites any existing
+    /// entry for the same orderId.
+    ///
+    /// @param ctx the mutable order context to store
+    public void put(final MutableOrderContext ctx) {
+        byOrderId.put(ctx.orderId(), ctx);
+        if (ctx.clOrdId() != null && !ctx.clOrdId().isEmpty()) {
+            clOrdIdIndex.put(ctx.clOrdId(), ctx.orderId());
+        }
+        if (logWriter != null) {
+            logWriter.appendPut(ctx);
+        }
+    }
+
+    /// Returns the `MutableOrderContext` for the given orderId, or
+    /// `null` if not found.
+    ///
+    /// @param orderId the server-assigned order identifier
+    /// @return the context, or `null`
+    public @Nullable MutableOrderContext get(final long orderId) {
+        return byOrderId.get(orderId);
+    }
+
+    /// Convenience canonical lookup by orderId (Feature 035 T1-5).
+    /// Equivalent to [#get(long)]; provided as a named accessor that
+    /// pairs with [#findByCompIdAndClOrdId].
+    ///
+    /// @param orderId the server-assigned order identifier
+    /// @return the context, or `null`
+    public @Nullable MutableOrderContext findByOrderId(final long orderId) {
+        return byOrderId.get(orderId);
+    }
+
+    /// Returns the `MutableOrderContext` whose
+    /// `MutableOrderContext.senderCompID()` matches the given
+    /// `senderCompID` and whose `MutableOrderContext.clOrdId()`
+    /// matches the given `clOrdID`, or `null` if no such context
+    /// exists. Ownership lookups are keyed on the stable
+    /// participant identity (FIX `SenderCompID`) rather than the
+    /// ephemeral integer `sessionId` so that cancels / replaces
+    /// resolve correctly even after a participant has reconnected
+    /// with a different `sessionId` (Feature 035 T1-5, ADR 018).
+    ///
+    /// Implementation: linear scan of the order context map.
+    /// O(n) on the number of live contexts, acceptable for the
+    /// expected v1 working-set size; can be replaced with a
+    /// secondary `(senderCompID, clOrdID) → orderId` index if
+    /// profiling shows hotspot.
+    ///
+    /// @param senderCompID the participant's FIX SenderCompID
+    /// @param clOrdID the client order identifier
+    /// @return the context, or `null`
+    public @Nullable MutableOrderContext findByCompIdAndClOrdId(
+            final String senderCompID, final String clOrdID) {
+        if (senderCompID == null || clOrdID == null) {
+            return null;
+        }
+        for (MutableOrderContext ctx : byOrderId.values()) {
+            if (clOrdID.equals(ctx.clOrdId())
+                    && senderCompID.equals(ctx.senderCompID())) {
+                return ctx;
+            }
+        }
+        return null;
+    }
+
+    /// Returns the orderId for the given clOrdId, or `null` if not
+    /// found.
+    ///
+    /// @param clOrdId the client order identifier
+    /// @return the orderId, or `null`
+    public @Nullable Long lookupByClOrdId(final String clOrdId) {
+        return clOrdIdIndex.get(clOrdId);
+    }
+
+    /// Returns the orderId for the given clOrdId, or `-1` if not
+    /// found.
+    ///
+    /// @param clOrdId the client order identifier
+    /// @return the orderId, or `-1`
+    public long getOrderIdByClOrdId(final String clOrdId) {
+        Long id = clOrdIdIndex.get(clOrdId);
+        return id != null ? id : -1L;
+    }
+
+    /// Returns `true` if the given clOrdId has ever been used in this
+    /// session (including terminal orders). Detects clOrdId reuse.
+    ///
+    /// @param clOrdId the client order identifier to check
+    /// @return `true` if the clOrdId was previously used
+    public boolean isClOrdIdUsed(final String clOrdId) {
+        return clOrdIdIndex.containsKey(clOrdId);
+    }
+
+    /// Removes the order context for the given orderId.
+    ///
+    /// @param orderId the server-assigned order identifier
+    public void remove(final long orderId) {
+        MutableOrderContext ctx = byOrderId.remove(orderId);
+        if (ctx != null && ctx.clOrdId() != null) {
+            clOrdIdIndex.remove(ctx.clOrdId());
+        }
+        if (logWriter != null) {
+            logWriter.appendRemove(orderId);
+        }
+    }
+
+    /// Updates the clOrdId index when a cancel/replace assigns a new
+    /// clOrdId.
+    ///
+    /// @param orderId the server-assigned order identifier
+    /// @param newClOrdId the replacement client order identifier
+    public void updateClOrdId(final long orderId, final String newClOrdId) {
+        MutableOrderContext existing = byOrderId.get(orderId);
+        if (existing == null) {
+            return;
+        }
+        // Remove old index entry
+        String oldClOrdId = existing.clOrdId();
+        if (oldClOrdId != null) {
+            clOrdIdIndex.remove(oldClOrdId);
+        }
+        // Update the context and index
+        existing.updateClOrdId(newClOrdId);
+        if (newClOrdId != null && !newClOrdId.isEmpty()) {
+            clOrdIdIndex.put(newClOrdId, orderId);
+        }
+        if (logWriter != null) {
+            logWriter.appendUpdateClOrdId(orderId, newClOrdId);
+        }
+    }
+
+    /// Returns the count of non-terminal (active) order entries for
+    /// the given sessionId. Used by `CancelOnDisconnectHandler` to
+    /// determine if a CancelAll is needed.
+    ///
+    /// @param sessionId the integer session identifier
+    /// @return number of active orders for the session
+    public int countNonTerminal(final int sessionId) {
+        int count = 0;
+        for (MutableOrderContext ctx : byOrderId.values()) {
+            if (ctx.sessionId() == sessionId && ctx.leavesQty() > 0) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /// Streams every non-terminal (active) order context for the given
+    /// session to the supplied consumer. Used by:
+    ///
+    /// - `35=AF (OrderMassStatusRequest)` — emits one
+    ///   `ExecutionReport ExecType=I (OrderStatus)` per open order.
+    /// - `35=q (OrderMassCancelRequest)` per-instrument scope — the
+    ///   session-layer handler emits one `Cancel` matching command
+    ///   per matched context, filtered by symbol at the call site.
+    ///
+    /// **Iteration semantics.** The iteration is over a snapshot of the
+    /// session's open orders at the moment of the call. Concurrent
+    /// session-thread mutation during iteration is intolerable on a
+    /// `HashMap`, so this method is intended for use only from the
+    /// session thread (T1) — the same thread that mutates the store —
+    /// matching the pattern of `countNonTerminal`. FIX clients
+    /// explicitly tolerate that the streamed snapshot reflects state
+    /// during the iteration window.
+    ///
+    /// @param sessionId the integer session identifier
+    /// @param consumer  invoked once per matching open-order context
+    public void enumerateOpenOrders(final int sessionId, final Consumer<MutableOrderContext> consumer) {
+        for (MutableOrderContext ctx : byOrderId.values()) {
+            if (ctx.sessionId() == sessionId && ctx.leavesQty() > 0) {
+                consumer.accept(ctx);
+            }
+        }
+    }
+
+    /// Streams every non-terminal (active) order context for the given
+    /// `instrumentId` to the supplied consumer, across all sessions held
+    /// in this store.
+    ///
+    /// **Iteration semantics.** Same single-thread (T1) snapshot
+    /// guarantee as [#enumerateOpenOrders]. Used by the T-0046
+    /// `CinbBestPriceMonitor` to identify CINB orders that are no longer
+    /// at the best after a `BestPriceCache.update` and dispatch their
+    /// session-originated Cancel commands.
+    ///
+    /// @param instrumentId the instrument identifier
+    /// @param consumer     invoked once per non-terminal context for the instrument
+    public void enumerateByInstrument(final int instrumentId,
+                                       final Consumer<MutableOrderContext> consumer) {
+        for (MutableOrderContext ctx : byOrderId.values()) {
+            if (ctx.instrumentId() == instrumentId && ctx.leavesQty() > 0) {
+                consumer.accept(ctx);
+            }
+        }
+    }
+
+    /// Returns a snapshot of the open order count for the given
+    /// sessionId. Thread-safe snapshot for admin queries.
+    ///
+    /// @param sessionId the integer session identifier
+    /// @return the open order count
+    public int snapshotOpenOrderCount(final int sessionId) {
+        return countNonTerminal(sessionId);
+    }
+
+    /// Returns `true` if the store contains a context for the given
+    /// orderId.
+    ///
+    /// @param orderId the server-assigned order identifier
+    /// @return `true` if present
+    public boolean contains(final long orderId) {
+        return byOrderId.containsKey(orderId);
+    }
+
+    /// Returns the total number of stored order contexts.
+    /// @return the store size
+    public int size() {
+        return byOrderId.size();
+    }
+
+    /// Returns the order IDs of all active orders with the given
+    /// TimeInForce. Used by the EOD scheduler to collect DAY orders
+    /// for cancellation.
+    ///
+    /// @param tif the TimeInForce wire value
+    ///        (0=DAY, 1=GTC, 3=IOC, 4=FOK, 6=GTD)
+    /// @return list of matching order IDs
+    public List<Long> orderIdsByTimeInForce(final int tif) {
+        var result = new ArrayList<Long>();
+        for (MutableOrderContext ctx : byOrderId.values()) {
+            if (ctx.leavesQty() > 0 && ctx.timeInForce() == tif) {
+                result.add(ctx.orderId());
+            }
+        }
+        return result;
+    }
+
+    /// Clears all stored contexts and the ClOrdID index.
+    /// Test-only -- must be gated by config.
+    public void reset() {
+        byOrderId.clear();
+        clOrdIdIndex.clear();
+    }
+
+    // -------------------------------------------------------------------------
+    // Package-private replay helpers — called by OrderContextLogWriter.replayInto()
+    // to bypass the log writer during replay.
+    // -------------------------------------------------------------------------
+
+    void putDirect(final MutableOrderContext ctx) {
+        byOrderId.put(ctx.orderId(), ctx);
+        if (ctx.clOrdId() != null && !ctx.clOrdId().isEmpty()) {
+            clOrdIdIndex.put(ctx.clOrdId(), ctx.orderId());
+        }
+    }
+
+    void removeDirect(final long orderId) {
+        MutableOrderContext ctx = byOrderId.remove(orderId);
+        if (ctx != null && ctx.clOrdId() != null) {
+            clOrdIdIndex.remove(ctx.clOrdId());
+        }
+    }
+
+    void updateClOrdIdDirect(final long orderId, final String newClOrdId) {
+        MutableOrderContext existing = byOrderId.get(orderId);
+        if (existing == null) {
+            return;
+        }
+        String oldClOrdId = existing.clOrdId();
+        if (oldClOrdId != null) {
+            clOrdIdIndex.remove(oldClOrdId);
+        }
+        existing.updateClOrdId(newClOrdId);
+        if (newClOrdId != null && !newClOrdId.isEmpty()) {
+            clOrdIdIndex.put(newClOrdId, orderId);
+        }
+    }
+}

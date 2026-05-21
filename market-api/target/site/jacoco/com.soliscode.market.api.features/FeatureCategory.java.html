@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>FeatureCategory.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api.features</a> &gt; <span class="el_source">FeatureCategory.java</span></div><h1>FeatureCategory.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api.features;
+
+/// One of the 13 categories that partition the venue feature catalog.
+///
+/// The constant names are the canonical SCREAMING_SNAKE_CASE category
+/// names used in the participant-facing reject vocabulary
+/// (`&quot;Feature {CATEGORY}.{VALUE} is not enabled at this venue&quot;`).
+<span class="fc" id="L8">public enum FeatureCategory {</span>
+<span class="fc" id="L9">    /// Order types accepted on `NewOrderSingle (35=D)`. See [OrderTypeFeature].</span>
+<span class="fc" id="L10">    ORDER_TYPES,</span>
+<span class="fc" id="L11">    /// `TimeInForce` (tag 59) values. See [TifFeature].</span>
+<span class="fc" id="L12">    TIME_IN_FORCE,</span>
+<span class="fc" id="L13">    /// `Side` (tag 54) values. See [SideFeature].</span>
+<span class="fc" id="L14">    SIDES,</span>
+<span class="fc" id="L15">    /// `PegPriceType` (tag 1094) values for `OrdType=PEGGED`.</span>
+    /// See [PegTypeFeature].
+<span class="fc" id="L17">    PEG_TYPES,</span>
+<span class="fc" id="L18">    /// `ExecInst` (tag 18) flag values. See [ExecInstFeature].</span>
+<span class="fc" id="L19">    EXEC_INST,</span>
+<span class="fc" id="L20">    /// Bulk operation messages. See [MassOpFeature].</span>
+<span class="fc" id="L21">    MASS_OPERATIONS,</span>
+<span class="fc" id="L22">    /// Quote-driven workflow messages. See [QuoteFeature].</span>
+<span class="fc" id="L23">    QUOTE_MANAGEMENT,</span>
+<span class="fc" id="L24">    /// Cross orders and multi-leg instruments. See [CrossMultilegFeature].</span>
+<span class="fc" id="L25">    CROSS_AND_MULTILEG,</span>
+<span class="fc" id="L26">    /// Post-execution workflow. See [PostTradeFeature].</span>
+<span class="fc" id="L27">    POST_TRADE,</span>
+<span class="fc" id="L28">    /// Market data variants. See [MarketDataFeature].</span>
+<span class="fc" id="L29">    MARKET_DATA,</span>
+<span class="fc" id="L30">    /// Pre-trade behaviours. See [PreTradeFeature].</span>
+<span class="fc" id="L31">    PRE_TRADE,</span>
+<span class="fc" id="L32">    /// Session-layer features. See [SessionLayerFeature].</span>
+<span class="fc" id="L33">    SESSION_LAYER,</span>
+<span class="fc" id="L34">    /// Auxiliary FIX/REST endpoints. See [AuxChannelFeature].</span>
+<span class="fc" id="L35">    AUXILIARY_CHANNELS</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

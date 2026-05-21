@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>OtrRejectTopologyASystemTest.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test</a> &gt; <span class="el_source">OtrRejectTopologyASystemTest.java</span></div><h1>OtrRejectTopologyASystemTest.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test;
+
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.MarketDataTestClient;
+
+/// JUnit 5 abstract base class for system tests that exercise the OTR
+/// (Order-to-Trade Ratio) `REJECT` action.
+///
+/// Uses a separate Spring application context with distinct CompIDs
+/// (`OTRMARKET / OTRCLIENT1 / OTRCLIENT2 / MDOTRCLIENT1`) and
+/// `@DirtiesContext(AFTER_CLASS)` to free QFJ's static session registry
+/// between test classes.
+///
+/// The `topology-a-otr-reject` profile sets `otr.action=REJECT` and
+/// `otr.max-ratio=1.5` with a practically unlimited session token-bucket
+/// capacity so token-bucket limits do not interfere with OTR tests.
+///
+/// AC-RL-20 system test coverage (Feature 027).
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.NONE,
+    classes = com.soliscode.market.app.MarketApplication.class
+)
+@ActiveProfiles({&quot;topology-a&quot;, &quot;topology-a-otr-reject&quot;})
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+public abstract class OtrRejectTopologyASystemTest {
+
+    /// The shared order entry FIX test client for OTR reject tests.
+    protected FixTestClient orderEntryClient;
+
+    /// The shared market data FIX test client for OTR reject tests.
+    protected MarketDataTestClient marketDataClient;
+
+    /// Creates an OtrRejectTopologyASystemTest.
+<span class="nc" id="L48">    protected OtrRejectTopologyASystemTest() {}</span>
+
+    private static final class SharedPorts {
+<span class="nc" id="L51">        private static volatile int oePortValue = -1;</span>
+<span class="nc" id="L52">        private static volatile int mdPortValue = -1;</span>
+
+        static synchronized int oePort() {
+<span class="nc bnc" id="L55" title="All 2 branches missed.">            if (oePortValue &lt; 0) {</span>
+<span class="nc" id="L56">                oePortValue = SharedPortAllocator.allocate();</span>
+            }
+<span class="nc" id="L58">            return oePortValue;</span>
+        }
+
+        static synchronized int mdPort() {
+<span class="nc bnc" id="L62" title="All 2 branches missed.">            if (mdPortValue &lt; 0) {</span>
+<span class="nc" id="L63">                mdPortValue = SharedPortAllocator.allocate();</span>
+            }
+<span class="nc" id="L65">            return mdPortValue;</span>
+        }
+    }
+
+    private static final class SharedClients {
+        static volatile @Nullable FixTestClient orderEntryClient;
+        static volatile @Nullable MarketDataTestClient marketDataClient;
+<span class="nc" id="L72">        static volatile boolean initialized = false;</span>
+
+        static synchronized void ensureStarted(final Environment env,
+                final com.soliscode.market.session.MarketStateManager marketStateManager) {
+<span class="nc bnc" id="L76" title="All 2 branches missed.">            if (initialized) {</span>
+<span class="nc" id="L77">                return;</span>
+            }
+<span class="nc" id="L79">            marketStateManager.open();</span>
+
+<span class="nc" id="L81">            int oePort = env.getRequiredProperty(&quot;market.order-entry.port&quot;, Integer.class);</span>
+<span class="nc" id="L82">            int mdPort = env.getRequiredProperty(&quot;market.market-data.port&quot;, Integer.class);</span>
+
+<span class="nc" id="L84">            orderEntryClient = new FixTestClient(</span>
+<span class="nc" id="L85">                    FixTestClient.buildInitiatorSettings(oePort, &quot;OTRCLIENT1&quot;, &quot;OTRMARKET&quot;),</span>
+                    &quot;OTRCLIENT1&quot;, &quot;OTRMARKET&quot;);
+<span class="nc" id="L87">            orderEntryClient.start();</span>
+
+<span class="nc" id="L89">            marketDataClient = new MarketDataTestClient(</span>
+<span class="nc" id="L90">                    MarketDataTestClient.buildInitiatorSettings(mdPort, &quot;MDOTRCLIENT1&quot;, &quot;OTRMARKET&quot;),</span>
+                    &quot;MDOTRCLIENT1&quot;, &quot;OTRMARKET&quot;);
+<span class="nc" id="L92">            marketDataClient.start();</span>
+
+<span class="nc" id="L94">            initialized = true;</span>
+<span class="nc" id="L95">        }</span>
+    }
+
+    @DynamicPropertySource
+    static void configureProperties(final DynamicPropertyRegistry registry) {
+<span class="nc" id="L100">        registry.add(&quot;market.order-entry.port&quot;, SharedPorts::oePort);</span>
+<span class="nc" id="L101">        registry.add(&quot;market.market-data.port&quot;, SharedPorts::mdPort);</span>
+<span class="nc" id="L102">    }</span>
+
+    @BeforeEach
+    void ensureClients(
+            final @Autowired Environment env,
+            final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
+            final @Autowired(required = false)
+            com.soliscode.market.app.config.TestResetService testResetService) {
+<span class="nc" id="L110">        SharedClients.ensureStarted(env, marketStateManager);</span>
+<span class="nc" id="L111">        this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);</span>
+<span class="nc" id="L112">        this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);</span>
+
+<span class="nc bnc" id="L114" title="All 2 branches missed.">        if (testResetService != null) {</span>
+<span class="nc" id="L115">            testResetService.resetAll();</span>
+        }
+<span class="nc" id="L117">        orderEntryClient.clearCaptured();</span>
+<span class="nc" id="L118">        marketDataClient.clearCaptured();</span>
+<span class="nc" id="L119">    }</span>
+
+    /// Creates an additional order entry client for multi-session OTR tests.
+    ///
+    /// @param senderCompId the SenderCompID for the new client
+    /// @return a started FixTestClient
+    protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
+<span class="nc" id="L126">        FixTestClient client = new FixTestClient(</span>
+<span class="nc" id="L127">                FixTestClient.buildInitiatorSettings(SharedPorts.oePort(), senderCompId, &quot;OTRMARKET&quot;),</span>
+                senderCompId, &quot;OTRMARKET&quot;);
+<span class="nc" id="L129">        client.start();</span>
+<span class="nc" id="L130">        return client;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>KillSwitchNotifier.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">KillSwitchNotifier.java</span></div><h1>KillSwitchNotifier.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import quickfix.Session;
+import quickfix.SessionID;
+import quickfix.SessionNotFound;
+import quickfix.field.Text;
+import quickfix.field.TradSesStatus;
+import quickfix.field.TradingSessionID;
+import quickfix.fix44.TradingSessionStatus;
+
+/// Constructs and sends FIX `TradingSessionStatus` (35=h) messages for kill switch events.
+///
+/// Called from `AdminCommandHandler` on the admin command listener thread.
+public final class KillSwitchNotifier {
+
+<span class="fc" id="L20">    private static final Logger log = LoggerFactory.getLogger(KillSwitchNotifier.class);</span>
+
+    // TradSesStatus values
+    private static final int TRAD_SES_STATUS_HALTED  = 3;
+    private static final int TRAD_SES_STATUS_RESUMED = 17;
+
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // QFJ session identity, used once notification dispatch lands
+    private final @Nullable SessionID serverSessionId;
+
+    /// Creates a notifier that sends from the given server session.
+    ///
+    /// @param serverSessionIdArg the QFJ session identity to send notifications from;
+    ///     `null` defers until a session attaches
+<span class="fc" id="L33">    public KillSwitchNotifier(final @Nullable SessionID serverSessionIdArg) {</span>
+<span class="fc" id="L34">        this.serverSessionId = serverSessionIdArg;</span>
+<span class="fc" id="L35">    }</span>
+
+    /// Sends a `TradingSessionStatus` notification for kill switch activation.
+    ///
+    /// @param fixSessionId the affected client session to notify
+    /// @param scopeLabel human-readable scope description (e.g. &quot;session FIRM1/COMP1&quot;)
+    public void notifyKillSwitchActivated(final SessionID fixSessionId, final String scopeLabel) {
+<span class="fc" id="L42">        String text = &quot;Kill switch activated — order entry blocked for &quot; + scopeLabel;</span>
+<span class="fc" id="L43">        send(fixSessionId, TRAD_SES_STATUS_HALTED, text);</span>
+<span class="fc" id="L44">    }</span>
+
+    /// Sends a `TradingSessionStatus` notification for kill switch release.
+    ///
+    /// @param fixSessionId the affected client session to notify
+    /// @param scopeLabel human-readable scope description
+    public void notifyKillSwitchReleased(final SessionID fixSessionId, final String scopeLabel) {
+<span class="fc" id="L51">        String text = &quot;Kill switch released — order entry resumed for &quot; + scopeLabel;</span>
+<span class="fc" id="L52">        send(fixSessionId, TRAD_SES_STATUS_RESUMED, text);</span>
+<span class="fc" id="L53">    }</span>
+
+    // --- private helpers ---
+
+    private void send(final SessionID targetSessionId, final int tradSesStatus, final String text) {
+<span class="fc" id="L58">        TradingSessionStatus msg = new TradingSessionStatus(</span>
+                new TradingSessionID(&quot;SESSION&quot;),
+                new TradSesStatus(tradSesStatus));
+<span class="fc" id="L61">        msg.set(new Text(text));</span>
+        try {
+<span class="nc" id="L63">            Session.sendToTarget(msg, targetSessionId);</span>
+<span class="fc" id="L64">        } catch (SessionNotFound e) {</span>
+<span class="fc" id="L65">            log.warn(&quot;Could not send TradingSessionStatus to {} — session not connected: {}&quot;,</span>
+                    targetSessionId, text);
+<span class="nc" id="L67">        }</span>
+<span class="fc" id="L68">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

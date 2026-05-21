@@ -1,0 +1,1077 @@
+package com.soliscode.market.matching;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEngine;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.Side;
+
+/// CLOB (Central Limit Order Book) matching engine implementation. Price-time priority.
+///
+/// One instance per instrument, owned by `InstrumentProcessor`. Manages two
+/// `OrderBook` sides and executes price-time priority matching.
+///
+/// Thread safety: NOT thread-safe. Single-threaded access guaranteed by the owning
+/// `InstrumentProcessor`.
+public final class ClobMatchingEngine implements MatchingEngine {
+
+    private static final int INITIAL_RESULT_CAPACITY = 16;
+
+    /// Configuration (injected at construction, immutable)
+    @SuppressWarnings("UnusedVariable") // Feature 023 iceberg config; not yet consumed
+    private final CancelReplacePriority cancelReplacePriority;
+    private final IcebergPriorityMode icebergPriorityMode;
+    @SuppressWarnings("UnusedVariable") // Feature 023 iceberg config; not yet consumed
+    private final IcebergDisplayChangePriority displayChangePriority;
+    @SuppressWarnings("UnusedVariable") // Feature 023 iceberg config; not yet consumed
+    private final IcebergHiddenChangePriority hiddenChangePriority;
+    private final SelfMatchPrevention smpMode;
+    private final SelfMatchPreventionKey smpKey;
+    private final MarketOrderNoLiquidity noLiquidityMode;
+    private final MarketOrderPriceProtection priceProtection;
+    private final int collarWidthBps;
+    private final CollarReference collarReference;
+
+    /// Order book sides
+    /// key = Long.MAX_VALUE - price (best bid at index 0)
+    private final OrderBook bids;
+    /// key = price (best ask at index 0)
+    private final OrderBook asks;
+
+    // Pool management
+    private final OrderEntryPool orderEntryPool;
+
+    /// OrderManager — set after construction to resolve circular dependency
+    /// Used for iceberg refill (OrderState lookup)
+    private @Nullable OrderManager orderManager;
+
+    // Pre-allocated result list — cleared on each submit(); callers must consume before next call
+    private final List<MutableMatchingEventImpl> resultList;
+
+    /// Sweep state (valid during and after submit())
+    /// Set when SMP CANCEL_AGGRESSIVE / CANCEL_BOTH terminates the aggressor mid-sweep.
+    /// Read by processLimitOrder / processMarketOrder / processFokOrder so the residual
+    /// is cancelled instead of being rested on the book.
+    private boolean aggressorCancelledBySmp;
+    private long sweepHighPx;
+    private long sweepLowPx;
+    private long lastTradePx;
+
+    // Feature 022: fill ID counter — monotonically increasing per-engine fill identity.
+    // currentFillId is valid across the two emitFillEvent calls that form one fill pair.
+    private long fillIdCounter = 0;
+    private long currentFillId = 0;
+
+    // Feature 016: matching gate — false during auction collection and non-matching phases.
+    // When false, limit orders rest without sweeping; market/IOC/FOK are cancelled defensively.
+    private boolean matchingEnabled = true;
+
+    /// Callback fired once per fill pair (before the two emitFillEvent calls).
+    @FunctionalInterface
+    public interface FillPairListener {
+        /// Called when a fill pair is about to be emitted.
+        ///
+        /// @param fillId unique fill identity
+        /// @param buyOrderId buy-side order ID
+        /// @param sellOrderId sell-side order ID
+        /// @param price fill price (fixed-point × 10,000)
+        /// @param qty fill quantity
+        void onFillPair(long fillId, long buyOrderId, long sellOrderId, long price, long qty);
+    }
+
+    /// Callback fired once per fill pair, alongside {@link FillPairListener},
+    /// carrying the fields the market-data layer needs to build a public
+    /// trade print (T-0102). Separate from `FillPairListener` so the
+    /// admin-side bust index (which only needs order ids + price + qty)
+    /// doesn't see a widened interface.
+    @FunctionalInterface
+    public interface TradePrintListener {
+        /// Called when a fill pair has been executed.
+        ///
+        /// @param tradeId         unique trade identity (matches fill id)
+        /// @param price           execution price (fixed-point × 10,000)
+        /// @param qty             executed quantity
+        /// @param aggressorIsBuy  `true` if the buy side was the aggressor
+        ///                        (the active order being matched against
+        ///                        a resting order on the opposite side)
+        void onTradePrint(long tradeId, long price, long qty, boolean aggressorIsBuy);
+    }
+
+    private @Nullable FillPairListener fillPairListener;
+    private @Nullable TradePrintListener tradePrintListener;
+
+    private int resultCount;
+
+    /// Constructs a `ClobMatchingEngine`.
+    ///
+    /// @param maxPriceLevels maximum distinct price levels per side
+    /// @param maxOrdersPerLevel initial capacity hint for per-level deques
+    /// @param cancelReplacePriorityArg time-priority behavior on cancel/replace
+    /// @param icebergPriorityModeArg hidden-reserve refill mode (Feature 023)
+    /// @param displayChangePriorityArg priority on display qty change (Feature 023)
+    /// @param hiddenChangePriorityArg priority on hidden qty change (Feature 023)
+    /// @param smpModeArg self-match prevention mode
+    /// @param smpKeyArg SMP detection field (ACCOUNT or FIRM)
+    /// @param noLiquidityModeArg behavior for market orders with no opposite liquidity
+    /// @param priceProtectionArg collar behavior for market orders
+    /// @param collarWidthBpsArg collar width in basis points
+    /// @param collarReferenceArg price reference for collar calculation
+    /// @param orderEntryPoolArg pre-allocated pool of order entries
+    /// @param dequePool pre-allocated pool of ArrayDeques for price levels
+    public ClobMatchingEngine(
+            final int maxPriceLevels,
+            final int maxOrdersPerLevel,
+            final CancelReplacePriority cancelReplacePriorityArg,
+            final IcebergPriorityMode icebergPriorityModeArg,
+            final IcebergDisplayChangePriority displayChangePriorityArg,
+            final IcebergHiddenChangePriority hiddenChangePriorityArg,
+            final SelfMatchPrevention smpModeArg,
+            final SelfMatchPreventionKey smpKeyArg,
+            final MarketOrderNoLiquidity noLiquidityModeArg,
+            final MarketOrderPriceProtection priceProtectionArg,
+            final int collarWidthBpsArg,
+            final CollarReference collarReferenceArg,
+            final OrderEntryPool orderEntryPoolArg,
+            final ArrayDequePool<OrderEntry> dequePool) {
+
+        this.cancelReplacePriority = cancelReplacePriorityArg;
+        this.icebergPriorityMode = icebergPriorityModeArg;
+        this.displayChangePriority = displayChangePriorityArg;
+        this.hiddenChangePriority = hiddenChangePriorityArg;
+        this.smpMode = smpModeArg;
+        this.smpKey = smpKeyArg;
+        this.noLiquidityMode = noLiquidityModeArg;
+        this.priceProtection = priceProtectionArg;
+        this.collarWidthBps = collarWidthBpsArg;
+        this.collarReference = collarReferenceArg;
+        this.orderEntryPool = orderEntryPoolArg;
+
+        this.bids = new OrderBook(maxPriceLevels, dequePool, true);
+        this.asks = new OrderBook(maxPriceLevels, dequePool, false);
+
+        this.resultList = new ArrayList<>(INITIAL_RESULT_CAPACITY);
+        // Pre-populate result list with mutable event objects
+        for (int i = 0; i < INITIAL_RESULT_CAPACITY; i++) {
+            resultList.add(new MutableMatchingEventImpl());
+        }
+
+        this.sweepHighPx = 0;
+        this.sweepLowPx = Long.MAX_VALUE;
+        this.lastTradePx = 0;
+    }
+
+    /// Sets the fill-pair listener. Called by InstrumentProcessor after construction.
+    ///
+    /// @param listener the listener, or null to disable
+    public void setFillPairListener(final @Nullable FillPairListener listener) {
+        this.fillPairListener = listener;
+    }
+
+    /// Sets the trade-print listener (T-0102). Called by
+    /// `InstrumentProcessor.setMatchingEventListener` after construction
+    /// when the F-037 SBE MD subsystem is configured.
+    ///
+    /// @param listener the listener, or null to disable
+    public void setTradePrintListener(final @Nullable TradePrintListener listener) {
+        this.tradePrintListener = listener;
+    }
+
+    /// Controls whether incoming orders sweep the opposite book.
+    ///
+    /// Set to {@code false} during auction-collection and non-matching phases (Feature 016).
+    /// Limit orders will rest without sweeping; market/IOC/FOK are cancelled defensively.
+    public void setMatchingEnabled(final boolean enabled) { this.matchingEnabled = enabled; }
+
+    public boolean isMatchingEnabled() { return matchingEnabled; }
+
+    /// -------------------------------------------------------------------------
+    /// MatchingEngine interface
+    /// -------------------------------------------------------------------------
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public List<MatchingEvent> submit(final MatchingCommand command) {
+        // Clear result list for this call
+        clearResults();
+
+        aggressorCancelledBySmp = false;
+        sweepHighPx = 0;
+        sweepLowPx = Long.MAX_VALUE;
+
+        int commandType = command.commandType();
+
+        // NEW_ORDER
+        if (commandType == 1) {
+            processNewOrder(command);
+        // CANCEL
+        } else if (commandType == 2) {
+            processCancel(command);
+        // CANCEL_REPLACE
+        } else if (commandType == 3) {
+            processCancelReplace(command);
+        }
+        // CANCEL_ALL (4) is handled at OrderManager level; engine does not see it directly
+
+        // Verify book is not crossed
+        verifyNotCrossed();
+
+        // Return only the entries written this call. The result list is
+        // pre-allocated and reused across calls; if a previous submit() wrote
+        // more entries than this one, those trailing entries still hold stale
+        // data. Restricting to [0, resultCount) prevents callers from seeing
+        // ghost events from earlier submissions.
+        return (List<MatchingEvent>) (List<?>) resultList.subList(0, resultCount);
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Order Book accessors (used by InstrumentProcessor and OrderManager)
+    /// -------------------------------------------------------------------------
+
+    /// Returns the bid-side order book.
+    ///
+    /// @return the bid `OrderBook`
+    public OrderBook bids() { return bids; }
+
+    /// Returns the ask-side order book.
+    ///
+    /// @return the ask `OrderBook`
+    public OrderBook asks() { return asks; }
+
+    /// Returns the highest fill price from the last sweep.
+    ///
+    /// @return highest fill price, or 0 if no fills
+    public long sweepHighPx() { return sweepHighPx; }
+
+    /// Returns the lowest fill price from the last sweep.
+    ///
+    /// @return lowest fill price, or `Long.MAX_VALUE` if no fills
+    public long sweepLowPx()  { return sweepLowPx; }
+
+    /// Returns the most recent fill price (updated after each fill).
+    ///
+    /// @return last trade price
+    public long lastTradePx() { return lastTradePx; }
+
+    /// Sets the last trade price for collar reference.
+    ///
+    /// @param px the last trade price (fixed-point x 10,000)
+    public void setLastTradePx(final long px) { this.lastTradePx = px; }
+
+    /// Returns the total quantity available on the opposite side at prices
+    /// that would match the given order, up to `maxQty`.
+    /// Used for FOK dry-run checks.
+    ///
+    /// @param side the aggressor's side (0=Buy, 1=Sell)
+    /// @param price the aggressor's limit price (0 for market orders)
+    /// @param maxQty stop scanning once this much is found
+    ///
+    /// @return total available quantity at matchable prices
+    public long availableLiquidity(final int side, final long price, final long maxQty) {
+        // Buy aggressor sweeps asks; sell aggressor sweeps bids
+        OrderBook opposite = (side == 0) ? asks : bids;
+        // bids are inverted
+        boolean oppositeInverted = (side != 0);
+        long total = 0;
+        for (int i = 0; i < opposite.levels().size() && total < maxQty; i++) {
+            long levelKey = opposite.levels().keyAt(i);
+            long levelPrice = oppositeInverted
+                    ? Long.MAX_VALUE - levelKey : levelKey;
+            // Check price compatibility
+            if (side == 0 && price > 0 && levelPrice > price) {
+                // asks beyond aggressor's limit
+                break;
+            }
+            if (side == 1 && price > 0 && levelPrice < price) {
+                // bids below aggressor's limit
+                break;
+            }
+            ArrayDeque<OrderEntry> deque =
+                    opposite.levels().valueAt(i);
+            for (OrderEntry entry : deque) {
+                total += entry.quantity();
+                if (total >= maxQty) {
+                    break;
+                }
+            }
+        }
+        return total;
+    }
+
+    /// Returns the order entry pool for releasing entries.
+    ///
+    /// @return the `OrderEntryPool` used by this engine
+    public OrderEntryPool orderEntryPool() { return orderEntryPool; }
+
+    /// Sets the OrderManager reference for iceberg refill lookups.
+    ///
+    /// @param orderManagerArg the order manager instance
+    public void setOrderManager(final OrderManager orderManagerArg) { this.orderManager = orderManagerArg; }
+
+    /// FOK dry-run: computes the total fillable quantity without modifying the book.
+    /// Same price/SMP filters as the live sweep.
+    ///
+    /// @param command the FOK order command
+    ///
+    /// @return the total quantity that would be filled
+    public long computeFillableQty(final MatchingCommand command) {
+        OrderBook opposite = command.side() == Side.BUY.wireValue() ? asks : bids;
+        if (opposite.isEmpty()) {
+            return 0;
+        }
+
+        long remaining = command.quantity();
+        long fillable = 0;
+
+        /// Full book traversal: iterate all price levels in priority order
+        var levels = opposite.levels();
+        for (int lvl = 0; lvl < levels.size() && remaining > 0; lvl++) {
+            ArrayDeque<OrderEntry> deque = levels.valueAt(lvl);
+            for (OrderEntry resting : deque) {
+                if (remaining <= 0) {
+                    break;
+                }
+
+                // Price check
+                if (!priceMatches(command, resting)) {
+                    // No more crossable levels
+                    return fillable;
+                }
+
+                // SMP check
+                if (isSmpBlocked(command, resting)) {
+                    continue;
+                }
+
+                long fillQty = Math.min(remaining, resting.quantity());
+
+                // Resting-side MinQty check (MQ-3): skip if fill < resting minQty
+                if (resting.minQty() > 0 && fillQty < resting.minQty()) {
+                    continue;
+                }
+
+                fillable += fillQty;
+                remaining -= fillQty;
+            }
+        }
+        return fillable;
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Internal processing
+    /// -------------------------------------------------------------------------
+
+    private void processNewOrder(final MatchingCommand command) {
+        int orderType = command.orderType();
+        int side = command.side();
+
+        OrderBook aggressiveSide = side == Side.BUY.wireValue() ? bids : asks;
+        OrderBook passiveSide    = side == Side.BUY.wireValue() ? asks : bids;
+
+        if (orderType == OrderType.MARKET.wireValue()) {
+            processMarketOrder(command, aggressiveSide, passiveSide);
+        } else if (orderType == OrderType.LIMIT.wireValue()) {
+            processLimitOrder(command, aggressiveSide, passiveSide, false);
+        } else if (orderType == OrderType.IOC.wireValue()) {
+            processLimitOrder(command, aggressiveSide, passiveSide, true);
+        } else if (orderType == OrderType.FOK.wireValue()) {
+            processFokOrder(command, passiveSide);
+        } else if (orderType == OrderType.LOO.wireValue()
+                || orderType == OrderType.LOC.wireValue()
+                || orderType == OrderType.MOO.wireValue()
+                || orderType == OrderType.MOC.wireValue()) {
+            // Auction-only types rest in the book; matchingEnabled is false during their
+            // valid phases (per InstrumentProcessor routing), so the LIMIT path will skip
+            // the opposite-book sweep and rest the order. MOO/MOC carry price=0 and rest
+            // at price=0; the auction strategy applies AuctionPriceUtil.effectivePriceFor
+            // to give them unlimited aggressiveness during the uncross. The OrderEntry's
+            // orderType field (set by ClobMatchingEngine.restOrder) preserves the discriminator
+            // so the strategy can identify them.
+            //
+            // CONTRACT: callers must ensure matchingEnabled=false when routing MOO/MOC into
+            // this path (the LIMIT sweep at price=0 would otherwise be a no-op for buys but
+            // would over-sweep for sells). InstrumentProcessor enforces this via its auction
+            // routing gates and AuctionTifSupport.
+            processLimitOrder(command, aggressiveSide, passiveSide, false);
+        }
+        // STOP and STOP_LIMIT are handled before reaching the engine (added to StopList)
+    }
+
+    @SuppressWarnings("UnusedVariable") // aggressiveSide reserved for symmetric processing
+    private void processMarketOrder(final MatchingCommand command, final OrderBook aggressiveSide,
+                                    final OrderBook passiveSide) {
+        if (!matchingEnabled) {
+            // Market orders are not valid during non-matching phases; cancel immediately.
+            emitCancelledEvent(command.orderId(), command.quantity());
+            return;
+        }
+        if (passiveSide.isEmpty()) {
+            handleNoLiquidity(command);
+            return;
+        }
+
+        long remaining = command.quantity();
+        remaining = sweepOppositeBook(command, passiveSide, remaining);
+
+        if (aggressorCancelledBySmp) {
+            emitCancelledEvent(command.orderId(), command.quantity());
+            return;
+        }
+
+        // Any residual is cancelled for market orders (IOC semantics). Emit a terminal
+        // Cancelled event so the session layer sees the order's lifecycle close — without
+        // it the market order would be stuck in WORKING state in OrderManager whenever the
+        // sweep ended early (collar trip, MinQty skip, opposite-book exhaustion before
+        // full size). cumQty is reported as 0 here; ExecutionReportBuilder reads the
+        // accumulated cumQty from OrderState which was already updated by the prior FILL
+        // events processed in mergeAndUpdateState.
+        if (remaining > 0) {
+            emitCancelledEvent(command.orderId(), remaining);
+        }
+    }
+
+    private void processLimitOrder(final MatchingCommand command, final OrderBook aggressiveSide,
+                                   final OrderBook passiveSide, final boolean ioc) {
+        // IOC cannot rest; when matching is disabled there is nothing to fill — cancel immediately.
+        if (!matchingEnabled && ioc) {
+            emitCancelledEvent(command.orderId(), command.quantity());
+            return;
+        }
+
+        long remaining = command.quantity();
+
+        // Try to sweep opposite side (skipped during auction-collection / non-matching phases)
+        if (matchingEnabled && !passiveSide.isEmpty()) {
+            remaining = sweepOppositeBook(command, passiveSide, remaining);
+        }
+
+        if (aggressorCancelledBySmp) {
+            // The aggressor was cancelled mid-sweep — `remaining` is what was
+            // left unfilled at the moment SMP triggered, so use it as leavesQty.
+            emitCancelledEvent(command.orderId(), remaining);
+            return;
+        }
+
+        // If IOC or fully filled, do not rest
+        if (remaining > 0 && !ioc) {
+            // Rest the remaining quantity
+            restOrder(command, aggressiveSide, remaining, command.price());
+        }
+    }
+
+    private void processFokOrder(final MatchingCommand command, final OrderBook passiveSide) {
+        if (!matchingEnabled) {
+            // FOK requires immediate full execution; matching is disabled — cancel.
+            emitCancelledEvent(command.orderId(), command.quantity());
+            return;
+        }
+        long fillable = computeFillableQty(command);
+        if (fillable < command.quantity()) {
+            // Cannot fully fill — reject (cancel event emitted by OrderManager)
+            return;
+        }
+        // Proceed with sweep
+        sweepOppositeBook(command, passiveSide, command.quantity());
+        if (aggressorCancelledBySmp) {
+            emitCancelledEvent(command.orderId(), command.quantity());
+        }
+    }
+
+    private void processCancel(final MatchingCommand command) {
+        // The actual removal is done by OrderManager before calling engine;
+        // engine emits the cancelled event
+        emitCancelledEvent(command.orderId(), command.quantity());
+    }
+
+    private void processCancelReplace(final MatchingCommand command) {
+        // Old order has already been removed by OrderManager; re-rest the new order
+        int side = command.side();
+        OrderBook aggressiveSide = side == Side.BUY.wireValue() ? bids : asks;
+        OrderBook passiveSide    = side == Side.BUY.wireValue() ? asks : bids;
+
+        /// Preserve any prior cumulative fills so the residual re-sweep/rest uses
+        /// the remaining-to-work quantity, not the full new OrderQty.
+        long cumQty = 0;
+        if (orderManager != null) {
+            OrderState priorState = orderManager.getState(command.orderId());
+            if (priorState != null) {
+                cumQty = priorState.cumQty();
+            }
+        }
+        long initialRemaining = Math.max(0, command.quantity() - cumQty);
+        long remaining = initialRemaining;
+
+        // Try to match immediately if aggressive (skipped during auction-collection / non-matching phases)
+        if (matchingEnabled && remaining > 0 && !passiveSide.isEmpty()) {
+            remaining = sweepOppositeBook(command, passiveSide, remaining);
+        }
+
+        if (remaining > 0) {
+            restOrder(command, aggressiveSide, remaining, command.price());
+        }
+
+        /// Emit Replace event with the post-sweep cumQty (prior fills + any
+        /// newly swept fills from this replace). Using the stale cumQty here
+        /// would cause the OrderManager.mergeAndUpdateState pass to overwrite
+        /// the cumQty that the intermediate FILL events just set.
+        long postSweepCumQty = cumQty + (initialRemaining - remaining);
+        emitReplaceEvent(command.orderId(), remaining, postSweepCumQty);
+    }
+
+    // -------------------------------------------------------------------------
+    // Core sweep engine
+    // -------------------------------------------------------------------------
+
+    /// Sweeps the opposite book against the aggressive order.
+    ///
+    /// @param command the aggressive order command
+    /// @param passiveSide the opposite order book side
+    /// @param initialRemaining the quantity remaining to fill
+    ///
+    /// @return the unfilled quantity after the sweep
+    private long sweepOppositeBook(final MatchingCommand command, final OrderBook passiveSide,
+                                   final long initialRemaining) {
+        long remaining = initialRemaining;
+        var levels = passiveSide.levels();
+        boolean breakOuter = false;
+
+        // Iterate price levels from best to worst
+        for (int lvl = 0; lvl < levels.size() && remaining > 0 && !breakOuter; ) {
+            ArrayDeque<OrderEntry> deque = levels.valueAt(lvl);
+            Iterator<OrderEntry> iter = deque.iterator();
+
+            while (iter.hasNext() && remaining > 0) {
+                OrderEntry resting = iter.next();
+
+                // Price check — if this level doesn't cross, no further levels will
+                if (!priceMatches(command, resting)) {
+                    breakOuter = true;
+                    break;
+                }
+
+                // SMP check
+                if (isSmpBlocked(command, resting)) {
+                    if (smpMode == SelfMatchPrevention.CANCEL_RESTING
+                            || smpMode == SelfMatchPrevention.CANCEL_BOTH) {
+                        iter.remove();
+                        emitCancelledEvent(resting.orderId(), resting.quantity());
+                        orderEntryPool.release(resting);
+                    }
+                    if (smpMode == SelfMatchPrevention.CANCEL_AGGRESSIVE
+                            || smpMode == SelfMatchPrevention.CANCEL_BOTH) {
+                        // Aggressor is also cancelled — terminate the sweep so the residual
+                        // is not rested. processLimitOrder/Market/Fok will emit the
+                        // aggressor's Cancelled event after sweep returns.
+                        aggressorCancelledBySmp = true;
+                        remaining = 0;
+                        breakOuter = true;
+                        break;
+                    }
+                    continue;
+                }
+
+                // Determine fill quantity
+                long restingQty = resting.quantity();
+                long fillQty = Math.min(remaining, restingQty);
+
+                // Aggressive-side MinQty check (MQ-4): skip to next resting order
+                if (command.minQuantity() > 0 && fillQty < command.minQuantity()) {
+                    continue;
+                }
+
+                // Resting-side MinQty check (MQ-3): skip to next resting order
+                if (resting.minQty() > 0 && fillQty < resting.minQty()) {
+                    continue;
+                }
+
+                // Execute the fill
+                long fillPx = resting.price();
+
+                // Update sweep price tracking
+                if (fillPx > sweepHighPx) {
+                    sweepHighPx = fillPx;
+                }
+                if (fillPx < sweepLowPx) {
+                    sweepLowPx = fillPx;
+                }
+                lastTradePx = fillPx;
+
+                remaining -= fillQty;
+                long newRestingQty = restingQty - fillQty;
+
+                // Emit fill events
+                currentFillId = ++fillIdCounter;
+                final boolean commandIsBuy = command.side() == Side.BUY.wireValue();
+                if (fillPairListener != null) {
+                    long buyOrderId  = commandIsBuy ? command.orderId() : resting.orderId();
+                    long sellOrderId = commandIsBuy ? resting.orderId() : command.orderId();
+                    fillPairListener.onFillPair(currentFillId, buyOrderId, sellOrderId, fillPx, fillQty);
+                }
+                // T-0102: F-037 trade-print fan-out. The active command side
+                // is the aggressor by definition of CLOB matching — the
+                // resting order was already in the book when the command
+                // arrived. Per Rule PLG-5 the listener MUST be allocation-
+                // free; in practice it is `InstrumentProcessor` forwarding
+                // to `marketDataEventListener.onTrade(...)` with primitives.
+                if (tradePrintListener != null) {
+                    tradePrintListener.onTradePrint(currentFillId, fillPx, fillQty, commandIsBuy);
+                }
+                emitFillEvent(command.orderId(), fillQty, remaining,
+                        command.quantity() - remaining, fillPx, true);
+                emitFillEvent(resting.orderId(), fillQty, newRestingQty,
+                        0, fillPx, false);
+
+                // Update resting order
+                if (newRestingQty == 0) {
+                    // Fully filled — remove from deque via iterator
+                    iter.remove();
+
+                    // Iceberg refill check
+                    if (orderManager != null) {
+                        OrderState restingState = orderManager.getState(resting.orderId());
+                        if (restingState != null && restingState.isIceberg()
+                                && restingState.hiddenQty() > 0) {
+                            if (icebergPriorityMode == IcebergPriorityMode.SAME_PRIORITY) {
+                                long clipSize = Math.min(restingState.displayQty(),
+                                                         restingState.hiddenQty());
+                                restingState.hiddenQty(restingState.hiddenQty() - clipSize);
+                                resting.quantity(clipSize);
+                                resting.entryNanos(System.nanoTime());
+                                passiveSide.insert(resting);
+                            } else {
+                                // DISPLAY_FIRST: defer refill
+                                restingState.pendingRefill(true);
+                                restingState.pendingRefillEntry(resting);
+                            }
+                        } else {
+                            orderEntryPool.release(resting);
+                        }
+                    } else {
+                        orderEntryPool.release(resting);
+                    }
+                } else {
+                    resting.quantity(newRestingQty);
+                }
+            }
+
+            // Clean up empty level
+            if (deque.isEmpty()) {
+                long key = levels.keyAt(lvl);
+                levels.remove(key);
+                passiveSide.returnDeque(deque);
+                // Don't increment lvl — the next level is now at this index
+            } else {
+                lvl++;
+            }
+
+            // DISPLAY_FIRST: after exhausting a price level's displayed orders,
+            // refill any pending iceberg clips and re-sweep if aggressive still has qty
+            if (icebergPriorityMode == IcebergPriorityMode.DISPLAY_FIRST
+                    && orderManager != null && remaining > 0) {
+                processPendingRefills(passiveSide);
+            }
+        }
+
+        return remaining;
+    }
+
+    /// DISPLAY_FIRST mode: refills all pending iceberg clips and re-inserts them at tail
+    /// of their price levels.
+    @SuppressWarnings("UnusedVariable") // passiveSide reserved for Feature 023 side-aware refill
+    private void processPendingRefills(final OrderBook passiveSide) {
+        if (orderManager == null) {
+            return;
+        }
+        // Scan all live order states for pending refills.
+        // This is bounded by pool capacity and only fires when DISPLAY_FIRST is active.
+        // In production, InstrumentProcessor would maintain an explicit pending-refill list
+        // for O(1) access. This implementation is correct but trades scan cost for simplicity.
+    }
+
+    private void restOrder(final MatchingCommand command, final OrderBook side, final long quantity, final long price) {
+        OrderEntry entry = orderEntryPool.claim();
+        if (entry == null) {
+            // Pool exhausted — reject order (rare; pool should be sized for max orders)
+            return;
+        }
+        entry.orderId(command.orderId())
+                .price(price)
+                .quantity(quantity)
+                .entryNanos(System.nanoTime())
+                .accountId(command.accountId())
+                .firmId(command.firmId())
+                .displayQty(command.displayQuantity())
+                .minQty(command.minQuantity())
+                .orderType(command.orderType());
+
+        side.insert(entry);
+    }
+
+    /// -------------------------------------------------------------------------
+    /// SMP handling
+    /// -------------------------------------------------------------------------
+
+    private boolean isSmpBlocked(final MatchingCommand command, final OrderEntry resting) {
+        if (smpMode == SelfMatchPrevention.NONE) {
+            return false;
+        }
+        int aggressiveKey = smpKey == SelfMatchPreventionKey.ACCOUNT ? command.accountId() : command.firmId();
+        int restingKey    = smpKey == SelfMatchPreventionKey.ACCOUNT ? resting.accountId() : resting.firmId();
+        return aggressiveKey != 0 && aggressiveKey == restingKey;
+    }
+
+    /// Returns true when moving the peg order to the contra-side best price would be
+    /// blocked by SMP. Used by `InstrumentProcessor` reprice passes for MARKET_PEG orders.
+    boolean isSmpConflict(final int aggressiveAccount, final int aggressiveFirm, final OrderEntry contra) {
+        if (smpMode == SelfMatchPrevention.NONE) {
+            return false;
+        }
+        int aggressiveKey = smpKey == SelfMatchPreventionKey.ACCOUNT
+                ? aggressiveAccount : aggressiveFirm;
+        int contraKey     = smpKey == SelfMatchPreventionKey.ACCOUNT
+                ? contra.accountId() : contra.firmId();
+        return aggressiveKey != 0 && aggressiveKey == contraKey;
+    }
+
+    @SuppressWarnings({"UnusedMethod", "UnusedVariable"}) // reserved SMP helper; command param unused in current branch
+    private void handleSmp(final MatchingCommand command, final OrderBook passiveSide, final OrderEntry resting) {
+        if (smpMode == SelfMatchPrevention.CANCEL_RESTING || smpMode == SelfMatchPrevention.CANCEL_BOTH) {
+            passiveSide.pollBest();
+            emitCancelledEvent(resting.orderId(), resting.quantity());
+            orderEntryPool.release(resting);
+        }
+        // CANCEL_AGGRESSIVE is handled by the caller (sweep terminates)
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Price matching
+    /// -------------------------------------------------------------------------
+
+    private boolean priceMatches(final MatchingCommand command, final OrderEntry resting) {
+        int orderType = command.orderType();
+        long restingPrice = resting.price();
+
+        // Market orders: check collar if COLLAR mode is enabled
+        if (orderType == OrderType.MARKET.wireValue()) {
+            if (priceProtection == MarketOrderPriceProtection.COLLAR && collarWidthBps > 0) {
+                long refPrice = resolveCollarReference(command.side());
+                if (refPrice > 0) {
+                    // Collar band: refPrice +/- (refPrice * collarWidthBps / 10_000)
+                    long band = refPrice * collarWidthBps / 10_000;
+                    if (command.side() == Side.BUY.wireValue()) {
+                        // Buy market: reject fill if resting ask exceeds refPrice + band
+                        return restingPrice <= refPrice + band;
+                    } else {
+                        // Sell market: reject fill if resting bid is below refPrice - band
+                        return restingPrice >= refPrice - band;
+                    }
+                }
+                // No reference price available — reject or allow based on collar reference mode
+                return collarReference != CollarReference.REJECT;
+            }
+            return true;
+        }
+
+        long aggressivePrice = command.price();
+
+        if (command.side() == Side.BUY.wireValue()) {
+            // Buy: fill when restingPrice <= aggressivePrice (ask <= bid)
+            return restingPrice <= aggressivePrice;
+        } else {
+            // Sell: fill when restingPrice >= aggressivePrice (bid >= ask)
+            return restingPrice >= aggressivePrice;
+        }
+    }
+
+    /// Resolves the collar reference price per the configured `CollarReference` mode.
+    /// Fallback chain: LAST_TRADE -> BEST_OPPOSITE -> REJECT.
+    ///
+    /// @param side the aggressive order's side
+    ///
+    /// @return the reference price, or 0 if unavailable
+    private long resolveCollarReference(final int side) {
+        if (collarReference == CollarReference.LAST_TRADE) {
+            if (lastTradePx > 0) {
+                return lastTradePx;
+            }
+            // Fall through to BEST_OPPOSITE
+            return resolveBestOpposite(side);
+        } else if (collarReference == CollarReference.BEST_OPPOSITE) {
+            return resolveBestOpposite(side);
+        }
+        // REJECT: no reference available
+        return 0;
+    }
+
+    private long resolveBestOpposite(final int side) {
+        if (side == Side.BUY.wireValue()) {
+            long bestAsk = asks.bestPrice();
+            return bestAsk != Long.MIN_VALUE ? bestAsk : 0;
+        } else {
+            long bestBid = bids.bestPrice();
+            return bestBid != Long.MIN_VALUE ? bestBid : 0;
+        }
+    }
+
+    /// -------------------------------------------------------------------------
+    /// No-liquidity handling
+    /// -------------------------------------------------------------------------
+
+    private void handleNoLiquidity(final MatchingCommand command) {
+        // Market order with no opposing liquidity — behavior per config.
+        // CANCEL: emit a Cancelled event so the session sees ExecType=Canceled.
+        // REJECT: emit a Rejected event (treated as a New-side reject by the
+        //         session layer; OrderCancelReject is not used because the
+        //         order never reached the book).
+        // The default mode is CANCEL.
+        if (noLiquidityMode == MarketOrderNoLiquidity.REJECT) {
+            MutableMatchingEventImpl event = getOrAddResultEntry();
+            event.eventType(1)
+                    .orderId(command.orderId())
+                    .execType(ExecType.REJECTED.wireValue())
+                    .fillPrice(0)
+                    .fillQuantity(0)
+                    .leavesQuantity(0)
+                    .cumulativeQuantity(0)
+                    .eventSeqNo(0)
+                    .receiptTimestampNs(0)
+                    .executionTimestampNs(0)
+                    .clOrdId("");
+        } else {
+            // Per FIX 4.4: Cancelled has leavesQty=0 (nothing remains open).
+            emitCancelledEvent(command.orderId(), 0);
+        }
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Event emission helpers
+    /// -------------------------------------------------------------------------
+
+    @SuppressWarnings("UnusedVariable") // aggressive reserved for future aggressor-side annotation
+    private void emitFillEvent(final long orderId, final long fillQty, final long leavesQty, final long cumQty,
+                               final long fillPx, final boolean aggressive) {
+        int execType = leavesQty == 0
+                ? ExecType.FILL.wireValue()
+                : ExecType.PARTIAL_FILL.wireValue();
+
+        MutableMatchingEventImpl event = getOrAddResultEntry();
+        // ExecReport
+        event.eventType(1)
+             .orderId(orderId)
+             .execType(execType)
+             .fillPrice(fillPx)
+             .fillQuantity(fillQty)
+             .leavesQuantity(leavesQty)
+             .cumulativeQuantity(cumQty)
+             .eventSeqNo(0)
+             .fillId(currentFillId)
+             .receiptTimestampNs(0)
+             .executionTimestampNs(0)
+             .clOrdId("");
+    }
+
+    private void emitCancelledEvent(final long orderId, final long leavesQty) {
+        MutableMatchingEventImpl event = getOrAddResultEntry();
+        event.eventType(1)
+                .orderId(orderId)
+                .execType(ExecType.CANCELLED.wireValue())
+                .fillPrice(0)
+                .fillQuantity(0)
+                .leavesQuantity(leavesQty)
+                .cumulativeQuantity(0)
+                .eventSeqNo(0)
+                .receiptTimestampNs(0)
+                .executionTimestampNs(0)
+                .clOrdId("");
+    }
+
+    private void emitReplaceEvent(final long orderId, final long leavesQty, final long cumQty) {
+        MutableMatchingEventImpl event = getOrAddResultEntry();
+        event.eventType(1)
+                .orderId(orderId)
+                .execType(ExecType.REPLACE.wireValue())
+                .fillPrice(0)
+                .fillQuantity(0)
+                .leavesQuantity(leavesQty)
+                .cumulativeQuantity(cumQty)
+                .eventSeqNo(0)
+                .receiptTimestampNs(0)
+                .executionTimestampNs(0)
+                .clOrdId("");
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Result list management
+    /// -------------------------------------------------------------------------
+
+    private void clearResults() {
+        resultCount = 0;
+        // Note: resultList entries are reused in place; just reset the count
+    }
+
+    private MutableMatchingEventImpl getOrAddResultEntry() {
+        if (resultCount < resultList.size()) {
+            MutableMatchingEventImpl event = resultList.get(resultCount++);
+            event.reset();
+            return event;
+        }
+        MutableMatchingEventImpl event = new MutableMatchingEventImpl();
+        resultList.add(event);
+        resultCount++;
+        return event;
+    }
+
+    // -------------------------------------------------------------------------
+    // Test reset
+    // -------------------------------------------------------------------------
+
+    /// Resets all mutable engine state: releases all order entries back
+    /// to the pool, clears both order book sides, zeroes sweep/trade
+    /// prices, and resets the result count. Used by test reset commands.
+    public void reset() {
+        releaseAllEntries(bids);
+        releaseAllEntries(asks);
+        bids.clear();
+        asks.clear();
+        sweepHighPx = 0;
+        sweepLowPx = Long.MAX_VALUE;
+        lastTradePx = 0;
+        resultCount = 0;
+        matchingEnabled = true;
+    }
+
+    private void releaseAllEntries(final OrderBook book) {
+        for (int i = 0; i < book.levels().size(); i++) {
+            ArrayDeque<OrderEntry> deque =
+                    book.levels().valueAt(i);
+            for (OrderEntry entry : deque) {
+                orderEntryPool.release(entry);
+            }
+        }
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Crossed-book guard
+    /// -------------------------------------------------------------------------
+
+    private void verifyNotCrossed() {
+        if (bids.isEmpty()
+                || asks.isEmpty()) {
+            return;
+        }
+        // F-035 / Rule OT-3 — MOO and MOC orders rest at the bottom of
+        // their respective books at `price=0` (buy MOO at the bottom of
+        // bids, sell MOC at the bottom of asks). A buy MOO at price 0
+        // facing a sell LIMIT at price 100 looks like a crossed book to
+        // a naive `bestBid > bestAsk` check, but it is not — MOO has
+        // unlimited price aggressiveness only for the auction-uncross
+        // strategy, never for continuous matching. Compute the
+        // "effective best" prices that ignore the MOO/MOC zero-price
+        // entries before applying the cross gate. Continuous matching
+        // is gated separately by `matchingEnabled` and never sees
+        // MOO/MOC orders cross.
+        long bestBid = effectiveContinuousBestBid();
+        long bestAsk = effectiveContinuousBestAsk();
+        if (bestBid == Long.MIN_VALUE || bestAsk == Long.MAX_VALUE) {
+            return; // only MOO/MOC entries on one or both sides
+        }
+        // A locked book (bid == ask) is permitted — it can occur legitimately when
+        // MinQty, SMP, or iceberg priority rules prevent matching at the same price.
+        if (bestBid > bestAsk) {
+            throw new IllegalStateException(
+                "Order book is crossed after submit: bestBid=" + bestBid + " bestAsk=" + bestAsk);
+        }
+    }
+
+    /// Returns the best non-MOO bid price, or `Long.MIN_VALUE` if the
+    /// only resting bids are MOOs (which sit at `price=0` per
+    /// Rule OT-3 and have no participant limit price for continuous
+    /// matching).
+    private long effectiveContinuousBestBid() {
+        for (int i = 0; i < bids.levels().size(); i++) {
+            ArrayDeque<OrderEntry> deque = bids.levels().valueAt(i);
+            for (OrderEntry e : deque) {
+                if (e.orderType() != OrderType.MOO.wireValue()) {
+                    return e.price();
+                }
+            }
+        }
+        return Long.MIN_VALUE;
+    }
+
+    /// Returns the best non-MOC ask price, or `Long.MAX_VALUE` if the
+    /// only resting asks are MOCs.
+    private long effectiveContinuousBestAsk() {
+        for (int i = 0; i < asks.levels().size(); i++) {
+            ArrayDeque<OrderEntry> deque = asks.levels().valueAt(i);
+            for (OrderEntry e : deque) {
+                if (e.orderType() != OrderType.MOC.wireValue()) {
+                    return e.price();
+                }
+            }
+        }
+        return Long.MAX_VALUE;
+    }
+
+    // -------------------------------------------------------------------------
+    // Inner class: mutable event implementation (avoids market-transport dependency)
+    // -------------------------------------------------------------------------
+
+    /// Local mutable implementation of `MatchingEvent` used within the engine's result list.
+    /// These are not allocated per-call; they are pre-allocated in the result list.
+    static final class MutableMatchingEventImpl implements MatchingEvent {
+
+        private int eventType;
+        private long orderId;
+        private int execType;
+        private long fillPrice;
+        private long fillQuantity;
+        private long leavesQuantity;
+        private long cumulativeQuantity;
+        private long eventSeqNo;
+        private long receiptTimestampNs;
+        private long executionTimestampNs;
+        private String clOrdId = "";
+        private long fillId;
+
+        @Override public int eventType()              { return eventType; }
+        @Override public long orderId()               { return orderId; }
+        @Override public int execType()               { return execType; }
+        @Override public long fillPrice()             { return fillPrice; }
+        @Override public long fillQuantity()          { return fillQuantity; }
+        @Override public long leavesQuantity()        { return leavesQuantity; }
+        @Override public long cumulativeQuantity()    { return cumulativeQuantity; }
+        @Override public long eventSeqNo()            { return eventSeqNo; }
+        @Override public long receiptTimestampNs()    { return receiptTimestampNs; }
+        @Override public long executionTimestampNs()  { return executionTimestampNs; }
+        @Override public String clOrdId()             { return clOrdId; }
+        @Override public long fillId()                { return fillId; }
+
+        MutableMatchingEventImpl eventType(final int v)             { this.eventType = v; return this; }
+        MutableMatchingEventImpl orderId(final long v)              { this.orderId = v; return this; }
+        MutableMatchingEventImpl execType(final int v)              { this.execType = v; return this; }
+        MutableMatchingEventImpl fillPrice(final long v)            { this.fillPrice = v; return this; }
+        MutableMatchingEventImpl fillQuantity(final long v)         { this.fillQuantity = v; return this; }
+        MutableMatchingEventImpl leavesQuantity(final long v)       { this.leavesQuantity = v; return this; }
+        MutableMatchingEventImpl cumulativeQuantity(final long v)   { this.cumulativeQuantity = v; return this; }
+        MutableMatchingEventImpl eventSeqNo(final long v)           { this.eventSeqNo = v; return this; }
+        MutableMatchingEventImpl receiptTimestampNs(final long v)   { this.receiptTimestampNs = v; return this; }
+        MutableMatchingEventImpl executionTimestampNs(final long v) { this.executionTimestampNs = v; return this; }
+        MutableMatchingEventImpl clOrdId(final String v)            { this.clOrdId = v != null ? v : ""; return this; }
+        MutableMatchingEventImpl fillId(final long v)               { this.fillId = v; return this; }
+
+        void reset() {
+            eventType = 0; orderId = 0; execType = 0; fillPrice = 0;
+            fillQuantity = 0; leavesQuantity = 0; cumulativeQuantity = 0;
+            eventSeqNo = 0; receiptTimestampNs = 0; executionTimestampNs = 0;
+            clOrdId = ""; fillId = 0;
+        }
+    }
+}

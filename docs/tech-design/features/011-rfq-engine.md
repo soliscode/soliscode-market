@@ -1,0 +1,618 @@
+# Feature Implementation Design: 011 — RFQ Engine
+
+> Source: docs/system-design/features/011-rfq-engine/
+> Status: Design complete (requirements.md and design.md finalized)
+
+---
+
+## Summary
+
+Feature 011 delivers the complete RFQ (Request-for-Quote) lifecycle engine for the `market-rfq` module. The engine manages multi-dealer and single-dealer RFQ workflows: collecting quotes from eligible dealers, ranking and presenting them to the requester, and executing the selected trade. It runs on a dedicated FIX 4.4 port, is fully isolated from the CLOB order book, and is topology-transparent — it runs in-process in Topology A and as a separate deployable in Topology B/C.
+
+The design draws on the module blueprints already established in `docs/tech-design/modules/market-rfq.md` and `docs/tech-design/modules/market-session.md`. This document cross-references those designs and identifies the precise set of classes, SBE extensions, configuration additions, and behavioral rules that must be implemented.
+
+The major implementation work is concentrated in three areas:
+
+1. **`market-rfq`** — the RFQ lifecycle engine itself (new module, all classes new)
+2. **`market-session`** — additions for the dedicated RFQ FIX acceptor, FIX translation of RFQ messages, `PendingWithdrawAll` gating, and RFQ pre-trade rules
+3. **`market-api`** — new RFQ domain interfaces (`RfqCommand`, `RfqEvent`, `Quote`, strategy interfaces, enums) that are already partially inventoried in the module design
+
+---
+
+## Affected Modules
+
+| Module | Impact | Notes |
+|--------|--------|-------|
+| `market-api` | New interfaces and types | `RfqCommand`, `RfqEvent`, `Quote`, `QuoteWindowStrategy`, `QuoteSelectionStrategy`, `AnonymizationStrategy`, `RfqCommandType`, `RfqEventType`, `RfqSessionState`, `RfqSide`, `TimerType`, `RfqStage`, `FillEvent`, `TradingMode` enum value `BOTH` |
+| `market-rfq` | New module, all classes new | Full lifecycle engine; see Class Inventory below |
+| `market-session` | Modified | Second FIX acceptor on RFQ port; `FIXTranslator` extended for RFQ messages; `ParticipantRegistry` roles; `PreTradeValidator` RFQ rules RF-1..RF-6; `PendingWithdrawAll` gating on dealer CoD; `SessionHandler` RFQ event drain |
+| `market-transport` | SBE schema additions | `RfqCommand` (templateId=5, 72 bytes), `RfqEvent` (templateId=6, 48 bytes) added to `market-messages.xml` |
+| `market-app` | Wiring | `TopologyAConfiguration` and `TopologyBCConfiguration` wire `RfqEngine` dependencies; `MarketConfigValidator` gains RFQ startup validations; `MarketProperties` gains `RfqProperties` sub-record |
+| `market-matching` | No change | RFQ and CLOB are fully isolated; `LastTradePriceCache` slot segmentation is an existing design |
+| `market-marketdata` | Minor addition | Consumes `FillEvent` (source=RFQ) from `RfqTradeReporter`; `BookChangeConsumer.drainFillEvents()` handles RFQ trade prints |
+
+---
+
+## SBE Wire Format Changes
+
+Two new messages are added to `market-transport/src/main/resources/market-messages.xml`. These schemas are already specified in `docs/tech-design/serialization.md §1.2`.
+
+### RfqCommand (templateId=5, blockLength=72)
+
+```xml
+<sbe:message name="RfqCommand" id="5" blockLength="72">
+  <field name="commandType"   id="1"  type="uint8"  offset="0"/>
+  <field name="sessionId"     id="2"  type="uint16" offset="1"/>
+  <field name="side"          id="3"  type="uint8"  offset="3"/>
+  <field name="timerType"     id="4"  type="uint8"  offset="4"/>
+  <!-- 3 bytes padding at offset 5-7 -->
+  <field name="rfqId"         id="5"  type="int64"  offset="8"/>
+  <field name="quoteId"       id="6"  type="int64"  offset="16"/>
+  <field name="instrumentId"  id="7"  type="int32"  offset="24"/>
+  <!-- 4 bytes padding at offset 28-31 -->
+  <field name="bidPrice"      id="8"  type="int64"  offset="32"/>
+  <field name="askPrice"      id="9"  type="int64"  offset="40"/>
+  <field name="bidQuantity"   id="10" type="int64"  offset="48"/>
+  <field name="askQuantity"   id="11" type="int64"  offset="56"/>
+  <field name="quantity"      id="12" type="int64"  offset="64"/>
+</sbe:message>
+```
+
+**`commandType` field values:**
+
+| Value | Name | FIX origin |
+|-------|------|-----------|
+| 1 | `QUOTE_REQUEST` | QuoteRequest (35=R) |
+| 2 | `QUOTE` | Quote (35=S) |
+| 3 | `QUOTE_CANCEL` | QuoteCancel (35=Z) |
+| 4 | `QUOTE_RESPONSE` | QuoteResponse (35=AJ) |
+| 5 | `TIMER_EXPIRY` | Synthetic (timer thread) |
+| 6 | `WITHDRAW_ALL_QUOTES` | Synthetic (dealer CoD) |
+
+**`timerType` field values** (present only when `commandType=5`):
+
+| Value | Name |
+|-------|------|
+| 1 | `WINDOW_EXPIRED` |
+| 2 | `QUOTE_EXPIRED` |
+| 3 | `SELECTION_TIMEOUT` |
+| 4 | `NEGOTIATION_TIMEOUT` |
+
+### RfqEvent (templateId=6, blockLength=48)
+
+```xml
+<sbe:message name="RfqEvent" id="6" blockLength="48">
+  <field name="eventType"       id="1"  type="uint8"  offset="0"/>
+  <field name="targetSessionId" id="2"  type="uint16" offset="1"/>
+  <field name="status"          id="3"  type="uint8"  offset="3"/>
+  <!-- 4 bytes padding at offset 4-7 -->
+  <field name="rfqId"           id="4"  type="int64"  offset="8"/>
+  <field name="quoteId"         id="5"  type="int64"  offset="16"/>
+  <field name="instrumentId"    id="6"  type="int32"  offset="24"/>
+  <field name="side"            id="7"  type="uint8"  offset="28"/>
+  <!-- 3 bytes padding at offset 29-31 -->
+  <field name="price"           id="8"  type="int64"  offset="32"/>
+  <field name="quantity"        id="9"  type="int64"  offset="40"/>
+</sbe:message>
+```
+
+**`eventType` field values:**
+
+| Value | Name | FIX message sent by session layer |
+|-------|------|----------------------------------|
+| 1 | `DEALER_INVITED` | QuoteStatusReport (35=AI, QuoteStatus=16 Active) to dealer |
+| 2 | `QUOTE_ACK` | QuoteStatusReport (35=AI, QuoteStatus=0 Accepted) to dealer |
+| 3 | `QUOTE_REJECTED` | QuoteStatusReport (35=AI, QuoteStatus=5 Rejected) to dealer |
+| 4 | `QUOTE_EXPIRED_EARLY` | QuoteStatusReport (35=AI, QuoteStatus=7 Expired) to dealer |
+| 5 | `QUOTES_PRESENTED` | QuoteStatusReport (35=AI) per quote to requester |
+| 6 | `TRADE_EXECUTED` | ExecutionReport (35=8, ExecType=Trade) to requester or dealer |
+| 7 | `NON_WINNER_NOTIFY` | `QuoteStatusReport (35=AI, QuoteStatus=17 Canceled)` when `done-away-notification=true`; `QuoteStatusReport (35=AI, QuoteStatus=7 Expired)` when disabled. **FIX 4.4 note:** `QuoteResponse (35=AJ)` is client→server only and must not be used for server-initiated notifications |
+| 8 | `RFQ_EXPIRED` | QuoteStatusReport (35=AI) to requester |
+| 9 | `RFQ_CANCELLED` | QuoteStatusReport (35=AI, QuoteStatus=7) to requester and active dealers |
+| 10 | `RFQ_ACCEPTED_ACK` | QuoteStatusReport (35=AI, QuoteStatus=16) to requester on RFQ open |
+| 11 | `COUNTER_RECEIVED` | QuoteResponse (35=AJ, QuoteRespType=2) to targeted dealer |
+| 12 | `QUOTE_REQUEST_REJECT` | QuoteRequestReject (35=AG) to requester |
+
+**TextCodec restriction:** `TextCodec` does not encode or decode `RfqCommand` or `RfqEvent`. These message types use `SbeCodec` in Topology B/C and direct object references in Topology A. The `SbeCodec` implementation must guard against these templates when `TextCodec` is configured.
+
+---
+
+## New Classes
+
+### market-api
+
+All RFQ domain types required by both `market-session` and `market-rfq`. These interfaces are annotation-free and have no third-party dependencies.
+
+| Class / Interface | Package | Responsibility |
+|-------------------|---------|----------------|
+| `RfqCommand` | `com.soliscode.market.api` | Accessor interface for inbound commands; flyweight in Topology B/C, POJO in Topology A |
+| `RfqEvent` | `com.soliscode.market.api` | Accessor interface for outbound events |
+| `Quote` | `com.soliscode.market.api` | Value object interface: `quoteId()`, `dealerSessionId()`, `bidPrice()`, `askPrice()`, `quantity()` |
+| `FillEvent` | `com.soliscode.market.api` | Carries `instrumentId`, `price`, `quantity`, `source` (CLOB=0, RFQ=1) to the market-data consumer |
+| `QuoteWindowStrategy` | `com.soliscode.market.api` | `onRfqOpened(rfqId, instrumentId, requestedExpiry) → long`; `onQuoteReceived(rfqId, quoteCount) → boolean` |
+| `QuoteSelectionStrategy` | `com.soliscode.market.api` | `rank(List<Quote> quotes, Side side) → List<Quote>` |
+| `AnonymizationStrategy` | `com.soliscode.market.api` | `anonymize(dealerSessionId, quoteId) → int`; `shouldDisclose(RfqStage) → boolean` |
+| `RfqCommandType` | `com.soliscode.market.api` | Enum: `QUOTE_REQUEST(1)`, `QUOTE(2)`, `QUOTE_CANCEL(3)`, `QUOTE_RESPONSE(4)`, `TIMER_EXPIRY(5)`, `WITHDRAW_ALL_QUOTES(6)` |
+| `RfqEventType` | `com.soliscode.market.api` | Enum: `DEALER_INVITED(1)` through `QUOTE_REQUEST_REJECT(12)` |
+| `RfqSessionState` | `com.soliscode.market.api` | Enum: `OPEN`, `QUOTES_PRESENTED`, `NEGOTIATING`, `EXECUTED`, `EXPIRED`, `CANCELLED` |
+| `RfqSide` | `com.soliscode.market.api` | Enum: `BUY(0)`, `SELL(1)`, `TWO_WAY(2)` |
+| `TimerType` | `com.soliscode.market.api` | Enum: `WINDOW_EXPIRED(1)`, `QUOTE_EXPIRED(2)`, `SELECTION_TIMEOUT(3)`, `NEGOTIATION_TIMEOUT(4)` |
+| `RfqStage` | `com.soliscode.market.api` | Enum: `QUOTE_PRESENTATION`, `TRADE_EXECUTION`, `POST_TRADE` |
+| `TradingMode` | `com.soliscode.market.api` | Enum: `ORDER`, `RFQ`, `BOTH` (may already exist; add `RFQ` and `BOTH` values if `ORDER` is the only current value) |
+
+### market-rfq
+
+All classes are new (new module). The complete class inventory is specified in `docs/tech-design/modules/market-rfq.md §2–5`. Key classes are summarized here with the design decisions that are not obvious from the module doc.
+
+| Class | Key Design Decision |
+|-------|---------------------|
+| `RfqEngine` | Top-level orchestrator. Owns one `RfqCommandConsumer` loop on `rfq-consumer` thread (T12). Dispatches by `commandType`. On `QUOTE_REQUEST` claims from `RfqProcessorPool`; on terminal state returns to pool. In `AUTO_BEST` mode calls `autoExecuteBest()` after every window-close transition. |
+| `RfqProcessor` | Pooled per-RFQ state machine. `reset()` clears all fields including the `QuoteCollector` and timer handles. `rfqReqId` (FIX tag 131) stored on `open()` for echoing in all outbound `QuoteStatusReport` messages per FIX 4.4 requirement. |
+| `RfqProcessorPool` | Array-backed stack (`RfqProcessor[]` + `int top`). `claim()` returns null on exhaustion (no allocation). Pool size = `market.rfq.max-concurrent-rfqs`. |
+| `RfqRegistry` | Agrona `LongHashMap<RfqProcessor>` (keyed on `rfqId`). Also maintains a secondary `LongHashMap<int[]>` mapping `(requesterSessionId << 32 | instrumentId) → rfqId[]` to enforce the per-requester-per-instrument concurrent limit (Rule RF-D-2). |
+| `QuoteCollector` | Pre-allocated arrays sized to `market.rfq.max-dealers`. Uses two 65536-element `boolean[]` arrays (`passedDealers`, `counteredDealers`) for O(1) lookup by `dealerSessionId`. `reset()` only clears entries for dealers that were actually used (`count` entries), not all 65536. |
+| `QuoteEntry` | Implements `Quote`. Mutable value holder; no per-quote heap allocation. State field: `0=ACTIVE_INDICATIVE`, `1=ACTIVE_TRADEABLE`, `2=PASSED`, `3=WITHDRAWN`, `4=QUOTE_EXPIRED`. |
+| `QuoteTypeEnforcer` | Reads `require-dealer-specification` and `default` from injected config. When `default=INDICATIVE` and `execution-mode=AUTO_BEST`, startup is rejected by `MarketConfigValidator` (Rule QT-1 FATAL). |
+| `QuoteWindowManager` | Holds the `QuoteWindowStrategy`. Calls `timerPublisher.scheduleWindowExpiry(rfqId, deadlineMs)`. For W-4 (`FIRST_RESPONSE`) combined with `AUTO_BEST`, window close and execution are handled in a single atomic step by `RfqEngine.onQuote()` without a synthetic `TIMER_EXPIRY` command. |
+| `PerQuoteExpiryMonitor` | `PriorityQueue<TimerEntry>` on `rfq-timer` thread (T13). On `ValidUntilTime` expiry fires `QUOTE_EXPIRED` synthetic command via `RfqTimerCommandPublisher`. On window close, `QuoteWindowManager` cancels all outstanding per-quote timers for the closing RFQ (removes from the priority queue by `rfqId`) before invoking `QuoteCollector.snapshotActiveQuotes()` to prevent spurious `QUOTE_EXPIRED` events for quotes whose `ValidUntilTime == windowCloseTime`. |
+| `SelectionTimeoutMonitor` | Arms a per-RFQ selection timer on entering `QUOTES_PRESENTED` (when `selection-timeout-seconds > 0`). When re-entering `QUOTES_PRESENTED` from `NEGOTIATING`, resets the timer from scratch (Rule NEG item 4). Cancels when any `HIT_LIFT`, `PASS`, `QuoteCancel`, or `NEGOTIATION_TIMEOUT` transition closes the RFQ. |
+| `NegotiationTimeoutMonitor` | Arms a per-RFQ negotiation timer on entering `NEGOTIATING` (when `negotiation-timeout-seconds > 0`). On fire, the countered dealer's quote reverts from `COUNTERED` to `ACTIVE_TRADEABLE`. If `selection-timeout-seconds > 0` and both timers are live, whichever fires first cancels the other before producing its synthetic command (Rule NEG item 6). |
+| `AnonymizationFilter` | Wraps `AnonymizationStrategy`. Maintains `Long2IntHashMap` (Agrona, keyed on `quoteId`) for post-trade dealer identity reveal. `removeAll(QuoteCollector)` clears the map entries on terminal state. |
+| `DealerRouter` | Read-only after construction. Holds `Map<Integer, int[]>` (instrumentId → eligible dealer sessionId array). Falls back to `allDealers[]` when no per-instrument list is configured. Also validates W-4 single-dealer constraint: if `quote-window-type=FIRST_RESPONSE` and the resolved dealer list has more than one entry, produces `QUOTE_REQUEST_REJECT`. |
+| `RfqTradeReporter` | On `TRADE_EXECUTED`: claims a pre-allocated `FillEvent` from its pool, populates `source=RFQ`, `instrumentId`, `price`, `quantity`, and calls `fillEventQueue.offer(fillEvent)` (non-blocking; drop + increment `rfq.fill.dropped` on full). Also emits `LastTradePriceUpdate` (updates the RFQ venue slot in `LastTradePriceCache` for the session layer). Does not update the CLOB slot. |
+| `RfqTimerCommandPublisher` | Primary role only. Submits pre-allocated synthetic `RfqCommand` frames to the RFQ sequencer's inbound MPSC queue. Timer command objects are pre-allocated at startup (pool size bounded by `max-concurrent-rfqs`). |
+| `RfqTimerStateTracker` | Standby role only. On timer fire, records `(rfqId, timerType)` in a `LongHashMap<int>`. On lease acquisition, `RfqEngine` flushes all records as synthetic commands before resuming log tailing. Cleared after flush. |
+| `RfqLeaseHolder` | Topology A: wraps `InMemoryLeaseManager` (always held). Topology B/C: wraps `EtcdLeaseManager` with lease key `market/rfq/lease/shard-{N}`. Heartbeats on `rfq-lease-heartbeat` thread (T15). |
+| `RfqCommandConsumer` | Drains from `Transport<RfqCommand, RfqEvent>`. Topology A: `MpscArrayQueue`. Topology B/C: `SequencerLogTransport` tailing the RFQ sequencer's Chronicle Queue log. |
+| `RfqEventPublisher` | Routes `RfqEvent` to per-session SPSC queues by `targetSessionId`. Checks `leaseHolder.isHeld()` before each write in Topology B/C; routes to null sink in standby mode. |
+
+**Strategy implementations** (all in `com.soliscode.market.rfq.strategy`):
+
+| Class | Interface | Behavior |
+|-------|-----------|---------|
+| `TimerWindowStrategy` | `QuoteWindowStrategy` | Window closes after configured seconds; `onQuoteReceived` always returns false |
+| `MinDealerWindowStrategy` | `QuoteWindowStrategy` | `onQuoteReceived` returns true when `quoteCount >= minDealerCount`; timer is outer bound |
+| `RequesterControlledStrategy` | `QuoteWindowStrategy` | `onQuoteReceived` always returns false; requester's `QuoteResponse`/`QuoteCancel` drives close |
+| `FirstResponseStrategy` | `QuoteWindowStrategy` | `onQuoteReceived` always returns true; `maxTimerSeconds` still applies as safety bound |
+| `BestPriceStrategy` | `QuoteSelectionStrategy` | Sort by price (ascending ask for BUY, descending bid for SELL); time-order tiebreak |
+| `BestPriceAndSizeStrategy` | `QuoteSelectionStrategy` | Price-first; largest quantity wins among ties |
+| `WeightedStrategy` | `QuoteSelectionStrategy` | Compute `normalizedPrice` and `normalizedSize` once at window close over the final quote set; `score = priceWeight × normalizedPrice + sizeWeight × normalizedSize`; for BUY, lower ask scores higher (normalization inverted) |
+| `FullDisclosureStrategy` | `AnonymizationStrategy` | Returns `dealerSessionId` verbatim; `shouldDisclose` always true |
+| `AnonymousStrategy` | `AnonymizationStrategy` | Returns `(int)(quoteId & 0xFFFF)`; `shouldDisclose` always false |
+| `PostTradeDisclosureStrategy` | `AnonymizationStrategy` | Returns opaque id during presentation; `shouldDisclose` returns true only at `TRADE_EXECUTION` |
+
+---
+
+## Modified Classes
+
+### market-session
+
+#### `MarketAcceptor`
+
+- Add a second `SocketAcceptor` bound to `market.rfq.fix-port` (separate from the order-entry acceptor on `market.order-entry.port`).
+- Both acceptors share `ParticipantRegistry` and `InstrumentStateStore`.
+- Add injection of `Transport<RfqCommand, RfqEvent> rfqTransport` (already present in the constructor signature in `market-session.md §5.1`).
+- `onLogout()` extended: if the disconnecting session is a DEALER with `rfq-cancel-on-disconnect=true`, submit `WITHDRAW_ALL_QUOTES` `RfqCommand` to `rfqTransport` and register in a new `PendingWithdrawAllRegistry` (analogous to `PendingCancelAllRegistry`). Logon for the same `SenderCompID/TargetCompID` pair is gated until the registry entry is cleared (Rule DC-3).
+- Gate RFQ-port Logons: a dealer with a `PendingWithdrawAll` entry is rejected until all quotes are resolved.
+
+#### `SessionHandler`
+
+- Routes inbound RFQ FIX messages to `FIXTranslator.translateRfqMessage()`:
+  - `QuoteRequest (35=R)` → `RfqCommand(QUOTE_REQUEST)`
+  - `Quote (35=S)` → `RfqCommand(QUOTE)` or `RfqCommand(QUOTE_CANCEL)` when `QuoteStatus=11 (Pass)`
+  - `QuoteCancel (35=Z)` → `RfqCommand(QUOTE_CANCEL)`
+  - `QuoteResponse (35=AJ)` → `RfqCommand(QUOTE_RESPONSE)` with `QuoteRespType` encoded in a sub-field; unsupported `QuoteRespType` values (3, 5, 7) produce `BusinessMessageReject` (Rule TE-9)
+- Extends `drainEvents()` to process `RfqEvent` objects arriving on the RFQ per-session SPSC queue. Maps `RfqEventType` to outgoing FIX messages:
+  - `DEALER_INVITED` → `QuoteStatusReport (35=AI, QuoteStatus=16)` to dealer
+  - `QUOTE_ACK` → `QuoteStatusReport (35=AI, QuoteStatus=0)` to dealer
+  - `QUOTE_REJECTED` → `QuoteStatusReport (35=AI, QuoteStatus=5)` to dealer
+  - `QUOTES_PRESENTED` → one `QuoteStatusReport (35=AI)` per quote to requester (echoes `QuoteReqID` tag 131)
+  - `TRADE_EXECUTED` → `ExecutionReport (35=8, ExecType=F Trade)` to requester and winning dealer
+  - `NON_WINNER_NOTIFY` → `QuoteStatusReport (35=AI, QuoteStatus=17 Canceled)` when `done-away-notification=true`, or `QuoteStatusReport (35=AI, QuoteStatus=7 Expired)` when disabled. When `anonymization.strategy=ANONYMOUS`, `AnonymizationFilter` is applied to done-away messages: the winning dealer's identity is withheld from losing dealers (Rule TE-5)
+  - `RFQ_EXPIRED`, `RFQ_CANCELLED` → `QuoteStatusReport (35=AI)` to affected sessions
+  - `RFQ_ACCEPTED_ACK` → `QuoteStatusReport (35=AI, QuoteStatus=16)` to requester
+  - `COUNTER_RECEIVED` → `QuoteResponse (35=AJ, QuoteRespType=2)` to targeted dealer
+  - `QUOTE_REQUEST_REJECT` → `QuoteRequestReject (35=AG)` to requester
+
+#### `FIXTranslator`
+
+- Add `translateRfqMessage(Message, SessionID) → RfqCommand`:
+  - Validates `QuoteReqID` (tag 131), `Symbol` (tag 55), `Side` (tag 54), `OrderQty` (tag 38) for `QuoteRequest (35=R)`
+  - For `Quote (35=S)`: validates `QuoteID` (tag 117), maps `BidPx`/`OfferPx` to `bidPrice`/`askPrice`; reads `QuoteType` (tag 537) and passes raw value through (not substituted — Rule QT-1 note); reads `ValidUntilTime` (tag 62) and converts to epoch ms
+  - For `QuoteResponse (35=AJ)`: validates `QuoteRespType` (tag 694); values 3, 7 produce `BusinessMessageReject`; value 5 is filtered (informational, not forwarded)
+  - Applies pre-trade RFQ rules RF-1..RF-6 via `PreTradeValidator.validateRfq()`
+
+#### `PreTradeValidator`
+
+- Add RFQ pre-trade rules (RF-1..RF-6) as a new sequential method chain section:
+  - **RF-1** — Instrument trading mode: `QuoteRequest` on `ORDER`-mode instrument → `QuoteRequestReject`
+  - **RF-2** — Participant role: `REQUESTER` may send `QuoteRequest`; `DEALER` may send `Quote`; wrong-role messages produce `QuoteRequestReject`
+  - **RF-3** — Dealer allowlist: dealer not in per-instrument allowlist → `QuoteRequestReject (QuoteReqRejReason=5 NotAuthorizedToQuoteSecurity)`
+  - **RF-4** — Duplicate `QuoteReqID` (Rule RF-D-1): active RFQ with same `rfqId` → `QuoteRequestReject (QuoteReqRejReason=99, Text="Duplicate QuoteReqID...")`
+  - **RF-5** — Per-requester-per-instrument concurrent limit (Rule RF-D-2): checked via `RfqRegistry` secondary index
+  - **RF-6** — Notional cap (Rule RF-N-1D, per-order notional): `price × quantity` vs. per-firm `max-order-notional`; rejects with `QuoteRequestReject` if exceeded
+
+#### `ParticipantRegistry`
+
+- Add `participantRole` field per session entry (enum: `ORDER_ENTRY`, `DEALER`, `REQUESTER`, `BOTH`; `rfqCancelOnDisconnect` boolean).
+- Read from JDBC `market_sessions` table (new columns `participant_role`, `rfq_cancel_on_disconnect`) or from YAML `market.sessions[].participant-role` / `market.sessions[].rfq-cancel-on-disconnect`.
+- Methods: `isRequester(sessionId)`, `isDealer(sessionId)`, `isRfqEnabled(sessionId)`, `rfqCancelOnDisconnect(sessionId)`.
+
+#### `InstrumentRegistry`
+
+- Add `tradingMode` field per instrument (`ORDER` | `RFQ` | `BOTH`).
+- Add per-instrument `rfqQuoteWindowType` (optional override of global default).
+- Add per-instrument `rfqDealerList` (`int[]` of eligible dealer session IDs; null if no per-instrument allowlist).
+
+### market-marketdata
+
+#### `BookChangeConsumer`
+
+- Add `drainFillEvents()` to consume `FillEvent` objects from the `SpscArrayQueue<FillEvent>` wired by `market-app` from `RfqTradeReporter`.
+- On each `FillEvent` with `source=RFQ`:
+  - Update `DepthCacheEntry.lastPx`, `lastQty` (when `LAST_TRADE` group is configured).
+  - Update `DepthCacheEntry.totalVolume`, `highPx`, `lowPx`, `openPx` (when `SESSION_STATS` group is configured, Feature 006 §RFQ Trade Print Delivery).
+  - Trigger `SnapshotPublisher` to re-encode and dispatch for affected instrument subscribers.
+  - Release the `FillEvent` back to `RfqTradeReporter`'s pool via `fillEventPool.release()`.
+
+---
+
+## Data Flow
+
+### Multi-Dealer RFQ (EXPLICIT mode, timer window, ANONYMOUS anonymization)
+
+```
+Requester FIX Client                        RFQ Session Layer
+  QuoteRequest (35=R) ──► FIXTranslator.translateRfqMessage()
+                            PreTradeValidator.validateRfq() [RF-1..RF-6]
+                            encode RfqCommand(QUOTE_REQUEST) onto pre-allocated UnsafeBuffer
+                            SessionDispatcher.sendRfqCommand(rfqCommand)
+                                     │
+                         ┌──── Topology A ──────────────────────┐
+                         │  MpscArrayQueue<RfqCommand>           │
+                         │  rfq-consumer thread polls            │
+                         └──────────────────────────────────────┘
+                         ┌──── Topology B/C ────────────────────┐
+                         │  MpscArrayQueue<ByteBuffer> (encoded)│
+                         │  RFQ Sequencer: assign seqNo, append │
+                         │  SequencerLogTransport (rfq-consumer)│
+                         └──────────────────────────────────────┘
+                                     │
+RfqEngine.onCommand(QUOTE_REQUEST)
+  RfqProcessorPool.claim()
+  RfqProcessor.open(command, dealerRouter, windowManager, eventPublisher)
+    DealerRouter.resolveEligibleDealers(instrumentId) → [dealerSessionId...]
+    QuoteWindowManager.openWindow(rfqId, instrumentId, requestedExpiry)
+      TimerWindowStrategy.onRfqOpened() → deadlineMs
+      RfqTimerCommandPublisher.scheduleWindowExpiry(rfqId, deadlineMs) [primary only]
+    eventPublisher.publishQuoteRequestBroadcast(dealerSessionId, ...) × N
+    eventPublisher.publishRfqAcceptedAck(requesterSessionId, rfqId, ...)
+  RfqRegistry.put(rfqId, processor)
+
+Dealer FIX Clients
+  QuoteStatusReport (35=AI, QuoteStatus=16) ← per dealer (DEALER_INVITED event)
+  Quote (35=S) ──► RfqCommand(QUOTE) ──► rfq-consumer
+                                              │
+  RfqEngine.onCommand(QUOTE)
+    RfqProcessor.onQuote(command, windowManager, publisher, allowUpdate, quantityPolicy)
+      QuoteTypeEnforcer.enforceQuoteType(command)
+      QuoteCollector.addOrReplace(...)
+      publisher.publishQuoteStatusUpdate(dealer, rfqId, quoteId, 0=Accepted, null)
+      windowManager.onQuoteReceived(rfqId, tradeableCount)
+        MinDealerWindowStrategy.onQuoteReceived() → true/false
+      [if window closes → processor.closeWindow(publisher)]
+        QuoteSelector.rank(tradeableQuotes, side) [at window close]
+        AnonymizationFilter.anonymize() per quote
+        eventPublisher.publishQuotePresented(requesterSessionId, ...) × M
+
+Requester FIX Client
+  QuoteStatusReport (35=AI) × M ← QUOTES_PRESENTED events
+  QuoteResponse (35=AJ, QuoteRespType=1 HIT_LIFT) ──► RfqCommand(QUOTE_RESPONSE)
+                                              │
+  RfqEngine.onCommand(QUOTE_RESPONSE) → onHitLift
+    RfqProcessor.onHitLift(quoteId, publisher, filter, reporter, doneAway)
+      QuoteEntry.isTradeable() check
+      resolveExecPrice(quote), resolveExecQuantity(quote)
+      state = EXECUTED
+      publisher.publishTradeExecuted(requesterSessionId, ...) → ExecutionReport
+      publisher.publishTradeExecuted(dealerSessionId, ...) → ExecutionReport
+      RfqTradeReporter.reportTrade(instrumentId, price, qty)
+        fillEventQueue.offer(fillEvent [source=RFQ])    → market-data consumer
+        lastTradePriceUpdateQueue.offer(priceUpdate)    → session layer RFQ slot
+      notifyNonWinners([DONE_AWAY or Expired])
+    releaseProcessor(processor)
+
+Market Data Layer
+  BookChangeConsumer.drainFillEvents() consumes FillEvent(source=RFQ)
+    DepthCacheEntry updated (lastPx, lastQty, SESSION_STATS fields)
+    SnapshotPublisher.publish() → MarketDataSnapshotFullRefresh to subscribers
+```
+
+### Timer-Driven Window Close (W-1)
+
+```
+rfq-timer thread (T13):
+  PriorityQueue fires: deadlineMs <= now
+  [Primary role]
+    RfqTimerCommandPublisher.publish(WINDOW_EXPIRED, rfqId)
+      → MpscArrayQueue or Sequencer append (Topology B/C)
+  [Standby role]
+    RfqTimerStateTracker.record(rfqId, WINDOW_EXPIRED)
+
+rfq-consumer thread (T12):
+  commandType=TIMER_EXPIRY, timerType=WINDOW_EXPIRED
+  RfqEngine.onTimerExpiry(command)
+    RfqProcessor.onWindowExpired(publisher)
+      if state != OPEN → return (idempotent)
+      closeWindow(publisher)  [as above]
+```
+
+### Dealer Disconnect (cancel-on-disconnect=true)
+
+```
+QFJ acceptor thread:
+  MarketAcceptor.onLogout(dealerSessionID)
+    rfqTransport.send(RfqCommand(WITHDRAW_ALL_QUOTES, dealerSessionId))
+    PendingWithdrawAllRegistry.register(dealerSessionId)
+
+rfq-consumer thread:
+  RfqEngine.onCommand(WITHDRAW_ALL_QUOTES)
+    for each rfqId in RfqRegistry:
+      processor.onDealerWithdrawAll(dealerSessionId, publisher)
+        QuoteCollector.withdrawByDealer(dealerSessionId)
+        [if NEGOTIATING and dealer == counterTarget]
+          → back to QUOTES_PRESENTED or EXPIRED
+        [if QUOTES_PRESENTED and 0 tradeable quotes remain]
+          → EXPIRED
+    eventPublisher.publishQuoteStatusExpired(dealerSessionId, rfqId) × affected RFQs
+  PendingWithdrawAllRegistry.clear(dealerSessionId)  [sent as RfqEvent back to session]
+```
+
+---
+
+## Configuration
+
+All new configuration keys, their types, defaults, and validation rules:
+
+| Key | Type | Default | Validation |
+|-----|------|---------|-----------|
+| `market.rfq.enabled` | boolean | `true` | — |
+| `market.rfq.fix-port` | int | required | Must be non-zero; must differ from order-entry and market-data ports |
+| `market.rfq.quote-window.default-type` | enum | `TIMER` | One of `TIMER`, `MIN_DEALER`, `REQUESTER_CLOSE`, `FIRST_RESPONSE` |
+| `market.rfq.quote-window.timer-seconds` | int | 30 | Positive |
+| `market.rfq.quote-window.max-timer-seconds` | int | 120 | Positive; must be >= `timer-seconds` |
+| `market.rfq.quote-window.min-dealer-count` | int | 2 | Positive; WARN at startup if > eligible dealers for any instrument (Rule W-2) |
+| `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | — |
+| `market.rfq.quote-type.default` | enum | `TRADEABLE` | One of `INDICATIVE`, `TRADEABLE`; FATAL if `INDICATIVE` and `execution-mode=AUTO_BEST` |
+| `market.rfq.quote-selection.strategy` | enum | `BEST_PRICE` | One of `BEST_PRICE`, `BEST_PRICE_AND_SIZE`, `WEIGHTED` |
+| `market.rfq.quote-selection.weighted.price-weight` | double | — | Required when strategy=WEIGHTED; 0.0–1.0; sum with `size-weight` must be > 0 |
+| `market.rfq.quote-selection.weighted.size-weight` | double | — | Required when strategy=WEIGHTED |
+| `market.rfq.anonymization.strategy` | enum | `ANONYMOUS` | One of `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` |
+| `market.rfq.execution-mode` | enum | `EXPLICIT` | One of `EXPLICIT`, `AUTO_BEST`; FATAL if `AUTO_BEST` + `allow-negotiation=true`; FATAL if `AUTO_BEST` + any instrument resolves to `REQUESTER_CLOSE` (W-3) |
+| `market.rfq.max-concurrent-rfqs` | int | 1024 | Positive; governs `RfqProcessorPool` size |
+| `market.rfq.max-concurrent-rfqs-per-requester-instrument` | int | 1 | Non-negative; 0 = disabled |
+| `market.rfq.quantity-matching` | enum | `EXACT` | One of `EXACT`, `DEALER_QUANTITY`, `MINIMUM`; WARN if `AUTO_BEST` + `DEALER_QUANTITY` |
+| `market.rfq.allow-dealer-quote-update` | boolean | `true` | — |
+| `market.rfq.allow-negotiation` | boolean | `false` | FATAL if `allow-negotiation=true` + `execution-mode=AUTO_BEST` |
+| `market.rfq.negotiation-timeout-seconds` | int | 0 | Non-negative; 0 = disabled |
+| `market.rfq.selection-timeout-seconds` | int | 0 | Non-negative; WARN if `selection-timeout-seconds < negotiation-timeout-seconds` |
+| `market.rfq.done-away-notification` | boolean | `false` | WARN at startup if false + multi-dealer instrument |
+| `market.rfq.recovery-timeout-seconds` | int | 0 | Non-negative; 0 = indefinite wait |
+| `market.rfq.max-dealers` | int | configurable | Governs `QuoteCollector` pre-allocated array size |
+| `market.sessions[].rfq-cancel-on-disconnect` | boolean | `true` | Per session |
+| `market.sessions[].participant-role` | enum | `ORDER_ENTRY` | One of `ORDER_ENTRY`, `DEALER`, `REQUESTER`, `BOTH` |
+| `market.instruments[].trading-mode` | enum | `ORDER` | One of `ORDER`, `RFQ`, `BOTH` |
+| `market.instruments[].rfq.quote-window-type` | enum | (global) | Per-instrument W-3 override checked against `AUTO_BEST` |
+| `market.instruments[].rfq.dealers` | list<String> | (all) | Optional per-instrument allowlist of `SenderCompID` values |
+
+### Flyway Migrations
+
+New SQL migration `V5__add_rfq_config.sql` (or appropriate next version):
+
+```sql
+-- Session participant role and RFQ CoD configuration
+ALTER TABLE market_sessions
+    ADD COLUMN participant_role      VARCHAR(20) NOT NULL DEFAULT 'ORDER_ENTRY',
+    ADD COLUMN rfq_cancel_on_disconnect BOOLEAN NOT NULL DEFAULT TRUE;
+
+-- Instrument trading mode and per-instrument RFQ config
+ALTER TABLE market_instruments
+    ADD COLUMN trading_mode         VARCHAR(10) NOT NULL DEFAULT 'ORDER',
+    ADD COLUMN rfq_quote_window_type VARCHAR(20),
+    ADD COLUMN rfq_dealer_list      TEXT;  -- comma-separated SenderCompIDs or NULL
+
+CREATE TABLE market_instrument_rfq_dealers (
+    instrument_id  INTEGER    NOT NULL REFERENCES market_instruments(id),
+    sender_comp_id VARCHAR(64) NOT NULL,
+    PRIMARY KEY (instrument_id, sender_comp_id)
+);
+```
+
+---
+
+## Error Handling
+
+All error responses and the class responsible for producing them:
+
+| Condition | Response | Producer |
+|-----------|---------|---------|
+| `QuoteRequest` on `ORDER`-mode instrument (RF-1) | `QuoteRequestReject (35=AG, QuoteReqRejReason=1)` | `PreTradeValidator.validateRfq()` |
+| `QuoteRequest` from `DEALER`-only session (RF-2) | `QuoteRequestReject (35=AG, QuoteReqRejReason=5)` | `PreTradeValidator.validateRfq()` |
+| `Quote` from `REQUESTER`-only session (RF-2) | `QuoteStatusReport (35=AI, QuoteStatus=5)` | `PreTradeValidator.validateRfq()` |
+| Dealer not in per-instrument allowlist (RF-3) | `QuoteStatusReport (35=AI, QuoteStatus=5, QuoteRejectReason=9)` | `PreTradeValidator.validateRfq()` |
+| Duplicate `QuoteReqID` for active RFQ (RF-D-1) | `QuoteRequestReject (35=AG, QuoteReqRejReason=99, Text="Duplicate QuoteReqID...")` | `RfqEngine.onQuoteRequest()` |
+| Concurrent RFQ limit exceeded (RF-D-2) | `QuoteRequestReject (35=AG, QuoteReqRejReason=99, Text="Concurrent RFQ limit exceeded...")` | `RfqEngine.onQuoteRequest()` |
+| `RfqProcessorPool` exhausted | `QuoteRequestReject (35=AG, QuoteReqRejReason=99, Text="RFQ capacity exceeded")` | `RfqEngine.onQuoteRequest()` |
+| Quote submitted after window closes (Q-S-1) | `QuoteStatusReport (35=AI, QuoteStatus=5, QuoteRejectReason=0 Other, Text="Quote window has closed")` | `RfqProcessor.onQuote()` |
+| Quote update when `allow-dealer-quote-update=false` (Q-S-2) | `QuoteStatusReport (35=AI, QuoteStatus=5, QuoteRejectReason=6 DuplicateQuote)` | `QuoteCollector.addOrReplace()` |
+| Passed dealer attempts resubmit | `QuoteStatusReport (35=AI, QuoteStatus=5, Text="Already passed on this RFQ")` | `QuoteCollector.addOrReplace()` |
+| `ValidUntilTime` > window close (Q-S-6) | `QuoteStatusReport (35=AI, QuoteStatus=5)` | `RfqProcessor.onQuote()` |
+| `QuoteType` required but absent (QT-1) | `QuoteStatusReport (35=AI, QuoteStatus=5, Text="QuoteType required")` | `QuoteTypeEnforcer` |
+| `HIT_LIFT` on `ACTIVE_INDICATIVE` quote (QT-2) | `QuoteStatusReport (35=AI, QuoteStatus=5, Text="Quote is indicative only")` | `RfqProcessor.onHitLift()` |
+| `HIT_LIFT` on withdrawn/passed/expired quote (TE-3) | `QuoteStatusReport (35=AI, Text="Quote no longer active")` | `RfqProcessor.onHitLift()` |
+| `HIT_LIFT` while `OPEN` (W-1/W-2/W-4) (TE-10) | `BusinessMessageReject (35=j, BusinessRejectReason=4, Text="Quotes have not been presented...")` | `RfqProcessor.onHitLift()` |
+| `COUNTER` while `NEGOTIATING` (NEG) | `BusinessMessageReject (35=j, Text="Counter already outstanding")` | `RfqProcessor.onCounter()` |
+| `COUNTER` on `ACTIVE_INDICATIVE` quote (NEG) | `QuoteStatusReport (35=AI, QuoteStatus=5, Text="Cannot counter an indicative quote")` | `RfqProcessor.onCounter()` |
+| `COUNTER` while negotiation disabled (NEG-0) | `BusinessMessageReject (35=j, BusinessRejectReason=4, Text="Negotiation is not enabled...")` | `RfqProcessor.onCounter()` |
+| `COVER` while `NEGOTIATING` (NEG-9) | `BusinessMessageReject (35=j, BusinessRejectReason=5, Text="COVER not permitted while NEGOTIATING")` | `RfqProcessor.onQuoteResponse()` |
+| `QuoteRespType=3` (Expired) inbound (TE-9) | `BusinessMessageReject (35=j, BusinessRejectReason=0, Text="QuoteRespType=3 not supported...")` | `FIXTranslator` |
+| `QuoteRespType=5` (Done Away) inbound (TE-9) | `BusinessMessageReject (35=j)` | `FIXTranslator` |
+| `QuoteRespType=7` (End) inbound (TE-9) | `BusinessMessageReject (35=j, BusinessRejectReason=0, Text="QuoteRespType=7 not supported")` | `FIXTranslator` |
+| W-4 targeting multiple dealers | `QuoteRequestReject (35=AG, QuoteReqRejReason=99, Text="FIRST_RESPONSE window type requires single-dealer RFQ")` | `DealerRouter` |
+| `AUTO_BEST` + `REQUESTER_CLOSE` (global or per-instrument) | FATAL at startup | `MarketConfigValidator` |
+| `AUTO_BEST` + `allow-negotiation=true` | FATAL at startup | `MarketConfigValidator` |
+| `AUTO_BEST` + `quote-type.default=INDICATIVE` | FATAL at startup | `MarketConfigValidator` |
+| `WEIGHTED` strategy without weight keys | FATAL at startup | `MarketConfigValidator` |
+| `done-away-notification=false` + multi-dealer instrument | WARN at startup: "done-away-notification=false for multi-dealer RFQ instrument {instrumentId} — non-winning dealers will not be notified. Set done-away-notification=true for MiFID II RTS 27 best-execution compliance" | `MarketConfigValidator` |
+| `anonymization.strategy=POST_TRADE` + `done-away-notification=false` | WARN at startup: "POST_TRADE anonymization with done-away disabled — dealers receive no post-trade identity information" | `MarketConfigValidator` |
+| `AUTO_BEST` + `quantity-matching=DEALER_QUANTITY` | WARN at startup | `MarketConfigValidator` |
+| `selection-timeout-seconds < negotiation-timeout-seconds` | WARN at startup | `MarketConfigValidator` |
+| `min-dealer-count` > eligible dealers for any instrument | WARN at startup | `MarketConfigValidator` |
+| RFQ inbound queue full | `BusinessMessageReject (35=j, BusinessRejectReason=4, Text="RFQ queue full")` | `SessionHandler` |
+
+---
+
+## Acceptance Criteria Mapping
+
+All 90 ACs are covered. The table below maps each AC to the implementing class(es):
+
+| AC | Key Rule | Implementing Class(es) |
+|----|---------|----------------------|
+| AC-RFQ-01 | RF-1 trading mode | `PreTradeValidator.validateRfq()` |
+| AC-RFQ-02 | RF-TM, RFQ enters OPEN | `RfqEngine.onQuoteRequest()`, `RfqProcessor.open()` |
+| AC-RFQ-03 | RF-PR, DEALER cannot request | `PreTradeValidator.validateRfq()` |
+| AC-RFQ-04 | RF-PR, REQUESTER cannot quote | `PreTradeValidator.validateRfq()` |
+| AC-RFQ-05 | RF-3 allowlist | `PreTradeValidator.validateRfq()`, `DealerRouter` |
+| AC-RFQ-06 | Q-S-1 quote accepted | `RfqProcessor.onQuote()`, `QuoteCollector.addOrReplace()` |
+| AC-RFQ-07 | Q-S-1 too late | `RfqProcessor.onQuote()` |
+| AC-RFQ-08 | RF-FIX dual ports | `MarketAcceptor` (two `SocketAcceptor` instances) |
+| AC-RFQ-09 | W-1 timer | `TimerWindowStrategy`, `QuoteWindowManager`, `PerQuoteExpiryMonitor`, timer thread T13 |
+| AC-RFQ-10..11 | W-1 ExpireTime override, cap | `QuoteWindowManager.openWindow()` |
+| AC-RFQ-12 | W-2 min-dealer | `MinDealerWindowStrategy` |
+| AC-RFQ-13 | W-3 requester-controlled | `RequesterControlledStrategy`, `RfqProcessor.onQuoteResponse()` |
+| AC-RFQ-14 | W-4 first-response | `FirstResponseStrategy` |
+| AC-RFQ-15..16 | Q-S-2 update / no-update | `QuoteCollector.addOrReplace()` |
+| AC-RFQ-17 | Q-S-3 withdrawal | `QuoteCollector.withdrawByDealer()`, `RfqProcessor.onDealerWithdrawAll()` |
+| AC-RFQ-18..19 | Q-S-4 dealer pass | `QuoteCollector.passByDealer()` |
+| AC-RFQ-20 | QT-2 zero tradeable at close | `RfqProcessor.closeWindow()` |
+| AC-RFQ-21..23 | QT-1 QuoteType policy | `QuoteTypeEnforcer` |
+| AC-RFQ-24 | QT-2 HIT_LIFT on indicative | `RfqProcessor.onHitLift()` |
+| AC-RFQ-25 | QP-1 ranking | `QuoteSelector` |
+| AC-RFQ-26..27 | Q-S-6 ValidUntilTime | `RfqProcessor.onQuote()` |
+| AC-RFQ-28..29 | Q-S-6 per-quote expiry | `PerQuoteExpiryMonitor`, `RfqProcessor.onQuoteExpired()` |
+| AC-RFQ-30 | QP-1 BEST_PRICE | `BestPriceStrategy` |
+| AC-RFQ-31 | QP-2 ANONYMOUS | `AnonymousStrategy`, `AnonymizationFilter` |
+| AC-RFQ-32 | QP-2 POST_TRADE | `PostTradeDisclosureStrategy`, `AnonymizationFilter` |
+| AC-RFQ-33 | TE-1 HIT_LIFT → ExecutionReport | `RfqProcessor.onHitLift()`, `SessionHandler` (builds FIX ExecReport) |
+| AC-RFQ-34 | TE-3 withdrawn quote | `RfqProcessor.onHitLift()` |
+| AC-RFQ-35 | TE-2 AUTO_BEST | `RfqEngine.autoExecute()`, `RfqProcessor.autoExecuteBest()` |
+| AC-RFQ-36..38 | TE-5 done-away / non-winner notify | `RfqProcessor.notifyNonWinners()`, `RfqEventPublisher` |
+| AC-RFQ-39..41 | TE-6 requester PASS / QuoteCancel | `RfqProcessor.onRequesterPass()`, `RfqProcessor.onRequesterCancel()` |
+| AC-RFQ-42 | TE-7 COVER | `RfqProcessor.onQuoteResponse()` (COVER branch) |
+| AC-RFQ-43..44 | NEG negotiation, second counter | `RfqProcessor.onCounter()` |
+| AC-RFQ-45 | NEG negotiation timer | `NegotiationTimeoutMonitor`, `RfqProcessor.onNegotiationTimeout()` |
+| AC-RFQ-46..47 | MD-1, MD-3 trade print / last price | `RfqTradeReporter`, `BookChangeConsumer.drainFillEvents()` |
+| AC-RFQ-48 | RF-TM BOTH mode isolation | Layer isolation (no shared state between `market-rfq` and `market-matching`) |
+| AC-RFQ-49 | QP-3 non-best selection | `RfqProcessor.onHitLift()` (any `ACTIVE_TRADEABLE` quoteId) |
+| AC-RFQ-50 | W-4 + dealer pass | `FirstResponseStrategy`, Eager EXPIRED rule in `RfqProcessor.closeWindow()` |
+| AC-RFQ-51 | NEG → EXECUTED via other dealer | `RfqProcessor.onHitLift()` (while NEGOTIATING, non-counter-target) |
+| AC-RFQ-52..53 | NEG → CANCELLED | `RfqProcessor.onRequesterCancel()`, `RfqProcessor.onRequesterPass()` |
+| AC-RFQ-54..54a | NEG timer, quotes remain / 0 | `RfqProcessor.onNegotiationTimeout()` |
+| AC-RFQ-55 | Window timer backstop during NEG | `RfqProcessor.onWindowExpired()` (idempotent guard: if not OPEN → transitions to EXPIRED from any non-terminal state) |
+| AC-RFQ-56 | Dealer responds to stale counter | `RfqProcessor.onQuote()` (rejects when state is terminal or EXPIRED) |
+| AC-RFQ-57..58 | TE-8 selection timeout | `SelectionTimeoutMonitor`, `RfqProcessor.onSelectionTimeout()` |
+| AC-RFQ-59 | DC-1 requester disconnect | `MarketAcceptor.onLogout()` → `RfqCommand(QUOTE_CANCEL/CANCEL_RFQ)` |
+| AC-RFQ-60..68 | DC-2, DC-3 dealer CoD logic | `MarketAcceptor.onLogout()`, `RfqEngine.onCommand(WITHDRAW_ALL_QUOTES)`, `PendingWithdrawAllRegistry` |
+| AC-RFQ-69 | Sequential processing | Single `rfq-consumer` thread (T12) |
+| AC-RFQ-70..72 | TE-9 unsupported QuoteRespType | `FIXTranslator` |
+| AC-RFQ-73 | NEG second COUNTER different dealer | `RfqProcessor.onCounter()` |
+| AC-RFQ-74..80 | TE-4 quantity matching policies | `RfqProcessor.validateQuantityPolicy()`, `RfqProcessor.resolveExecQuantity()` |
+| AC-RFQ-81..84 | TE-10 premature HIT_LIFT/COUNTER in OPEN | `RfqProcessor.onHitLift()`, `RfqProcessor.onCounter()` |
+| AC-RFQ-85..86 | Q-S-1 quote in QUOTES_PRESENTED | `RfqProcessor.onQuote()` |
+| AC-RFQ-87 | Pool exhaustion message | `RfqEngine.onQuoteRequest()` |
+| AC-RFQ-88..90 | Config validation | `MarketConfigValidator` |
+
+---
+
+## Concurrency Notes
+
+The RFQ engine adds two new threads to the system (T12 and T13) plus conditional threads T15 (`rfq-lease-heartbeat`) and T3 (one per RFQ FIX session). These are documented in `docs/tech-design/concurrency.md §1`.
+
+### Thread ownership
+
+| State | Owner | Locking |
+|-------|-------|---------|
+| `RfqRegistry` | `rfq-consumer` (T12) | None |
+| `RfqProcessor` (per-RFQ state machine) | `rfq-consumer` (T12) | None |
+| `QuoteWindowManager` timer deadlines | `rfq-timer` (T13) writes, `rfq-consumer` (T12) reads via queue | None (queue handoff) |
+| `RfqTimerStateTracker` | `rfq-timer` (T13) writes (standby only), `rfq-consumer` (T12) flushes on lease acquisition | None (single-threaded per role) |
+| `PendingWithdrawAllRegistry` | Session threads (T3) write, `MarketAcceptor` reads on Logon | `ConcurrentHashMap` |
+
+### Timer flush on lease acquisition
+
+When `RfqLeaseHolder` transitions from standby to primary (lease acquired), the `rfq-consumer` thread (T12) drains `RfqTimerStateTracker.firedPending` before resuming normal command log tailing. This flush submits synthetic `RfqCommand` frames to the RFQ sequencer. Idempotency is guaranteed: the `RfqProcessor` state machine guards against duplicate timer events (e.g. `onWindowExpired()` has `if state != OPEN → return`).
+
+### Allocation-free hot path (N-10)
+
+In Topology B/C the `rfq-consumer` thread must allocate zero objects per `RfqCommand`:
+
+| Hot-path operation | Allocation mechanism |
+|-------------------|----------------------|
+| `RfqProcessor` per NEW_RFQ | `RfqProcessorPool` (pre-allocated array-backed stack) |
+| `QuoteCollector` per RFQ | Pre-allocated inside `RfqProcessor`; arrays sized to `market.rfq.max-dealers` |
+| `QuoteEntry` per dealer quote | Pre-allocated array inside `QuoteCollector` |
+| `RfqEvent` outbound | SBE flyweight over pre-allocated `UnsafeBuffer` per publisher write |
+| Timer command objects | Pre-allocated pool in `RfqTimerCommandPublisher` |
+| `FillEvent` objects | Pre-allocated pool in `RfqTradeReporter` (size: `market.rfq.max-concurrent-rfqs`) |
+| `LongHashMap` operations | Agrona (no boxing) |
+| Pool exhaustion on NEW_RFQ | Return null → reject, no heap allocation |
+
+In Topology A, allocation is best-effort relaxed per constitution §3 (N-10). `RfqProcessorPool.claim()` may allocate a new `RfqProcessor` on exhaustion with a WARN log.
+
+### W-4 + AUTO_BEST atomic processing
+
+For `execution-mode=AUTO_BEST` combined with W-4 (`FIRST_RESPONSE`), receipt of the dealer's `Quote` triggers window close and auto-execution in a **single processing step** on the `rfq-consumer` thread. No `TIMER_EXPIRY` synthetic command is submitted to the RFQ sequencer for this path. This is the explicit exception noted in `docs/system-design/features/011-rfq-engine/design.md §Timer Synthetic Commands`.
+
+### W-4 + PASS Eager EXPIRED rule
+
+In strategy W-4 (`FIRST_RESPONSE`), the window closes on the first dealer response (quote or pass). If that response is a PASS and no other dealer has already submitted a quote, the RFQ has no `ACTIVE_TRADEABLE` quotes and must immediately expire. The Eager EXPIRED rule handles this as a **single EXPIRED transition** — it avoids a window-close event followed by an immediate zero-tradeable-quotes expiry. `RfqProcessor.closeWindow()` checks the quote count after applying the PASS and, if zero tradeable quotes remain, transitions directly to EXPIRED without emitting a separate window-close event. No duplicate EXPIRED event is emitted.
+
+### Timer mutual cancellation
+
+When both the selection timer (T-TE-8) and the negotiation timer (T-NEG-6) are armed concurrently, each timer thread cancels the other's `TimerEntry` from its priority queue when it fires. The cancel is a queue removal by `(rfqId, timerType)` key. Because both timers run on the same `rfq-timer` thread (T13), there is no race condition — the cancel is applied on the same thread before producing the synthetic command.
+
+---
+
+## Phase 9 wiring gaps (system-test deferral)
+
+The six `RfqSystemTest` scenarios planned by Phase 9 of `docs/test-coverage-plan.md` are **deferred**. Engine-level lifecycle, anonymization, pool exhaustion and cancel paths are unit-tested by [`RfqEngineEndToEndTest`](../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqEngineEndToEndTest.java), [`RfqAnonymizationFilterIntegrationTest`](../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqAnonymizationFilterIntegrationTest.java) and [`RfqProcessorPoolDispatchTest`](../../../market-rfq/src/test/java/com/soliscode/market/rfq/RfqProcessorPoolDispatchTest.java), but the end-to-end FIX-wire path cannot be exercised in topology-A today because of five wiring gaps documented in the Phase 9 progress entry:
+
+1. **`market.rfq.enabled` is unset in `application-topology-a.yml`.** Both [`RfqConfiguration`](../../../market-app/src/main/java/com/soliscode/market/app/config/RfqConfiguration.java#L42) and the [`rfqTransport`](../../../market-app/src/main/java/com/soliscode/market/app/config/TopologyAConfiguration.java#L73) bean are gated by `@ConditionalOnProperty(name="market.rfq.enabled", havingValue="true")`, so the entire RFQ subsystem (engine, transport, lease manager, processor pool, builder beans) is absent from the system-test Spring context.
+2. **No FIX→`RfqCommand` translator in `market-session`.** `SessionHandler` and `FIXTranslator` do not parse `QuoteRequest` (35=R), `Quote` (35=S), `QuoteCancel` (35=Z), or `QuoteResponse` (35=AJ). Nothing in `MarketAcceptor.fromApp` routes RFQ messages to the `rfqTransport` queue, so even if the engine were running, no real FIX client could feed it commands.
+3. **`RfqEventPublisher.publish` is broken.** [`RfqEventPublisher.publish`](../../../market-rfq/src/main/java/com/soliscode/market/rfq/RfqEventPublisher.java#L100) calls `transport.send(null)` for every event — the inline comment admits "the actual direction semantics are enforced by market-app wiring." No `RfqEvent` is ever serialized onto a session-side queue, so the engine cannot deliver `QuoteRequestBroadcast`, `QuoteStatusUpdate`, `QuotePresented`, or `TradeExecuted` events to any FIX client.
+4. **`DealerRouter` bean in topology-A is empty.** [`RfqConfiguration.dealerRouter`](../../../market-app/src/main/java/com/soliscode/market/app/config/RfqConfiguration.java#L99) constructs a `DealerRouter` with `Collections.emptyMap()` and `int[0]`. A QuoteRequest broadcast resolves zero eligible dealers — no dealer ever sees the request, so no quote is ever submitted.
+5. **`RfqEngine.run()` is never started.** The `rfqEngine` bean is created in `RfqConfiguration` but no production code anywhere in `market-app` calls `rfqEngine.run()` or starts a daemon thread for the engine's busy-loop drain. The bean is functionally dead — even with all four issues above fixed, the engine would never drain its inbound queue.
+
+### AC mapping (additions)
+
+| AC ID | Implementation Point |
+|-------|---------------------|
+| AC-RFQ-31 | [`AnonymousStrategy.anonymize`](../../../market-rfq/src/main/java/com/soliscode/market/rfq/strategy/AnonymousStrategy.java) → masked dealer id is `quoteId & 0xFFFF`; routed via [`RfqProcessor.onHitLift`](../../../market-rfq/src/main/java/com/soliscode/market/rfq/RfqProcessor.java#L134) which calls `filter.revealIfAllowed(...)` and publishes the dealer-side `TradeExecuted` to the masked id. Verified by `RfqAnonymizationFilterIntegrationTest`. |
+| AC-RFQ-32 | [`PostTradeDisclosureStrategy.shouldDisclose`](../../../market-rfq/src/main/java/com/soliscode/market/rfq/strategy/PostTradeDisclosureStrategy.java) returns `true` only at `RfqStage.TRADE_EXECUTION`; `RfqProcessor.onHitLift` publishes the dealer-side `TradeExecuted` to the real session id. Verified by `RfqAnonymizationFilterIntegrationTest`. |
+| AC-RFQ-33 | [`RfqEngine.onCommand`](../../../market-rfq/src/main/java/com/soliscode/market/rfq/RfqEngine.java#L119) → `onQuoteResponse` → [`RfqProcessor.onHitLift`](../../../market-rfq/src/main/java/com/soliscode/market/rfq/RfqProcessor.java#L134) publishes two `TradeExecuted` events. Verified by `RfqEngineEndToEndTest.should_completeFullLifecycle_quoteRequestQuoteHitLift_endsWithTradeExecuted`. |
+| AC-RFQ-39 | [`RfqProcessor.onRequesterPass`](../../../market-rfq/src/main/java/com/soliscode/market/rfq/RfqProcessor.java#L234) marks `CANCELLED` and notifies all active dealers. Verified by `RfqEngineEndToEndTest.should_cancelRfq_whenRequesterSendsPass`. |
+| AC-RFQ-40 | [`RfqProcessor.onRequesterCancel`](../../../market-rfq/src/main/java/com/soliscode/market/rfq/RfqProcessor.java#L223) marks `CANCELLED` from any non-terminal state. Verified by `RfqEngineEndToEndTest.should_cancelRfq_whenRequesterSendsQuoteCancelWhileOpen`. |
+| AC-RFQ-87 | [`RfqEngine.onQuoteRequest`](../../../market-rfq/src/main/java/com/soliscode/market/rfq/RfqEngine.java#L131) checks `processorPool.claim() == null` and emits `publishReject(..., "RFQ capacity exceeded")`. Verified by `RfqEngineEndToEndTest.should_rejectQuoteRequest_whenProcessorPoolExhausted` and `RfqProcessorPoolDispatchTest.should_rejectFurtherRequests_whenPoolFullySaturatedAndNoneTerminal`. |
+
+---
+
+## Dependencies on Other Features
+
+| Feature | Dependency | Notes |
+|---------|-----------|-------|
+| Feature 004 — Pre-Trade Checks | Shared `PreTradeValidator` | RFQ rules RF-1..RF-6 added as a new section to the sequential method chain |
+| Feature 005 — FIX Session | Dual FIX 4.4 acceptors | Both ports share `ParticipantRegistry` and `InstrumentStateStore` |
+| Feature 006 — Market Data | RFQ trade print delivery | `RfqTradeReporter` → `FillEvent` queue → `BookChangeConsumer.drainFillEvents()` |
+| Feature 008 — Cancel-on-Disconnect | Dealer CoD pattern | `PendingWithdrawAllRegistry` analogous to `PendingCancelAllRegistry`; DC-2/DC-3 rules |
+| Feature 009 — Persistence | RFQ sequencer log, standby tailing | Topology B/C only; same `SequencerLogTransport` pattern as matching layer |
+| Feature 012 — Matching HA | Lease management | Same `LeaseManager` interface; separate etcd lease key `market/rfq/lease/shard-N`; `EtcdLeaseManager` reused |

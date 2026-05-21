@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>TimerWindowStrategy.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-rfq</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.rfq.strategy</a> &gt; <span class="el_source">TimerWindowStrategy.java</span></div><h1>TimerWindowStrategy.java</h1><pre class="source lang-java linenums">package com.soliscode.market.rfq.strategy;
+
+import java.time.Duration;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.GroupableField;
+import com.soliscode.market.api.InstrumentEffectiveConfigResolver;
+import com.soliscode.market.api.QuoteWindowStrategy;
+
+/// Closes the window after a configured duration.
+///
+/// The deadline is set in `onRfqOpened()` and the timer fires via the
+/// timer thread -&gt; RfqTimerCommandPublisher -&gt; sequencer -&gt; consumer thread.
+///
+/// **Per-instrument override (Feature 033).** When constructed with an
+/// `InstrumentEffectiveConfigResolver`, the timer duration is resolved
+/// per-instrument from `GroupableField.RFQ_QUOTE_WINDOW`, walking the
+/// three-tier (instrument → group → venue) chain. If no override exists
+/// at any tier, the resolver returns the venue-default Duration which
+/// equals the static `timerSeconds` originally supplied at construction.
+/// When constructed without a resolver, behavior is the legacy static
+/// `timerSeconds`.
+///
+/// Thread safety: NOT thread-safe. Called from the RFQ consumer thread only.
+public class TimerWindowStrategy implements QuoteWindowStrategy {
+
+    private final long timerSeconds;
+    private final @Nullable InstrumentEffectiveConfigResolver resolver;
+
+    /// Creates a timer window strategy with the given static duration
+    /// (legacy / test wiring; no per-instrument resolution).
+    ///
+    /// @param timerSecondsArg window duration in seconds
+    public TimerWindowStrategy(final long timerSecondsArg) {
+<span class="fc" id="L36">        this(timerSecondsArg, null);</span>
+<span class="fc" id="L37">    }</span>
+
+    /// Creates a timer window strategy with a static fallback duration and
+    /// a per-instrument config resolver. The resolver wins when it produces
+    /// a non-null, non-zero value for `RFQ_QUOTE_WINDOW`; otherwise the
+    /// static `timerSeconds` is used.
+    ///
+    /// @param timerSecondsArg   fallback window duration in seconds
+    /// @param resolverArg       resolver for per-instrument overrides, or null
+    public TimerWindowStrategy(final long timerSecondsArg,
+<span class="fc" id="L47">                               final @Nullable InstrumentEffectiveConfigResolver resolverArg) {</span>
+<span class="fc" id="L48">        this.timerSeconds = timerSecondsArg;</span>
+<span class="fc" id="L49">        this.resolver = resolverArg;</span>
+<span class="fc" id="L50">    }</span>
+
+    @Override
+    public long onRfqOpened(final long rfqId, final int instrumentId, final long requestedExpiry) {
+<span class="fc bfc" id="L54" title="All 2 branches covered.">        if (requestedExpiry &gt; 0) {</span>
+<span class="fc" id="L55">            return requestedExpiry; // requester-supplied; will be capped by QuoteWindowManager</span>
+        }
+<span class="fc" id="L57">        long seconds = effectiveTimerSeconds(instrumentId);</span>
+<span class="fc" id="L58">        return System.currentTimeMillis() + seconds * 1000;</span>
+    }
+
+    @Override
+    public boolean onQuoteReceived(final long rfqId, final int quoteCount) {
+<span class="fc" id="L63">        return false; // timer only -- never closes early on quote receipt</span>
+    }
+
+    private long effectiveTimerSeconds(final int instrumentId) {
+<span class="fc bfc" id="L67" title="All 2 branches covered.">        if (resolver != null) {</span>
+            try {
+<span class="fc" id="L69">                Duration d = resolver.effectiveValue(instrumentId, GroupableField.RFQ_QUOTE_WINDOW);</span>
+<span class="pc bpc" id="L70" title="1 of 2 branches missed.">                if (d != null) {</span>
+<span class="fc" id="L71">                    long s = d.getSeconds();</span>
+<span class="pc bpc" id="L72" title="1 of 2 branches missed.">                    if (s &gt; 0) {</span>
+<span class="fc" id="L73">                        return s;</span>
+                    }
+                }
+<span class="fc" id="L76">            } catch (RuntimeException ignored) {</span>
+                // Defensive: any resolver failure (e.g., unknown instrument
+                // during cold-path miss) falls back to the static default.
+<span class="nc" id="L79">            }</span>
+        }
+<span class="fc" id="L81">        return timerSeconds;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

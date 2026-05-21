@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SecurityStatusEvent.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api.fixmd.spi.events</a> &gt; <span class="el_source">SecurityStatusEvent.java</span></div><h1>SecurityStatusEvent.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api.fixmd.spi.events;
+
+import org.jspecify.annotations.Nullable;
+
+/// Read-only view handed to
+/// [com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin#encodeSecurityStatusBody]
+/// for each per-instrument trading-state change.
+public interface SecurityStatusEvent {
+
+    /// Returns the instrument identifier this status applies to.
+    ///
+    /// @return the instrument ID
+    int instrumentId();
+
+    /// Returns the FIX `Symbol (55)` string for the instrument.
+    ///
+    /// @return the instrument symbol; never `null`
+    CharSequence symbol();
+
+    /// Returns the per-instrument monotonic `RptSeq` value to emit (FIX tag 83).
+    ///
+    /// @return the report sequence number
+    long rptSeq();
+
+    /// Returns the FIX `SecurityTradingStatus (326)` value.
+    ///
+    /// T-0035: widened from `char` to `int` so the full FIX 326 vocabulary
+    /// (including two-digit values 17/18/20/21/22/23) round-trips through the
+    /// plugin SPI. Existing single-digit values (`'0'`/`'1'`/`'2'`) keep their
+    /// numeric meaning — callers must now pass the numeric tag value, not the
+    /// digit character.
+    ///
+    /// @return the trading-status numeric code
+    int tradingStatus();
+
+    /// Returns the FIX `HaltReasonInt (327)` code to emit alongside `326`, or
+    /// `0` if no reason should be emitted. T-0035: separate from
+    /// [#halt()]'s pre-existing `HaltContext` (which carries an end-of-day /
+    /// halt-cycle bundle); this lets the broadcaster pass a per-transition
+    /// reason without constructing a full context object.
+    ///
+    /// @return the halt-reason code, or `0` for no-emit
+    default int haltReason() {
+<span class="nc" id="L44">        return 0;</span>
+    }
+
+    /// Returns the additional halt context when this event is part of a halt or
+    /// end-of-day cycle; non-null on halt / EOD per the F-038 design.
+    ///
+    /// @return the halt context, or `null` if not a halt-time event
+    @Nullable HaltContext halt();
+
+    /// Returns the event-emit time in nanoseconds since the Unix epoch.
+    ///
+    /// @return the sending-time timestamp
+    long sendingTimeNanos();
+
+    /// Returns the opaque plugin-local subscription state, or `null`.
+    ///
+    /// @return the per-subscription plugin state, or `null`
+    @Nullable Object pluginLocalState();
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,455 @@
+package com.soliscode.market.marketdata.fixmd;
+
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
+import com.soliscode.market.api.fixmd.spi.PluginManifest;
+import com.soliscode.market.api.fixmd.spi.events.IncrementalRefreshEvent;
+import com.soliscode.market.api.fixmd.spi.events.SecurityStatusEvent;
+import com.soliscode.market.api.fixmd.spi.events.SnapshotEvent;
+import com.soliscode.market.api.fixmd.spi.events.TradePrintEvent;
+import com.soliscode.market.api.fixmd.spi.events.TradingSessionStatusEvent;
+
+/// Two-stage fan-out dispatcher on the matching dispatch thread.
+///
+/// **Stage 1** (this class) — for each matching-layer event, encode the message
+/// body **once per loaded plugin** into a dedicated per-plugin shared buffer,
+/// then for each subscriber bound to that plugin acquire a [FrameSlot] from the
+/// target writer's pool, **copy** the body bytes into the slot's owned buffer
+/// (per `substrate-refactor-design.md §5.4` — the slot must not alias the
+/// shared per-plugin buffer), populate splice metadata, and offer to the
+/// per-writer SPSC frame queue. The encode-once optimization is materialised by
+/// a per-plugin "encoded this event" boolean array reset at the start of each
+/// dispatch call.
+///
+/// **Stage 2** lives in [MdFixWriter]: drain `FrameSlot`s, assemble the
+/// per-subscriber body via `PreEncodedRawBody*Message` (splicing
+/// `262=<mdReqId><SOH>` at the recorded offset), send via [MdFixMessageSink],
+/// transition subscriber state from `PENDING_SNAPSHOT` to `ACTIVE` after the
+/// initial snapshot.
+///
+/// **Threading.** All dispatch methods MUST be invoked on the single matching
+/// dispatch thread. The per-plugin body buffers and the encode-once tracking
+/// arrays are thread-confined to that thread.
+///
+/// **Allocation.** Per-dispatch allocation cost is one
+/// `subscriptionRegistry.snapshot()` volatile read plus zero heap objects on the
+/// hot path. Slot-acquire is allocation-free (pre-pooled). Splice / fan-out is
+/// allocation-free.
+///
+/// **PENDING_SNAPSHOT ordering** (design.md §4.4.2): incremental refresh
+/// dispatch SKIPS subscribers whose state is `PENDING_SNAPSHOT`; snapshot
+/// dispatch delivers to all subscribers and marks the slot
+/// `initialSnapshot = true` for any subscriber currently in `PENDING_SNAPSHOT`
+/// so the writer transitions it to `ACTIVE` after the send completes.
+public final class MdFixEventDispatcher {
+
+    private final Logger log = LoggerFactory.getLogger(MdFixEventDispatcher.class);
+
+    private final MdFixPluginRegistry registry;
+    private final MdFixSubscriptionRegistry subscriptionRegistry;
+    private final MdFixWriterPool writerPool;
+    private final Map<String, byte[]> bodyBufferByFormatId;
+    private final byte[][] bodyBufferByIndex;
+    private final int[] encodedLength;
+    private final int[] encodedSplice;
+    private final boolean[] encoded;
+
+    // Pre-overflow coalesce: parallel per-plugin tracking for SNAPSHOT bodies
+    // synthesised on the upgrade path within `dispatchIncrementalRefresh`.
+    // When `pendingFrames() > 0` for a subscriber, the dispatcher encodes a
+    // SNAPSHOT into `snapBodyBufferByIndex[pluginIdx]` (lazy, once per plugin
+    // per dispatch) and offers it in place of the `35=X` delta.
+    private final byte[][] snapBodyBufferByIndex;
+    private final int[] snapEncodedLength;
+    private final int[] snapEncodedSplice;
+    private final boolean[] snapEncoded;
+    private volatile @Nullable SnapshotEventSource snapshotEventSource;
+
+    public MdFixEventDispatcher(
+            final MdFixPluginRegistry registryArg,
+            final MdFixSubscriptionRegistry subscriptionRegistryArg,
+            final MdFixWriterPool writerPoolArg) {
+        this.registry = Objects.requireNonNull(registryArg, "registry");
+        this.subscriptionRegistry = Objects.requireNonNull(subscriptionRegistryArg, "subscriptionRegistry");
+        this.writerPool = Objects.requireNonNull(writerPoolArg, "writerPool");
+
+        final Collection<PluginManifest> manifests = registryArg.loadedManifests();
+        final int n = manifests.size();
+        this.bodyBufferByFormatId = new HashMap<>(n);
+        this.bodyBufferByIndex = new byte[n][];
+        this.snapBodyBufferByIndex = new byte[n][];
+        for (final PluginManifest mf : manifests) {
+            final int size = mf.maxBodyBytes() > 0 ? mf.maxBodyBytes() : defaultBodySizeBytes();
+            final byte[] buf = new byte[size];
+            this.bodyBufferByFormatId.put(mf.formatId(), buf);
+            final int idx = registryArg.pluginIndex(mf.formatId());
+            this.bodyBufferByIndex[idx] = buf;
+            this.snapBodyBufferByIndex[idx] = new byte[size];
+        }
+        this.encodedLength = new int[n];
+        this.encodedSplice = new int[n];
+        this.encoded = new boolean[n];
+        this.snapEncodedLength = new int[n];
+        this.snapEncodedSplice = new int[n];
+        this.snapEncoded = new boolean[n];
+        log.info("MdFixEventDispatcher initialised with {} plugin body buffers (×2 for coalesce)", n);
+    }
+
+    /// Wires the [SnapshotEventSource] used by the pre-overflow coalesce path
+    /// (per `substrate-refactor-design.md §5`). Optional — when unset, the
+    /// dispatcher does not perform DELTA→SNAPSHOT upgrades and falls back to
+    /// the default missed-frames-on-overflow path.
+    ///
+    /// Idempotent — call once at boot. Volatile so writer/dispatcher threads
+    /// see a published value.
+    ///
+    /// @param sourceArg the snapshot-event source
+    public void setSnapshotEventSource(final SnapshotEventSource sourceArg) {
+        this.snapshotEventSource = sourceArg;
+    }
+
+    /// Fans out a `MarketDataIncrementalRefresh` (`35=X`) event to every
+    /// subscriber of the instrument whose state is not `PENDING_SNAPSHOT`.
+    ///
+    /// @param instrumentId the affected instrument
+    /// @param event        the SPI event passed to the plugin's encoder
+    public void dispatchIncrementalRefresh(final int instrumentId, final IncrementalRefreshEvent event) {
+        final SubscriberSnapshot[] subs = subscriptionRegistry.subscribersFor(instrumentId);
+        if (subs.length == 0) {
+            return;
+        }
+        resetEncoded();
+        final SnapshotEventSource source = snapshotEventSource;
+        @Nullable SnapshotEvent upgradeSnapshot = null;
+        boolean upgradeSnapshotResolved = false;
+        for (final SubscriberSnapshot sub : subs) {
+            if (sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT) {
+                continue;
+            }
+            final int pluginIdx = sub.pluginIndex();
+
+            // Pre-overflow coalesce: if the writer is behind on this
+            // subscriber (any frame already in-flight) and we have a snapshot
+            // source, upgrade DELTA→SNAPSHOT in place (substrate-refactor-design §5).
+            if (sub.pendingFrames().get() > 0 && source != null) {
+                if (!upgradeSnapshotResolved) {
+                    upgradeSnapshot = source.snapshotFor(instrumentId);
+                    upgradeSnapshotResolved = true;
+                }
+                if (upgradeSnapshot != null) {
+                    if (!snapEncoded[pluginIdx]
+                            && !encodeSnapshotBodyForUpgrade(pluginIdx, upgradeSnapshot)) {
+                        continue;
+                    }
+                    offerUpgradeSnapshotSlot(sub, pluginIdx, upgradeSnapshot.rptSeq());
+                    continue;
+                }
+                // Snapshot synthesis failed (no depth-cache entry). Fall back
+                // to delta; the subscriber still gets the event, queue still
+                // fills, and overflow handling kicks in if it stays behind.
+            }
+
+            if (!encoded[pluginIdx] && !encodeIncrementalBody(pluginIdx, event)) {
+                continue;
+            }
+            offerSlot(sub, pluginIdx,
+                    /*initialSnapshot=*/ false,
+                    FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH,
+                    event.rptSeq());
+        }
+    }
+
+    /// Fans out a `MarketDataSnapshotFullRefresh` (`35=W`) event. Delivers to
+    /// every subscriber of the instrument; subscribers currently in
+    /// `PENDING_SNAPSHOT` receive their initial snapshot and are flagged so the
+    /// writer transitions them to `ACTIVE` after the send completes.
+    ///
+    /// @param instrumentId the affected instrument
+    /// @param event        the SPI event passed to the plugin's encoder
+    public void dispatchSnapshotFullRefresh(final int instrumentId, final SnapshotEvent event) {
+        final SubscriberSnapshot[] subs = subscriptionRegistry.subscribersFor(instrumentId);
+        if (subs.length == 0) {
+            return;
+        }
+        resetEncoded();
+        for (final SubscriberSnapshot sub : subs) {
+            final int pluginIdx = sub.pluginIndex();
+            if (!encoded[pluginIdx] && !encodeSnapshotBody(pluginIdx, event)) {
+                continue;
+            }
+            final boolean isInitial = sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT;
+            offerSlot(sub, pluginIdx, isInitial,
+                    FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, event.rptSeq());
+        }
+    }
+
+    /// Delivers a snapshot to a single subscriber — used by the subscribe-time
+    /// initial-snapshot path (design.md §4.4.2 synthetic `InitialSnapshotRequest`
+    /// drain). Encodes the body once for the subscriber's plugin, then offers a
+    /// frame slot flagged `initialSnapshot=true` so the writer transitions the
+    /// subscriber from `PENDING_SNAPSHOT` to `ACTIVE` after the send.
+    ///
+    /// Unlike [#dispatchSnapshotFullRefresh] this targets exactly one subscriber
+    /// and does not iterate the registry, so it is safe to invoke during a
+    /// subscribe drain when other active subscribers exist on the instrument
+    /// (they would otherwise receive a redundant snapshot).
+    ///
+    /// **Threading**: matching dispatch thread only (same single-thread
+    /// invariant as the fan-out methods).
+    ///
+    /// @param sub   the subscriber whose initial snapshot to deliver
+    /// @param event the SPI event passed to the plugin's encoder
+    public void dispatchInitialSnapshotFor(final SubscriberSnapshot sub, final SnapshotEvent event) {
+        final int pluginIdx = sub.pluginIndex();
+        if (!encodeSnapshotBody(pluginIdx, event)) {
+            return;
+        }
+        offerSlot(sub, pluginIdx,
+                /*initialSnapshot=*/ true,
+                FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, event.rptSeq());
+    }
+
+    /// T-0035 sub-scope A: fans out a `SecurityStatus` (`35=f`) event to
+    /// every active subscriber of the instrument. PENDING_SNAPSHOT
+    /// subscribers are skipped — the initial snapshot they're about to
+    /// receive carries the halt status inline (`SnapshotEvent.haltStatus()`),
+    /// so a separate 35=f would be a duplicate. The plugin encodes the
+    /// body once per plugin per dispatch; the writer pool fans to
+    /// per-session writers.
+    ///
+    /// @param instrumentId the affected instrument
+    /// @param event        the SPI event passed to the plugin's encoder
+    public void dispatchSecurityStatus(final int instrumentId, final SecurityStatusEvent event) {
+        final SubscriberSnapshot[] subs = subscriptionRegistry.subscribersFor(instrumentId);
+        if (subs.length == 0) {
+            return;
+        }
+        resetEncoded();
+        for (final SubscriberSnapshot sub : subs) {
+            if (sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT) {
+                continue;
+            }
+            final int pluginIdx = sub.pluginIndex();
+            if (!encoded[pluginIdx] && !encodeSecurityStatusBody(pluginIdx, event)) {
+                continue;
+            }
+            offerSlot(sub, pluginIdx,
+                    /*initialSnapshot=*/ false,
+                    FrameSlot.MSG_TYPE_SECURITY_STATUS,
+                    event.rptSeq());
+        }
+    }
+
+    /// T-0117: fans out a venue-wide `TradingSessionStatus (35=h)` event
+    /// to every logged-in FIX session — one message per unique session
+    /// regardless of how many instruments the session subscribes to. The
+    /// dedup happens at the registry via
+    /// [MdFixSubscriptionRegistry#uniqueSessionSubscribers]. PENDING_SNAPSHOT
+    /// subscribers are skipped — they'll receive the venue state through
+    /// their initial snapshot once they transition to ACTIVE.
+    ///
+    /// @param event the SPI event passed to the plugin's encoder
+    public void dispatchSystemEvent(final TradingSessionStatusEvent event) {
+        final SubscriberSnapshot[] subs = subscriptionRegistry.uniqueSessionSubscribers();
+        if (subs.length == 0) {
+            return;
+        }
+        resetEncoded();
+        for (final SubscriberSnapshot sub : subs) {
+            if (sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT) {
+                continue;
+            }
+            final int pluginIdx = sub.pluginIndex();
+            if (!encoded[pluginIdx] && !encodeTradingSessionStatusBody(pluginIdx, event)) {
+                continue;
+            }
+            offerSlot(sub, pluginIdx,
+                    /*initialSnapshot=*/ false,
+                    FrameSlot.MSG_TYPE_TRADING_SESSION_STATUS,
+                    /*rptSeq=*/ event.sendingTimeNanos());
+        }
+    }
+
+    /// Fans out a trade-print event as `MarketDataIncrementalRefresh` (`35=X`
+    /// with `MDEntryType=2 Trade`).
+    ///
+    /// @param instrumentId the affected instrument
+    /// @param event        the SPI event passed to the plugin's encoder
+    public void dispatchTradePrint(final int instrumentId, final TradePrintEvent event) {
+        final SubscriberSnapshot[] subs = subscriptionRegistry.subscribersFor(instrumentId);
+        if (subs.length == 0) {
+            return;
+        }
+        resetEncoded();
+        for (final SubscriberSnapshot sub : subs) {
+            if (sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT) {
+                continue;
+            }
+            final int pluginIdx = sub.pluginIndex();
+            if (!encoded[pluginIdx] && !encodeTradeBody(pluginIdx, event)) {
+                continue;
+            }
+            offerSlot(sub, pluginIdx,
+                    /*initialSnapshot=*/ false,
+                    FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH,
+                    event.rptSeq());
+        }
+    }
+
+    /// Returns the per-plugin body-encode buffer. Single-writer (matching dispatch
+    /// thread).
+    ///
+    /// @param formatId the plugin's `formatId`
+    /// @return the pre-allocated buffer
+    public byte[] bodyBuffer(final String formatId) {
+        final byte[] buf = bodyBufferByFormatId.get(formatId);
+        if (buf == null) {
+            throw new IllegalArgumentException("No body buffer for formatId='" + formatId + "'");
+        }
+        return buf;
+    }
+
+    /// Returns the registry the dispatcher dispatches into. Test-only convenience.
+    public MdFixPluginRegistry registry() {
+        return registry;
+    }
+
+    private void resetEncoded() {
+        for (int i = 0; i < encoded.length; i++) {
+            encoded[i] = false;
+            snapEncoded[i] = false;
+        }
+    }
+
+    private boolean encodeSnapshotBodyForUpgrade(final int pluginIdx, final SnapshotEvent event) {
+        final MdFixFormatPlugin plugin = registry.pluginAtIndex(pluginIdx);
+        final byte[] buf = snapBodyBufferByIndex[pluginIdx];
+        final int len = plugin.encodeSnapshotFullRefreshBody(event, buf, 0);
+        if (len <= 0) {
+            return false;
+        }
+        snapEncodedLength[pluginIdx] = len;
+        snapEncodedSplice[pluginIdx] = plugin.lastMdReqIdSpliceOffset();
+        snapEncoded[pluginIdx] = true;
+        return true;
+    }
+
+    private void offerUpgradeSnapshotSlot(
+            final SubscriberSnapshot sub, final int pluginIdx, final long rptSeq) {
+        final MdFixWriter writer = writerPool.writerFor(sub.session());
+        final FrameSlot slot = writer.slotPool().acquire();
+        if (slot == null) {
+            return;
+        }
+        slot.populate(sub, snapBodyBufferByIndex[pluginIdx], 0, snapEncodedLength[pluginIdx],
+                /*initialSnapshot=*/ false, pluginIdx,
+                snapEncodedSplice[pluginIdx], FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, rptSeq);
+        if (writer.offer(slot)) {
+            sub.pendingFrames().incrementAndGet();
+        }
+    }
+
+    private boolean encodeIncrementalBody(final int pluginIdx, final IncrementalRefreshEvent event) {
+        final MdFixFormatPlugin plugin = registry.pluginAtIndex(pluginIdx);
+        final byte[] buf = bodyBufferByIndex[pluginIdx];
+        final int len = plugin.encodeIncrementalRefreshBody(event, buf, 0);
+        if (len <= 0) {
+            return false;
+        }
+        encodedLength[pluginIdx] = len;
+        encodedSplice[pluginIdx] = plugin.lastMdReqIdSpliceOffset();
+        encoded[pluginIdx] = true;
+        return true;
+    }
+
+    private boolean encodeSnapshotBody(final int pluginIdx, final SnapshotEvent event) {
+        final MdFixFormatPlugin plugin = registry.pluginAtIndex(pluginIdx);
+        final byte[] buf = bodyBufferByIndex[pluginIdx];
+        final int len = plugin.encodeSnapshotFullRefreshBody(event, buf, 0);
+        if (len <= 0) {
+            return false;
+        }
+        encodedLength[pluginIdx] = len;
+        encodedSplice[pluginIdx] = plugin.lastMdReqIdSpliceOffset();
+        encoded[pluginIdx] = true;
+        return true;
+    }
+
+    private boolean encodeTradeBody(final int pluginIdx, final TradePrintEvent event) {
+        final MdFixFormatPlugin plugin = registry.pluginAtIndex(pluginIdx);
+        final byte[] buf = bodyBufferByIndex[pluginIdx];
+        final int len = plugin.encodeTradePrintBody(event, buf, 0);
+        if (len <= 0) {
+            return false;
+        }
+        encodedLength[pluginIdx] = len;
+        encodedSplice[pluginIdx] = plugin.lastMdReqIdSpliceOffset();
+        encoded[pluginIdx] = true;
+        return true;
+    }
+
+    private boolean encodeSecurityStatusBody(final int pluginIdx, final SecurityStatusEvent event) {
+        final MdFixFormatPlugin plugin = registry.pluginAtIndex(pluginIdx);
+        final byte[] buf = bodyBufferByIndex[pluginIdx];
+        final int len = plugin.encodeSecurityStatusBody(event, buf, 0);
+        if (len <= 0) {
+            return false;
+        }
+        encodedLength[pluginIdx] = len;
+        encodedSplice[pluginIdx] = plugin.lastMdReqIdSpliceOffset();
+        encoded[pluginIdx] = true;
+        return true;
+    }
+
+    private boolean encodeTradingSessionStatusBody(
+            final int pluginIdx, final TradingSessionStatusEvent event) {
+        final MdFixFormatPlugin plugin = registry.pluginAtIndex(pluginIdx);
+        final byte[] buf = bodyBufferByIndex[pluginIdx];
+        final int len = plugin.encodeTradingSessionStatusBody(event, buf, 0);
+        if (len <= 0) {
+            return false;
+        }
+        encodedLength[pluginIdx] = len;
+        encodedSplice[pluginIdx] = plugin.lastMdReqIdSpliceOffset();
+        encoded[pluginIdx] = true;
+        return true;
+    }
+
+    private void offerSlot(
+            final SubscriberSnapshot sub,
+            final int pluginIdx,
+            final boolean initialSnapshot,
+            final byte msgType,
+            final long rptSeq) {
+        final MdFixWriter writer = writerPool.writerFor(sub.session());
+        final FrameSlot slot = writer.slotPool().acquire();
+        if (slot == null) {
+            // Pool exhaustion = the writer is so far behind that even its pre-allocated
+            // slots are all checked out. Drop the frame for this subscriber; the writer's
+            // offer overflow path covers most back-pressure cases — this branch only
+            // fires when the slot pool is smaller than the queue, which is a
+            // misconfiguration.
+            return;
+        }
+        final byte[] body = bodyBufferByIndex[pluginIdx];
+        slot.populate(sub, body, 0, encodedLength[pluginIdx],
+                initialSnapshot, pluginIdx, encodedSplice[pluginIdx], msgType, rptSeq);
+        if (writer.offer(slot)) {
+            // Pre-overflow coalesce gate: track in-flight frames per subscriber.
+            sub.pendingFrames().incrementAndGet();
+        }
+        // offer() releases the slot back to the pool on overflow; no pendingFrames bump.
+    }
+
+    private static int defaultBodySizeBytes() {
+        return 8 * 1024;
+    }
+}

@@ -1,0 +1,147 @@
+package com.soliscode.market.transport.chronicle;
+
+import java.nio.ByteBuffer;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.soliscode.market.api.Codec;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Unit tests for [ChronicleQueueTransport] + [ChronicleQueueTransportMatchingSide].
+///
+/// Simulates two JVMs by opening both sides of the transport against the same
+/// temp directory and asserting that commands written on one side are read by
+/// the other, and vice versa for events. Uses a trivial `Long`/`Long` codec
+/// to keep the test focused on the IPC pipe rather than codec semantics.
+class ChronicleQueueTransportTest {
+
+    /// Trivial codec: encodes a `Long` as 8 bytes, decodes 8 bytes back.
+    /// Same encoding for commands and events.
+    private static final Codec<Long, Long> LONG_CODEC = new Codec<>() {
+        @Override
+        public int encode(final Long command, final ByteBuffer buffer, final int offset) {
+            buffer.putLong(offset, command);
+            return 8;
+        }
+
+        @Override
+        public Long decode(final ByteBuffer buffer, final int offset) {
+            return buffer.getLong(offset);
+        }
+
+        @Override
+        public int encodeEvent(final Long event, final ByteBuffer buffer, final int offset) {
+            buffer.putLong(offset, event);
+            return 8;
+        }
+
+        @Override
+        public Long decodeCommand(final ByteBuffer buffer, final int offset) {
+            return buffer.getLong(offset);
+        }
+    };
+
+    @Test
+    void command_written_by_session_side_is_read_by_matching_side(final @TempDir Path tmp) {
+        try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
+             var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC)) {
+
+            assertThat(session.send(42L)).isTrue();
+            assertThat(session.send(43L)).isTrue();
+            assertThat(session.send(44L)).isTrue();
+
+            assertThat(matching.poll()).isEqualTo(42L);
+            assertThat(matching.poll()).isEqualTo(43L);
+            assertThat(matching.poll()).isEqualTo(44L);
+            assertThat(matching.poll()).isNull();
+        }
+    }
+
+    @Test
+    void event_written_by_matching_side_is_read_by_session_side(final @TempDir Path tmp) {
+        try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
+             var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC)) {
+
+            assertThat(matching.send(100L)).isTrue();
+            assertThat(matching.send(200L)).isTrue();
+
+            assertThat(session.poll()).isEqualTo(100L);
+            assertThat(session.poll()).isEqualTo(200L);
+            assertThat(session.poll()).isNull();
+        }
+    }
+
+    @Test
+    void drain_returns_count_and_invokes_handler_per_event(final @TempDir Path tmp) {
+        try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
+             var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC)) {
+
+            matching.send(1L);
+            matching.send(2L);
+            matching.send(3L);
+
+            List<Long> drained = new ArrayList<>();
+            int n = session.drain(drained::add, 10);
+
+            assertThat(n).isEqualTo(3);
+            assertThat(drained).containsExactly(1L, 2L, 3L);
+        }
+    }
+
+    @Test
+    void drain_respects_limit(final @TempDir Path tmp) {
+        try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
+             var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC)) {
+
+            for (long i = 1; i <= 10; i++) {
+                matching.send(i);
+            }
+
+            List<Long> drained = new ArrayList<>();
+            int n = session.drain(drained::add, 3);
+
+            assertThat(n).isEqualTo(3);
+            assertThat(drained).containsExactly(1L, 2L, 3L);
+        }
+    }
+
+    @Test
+    void after_close_send_returns_false_poll_returns_null(final @TempDir Path tmp) {
+        var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
+        var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC);
+
+        session.close();
+        matching.close();
+
+        assertThat(session.send(99L)).isFalse();
+        assertThat(matching.send(99L)).isFalse();
+        assertThat(session.poll()).isNull();
+        assertThat(matching.poll()).isNull();
+    }
+
+    @Test
+    void bidirectional_send_and_receive_in_one_session(final @TempDir Path tmp) {
+        try (var session = new ChronicleQueueTransport<>(tmp, LONG_CODEC);
+             var matching = new ChronicleQueueTransportMatchingSide<>(tmp, LONG_CODEC)) {
+
+            // Session sends commands
+            session.send(10L);
+            session.send(20L);
+
+            // Matching reads commands and sends events back
+            assertThat(matching.poll()).isEqualTo(10L);
+            assertThat(matching.poll()).isEqualTo(20L);
+            matching.send(100L);
+            matching.send(200L);
+
+            // Session reads events
+            assertThat(session.poll()).isEqualTo(100L);
+            assertThat(session.poll()).isEqualTo(200L);
+        }
+    }
+}

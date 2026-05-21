@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>FirmOpenOrderTracker.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">FirmOpenOrderTracker.java</span></div><h1>FirmOpenOrderTracker.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import org.jspecify.annotations.Nullable;
+
+/// Rule N-2F: per-firm aggregate open exposure tracker.
+///
+/// Holds a running sum of notional across all sessions in the firm. Cross-session writes
+/// require synchronization: `synchronized (record)` on the per-firm record.
+///
+/// Thread safety: cross-session access via per-record synchronization.
+public final class FirmOpenOrderTracker {
+
+<span class="fc" id="L16">    private final Map&lt;Integer, FirmExposureRecord&gt; byFirmId = new HashMap&lt;&gt;();</span>
+    private final Map&lt;Integer, Long&gt; firmExposureLimits;
+
+    /// Creates a tracker with the given per-firm exposure limits.
+    ///
+    /// @param firmExposureLimitsArg map of firmId to maximum open exposure; empty = no limits configured
+<span class="fc" id="L22">    public FirmOpenOrderTracker(final @Nullable Map&lt;Integer, Long&gt; firmExposureLimitsArg) {</span>
+<span class="fc bfc" id="L23" title="All 2 branches covered.">        this.firmExposureLimits = firmExposureLimitsArg != null ? firmExposureLimitsArg : Map.of();</span>
+<span class="fc" id="L24">    }</span>
+
+    /// Attempts to add notional exposure for the firm. Returns `false` if the firm exposure
+    /// limit would be breached.
+    ///
+    /// @param firmId the firm identifier
+    /// @param notional the notional value to add
+    /// @return `true` if within limits and added; `false` if breached
+    public boolean tryAddOrder(final int firmId, final long notional) {
+<span class="fc bfc" id="L33" title="All 2 branches covered.">        if (firmId == 0) {</span>
+<span class="fc" id="L34">            return true;</span>
+        }
+<span class="fc" id="L36">        FirmExposureRecord record = getOrCreate(firmId);</span>
+<span class="fc" id="L37">        long limit = firmExposureLimits.getOrDefault(firmId, -1L);</span>
+<span class="fc" id="L38">        synchronized (record) {</span>
+<span class="fc bfc" id="L39" title="All 4 branches covered.">            if (limit &gt; 0 &amp;&amp; record.runningSum + notional &gt; limit) {</span>
+<span class="fc" id="L40">                return false;</span>
+            }
+<span class="fc" id="L42">            record.runningSum += notional;</span>
+<span class="fc" id="L43">        }</span>
+<span class="fc" id="L44">        return true;</span>
+    }
+
+    /// Removes notional exposure for the firm (on fill, cancel, or expire).
+    ///
+    /// @param firmId the firm identifier
+    /// @param notional the notional value to release
+    public void removeOrder(final int firmId, final long notional) {
+<span class="fc bfc" id="L52" title="All 2 branches covered.">        if (firmId == 0) {</span>
+<span class="fc" id="L53">            return;</span>
+        }
+<span class="fc" id="L55">        FirmExposureRecord record = byFirmId.get(firmId);</span>
+<span class="pc bpc" id="L56" title="1 of 2 branches missed.">        if (record != null) {</span>
+<span class="fc" id="L57">            synchronized (record) {</span>
+<span class="fc" id="L58">                record.runningSum = Math.max(0, record.runningSum - notional);</span>
+<span class="fc" id="L59">            }</span>
+        }
+<span class="fc" id="L61">    }</span>
+
+    /// Attempts a replace: checks the delta exposure.
+    ///
+    /// @param firmId the firm identifier
+    /// @param oldNotional the notional value of the original order
+    /// @param newNotional the notional value of the replacement order
+    /// @return `true` if within limits after the delta; `false` if breached
+    public boolean tryReplaceOrder(final int firmId, final long oldNotional, final long newNotional) {
+<span class="fc bfc" id="L70" title="All 2 branches covered.">        if (firmId == 0) {</span>
+<span class="fc" id="L71">            return true;</span>
+        }
+<span class="fc" id="L73">        FirmExposureRecord record = getOrCreate(firmId);</span>
+<span class="fc" id="L74">        long limit = firmExposureLimits.getOrDefault(firmId, -1L);</span>
+<span class="fc" id="L75">        long delta = newNotional - oldNotional;</span>
+<span class="fc" id="L76">        synchronized (record) {</span>
+<span class="pc bpc" id="L77" title="1 of 4 branches missed.">            if (limit &gt; 0 &amp;&amp; record.runningSum + delta &gt; limit) {</span>
+<span class="fc" id="L78">                return false;</span>
+            }
+<span class="fc" id="L80">            record.runningSum += delta;</span>
+<span class="fc" id="L81">        }</span>
+<span class="fc" id="L82">        return true;</span>
+    }
+
+    private FirmExposureRecord getOrCreate(final int firmId) {
+<span class="fc" id="L86">        return byFirmId.computeIfAbsent(firmId, k -&gt; new FirmExposureRecord());</span>
+    }
+
+<span class="fc" id="L89">    static final class FirmExposureRecord {</span>
+        private long runningSum;
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

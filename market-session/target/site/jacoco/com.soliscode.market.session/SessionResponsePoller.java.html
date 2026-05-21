@@ -1,0 +1,321 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SessionResponsePoller.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">SessionResponsePoller.java</span></div><h1>SessionResponsePoller.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.util.Map;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.Transport;
+
+/// Background thread that drains matching engine responses from the shared
+/// event queue and dispatches them to the correct `SessionHandler`.
+///
+/// For disconnected sessions with pending CancelAll, the poller clears
+/// the pending registry as cancellation events arrive, unblocking reconnection.
+public class SessionResponsePoller implements Runnable {
+
+<span class="fc" id="L24">    private static final Logger log = LoggerFactory.getLogger(SessionResponsePoller.class);</span>
+
+    private final Map&lt;Integer, SessionHandler&gt; activeSessions;
+    private final Transport&lt;MatchingCommand, MatchingEvent&gt; sharedTransport;
+    private final PendingCancelAllRegistry pendingCancelAllRegistry;
+    /// Single-threaded coordinator that pairs aggressor + passive fill events
+    /// across `SessionHandler` boundaries for drop-copy fan-out. Nullable
+    /// — when drop copy is disabled the coordinator is omitted entirely.
+    private final TradePairingCoordinator tradePairingCoordinator;
+    /// Releases open-order exposure on terminal events. Nullable — when risk
+    /// beans are absent (should not happen after Phase B.1 but kept defensive).
+    private final ExposureReleaseHandler exposureReleaseHandler;
+    /// Updates PositionStore and DailyVolumeStore on every fill. Nullable.
+    private final PositionFillHandler positionFillHandler;
+    /// Cache that mirrors per-instrument [TradingState] /
+    /// [AuctionSubPhase] / auction-uncross deadline observed by the
+    /// session layer. Updated from PHASE_CHANGE events emitted by the
+    /// matching layer (Feature 035 / TD-20). May be null in tests.
+    private final @Nullable SessionTradingStateCache sessionTradingStateCache;
+    /// Order-context store consulted by the cross-process restart
+    /// fallback in `routeToSession`. When a `MatchingEvent` carries
+    /// an orderId whose encoded sessionId no longer resolves to an
+    /// active handler (e.g. the participant reconnected after a
+    /// process restart and was assigned a fresh sessionId), the
+    /// poller looks up the surviving `MutableOrderContext` here to
+    /// recover the participant's `senderCompID`. Nullable — older
+    /// callers and unit tests omit it; when null the fallback is
+    /// skipped. See ADR 020.
+    private final @Nullable OrderContextStore orderContextStore;
+    /// Session registry consulted by the cross-process restart
+    /// fallback to map the recovered `senderCompID` back to the
+    /// live integer `sessionId` allocated at the participant's
+    /// fresh logon. Nullable for the same reason as
+    /// `orderContextStore`. See ADR 020.
+    private final @Nullable SessionRegistry sessionRegistry;
+<span class="fc" id="L59">    private volatile boolean running = true;</span>
+    private volatile boolean paused;
+    private @Nullable Thread thread;
+
+    /// Creates a response poller for the given shared transport.
+    ///
+    /// @param activeSessionsArg maps sessionId to handler
+    /// @param sharedTransportArg the shared event transport to drain
+    /// @param pendingCancelAllRegistryArg pending CancelAll registry
+    /// @param tradePairingCoordinatorArg drop-copy pairing coordinator
+    /// @param exposureReleaseHandlerArg exposure release handler
+    /// @param positionFillHandlerArg position fill handler
+    public SessionResponsePoller(
+            final Map&lt;Integer, SessionHandler&gt; activeSessionsArg,
+            final Transport&lt;MatchingCommand, MatchingEvent&gt; sharedTransportArg,
+            final PendingCancelAllRegistry pendingCancelAllRegistryArg,
+            final TradePairingCoordinator tradePairingCoordinatorArg,
+            final ExposureReleaseHandler exposureReleaseHandlerArg,
+            final PositionFillHandler positionFillHandlerArg) {
+<span class="nc" id="L78">        this(activeSessionsArg, sharedTransportArg, pendingCancelAllRegistryArg,</span>
+                tradePairingCoordinatorArg, exposureReleaseHandlerArg, positionFillHandlerArg,
+                null, null, null);
+<span class="nc" id="L81">    }</span>
+
+    /// Feature 035 constructor variant accepting the
+    /// [SessionTradingStateCache] so PHASE_CHANGE events from the
+    /// matching layer keep the session-side cache in sync. Pre-existing
+    /// constructors delegate here with `sessionTradingStateCache=null`.
+    ///
+    /// @param activeSessionsArg maps sessionId to handler
+    /// @param sharedTransportArg the shared event transport to drain
+    /// @param pendingCancelAllRegistryArg pending CancelAll registry
+    /// @param tradePairingCoordinatorArg drop-copy pairing coordinator
+    /// @param exposureReleaseHandlerArg exposure release handler
+    /// @param positionFillHandlerArg position fill handler
+    /// @param sessionTradingStateCacheArg session-side phase cache (null
+    ///        disables PHASE_CHANGE consumption)
+    public SessionResponsePoller(
+            final Map&lt;Integer, SessionHandler&gt; activeSessionsArg,
+            final Transport&lt;MatchingCommand, MatchingEvent&gt; sharedTransportArg,
+            final PendingCancelAllRegistry pendingCancelAllRegistryArg,
+            final TradePairingCoordinator tradePairingCoordinatorArg,
+            final ExposureReleaseHandler exposureReleaseHandlerArg,
+            final PositionFillHandler positionFillHandlerArg,
+            final @Nullable SessionTradingStateCache sessionTradingStateCacheArg) {
+<span class="nc" id="L104">        this(activeSessionsArg, sharedTransportArg, pendingCancelAllRegistryArg,</span>
+                tradePairingCoordinatorArg, exposureReleaseHandlerArg, positionFillHandlerArg,
+                sessionTradingStateCacheArg, null, null);
+<span class="nc" id="L107">    }</span>
+
+    /// ADR 020 constructor — accepts the `OrderContextStore` and
+    /// `SessionRegistry` references the cross-process restart
+    /// fallback needs in `routeToSession`. Pre-existing constructors
+    /// delegate here with both null, so callers that do not want the
+    /// fallback (older Spring profiles, unit tests) preserve the
+    /// original behaviour. When either reference is null at runtime
+    /// the fallback is skipped.
+    ///
+    /// @param activeSessionsArg maps sessionId to handler
+    /// @param sharedTransportArg the shared event transport to drain
+    /// @param pendingCancelAllRegistryArg pending CancelAll registry
+    /// @param tradePairingCoordinatorArg drop-copy pairing coordinator
+    /// @param exposureReleaseHandlerArg exposure release handler
+    /// @param positionFillHandlerArg position fill handler
+    /// @param sessionTradingStateCacheArg session-side phase cache
+    /// @param orderContextStoreArg order-context store for the
+    ///        senderCompID-keyed fallback (null disables fallback)
+    /// @param sessionRegistryArg session registry for participant→
+    ///        sessionId resolution (null disables fallback)
+    public SessionResponsePoller(
+            final Map&lt;Integer, SessionHandler&gt; activeSessionsArg,
+            final Transport&lt;MatchingCommand, MatchingEvent&gt; sharedTransportArg,
+            final PendingCancelAllRegistry pendingCancelAllRegistryArg,
+            final TradePairingCoordinator tradePairingCoordinatorArg,
+            final ExposureReleaseHandler exposureReleaseHandlerArg,
+            final PositionFillHandler positionFillHandlerArg,
+            final @Nullable SessionTradingStateCache sessionTradingStateCacheArg,
+            final @Nullable OrderContextStore orderContextStoreArg,
+<span class="fc" id="L137">            final @Nullable SessionRegistry sessionRegistryArg) {</span>
+<span class="fc" id="L138">        this.activeSessions = activeSessionsArg;</span>
+<span class="fc" id="L139">        this.sharedTransport = sharedTransportArg;</span>
+<span class="fc" id="L140">        this.pendingCancelAllRegistry = pendingCancelAllRegistryArg;</span>
+<span class="fc" id="L141">        this.tradePairingCoordinator = tradePairingCoordinatorArg;</span>
+<span class="fc" id="L142">        this.exposureReleaseHandler = exposureReleaseHandlerArg;</span>
+<span class="fc" id="L143">        this.positionFillHandler = positionFillHandlerArg;</span>
+<span class="fc" id="L144">        this.sessionTradingStateCache = sessionTradingStateCacheArg;</span>
+<span class="fc" id="L145">        this.orderContextStore = orderContextStoreArg;</span>
+<span class="fc" id="L146">        this.sessionRegistry = sessionRegistryArg;</span>
+<span class="fc" id="L147">    }</span>
+
+    /// Starts the background poller thread.
+    public void start() {
+<span class="nc" id="L151">        thread = new Thread(this, &quot;session-response-poller&quot;);</span>
+<span class="nc" id="L152">        thread.setDaemon(true);</span>
+<span class="nc" id="L153">        thread.start();</span>
+<span class="nc" id="L154">        log.info(&quot;SessionResponsePoller started&quot;);</span>
+<span class="nc" id="L155">    }</span>
+
+    /// Stops the poller thread and waits for termination.
+    public void stop() {
+<span class="nc" id="L159">        running = false;</span>
+<span class="nc bnc" id="L160" title="All 2 branches missed.">        if (thread != null) {</span>
+<span class="nc" id="L161">            thread.interrupt();</span>
+            try {
+<span class="nc" id="L163">                thread.join(5000);</span>
+<span class="nc" id="L164">            } catch (InterruptedException e) {</span>
+<span class="nc" id="L165">                Thread.currentThread().interrupt();</span>
+<span class="nc" id="L166">            }</span>
+<span class="nc" id="L167">            thread = null;</span>
+        }
+<span class="nc" id="L169">        log.info(&quot;SessionResponsePoller stopped&quot;);</span>
+<span class="nc" id="L170">    }</span>
+
+    /// Pauses event processing. The poller thread spins idle
+    /// until `resume()` is called. Used by `TestResetService`
+    /// to safely clear state without racing with event delivery.
+    public void pause() {
+<span class="nc" id="L176">        paused = true;</span>
+<span class="nc" id="L177">    }</span>
+
+    /// Resumes event processing after a `pause()`.
+    public void resume() {
+<span class="nc" id="L181">        paused = false;</span>
+<span class="nc" id="L182">    }</span>
+
+    @Override
+    public void run() {
+<span class="nc bnc" id="L186" title="All 2 branches missed.">        while (running) {</span>
+            try {
+<span class="nc bnc" id="L188" title="All 2 branches missed.">                if (paused) {</span>
+<span class="nc" id="L189">                    Thread.onSpinWait();</span>
+<span class="nc" id="L190">                    continue;</span>
+                }
+<span class="nc" id="L192">                MatchingEvent event = sharedTransport.poll();</span>
+<span class="nc bnc" id="L193" title="All 2 branches missed.">                if (event != null) {</span>
+<span class="nc" id="L194">                    routeToSession(event);</span>
+                } else {
+<span class="nc" id="L196">                    Thread.onSpinWait();</span>
+                }
+<span class="nc" id="L198">            } catch (Exception e) {</span>
+<span class="nc" id="L199">                log.warn(</span>
+                        &quot;Error processing event in poller&quot;, e);
+<span class="nc" id="L201">            }</span>
+        }
+<span class="nc" id="L203">    }</span>
+
+    // Package-private for direct unit-test access to the routing
+    // logic without spinning up the poller thread.
+    void routeToSession(final MatchingEvent event) {
+        // Feature 035 / TD-20 — PHASE_CHANGE events arrive on the same
+        // shared transport. Decode and update the session-side cache,
+        // then short-circuit (no per-session ExecutionReport routing).
+<span class="pc bpc" id="L211" title="1 of 2 branches missed.">        if (event.eventType() == EventType.PHASE_CHANGE.wireValue()) {</span>
+<span class="nc" id="L212">            handlePhaseChange(event);</span>
+<span class="nc" id="L213">            return;</span>
+        }
+<span class="fc" id="L215">        int sessionId = (int) (event.orderId() &gt;&gt;&gt; 48);</span>
+<span class="fc" id="L216">        SessionHandler handler = activeSessions.get(sessionId);</span>
+<span class="pc bpc" id="L217" title="1 of 6 branches missed.">        if (handler == null &amp;&amp; orderContextStore != null &amp;&amp; sessionRegistry != null) {</span>
+            // ADR 020 — cross-process restart fallback. The orderId
+            // upper bits encoded the sessionId allocated to the
+            // participant when the order was first submitted; after a
+            // process restart the participant logs back in under a
+            // fresh sessionId. Recover the participant's stable
+            // identity (senderCompID) from the surviving
+            // OrderContext, then resolve the live sessionId.
+<span class="fc" id="L225">            handler = resolveLiveHandler(event.orderId());</span>
+        }
+<span class="fc bfc" id="L227" title="All 2 branches covered.">        if (handler != null) {</span>
+<span class="fc" id="L228">            handler.processExecReport(event);</span>
+<span class="pc bpc" id="L229" title="1 of 2 branches missed.">        } else if (event.execType() == ExecType.CANCELLED.wireValue()) {</span>
+            // Session already disconnected. If this is a CancelAll response,
+            // clear the pending gate so the session can reconnect.
+<span class="nc" id="L232">            pendingCancelAllRegistry.decrementBySessionId(sessionId);</span>
+        }
+        // Drop-copy pairing — runs after session-handler routing so the primary
+        // ExecutionReport reaches the originating client first. The coordinator
+        // pairs both legs of cross-session fills, which the per-SessionHandler
+        // pairing in older revisions could not do (each handler only saw one
+        // leg). The poller is single-threaded so the coordinator's pending-pair
+        // state is safe without synchronization. See
+        // {@link TradePairingCoordinator} class javadoc for details.
+<span class="pc bpc" id="L241" title="1 of 2 branches missed.">        if (tradePairingCoordinator != null) {</span>
+<span class="fc" id="L242">            tradePairingCoordinator.onEvent(event);</span>
+        }
+        // Exposure release — runs after session-handler routing so the
+        // ExecutionReport is sent before the tracker state changes. The
+        // handler is single-threaded (same poller thread) so no locking.
+<span class="pc bpc" id="L247" title="1 of 2 branches missed.">        if (exposureReleaseHandler != null) {</span>
+<span class="fc" id="L248">            exposureReleaseHandler.onEvent(event);</span>
+        }
+        // Position + daily volume tracking — fires on every fill (partial
+        // and full), not just terminal events.
+<span class="pc bpc" id="L252" title="1 of 2 branches missed.">        if (positionFillHandler != null) {</span>
+<span class="fc" id="L253">            positionFillHandler.onEvent(event);</span>
+        }
+<span class="fc" id="L255">    }</span>
+
+    /// ADR 020 fallback — resolves the live `SessionHandler` for an
+    /// orderId whose encoded sessionId no longer maps to an active
+    /// session. Returns `null` when the order is not a known
+    /// restart-survivor (no `OrderContext`), the context predates
+    /// senderCompID-keyed ownership (no `senderCompID` field), or
+    /// the participant has not yet reconnected (`sessionIdForCompId`
+    /// returns `-1`).
+    ///
+    /// Allocation-free: uses existing `HashMap`/`Int2ObjectHashMap`
+    /// `get` calls and a single `String` reference comparison.
+    /// Called only on the slow path (encoded sessionId did not
+    /// resolve), so the steady-state hot path is unaffected.
+    private @Nullable SessionHandler resolveLiveHandler(final long orderId) {
+<span class="fc" id="L270">        OrderContextStore store = orderContextStore;</span>
+<span class="fc" id="L271">        SessionRegistry registry = sessionRegistry;</span>
+<span class="pc bpc" id="L272" title="2 of 4 branches missed.">        if (store == null || registry == null) {</span>
+<span class="nc" id="L273">            return null;</span>
+        }
+<span class="fc" id="L275">        MutableOrderContext ctx = store.findByOrderId(orderId);</span>
+<span class="pc bpc" id="L276" title="1 of 2 branches missed.">        if (ctx == null) {</span>
+<span class="nc" id="L277">            return null;</span>
+        }
+<span class="fc" id="L279">        String compId = ctx.senderCompID();</span>
+<span class="fc bfc" id="L280" title="All 2 branches covered.">        if (compId == null) {</span>
+<span class="fc" id="L281">            return null;</span>
+        }
+<span class="fc" id="L283">        int liveSessionId = registry.sessionIdForCompId(compId);</span>
+<span class="fc bfc" id="L284" title="All 2 branches covered.">        if (liveSessionId &lt; 0) {</span>
+<span class="fc" id="L285">            return null;</span>
+        }
+<span class="fc" id="L287">        return activeSessions.get(liveSessionId);</span>
+    }
+
+    /// Decodes a PHASE_CHANGE event and forwards it to the session
+    /// trading-state cache. Encoded by
+    /// `InstrumentProcessor.emitPhaseChange`:
+    ///   - `orderId` low 32 bits = `instrumentId`
+    ///   - `execType` = [TradingState] ordinal
+    ///   - `fillPrice` = [AuctionSubPhase] ordinal
+    ///   - `fillQuantity` = `auctionUncrossDeadlineNanos`
+    ///   - `executionTimestampNs` = transition wall-clock nanos
+    private void handlePhaseChange(final MatchingEvent event) {
+<span class="nc bnc" id="L299" title="All 2 branches missed.">        if (sessionTradingStateCache == null) {</span>
+<span class="nc" id="L300">            return;</span>
+        }
+<span class="nc" id="L302">        int instrumentId = (int) (event.orderId() &amp; 0xFFFF_FFFFL);</span>
+<span class="nc" id="L303">        int stateOrdinal = event.execType();</span>
+<span class="nc" id="L304">        int subPhaseOrdinal = (int) event.fillPrice();</span>
+<span class="nc" id="L305">        long deadlineNanos = event.fillQuantity();</span>
+<span class="nc" id="L306">        long transitionNanos = event.executionTimestampNs();</span>
+<span class="nc" id="L307">        TradingState state = TradingState.fromWireValue(stateOrdinal);</span>
+<span class="nc bnc" id="L308" title="All 2 branches missed.">        if (state == null) {</span>
+<span class="nc" id="L309">            log.warn(&quot;PHASE_CHANGE event with invalid TradingState wire value {}&quot;, stateOrdinal);</span>
+<span class="nc" id="L310">            return;</span>
+        }
+<span class="nc" id="L312">        AuctionSubPhase subPhase = AuctionSubPhase.fromWireValue(subPhaseOrdinal);</span>
+<span class="nc bnc" id="L313" title="All 2 branches missed.">        if (subPhase == null) {</span>
+<span class="nc" id="L314">            log.warn(&quot;PHASE_CHANGE event with invalid AuctionSubPhase wire value {}&quot;, subPhaseOrdinal);</span>
+<span class="nc" id="L315">            return;</span>
+        }
+<span class="nc" id="L317">        sessionTradingStateCache.updateFromPhaseChange(</span>
+                instrumentId, state, subPhase, deadlineNanos, transitionNanos);
+<span class="nc" id="L319">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

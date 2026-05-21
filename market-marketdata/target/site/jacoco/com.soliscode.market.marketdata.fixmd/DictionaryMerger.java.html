@@ -1,0 +1,191 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DictionaryMerger.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.fixmd</a> &gt; <span class="el_source">DictionaryMerger.java</span></div><h1>DictionaryMerger.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata.fixmd;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
+import javax.xml.transform.OutputKeys;
+import javax.xml.transform.Transformer;
+import javax.xml.transform.TransformerException;
+import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.dom.DOMSource;
+import javax.xml.transform.stream.StreamResult;
+
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+import org.xml.sax.SAXException;
+
+/// Boot-time-only FIX dictionary merger.
+///
+/// `identity` wraps a standalone base dictionary; `merge` combines a base + overlay
+/// per the F-038 §6.2 merge algorithm — every overlay tag must be additive (EXT-4
+/// disallows overrides). Validation:
+///
+///   - Malformed XML in either source raises `IllegalArgumentException` (mapped to
+///     the platform's DIC-2 boot-failure path by the caller).
+///   - Any tag in the overlay whose `number` already exists in the base raises
+///     `IllegalArgumentException` (EXT-4 tag-conflict).
+///
+/// This class is not on the matching dispatch hot path; allocation freely allowed.
+public final class DictionaryMerger {
+
+    private final DocumentBuilderFactory builderFactory;
+    private final TransformerFactory transformerFactory;
+
+<span class="fc" id="L44">    public DictionaryMerger() {</span>
+<span class="fc" id="L45">        this.builderFactory = DocumentBuilderFactory.newInstance();</span>
+        try {
+<span class="fc" id="L47">            this.builderFactory.setFeature(&quot;http://apache.org/xml/features/disallow-doctype-decl&quot;, true);</span>
+<span class="fc" id="L48">            this.builderFactory.setFeature(&quot;http://xml.org/sax/features/external-general-entities&quot;, false);</span>
+<span class="fc" id="L49">            this.builderFactory.setFeature(&quot;http://xml.org/sax/features/external-parameter-entities&quot;, false);</span>
+<span class="nc" id="L50">        } catch (ParserConfigurationException ex) {</span>
+<span class="nc" id="L51">            throw new IllegalStateException(&quot;DocumentBuilderFactory does not support secure-processing features&quot;, ex);</span>
+<span class="fc" id="L52">        }</span>
+<span class="fc" id="L53">        this.builderFactory.setXIncludeAware(false);</span>
+<span class="fc" id="L54">        this.builderFactory.setExpandEntityReferences(false);</span>
+<span class="fc" id="L55">        this.transformerFactory = TransformerFactory.newInstance();</span>
+<span class="fc" id="L56">    }</span>
+
+    /// Wraps a base-only dictionary without modification.
+    ///
+    /// @param base       the base dictionary XML stream
+    /// @param formatId   the plugin's `formatId`
+    /// @return a [MergedDictionaryXml] holding the base bytes
+    public MergedDictionaryXml identity(final InputStream base, final String formatId) {
+<span class="fc" id="L64">        Objects.requireNonNull(base, &quot;base&quot;);</span>
+<span class="fc" id="L65">        Objects.requireNonNull(formatId, &quot;formatId&quot;);</span>
+<span class="fc" id="L66">        final byte[] bytes = readAll(base);</span>
+<span class="fc" id="L67">        final Document doc = parse(bytes);</span>
+<span class="fc" id="L68">        final int tagCount = countFields(doc);</span>
+<span class="fc" id="L69">        return new MergedDictionaryXml(formatId, bytes, tagCount, 0, List.of());</span>
+    }
+
+    /// Merges an overlay dictionary into a base dictionary.
+    ///
+    /// @param base             the base dictionary XML stream
+    /// @param overlay          the overlay dictionary XML stream
+    /// @param overlayFormatId  the overlay plugin's `formatId`
+    /// @param baseFormatId     the base plugin's `formatId`
+    /// @return the merged dictionary
+    public MergedDictionaryXml merge(
+            final InputStream base,
+            final InputStream overlay,
+            final String overlayFormatId,
+            final String baseFormatId) {
+<span class="nc" id="L84">        Objects.requireNonNull(base, &quot;base&quot;);</span>
+<span class="nc" id="L85">        Objects.requireNonNull(overlay, &quot;overlay&quot;);</span>
+<span class="nc" id="L86">        Objects.requireNonNull(overlayFormatId, &quot;overlayFormatId&quot;);</span>
+<span class="nc" id="L87">        Objects.requireNonNull(baseFormatId, &quot;baseFormatId&quot;);</span>
+
+<span class="nc" id="L89">        final byte[] baseBytes = readAll(base);</span>
+<span class="nc" id="L90">        final byte[] overlayBytes = readAll(overlay);</span>
+<span class="nc" id="L91">        final Document baseDoc = parse(baseBytes);</span>
+<span class="nc" id="L92">        final Document overlayDoc = parse(overlayBytes);</span>
+
+<span class="nc" id="L94">        final int baseTagCount = countFields(baseDoc);</span>
+<span class="nc" id="L95">        final MergeResult result = applyOverlay(baseDoc, overlayDoc, overlayFormatId, baseFormatId);</span>
+
+<span class="nc" id="L97">        final byte[] mergedBytes = serialize(baseDoc);</span>
+<span class="nc" id="L98">        return new MergedDictionaryXml(overlayFormatId, mergedBytes,</span>
+<span class="nc" id="L99">                baseTagCount, result.overlayAddedTagCount(), result.appliedMessageExtensions());</span>
+    }
+
+    private static byte[] readAll(final InputStream in) {
+<span class="fc" id="L103">        final ByteArrayOutputStream out = new ByteArrayOutputStream();</span>
+<span class="fc" id="L104">        final byte[] buf = new byte[8192];</span>
+        int n;
+        try {
+<span class="fc bfc" id="L107" title="All 2 branches covered.">            while ((n = in.read(buf)) &gt; 0) {</span>
+<span class="fc" id="L108">                out.write(buf, 0, n);</span>
+            }
+<span class="nc" id="L110">        } catch (IOException ex) {</span>
+<span class="nc" id="L111">            throw new IllegalArgumentException(&quot;Failed to read dictionary XML&quot;, ex);</span>
+<span class="fc" id="L112">        }</span>
+<span class="pc bpc" id="L113" title="1 of 2 branches missed.">        if (out.size() == 0) {</span>
+<span class="nc" id="L114">            throw new IllegalArgumentException(&quot;Dictionary XML stream is empty&quot;);</span>
+        }
+<span class="fc" id="L116">        return out.toByteArray();</span>
+    }
+
+    private Document parse(final byte[] bytes) {
+        try {
+<span class="fc" id="L121">            final DocumentBuilder builder = builderFactory.newDocumentBuilder();</span>
+<span class="fc" id="L122">            return builder.parse(new ByteArrayInputStream(bytes));</span>
+<span class="fc" id="L123">        } catch (ParserConfigurationException | SAXException | IOException ex) {</span>
+<span class="fc" id="L124">            throw new IllegalArgumentException(&quot;Malformed dictionary XML&quot;, ex);</span>
+        }
+    }
+
+    private byte[] serialize(final Document doc) {
+        try {
+<span class="nc" id="L130">            final Transformer transformer = transformerFactory.newTransformer();</span>
+<span class="nc" id="L131">            transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, &quot;no&quot;);</span>
+<span class="nc" id="L132">            transformer.setOutputProperty(OutputKeys.ENCODING, &quot;UTF-8&quot;);</span>
+<span class="nc" id="L133">            final ByteArrayOutputStream out = new ByteArrayOutputStream();</span>
+<span class="nc" id="L134">            transformer.transform(new DOMSource(doc), new StreamResult(out));</span>
+<span class="nc" id="L135">            return out.toByteArray();</span>
+<span class="nc" id="L136">        } catch (TransformerException ex) {</span>
+<span class="nc" id="L137">            throw new IllegalStateException(&quot;Failed to serialize merged dictionary&quot;, ex);</span>
+        }
+    }
+
+    private static int countFields(final Document doc) {
+<span class="fc" id="L142">        final NodeList fields = doc.getElementsByTagName(&quot;field&quot;);</span>
+<span class="fc" id="L143">        return fields.getLength();</span>
+    }
+
+    private static MergeResult applyOverlay(
+            final Document baseDoc,
+            final Document overlayDoc,
+            final String overlayFormatId,
+            final String baseFormatId) {
+<span class="nc" id="L151">        final NodeList baseFields = baseDoc.getElementsByTagName(&quot;field&quot;);</span>
+<span class="nc" id="L152">        final HashSet&lt;Integer&gt; existingTags = new HashSet&lt;&gt;(baseFields.getLength());</span>
+<span class="nc bnc" id="L153" title="All 2 branches missed.">        for (int i = 0; i &lt; baseFields.getLength(); i++) {</span>
+<span class="nc" id="L154">            final Element fld = (Element) baseFields.item(i);</span>
+<span class="nc" id="L155">            existingTags.add(Integer.parseInt(fld.getAttribute(&quot;number&quot;)));</span>
+        }
+
+<span class="nc" id="L158">        final Element baseFieldsRoot = (Element) baseDoc.getElementsByTagName(&quot;fields&quot;).item(0);</span>
+<span class="nc bnc" id="L159" title="All 2 branches missed.">        if (baseFieldsRoot == null) {</span>
+<span class="nc" id="L160">            throw new IllegalArgumentException(&quot;Base dictionary missing &lt;fields&gt; root&quot;);</span>
+        }
+
+<span class="nc" id="L163">        int added = 0;</span>
+<span class="nc" id="L164">        final NodeList overlayFields = overlayDoc.getElementsByTagName(&quot;field&quot;);</span>
+<span class="nc bnc" id="L165" title="All 2 branches missed.">        for (int i = 0; i &lt; overlayFields.getLength(); i++) {</span>
+<span class="nc" id="L166">            final Element fld = (Element) overlayFields.item(i);</span>
+<span class="nc" id="L167">            final int tag = Integer.parseInt(fld.getAttribute(&quot;number&quot;));</span>
+<span class="nc bnc" id="L168" title="All 2 branches missed.">            if (existingTags.contains(tag)) {</span>
+<span class="nc" id="L169">                throw new IllegalArgumentException(</span>
+                        &quot;Overlay '&quot; + overlayFormatId + &quot;' redefines tag &quot; + tag
+                                + &quot; already present in base '&quot; + baseFormatId + &quot;' (EXT-4)&quot;);
+            }
+<span class="nc" id="L173">            final Element imported = (Element) baseDoc.importNode(fld, true);</span>
+<span class="nc" id="L174">            baseFieldsRoot.appendChild(imported);</span>
+<span class="nc" id="L175">            existingTags.add(tag);</span>
+<span class="nc" id="L176">            added++;</span>
+        }
+
+<span class="nc" id="L179">        final List&lt;String&gt; applied = new ArrayList&lt;&gt;();</span>
+<span class="nc" id="L180">        final NodeList overlayMsgs = overlayDoc.getElementsByTagName(&quot;message&quot;);</span>
+<span class="nc bnc" id="L181" title="All 2 branches missed.">        for (int i = 0; i &lt; overlayMsgs.getLength(); i++) {</span>
+<span class="nc" id="L182">            final Element msg = (Element) overlayMsgs.item(i);</span>
+<span class="nc" id="L183">            applied.add(msg.getAttribute(&quot;name&quot;));</span>
+        }
+
+<span class="nc" id="L186">        return new MergeResult(added, applied);</span>
+    }
+
+<span class="nc" id="L189">    private record MergeResult(int overlayAddedTagCount, List&lt;String&gt; appliedMessageExtensions) { }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>PreTradeFeature.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api.features</a> &gt; <span class="el_source">PreTradeFeature.java</span></div><h1>PreTradeFeature.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api.features;
+
+/// Pre-trade behaviours. Disabling a value silently skips the
+/// corresponding engine step — there is no participant-visible reject
+/// (Rule R-06).
+///
+/// See `docs/system-design/features/034-feature-catalog/requirements.md` §2.11.
+<span class="fc" id="L8">public enum PreTradeFeature implements CatalogValue {</span>
+<span class="fc" id="L9">    /// SMP — cancel aggressor / cancel resting / cancel both on a</span>
+    /// self-trade detected by `SelfMatchPreventionID (tag 7928)`.
+<span class="fc" id="L11">    SELF_MATCH_PREVENTION(new FeatureStatus.Unimplemented(&quot;T-0027&quot;)),</span>
+<span class="fc" id="L12">    /// Reg-SHO uptick rule on short sells. Requires SELL_SHORT.</span>
+<span class="fc" id="L13">    SHORT_SALE_PRICE_TEST(new FeatureStatus.Unimplemented(&quot;T-0026&quot;)),</span>
+<span class="fc" id="L14">    /// Per-instrument price collar / band check.</span>
+<span class="fc" id="L15">    PRICE_BAND(FeatureStatus.implemented()),</span>
+<span class="fc" id="L16">    /// Position limits (Feature 018).</span>
+<span class="fc" id="L17">    POSITION_LIMITS(FeatureStatus.implemented()),</span>
+<span class="fc" id="L18">    /// Daily volume limits (Feature 018).</span>
+<span class="fc" id="L19">    DAILY_VOLUME_LIMITS(FeatureStatus.implemented()),</span>
+<span class="fc" id="L20">    /// Open exposure limits (Feature 018).</span>
+<span class="fc" id="L21">    OPEN_EXPOSURE_LIMITS(FeatureStatus.implemented()),</span>
+<span class="fc" id="L22">    /// Per-session and per-firm rate limiting (Feature 027).</span>
+<span class="fc" id="L23">    RATE_LIMITING(FeatureStatus.implemented()),</span>
+<span class="fc" id="L24">    /// Duplicate `ClOrdID` detection per session (Feature 005, Rule D-1).</span>
+<span class="fc" id="L25">    DUPLICATE_CLORDID_CHECK(FeatureStatus.implemented()),</span>
+<span class="fc" id="L26">    /// Firm-level wash-trade prevention (cross-session same-firm SMP).</span>
+    /// Requires SELF_MATCH_PREVENTION.
+<span class="fc" id="L28">    WASH_TRADE_PREVENTION(new FeatureStatus.Unimplemented(&quot;T-0027&quot;));</span>
+
+    private final FeatureStatus status;
+
+<span class="fc" id="L32">    PreTradeFeature(final FeatureStatus statusArg) {</span>
+<span class="fc" id="L33">        this.status = statusArg;</span>
+<span class="fc" id="L34">    }</span>
+
+    @Override
+    public FeatureStatus status() {
+<span class="fc" id="L38">        return status;</span>
+    }
+
+    @Override
+    public FeatureCategory category() {
+<span class="fc" id="L43">        return FeatureCategory.PRE_TRADE;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

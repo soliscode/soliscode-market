@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>TifFeature.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api.features</a> &gt; <span class="el_source">TifFeature.java</span></div><h1>TifFeature.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api.features;
+
+/// `TimeInForce` (tag 59) values. Disabled values reject with
+/// `OrdRejReason=8 (UnknownOrInvalidTimeInForce)`.
+///
+/// See `docs/system-design/features/034-feature-catalog/requirements.md` §2.2.
+<span class="fc" id="L7">public enum TifFeature implements CatalogValue {</span>
+<span class="fc" id="L8">    /// Day order — cancelled at market close.</span>
+<span class="fc" id="L9">    DAY(FeatureStatus.implemented()),</span>
+<span class="fc" id="L10">    /// Good Till Cancel — survives across business days. Requires LIMIT.</span>
+<span class="fc" id="L11">    GTC(FeatureStatus.implemented()),</span>
+<span class="fc" id="L12">    /// Immediate Or Cancel — match what's available, cancel residual.</span>
+<span class="fc" id="L13">    IOC(FeatureStatus.implemented()),</span>
+<span class="fc" id="L14">    /// Fill Or Kill — match in full or cancel everything.</span>
+<span class="fc" id="L15">    FOK(FeatureStatus.implemented()),</span>
+<span class="fc" id="L16">    /// Good Till Date — cancelled at the specified date. Requires LIMIT.</span>
+<span class="fc" id="L17">    GTD(FeatureStatus.implemented()),</span>
+<span class="fc" id="L18">    /// At The Opening — auction TIF; participates in the opening cross.</span>
+<span class="fc" id="L19">    OPG(FeatureStatus.implemented()),</span>
+<span class="fc" id="L20">    /// At The Close — auction TIF; participates in the closing cross.</span>
+<span class="fc" id="L21">    CLO(FeatureStatus.implemented()),</span>
+<span class="fc" id="L22">    /// Good Till Crossing — reserved for future use.</span>
+<span class="fc" id="L23">    GTX(new FeatureStatus.Unimplemented(&quot;T-0025&quot;));</span>
+
+    private final FeatureStatus status;
+
+<span class="fc" id="L27">    TifFeature(final FeatureStatus statusArg) {</span>
+<span class="fc" id="L28">        this.status = statusArg;</span>
+<span class="fc" id="L29">    }</span>
+
+    @Override
+    public FeatureStatus status() {
+<span class="fc" id="L33">        return status;</span>
+    }
+
+    @Override
+    public FeatureCategory category() {
+<span class="fc" id="L38">        return FeatureCategory.TIME_IN_FORCE;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

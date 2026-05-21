@@ -1,0 +1,338 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminConfigRestController.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-admin</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.admin.config</a> &gt; <span class="el_source">AdminConfigRestController.java</span></div><h1>AdminConfigRestController.java</h1><pre class="source lang-java linenums">package com.soliscode.market.admin.config;
+
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import jakarta.servlet.http.HttpServletRequest;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.soliscode.market.admin.AdminApiKeyFilter;
+import com.soliscode.market.api.ConfigKey;
+import com.soliscode.market.api.ConfigValidationException;
+import com.soliscode.market.api.Mutability;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.SystemConfigService;
+
+import io.micrometer.core.instrument.MeterRegistry;
+
+/// Typed-key admin REST controller for Feature 031 Phase 2.
+///
+/// Exposes `PUT /admin/config/{key}` accepting a JSON body
+/// `{&quot;value&quot;: &lt;typed&gt;, &quot;reason&quot;: &quot;...&quot;}` and `DELETE /admin/config/{key}`
+/// with JSON body `{&quot;reason&quot;: &quot;...&quot;}`. Both resolve the key through
+/// `SystemConfigService.catalog()`, parse the value per `key.type()`,
+/// then call `set(...)` / `reset(...)`.
+///
+/// The legacy `PUT /admin/config/{key}?value=X` handler on
+/// `AdminRestController` remains for backwards compatibility with
+/// pre-Feature-031 callers; the two paths are disambiguated by the
+/// `consumes = application/json` attribute here.
+///
+/// Response codes:
+/// - 200 OK — applied
+/// - 202 ACCEPTED — accepted but deferred to next scheduled boundary event
+/// - 400 BAD_REQUEST — missing reason, malformed body, unknown key,
+///   validator rejection (body includes `code` + `reason`)
+/// - 403 FORBIDDEN — principal lacks `ConfigKey.requiredRole`
+/// - 422 UNPROCESSABLE_ENTITY — key is `Mutability.IMMUTABLE`
+/// - 504 GATEWAY_TIMEOUT — broadcast publish did not complete within
+///   the configured timeout (Topology B/C only)
+///
+/// Micrometer: records `admin.config.mutations` tagged by `key` and `outcome`
+/// (success, deferred, rejected, immutable, timeout, error).
+@RestController
+@RequestMapping(&quot;/admin&quot;)
+public class AdminConfigRestController {
+
+<span class="fc" id="L68">    private static final Logger log = LoggerFactory.getLogger(</span>
+            AdminConfigRestController.class);
+
+    private static final long DEFAULT_TIMEOUT_MS = 5_000L;
+
+    private static final String METRIC_MUTATIONS = &quot;admin.config.mutations&quot;;
+
+    private final SystemConfigService systemConfigService;
+    private final long timeoutMs;
+    private final @Nullable MeterRegistry meterRegistry;
+
+    /// Creates the controller with the given service and default timeout.
+    ///
+    /// @param systemConfigServiceArg the typed-key service
+    public AdminConfigRestController(final SystemConfigService systemConfigServiceArg) {
+<span class="nc" id="L83">        this(systemConfigServiceArg, DEFAULT_TIMEOUT_MS, null);</span>
+<span class="nc" id="L84">    }</span>
+
+    /// Creates the controller with Micrometer support.
+    ///
+    /// @param systemConfigServiceArg the typed-key service
+    /// @param meterRegistryArg       Micrometer registry for mutation counters
+    public AdminConfigRestController(final SystemConfigService systemConfigServiceArg,
+                                     final MeterRegistry meterRegistryArg) {
+<span class="nc" id="L92">        this(systemConfigServiceArg, DEFAULT_TIMEOUT_MS, meterRegistryArg);</span>
+<span class="nc" id="L93">    }</span>
+
+    /// Creates the controller with an overridden timeout (tests).
+    ///
+    /// @param systemConfigServiceArg the typed-key service
+    /// @param timeoutMsArg           wait bound for `set`/`reset` completion
+    public AdminConfigRestController(final SystemConfigService systemConfigServiceArg,
+                                     final long timeoutMsArg) {
+<span class="fc" id="L101">        this(systemConfigServiceArg, timeoutMsArg, null);</span>
+<span class="fc" id="L102">    }</span>
+
+    /// Full constructor used by tests and Spring wiring.
+    ///
+    /// @param systemConfigServiceArg the typed-key service
+    /// @param timeoutMsArg           wait bound for `set`/`reset` completion
+    /// @param meterRegistryArg       Micrometer registry, or null to disable metrics
+    public AdminConfigRestController(final SystemConfigService systemConfigServiceArg,
+                                     final long timeoutMsArg,
+<span class="fc" id="L111">                                     final @Nullable MeterRegistry meterRegistryArg) {</span>
+<span class="fc" id="L112">        this.systemConfigService = systemConfigServiceArg;</span>
+<span class="fc" id="L113">        this.timeoutMs = timeoutMsArg;</span>
+<span class="fc" id="L114">        this.meterRegistry = meterRegistryArg;</span>
+<span class="fc" id="L115">    }</span>
+
+    /// Lists all registered config keys with their current values.
+    ///
+    /// @return 200 with `{&quot;keys&quot;: [{name, type, mutability, takesEffect, requiredRole, currentValue}, ...] }`
+    @GetMapping(value = &quot;/config&quot;, produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity&lt;?&gt; listConfig() {
+<span class="fc" id="L122">        List&lt;Map&lt;String, Object&gt;&gt; entries = systemConfigService.catalog().all().stream()</span>
+<span class="fc" id="L123">                .sorted(Comparator.comparing(ConfigKey::name))</span>
+<span class="fc" id="L124">                .map(this::keyEntry)</span>
+<span class="fc" id="L125">                .toList();</span>
+<span class="fc" id="L126">        return ResponseEntity.ok(Map.of(&quot;keys&quot;, entries));</span>
+    }
+
+    /// Returns the current value for a single config key.
+    ///
+    /// @param key the dotted-path key name
+    /// @return 200 with `{name, type, mutability, takesEffect, requiredRole, currentValue}`
+    ///         or 404 if the key is not registered
+    @GetMapping(value = &quot;/config/{key}&quot;, produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity&lt;?&gt; getConfig(final @PathVariable String key) {
+<span class="fc" id="L136">        Optional&lt;ConfigKey&lt;?&gt;&gt; maybeKey = systemConfigService.catalog().find(key);</span>
+<span class="fc bfc" id="L137" title="All 2 branches covered.">        if (maybeKey.isEmpty()) {</span>
+<span class="fc" id="L138">            return ResponseEntity.status(404).body(Map.of(</span>
+                    &quot;code&quot;, &quot;UNKNOWN_KEY&quot;,
+                    &quot;reason&quot;, &quot;no ConfigKey registered for '&quot; + key + &quot;'&quot;));
+        }
+<span class="fc" id="L142">        return ResponseEntity.ok(keyEntry(maybeKey.get()));</span>
+    }
+
+    private &lt;T&gt; Map&lt;String, Object&gt; keyEntry(final ConfigKey&lt;T&gt; key) {
+<span class="fc" id="L146">        Map&lt;String, Object&gt; entry = new LinkedHashMap&lt;&gt;();</span>
+<span class="fc" id="L147">        entry.put(&quot;name&quot;, key.name());</span>
+<span class="fc" id="L148">        entry.put(&quot;type&quot;, key.type().getSimpleName());</span>
+<span class="fc" id="L149">        entry.put(&quot;mutability&quot;, key.mutability().name());</span>
+<span class="fc" id="L150">        entry.put(&quot;takesEffect&quot;, key.takesEffect().name());</span>
+<span class="fc" id="L151">        entry.put(&quot;requiredRole&quot;, key.requiredRole().toString());</span>
+<span class="fc" id="L152">        entry.put(&quot;currentValue&quot;, systemConfigService.get(key));</span>
+<span class="fc" id="L153">        return entry;</span>
+    }
+
+    /// Typed set endpoint — JSON body only.
+    ///
+    /// @param key     the dotted-path key name
+    /// @param body    `{&quot;value&quot;: &lt;typed&gt;, &quot;reason&quot;: &quot;...&quot;}`
+    /// @param request the servlet request (for principal lookup)
+    /// @return the structured response
+    @PutMapping(
+            value = &quot;/config/{key}&quot;,
+            consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity&lt;?&gt; updateConfigTyped(
+            final @PathVariable String key,
+            final @RequestBody JsonNode body,
+            final HttpServletRequest request) {
+<span class="fc" id="L169">        Principal principal = resolvePrincipal(request);</span>
+<span class="fc" id="L170">        Optional&lt;ConfigKey&lt;?&gt;&gt; maybeKey = systemConfigService.catalog().find(key);</span>
+<span class="fc bfc" id="L171" title="All 2 branches covered.">        if (maybeKey.isEmpty()) {</span>
+<span class="fc" id="L172">            return ResponseEntity.badRequest().body(Map.of(</span>
+                    &quot;code&quot;, &quot;UNKNOWN_KEY&quot;,
+                    &quot;reason&quot;, &quot;no ConfigKey registered for '&quot; + key + &quot;'&quot;));
+        }
+<span class="fc" id="L176">        ConfigKey&lt;?&gt; cfgKey = maybeKey.get();</span>
+<span class="fc bfc" id="L177" title="All 2 branches covered.">        if (cfgKey.mutability() == Mutability.IMMUTABLE) {</span>
+<span class="fc" id="L178">            recordMutation(cfgKey.name(), &quot;immutable&quot;);</span>
+<span class="fc" id="L179">            return ResponseEntity.unprocessableEntity().body(Map.of(</span>
+                    &quot;code&quot;, &quot;IMMUTABLE&quot;,
+<span class="fc" id="L181">                    &quot;reason&quot;, &quot;key &quot; + cfgKey.name() + &quot; is IMMUTABLE — restart required&quot;));</span>
+        }
+<span class="pc bpc" id="L183" title="1 of 4 branches missed.">        String reason = body != null &amp;&amp; body.hasNonNull(&quot;reason&quot;)</span>
+<span class="fc" id="L184">                ? body.get(&quot;reason&quot;).asText() : null;</span>
+<span class="fc bfc" id="L185" title="All 4 branches covered.">        if (reason == null || reason.isBlank()) {</span>
+<span class="fc" id="L186">            return ResponseEntity.badRequest().body(Map.of(</span>
+                    &quot;code&quot;, &quot;MISSING_REASON&quot;,
+                    &quot;reason&quot;, &quot;reason is mandatory for configuration changes&quot;));
+        }
+<span class="pc bpc" id="L190" title="2 of 4 branches missed.">        if (body == null || !body.hasNonNull(&quot;value&quot;)) {</span>
+<span class="nc" id="L191">            return ResponseEntity.badRequest().body(Map.of(</span>
+                    &quot;code&quot;, &quot;MISSING_VALUE&quot;,
+                    &quot;reason&quot;, &quot;body must include a non-null value&quot;));
+        }
+        Object typedValue;
+        try {
+<span class="fc" id="L197">            typedValue = JsonValueCoercer.coerce(cfgKey.type(), body.get(&quot;value&quot;));</span>
+<span class="fc" id="L198">        } catch (IllegalArgumentException e) {</span>
+<span class="fc" id="L199">            return ResponseEntity.badRequest().body(Map.of(</span>
+                    &quot;code&quot;, &quot;TYPE_MISMATCH&quot;,
+<span class="fc" id="L201">                    &quot;reason&quot;, e.getMessage()));</span>
+<span class="fc" id="L202">        }</span>
+<span class="fc" id="L203">        return await(</span>
+<span class="fc" id="L204">                dispatchSet(cfgKey, typedValue, principal, reason),</span>
+<span class="fc" id="L205">                cfgKey.name(),</span>
+<span class="fc" id="L206">                cfgKey.mutability());</span>
+    }
+
+    /// Typed reset endpoint — JSON body only.
+    ///
+    /// @param key     the dotted-path key name
+    /// @param body    `{&quot;reason&quot;: &quot;...&quot;}`
+    /// @param request the servlet request (for principal lookup)
+    /// @return the structured response
+    @DeleteMapping(value = &quot;/config/{key}&quot;, consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity&lt;?&gt; resetConfigTyped(
+            final @PathVariable String key,
+            final @RequestBody JsonNode body,
+            final HttpServletRequest request) {
+<span class="fc" id="L220">        Principal principal = resolvePrincipal(request);</span>
+<span class="fc" id="L221">        Optional&lt;ConfigKey&lt;?&gt;&gt; maybeKey = systemConfigService.catalog().find(key);</span>
+<span class="fc bfc" id="L222" title="All 2 branches covered.">        if (maybeKey.isEmpty()) {</span>
+<span class="fc" id="L223">            return ResponseEntity.badRequest().body(Map.of(</span>
+                    &quot;code&quot;, &quot;UNKNOWN_KEY&quot;,
+                    &quot;reason&quot;, &quot;no ConfigKey registered for '&quot; + key + &quot;'&quot;));
+        }
+<span class="fc" id="L227">        ConfigKey&lt;?&gt; cfgKey = maybeKey.get();</span>
+<span class="pc bpc" id="L228" title="1 of 2 branches missed.">        if (cfgKey.mutability() == Mutability.IMMUTABLE) {</span>
+<span class="nc" id="L229">            recordMutation(cfgKey.name(), &quot;immutable&quot;);</span>
+<span class="nc" id="L230">            return ResponseEntity.unprocessableEntity().body(Map.of(</span>
+                    &quot;code&quot;, &quot;IMMUTABLE&quot;,
+<span class="nc" id="L232">                    &quot;reason&quot;, &quot;key &quot; + cfgKey.name() + &quot; is IMMUTABLE — restart required&quot;));</span>
+        }
+<span class="pc bpc" id="L234" title="1 of 4 branches missed.">        String reason = body != null &amp;&amp; body.hasNonNull(&quot;reason&quot;)</span>
+<span class="fc" id="L235">                ? body.get(&quot;reason&quot;).asText() : null;</span>
+<span class="pc bpc" id="L236" title="1 of 4 branches missed.">        if (reason == null || reason.isBlank()) {</span>
+<span class="fc" id="L237">            return ResponseEntity.badRequest().body(Map.of(</span>
+                    &quot;code&quot;, &quot;MISSING_REASON&quot;,
+                    &quot;reason&quot;, &quot;reason is mandatory for configuration changes&quot;));
+        }
+<span class="fc" id="L241">        return await(</span>
+<span class="fc" id="L242">                dispatchReset(cfgKey, principal, reason),</span>
+<span class="fc" id="L243">                cfgKey.name(),</span>
+<span class="fc" id="L244">                cfgKey.mutability());</span>
+    }
+
+    // ------------------------------------------------------------------
+    // internals
+    // ------------------------------------------------------------------
+
+    private Principal resolvePrincipal(final HttpServletRequest request) {
+<span class="fc" id="L252">        Object attr = request.getAttribute(AdminApiKeyFilter.REQUEST_ATTRIBUTE);</span>
+<span class="fc bfc" id="L253" title="All 2 branches covered.">        if (attr instanceof Principal p) {</span>
+<span class="fc" id="L254">            return p;</span>
+        }
+        // No auth filter configured — treat as an anonymous admin with no
+        // roles so the role check rejects any mutation.
+<span class="fc" id="L258">        return new Principal(&quot;anonymous&quot;, Set.of(), &quot;rest:unauthenticated&quot;);</span>
+    }
+
+    @SuppressWarnings(&quot;unchecked&quot;)
+    private &lt;T&gt; CompletableFuture&lt;Void&gt; dispatchSet(final ConfigKey&lt;?&gt; key, final Object value,
+                                                     final Principal principal, final String reason) {
+<span class="fc" id="L264">        return systemConfigService.set((ConfigKey&lt;T&gt;) key, (T) value, principal, reason);</span>
+    }
+
+    @SuppressWarnings(&quot;unchecked&quot;)
+    private &lt;T&gt; CompletableFuture&lt;Void&gt; dispatchReset(final ConfigKey&lt;?&gt; key,
+                                                       final Principal principal,
+                                                       final String reason) {
+<span class="fc" id="L271">        return systemConfigService.reset((ConfigKey&lt;T&gt;) key, principal, reason);</span>
+    }
+
+    private ResponseEntity&lt;?&gt; await(final CompletableFuture&lt;Void&gt; future, final String keyName,
+                                    final Mutability mutability) {
+        try {
+<span class="fc" id="L277">            future.get(timeoutMs, TimeUnit.MILLISECONDS);</span>
+<span class="fc bfc" id="L278" title="All 2 branches covered.">            if (mutability == Mutability.DEFERRED_TO_SCHEDULED_EVENT) {</span>
+<span class="fc" id="L279">                recordMutation(keyName, &quot;deferred&quot;);</span>
+<span class="fc" id="L280">                return ResponseEntity.accepted().body(Map.of(</span>
+                        &quot;code&quot;, &quot;DEFERRED&quot;,
+                        &quot;key&quot;, keyName,
+                        &quot;reason&quot;, &quot;change queued; takes effect at next scheduled boundary event&quot;));
+            }
+<span class="fc" id="L285">            recordMutation(keyName, &quot;success&quot;);</span>
+<span class="fc" id="L286">            return ResponseEntity.ok(Map.of(&quot;code&quot;, &quot;OK&quot;, &quot;key&quot;, keyName));</span>
+<span class="fc" id="L287">        } catch (ExecutionException ex) {</span>
+<span class="fc" id="L288">            Throwable cause = ex.getCause();</span>
+<span class="fc" id="L289">            ResponseEntity&lt;?&gt; response = translateMutationFailure(cause, keyName);</span>
+<span class="fc bfc" id="L290" title="All 2 branches covered.">            String outcome = response.getStatusCode().value() == 403 ? &quot;rejected&quot; : &quot;error&quot;;</span>
+<span class="fc" id="L291">            recordMutation(keyName, outcome);</span>
+<span class="fc" id="L292">            return response;</span>
+<span class="fc" id="L293">        } catch (TimeoutException te) {</span>
+<span class="fc" id="L294">            log.warn(&quot;admin.config.timeout key={}&quot;, keyName);</span>
+<span class="fc" id="L295">            recordMutation(keyName, &quot;timeout&quot;);</span>
+<span class="fc" id="L296">            return ResponseEntity.status(504).body(Map.of(</span>
+                    &quot;code&quot;, &quot;TIMEOUT&quot;,
+                    &quot;reason&quot;, &quot;mutation did not complete within &quot;
+                            + timeoutMs + &quot;ms&quot;));
+<span class="nc" id="L300">        } catch (InterruptedException ie) {</span>
+<span class="nc" id="L301">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L302">            recordMutation(keyName, &quot;interrupted&quot;);</span>
+<span class="nc" id="L303">            return ResponseEntity.status(503).body(Map.of(</span>
+                    &quot;code&quot;, &quot;INTERRUPTED&quot;,
+                    &quot;reason&quot;, &quot;request interrupted&quot;));
+        }
+    }
+
+    private void recordMutation(final String keyName, final String outcome) {
+<span class="fc bfc" id="L310" title="All 2 branches covered.">        if (meterRegistry != null) {</span>
+<span class="fc" id="L311">            meterRegistry.counter(METRIC_MUTATIONS, &quot;key&quot;, keyName, &quot;outcome&quot;, outcome).increment();</span>
+        }
+<span class="fc" id="L313">    }</span>
+
+    private ResponseEntity&lt;?&gt; translateMutationFailure(final @Nullable Throwable cause, final String keyName) {
+<span class="fc bfc" id="L316" title="All 2 branches covered.">        if (cause instanceof ConfigValidationException cve) {</span>
+<span class="pc bpc" id="L317" title="1 of 2 branches missed.">            String code = cve.result().code() != null ? cve.result().code() : &quot;INVALID&quot;;</span>
+<span class="pc bpc" id="L318" title="1 of 2 branches missed.">            String reason = cve.result().reason() != null ? cve.result().reason() : cve.getMessage();</span>
+<span class="pc bpc" id="L319" title="1 of 3 branches missed.">            return switch (code) {</span>
+<span class="fc" id="L320">                case &quot;FORBIDDEN&quot; -&gt; ResponseEntity.status(403).body(</span>
+<span class="fc" id="L321">                        Map.of(&quot;code&quot;, code, &quot;reason&quot;, reason, &quot;key&quot;, keyName));</span>
+<span class="fc" id="L322">                case &quot;IMMUTABLE&quot; -&gt; ResponseEntity.unprocessableEntity().body(</span>
+<span class="fc" id="L323">                        Map.of(&quot;code&quot;, code, &quot;reason&quot;, reason, &quot;key&quot;, keyName));</span>
+<span class="nc" id="L324">                default -&gt; ResponseEntity.badRequest().body(</span>
+<span class="nc" id="L325">                        Map.of(&quot;code&quot;, code, &quot;reason&quot;, reason, &quot;key&quot;, keyName));</span>
+            };
+        }
+<span class="fc bfc" id="L328" title="All 2 branches covered.">        if (cause instanceof IllegalArgumentException iae) {</span>
+<span class="fc" id="L329">            return ResponseEntity.badRequest().body(</span>
+<span class="fc" id="L330">                    Map.of(&quot;code&quot;, &quot;BAD_REQUEST&quot;, &quot;reason&quot;, iae.getMessage()));</span>
+        }
+<span class="fc" id="L332">        log.error(&quot;admin.config.mutation-failed key={}&quot;, keyName, cause);</span>
+<span class="fc" id="L333">        return ResponseEntity.status(500).body(Map.of(</span>
+                &quot;code&quot;, &quot;INTERNAL&quot;,
+<span class="pc bpc" id="L335" title="1 of 2 branches missed.">                &quot;reason&quot;, cause != null ? cause.getMessage() : &quot;unknown error&quot;));</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

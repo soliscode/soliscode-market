@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RfqRegistry.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-rfq</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.rfq</a> &gt; <span class="el_source">RfqRegistry.java</span></div><h1>RfqRegistry.java</h1><pre class="source lang-java linenums">package com.soliscode.market.rfq;
+
+import org.agrona.collections.Long2ObjectHashMap;
+import org.jspecify.annotations.Nullable;
+
+/// Maintains the mapping from `rfqId` to active `RfqProcessor`.
+///
+/// Uses Agrona `Long2ObjectHashMap` for allocation-free long key lookup.
+///
+/// Thread safety: NOT thread-safe. Single-threaded access from the RFQ consumer thread.
+public class RfqRegistry {
+
+    private final Long2ObjectHashMap&lt;RfqProcessor&gt; map;
+
+    /// Creates a registry with the given initial capacity.
+    ///
+    /// @param initialCapacity initial hash map capacity
+<span class="fc" id="L18">    public RfqRegistry(final int initialCapacity) {</span>
+<span class="fc" id="L19">        this.map = new Long2ObjectHashMap&lt;&gt;(initialCapacity, 0.65f);</span>
+<span class="fc" id="L20">    }</span>
+
+    /// Registers a processor for the given RFQ ID.
+    ///
+    /// @param rfqId the RFQ identifier
+    /// @param processor the processor handling this RFQ
+    public void put(final long rfqId, final RfqProcessor processor) {
+<span class="fc" id="L27">        map.put(rfqId, processor);</span>
+<span class="fc" id="L28">    }</span>
+
+    /// Returns the processor for the given RFQ ID, or `null` if not found.
+    ///
+    /// @param rfqId the RFQ identifier
+    /// @return the processor, or `null`
+    public @Nullable RfqProcessor get(final long rfqId) {
+<span class="fc" id="L35">        return map.get(rfqId);</span>
+    }
+
+    /// Removes and returns the processor for the given RFQ ID.
+    ///
+    /// @param rfqId the RFQ identifier
+    /// @return the removed processor, or `null`
+    public RfqProcessor remove(final long rfqId) {
+<span class="fc" id="L43">        return map.remove(rfqId);</span>
+    }
+
+    /// Returns the number of active RFQ entries.
+    ///
+    /// @return entry count
+    public int size() {
+<span class="nc" id="L50">        return map.size();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

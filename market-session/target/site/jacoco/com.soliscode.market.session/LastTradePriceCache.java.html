@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>LastTradePriceCache.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">LastTradePriceCache.java</span></div><h1>LastTradePriceCache.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import org.agrona.collections.Int2ObjectHashMap;
+
+/// Per-instrument last trade price cache with venue segmentation (CLOB vs RFQ). Feature 018.
+///
+/// Updated by `ExecutionReportBuilder` on fills. Seeded at startup by
+/// `ReferencePriceStore`. Read by `PreTradeValidator` for price-band checks.
+///
+/// Thread safety: NOT thread-safe. Accessed from the session thread only (T1).
+/// Per the concurrency design, each session thread owns its own cache state.
+public final class LastTradePriceCache {
+
+    private final Int2ObjectHashMap&lt;LastTradeEntry&gt; cache;
+
+    /// Creates a cache with the given initial map capacity.
+    ///
+    /// @param initialCapacity initial capacity for the underlying map
+<span class="fc" id="L19">    public LastTradePriceCache(final int initialCapacity) {</span>
+<span class="fc" id="L20">        this.cache = new Int2ObjectHashMap&lt;&gt;(initialCapacity, 0.6f);</span>
+<span class="fc" id="L21">    }</span>
+
+    /// Returns the last trade entry for the given instrument, or `null` if not cached.
+    ///
+    /// @param instrumentId the instrument to look up
+    /// @return the cached entry, or `null`
+    public LastTradeEntry get(final int instrumentId) {
+<span class="fc" id="L28">        return cache.get(instrumentId);</span>
+    }
+
+    /// Updates the CLOB last trade price for the given instrument.
+    ///
+    /// @param instrumentId the instrument to update
+    /// @param price the new CLOB last trade price (fixed-point x 10,000)
+    public void updateClob(final int instrumentId, final long price) {
+<span class="fc" id="L36">        LastTradeEntry entry = cache.computeIfAbsent(instrumentId, k -&gt; new LastTradeEntry());</span>
+<span class="fc" id="L37">        entry.clobLastPx = price;</span>
+<span class="fc" id="L38">        entry.lastUpdateSource = 0;</span>
+<span class="fc" id="L39">    }</span>
+
+    /// Updates the RFQ last trade price for the given instrument.
+    ///
+    /// @param instrumentId the instrument to update
+    /// @param price the new RFQ last trade price (fixed-point x 10,000)
+    public void updateRfq(final int instrumentId, final long price) {
+<span class="fc" id="L46">        LastTradeEntry entry = cache.computeIfAbsent(instrumentId, k -&gt; new LastTradeEntry());</span>
+<span class="fc" id="L47">        entry.rfqLastPx = price;</span>
+<span class="fc" id="L48">        entry.lastUpdateSource = 1;</span>
+<span class="fc" id="L49">    }</span>
+
+    /// Returns the last trade price for the given instrument (CLOB preferred), or 0.
+    ///
+    /// @param instrumentId the instrument to look up
+    /// @return the last trade price (fixed-point x 10,000), or `0`
+    public long getLastPrice(final int instrumentId) {
+<span class="fc" id="L56">        LastTradeEntry entry = cache.get(instrumentId);</span>
+<span class="fc bfc" id="L57" title="All 2 branches covered.">        if (entry == null) {</span>
+<span class="fc" id="L58">            return 0L;</span>
+        }
+<span class="fc bfc" id="L60" title="All 2 branches covered.">        return entry.clobLastPx != 0 ? entry.clobLastPx : entry.rfqLastPx;</span>
+    }
+
+    /// Seeds this cache from an external reference. Used by `ReferencePriceStore` on startup.
+    ///
+    /// @param instrumentId the instrument to seed
+    /// @param clobPrice the CLOB last trade price (fixed-point x 10,000)
+    /// @param rfqPrice the RFQ last trade price (fixed-point x 10,000)
+    public void seed(final int instrumentId, final long clobPrice, final long rfqPrice) {
+<span class="fc" id="L69">        LastTradeEntry entry = cache.computeIfAbsent(instrumentId, k -&gt; new LastTradeEntry());</span>
+<span class="fc" id="L70">        entry.clobLastPx = clobPrice;</span>
+<span class="fc" id="L71">        entry.rfqLastPx = rfqPrice;</span>
+<span class="fc" id="L72">    }</span>
+
+    /// Returns the last trade price for use in price-band checks. Returns the most recently
+    /// updated slot (CLOB or RFQ), or 0 if no price is available.
+    ///
+    /// @param instrumentId the instrument to look up
+    /// @return the reference price (fixed-point x 10,000), or `0`
+    public long getForPriceBand(final int instrumentId) {
+<span class="fc" id="L80">        LastTradeEntry entry = cache.get(instrumentId);</span>
+<span class="fc bfc" id="L81" title="All 2 branches covered.">        if (entry == null) {</span>
+<span class="fc" id="L82">            return 0L;</span>
+        }
+        // Return whichever slot was updated most recently
+<span class="fc bfc" id="L85" title="All 2 branches covered.">        if (entry.lastUpdateSource == 1) {</span>
+<span class="pc bpc" id="L86" title="1 of 2 branches missed.">            return entry.rfqLastPx != 0 ? entry.rfqLastPx : entry.clobLastPx;</span>
+        }
+<span class="pc bpc" id="L88" title="1 of 2 branches missed.">        return entry.clobLastPx != 0 ? entry.clobLastPx : entry.rfqLastPx;</span>
+    }
+
+    /// Returns the CLOB last trade price (used for stop-trigger reference), or 0 if not set.
+    ///
+    /// @param instrumentId the instrument to look up
+    /// @return the CLOB last trade price (fixed-point x 10,000), or `0`
+    public long getForStopTrigger(final int instrumentId) {
+<span class="fc" id="L96">        LastTradeEntry entry = cache.get(instrumentId);</span>
+<span class="pc bpc" id="L97" title="1 of 2 branches missed.">        return entry != null ? entry.clobLastPx : 0L;</span>
+    }
+
+    /// Returns the number of instruments in the cache.
+    ///
+    /// @return the cache size
+    public int size() {
+<span class="fc" id="L104">        return cache.size();</span>
+    }
+
+    /// Entry holding two venue-segmented price slots per instrument.
+    public static final class LastTradeEntry {
+        // last CLOB fill price; 0 if no CLOB trade today
+        private long clobLastPx;
+        // last RFQ fill price; 0 if no RFQ trade today
+        private long rfqLastPx;
+        // 0=CLOB, 1=RFQ
+        private int lastUpdateSource;
+
+        /// Creates a zero-initialized entry.
+<span class="fc" id="L117">        public LastTradeEntry() {}</span>
+
+        /// Returns the CLOB last trade price.
+        ///
+        /// @return the CLOB price, or `0`
+<span class="fc" id="L122">        public long clobLastPx() { return clobLastPx; }</span>
+
+        /// Returns the RFQ last trade price.
+        ///
+        /// @return the RFQ price, or `0`
+<span class="fc" id="L127">        public long rfqLastPx() { return rfqLastPx; }</span>
+
+        /// Returns the last update source (0=CLOB, 1=RFQ).
+        ///
+        /// @return the source identifier
+<span class="fc" id="L132">        public int lastUpdateSource() { return lastUpdateSource; }</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

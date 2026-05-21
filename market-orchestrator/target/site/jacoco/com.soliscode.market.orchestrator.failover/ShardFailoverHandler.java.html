@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ShardFailoverHandler.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.failover</a> &gt; <span class="el_source">ShardFailoverHandler.java</span></div><h1>ShardFailoverHandler.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.failover;
+
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.orchestrator.audit.AuditMirror;
+import com.soliscode.market.orchestrator.audit.AuditRecord;
+import com.soliscode.market.orchestrator.handoff.SeqNumFencedHandoff;
+import com.soliscode.market.orchestrator.handoff.WorkerReportStore;
+
+/// Per-shard failover handler.
+///
+/// One instance per matching shard the orchestrator supervises. On
+/// invocation by [FailoverPolicy], runs the T-0081 sequence-number-fenced
+/// handoff protocol via the injected [SeqNumFencedHandoff] (which owns
+/// the per-shard `HandoffStore`), updates [FailoverRegistry] with the
+/// swapped primary/standby identities, and emits FAILOVER_INITIATED /
+/// FAILOVER_COMPLETED audit records.
+///
+/// Stateless and thread-safe — [#handle(int)] holds no locks beyond the
+/// handoff protocol's own CAS-on-etcd-modRevision.
+public final class ShardFailoverHandler {
+
+<span class="fc" id="L28">    private static final Logger log = LoggerFactory.getLogger(ShardFailoverHandler.class);</span>
+
+    private final FailoverRegistry registry;
+    private final java.util.function.IntFunction&lt;SeqNumFencedHandoff&gt; handoffForShard;
+    private final WorkerReportStore reportStore;
+    private final AuditMirror auditMirror;
+    private final Duration phaseTimeout;
+
+    public ShardFailoverHandler(final FailoverRegistry registryArg,
+                                  final java.util.function.IntFunction&lt;SeqNumFencedHandoff&gt; handoffForShardArg,
+                                  final WorkerReportStore reportStoreArg,
+                                  final AuditMirror auditMirrorArg,
+<span class="fc" id="L40">                                  final Duration phaseTimeoutArg) {</span>
+<span class="fc" id="L41">        this.registry = registryArg;</span>
+<span class="fc" id="L42">        this.handoffForShard = handoffForShardArg;</span>
+<span class="fc" id="L43">        this.reportStore = reportStoreArg;</span>
+<span class="fc" id="L44">        this.auditMirror = auditMirrorArg;</span>
+<span class="fc" id="L45">        this.phaseTimeout = phaseTimeoutArg;</span>
+<span class="fc" id="L46">    }</span>
+
+    /// Runs the handoff for one shard. Returns the new primary id.
+    public String handle(final int shardId) {
+<span class="fc" id="L50">        ShardFailoverConfig cfg = registry.get(shardId)</span>
+<span class="pc" id="L51">            .orElseThrow(() -&gt; new IllegalArgumentException(</span>
+                &quot;No failover config for shard &quot; + shardId));
+<span class="fc" id="L53">        SeqNumFencedHandoff handoff = handoffForShard.apply(shardId);</span>
+
+<span class="fc" id="L55">        emitInitiated(shardId, cfg);</span>
+
+        // The handoff protocol assumes a STEADY record exists from a
+        // prior initialization. If not (first-time failover), seed it.
+<span class="fc" id="L59">        handoff.initialize(cfg.primaryId(), cfg.standbyId());</span>
+
+        String newPrimaryId;
+        try {
+<span class="fc" id="L63">            newPrimaryId = handoff.runOneHandoff(reportStore, phaseTimeout);</span>
+<span class="nc" id="L64">        } catch (RuntimeException e) {</span>
+<span class="nc" id="L65">            emitFailed(shardId, cfg, e.getMessage());</span>
+<span class="nc" id="L66">            throw e;</span>
+<span class="fc" id="L67">        }</span>
+
+<span class="fc" id="L69">        registry.recordHandoffComplete(shardId, newPrimaryId);</span>
+<span class="fc" id="L70">        emitCompleted(shardId, cfg, newPrimaryId);</span>
+<span class="fc" id="L71">        log.info(&quot;Failover complete for shard {} — new primary {}&quot;, shardId, newPrimaryId);</span>
+<span class="fc" id="L72">        return newPrimaryId;</span>
+    }
+
+    private void emitInitiated(final int shardId, final ShardFailoverConfig cfg) {
+<span class="fc" id="L76">        auditMirror.append(new AuditRecord(</span>
+<span class="fc" id="L77">            recordId(),</span>
+            AuditRecord.EventType.FAILOVER_INITIATED,
+            &quot;policy:failover&quot;,
+<span class="fc" id="L80">            Map.of(</span>
+<span class="fc" id="L81">                &quot;shardId&quot;, Integer.toString(shardId),</span>
+<span class="fc" id="L82">                &quot;oldPrimary&quot;, cfg.primaryId(),</span>
+<span class="fc" id="L83">                &quot;candidateStandby&quot;, cfg.standbyId(),</span>
+<span class="fc" id="L84">                &quot;leaseKey&quot;, cfg.leaseKey()),</span>
+            &quot;failover initiated for shard &quot; + shardId,
+            AuditRecord.Outcome.OK,
+            null,
+<span class="fc" id="L88">            System.currentTimeMillis()));</span>
+<span class="fc" id="L89">    }</span>
+
+    private void emitCompleted(final int shardId, final ShardFailoverConfig cfg, final String newPrimary) {
+<span class="fc" id="L92">        auditMirror.append(new AuditRecord(</span>
+<span class="fc" id="L93">            recordId(),</span>
+            AuditRecord.EventType.FAILOVER_COMPLETED,
+            &quot;policy:failover&quot;,
+<span class="fc" id="L96">            Map.of(</span>
+<span class="fc" id="L97">                &quot;shardId&quot;, Integer.toString(shardId),</span>
+<span class="fc" id="L98">                &quot;oldPrimary&quot;, cfg.primaryId(),</span>
+                &quot;newPrimary&quot;, newPrimary),
+            &quot;failover completed for shard &quot; + shardId,
+            AuditRecord.Outcome.OK,
+            null,
+<span class="fc" id="L103">            System.currentTimeMillis()));</span>
+<span class="fc" id="L104">    }</span>
+
+    private void emitFailed(final int shardId, final ShardFailoverConfig cfg, final String error) {
+<span class="nc" id="L107">        auditMirror.append(new AuditRecord(</span>
+<span class="nc" id="L108">            recordId(),</span>
+            AuditRecord.EventType.FAILOVER_INITIATED,
+            &quot;policy:failover&quot;,
+<span class="nc" id="L111">            Map.of(</span>
+<span class="nc" id="L112">                &quot;shardId&quot;, Integer.toString(shardId),</span>
+<span class="nc" id="L113">                &quot;oldPrimary&quot;, cfg.primaryId(),</span>
+<span class="nc" id="L114">                &quot;candidateStandby&quot;, cfg.standbyId()),</span>
+            &quot;failover protocol aborted for shard &quot; + shardId,
+            AuditRecord.Outcome.FAILED,
+            error,
+<span class="nc" id="L118">            System.currentTimeMillis()));</span>
+<span class="nc" id="L119">    }</span>
+
+    private static String recordId() {
+<span class="fc" id="L122">        return System.currentTimeMillis() + &quot;-&quot; + UUID.randomUUID().toString().substring(0, 8);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,59 @@
+spring:
+  config:
+    import: classpath:application-features-full.yml
+
+# Overlay profile for rate-limit system tests.
+# Active alongside topology-a; only rate-limit keys differ.
+# Uses distinct CompIDs (RLMARKET / RLCLIENT1 / RLCLIENT2 / MDRLCLIENT1)
+# so QFJ's process-global session registry does not collide with the
+# standard topology-a or collar contexts running in the same JVM.
+
+market:
+  order-entry:
+    port: 0
+  market-data:
+    port: 0
+  rate-limit:
+    enabled: true
+    session:
+      capacity: 10
+      refill-per-second: 5
+    firm:
+      enabled: true
+      capacity: 20
+      refill-per-second: 10
+      allow-lazy-buckets: false
+    weights:
+      new-order: 1.0
+      cancel: 0.5
+      cancel-replace: 1.0
+      quote-request: 1.0
+      quote: 1.0
+      quote-response: 1.0
+      quote-cancel: 0.5
+    warning-threshold-pct: 80.0
+    otr:
+      window-seconds: 60
+      max-ratio: 10000.0
+      action: MONITOR
+  firms:
+    - name: "RL Firm Alpha"
+      id: 1
+      sessions:
+        - target-comp-id: RLCLIENT1
+          sender-comp-id: RLMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: RLCLIENT2
+          sender-comp-id: RLMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+  sessions:
+    acceptor-comp-id: RLMARKET
+    list:
+      - target-comp-id: MDRLCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA

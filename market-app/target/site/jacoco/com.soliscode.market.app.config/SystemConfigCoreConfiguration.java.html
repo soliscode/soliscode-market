@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SystemConfigCoreConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">SystemConfigCoreConfiguration.java</span></div><h1>SystemConfigCoreConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.util.List;
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.soliscode.market.api.ConfigKeyCatalog;
+import com.soliscode.market.api.ConfigKeyRegistrar;
+import com.soliscode.market.api.ConfigProvider;
+import com.soliscode.market.api.InMemoryConfigProvider;
+import com.soliscode.market.api.InMemorySystemConfigService;
+import com.soliscode.market.api.SystemConfigService;
+
+/// Always-active fallback for the `SystemConfigService` dependency surface so
+/// `MarketConfigValidator` (an unconditional `@Component`) can boot in any
+/// role-only JVM.
+///
+/// Role-specific producers win when present:
+///
+/// - `RiskBeansConfiguration` (gated to `session-active`) produces a seeded
+///   `InMemoryConfigProvider` + an `InMemorySystemConfigService` wired around
+///   it, and a `@Primary` `SystemConfigService` that wraps that with the
+///   admin broadcast channel when present.
+/// - `RelayConfigServiceSupport` (gated to `topology-b-relay`,
+///   `topology-b-ha-relay`, `topology-b-marketdata-standby`, ...) produces a
+///   relay-side `InMemorySystemConfigService` reading through the overlay.
+///
+/// In a multi-process JVM running only a non-session, non-relay role (e.g.
+/// `matching-primary` alone), neither of those activates. Without this
+/// fallback, `MarketConfigValidator`'s `SystemConfigService` autowire fails
+/// at boot. The fallback's `@ConditionalOnMissingBean` means the
+/// role-specific producers above continue to win in their own contexts —
+/// this only fills the gap where nothing else does.
+///
+/// Read-only behaviour: the fallback `InMemorySystemConfigService` is wired
+/// without a seeded `ConfigProvider`, so it has only the catalog's default
+/// values. That's correct for non-session JVMs that don't own the typed-key
+/// admin write path.
+@Configuration
+public class SystemConfigCoreConfiguration {
+
+    /// Creates the core system-config fallback configuration.
+<span class="nc" id="L45">    public SystemConfigCoreConfiguration() {}</span>
+
+    /// Fallback `ConfigProvider` for role JVMs where `RiskBeansConfiguration`
+    /// (gated to `session-active`) is not active. An empty in-memory provider
+    /// satisfies the autowire surface; matching-/audit-only JVMs don't write
+    /// configuration through this path.
+    @Bean
+    @ConditionalOnMissingBean(ConfigProvider.class)
+    public ConfigProvider coreConfigProvider() {
+<span class="nc" id="L54">        return new InMemoryConfigProvider();</span>
+    }
+
+    /// Fallback `ConfigKeyCatalog` aggregating every discovered
+    /// `ConfigKeyRegistrar` bean. Defers to role-specific producers when
+    /// they activate (`RiskBeansConfiguration` / `RelayConfigServiceSupport`).
+    @Bean
+    @ConditionalOnMissingBean(ConfigKeyCatalog.class)
+    public ConfigKeyCatalog coreConfigKeyCatalog(final List&lt;ConfigKeyRegistrar&gt; registrars) {
+<span class="nc" id="L63">        return new ConfigKeyCatalogImpl(registrars);</span>
+    }
+
+    /// Fallback `InMemorySystemConfigService` for role JVMs where no
+    /// role-specific producer is active.
+    @Bean
+    @ConditionalOnMissingBean(InMemorySystemConfigService.class)
+    public InMemorySystemConfigService coreInMemorySystemConfigService(final ConfigKeyCatalog catalog) {
+<span class="nc" id="L71">        return new InMemorySystemConfigService(new InMemoryConfigProvider(), catalog);</span>
+    }
+
+    /// Fallback `SystemConfigService` for role JVMs without a `@Primary`
+    /// producer. Returns the bare `InMemorySystemConfigService` (no admin
+    /// broadcast channel).
+    @Bean
+    @ConditionalOnMissingBean(SystemConfigService.class)
+    public SystemConfigService coreSystemConfigService(final InMemorySystemConfigService in) {
+<span class="nc" id="L80">        return in;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

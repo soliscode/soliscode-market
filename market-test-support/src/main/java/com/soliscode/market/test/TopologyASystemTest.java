@@ -1,0 +1,179 @@
+package com.soliscode.market.test;
+
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.MarketDataTestClient;
+
+/// JUnit 5 abstract base class for Phase 1 system tests.
+///
+/// Manages the Spring Boot application context lifecycle, random port wiring,
+/// and FIX client lifecycle for Topology A (single-process, InProcessTransport,
+/// no persistence).
+///
+/// All subclasses share a single Spring application context and a single set
+/// of FIX test clients (CLIENT1 + MDCLIENT1). The clients are created once on
+/// first use and reused across all test classes to avoid QFJ session state
+/// issues from repeated connect/disconnect cycles.
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.NONE,
+    classes = com.soliscode.market.app.MarketApplication.class
+)
+@ActiveProfiles("topology-a")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+public abstract class TopologyASystemTest {
+
+    /// The shared order entry FIX test client.
+    protected FixTestClient orderEntryClient;
+
+    /// The shared market data FIX test client.
+    protected MarketDataTestClient marketDataClient;
+
+    /// Creates a TopologyASystemTest.
+    protected TopologyASystemTest() {}
+
+    /// Shared port holder — allocated once per JVM, guaranteeing all subclasses
+    /// contribute identical values to `@DynamicPropertySource` and thus
+    /// share the same cached Spring application context.
+    private static final class SharedPorts {
+        static final int OE_PORT = SharedPortAllocator.allocate();
+        static final int MD_PORT = SharedPortAllocator.allocate();
+        static final int DC_PORT = SharedPortAllocator.allocate();
+        static final String DC_STORE_PATH =
+                System.getProperty("java.io.tmpdir")
+                + java.io.File.separator + "market-test-dc-store-"
+                + ProcessHandle.current().pid() + "-" + System.nanoTime();
+
+        static String dcStorePath() {
+            return DC_STORE_PATH;
+        }
+    }
+
+    /// Shared FIX client holder — created once per JVM on first access.
+    /// All test classes share these clients to avoid QFJ session state issues
+    /// from repeated connect/disconnect with the same CompID pair.
+    private static final class SharedClients {
+        static volatile @Nullable FixTestClient orderEntryClient;
+        static volatile @Nullable MarketDataTestClient marketDataClient;
+        static volatile boolean initialized = false;
+
+        static synchronized void ensureStarted(final Environment env,
+                final com.soliscode.market.session.MarketStateManager marketStateManager) {
+            if (initialized) {
+                return;
+            }
+            marketStateManager.open();
+
+            int oePort = env.getRequiredProperty("market.order-entry.port", Integer.class);
+            int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
+
+            orderEntryClient = new FixTestClient(
+                    FixTestClient.buildInitiatorSettings(oePort, "CLIENT1", "MARKET"),
+                    "CLIENT1", "MARKET");
+            orderEntryClient.start();
+
+            marketDataClient = new MarketDataTestClient(
+                    MarketDataTestClient.buildInitiatorSettings(mdPort, "MDCLIENT1", "MARKET"),
+                    "MDCLIENT1", "MARKET");
+            marketDataClient.start();
+
+            initialized = true;
+        }
+    }
+
+    @DynamicPropertySource
+    static void configureProperties(final DynamicPropertyRegistry registry) {
+        registry.add("market.order-entry.port", () -> SharedPorts.OE_PORT);
+        registry.add("market.market-data.port", () -> SharedPorts.MD_PORT);
+        registry.add("market.drop-copy.port", () -> SharedPorts.DC_PORT);
+        // Per-JVM-run unique directory for the drop-copy FileStore so stale
+        // seqnum files from prior test runs never leak into this JVM.
+        // AC-DC-06 relies on persistent seqnums within one test method.
+        registry.add("market.drop-copy.store-path", SharedPorts::dcStorePath);
+        registry.add("market.transport.type", () -> "IN_PROCESS");
+        registry.add("market.persistence.enabled", () -> "false");
+        registry.add("market.metrics.enabled", () -> "false");
+    }
+
+    @BeforeEach
+    void ensureClients(
+            final @Autowired Environment env,
+            final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
+            final @Autowired(required = false)
+            com.soliscode.market.app.config.TestResetService testResetService) {
+        SharedClients.ensureStarted(env, marketStateManager);
+        this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
+        this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
+
+        // Reset all matching and session state between test methods
+        if (testResetService != null) {
+            testResetService.resetAll();
+        }
+        orderEntryClient.clearCaptured();
+        marketDataClient.clearCaptured();
+    }
+
+    /// Creates an additional order entry client for multi-session tests.
+    /// The target CompID must be registered in the test YAML sessions list.
+    ///
+    /// Callers are responsible for calling `stop()` on the returned
+    /// client in `@AfterEach` to free the QFJ session for reuse.
+    ///
+    /// @param senderCompId the SenderCompID (must match a configured TargetCompID)
+    ///
+    /// @return a started FixTestClient
+    protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
+        FixTestClient client = new FixTestClient(
+                FixTestClient.buildInitiatorSettings(SharedPorts.OE_PORT, senderCompId, "MARKET"),
+                senderCompId, "MARKET");
+        client.start();
+        return client;
+    }
+
+    /// Creates a drop-copy client that connects to the dedicated DC port.
+    /// The senderCompId must match a configured DROP_COPY session's TargetCompID.
+    ///
+    /// @param senderCompId the SenderCompID for the drop-copy client
+    /// @return a started FixTestClient connected to the drop-copy port
+    protected FixTestClient dropCopyClient(final String senderCompId) {
+        return dropCopyClient(senderCompId, /* resetOnLogon */ true);
+    }
+
+    /// Overload that lets callers disable `ResetOnLogon` -- required for
+    /// the reconnect/resend scenario (AC-DC-06) where the drop-copy client
+    /// preserves seqnums so the server can replay missed
+    /// `TradeCaptureReport`s from its `FileStore`.
+    ///
+    /// @param senderCompId the SenderCompID for the drop-copy client
+    /// @param resetOnLogon whether to reset sequence numbers on logon
+    /// @return a started FixTestClient connected to the drop-copy port
+    protected FixTestClient dropCopyClient(final String senderCompId, final boolean resetOnLogon) {
+        FixTestClient client = new FixTestClient(
+                FixTestClient.buildInitiatorSettings(
+                        SharedPorts.DC_PORT, senderCompId, "MARKET", resetOnLogon),
+                senderCompId, "MARKET");
+        client.start();
+        return client;
+    }
+
+    /// Finds a free port by binding a server socket to port 0 and immediately closing it.
+    ///
+    /// @return a free port number
+    protected static int findFreePort() {
+        try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
+            return ss.getLocalPort();
+        } catch (java.io.IOException e) {
+            throw new RuntimeException("Failed to find free port", e);
+        }
+    }
+}

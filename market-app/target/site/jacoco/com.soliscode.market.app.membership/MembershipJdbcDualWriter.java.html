@@ -1,0 +1,277 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MembershipJdbcDualWriter.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.membership</a> &gt; <span class="el_source">MembershipJdbcDualWriter.java</span></div><h1>MembershipJdbcDualWriter.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.membership;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.stream.Collectors;
+
+import javax.sql.DataSource;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.Account;
+import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.MembershipService;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.Session;
+
+/// Feature 031 Phase 3b.2-deferred — dual-writes every successful
+/// `MembershipService` mutation to `market_firms` / `market_accounts`.
+///
+/// Registered as a listener on every lifecycle event (firm
+/// created/updated/suspended/resumed; account created/updated/closed); each
+/// event triggers an async `MERGE INTO ...` on a single-threaded executor.
+/// Failures are logged; the broadcast log remains authoritative.
+///
+/// Only active when the Spring context opts into JDBC-backed persistence
+/// (`market.config.source=JDBC`). Replay-originated events (tailer apply
+/// on relay processes) are filtered out so secondary processes sharing a
+/// JDBC source don't double-write.
+public final class MembershipJdbcDualWriter implements AutoCloseable {
+
+<span class="fc" id="L38">    private static final Logger log = LoggerFactory.getLogger(</span>
+            MembershipJdbcDualWriter.class);
+
+    private static final String FIRM_UPSERT_SQL =
+            &quot;MERGE INTO market_firms (firm_id, name, smp_enabled, suspended, &quot;
+                    + &quot;created_at_nanos, updated_at_nanos) &quot;
+                    + &quot;KEY(firm_id) VALUES (?, ?, ?, ?, ?, ?)&quot;;
+
+    private static final String ACCOUNT_UPSERT_SQL =
+            &quot;MERGE INTO market_accounts (account_id, firm_id, name, closed, &quot;
+                    + &quot;max_order_notional, max_open_exposure, &quot;
+                    + &quot;max_net_long_position, max_net_short_position, &quot;
+                    + &quot;max_gross_position, max_daily_qty, max_daily_notional, &quot;
+                    + &quot;created_at_nanos, updated_at_nanos) &quot;
+                    + &quot;KEY(account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)&quot;;
+
+    private static final String SESSION_UPSERT_SQL =
+            &quot;MERGE INTO market_sessions (sender_comp_id, target_comp_id, firm_id, &quot;
+                    + &quot;session_type, allowed_instrument_ids, cancel_on_disconnect, &quot;
+                    + &quot;removed, created_at_nanos, updated_at_nanos) &quot;
+                    + &quot;KEY(sender_comp_id, target_comp_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)&quot;;
+
+    private final DataSource dataSource;
+    private final Executor executor;
+    private final boolean ownsExecutor;
+
+    /// Creates a dual-writer with the default single-daemon-thread executor.
+    ///
+    /// @param dataSourceArg the JDBC `DataSource`
+    public MembershipJdbcDualWriter(final DataSource dataSourceArg) {
+<span class="nc" id="L68">        this(dataSourceArg, defaultExecutor(), true);</span>
+<span class="nc" id="L69">    }</span>
+
+    /// Creates a dual-writer with a caller-supplied executor (tests pass
+    /// `Runnable::run` for synchronous behaviour).
+    ///
+    /// @param dataSourceArg   the JDBC `DataSource`
+    /// @param executorArg     the executor to dispatch writes on
+    /// @param ownsExecutorArg true if `close()` should shut it down
+    public MembershipJdbcDualWriter(final DataSource dataSourceArg,
+                                    final Executor executorArg,
+<span class="fc" id="L79">                                    final boolean ownsExecutorArg) {</span>
+<span class="pc bpc" id="L80" title="1 of 2 branches missed.">        if (dataSourceArg == null) {</span>
+<span class="nc" id="L81">            throw new IllegalArgumentException(&quot;dataSource is required&quot;);</span>
+        }
+<span class="pc bpc" id="L83" title="1 of 2 branches missed.">        if (executorArg == null) {</span>
+<span class="nc" id="L84">            throw new IllegalArgumentException(&quot;executor is required&quot;);</span>
+        }
+<span class="fc" id="L86">        this.dataSource = dataSourceArg;</span>
+<span class="fc" id="L87">        this.executor = executorArg;</span>
+<span class="fc" id="L88">        this.ownsExecutor = ownsExecutorArg;</span>
+<span class="fc" id="L89">    }</span>
+
+    /// Registers this writer's lifecycle listeners with the given service.
+    /// Idempotent — registering twice doubles the writes per mutation, so
+    /// callers should invoke exactly once at bean init.
+    ///
+    /// @param service the membership service to register with
+    public void register(final MembershipService service) {
+<span class="fc" id="L97">        service.onFirmCreated(this::onFirmCreated);</span>
+<span class="pc" id="L98">        service.onFirmUpdated((prev, curr, by) -&gt; onFirmUpdated(curr, by));</span>
+<span class="fc" id="L99">        service.onFirmSuspended((firm, by, reason) -&gt; onFirmSuspended(firm, by));</span>
+<span class="fc" id="L100">        service.onFirmResumed((firm, by, reason) -&gt; onFirmResumed(firm, by));</span>
+<span class="fc" id="L101">        service.onAccountCreated(this::onAccountCreated);</span>
+<span class="pc" id="L102">        service.onAccountUpdated((prev, curr, by) -&gt; onAccountUpdated(curr, by));</span>
+<span class="pc" id="L103">        service.onAccountClosed((account, by, reason) -&gt; onAccountClosed(account, by));</span>
+<span class="fc" id="L104">        service.onSessionAdded(this::onSessionAdded);</span>
+<span class="pc" id="L105">        service.onSessionUpdated((prev, curr, by) -&gt; onSessionUpdated(curr, by));</span>
+<span class="fc" id="L106">        service.onSessionRemoved((session, by, reason) -&gt; onSessionRemoved(session, by));</span>
+<span class="fc" id="L107">        log.info(&quot;membership.jdbc.dual-writer.registered&quot;);</span>
+<span class="fc" id="L108">    }</span>
+
+    @Override
+    public void close() {
+<span class="pc bpc" id="L112" title="3 of 4 branches missed.">        if (ownsExecutor &amp;&amp; executor instanceof ExecutorService es) {</span>
+<span class="nc" id="L113">            es.shutdown();</span>
+        }
+<span class="fc" id="L115">    }</span>
+
+    // ------------------------------------------------------------------
+    // Listener bodies — each dispatches an async write-through, filtering
+    // out records whose origin signals they came from the tailer.
+    // ------------------------------------------------------------------
+
+    private void onFirmCreated(final Firm firm, final Principal by) {
+<span class="fc bfc" id="L123" title="All 2 branches covered.">        if (isReplay(by)) {</span>
+<span class="fc" id="L124">            return;</span>
+        }
+<span class="fc" id="L126">        executor.execute(() -&gt; writeFirm(firm));</span>
+<span class="fc" id="L127">    }</span>
+
+    private void onFirmUpdated(final Firm current, final Principal by) {
+<span class="nc bnc" id="L130" title="All 2 branches missed.">        if (isReplay(by)) {</span>
+<span class="nc" id="L131">            return;</span>
+        }
+<span class="nc" id="L133">        executor.execute(() -&gt; writeFirm(current));</span>
+<span class="nc" id="L134">    }</span>
+
+    private void onFirmSuspended(final Firm firm, final Principal by) {
+<span class="pc bpc" id="L137" title="1 of 2 branches missed.">        if (isReplay(by)) {</span>
+<span class="nc" id="L138">            return;</span>
+        }
+<span class="fc" id="L140">        executor.execute(() -&gt; writeFirm(firm));</span>
+<span class="fc" id="L141">    }</span>
+
+    private void onFirmResumed(final Firm firm, final Principal by) {
+<span class="pc bpc" id="L144" title="1 of 2 branches missed.">        if (isReplay(by)) {</span>
+<span class="nc" id="L145">            return;</span>
+        }
+<span class="fc" id="L147">        executor.execute(() -&gt; writeFirm(firm));</span>
+<span class="fc" id="L148">    }</span>
+
+    private void onAccountCreated(final Account account, final Principal by) {
+<span class="pc bpc" id="L151" title="1 of 2 branches missed.">        if (isReplay(by)) {</span>
+<span class="nc" id="L152">            return;</span>
+        }
+<span class="fc" id="L154">        executor.execute(() -&gt; writeAccount(account));</span>
+<span class="fc" id="L155">    }</span>
+
+    private void onAccountUpdated(final Account current, final Principal by) {
+<span class="nc bnc" id="L158" title="All 2 branches missed.">        if (isReplay(by)) {</span>
+<span class="nc" id="L159">            return;</span>
+        }
+<span class="nc" id="L161">        executor.execute(() -&gt; writeAccount(current));</span>
+<span class="nc" id="L162">    }</span>
+
+    private void onAccountClosed(final Account account, final Principal by) {
+<span class="nc bnc" id="L165" title="All 2 branches missed.">        if (isReplay(by)) {</span>
+<span class="nc" id="L166">            return;</span>
+        }
+<span class="nc" id="L168">        executor.execute(() -&gt; writeAccount(account));</span>
+<span class="nc" id="L169">    }</span>
+
+    private void onSessionAdded(final Session session, final Principal by) {
+<span class="pc bpc" id="L172" title="1 of 2 branches missed.">        if (isReplay(by)) {</span>
+<span class="nc" id="L173">            return;</span>
+        }
+<span class="fc" id="L175">        executor.execute(() -&gt; writeSession(session));</span>
+<span class="fc" id="L176">    }</span>
+
+    private void onSessionUpdated(final Session current, final Principal by) {
+<span class="nc bnc" id="L179" title="All 2 branches missed.">        if (isReplay(by)) {</span>
+<span class="nc" id="L180">            return;</span>
+        }
+<span class="nc" id="L182">        executor.execute(() -&gt; writeSession(current));</span>
+<span class="nc" id="L183">    }</span>
+
+    private void onSessionRemoved(final Session session, final Principal by) {
+<span class="pc bpc" id="L186" title="1 of 2 branches missed.">        if (isReplay(by)) {</span>
+<span class="nc" id="L187">            return;</span>
+        }
+<span class="fc" id="L189">        executor.execute(() -&gt; writeSession(session));</span>
+<span class="fc" id="L190">    }</span>
+
+    private static boolean isReplay(final Principal by) {
+<span class="pc bpc" id="L193" title="2 of 4 branches missed.">        if (by == null || by.origin() == null) {</span>
+<span class="nc" id="L194">            return false;</span>
+        }
+<span class="fc" id="L196">        return by.origin().startsWith(&quot;replay:&quot;);</span>
+    }
+
+    // ------------------------------------------------------------------
+    // SQL writers
+    // ------------------------------------------------------------------
+
+    private void writeFirm(final Firm firm) {
+<span class="fc" id="L204">        try (Connection conn = dataSource.getConnection();</span>
+<span class="fc" id="L205">             PreparedStatement ps = conn.prepareStatement(FIRM_UPSERT_SQL)) {</span>
+<span class="fc" id="L206">            ps.setInt(1, firm.id());</span>
+<span class="fc" id="L207">            ps.setString(2, firm.name());</span>
+<span class="fc" id="L208">            ps.setBoolean(3, firm.smpEnabled());</span>
+<span class="fc" id="L209">            ps.setBoolean(4, firm.suspended());</span>
+<span class="fc" id="L210">            ps.setLong(5, firm.createdAtNanos());</span>
+<span class="fc" id="L211">            ps.setLong(6, firm.updatedAtNanos());</span>
+<span class="fc" id="L212">            ps.executeUpdate();</span>
+<span class="nc" id="L213">        } catch (SQLException ex) {</span>
+<span class="nc" id="L214">            log.error(&quot;membership.jdbc.dual-writer.firm-failed firmId={}&quot;,</span>
+<span class="nc" id="L215">                    firm.id(), ex);</span>
+<span class="fc" id="L216">        }</span>
+<span class="fc" id="L217">    }</span>
+
+    private void writeAccount(final Account account) {
+<span class="fc" id="L220">        try (Connection conn = dataSource.getConnection();</span>
+<span class="fc" id="L221">             PreparedStatement ps = conn.prepareStatement(ACCOUNT_UPSERT_SQL)) {</span>
+<span class="fc" id="L222">            ps.setInt(1, account.id());</span>
+<span class="fc" id="L223">            ps.setInt(2, account.firmId());</span>
+<span class="fc" id="L224">            ps.setString(3, account.name());</span>
+<span class="fc" id="L225">            ps.setBoolean(4, account.closed());</span>
+<span class="fc" id="L226">            ps.setLong(5, account.maxOrderNotional());</span>
+<span class="fc" id="L227">            ps.setLong(6, account.maxOpenExposure());</span>
+<span class="fc" id="L228">            ps.setLong(7, account.maxNetLongPosition());</span>
+<span class="fc" id="L229">            ps.setLong(8, account.maxNetShortPosition());</span>
+<span class="fc" id="L230">            ps.setLong(9, account.maxGrossPosition());</span>
+<span class="fc" id="L231">            ps.setLong(10, account.maxDailyQty());</span>
+<span class="fc" id="L232">            ps.setLong(11, account.maxDailyNotional());</span>
+<span class="fc" id="L233">            ps.setLong(12, account.createdAtNanos());</span>
+<span class="fc" id="L234">            ps.setLong(13, account.updatedAtNanos());</span>
+<span class="fc" id="L235">            ps.executeUpdate();</span>
+<span class="nc" id="L236">        } catch (SQLException ex) {</span>
+<span class="nc" id="L237">            log.error(&quot;membership.jdbc.dual-writer.account-failed accountId={}&quot;,</span>
+<span class="nc" id="L238">                    account.id(), ex);</span>
+<span class="fc" id="L239">        }</span>
+<span class="fc" id="L240">    }</span>
+
+    private void writeSession(final Session session) {
+<span class="fc" id="L243">        try (Connection conn = dataSource.getConnection();</span>
+<span class="fc" id="L244">             PreparedStatement ps = conn.prepareStatement(SESSION_UPSERT_SQL)) {</span>
+<span class="fc" id="L245">            ps.setString(1, session.senderCompId());</span>
+<span class="fc" id="L246">            ps.setString(2, session.targetCompId());</span>
+<span class="fc" id="L247">            ps.setInt(3, session.firmId());</span>
+<span class="fc" id="L248">            ps.setString(4, session.sessionType().name());</span>
+<span class="fc" id="L249">            ps.setString(5, serializeInstrumentIds(session.allowedInstrumentIds()));</span>
+<span class="fc" id="L250">            ps.setBoolean(6, session.cancelOnDisconnect());</span>
+<span class="fc" id="L251">            ps.setBoolean(7, session.removed());</span>
+<span class="fc" id="L252">            ps.setLong(8, session.createdAtNanos());</span>
+<span class="fc" id="L253">            ps.setLong(9, session.updatedAtNanos());</span>
+<span class="fc" id="L254">            ps.executeUpdate();</span>
+<span class="nc" id="L255">        } catch (SQLException ex) {</span>
+<span class="nc" id="L256">            log.error(&quot;membership.jdbc.dual-writer.session-failed key={}&quot;,</span>
+<span class="nc" id="L257">                    session.senderCompId() + &quot;/&quot; + session.targetCompId(), ex);</span>
+<span class="fc" id="L258">        }</span>
+<span class="fc" id="L259">    }</span>
+
+    private static String serializeInstrumentIds(final Set&lt;Integer&gt; ids) {
+<span class="pc bpc" id="L262" title="1 of 4 branches missed.">        if (ids == null || ids.isEmpty()) {</span>
+<span class="fc" id="L263">            return &quot;&quot;;</span>
+        }
+<span class="fc" id="L265">        return ids.stream().sorted().map(Object::toString).collect(Collectors.joining(&quot;,&quot;));</span>
+    }
+
+    private static Executor defaultExecutor() {
+<span class="nc" id="L269">        ThreadFactory tf = r -&gt; {</span>
+<span class="nc" id="L270">            Thread t = new Thread(r, &quot;membership-jdbc-dual-writer&quot;);</span>
+<span class="nc" id="L271">            t.setDaemon(true);</span>
+<span class="nc" id="L272">            return t;</span>
+        };
+<span class="nc" id="L274">        return Executors.newSingleThreadExecutor(tf);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

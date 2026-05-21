@@ -1,0 +1,495 @@
+package com.soliscode.market.api;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import org.jspecify.annotations.Nullable;
+
+/// In-memory `InstrumentService` implementation.
+///
+/// Primary implementation for Topology A (single-process, no broadcast) and
+/// the shared core used by `CommandLogInstrumentService` on Topology B/C
+/// primaries and `InstrumentBroadcastTailer` on relay processes. The
+/// broadcast-aware wrappers live in `market-app` where Jackson is on the
+/// classpath; this class stays in `market-api` so session-module tests
+/// can use it without pulling in Spring / Jackson dependencies.
+///
+/// **Hot-path contract.** `findInstrument` / `findInstrumentBySymbol` /
+/// `resolveInstrumentId` are lock-free concurrent-map lookups safe from any
+/// thread. Per-order halt/suspend checks hit `findInstrument` only.
+///
+/// **Write path.** Full CRUD methods validate ingress, build the post-state
+/// entity, apply it to the local maps, and fire listeners — all synchronously
+/// on the caller thread. Listeners must be fast and non-blocking.
+///
+/// **Replay path.** The public `apply*` hooks bypass ingress validation and
+/// are used by (a) primary-side `CommandLogInstrumentService` after publishing
+/// to the broadcast channel, (b) the relay-side `InstrumentBroadcastTailer`,
+/// and (c) YAML startup seeding.
+public class InMemoryInstrumentService implements InstrumentService {
+
+    private final ConcurrentHashMap<Integer, Instrument> byId     = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Instrument>  bySymbol = new ConcurrentHashMap<>();
+
+    private final List<InstrumentCreatedListener>    createdListeners    = new CopyOnWriteArrayList<>();
+    private final List<InstrumentUpdatedListener>    updatedListeners    = new CopyOnWriteArrayList<>();
+    private final List<InstrumentHaltedListener>     haltedListeners     = new CopyOnWriteArrayList<>();
+    private final List<InstrumentResumedListener>    resumedListeners    = new CopyOnWriteArrayList<>();
+    private final List<InstrumentSuspendedListener>  suspendedListeners  = new CopyOnWriteArrayList<>();
+    private final List<InstrumentUnsuspendedListener> unsuspendedListeners = new CopyOnWriteArrayList<>();
+
+    private final Object writeLock = new Object();
+
+    /// Creates an empty service.
+    public InMemoryInstrumentService() {}
+
+    // ------------------------------------------------------------------
+    // Reads
+    // ------------------------------------------------------------------
+
+    @Override
+    public Optional<Instrument> findInstrument(final int instrumentId) {
+        return Optional.ofNullable(byId.get(instrumentId));
+    }
+
+    @Override
+    public Optional<Instrument> findInstrumentBySymbol(final String symbol) {
+        return Optional.ofNullable(bySymbol.get(symbol));
+    }
+
+    @Override
+    public Collection<Instrument> allInstruments() {
+        return Collections.unmodifiableCollection(new ArrayList<>(byId.values()));
+    }
+
+    @Override
+    public int resolveInstrumentId(final String symbol) {
+        Instrument inst = bySymbol.get(symbol);
+        return inst != null ? inst.id() : -1;
+    }
+
+    // ------------------------------------------------------------------
+    // Writes (Topology A / standalone path)
+    // ------------------------------------------------------------------
+
+    @Override
+    public CompletableFuture<Instrument> createInstrument(final NewInstrumentRequest request,
+                                                          final Principal who, final String reason) {
+        Throwable ingress = validateCreateInstrument(request, who, reason);
+        if (ingress != null) {
+            return CompletableFuture.failedFuture(ingress);
+        }
+        synchronized (writeLock) {
+            Instrument instrument = buildInstrument(request, now());
+            applyInstrumentCreated(instrument, who);
+            return CompletableFuture.completedFuture(instrument);
+        }
+    }
+
+    @Override
+    public CompletableFuture<Instrument> updateInstrument(final int instrumentId, final InstrumentUpdate update,
+                                                          final Principal who, final String reason) {
+        Throwable ingress = validateUpdateInstrument(instrumentId, update, who, reason);
+        if (ingress != null) {
+            return CompletableFuture.failedFuture(ingress);
+        }
+        synchronized (writeLock) {
+            Instrument existing = byId.get(instrumentId);
+            if (existing == null) {
+                return CompletableFuture.failedFuture(
+                        new IllegalArgumentException("unknown instrument: " + instrumentId));
+            }
+            Instrument post = applyUpdate(existing, update, now());
+            applyInstrumentUpdated(existing, post, who);
+            return CompletableFuture.completedFuture(post);
+        }
+    }
+
+    @Override
+    public CompletableFuture<Void> haltInstrument(final int instrumentId,
+                                                   final Principal who, final String reason) {
+        Throwable ingress = validateHaltInstrument(instrumentId, who, reason);
+        if (ingress != null) {
+            return CompletableFuture.failedFuture(ingress);
+        }
+        synchronized (writeLock) {
+            Instrument existing = byId.get(instrumentId);
+            if (existing == null) {
+                return CompletableFuture.failedFuture(
+                        new IllegalArgumentException("unknown instrument: " + instrumentId));
+            }
+            if (existing.halted()) {
+                return CompletableFuture.completedFuture(null);
+            }
+            Instrument post = existing.withHalted(now());
+            applyInstrumentHalted(post, who, reason);
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    @Override
+    public CompletableFuture<Void> resumeInstrument(final int instrumentId,
+                                                     final Principal who, final String reason) {
+        Throwable ingress = validateResumeInstrument(instrumentId, who, reason);
+        if (ingress != null) {
+            return CompletableFuture.failedFuture(ingress);
+        }
+        synchronized (writeLock) {
+            Instrument existing = byId.get(instrumentId);
+            if (existing == null) {
+                return CompletableFuture.failedFuture(
+                        new IllegalArgumentException("unknown instrument: " + instrumentId));
+            }
+            if (!existing.halted()) {
+                return CompletableFuture.completedFuture(null);
+            }
+            Instrument post = existing.withResumed(now());
+            applyInstrumentResumed(post, who, reason);
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    @Override
+    public CompletableFuture<Void> suspendInstrument(final int instrumentId,
+                                                      final Principal who, final String reason) {
+        Throwable ingress = validateSuspendInstrument(instrumentId, who, reason);
+        if (ingress != null) {
+            return CompletableFuture.failedFuture(ingress);
+        }
+        synchronized (writeLock) {
+            Instrument existing = byId.get(instrumentId);
+            if (existing == null) {
+                return CompletableFuture.failedFuture(
+                        new IllegalArgumentException("unknown instrument: " + instrumentId));
+            }
+            if (existing.suspended()) {
+                return CompletableFuture.completedFuture(null);
+            }
+            Instrument post = existing.withSuspended(now());
+            applyInstrumentSuspended(post, who, reason);
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    @Override
+    public CompletableFuture<Void> unsuspendInstrument(final int instrumentId,
+                                                        final Principal who, final String reason) {
+        Throwable ingress = validateUnsuspendInstrument(instrumentId, who, reason);
+        if (ingress != null) {
+            return CompletableFuture.failedFuture(ingress);
+        }
+        synchronized (writeLock) {
+            Instrument existing = byId.get(instrumentId);
+            if (existing == null) {
+                return CompletableFuture.failedFuture(
+                        new IllegalArgumentException("unknown instrument: " + instrumentId));
+            }
+            if (!existing.suspended()) {
+                return CompletableFuture.completedFuture(null);
+            }
+            Instrument post = existing.withUnsuspended(now());
+            applyInstrumentUnsuspended(post, who, reason);
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Listeners
+    // ------------------------------------------------------------------
+
+    @Override public void onInstrumentCreated(final InstrumentCreatedListener l)       { createdListeners.add(l); }
+    @Override public void onInstrumentUpdated(final InstrumentUpdatedListener l)       { updatedListeners.add(l); }
+    @Override public void onInstrumentHalted(final InstrumentHaltedListener l)         { haltedListeners.add(l); }
+    @Override public void onInstrumentResumed(final InstrumentResumedListener l)       { resumedListeners.add(l); }
+    @Override public void onInstrumentSuspended(final InstrumentSuspendedListener l)   { suspendedListeners.add(l); }
+    @Override public void onInstrumentUnsuspended(final InstrumentUnsuspendedListener l) {
+        unsuspendedListeners.add(l);
+    }
+
+    // ------------------------------------------------------------------
+    // Bypass-validation apply hooks (used by CommandLogInstrumentService
+    // on the primary side and InstrumentBroadcastTailer on the relay side)
+    // ------------------------------------------------------------------
+
+    /// Applies a new instrument creation without ingress validation. Puts the
+    /// instrument into both indexes and fires `InstrumentCreatedListener`s.
+    ///
+    /// @param instrument the new instrument entity
+    /// @param by         the principal performing the operation
+    public void applyInstrumentCreated(final Instrument instrument, final Principal by) {
+        byId.put(instrument.id(), instrument);
+        bySymbol.put(instrument.symbol(), instrument);
+        for (InstrumentCreatedListener l : createdListeners) {
+            l.onInstrumentCreated(instrument, by);
+        }
+    }
+
+    /// Applies a config update without ingress validation. Replaces the
+    /// existing entry in both indexes and fires `InstrumentUpdatedListener`s.
+    ///
+    /// @param previous pre-update snapshot
+    /// @param current  post-update entity
+    /// @param by       the principal performing the operation
+    public void applyInstrumentUpdated(final Instrument previous, final Instrument current, final Principal by) {
+        byId.put(current.id(), current);
+        bySymbol.put(current.symbol(), current);
+        for (InstrumentUpdatedListener l : updatedListeners) {
+            l.onInstrumentUpdated(previous, current, by);
+        }
+    }
+
+    /// Applies a halt without ingress validation. Replaces the existing entry
+    /// and fires `InstrumentHaltedListener`s.
+    ///
+    /// @param instrument the post-halt entity (halted=true)
+    /// @param by         the principal performing the operation
+    /// @param reason     the halt reason for audit
+    public void applyInstrumentHalted(final Instrument instrument, final Principal by, final String reason) {
+        byId.put(instrument.id(), instrument);
+        bySymbol.put(instrument.symbol(), instrument);
+        for (InstrumentHaltedListener l : haltedListeners) {
+            l.onInstrumentHalted(instrument, by, reason);
+        }
+    }
+
+    /// Applies a resume without ingress validation. Replaces the existing entry
+    /// and fires `InstrumentResumedListener`s.
+    ///
+    /// @param instrument the post-resume entity (halted=false)
+    /// @param by         the principal performing the operation
+    /// @param reason     the resume reason for audit
+    public void applyInstrumentResumed(final Instrument instrument, final Principal by, final String reason) {
+        byId.put(instrument.id(), instrument);
+        bySymbol.put(instrument.symbol(), instrument);
+        for (InstrumentResumedListener l : resumedListeners) {
+            l.onInstrumentResumed(instrument, by, reason);
+        }
+    }
+
+    /// Applies a suspension without ingress validation. Replaces the existing
+    /// entry and fires `InstrumentSuspendedListener`s.
+    ///
+    /// @param instrument the post-suspension entity (suspended=true)
+    /// @param by         the principal performing the operation
+    /// @param reason     the suspension reason for audit
+    public void applyInstrumentSuspended(final Instrument instrument, final Principal by, final String reason) {
+        byId.put(instrument.id(), instrument);
+        bySymbol.put(instrument.symbol(), instrument);
+        for (InstrumentSuspendedListener l : suspendedListeners) {
+            l.onInstrumentSuspended(instrument, by, reason);
+        }
+    }
+
+    /// Applies an unsuspend without ingress validation. Replaces the existing
+    /// entry and fires `InstrumentUnsuspendedListener`s.
+    ///
+    /// @param instrument the post-unsuspend entity (suspended=false)
+    /// @param by         the principal performing the operation
+    /// @param reason     the unsuspend reason for audit
+    public void applyInstrumentUnsuspended(final Instrument instrument, final Principal by, final String reason) {
+        byId.put(instrument.id(), instrument);
+        bySymbol.put(instrument.symbol(), instrument);
+        for (InstrumentUnsuspendedListener l : unsuspendedListeners) {
+            l.onInstrumentUnsuspended(instrument, by, reason);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Validation hooks (called by CommandLogInstrumentService before
+    // entering the write lock)
+    // ------------------------------------------------------------------
+
+    /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
+    ///
+    /// @return `null` if valid, otherwise a throwable describing the violation
+    public @Nullable Throwable validateCreateInstrument(final NewInstrumentRequest request,
+                                              final Principal who, final String reason) {
+        if (request == null) {
+            return new IllegalArgumentException("request must not be null");
+        }
+        if (request.id() <= 0) {
+            return new IllegalArgumentException("instrument id must be positive: " + request.id());
+        }
+        if (request.symbol() == null || request.symbol().isBlank()) {
+            return new IllegalArgumentException("instrument symbol must not be blank");
+        }
+        if (request.tickSize() <= 0) {
+            return new IllegalArgumentException("tickSize must be positive: " + request.tickSize());
+        }
+        if (request.lotSize() <= 0) {
+            return new IllegalArgumentException("lotSize must be positive: " + request.lotSize());
+        }
+        if (request.tradingMode() == null) {
+            return new IllegalArgumentException("tradingMode must not be null");
+        }
+        if (reason == null || reason.isBlank()) {
+            return new IllegalArgumentException("reason must not be blank");
+        }
+        if (byId.containsKey(request.id())) {
+            return new IllegalArgumentException("instrument id already exists: " + request.id());
+        }
+        if (bySymbol.containsKey(request.symbol())) {
+            return new IllegalArgumentException(
+                    "instrument symbol already exists: " + request.symbol());
+        }
+        return null;
+    }
+
+    /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
+    ///
+    /// @return `null` if valid, otherwise a throwable describing the violation
+    public @Nullable Throwable validateUpdateInstrument(final int instrumentId, final InstrumentUpdate update,
+                                              final Principal who, final String reason) {
+        if (update == null) {
+            return new IllegalArgumentException("update must not be null");
+        }
+        if (update.isEmpty()) {
+            return new IllegalArgumentException("update must not be empty");
+        }
+        if (reason == null || reason.isBlank()) {
+            return new IllegalArgumentException("reason must not be blank");
+        }
+        if (!byId.containsKey(instrumentId)) {
+            return new IllegalArgumentException("unknown instrument: " + instrumentId);
+        }
+        if (update.tickSize() != null && update.tickSize() <= 0) {
+            return new IllegalArgumentException("tickSize must be positive: " + update.tickSize());
+        }
+        if (update.lotSize() != null && update.lotSize() <= 0) {
+            return new IllegalArgumentException("lotSize must be positive: " + update.lotSize());
+        }
+        return null;
+    }
+
+    /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
+    ///
+    /// @return `null` if valid, otherwise a throwable describing the violation
+    public @Nullable Throwable validateHaltInstrument(final int instrumentId, final Principal who,
+                                                      final String reason) {
+        return validateStateChange(instrumentId, reason);
+    }
+
+    /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
+    ///
+    /// @return `null` if valid, otherwise a throwable describing the violation
+    public @Nullable Throwable validateResumeInstrument(final int instrumentId, final Principal who,
+                                                        final String reason) {
+        return validateStateChange(instrumentId, reason);
+    }
+
+    /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
+    ///
+    /// @return `null` if valid, otherwise a throwable describing the violation
+    public @Nullable Throwable validateSuspendInstrument(final int instrumentId, final Principal who,
+                                                         final String reason) {
+        return validateStateChange(instrumentId, reason);
+    }
+
+    /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
+    ///
+    /// @return `null` if valid, otherwise a throwable describing the violation
+    public @Nullable Throwable validateUnsuspendInstrument(final int instrumentId, final Principal who,
+                                                           final String reason) {
+        return validateStateChange(instrumentId, reason);
+    }
+
+    /// Returns the write-lock object used to serialize mutations. Exposed so
+    /// `CommandLogInstrumentService` can hold the lock across
+    /// publish + apply steps.
+    public Object writeLock() {
+        return writeLock;
+    }
+
+    // ------------------------------------------------------------------
+    // Static helpers used by CommandLogInstrumentService
+    // ------------------------------------------------------------------
+
+    /// Builds an Instrument from the given request with the given creation
+    /// timestamp. halted=false, suspended=false, updatedAtNanos=createdAtNanos.
+    ///
+    /// @param request   the instrument specification
+    /// @param nowNanos  wall-clock nanos for createdAtNanos and updatedAtNanos
+    /// @return the new Instrument entity
+    public static Instrument buildInstrument(final NewInstrumentRequest request, final long nowNanos) {
+        return new Instrument(
+                request.id(),
+                request.symbol(),
+                request.tickSize(),
+                request.minPrice(),
+                request.maxPrice(),
+                request.lotSize(),
+                request.maxOrderSize(),
+                request.tradingMode(),
+                request.minQty(),
+                request.maxQty(),
+                request.priceBandEnabled(),
+                request.priceBandReference(),
+                request.priceBandWidthBps(),
+                request.minDisplayQty(),
+                false,
+                false,
+                request.groupIdOrDefault(),
+                nowNanos,
+                nowNanos);
+    }
+
+    /// Applies the non-null fields of `update` to `existing` and returns the
+    /// resulting post-update entity.
+    ///
+    /// @param existing  pre-update entity
+    /// @param update    partial-update DTO
+    /// @param nowNanos  timestamp for updatedAtNanos
+    /// @return the post-update entity
+    public static Instrument applyUpdate(final Instrument existing, final InstrumentUpdate update,
+                                         final long nowNanos) {
+        long tickSize         = update.tickSize()         != null ? update.tickSize()         : existing.tickSize();
+        long minPrice         = update.minPrice()         != null ? update.minPrice()         : existing.minPrice();
+        long maxPrice         = update.maxPrice()         != null ? update.maxPrice()         : existing.maxPrice();
+        long lotSize          = update.lotSize()          != null ? update.lotSize()          : existing.lotSize();
+        long maxOrderSize     = update.maxOrderSize()     != null ? update.maxOrderSize()     : existing.maxOrderSize();
+        TradingMode mode      = update.tradingMode()      != null ? update.tradingMode()      : existing.tradingMode();
+        long minQty           = update.minQty()           != null ? update.minQty()           : existing.minQty();
+        long maxQty           = update.maxQty()           != null ? update.maxQty()           : existing.maxQty();
+        boolean bandEnabled = update.priceBandEnabled() != null
+                ? update.priceBandEnabled() : existing.priceBandEnabled();
+        String bandRef = update.priceBandReference() != null
+                ? update.priceBandReference() : existing.priceBandReference();
+        int bandWidthBps = update.priceBandWidthBps() != null
+                ? update.priceBandWidthBps() : existing.priceBandWidthBps();
+        long minDisplayQty = update.minDisplayQty() != null
+                ? update.minDisplayQty() : existing.minDisplayQty();
+        String groupId = update.groupId() != null
+                ? update.groupId() : existing.groupId();
+
+        return new Instrument(
+                existing.id(), existing.symbol(),
+                tickSize, minPrice, maxPrice, lotSize, maxOrderSize, mode,
+                minQty, maxQty, bandEnabled, bandRef, bandWidthBps, minDisplayQty,
+                existing.halted(), existing.suspended(), groupId,
+                existing.createdAtNanos(), nowNanos);
+    }
+
+    // ------------------------------------------------------------------
+    // Internals
+    // ------------------------------------------------------------------
+
+    private @Nullable Throwable validateStateChange(final int instrumentId, final String reason) {
+        if (reason == null || reason.isBlank()) {
+            return new IllegalArgumentException("reason must not be blank");
+        }
+        if (!byId.containsKey(instrumentId)) {
+            return new IllegalArgumentException("unknown instrument: " + instrumentId);
+        }
+        return null;
+    }
+
+    private static long now() {
+        return System.currentTimeMillis() * 1_000_000L;
+    }
+}

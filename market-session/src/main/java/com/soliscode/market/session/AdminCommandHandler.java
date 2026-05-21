@@ -1,0 +1,130 @@
+package com.soliscode.market.session;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.AdminCommand;
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.AdminResponse;
+import com.soliscode.market.api.AdminResponseStatus;
+
+/// Handles session-layer admin commands from the admin transport.
+///
+/// Processes `BLOCK_TARGET`, `UNBLOCK_TARGET`, kill-switch commands, and forwards
+/// session-specific queries to `SessionAdminCommandHandler`.
+///
+/// Thread safety: called from the admin command listener thread (single dedicated thread).
+public final class AdminCommandHandler implements com.soliscode.market.api.AdminCommandHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(AdminCommandHandler.class);
+
+    private final KillSwitchRegistry killSwitchRegistry;
+    @SuppressWarnings("UnusedVariable") // wired for future async kill-switch notifications
+    private final KillSwitchNotifier killSwitchNotifier;
+    private final SessionAdminCommandHandler sessionAdminHandler;
+    @SuppressWarnings("UnusedVariable") // wired for future participant lookup on admin commands
+    private final SessionRegistry sessionRegistry;
+
+    /// Creates a handler wired to the kill-switch registry and session admin handler.
+    ///
+    /// @param killSwitchRegistryArg registry for session/firm/account kill switches
+    /// @param killSwitchNotifierArg notifier for async kill-switch events
+    /// @param sessionAdminHandlerArg delegate for session-specific admin queries
+    /// @param sessionRegistryArg participant lookup for admin commands
+    public AdminCommandHandler(
+            final KillSwitchRegistry killSwitchRegistryArg,
+            final KillSwitchNotifier killSwitchNotifierArg,
+            final SessionAdminCommandHandler sessionAdminHandlerArg,
+            final SessionRegistry sessionRegistryArg) {
+        this.killSwitchRegistry = killSwitchRegistryArg;
+        this.killSwitchNotifier = killSwitchNotifierArg;
+        this.sessionAdminHandler = sessionAdminHandlerArg;
+        this.sessionRegistry = sessionRegistryArg;
+    }
+
+    @Override
+    public AdminResponse handle(final AdminCommand command) {
+        int type = command.commandType();
+        try {
+            return dispatch(type, command);
+        } catch (Exception e) {
+            log.error("Admin command handler error for type={}", type, e);
+            return response(AdminResponseStatus.ERROR.wireValue(), command.correlationId(),
+                            "Internal error: " + e.getMessage());
+        }
+    }
+
+    // --- private dispatch ---
+
+    private AdminResponse dispatch(final int type, final AdminCommand command) {
+        if (type == AdminCommandType.KILL_SWITCH_SESSION.wireValue()) {
+            return handleKillSwitchSession(command);
+        } else if (type == AdminCommandType.KILL_SWITCH_FIRM.wireValue()) {
+            return handleKillSwitchFirm(command);
+        } else if (type == AdminCommandType.KILL_SWITCH_ACCOUNT.wireValue()) {
+            return handleKillSwitchAccount(command);
+        } else if (type == AdminCommandType.BLOCK_TARGET.wireValue()) {
+            return handleBlockTarget(command);
+        } else if (type == AdminCommandType.UNBLOCK_TARGET.wireValue()) {
+            return handleUnblockTarget(command);
+        } else if (type == AdminCommandType.SUSPEND_PARTICIPANT.wireValue()
+                || type == AdminCommandType.UNSUSPEND_PARTICIPANT.wireValue()
+                || type == AdminCommandType.QUERY_ALL_SESSIONS.wireValue()
+                || type == AdminCommandType.QUERY_SESSION_DETAIL.wireValue()
+                || type == AdminCommandType.QUERY_PARTICIPANT.wireValue()
+                || type == AdminCommandType.QUERY_SYSTEM_HEALTH.wireValue()) {
+            return sessionAdminHandler.handle(command);
+        } else {
+            return response(AdminResponseStatus.NOT_FOUND.wireValue(), command.correlationId(),
+                            "Command type " + type + " not handled by session layer");
+        }
+    }
+
+    private AdminResponse handleKillSwitchSession(final AdminCommand command) {
+        int sessionId = command.sessionId();
+        killSwitchRegistry.blockSession(sessionId);
+        log.warn("KILL_SWITCH_SESSION activated: sessionId={}", sessionId);
+        return ok(command.correlationId(), "Kill switch activated for session " + sessionId);
+    }
+
+    private AdminResponse handleKillSwitchFirm(final AdminCommand command) {
+        int firmId = command.firmId();
+        killSwitchRegistry.blockFirm(firmId);
+        log.warn("KILL_SWITCH_FIRM activated: firmId={}", firmId);
+        return ok(command.correlationId(), "Kill switch activated for firm " + firmId);
+    }
+
+    private AdminResponse handleKillSwitchAccount(final AdminCommand command) {
+        int accountId = command.accountId();
+        killSwitchRegistry.blockAccount(accountId);
+        log.warn("KILL_SWITCH_ACCOUNT activated: accountId={}", accountId);
+        return ok(command.correlationId(), "Kill switch activated for account " + accountId);
+    }
+
+    private AdminResponse handleBlockTarget(final AdminCommand command) {
+        int sessionId = command.sessionId();
+        killSwitchRegistry.blockSession(sessionId);
+        return ok(command.correlationId(), "Session " + sessionId + " blocked");
+    }
+
+    private AdminResponse handleUnblockTarget(final AdminCommand command) {
+        int sessionId = command.sessionId();
+        killSwitchRegistry.unblockSession(sessionId);
+        return ok(command.correlationId(), "Session " + sessionId + " unblocked");
+    }
+
+    // --- response builders ---
+
+    private static AdminResponse ok(final long correlationId, final String payload) {
+        return response(AdminResponseStatus.OK.wireValue(), correlationId, payload);
+    }
+
+    private static AdminResponse response(final int status, final long correlationId, final String payload) {
+        return new AdminResponse() {
+            @Override public int status()           { return status; }
+            @Override public long correlationId()   { return correlationId; }
+            @Override public long sequenceNumber()  { return 0L; }
+            @Override public String payload()       { return payload; }
+        };
+    }
+}

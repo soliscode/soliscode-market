@@ -1,0 +1,278 @@
+package com.soliscode.market.marketdata.sbe;
+
+import org.agrona.DirectBuffer;
+import org.agrona.MutableDirectBuffer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.marketdata.sbe.v1.generated.IncrementalRefreshDecoder;
+import com.soliscode.market.marketdata.sbe.v1.generated.MessageHeaderDecoder;
+import com.soliscode.market.marketdata.sbe.v1.generated.SecurityState;
+import com.soliscode.market.marketdata.sbe.v1.generated.SecurityStatusDecoder;
+import com.soliscode.market.marketdata.sbe.v1.generated.Side;
+import com.soliscode.market.marketdata.sbe.v1.generated.SnapshotFullRefreshDecoder;
+import com.soliscode.market.marketdata.sbe.v1.generated.SystemEventCode;
+import com.soliscode.market.marketdata.sbe.v1.generated.SystemEventDecoder;
+import com.soliscode.market.marketdata.sbe.v1.generated.TradeReportDecoder;
+import com.soliscode.market.marketdata.sbe.v1.generated.UpdateAction;
+import com.soliscode.market.marketdata.spi.MdSbeSecurityState;
+import com.soliscode.market.marketdata.spi.MdSbeSecurityStateEvent;
+import com.soliscode.market.marketdata.spi.MdSbeSystemEvent;
+import com.soliscode.market.marketdata.spi.MdSbeTrade;
+import com.soliscode.market.marketdata.spi.MdSbeTransportKind;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Encode→decode roundtrip tests for {@link SbeDefaultPlugin}. Each test
+/// fires one event, captures the published bytes via
+/// {@link InMemoryChannelBinding}, and decodes them with the SBE-generated
+/// decoders to verify field-level fidelity. Also verifies channel seqNum
+/// monotonicity (Rule WIR-4 / AC-6).
+class SbeDefaultPluginTest {
+
+    private static final int SCHEMA_ID = 200;
+    private static final int SCHEMA_VERSION = 1;
+
+    private InMemoryChannelBinding channel;
+    private SbeDefaultPlugin plugin;
+
+    @BeforeEach
+    void setUp() {
+        channel = new InMemoryChannelBinding("live", MdSbeTransportKind.AERON_MULTICAST);
+        plugin = new SbeDefaultPlugin(channel, SbeDefaultPlugin.DEFAULT_ENCODE_BUFFER_BYTES);
+        plugin.start();
+    }
+
+    @Test
+    void identity_matchesSchemaConstants() {
+        assertThat(plugin.formatId()).isEqualTo("venue.default");
+        assertThat(plugin.schemaVersion()).isEqualTo(1);
+        assertThat(plugin.channels()).containsExactly(channel);
+        assertThat(plugin.router().channelFor(42)).isEqualTo("live");
+    }
+
+    @Test
+    void onBookChanged_emitsSnapshotFullRefresh_withCorrectFields() {
+        plugin.onBookChanged(new TestBookChanged(7L, 42,
+                new long[]{100_0000L, 99_0000L}, new long[]{10, 20},
+                new long[]{101_0000L, 102_0000L}, new long[]{15, 25}));
+
+        DecodedHeader hdr = decodeHeader();
+        assertThat(hdr.templateId).isEqualTo(SnapshotFullRefreshDecoder.TEMPLATE_ID);
+        assertThat(hdr.schemaId).isEqualTo(SCHEMA_ID);
+        assertThat(hdr.version).isEqualTo(SCHEMA_VERSION);
+
+        SnapshotFullRefreshDecoder dec = new SnapshotFullRefreshDecoder();
+        dec.wrap(hdr.buffer, MessageHeaderDecoder.ENCODED_LENGTH,
+                hdr.blockLength, SCHEMA_VERSION);
+        assertThat(dec.seqNum()).isEqualTo(1L);
+        assertThat(dec.instrumentId()).isEqualTo(42);
+        assertThat(dec.lastBookSeqNo()).isEqualTo(7L);
+        assertThat(dec.state()).isEqualTo(SecurityState.TRADING);
+
+        SnapshotFullRefreshDecoder.BidsDecoder bids = dec.bids();
+        assertThat(bids.count()).isEqualTo(2);
+        bids.next();
+        assertThat(bids.level()).isEqualTo((short) 0);
+        assertThat(bids.price()).isEqualTo(100_0000L);
+        assertThat(bids.quantity()).isEqualTo(10L);
+        bids.next();
+        assertThat(bids.level()).isEqualTo((short) 1);
+        assertThat(bids.price()).isEqualTo(99_0000L);
+
+        SnapshotFullRefreshDecoder.AsksDecoder asks = dec.asks();
+        assertThat(asks.count()).isEqualTo(2);
+        asks.next();
+        assertThat(asks.price()).isEqualTo(101_0000L);
+        asks.next();
+        assertThat(asks.price()).isEqualTo(102_0000L);
+    }
+
+    @Test
+    void onBookDelta_emitsIncrementalRefresh_withCorrectFields() {
+        plugin.onBookDelta(new TestBookDelta(11L, 42,
+                new int[]{0, 1},               // side: BUY, SELL
+                new int[]{0, 2},               // action: NEW, DELETE
+                new long[]{100_0000L, 101_0000L},
+                new long[]{10, 0}));
+
+        DecodedHeader hdr = decodeHeader();
+        assertThat(hdr.templateId).isEqualTo(IncrementalRefreshDecoder.TEMPLATE_ID);
+
+        IncrementalRefreshDecoder dec = new IncrementalRefreshDecoder();
+        dec.wrap(hdr.buffer, MessageHeaderDecoder.ENCODED_LENGTH,
+                hdr.blockLength, SCHEMA_VERSION);
+        assertThat(dec.seqNum()).isEqualTo(1L);
+        assertThat(dec.instrumentId()).isEqualTo(42);
+        assertThat(dec.bookSeqNo()).isEqualTo(11L);
+
+        IncrementalRefreshDecoder.EntriesDecoder entries = dec.entries();
+        assertThat(entries.count()).isEqualTo(2);
+        entries.next();
+        assertThat(entries.side()).isEqualTo(Side.BUY);
+        assertThat(entries.action()).isEqualTo(UpdateAction.NEW);
+        assertThat(entries.price()).isEqualTo(100_0000L);
+        assertThat(entries.quantity()).isEqualTo(10L);
+        entries.next();
+        assertThat(entries.side()).isEqualTo(Side.SELL);
+        assertThat(entries.action()).isEqualTo(UpdateAction.DELETE);
+    }
+
+    @Test
+    void onTrade_emitsTradeReport_withCorrectFields() {
+        plugin.onTrade(new MdSbeTrade(42, 999L, 100_5000L, 50L, true, 1_700_000_000L));
+
+        DecodedHeader hdr = decodeHeader();
+        assertThat(hdr.templateId).isEqualTo(TradeReportDecoder.TEMPLATE_ID);
+
+        TradeReportDecoder dec = new TradeReportDecoder();
+        dec.wrap(hdr.buffer, MessageHeaderDecoder.ENCODED_LENGTH,
+                hdr.blockLength, SCHEMA_VERSION);
+        assertThat(dec.seqNum()).isEqualTo(1L);
+        assertThat(dec.instrumentId()).isEqualTo(42);
+        assertThat(dec.tradeId()).isEqualTo(999L);
+        assertThat(dec.price()).isEqualTo(100_5000L);
+        assertThat(dec.quantity()).isEqualTo(50L);
+        assertThat(dec.aggressorSide()).isEqualTo(Side.BUY);
+        assertThat(dec.executionTime()).isEqualTo(1_700_000_000L);
+    }
+
+    @Test
+    void onSecurityState_emitsSecurityStatus_withCorrectFields() {
+        plugin.onSecurityState(new MdSbeSecurityStateEvent(
+                42, MdSbeSecurityState.HALTED, 7, 1_700_000_000L));
+
+        DecodedHeader hdr = decodeHeader();
+        assertThat(hdr.templateId).isEqualTo(SecurityStatusDecoder.TEMPLATE_ID);
+
+        SecurityStatusDecoder dec = new SecurityStatusDecoder();
+        dec.wrap(hdr.buffer, MessageHeaderDecoder.ENCODED_LENGTH,
+                hdr.blockLength, SCHEMA_VERSION);
+        assertThat(dec.seqNum()).isEqualTo(1L);
+        assertThat(dec.instrumentId()).isEqualTo(42);
+        assertThat(dec.state()).isEqualTo(SecurityState.HALTED);
+        assertThat(dec.reasonCode()).isEqualTo(7);
+    }
+
+    @Test
+    void onSystemEvent_emitsSystemEvent_withCorrectFields() {
+        plugin.onSystemEvent(new MdSbeSystemEvent(
+                MdSbeSystemEvent.CODE_MARKET_OPEN, 1_700_000_000L));
+
+        DecodedHeader hdr = decodeHeader();
+        assertThat(hdr.templateId).isEqualTo(SystemEventDecoder.TEMPLATE_ID);
+
+        SystemEventDecoder dec = new SystemEventDecoder();
+        dec.wrap(hdr.buffer, MessageHeaderDecoder.ENCODED_LENGTH,
+                hdr.blockLength, SCHEMA_VERSION);
+        assertThat(dec.seqNum()).isEqualTo(1L);
+        assertThat(dec.eventCode()).isEqualTo(SystemEventCode.MARKET_OPEN);
+    }
+
+    @Test
+    void channelSeqNum_isDenseAndMonotonic_acrossMixedMessageTypes_perRuleWIR4() {
+        plugin.onBookChanged(new TestBookChanged(1, 42,
+                new long[]{}, new long[]{}, new long[]{}, new long[]{}));
+        plugin.onBookDelta(new TestBookDelta(2, 42,
+                new int[]{0}, new int[]{0}, new long[]{100_0000L}, new long[]{10}));
+        plugin.onTrade(new MdSbeTrade(42, 1L, 100_0000L, 5L, true, 0L));
+        plugin.onSecurityState(new MdSbeSecurityStateEvent(
+                42, MdSbeSecurityState.TRADING, 0, 0L));
+        plugin.onSystemEvent(new MdSbeSystemEvent(MdSbeSystemEvent.CODE_SESSION_START, 0L));
+
+        // Decode each captured publication's header + body and check seqNum
+        long[] seqNums = new long[5];
+        for (int i = 0; i < 5; i++) {
+            DirectBuffer buf = new org.agrona.ExpandableArrayBuffer(channel.captured().get(i).length);
+            ((MutableDirectBuffer) buf).putBytes(0, channel.captured().get(i));
+            MessageHeaderDecoder hdr = new MessageHeaderDecoder();
+            hdr.wrap(buf, 0);
+            int tid = hdr.templateId();
+            long seq;
+            switch (tid) {
+                case SnapshotFullRefreshDecoder.TEMPLATE_ID -> {
+                    SnapshotFullRefreshDecoder d = new SnapshotFullRefreshDecoder();
+                    d.wrap(buf, MessageHeaderDecoder.ENCODED_LENGTH,
+                            hdr.blockLength(), SCHEMA_VERSION);
+                    seq = d.seqNum();
+                }
+                case IncrementalRefreshDecoder.TEMPLATE_ID -> {
+                    IncrementalRefreshDecoder d = new IncrementalRefreshDecoder();
+                    d.wrap(buf, MessageHeaderDecoder.ENCODED_LENGTH,
+                            hdr.blockLength(), SCHEMA_VERSION);
+                    seq = d.seqNum();
+                }
+                case TradeReportDecoder.TEMPLATE_ID -> {
+                    TradeReportDecoder d = new TradeReportDecoder();
+                    d.wrap(buf, MessageHeaderDecoder.ENCODED_LENGTH,
+                            hdr.blockLength(), SCHEMA_VERSION);
+                    seq = d.seqNum();
+                }
+                case SecurityStatusDecoder.TEMPLATE_ID -> {
+                    SecurityStatusDecoder d = new SecurityStatusDecoder();
+                    d.wrap(buf, MessageHeaderDecoder.ENCODED_LENGTH,
+                            hdr.blockLength(), SCHEMA_VERSION);
+                    seq = d.seqNum();
+                }
+                case SystemEventDecoder.TEMPLATE_ID -> {
+                    SystemEventDecoder d = new SystemEventDecoder();
+                    d.wrap(buf, MessageHeaderDecoder.ENCODED_LENGTH,
+                            hdr.blockLength(), SCHEMA_VERSION);
+                    seq = d.seqNum();
+                }
+                default -> throw new AssertionError("Unknown templateId: " + tid);
+            }
+            seqNums[i] = seq;
+        }
+        assertThat(seqNums).containsExactly(1L, 2L, 3L, 4L, 5L);
+    }
+
+    // --- helpers --------------------------------------------------------
+
+    private DecodedHeader decodeHeader() {
+        assertThat(channel.captured()).hasSize(1);
+        byte[] last = channel.captured().get(0);
+        MutableDirectBuffer buf = new org.agrona.ExpandableArrayBuffer(last.length);
+        buf.putBytes(0, last);
+        MessageHeaderDecoder hdr = new MessageHeaderDecoder();
+        hdr.wrap(buf, 0);
+        return new DecodedHeader(buf, hdr.blockLength(), hdr.templateId(),
+                hdr.schemaId(), hdr.version());
+    }
+
+    private record DecodedHeader(MutableDirectBuffer buffer,
+                                  int blockLength,
+                                  int templateId,
+                                  int schemaId,
+                                  int version) {}
+
+    // --- BookChanged / BookDelta stubs ---------------------------------
+
+    private record TestBookChanged(long seqNo, int instrumentId,
+                                    long[] bidPrices, long[] bidQtys,
+                                    long[] askPrices, long[] askQtys)
+            implements BookChanged {
+        @Override public long sequenceNumber() { return seqNo; }
+        @Override public int bidLevelCount() { return bidPrices.length; }
+        @Override public int askLevelCount() { return askPrices.length; }
+        @Override public long bidPrice(final int level) { return bidPrices[level]; }
+        @Override public long bidQuantity(final int level) { return bidQtys[level]; }
+        @Override public long askPrice(final int level) { return askPrices[level]; }
+        @Override public long askQuantity(final int level) { return askQtys[level]; }
+    }
+
+    private record TestBookDelta(long seqNo, int instrumentId,
+                                  int[] sides, int[] actions,
+                                  long[] prices, long[] qtys)
+            implements BookDelta {
+        @Override public long sequenceNumber() { return seqNo; }
+        @Override public int entryCount() { return sides.length; }
+        @Override public int side(final int entry) { return sides[entry]; }
+        @Override public long price(final int entry) { return prices[entry]; }
+        @Override public long quantity(final int entry) { return qtys[entry]; }
+        @Override public int updateAction(final int entry) { return actions[entry]; }
+        @Override public int orderCount(final int entry) { return 0; }
+    }
+}

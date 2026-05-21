@@ -1,0 +1,77 @@
+package com.soliscode.market.api;
+
+/// An event from the matching layer to the session layer.
+///
+/// Contains order lifecycle results: fills, acknowledgements, rejections.
+/// Implementations may be flyweights backed by a buffer (valid only until
+/// the buffer is reused) or standalone POJOs.
+public interface MatchingEvent {
+
+    /// Event type discriminator (1=ExecReport, 2=BookChanged, 3=PriceReference, etc.).
+    ///
+    /// @return the event type wire value
+    int eventType();
+
+    /// The order identity this event refers to.
+    ///
+    /// @return the order ID
+    long orderId();
+
+    /// Execution type (0=New, 1=PartialFill, 2=Fill, 3=Cancelled, 4=Rejected, 5=Replace, 6=Expired).
+    ///
+    /// @return the exec type wire value
+    int execType();
+
+    /// Fill price; fixed-point x 10,000; 0 for non-fill events.
+    ///
+    /// @return the fill price
+    long fillPrice();
+
+    /// Fill quantity; 0 for non-fill events.
+    ///
+    /// @return the fill quantity
+    long fillQuantity();
+
+    /// Remaining unfilled quantity after this event.
+    ///
+    /// @return the leaves quantity
+    long leavesQuantity();
+
+    /// Cumulative filled quantity including this event.
+    ///
+    /// @return the cumulative quantity
+    long cumulativeQuantity();
+
+    /// Monotonically increasing event sequence number assigned by EventLogWriter.
+    /// Used by DuplicateEventFilter to discard duplicates after failover.
+    /// 0 in Topology A (no event log).
+    ///
+    /// @return the event sequence number, or 0
+    long eventSeqNo();
+
+    /// Nanosecond receipt timestamp from the original `MatchingCommand` (Feature 028).
+    ///
+    /// @return the receipt timestamp in nanoseconds
+    long receiptTimestampNs();
+
+    /// Nanosecond execution timestamp assigned by InstrumentProcessor (Feature 028).
+    ///
+    /// @return the execution timestamp in nanoseconds
+    long executionTimestampNs();
+
+    /// ClOrdId carried from the original `MatchingCommand` (Feature 028).
+    ///
+    /// @return the client order ID
+    String clOrdId();
+
+    /// Fill identity assigned by `ClobMatchingEngine` for each matched fill pair (Feature 022).
+    /// Both events in the same fill pair share the same `fillId`.
+    /// Used by the session layer to set TradeReportID (tag 1003) so the admin layer can
+    /// reference fills for bust/correction.
+    /// Returns 0 for non-fill events and for auction fills.
+    ///
+    /// @return the fill ID, or 0
+    default long fillId() {
+        return 0;
+    }
+}

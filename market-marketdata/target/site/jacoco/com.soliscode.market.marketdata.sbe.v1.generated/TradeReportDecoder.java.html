@@ -1,0 +1,610 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>TradeReportDecoder.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.sbe.v1.generated</a> &gt; <span class="el_source">TradeReportDecoder.java</span></div><h1>TradeReportDecoder.java</h1><pre class="source lang-java linenums">/* Generated SBE (Simple Binary Encoding) message codec. */
+package com.soliscode.market.marketdata.sbe.v1.generated;
+
+import org.agrona.DirectBuffer;
+
+
+/**
+ * Public trade print
+ */
+@SuppressWarnings(&quot;all&quot;)
+<span class="fc" id="L11">public final class TradeReportDecoder</span>
+{
+    public static final int BLOCK_LENGTH = 53;
+    public static final int TEMPLATE_ID = 3;
+    public static final int SCHEMA_ID = 200;
+    public static final int SCHEMA_VERSION = 1;
+    public static final String SEMANTIC_VERSION = &quot;1.0&quot;;
+<span class="fc" id="L18">    public static final java.nio.ByteOrder BYTE_ORDER = java.nio.ByteOrder.LITTLE_ENDIAN;</span>
+
+<span class="fc" id="L20">    private final TradeReportDecoder parentMessage = this;</span>
+    private DirectBuffer buffer;
+    private int offset;
+    private int limit;
+    int actingBlockLength;
+    int actingVersion;
+
+    public int sbeBlockLength()
+    {
+<span class="nc" id="L29">        return BLOCK_LENGTH;</span>
+    }
+
+    public int sbeTemplateId()
+    {
+<span class="nc" id="L34">        return TEMPLATE_ID;</span>
+    }
+
+    public int sbeSchemaId()
+    {
+<span class="nc" id="L39">        return SCHEMA_ID;</span>
+    }
+
+    public int sbeSchemaVersion()
+    {
+<span class="nc" id="L44">        return SCHEMA_VERSION;</span>
+    }
+
+    public String sbeSemanticType()
+    {
+<span class="nc" id="L49">        return &quot;&quot;;</span>
+    }
+
+    public DirectBuffer buffer()
+    {
+<span class="nc" id="L54">        return buffer;</span>
+    }
+
+    public int offset()
+    {
+<span class="nc" id="L59">        return offset;</span>
+    }
+
+    public TradeReportDecoder wrap(
+        final DirectBuffer buffer,
+        final int offset,
+        final int actingBlockLength,
+        final int actingVersion)
+    {
+<span class="pc bpc" id="L68" title="1 of 2 branches missed.">        if (buffer != this.buffer)</span>
+        {
+<span class="fc" id="L70">            this.buffer = buffer;</span>
+        }
+<span class="fc" id="L72">        this.offset = offset;</span>
+<span class="fc" id="L73">        this.actingBlockLength = actingBlockLength;</span>
+<span class="fc" id="L74">        this.actingVersion = actingVersion;</span>
+<span class="fc" id="L75">        limit(offset + actingBlockLength);</span>
+
+<span class="fc" id="L77">        return this;</span>
+    }
+
+    public TradeReportDecoder wrapAndApplyHeader(
+        final DirectBuffer buffer,
+        final int offset,
+        final MessageHeaderDecoder headerDecoder)
+    {
+<span class="nc" id="L85">        headerDecoder.wrap(buffer, offset);</span>
+
+<span class="nc" id="L87">        final int templateId = headerDecoder.templateId();</span>
+<span class="nc bnc" id="L88" title="All 2 branches missed.">        if (TEMPLATE_ID != templateId)</span>
+        {
+<span class="nc" id="L90">            throw new IllegalStateException(&quot;Invalid TEMPLATE_ID: &quot; + templateId);</span>
+        }
+
+<span class="nc" id="L93">        return wrap(</span>
+            buffer,
+            offset + MessageHeaderDecoder.ENCODED_LENGTH,
+<span class="nc" id="L96">            headerDecoder.blockLength(),</span>
+<span class="nc" id="L97">            headerDecoder.version());</span>
+    }
+
+    public TradeReportDecoder sbeRewind()
+    {
+<span class="nc" id="L102">        return wrap(buffer, offset, actingBlockLength, actingVersion);</span>
+    }
+
+    public int sbeDecodedLength()
+    {
+<span class="nc" id="L107">        final int currentLimit = limit();</span>
+<span class="nc" id="L108">        sbeSkip();</span>
+<span class="nc" id="L109">        final int decodedLength = encodedLength();</span>
+<span class="nc" id="L110">        limit(currentLimit);</span>
+
+<span class="nc" id="L112">        return decodedLength;</span>
+    }
+
+    public int actingVersion()
+    {
+<span class="nc" id="L117">        return actingVersion;</span>
+    }
+
+    public int encodedLength()
+    {
+<span class="nc" id="L122">        return limit - offset;</span>
+    }
+
+    public int limit()
+    {
+<span class="nc" id="L127">        return limit;</span>
+    }
+
+    public void limit(final int limit)
+    {
+<span class="fc" id="L132">        this.limit = limit;</span>
+<span class="fc" id="L133">    }</span>
+
+    public static int seqNumId()
+    {
+<span class="nc" id="L137">        return 1;</span>
+    }
+
+    public static int seqNumSinceVersion()
+    {
+<span class="nc" id="L142">        return 0;</span>
+    }
+
+    public static int seqNumEncodingOffset()
+    {
+<span class="nc" id="L147">        return 0;</span>
+    }
+
+    public static int seqNumEncodingLength()
+    {
+<span class="nc" id="L152">        return 8;</span>
+    }
+
+    public static String seqNumMetaAttribute(final MetaAttribute metaAttribute)
+    {
+<span class="nc bnc" id="L157" title="All 2 branches missed.">        if (MetaAttribute.PRESENCE == metaAttribute)</span>
+        {
+<span class="nc" id="L159">            return &quot;required&quot;;</span>
+        }
+
+<span class="nc" id="L162">        return &quot;&quot;;</span>
+    }
+
+    public static long seqNumNullValue()
+    {
+<span class="nc" id="L167">        return 0xffffffffffffffffL;</span>
+    }
+
+    public static long seqNumMinValue()
+    {
+<span class="nc" id="L172">        return 0x0L;</span>
+    }
+
+    public static long seqNumMaxValue()
+    {
+<span class="nc" id="L177">        return 0xfffffffffffffffeL;</span>
+    }
+
+    public long seqNum()
+    {
+<span class="fc" id="L182">        return buffer.getLong(offset + 0, BYTE_ORDER);</span>
+    }
+
+
+    public static int sendTimeId()
+    {
+<span class="nc" id="L188">        return 2;</span>
+    }
+
+    public static int sendTimeSinceVersion()
+    {
+<span class="nc" id="L193">        return 0;</span>
+    }
+
+    public static int sendTimeEncodingOffset()
+    {
+<span class="nc" id="L198">        return 8;</span>
+    }
+
+    public static int sendTimeEncodingLength()
+    {
+<span class="nc" id="L203">        return 8;</span>
+    }
+
+    public static String sendTimeMetaAttribute(final MetaAttribute metaAttribute)
+    {
+<span class="nc bnc" id="L208" title="All 2 branches missed.">        if (MetaAttribute.PRESENCE == metaAttribute)</span>
+        {
+<span class="nc" id="L210">            return &quot;required&quot;;</span>
+        }
+
+<span class="nc" id="L213">        return &quot;&quot;;</span>
+    }
+
+    public static long sendTimeNullValue()
+    {
+<span class="nc" id="L218">        return 0xffffffffffffffffL;</span>
+    }
+
+    public static long sendTimeMinValue()
+    {
+<span class="nc" id="L223">        return 0x0L;</span>
+    }
+
+    public static long sendTimeMaxValue()
+    {
+<span class="nc" id="L228">        return 0xfffffffffffffffeL;</span>
+    }
+
+    public long sendTime()
+    {
+<span class="nc" id="L233">        return buffer.getLong(offset + 8, BYTE_ORDER);</span>
+    }
+
+
+    public static int instrumentIdId()
+    {
+<span class="nc" id="L239">        return 3;</span>
+    }
+
+    public static int instrumentIdSinceVersion()
+    {
+<span class="nc" id="L244">        return 0;</span>
+    }
+
+    public static int instrumentIdEncodingOffset()
+    {
+<span class="nc" id="L249">        return 16;</span>
+    }
+
+    public static int instrumentIdEncodingLength()
+    {
+<span class="nc" id="L254">        return 4;</span>
+    }
+
+    public static String instrumentIdMetaAttribute(final MetaAttribute metaAttribute)
+    {
+<span class="nc bnc" id="L259" title="All 2 branches missed.">        if (MetaAttribute.PRESENCE == metaAttribute)</span>
+        {
+<span class="nc" id="L261">            return &quot;required&quot;;</span>
+        }
+
+<span class="nc" id="L264">        return &quot;&quot;;</span>
+    }
+
+    public static int instrumentIdNullValue()
+    {
+<span class="nc" id="L269">        return -2147483648;</span>
+    }
+
+    public static int instrumentIdMinValue()
+    {
+<span class="nc" id="L274">        return -2147483647;</span>
+    }
+
+    public static int instrumentIdMaxValue()
+    {
+<span class="nc" id="L279">        return 2147483647;</span>
+    }
+
+    public int instrumentId()
+    {
+<span class="fc" id="L284">        return buffer.getInt(offset + 16, BYTE_ORDER);</span>
+    }
+
+
+    public static int tradeIdId()
+    {
+<span class="nc" id="L290">        return 4;</span>
+    }
+
+    public static int tradeIdSinceVersion()
+    {
+<span class="nc" id="L295">        return 0;</span>
+    }
+
+    public static int tradeIdEncodingOffset()
+    {
+<span class="nc" id="L300">        return 20;</span>
+    }
+
+    public static int tradeIdEncodingLength()
+    {
+<span class="nc" id="L305">        return 8;</span>
+    }
+
+    public static String tradeIdMetaAttribute(final MetaAttribute metaAttribute)
+    {
+<span class="nc bnc" id="L310" title="All 2 branches missed.">        if (MetaAttribute.PRESENCE == metaAttribute)</span>
+        {
+<span class="nc" id="L312">            return &quot;required&quot;;</span>
+        }
+
+<span class="nc" id="L315">        return &quot;&quot;;</span>
+    }
+
+    public static long tradeIdNullValue()
+    {
+<span class="nc" id="L320">        return 0xffffffffffffffffL;</span>
+    }
+
+    public static long tradeIdMinValue()
+    {
+<span class="nc" id="L325">        return 0x0L;</span>
+    }
+
+    public static long tradeIdMaxValue()
+    {
+<span class="nc" id="L330">        return 0xfffffffffffffffeL;</span>
+    }
+
+    public long tradeId()
+    {
+<span class="fc" id="L335">        return buffer.getLong(offset + 20, BYTE_ORDER);</span>
+    }
+
+
+    public static int priceId()
+    {
+<span class="nc" id="L341">        return 5;</span>
+    }
+
+    public static int priceSinceVersion()
+    {
+<span class="nc" id="L346">        return 0;</span>
+    }
+
+    public static int priceEncodingOffset()
+    {
+<span class="nc" id="L351">        return 28;</span>
+    }
+
+    public static int priceEncodingLength()
+    {
+<span class="nc" id="L356">        return 8;</span>
+    }
+
+    public static String priceMetaAttribute(final MetaAttribute metaAttribute)
+    {
+<span class="nc bnc" id="L361" title="All 2 branches missed.">        if (MetaAttribute.PRESENCE == metaAttribute)</span>
+        {
+<span class="nc" id="L363">            return &quot;required&quot;;</span>
+        }
+
+<span class="nc" id="L366">        return &quot;&quot;;</span>
+    }
+
+    public static long priceNullValue()
+    {
+<span class="nc" id="L371">        return -9223372036854775808L;</span>
+    }
+
+    public static long priceMinValue()
+    {
+<span class="nc" id="L376">        return -9223372036854775807L;</span>
+    }
+
+    public static long priceMaxValue()
+    {
+<span class="nc" id="L381">        return 9223372036854775807L;</span>
+    }
+
+    public long price()
+    {
+<span class="fc" id="L386">        return buffer.getLong(offset + 28, BYTE_ORDER);</span>
+    }
+
+
+    public static int quantityId()
+    {
+<span class="nc" id="L392">        return 6;</span>
+    }
+
+    public static int quantitySinceVersion()
+    {
+<span class="nc" id="L397">        return 0;</span>
+    }
+
+    public static int quantityEncodingOffset()
+    {
+<span class="nc" id="L402">        return 36;</span>
+    }
+
+    public static int quantityEncodingLength()
+    {
+<span class="nc" id="L407">        return 8;</span>
+    }
+
+    public static String quantityMetaAttribute(final MetaAttribute metaAttribute)
+    {
+<span class="nc bnc" id="L412" title="All 2 branches missed.">        if (MetaAttribute.PRESENCE == metaAttribute)</span>
+        {
+<span class="nc" id="L414">            return &quot;required&quot;;</span>
+        }
+
+<span class="nc" id="L417">        return &quot;&quot;;</span>
+    }
+
+    public static long quantityNullValue()
+    {
+<span class="nc" id="L422">        return -9223372036854775808L;</span>
+    }
+
+    public static long quantityMinValue()
+    {
+<span class="nc" id="L427">        return -9223372036854775807L;</span>
+    }
+
+    public static long quantityMaxValue()
+    {
+<span class="nc" id="L432">        return 9223372036854775807L;</span>
+    }
+
+    public long quantity()
+    {
+<span class="fc" id="L437">        return buffer.getLong(offset + 36, BYTE_ORDER);</span>
+    }
+
+
+    public static int aggressorSideId()
+    {
+<span class="nc" id="L443">        return 7;</span>
+    }
+
+    public static int aggressorSideSinceVersion()
+    {
+<span class="nc" id="L448">        return 0;</span>
+    }
+
+    public static int aggressorSideEncodingOffset()
+    {
+<span class="nc" id="L453">        return 44;</span>
+    }
+
+    public static int aggressorSideEncodingLength()
+    {
+<span class="nc" id="L458">        return 1;</span>
+    }
+
+    public static String aggressorSideMetaAttribute(final MetaAttribute metaAttribute)
+    {
+<span class="nc bnc" id="L463" title="All 2 branches missed.">        if (MetaAttribute.PRESENCE == metaAttribute)</span>
+        {
+<span class="nc" id="L465">            return &quot;required&quot;;</span>
+        }
+
+<span class="nc" id="L468">        return &quot;&quot;;</span>
+    }
+
+    public short aggressorSideRaw()
+    {
+<span class="nc" id="L473">        return ((short)(buffer.getByte(offset + 44) &amp; 0xFF));</span>
+    }
+
+    public Side aggressorSide()
+    {
+<span class="fc" id="L478">        return Side.get(((short)(buffer.getByte(offset + 44) &amp; 0xFF)));</span>
+    }
+
+
+    public static int executionTimeId()
+    {
+<span class="nc" id="L484">        return 8;</span>
+    }
+
+    public static int executionTimeSinceVersion()
+    {
+<span class="nc" id="L489">        return 0;</span>
+    }
+
+    public static int executionTimeEncodingOffset()
+    {
+<span class="nc" id="L494">        return 45;</span>
+    }
+
+    public static int executionTimeEncodingLength()
+    {
+<span class="nc" id="L499">        return 8;</span>
+    }
+
+    public static String executionTimeMetaAttribute(final MetaAttribute metaAttribute)
+    {
+<span class="nc bnc" id="L504" title="All 2 branches missed.">        if (MetaAttribute.PRESENCE == metaAttribute)</span>
+        {
+<span class="nc" id="L506">            return &quot;required&quot;;</span>
+        }
+
+<span class="nc" id="L509">        return &quot;&quot;;</span>
+    }
+
+    public static long executionTimeNullValue()
+    {
+<span class="nc" id="L514">        return 0xffffffffffffffffL;</span>
+    }
+
+    public static long executionTimeMinValue()
+    {
+<span class="nc" id="L519">        return 0x0L;</span>
+    }
+
+    public static long executionTimeMaxValue()
+    {
+<span class="nc" id="L524">        return 0xfffffffffffffffeL;</span>
+    }
+
+    public long executionTime()
+    {
+<span class="fc" id="L529">        return buffer.getLong(offset + 45, BYTE_ORDER);</span>
+    }
+
+
+    public String toString()
+    {
+<span class="nc bnc" id="L535" title="All 2 branches missed.">        if (null == buffer)</span>
+        {
+<span class="nc" id="L537">            return &quot;&quot;;</span>
+        }
+
+<span class="nc" id="L540">        final TradeReportDecoder decoder = new TradeReportDecoder();</span>
+<span class="nc" id="L541">        decoder.wrap(buffer, offset, actingBlockLength, actingVersion);</span>
+
+<span class="nc" id="L543">        return decoder.appendTo(new StringBuilder()).toString();</span>
+    }
+
+    public StringBuilder appendTo(final StringBuilder builder)
+    {
+<span class="nc bnc" id="L548" title="All 2 branches missed.">        if (null == buffer)</span>
+        {
+<span class="nc" id="L550">            return builder;</span>
+        }
+
+<span class="nc" id="L553">        final int originalLimit = limit();</span>
+<span class="nc" id="L554">        limit(offset + actingBlockLength);</span>
+<span class="nc" id="L555">        builder.append(&quot;[TradeReport](sbeTemplateId=&quot;);</span>
+<span class="nc" id="L556">        builder.append(TEMPLATE_ID);</span>
+<span class="nc" id="L557">        builder.append(&quot;|sbeSchemaId=&quot;);</span>
+<span class="nc" id="L558">        builder.append(SCHEMA_ID);</span>
+<span class="nc" id="L559">        builder.append(&quot;|sbeSchemaVersion=&quot;);</span>
+<span class="nc bnc" id="L560" title="All 2 branches missed.">        if (parentMessage.actingVersion != SCHEMA_VERSION)</span>
+        {
+<span class="nc" id="L562">            builder.append(parentMessage.actingVersion);</span>
+<span class="nc" id="L563">            builder.append('/');</span>
+        }
+<span class="nc" id="L565">        builder.append(SCHEMA_VERSION);</span>
+<span class="nc" id="L566">        builder.append(&quot;|sbeBlockLength=&quot;);</span>
+<span class="nc bnc" id="L567" title="All 2 branches missed.">        if (actingBlockLength != BLOCK_LENGTH)</span>
+        {
+<span class="nc" id="L569">            builder.append(actingBlockLength);</span>
+<span class="nc" id="L570">            builder.append('/');</span>
+        }
+<span class="nc" id="L572">        builder.append(BLOCK_LENGTH);</span>
+<span class="nc" id="L573">        builder.append(&quot;):&quot;);</span>
+<span class="nc" id="L574">        builder.append(&quot;seqNum=&quot;);</span>
+<span class="nc" id="L575">        builder.append(this.seqNum());</span>
+<span class="nc" id="L576">        builder.append('|');</span>
+<span class="nc" id="L577">        builder.append(&quot;sendTime=&quot;);</span>
+<span class="nc" id="L578">        builder.append(this.sendTime());</span>
+<span class="nc" id="L579">        builder.append('|');</span>
+<span class="nc" id="L580">        builder.append(&quot;instrumentId=&quot;);</span>
+<span class="nc" id="L581">        builder.append(this.instrumentId());</span>
+<span class="nc" id="L582">        builder.append('|');</span>
+<span class="nc" id="L583">        builder.append(&quot;tradeId=&quot;);</span>
+<span class="nc" id="L584">        builder.append(this.tradeId());</span>
+<span class="nc" id="L585">        builder.append('|');</span>
+<span class="nc" id="L586">        builder.append(&quot;price=&quot;);</span>
+<span class="nc" id="L587">        builder.append(this.price());</span>
+<span class="nc" id="L588">        builder.append('|');</span>
+<span class="nc" id="L589">        builder.append(&quot;quantity=&quot;);</span>
+<span class="nc" id="L590">        builder.append(this.quantity());</span>
+<span class="nc" id="L591">        builder.append('|');</span>
+<span class="nc" id="L592">        builder.append(&quot;aggressorSide=&quot;);</span>
+<span class="nc" id="L593">        builder.append(this.aggressorSide());</span>
+<span class="nc" id="L594">        builder.append('|');</span>
+<span class="nc" id="L595">        builder.append(&quot;executionTime=&quot;);</span>
+<span class="nc" id="L596">        builder.append(this.executionTime());</span>
+
+<span class="nc" id="L598">        limit(originalLimit);</span>
+
+<span class="nc" id="L600">        return builder;</span>
+    }
+    
+    public TradeReportDecoder sbeSkip()
+    {
+<span class="nc" id="L605">        sbeRewind();</span>
+
+<span class="nc" id="L607">        return this;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

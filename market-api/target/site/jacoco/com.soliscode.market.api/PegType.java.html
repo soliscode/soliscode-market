@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>PegType.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">PegType.java</span></div><h1>PegType.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+/// Peg order reference type. Feature 025.
+///
+/// Wire values are explicit and do not depend on ordinal position.
+public enum PegType {
+<span class="fc" id="L7">    /// No peg; standard limit or market order.</span>
+<span class="fc" id="L8">    NONE(0),</span>
+<span class="fc" id="L9">    /// Peg to the best bid price.</span>
+<span class="fc" id="L10">    BID_PEG(1),</span>
+<span class="fc" id="L11">    /// Peg to the best ask price.</span>
+<span class="fc" id="L12">    ASK_PEG(2),</span>
+<span class="fc" id="L13">    /// Peg to the midpoint of best bid and ask.</span>
+<span class="fc" id="L14">    MID_PEG(3),</span>
+<span class="fc" id="L15">    /// Peg to the market (opposite-side best price).</span>
+<span class="fc" id="L16">    MARKET_PEG(4),</span>
+<span class="fc" id="L17">    /// Peg to the most recent trade price (T-0065).</span>
+    /// Reference price is sourced from `LastTradePriceCache`; the order
+    /// repriced whenever a new print occurs on the instrument.
+<span class="fc" id="L20">    LAST_PEG(5);</span>
+
+<span class="fc" id="L22">    private static final PegType[] LOOKUP = new PegType[6];</span>
+    static {
+<span class="fc bfc" id="L24" title="All 2 branches covered.">        for (PegType t : values()) {</span>
+<span class="fc" id="L25">            LOOKUP[t.wireValue()] = t;</span>
+        }
+<span class="fc" id="L27">    }</span>
+
+    private final byte wireValue;
+
+<span class="fc" id="L31">    PegType(final int wireValueArg) {</span>
+<span class="fc" id="L32">        this.wireValue = (byte) wireValueArg;</span>
+<span class="fc" id="L33">    }</span>
+
+    /// Returns the SBE wire value for this peg type.
+    ///
+    /// @return the wire value
+    public byte wireValue() {
+<span class="fc" id="L39">        return wireValue;</span>
+    }
+
+    /// Lookup by wire value; returns `NONE` for out-of-range values. No allocation.
+    ///
+    /// @param b the wire value to look up
+    /// @return the matching `PegType`, or `NONE`
+    public static PegType fromWire(final byte b) {
+<span class="fc bfc" id="L47" title="All 4 branches covered.">        if (b &gt;= 0 &amp;&amp; b &lt; LOOKUP.length) {</span>
+<span class="fc" id="L48">            return LOOKUP[b];</span>
+        }
+<span class="fc" id="L50">        return NONE;</span>
+    }
+
+    /// Returns true if this peg type is `NONE`.
+    ///
+    /// @return `true` if no peg is applied
+    public boolean isNone() {
+<span class="fc bfc" id="L57" title="All 2 branches covered.">        return this == NONE;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

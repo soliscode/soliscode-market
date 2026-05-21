@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>BestPriceCache.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">BestPriceCache.java</span></div><h1>BestPriceCache.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import org.agrona.collections.Int2ObjectHashMap;
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.PegType;
+
+/// Per-instrument best bid/ask cache. Updated from PriceReference events (eventType=3).
+///
+/// Used by `PreTradeValidator` for price-band pre-trade checks and by
+/// `CinbBestPriceMonitor` (T-0046) to cancel resting CINB orders that
+/// fall off the best.
+///
+/// Thread safety: NOT thread-safe. Accessed from the session thread only (T1).
+public final class BestPriceCache {
+
+    /// Listener for best-price changes. Fired by [#update] whenever the
+    /// stored bid or ask for an instrument differs from the new value.
+    /// Same-thread invocation — runs synchronously from the caller of
+    /// `update`. T-0046.
+    @FunctionalInterface
+    public interface BestPriceChangeListener {
+        /// Invoked once per actual change to either best bid or best ask.
+        /// `newBestBid` / `newBestAsk` are the values that have just
+        /// been written to the cache.
+        ///
+        /// @param instrumentId the instrument whose best changed
+        /// @param newBestBid the new best bid (fixed-point x 10,000; `0` if no bids)
+        /// @param newBestAsk the new best ask (fixed-point x 10,000; `0` if no asks)
+        void onBestPriceChange(int instrumentId, long newBestBid, long newBestAsk);
+    }
+
+    private final Int2ObjectHashMap&lt;BestPrices&gt; cache;
+
+    /// `null` = no subscriber. Set once at wiring time by
+    /// `SessionConfiguration` (T-0046).
+    private @Nullable BestPriceChangeListener listener;
+
+    /// Creates a cache with the given initial map capacity.
+    ///
+    /// @param initialCapacity initial capacity for the underlying map
+<span class="fc" id="L42">    public BestPriceCache(final int initialCapacity) {</span>
+<span class="fc" id="L43">        this.cache = new Int2ObjectHashMap&lt;&gt;(initialCapacity, 0.6f);</span>
+<span class="fc" id="L44">    }</span>
+
+    /// Registers (or clears) the best-price change listener. Replaces
+    /// any previous listener — only one subscriber is supported. The
+    /// production wiring registers a `CinbBestPriceMonitor` here.
+    ///
+    /// @param listenerArg the listener to call on changes, or `null` to clear
+    public void setListener(final @Nullable BestPriceChangeListener listenerArg) {
+<span class="fc" id="L52">        this.listener = listenerArg;</span>
+<span class="fc" id="L53">    }</span>
+
+    /// Updates best bid/ask for the given instrument. Called on PriceReference events.
+    ///
+    /// Fires the registered [BestPriceChangeListener] synchronously when
+    /// either price differs from the cached value. A redundant update
+    /// (same bid AND same ask) is a no-op for the listener. Pre-T-0046
+    /// behaviour with no listener wired is preserved.
+    ///
+    /// @param instrumentId the instrument to update
+    /// @param bestBid the new best bid price (fixed-point x 10,000)
+    /// @param bestAsk the new best ask price (fixed-point x 10,000)
+    public void update(final int instrumentId, final long bestBid, final long bestAsk) {
+<span class="fc" id="L66">        BestPrices entry = cache.computeIfAbsent(instrumentId, k -&gt; new BestPrices());</span>
+<span class="fc bfc" id="L67" title="All 4 branches covered.">        boolean changed = entry.bestBidPx != bestBid || entry.bestAskPx != bestAsk;</span>
+<span class="fc" id="L68">        entry.bestBidPx = bestBid;</span>
+<span class="fc" id="L69">        entry.bestAskPx = bestAsk;</span>
+<span class="fc bfc" id="L70" title="All 4 branches covered.">        if (changed &amp;&amp; listener != null) {</span>
+<span class="fc" id="L71">            listener.onBestPriceChange(instrumentId, bestBid, bestAsk);</span>
+        }
+<span class="fc" id="L73">    }</span>
+
+    /// Returns the best prices for the given instrument, or `null` if not cached.
+    ///
+    /// @param instrumentId the instrument to look up
+    /// @return the cached best prices, or `null`
+    public BestPrices get(final int instrumentId) {
+<span class="fc" id="L80">        return cache.get(instrumentId);</span>
+    }
+
+    /// Returns the best bid price for the given instrument, or 0 if not cached.
+    ///
+    /// @param instrumentId the instrument to look up
+    /// @return the best bid price (fixed-point x 10,000), or `0`
+    public long getBestBid(final int instrumentId) {
+<span class="fc" id="L88">        BestPrices entry = cache.get(instrumentId);</span>
+<span class="fc bfc" id="L89" title="All 2 branches covered.">        return entry != null ? entry.bestBidPx : 0L;</span>
+    }
+
+    /// Returns the best ask price for the given instrument, or 0 if not cached.
+    ///
+    /// @param instrumentId the instrument to look up
+    /// @return the best ask price (fixed-point x 10,000), or `0`
+    public long getBestAsk(final int instrumentId) {
+<span class="fc" id="L97">        BestPrices entry = cache.get(instrumentId);</span>
+<span class="fc bfc" id="L98" title="All 2 branches covered.">        return entry != null ? entry.bestAskPx : 0L;</span>
+    }
+
+    /// Returns `true` if the reference price required by the given peg type is currently available.
+    ///
+    /// BID_PEG requires bestBid &gt; 0. ASK_PEG requires bestAsk &gt; 0. MID_PEG requires both &gt; 0.
+    /// MARKET_PEG (buy side) uses bestAsk; sell side uses bestBid. NONE always returns false.
+    ///
+    /// @param pegType the peg type wire value
+    /// @param side the domain side (0=Buy, 1=Sell)
+    /// @param instrumentId the instrument to query
+    /// @return true if the required reference price is available
+    public boolean isPriceAvailable(final byte pegType, final int side, final int instrumentId) {
+<span class="fc" id="L111">        BestPrices prices = cache.get(instrumentId);</span>
+<span class="fc bfc" id="L112" title="All 2 branches covered.">        if (prices == null) {</span>
+<span class="fc" id="L113">            return false;</span>
+        }
+<span class="fc bfc" id="L115" title="All 5 branches covered.">        return switch (PegType.fromWire(pegType)) {</span>
+<span class="fc bfc" id="L116" title="All 2 branches covered.">            case BID_PEG    -&gt; prices.bestBidPx &gt; 0;</span>
+<span class="fc bfc" id="L117" title="All 2 branches covered.">            case ASK_PEG    -&gt; prices.bestAskPx &gt; 0;</span>
+<span class="fc bfc" id="L118" title="All 4 branches covered.">            case MID_PEG    -&gt; prices.bestBidPx &gt; 0 &amp;&amp; prices.bestAskPx &gt; 0;</span>
+<span class="fc bfc" id="L119" title="All 6 branches covered.">            case MARKET_PEG -&gt; side == 0 ? prices.bestAskPx &gt; 0 : prices.bestBidPx &gt; 0;</span>
+<span class="fc" id="L120">            default         -&gt; false;</span>
+        };
+    }
+
+    /// Returns the number of instruments in the cache.
+    ///
+    /// @return the cache size
+    public int size() {
+<span class="fc" id="L128">        return cache.size();</span>
+    }
+
+    /// Mutable holder for best bid and ask prices of a single instrument.
+    public static final class BestPrices {
+        // fixed-point x 10,000; 0 if no bids
+        private long bestBidPx;
+        // fixed-point x 10,000; 0 if no asks
+        private long bestAskPx;
+
+        /// Creates a zero-initialized best prices holder.
+<span class="fc" id="L139">        public BestPrices() {}</span>
+
+        /// Returns the best bid price (fixed-point x 10,000).
+        ///
+        /// @return the best bid, or `0` if no bids
+<span class="fc" id="L144">        public long bestBidPx() { return bestBidPx; }</span>
+
+        /// Returns the best ask price (fixed-point x 10,000).
+        ///
+        /// @return the best ask, or `0` if no asks
+<span class="fc" id="L149">        public long bestAskPx() { return bestAskPx; }</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

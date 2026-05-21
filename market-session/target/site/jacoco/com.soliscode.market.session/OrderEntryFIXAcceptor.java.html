@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>OrderEntryFIXAcceptor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">OrderEntryFIXAcceptor.java</span></div><h1>OrderEntryFIXAcceptor.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
+import java.util.List;
+
+import org.apache.mina.core.filterchain.DefaultIoFilterChainBuilder;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.MembershipService;
+
+import quickfix.ConfigError;
+import quickfix.DefaultMessageFactory;
+import quickfix.Dictionary;
+import quickfix.LogFactory;
+import quickfix.MemoryStoreFactory;
+import quickfix.MessageFactory;
+import quickfix.ScreenLogFactory;
+import quickfix.SessionID;
+import quickfix.SessionSettings;
+import quickfix.ThreadedSocketAcceptor;
+import quickfix.mina.acceptor.DynamicAcceptorSessionProvider;
+
+/// Manages the QuickFIX/J `ThreadedSocketAcceptor` lifecycle for the order-entry FIX port.
+///
+/// This class is a pure lifecycle wrapper — all FIX `quickfix.Application` callbacks
+/// are handled by the injected `MarketAcceptor`. Each configured session is registered
+/// as a QFJ session template in `SessionSettings`.
+///
+/// Annotation-free; instantiated by SessionConfiguration in market-app.
+public class OrderEntryFIXAcceptor {
+
+<span class="nc" id="L35">    private static final Logger log = LoggerFactory.getLogger(OrderEntryFIXAcceptor.class);</span>
+
+    private final MarketAcceptor marketAcceptor;
+    private final int port;
+    private final List&lt;SessionConfig&gt; sessions;
+    private final PasswordAuthenticator passwordAuthenticator;
+    private final boolean forceLogoutOldEnabled;
+    /// Optional — when present, enables runtime session acceptance via a
+    /// `MembershipAcceptorSessionProvider` installed on every bound address.
+    /// Feature 031 Phase 4.2.
+    private final @Nullable MembershipService membershipService;
+
+    // null before start()
+    private volatile @Nullable ThreadedSocketAcceptor acceptor;
+
+    /// Creates an acceptor for the given port and session list (no
+    /// runtime-session support).
+    ///
+    /// @param marketAcceptorArg the QFJ application callback handler
+    /// @param portArg the TCP port to bind
+    /// @param sessionsArg the FIX session configurations
+    /// @param passwordAuthenticatorArg verifies Logon passwords
+    /// @param forceLogoutOldEnabledArg enables force-logout of
+    ///        duplicate sessions
+    public OrderEntryFIXAcceptor(
+            final MarketAcceptor marketAcceptorArg,
+            final int portArg,
+            final List&lt;SessionConfig&gt; sessionsArg,
+            final PasswordAuthenticator passwordAuthenticatorArg,
+            final boolean forceLogoutOldEnabledArg) {
+<span class="nc" id="L65">        this(marketAcceptorArg, portArg, sessionsArg, passwordAuthenticatorArg,</span>
+                forceLogoutOldEnabledArg, null);
+<span class="nc" id="L67">    }</span>
+
+    /// Creates an acceptor with runtime-session support — logons for
+    /// `TargetCompID` values not in the static session list are accepted
+    /// when `membershipService.findSession(targetCompId)` returns a
+    /// non-removed `Session`. Feature 031 Phase 4.2.
+    ///
+    /// @param marketAcceptorArg the QFJ application callback handler
+    /// @param portArg the TCP port to bind
+    /// @param sessionsArg the FIX session configurations
+    /// @param passwordAuthenticatorArg verifies Logon passwords
+    /// @param forceLogoutOldEnabledArg enables force-logout of
+    ///        duplicate sessions
+    /// @param membershipServiceArg the firm/account/session entity registry;
+    ///        null to disable runtime-session acceptance
+    public OrderEntryFIXAcceptor(
+            final MarketAcceptor marketAcceptorArg,
+            final int portArg,
+            final List&lt;SessionConfig&gt; sessionsArg,
+            final PasswordAuthenticator passwordAuthenticatorArg,
+            final boolean forceLogoutOldEnabledArg,
+<span class="nc" id="L88">            final @Nullable MembershipService membershipServiceArg) {</span>
+<span class="nc" id="L89">        this.marketAcceptor = marketAcceptorArg;</span>
+<span class="nc" id="L90">        this.port = portArg;</span>
+<span class="nc" id="L91">        this.sessions = List.copyOf(sessionsArg);</span>
+<span class="nc" id="L92">        this.passwordAuthenticator = passwordAuthenticatorArg;</span>
+<span class="nc" id="L93">        this.forceLogoutOldEnabled = forceLogoutOldEnabledArg;</span>
+<span class="nc" id="L94">        this.membershipService = membershipServiceArg;</span>
+<span class="nc" id="L95">    }</span>
+
+    /// Creates and starts the QFJ ThreadedSocketAcceptor on the configured order-entry port.
+    /// Called by SessionConfiguration @Bean with initMethod.
+    public void start() {
+        try {
+<span class="nc" id="L101">            SessionSettings settings = buildSessionSettings();</span>
+<span class="nc" id="L102">            MemoryStoreFactory storeFactory = new MemoryStoreFactory();</span>
+<span class="nc" id="L103">            MessageFactory messageFactory = new DefaultMessageFactory();</span>
+<span class="nc" id="L104">            acceptor = new ThreadedSocketAcceptor(</span>
+                    marketAcceptor,
+                    storeFactory,
+                    settings,
+                    messageFactory);
+<span class="nc bnc" id="L109" title="All 2 branches missed.">            if (forceLogoutOldEnabled) {</span>
+<span class="nc" id="L110">                DefaultIoFilterChainBuilder chainBuilder = new DefaultIoFilterChainBuilder();</span>
+<span class="nc" id="L111">                chainBuilder.addLast(&quot;forceLogoutOld&quot;,</span>
+                        new ForceLogoutIoFilter(passwordAuthenticator, marketAcceptor));
+<span class="nc" id="L113">                acceptor.setIoFilterChainBuilder(chainBuilder);</span>
+            }
+            // Phase 4.2 — install the membership session provider BEFORE
+            // start() so QFJ's AcceptorIoHandler captures it via the
+            // `sessionProviders.computeIfAbsent(address, ...)` path during
+            // MINA IoAcceptor construction. Calling setSessionProvider after
+            // start() is a no-op for already-built handlers.
+<span class="nc" id="L120">            installMembershipProvider(settings, storeFactory, messageFactory);</span>
+<span class="nc" id="L121">            acceptor.start();</span>
+<span class="nc" id="L122">            log.info(&quot;OrderEntryFIXAcceptor started on port {} with {} session(s), &quot;</span>
+                            + &quot;forceLogoutOld={}, runtimeSessions={}&quot;,
+<span class="nc bnc" id="L124" title="All 2 branches missed.">                     port, sessions.size(), forceLogoutOldEnabled,</span>
+<span class="nc" id="L125">                     membershipService != null);</span>
+<span class="nc" id="L126">        } catch (Exception e) {</span>
+<span class="nc" id="L127">            log.error(&quot;Failed to start OrderEntryFIXAcceptor: {}&quot;, e.getMessage(), e);</span>
+<span class="nc" id="L128">            throw new RuntimeException(&quot;OrderEntryFIXAcceptor startup failed&quot;, e);</span>
+<span class="nc" id="L129">        }</span>
+<span class="nc" id="L130">    }</span>
+
+    /// Phase 4.2 — install a `MembershipAcceptorSessionProvider` for the
+    /// acceptor's bind address. QFJ consults this for inbound logons with a
+    /// `SessionID` not pre-registered in `SessionSettings`, letting
+    /// runtime-added sessions connect without restart.
+    ///
+    /// Must be called BEFORE `acceptor.start()` — `AcceptorIoHandler`
+    /// captures the provider during MINA IoAcceptor construction and then
+    /// holds it immutably.
+    private void installMembershipProvider(final SessionSettings settings,
+                                           final MemoryStoreFactory storeFactory,
+                                           final MessageFactory messageFactory) {
+<span class="nc" id="L143">        ThreadedSocketAcceptor a = this.acceptor;</span>
+<span class="nc bnc" id="L144" title="All 4 branches missed.">        if (a == null || membershipService == null) {</span>
+<span class="nc" id="L145">            return;</span>
+        }
+        // Wildcard template — the DynamicAcceptorSessionProvider clones the
+        // defaults from this SessionID when building new sessions.
+<span class="nc" id="L149">        SessionID template = new SessionID(&quot;FIX.4.4&quot;, &quot;*&quot;, &quot;*&quot;);</span>
+<span class="nc" id="L150">        LogFactory logFactory = new ScreenLogFactory(settings);</span>
+<span class="nc" id="L151">        DynamicAcceptorSessionProvider dynamic = new DynamicAcceptorSessionProvider(</span>
+                settings, template, marketAcceptor, storeFactory, logFactory, messageFactory);
+<span class="nc" id="L153">        MembershipAcceptorSessionProvider gated = new MembershipAcceptorSessionProvider(</span>
+                membershipService, dynamic);
+
+        // The acceptor binds to a wildcard InetSocketAddress(port) by default
+        // when no SocketAcceptAddress is configured. That's the key the
+        // provider map uses.
+<span class="nc" id="L159">        SocketAddress bindAddress = new InetSocketAddress(port);</span>
+<span class="nc" id="L160">        a.setSessionProvider(bindAddress, gated);</span>
+<span class="nc" id="L161">        log.info(&quot;OrderEntryFIXAcceptor installed membership session provider on {}&quot;,</span>
+                bindAddress);
+<span class="nc" id="L163">    }</span>
+
+    /// Stops the QFJ acceptor and releases socket resources. Idempotent.
+    /// Called by SessionConfiguration @Bean with destroyMethod.
+    public void stop() {
+<span class="nc" id="L168">        ThreadedSocketAcceptor a = this.acceptor;</span>
+<span class="nc bnc" id="L169" title="All 2 branches missed.">        if (a != null) {</span>
+<span class="nc" id="L170">            a.stop();</span>
+<span class="nc" id="L171">            this.acceptor = null;</span>
+<span class="nc" id="L172">            log.info(&quot;OrderEntryFIXAcceptor stopped&quot;);</span>
+        }
+<span class="nc" id="L174">    }</span>
+
+    private SessionSettings buildSessionSettings() throws ConfigError {
+<span class="nc" id="L177">        SessionSettings settings = new SessionSettings();</span>
+
+        /// Default dictionary — shared by all sessions
+<span class="nc" id="L180">        Dictionary defaults = new Dictionary();</span>
+<span class="nc" id="L181">        defaults.setString(&quot;ConnectionType&quot;, &quot;acceptor&quot;);</span>
+<span class="nc" id="L182">        defaults.setString(&quot;SocketAcceptPort&quot;, String.valueOf(port));</span>
+<span class="nc" id="L183">        defaults.setString(&quot;StartTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L184">        defaults.setString(&quot;EndTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L185">        defaults.setString(&quot;BeginString&quot;, &quot;FIX.4.4&quot;);</span>
+<span class="nc" id="L186">        defaults.setString(&quot;UseDataDictionary&quot;, &quot;N&quot;);</span>
+<span class="nc" id="L187">        defaults.setString(&quot;ResetOnLogon&quot;, &quot;Y&quot;);</span>
+        // Allow rebind of ports lingering in TIME_WAIT after a previous
+        // acceptor stop — avoids spurious &quot;Address already in use&quot; bind
+        // failures when Spring tears down one context and starts the next
+        // (@DirtiesContext in the test harness, rolling restarts in prod).
+<span class="nc" id="L192">        defaults.setString(&quot;SocketReuseAddress&quot;, &quot;Y&quot;);</span>
+        // T-0037: TCP_NODELAY explicitly on. QFJ's default is &quot;true&quot;
+        // but set it anyway to insulate against version differences and
+        // make the intent visible. Even on loopback, Nagle-equivalent
+        // batching can interact with Mina's outbound write queue.
+<span class="nc" id="L197">        defaults.setString(&quot;SocketTcpNoDelay&quot;, &quot;Y&quot;);</span>
+<span class="nc" id="L198">        settings.set(defaults);</span>
+
+        // Per-session dictionaries
+<span class="nc bnc" id="L201" title="All 2 branches missed.">        for (SessionConfig session : sessions) {</span>
+<span class="nc" id="L202">            SessionID sessionId = new SessionID(</span>
+                    &quot;FIX.4.4&quot;,
+<span class="nc" id="L204">                    session.senderCompId(),</span>
+<span class="nc" id="L205">                    session.targetCompId());</span>
+<span class="nc" id="L206">            Dictionary sessionDict = new Dictionary();</span>
+<span class="nc" id="L207">            sessionDict.setString(&quot;HeartBtInt&quot;, String.valueOf(session.heartbeatInterval()));</span>
+<span class="nc" id="L208">            settings.set(sessionId, sessionDict);</span>
+<span class="nc" id="L209">            log.debug(&quot;Registered FIX session: sender={} target={} heartbeat={}s&quot;,</span>
+<span class="nc" id="L210">                      session.senderCompId(), session.targetCompId(), session.heartbeatInterval());</span>
+<span class="nc" id="L211">        }</span>
+
+        // Phase 4.2 — wildcard template entry consulted by
+        // `DynamicAcceptorSessionProvider` when it builds a Session for a
+        // runtime-added SessionID. The dictionary supplies default
+        // HeartBtInt; the rest (BeginString, ConnectionType etc.) comes
+        // from the shared `defaults` dictionary set above.
+<span class="nc bnc" id="L218" title="All 2 branches missed.">        if (membershipService != null) {</span>
+<span class="nc" id="L219">            SessionID templateId = new SessionID(&quot;FIX.4.4&quot;, &quot;*&quot;, &quot;*&quot;);</span>
+<span class="nc" id="L220">            Dictionary templateDict = new Dictionary();</span>
+<span class="nc" id="L221">            templateDict.setString(&quot;HeartBtInt&quot;, &quot;30&quot;);</span>
+<span class="nc" id="L222">            settings.set(templateId, templateDict);</span>
+        }
+
+<span class="nc" id="L225">        return settings;</span>
+    }
+
+    /// Configuration for a single FIX session registered with the acceptor.
+    /// Mirrors the fields from `MarketProperties.SessionConfig` that are needed
+    /// for QFJ session setup.
+    ///
+    /// @param senderCompId the acceptor (server) CompID
+    /// @param targetCompId the participant (client) CompID
+    /// @param heartbeatInterval the FIX heartbeat interval in seconds
+<span class="nc" id="L235">    public record SessionConfig(</span>
+            String senderCompId,
+            String targetCompId,
+            int heartbeatInterval
+    ) {}
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

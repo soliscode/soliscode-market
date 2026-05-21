@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MdSessionsInfoContributor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">MdSessionsInfoContributor.java</span></div><h1>MdSessionsInfoContributor.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.boot.actuate.info.Info;
+import org.springframework.boot.actuate.info.InfoContributor;
+
+import com.soliscode.market.api.Session;
+import com.soliscode.market.marketdata.fixmd.MdFixSubscriptionRegistry;
+import com.soliscode.market.marketdata.fixmd.SubscriberSnapshot;
+import com.soliscode.market.session.dialect.SessionDialectResolver;
+
+/// Actuator `InfoContributor` adding an `md.fix.sessions` array under
+/// `GET /actuator/info`. Each entry reports the current dialect mapping for a
+/// `SenderCompID` together with the number of active subscriptions per
+/// `(targetCompId, formatId)` pair.
+///
+/// Satisfies Rule OBS-7 (per-session subscription visibility).
+public final class MdSessionsInfoContributor implements InfoContributor {
+
+    private final MdFixSubscriptionRegistry subscriptions;
+    private final SessionDialectResolver resolver;
+
+    public MdSessionsInfoContributor(
+            final MdFixSubscriptionRegistry subscriptionsArg,
+<span class="fc" id="L31">            final SessionDialectResolver resolverArg) {</span>
+<span class="fc" id="L32">        this.subscriptions = Objects.requireNonNull(subscriptionsArg, &quot;subscriptions&quot;);</span>
+<span class="fc" id="L33">        this.resolver = Objects.requireNonNull(resolverArg, &quot;resolver&quot;);</span>
+<span class="fc" id="L34">    }</span>
+
+    @Override
+    public void contribute(final Info.Builder builder) {
+<span class="fc" id="L38">        final Map&lt;String, SessionSummary&gt; bySession = new LinkedHashMap&lt;&gt;();</span>
+<span class="fc bfc" id="L39" title="All 2 branches covered.">        for (final SubscriberSnapshot[] arr : subscriptions.snapshot().values()) {</span>
+<span class="fc bfc" id="L40" title="All 2 branches covered.">            for (final SubscriberSnapshot subscriber : arr) {</span>
+<span class="fc" id="L41">                final Session session = subscriber.session();</span>
+<span class="fc" id="L42">                final String targetCompId = session.targetCompId();</span>
+<span class="fc" id="L43">                final @Nullable String formatId = resolver.mappingTable().get(targetCompId);</span>
+<span class="fc" id="L44">                bySession.computeIfAbsent(</span>
+                        targetCompId,
+<span class="fc" id="L46">                        k -&gt; new SessionSummary(targetCompId, formatId))</span>
+<span class="fc" id="L47">                        .increment();</span>
+            }
+<span class="fc" id="L49">        }</span>
+
+<span class="fc" id="L51">        final List&lt;Map&lt;String, Object&gt;&gt; entries = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L52" title="All 2 branches covered.">        for (final SessionSummary summary : bySession.values()) {</span>
+<span class="fc" id="L53">            final Map&lt;String, Object&gt; entry = new LinkedHashMap&lt;&gt;();</span>
+<span class="fc" id="L54">            entry.put(&quot;targetCompId&quot;, summary.targetCompId);</span>
+<span class="fc bfc" id="L55" title="All 2 branches covered.">            if (summary.formatId != null) {</span>
+<span class="fc" id="L56">                entry.put(&quot;formatId&quot;, summary.formatId);</span>
+            }
+<span class="fc" id="L58">            entry.put(&quot;activeSubscriptions&quot;, summary.activeSubscriptions);</span>
+<span class="fc" id="L59">            entries.add(entry);</span>
+<span class="fc" id="L60">        }</span>
+
+<span class="fc" id="L62">        final Map&lt;String, Object&gt; mdFix = new LinkedHashMap&lt;&gt;();</span>
+<span class="fc" id="L63">        mdFix.put(&quot;sessions&quot;, entries);</span>
+<span class="fc" id="L64">        builder.withDetail(&quot;md.fix.sessions&quot;, mdFix);</span>
+<span class="fc" id="L65">    }</span>
+
+    private static final class SessionSummary {
+        private final String targetCompId;
+        private final @Nullable String formatId;
+        private int activeSubscriptions;
+
+<span class="fc" id="L72">        private SessionSummary(final String targetCompIdArg, final @Nullable String formatIdArg) {</span>
+<span class="fc" id="L73">            this.targetCompId = targetCompIdArg;</span>
+<span class="fc" id="L74">            this.formatId = formatIdArg;</span>
+<span class="fc" id="L75">            this.activeSubscriptions = 0;</span>
+<span class="fc" id="L76">        }</span>
+
+        private void increment() {
+<span class="fc" id="L79">            this.activeSubscriptions++;</span>
+<span class="fc" id="L80">        }</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

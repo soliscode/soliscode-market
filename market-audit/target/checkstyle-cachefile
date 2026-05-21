@@ -1,0 +1,25 @@
+#Thu May 21 06:13:57 CDT 2026
+/Users/evanbergstrom/aidev/market/market-audit/src/main/java/com/soliscode/market/audit/AuditEventConsumer.java=1778967711038
+/Users/evanbergstrom/aidev/market/market-audit/src/main/java/com/soliscode/market/audit/AuditEventLogWatermark.java=1776361270221
+/Users/evanbergstrom/aidev/market/market-audit/src/main/java/com/soliscode/market/audit/AuditMetrics.java=1778967711035
+/Users/evanbergstrom/aidev/market/market-audit/src/main/java/com/soliscode/market/audit/AuditRecoveryCoordinator.java=1778967711036
+/Users/evanbergstrom/aidev/market/market-audit/src/main/java/com/soliscode/market/audit/FileAuditEventLogWatermark.java=1778932495994
+/Users/evanbergstrom/aidev/market/market-audit/src/main/java/com/soliscode/market/audit/FileTradeRecordWriter.java=1778967711009
+/Users/evanbergstrom/aidev/market/market-audit/src/main/java/com/soliscode/market/audit/JdbcAuditEventLogWatermark.java=1778967711010
+/Users/evanbergstrom/aidev/market/market-audit/src/main/java/com/soliscode/market/audit/JdbcTradeRecordWriter.java=1778967711036
+/Users/evanbergstrom/aidev/market/market-audit/src/main/java/com/soliscode/market/audit/ShardTailerState.java=1776367547227
+/Users/evanbergstrom/aidev/market/market-audit/src/main/java/com/soliscode/market/audit/TradeRecord.java=1776367535232
+/Users/evanbergstrom/aidev/market/market-audit/src/main/java/com/soliscode/market/audit/TradeRecordFormatter.java=1778967711038
+/Users/evanbergstrom/aidev/market/market-audit/src/main/java/com/soliscode/market/audit/TradeRecordWriterImpl.java=1778936802590
+/Users/evanbergstrom/aidev/market/market-audit/src/main/java/com/soliscode/market/audit/package-info.java=1776361270224
+/Users/evanbergstrom/aidev/market/market-audit/src/test/java/com/soliscode/market/audit/AuditEventConsumerTest.java=1778932496000
+/Users/evanbergstrom/aidev/market/market-audit/src/test/java/com/soliscode/market/audit/AuditMetricsTest.java=1775386902232
+/Users/evanbergstrom/aidev/market/market-audit/src/test/java/com/soliscode/market/audit/AuditRecoveryCoordinatorTest.java=1778932496001
+/Users/evanbergstrom/aidev/market/market-audit/src/test/java/com/soliscode/market/audit/FileAuditEventLogWatermarkTest.java=1778966073463
+/Users/evanbergstrom/aidev/market/market-audit/src/test/java/com/soliscode/market/audit/FileTradeRecordWriterTest.java=1778966073462
+/Users/evanbergstrom/aidev/market/market-audit/src/test/java/com/soliscode/market/audit/JdbcAuditEventLogWatermarkTest.java=1778932496001
+/Users/evanbergstrom/aidev/market/market-audit/src/test/java/com/soliscode/market/audit/JdbcTradeRecordWriterTest.java=1778966073462
+/Users/evanbergstrom/aidev/market/market-audit/src/test/java/com/soliscode/market/audit/ShardTailerStateTest.java=1777376488227
+/Users/evanbergstrom/aidev/market/market-audit/src/test/java/com/soliscode/market/audit/TradeRecordFormatterTest.java=1775345835492
+/Users/evanbergstrom/aidev/market/market-audit/src/test/java/com/soliscode/market/audit/TradeRecordTest.java=1775343626264
+configuration*?=2645818EAB49665A9636A0A6DE9F1BBA6C1227C0

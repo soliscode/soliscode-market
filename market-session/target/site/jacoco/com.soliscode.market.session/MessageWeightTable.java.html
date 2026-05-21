@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MessageWeightTable.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">MessageWeightTable.java</span></div><h1>MessageWeightTable.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+
+/// Immutable lookup table mapping FIX `MsgType` string to a consumption weight used by the
+/// session token bucket (Feature 027).
+///
+/// Loaded at startup from `market.rate-limit.weight.*` configuration.
+/// Session-level FIX messages (Logon, Logout, Heartbeat, ResendRequest, SequenceReset) are never
+/// passed to `RateLimitChecker` and therefore do not appear in this table.
+///
+/// Thread safety: immutable after construction; safe for concurrent reads.
+public final class MessageWeightTable {
+
+    /// FIX MsgType for NewOrderSingle.
+    public static final String MSG_TYPE_NEW_ORDER = &quot;D&quot;;
+    /// FIX MsgType for OrderCancelRequest.
+    public static final String MSG_TYPE_CANCEL = &quot;F&quot;;
+    /// FIX MsgType for OrderCancelReplaceRequest.
+    public static final String MSG_TYPE_CANCEL_REPLACE = &quot;G&quot;;
+    /// FIX MsgType for QuoteRequest.
+    public static final String MSG_TYPE_QUOTE_REQUEST = &quot;R&quot;;
+    /// FIX MsgType for Quote.
+    public static final String MSG_TYPE_QUOTE = &quot;S&quot;;
+    /// FIX MsgType for QuoteResponse.
+    public static final String MSG_TYPE_QUOTE_RESPONSE = &quot;AJ&quot;;
+    /// FIX MsgType for QuoteCancel.
+    public static final String MSG_TYPE_QUOTE_CANCEL = &quot;Z&quot;;
+
+    private final Map&lt;String, Double&gt; weights;
+
+<span class="fc" id="L34">    private MessageWeightTable(final Map&lt;String, Double&gt; weightsArg) {</span>
+<span class="fc" id="L35">        this.weights = Collections.unmodifiableMap(new HashMap&lt;&gt;(weightsArg));</span>
+<span class="fc" id="L36">    }</span>
+
+    /// Returns the consumption weight for the given FIX MsgType.
+    /// Returns `0.0` for message types not in the table.
+    ///
+    /// @param msgType the FIX MsgType string
+    /// @return the token weight for the message type
+    public double weightFor(final String msgType) {
+<span class="fc" id="L44">        return weights.getOrDefault(msgType, 0.0);</span>
+    }
+
+    /// Creates a `MessageWeightTable` with the given per-type weights.
+    ///
+    /// @param newOrder weight for 35=D
+    /// @param cancel weight for 35=F
+    /// @param cancelReplace weight for 35=G
+    /// @param quoteRequest weight for 35=R
+    /// @param quote weight for 35=S
+    /// @param quoteResponse weight for 35=AJ
+    /// @param quoteCancel weight for 35=Z
+    /// @return the configured weight table
+    public static MessageWeightTable of(
+            final double newOrder,
+            final double cancel,
+            final double cancelReplace,
+            final double quoteRequest,
+            final double quote,
+            final double quoteResponse,
+            final double quoteCancel) {
+<span class="fc" id="L65">        Map&lt;String, Double&gt; w = new HashMap&lt;&gt;();</span>
+<span class="fc" id="L66">        w.put(MSG_TYPE_NEW_ORDER, newOrder);</span>
+<span class="fc" id="L67">        w.put(MSG_TYPE_CANCEL, cancel);</span>
+<span class="fc" id="L68">        w.put(MSG_TYPE_CANCEL_REPLACE, cancelReplace);</span>
+<span class="fc" id="L69">        w.put(MSG_TYPE_QUOTE_REQUEST, quoteRequest);</span>
+<span class="fc" id="L70">        w.put(MSG_TYPE_QUOTE, quote);</span>
+<span class="fc" id="L71">        w.put(MSG_TYPE_QUOTE_RESPONSE, quoteResponse);</span>
+<span class="fc" id="L72">        w.put(MSG_TYPE_QUOTE_CANCEL, quoteCancel);</span>
+<span class="fc" id="L73">        return new MessageWeightTable(w);</span>
+    }
+
+    /// Creates a `MessageWeightTable` where all tracked message types have weight `1.0`.
+    ///
+    /// @return a weight table with all weights set to `1.0`
+    public static MessageWeightTable allOnes() {
+<span class="fc" id="L80">        return of(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

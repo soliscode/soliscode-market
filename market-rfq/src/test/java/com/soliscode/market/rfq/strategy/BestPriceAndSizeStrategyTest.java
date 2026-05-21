@@ -1,0 +1,62 @@
+package com.soliscode.market.rfq.strategy;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.Quote;
+import com.soliscode.market.api.Side;
+import com.soliscode.market.rfq.QuoteEntry;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@Tag("unit")
+class BestPriceAndSizeStrategyTest {
+
+    private final BestPriceAndSizeStrategy strategy = new BestPriceAndSizeStrategy();
+
+    private QuoteEntry makeQuote(final int dealerSid, final long quoteId, final long bidPx, final long askPx,
+                                 final long qty) {
+        QuoteEntry entry = new QuoteEntry();
+        entry.set(dealerSid, quoteId, bidPx, askPx, qty, 1, 0L);
+        return entry;
+    }
+
+    @Test
+    void should_rankBuyRfq_priceFirst_thenSize() {
+        List<Quote> quotes = new ArrayList<>(List.of(
+                makeQuote(1, 100L, 10000L, 10100L, 100L),
+                makeQuote(2, 200L, 10000L, 10100L, 200L))); // same ask, larger qty
+        List<Quote> ranked = strategy.rank(quotes, Side.BUY);
+        assertThat(ranked.get(0).quantity()).isEqualTo(200L); // larger qty wins
+    }
+
+    @Test
+    void should_preferBetterPrice_overLargerSize() {
+        List<Quote> quotes = new ArrayList<>(List.of(
+                makeQuote(1, 100L, 10000L, 10050L, 50L),   // lower ask, smaller qty
+                makeQuote(2, 200L, 10000L, 10100L, 200L))); // higher ask, larger qty
+        List<Quote> ranked = strategy.rank(quotes, Side.BUY);
+        assertThat(ranked.get(0).askPrice()).isEqualTo(10050L); // better price wins
+    }
+
+    @Test
+    void should_rankSellRfq_byBidDescending_thenSize() {
+        List<Quote> quotes = new ArrayList<>(List.of(
+                makeQuote(1, 100L, 10100L, 10200L, 100L),
+                makeQuote(2, 200L, 10100L, 10200L, 200L))); // same bid, larger qty
+        List<Quote> ranked = strategy.rank(quotes, Side.SELL);
+        assertThat(ranked.get(0).quantity()).isEqualTo(200L);
+    }
+
+    @Test
+    void should_rankSellRfq_priceOverSize() {
+        List<Quote> quotes = new ArrayList<>(List.of(
+                makeQuote(1, 100L, 10050L, 10200L, 200L),  // lower bid, larger qty
+                makeQuote(2, 200L, 10100L, 10200L, 50L))); // higher bid, smaller qty
+        List<Quote> ranked = strategy.rank(quotes, Side.SELL);
+        assertThat(ranked.get(0).bidPrice()).isEqualTo(10100L); // higher bid wins
+    }
+}

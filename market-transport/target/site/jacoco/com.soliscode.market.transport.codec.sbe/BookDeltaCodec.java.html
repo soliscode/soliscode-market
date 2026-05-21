@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>BookDeltaCodec.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-transport</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.transport.codec.sbe</a> &gt; <span class="el_source">BookDeltaCodec.java</span></div><h1>BookDeltaCodec.java</h1><pre class="source lang-java linenums">package com.soliscode.market.transport.codec.sbe;
+
+import java.nio.ByteBuffer;
+
+import org.agrona.concurrent.UnsafeBuffer;
+
+import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.transport.codec.sbe.generated.BookDeltaDecoder;
+import com.soliscode.market.transport.codec.sbe.generated.BookDeltaEncoder;
+import com.soliscode.market.transport.codec.sbe.generated.MessageHeaderDecoder;
+import com.soliscode.market.transport.codec.sbe.generated.MessageHeaderEncoder;
+
+/// SBE codec for `BookDelta` (Feature 026, template ID 10).
+///
+/// Wraps the generated `BookDeltaEncoder` / `BookDeltaDecoder` into a
+/// domain-interface façade that accepts `java.nio.ByteBuffer` at its
+/// boundary, matching the shape of the existing `SbeCodec` for
+/// `MatchingCommand` / `MatchingEvent`.
+///
+/// `BookDelta` is a one-directional event (matching → market-data), so this
+/// codec does not implement the bidirectional `Codec&lt;C, E&gt;` interface —
+/// it exposes only `encode(BookDelta, ByteBuffer, int)` and
+/// `decode(ByteBuffer, int)`.
+///
+/// Thread safety: NOT thread-safe. One instance per thread.
+public final class BookDeltaCodec {
+
+<span class="fc" id="L28">    private final MessageHeaderEncoder headerEncoder = new MessageHeaderEncoder();</span>
+<span class="fc" id="L29">    private final MessageHeaderDecoder headerDecoder = new MessageHeaderDecoder();</span>
+<span class="fc" id="L30">    private final BookDeltaEncoder encoder = new BookDeltaEncoder();</span>
+<span class="fc" id="L31">    private final BookDeltaDecoder decoder = new BookDeltaDecoder();</span>
+    private final FlyweightBookDelta flyweight;
+<span class="fc" id="L33">    private final UnsafeBuffer wrapBuffer = new UnsafeBuffer();</span>
+
+    /// Creates a codec sized for up to `maxEntries` per-level entries per
+    /// message. Allocates the decode-side flyweight's internal arrays at
+    /// construction; no per-call heap allocation.
+    ///
+    /// @param maxEntries maximum entries per `BookDelta` (typically
+    ///        `market.market-data.incremental.max-delta-entries`)
+<span class="fc" id="L41">    public BookDeltaCodec(final int maxEntries) {</span>
+<span class="fc" id="L42">        this.flyweight = new FlyweightBookDelta(maxEntries);</span>
+<span class="fc" id="L43">    }</span>
+
+    /// Encodes a `BookDelta` into the given buffer starting at `offset`.
+    /// Writes the standard SBE message header followed by the block-length
+    /// fields and the `entries` repeating group.
+    ///
+    /// @param delta the event to encode
+    /// @param buffer target buffer; must have sufficient remaining capacity
+    /// @param offset byte offset within the buffer
+    /// @return total bytes written, including the message header
+    public int encode(final BookDelta delta, final ByteBuffer buffer, final int offset) {
+<span class="fc" id="L54">        wrapBuffer.wrap(buffer, offset, buffer.capacity() - offset);</span>
+<span class="fc" id="L55">        encoder.wrapAndApplyHeader(wrapBuffer, 0, headerEncoder);</span>
+<span class="fc" id="L56">        encoder.instrumentId(delta.instrumentId());</span>
+<span class="fc" id="L57">        encoder.sequenceNumber(delta.sequenceNumber());</span>
+
+<span class="fc" id="L59">        int n = delta.entryCount();</span>
+<span class="fc" id="L60">        BookDeltaEncoder.EntriesEncoder entries = encoder.entriesCount(n);</span>
+<span class="fc bfc" id="L61" title="All 2 branches covered.">        for (int i = 0; i &lt; n; i++) {</span>
+<span class="fc" id="L62">            entries.next()</span>
+<span class="fc" id="L63">                    .side((short) delta.side(i))</span>
+<span class="fc" id="L64">                    .updateAction((short) delta.updateAction(i))</span>
+<span class="fc" id="L65">                    .price(delta.price(i))</span>
+<span class="fc" id="L66">                    .quantity(delta.quantity(i))</span>
+<span class="fc" id="L67">                    .orderCount(delta.orderCount(i));</span>
+        }
+<span class="fc" id="L69">        return MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength();</span>
+    }
+
+    /// Decodes a `BookDelta` from the given buffer starting at `offset`.
+    /// Reads the message header to pick up the schema's block length and
+    /// version, then returns a flyweight backed by buffered entries.
+    ///
+    /// The returned reference is valid only until the next `decode()` call
+    /// on this codec instance; callers that need to retain the data must
+    /// copy it.
+    ///
+    /// @param buffer source buffer
+    /// @param offset byte offset within the buffer
+    /// @return the decoded `BookDelta` (flyweight, not thread-safe)
+    /// @throws IllegalArgumentException if the buffer does not carry a
+    ///         `BookDelta` message (wrong template ID)
+    public BookDelta decode(final ByteBuffer buffer, final int offset) {
+<span class="fc" id="L86">        wrapBuffer.wrap(buffer, offset, buffer.capacity() - offset);</span>
+<span class="fc" id="L87">        headerDecoder.wrap(wrapBuffer, 0);</span>
+<span class="fc bfc" id="L88" title="All 2 branches covered.">        if (headerDecoder.templateId() != BookDeltaDecoder.TEMPLATE_ID) {</span>
+<span class="fc" id="L89">            throw new IllegalArgumentException(</span>
+                    &quot;Expected BookDelta templateId=&quot;
+                            + BookDeltaDecoder.TEMPLATE_ID
+<span class="fc" id="L92">                            + &quot; but got &quot; + headerDecoder.templateId());</span>
+        }
+<span class="fc" id="L94">        decoder.wrap(wrapBuffer, MessageHeaderDecoder.ENCODED_LENGTH,</span>
+<span class="fc" id="L95">                headerDecoder.blockLength(), headerDecoder.version());</span>
+<span class="fc" id="L96">        flyweight.wrap(decoder);</span>
+<span class="fc" id="L97">        return flyweight;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

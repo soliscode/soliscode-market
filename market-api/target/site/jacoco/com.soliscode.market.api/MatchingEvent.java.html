@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MatchingEvent.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">MatchingEvent.java</span></div><h1>MatchingEvent.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+/// An event from the matching layer to the session layer.
+///
+/// Contains order lifecycle results: fills, acknowledgements, rejections.
+/// Implementations may be flyweights backed by a buffer (valid only until
+/// the buffer is reused) or standalone POJOs.
+public interface MatchingEvent {
+
+    /// Event type discriminator (1=ExecReport, 2=BookChanged, 3=PriceReference, etc.).
+    ///
+    /// @return the event type wire value
+    int eventType();
+
+    /// The order identity this event refers to.
+    ///
+    /// @return the order ID
+    long orderId();
+
+    /// Execution type (0=New, 1=PartialFill, 2=Fill, 3=Cancelled, 4=Rejected, 5=Replace, 6=Expired).
+    ///
+    /// @return the exec type wire value
+    int execType();
+
+    /// Fill price; fixed-point x 10,000; 0 for non-fill events.
+    ///
+    /// @return the fill price
+    long fillPrice();
+
+    /// Fill quantity; 0 for non-fill events.
+    ///
+    /// @return the fill quantity
+    long fillQuantity();
+
+    /// Remaining unfilled quantity after this event.
+    ///
+    /// @return the leaves quantity
+    long leavesQuantity();
+
+    /// Cumulative filled quantity including this event.
+    ///
+    /// @return the cumulative quantity
+    long cumulativeQuantity();
+
+    /// Monotonically increasing event sequence number assigned by EventLogWriter.
+    /// Used by DuplicateEventFilter to discard duplicates after failover.
+    /// 0 in Topology A (no event log).
+    ///
+    /// @return the event sequence number, or 0
+    long eventSeqNo();
+
+    /// Nanosecond receipt timestamp from the original `MatchingCommand` (Feature 028).
+    ///
+    /// @return the receipt timestamp in nanoseconds
+    long receiptTimestampNs();
+
+    /// Nanosecond execution timestamp assigned by InstrumentProcessor (Feature 028).
+    ///
+    /// @return the execution timestamp in nanoseconds
+    long executionTimestampNs();
+
+    /// ClOrdId carried from the original `MatchingCommand` (Feature 028).
+    ///
+    /// @return the client order ID
+    String clOrdId();
+
+    /// Fill identity assigned by `ClobMatchingEngine` for each matched fill pair (Feature 022).
+    /// Both events in the same fill pair share the same `fillId`.
+    /// Used by the session layer to set TradeReportID (tag 1003) so the admin layer can
+    /// reference fills for bust/correction.
+    /// Returns 0 for non-fill events and for auction fills.
+    ///
+    /// @return the fill ID, or 0
+    default long fillId() {
+<span class="nc" id="L75">        return 0;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

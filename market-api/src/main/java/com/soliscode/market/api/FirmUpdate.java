@@ -1,0 +1,23 @@
+package com.soliscode.market.api;
+
+import org.jspecify.annotations.Nullable;
+
+/// Partial-update DTO for `MembershipService.updateFirm(firmId, FirmUpdate, ...)`.
+///
+/// Every field is nullable; null means "leave unchanged." Suspension is
+/// mutated through dedicated `suspendFirm` / `resumeFirm` commands, not through
+/// this DTO — including a `suspended` field here would collide with those
+/// audit-trail-distinct operations.
+///
+/// @param name       new firm name, or null to leave unchanged
+/// @param smpEnabled new SMP flag, or null to leave unchanged
+public record FirmUpdate(
+        @Nullable String name,
+        @Nullable Boolean smpEnabled
+) {
+
+    /// Returns true if every field is null — i.e. the update is a no-op.
+    public boolean isEmpty() {
+        return name == null && smpEnabled == null;
+    }
+}

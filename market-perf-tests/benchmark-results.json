@@ -1,0 +1,25 @@
+{
+  "timestamp": "2026-05-02T11:44:35.750116Z",
+  "config": {
+    "ordersPerSecond": 100,
+    "warmupSeconds": 2,
+    "measurementSeconds": 3,
+    "instrumentCount": 1,
+    "sessionCount": 1
+  },
+  "scenarios": [
+    {
+      "name": "single-session/single-instrument",
+      "targetOps": 100,
+      "actualOps": 100.00,
+      "totalOrders": 300,
+      "latencyMs": {
+        "p50":  0.81,
+        "p95":  1.22,
+        "p99":  1.53,
+        "p999": 1.63,
+        "max":  1.63
+      }
+    }
+  ]
+}

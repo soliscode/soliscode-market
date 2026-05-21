@@ -1,0 +1,627 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.soliscode</groupId>
+    <artifactId>market</artifactId>
+    <version>1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+
+    <modules>
+        <module>market-api</module>
+        <module>market-transport</module>
+        <module>market-session</module>
+        <module>market-sequencer</module>
+        <module>market-matching</module>
+        <module>market-rfq</module>
+        <module>market-marketdata</module>
+        <module>market-audit</module>
+        <module>market-admin</module>
+        <module>market-eod</module>
+        <module>market-app</module>
+        <module>market-orchestrator</module>
+        <module>market-test-support</module>
+        <module>market-system-tests</module>
+        <module>market-container-tests</module>
+        <module>market-perf-tests</module>
+        <module>market-coverage</module>
+    </modules>
+
+    <properties>
+        <maven.compiler.release>25</maven.compiler.release>
+        <java.version>25</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+        <!-- Dependency versions -->
+        <spring.boot.version>3.5.13</spring.boot.version>
+        <quickfixj.version>2.3.1</quickfixj.version>
+        <jctools.version>4.0.5</jctools.version>
+        <sbe.version>1.37.1</sbe.version>
+        <agrona.version>2.4.0</agrona.version>
+        <aeron.version>1.47.5</aeron.version>
+        <chronicle.queue.version>5.25ea3</chronicle.queue.version>
+        <jetcd.version>0.7.7</jetcd.version>
+        <spring.retry.version>2.0.7</spring.retry.version>
+        <log4j2.version>2.23.1</log4j2.version>
+        <slf4j.version>2.0.13</slf4j.version>
+        <lmax.disruptor.version>3.4.4</lmax.disruptor.version>
+        <junit.version>5.11.0</junit.version>
+        <assertj.version>3.26.3</assertj.version>
+        <mockito.version>5.13.0</mockito.version>
+        <jmh.version>1.37</jmh.version>
+        <micrometer.version>1.13.4</micrometer.version>
+        <flyway.version>10.18.0</flyway.version>
+        <postgresql.version>42.7.4</postgresql.version>
+        <h2.version>2.3.232</h2.version>
+        <jackson.version>2.17.2</jackson.version>
+        <maven.compiler.plugin.version>3.13.0</maven.compiler.plugin.version>
+        <maven.surefire.plugin.version>3.5.0</maven.surefire.plugin.version>
+        <maven.failsafe.plugin.version>3.5.0</maven.failsafe.plugin.version>
+        <maven.checkstyle.plugin.version>3.3.1</maven.checkstyle.plugin.version>
+        <maven.jar.plugin.version>3.4.2</maven.jar.plugin.version>
+        <jacoco.version>0.8.13</jacoco.version>
+        <checkstyle.version>13.4.2</checkstyle.version>
+        <errorprone.version>2.39.0</errorprone.version>
+        <nullaway.version>0.12.3</nullaway.version>
+        <jspecify.version>1.0.0</jspecify.version>
+        <skip.system.tests>true</skip.system.tests>
+        <skip.container.tests>true</skip.container.tests>
+        <!-- JaCoCo Phase 3: minimum instruction-coverage ratio enforced at verify.
+             Root default 0.00 = no enforcement; each module overrides upward.
+             Set jacoco.check.skip=true in modules with no production sources. -->
+        <jacoco.minimum.coverage>0.00</jacoco.minimum.coverage>
+        <jacoco.check.skip>false</jacoco.check.skip>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- Spring Boot BOM -->
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-dependencies</artifactId>
+                <version>${spring.boot.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <!-- Testcontainers BOM -->
+            <dependency>
+                <groupId>org.testcontainers</groupId>
+                <artifactId>testcontainers-bom</artifactId>
+                <version>1.20.4</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <!-- Internal modules -->
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-api</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-transport</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-session</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-sequencer</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-matching</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-rfq</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-marketdata</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-audit</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-admin</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-eod</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-app</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-orchestrator</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-test-support</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-container-tests</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-perf-tests</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+
+            <!-- QuickFIX/J -->
+            <dependency>
+                <groupId>org.quickfixj</groupId>
+                <artifactId>quickfixj-core</artifactId>
+                <version>${quickfixj.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.quickfixj</groupId>
+                <artifactId>quickfixj-messages-fix44</artifactId>
+                <version>2.3.2</version>
+            </dependency>
+
+            <!-- JCTools -->
+            <dependency>
+                <groupId>org.jctools</groupId>
+                <artifactId>jctools-core</artifactId>
+                <version>${jctools.version}</version>
+            </dependency>
+
+            <!-- Agrona (SBE transitive, pin explicitly) -->
+            <dependency>
+                <groupId>org.agrona</groupId>
+                <artifactId>agrona</artifactId>
+                <version>${agrona.version}</version>
+
+            </dependency>
+
+            <!-- SBE runtime -->
+            <dependency>
+                <groupId>uk.co.real-logic</groupId>
+                <artifactId>sbe-tool</artifactId>
+                <version>${sbe.version}</version>
+            </dependency>
+
+            <!-- Aeron (pin both at identical version) -->
+            <dependency>
+                <groupId>io.aeron</groupId>
+                <artifactId>aeron-client</artifactId>
+                <version>${aeron.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.aeron</groupId>
+                <artifactId>aeron-driver</artifactId>
+                <version>${aeron.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.aeron</groupId>
+                <artifactId>aeron-archive</artifactId>
+                <version>${aeron.version}</version>
+            </dependency>
+
+            <!-- Chronicle Queue -->
+            <dependency>
+                <groupId>net.openhft</groupId>
+                <artifactId>chronicle-queue</artifactId>
+                <version>${chronicle.queue.version}</version>
+            </dependency>
+
+            <!-- jetcd (etcd client) -->
+            <dependency>
+                <groupId>io.etcd</groupId>
+                <artifactId>jetcd-core</artifactId>
+                <version>${jetcd.version}</version>
+            </dependency>
+
+            <!-- Spring Retry -->
+            <dependency>
+                <groupId>org.springframework.retry</groupId>
+                <artifactId>spring-retry</artifactId>
+                <version>${spring.retry.version}</version>
+            </dependency>
+
+            <!-- Logging: SLF4J + Log4j2 -->
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-api</artifactId>
+                <version>${slf4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.logging.log4j</groupId>
+                <artifactId>log4j-slf4j2-impl</artifactId>
+                <version>${log4j2.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.logging.log4j</groupId>
+                <artifactId>log4j-core</artifactId>
+                <version>${log4j2.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.lmax</groupId>
+                <artifactId>disruptor</artifactId>
+                <version>${lmax.disruptor.version}</version>
+            </dependency>
+
+            <!-- Micrometer -->
+            <dependency>
+                <groupId>io.micrometer</groupId>
+                <artifactId>micrometer-core</artifactId>
+                <version>${micrometer.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.micrometer</groupId>
+                <artifactId>micrometer-registry-prometheus</artifactId>
+                <version>${micrometer.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.micrometer</groupId>
+                <artifactId>micrometer-registry-statsd</artifactId>
+                <version>${micrometer.version}</version>
+            </dependency>
+
+            <!-- Flyway -->
+            <dependency>
+                <groupId>org.flywaydb</groupId>
+                <artifactId>flyway-core</artifactId>
+                <version>${flyway.version}</version>
+            </dependency>
+
+            <!-- PostgreSQL driver -->
+            <dependency>
+                <groupId>org.postgresql</groupId>
+                <artifactId>postgresql</artifactId>
+                <version>${postgresql.version}</version>
+                <scope>runtime</scope>
+            </dependency>
+
+            <!-- H2 (test scope only) -->
+            <dependency>
+                <groupId>com.h2database</groupId>
+                <artifactId>h2</artifactId>
+                <version>${h2.version}</version>
+                <scope>test</scope>
+            </dependency>
+
+            <!-- Jackson -->
+            <dependency>
+                <groupId>com.fasterxml.jackson.core</groupId>
+                <artifactId>jackson-databind</artifactId>
+                <version>${jackson.version}</version>
+            </dependency>
+
+            <!-- Test dependencies -->
+            <dependency>
+                <groupId>org.junit.jupiter</groupId>
+                <artifactId>junit-jupiter</artifactId>
+                <version>${junit.version}</version>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.assertj</groupId>
+                <artifactId>assertj-core</artifactId>
+                <version>${assertj.version}</version>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.mockito</groupId>
+                <artifactId>mockito-core</artifactId>
+                <version>${mockito.version}</version>
+                <scope>test</scope>
+            </dependency>
+            <!-- JSpecify: industry-standard nullness annotations. Required by
+                 NullAway to interpret @Nullable / @NonNull at method boundaries. -->
+            <dependency>
+                <groupId>org.jspecify</groupId>
+                <artifactId>jspecify</artifactId>
+                <version>${jspecify.version}</version>
+            </dependency>
+            <!-- ErrorProne @Immutable annotation; compile-only marker for the
+                 ImmutableEnumChecker bug pattern. -->
+            <dependency>
+                <groupId>com.google.errorprone</groupId>
+                <artifactId>error_prone_annotations</artifactId>
+                <version>${errorprone.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.openjdk.jmh</groupId>
+                <artifactId>jmh-core</artifactId>
+                <version>${jmh.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.openjdk.jmh</groupId>
+                <artifactId>jmh-generator-annprocess</artifactId>
+                <version>${jmh.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-maven-plugin</artifactId>
+                    <version>${spring.boot.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>${maven.compiler.plugin.version}</version>
+                    <configuration>
+                        <release>25</release>
+                    </configuration>
+                </plugin>
+                <!--
+                    ErrorProne / NullAway plugin entry. Modules opt in by
+                    overriding maven-compiler-plugin's compilerArgs with
+                    -Xplugin:ErrorProne and adding the annotation-processor
+                    paths. Full opt-in snippet and per-finding workflow are
+                    in .ai/skills/static-analysis/static-analysis.md.
+                -->
+                <plugin>
+                    <groupId>com.google.errorprone</groupId>
+                    <artifactId>error_prone_core</artifactId>
+                    <version>${errorprone.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>${maven.surefire.plugin.version}</version>
+                    <configuration>
+                        <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.jacoco</groupId>
+                    <artifactId>jacoco-maven-plugin</artifactId>
+                    <version>${jacoco.version}</version>
+                    <configuration>
+                        <excludes>
+                            <exclude>**/codec/sbe/generated/**</exclude>
+                        </excludes>
+                    </configuration>
+                    <executions>
+                        <execution>
+                            <id>prepare-agent</id>
+                            <goals>
+                                <goal>prepare-agent</goal>
+                            </goals>
+                            <configuration>
+                                <propertyName>jacoco.surefireArgLine</propertyName>
+                            </configuration>
+                        </execution>
+                        <execution>
+                            <id>report</id>
+                            <phase>test</phase>
+                            <goals>
+                                <goal>report</goal>
+                            </goals>
+                        </execution>
+                        <execution>
+                            <id>check</id>
+                            <phase>verify</phase>
+                            <goals>
+                                <goal>check</goal>
+                            </goals>
+                            <configuration>
+                                <skip>${jacoco.check.skip}</skip>
+                                <rules>
+                                    <rule>
+                                        <element>BUNDLE</element>
+                                        <limits>
+                                            <limit>
+                                                <counter>INSTRUCTION</counter>
+                                                <value>COVEREDRATIO</value>
+                                                <minimum>${jacoco.minimum.coverage}</minimum>
+                                            </limit>
+                                        </limits>
+                                    </rule>
+                                </rules>
+                            </configuration>
+                        </execution>
+                    </executions>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-failsafe-plugin</artifactId>
+                    <version>${maven.failsafe.plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>${maven.jar.plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>uk.co.real-logic</groupId>
+                    <artifactId>sbe-tool</artifactId>
+                    <version>${sbe.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-checkstyle-plugin</artifactId>
+                    <version>${maven.checkstyle.plugin.version}</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>com.puppycrawl.tools</groupId>
+                            <artifactId>checkstyle</artifactId>
+                            <version>${checkstyle.version}</version>
+                        </dependency>
+                    </dependencies>
+                    <configuration>
+                        <configLocation>${maven.multiModuleProjectDirectory}/config/checkstyle/checkstyle.xml</configLocation>
+                        <consoleOutput>true</consoleOutput>
+                        <failsOnError>true</failsOnError>
+                        <includeTestSourceDirectory>true</includeTestSourceDirectory>
+                        <sourceDirectories>${project.build.sourceDirectory}</sourceDirectories>
+                        <testSourceDirectories>${project.build.testSourceDirectory}</testSourceDirectories>
+                    </configuration>
+                    <executions>
+                        <execution>
+                            <id>validate</id>
+                            <phase>validate</phase>
+                            <goals>
+                                <goal>check</goal>
+                            </goals>
+                        </execution>
+                    </executions>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+
+        <plugins>
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-checkstyle-plugin</artifactId>
+                <version>${maven.checkstyle.plugin.version}</version>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-javadoc-plugin</artifactId>
+                <version>3.11.2</version>
+                <configuration>
+                    <doclint>all</doclint>
+                    <failOnWarnings>true</failOnWarnings>
+                    <excludePackageNames>com.soliscode.market.transport.codec.sbe.generated</excludePackageNames>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+    <!--
+        ErrorProne / NullAway profile.
+
+        A module opts in by creating an empty marker file `.errorprone`
+        in the module root. (POM-property activation can't be used here
+        because profile activation runs before POM properties are merged.)
+
+        The -Xplugin:"..." invocation has to be passed to javac as a single
+        argument with internal whitespace (javac splits the value to derive
+        ErrorProne's plugin args). Maven splits <arg> element text that
+        contains newlines, so the whole string has to stay on one line.
+        To keep it readable, the plugin options are split into named
+        properties below and concatenated in the <arg>:
+
+          errorprone.opts.base    — disable-warnings + excluded-paths
+          errorprone.opts.checks  — -Xep:<Check>:ERROR list (add new patterns here)
+          errorprone.opts.nullaway — NullAway-specific options
+
+        Optional per-module override set in <properties>:
+
+          <errorprone.extra.opts>-XepOpt:NullAway:AcknowledgePositiveNullable</errorprone.extra.opts>
+
+        Severity is ERROR (build-breaking) per the project's
+        static-analysis policy. See .ai/skills/static-analysis/ for the
+        full rollout policy.
+    -->
+    <profiles>
+        <profile>
+            <id>error-prone</id>
+            <activation>
+                <file>
+                    <exists>${basedir}/.errorprone</exists>
+                </file>
+            </activation>
+            <properties>
+                <errorprone.extra.opts></errorprone.extra.opts>
+                <!-- Test code is intentionally outside ErrorProne / NullAway
+                     scope (see .ai/skills/static-analysis): tests pass null
+                     to provoke defensive validation, initialise fields in
+                     @BeforeEach, and stub interfaces to return null. The
+                     excluded-paths pattern covers both `src/test/java` and
+                     `src/test/resources` so generated test fixtures are
+                     also skipped. -->
+                <errorprone.opts.base>-XepDisableWarningsInGeneratedCode -XepExcludedPaths:.*/(generated-sources|src/test)/.*</errorprone.opts.base>
+                <!--
+                    Per-check ERROR-severity ratchet. Append a check here to
+                    make it fail the build instead of merely warning. Promote
+                    a check ONCE every existing finding for that check is
+                    either fixed or covered by @SuppressWarnings with a
+                    justification comment. Removing a check from this list is
+                    a regression; don't do it without filing a paydown task
+                    first. See .ai/skills/static-analysis for the workflow.
+
+                    Promoted 2026-05-19 (T-0095 ratchet step, after T-0107
+                    closed the last F-037 warning):
+                      - ArrayRecordComponent      records w/ byte[] payload
+                      - NonAtomicVolatileUpdate   volatile++ outside SuppressWarnings'd seq-lock writers
+                      - UnusedVariable            unused fields/parameters
+                      - RedundantControlFlow      dead `continue` / `break`
+                      - BooleanLiteral            Boolean.TRUE/FALSE where literal suffices
+                -->
+                <errorprone.opts.checks>-Xep:NullAway:ERROR -Xep:UnnecessarilyFullyQualified:ERROR -Xep:ArrayRecordComponent:ERROR -Xep:NonAtomicVolatileUpdate:ERROR -Xep:UnusedVariable:ERROR -Xep:RedundantControlFlow:ERROR -Xep:BooleanLiteral:ERROR</errorprone.opts.checks>
+                <errorprone.opts.nullaway>-XepOpt:NullAway:AnnotatedPackages=com.soliscode.market</errorprone.opts.nullaway>
+            </properties>
+            <build>
+                <pluginManagement>
+                    <plugins>
+                        <plugin>
+                            <groupId>org.apache.maven.plugins</groupId>
+                            <artifactId>maven-compiler-plugin</artifactId>
+                            <configuration>
+                                <fork>true</fork>
+                                <compilerArgs combine.children="append">
+                                    <arg>-XDcompilePolicy=simple</arg>
+                                    <arg>--should-stop=ifError=FLOW</arg>
+                                    <arg>-Xplugin:ErrorProne ${errorprone.opts.base} ${errorprone.opts.checks} ${errorprone.opts.nullaway} ${errorprone.extra.opts}</arg>
+                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED</arg>
+                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED</arg>
+                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED</arg>
+                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED</arg>
+                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED</arg>
+                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED</arg>
+                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED</arg>
+                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED</arg>
+                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED</arg>
+                                    <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED</arg>
+                                    <arg>-J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED</arg>
+                                    <arg>-J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED</arg>
+                                </compilerArgs>
+                                <annotationProcessorPaths combine.children="append">
+                                    <path>
+                                        <groupId>com.google.errorprone</groupId>
+                                        <artifactId>error_prone_core</artifactId>
+                                        <version>${errorprone.version}</version>
+                                    </path>
+                                    <path>
+                                        <groupId>com.uber.nullaway</groupId>
+                                        <artifactId>nullaway</artifactId>
+                                        <version>${nullaway.version}</version>
+                                    </path>
+                                </annotationProcessorPaths>
+                            </configuration>
+                        </plugin>
+                    </plugins>
+                </pluginManagement>
+            </build>
+        </profile>
+    </profiles>
+
+</project>

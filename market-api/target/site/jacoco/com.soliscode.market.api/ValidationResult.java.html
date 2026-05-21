@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ValidationResult.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">ValidationResult.java</span></div><h1>ValidationResult.java</h1><pre class="source lang-java linenums"><span class="fc" id="L1">package com.soliscode.market.api;</span>
+
+import org.jspecify.annotations.Nullable;
+
+/// Outcome of a `Validator.validate(...)` call on a proposed configuration
+/// change. `valid=true` means the proposed value passes all checks;
+/// `valid=false` carries a `reason` suitable for logging, audit, and
+/// surfacing back to the admin REST / FIX caller.
+///
+/// @param valid true if the proposed value passes validation
+/// @param code machine-readable rejection code (null on success)
+/// @param reason human-readable message (null on success)
+public record ValidationResult(
+        boolean valid,
+        @Nullable String code,
+        @Nullable String reason
+) {
+
+    /// Canonical OK result — no allocation on the happy path when
+    /// validators return this constant.
+<span class="fc" id="L21">    public static final ValidationResult OK =</span>
+<span class="fc" id="L22">            new ValidationResult(true, null, null);</span>
+
+    /// Returns a validator failure result with the given code and
+    /// human-readable reason.
+    ///
+    /// @param code machine-readable code (e.g. `OUT_OF_RANGE`, `CROSS_KEY_INVARIANT`)
+    /// @param reason human-readable explanation
+    /// @return a failed validation result
+    public static ValidationResult reject(final String code, final String reason) {
+<span class="fc" id="L31">        return new ValidationResult(false, code, reason);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

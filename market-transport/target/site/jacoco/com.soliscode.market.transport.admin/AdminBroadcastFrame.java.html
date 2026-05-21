@@ -1,0 +1,386 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminBroadcastFrame.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-transport</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.transport.admin</a> &gt; <span class="el_source">AdminBroadcastFrame.java</span></div><h1>AdminBroadcastFrame.java</h1><pre class="source lang-java linenums">package com.soliscode.market.transport.admin;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import org.jspecify.annotations.Nullable;
+
+/// Binary codec for admin broadcast records.
+///
+/// Each record has a 4-byte magic, 1-byte version, 1-byte command type,
+/// 2-byte reserved, 8-byte correlationId, 8-byte wallClockNanos, and
+/// then uint16-length-prefixed UTF-8 strings for principalName,
+/// principalRoles (comma-joined), and reason, followed by a uint16
+/// entry count and per-entry `{keyName:varStr, typeTag:uint8, value:varBytes}`.
+///
+/// The format is deliberately hand-coded rather than SBE: it carries
+/// variable-length payloads that SBE's generated flyweights don't
+/// express cleanly, and the admin broadcast channel is narrow enough
+/// that the extra codegen overhead isn't worth it. See ADR 015 and
+/// Feature 031 Phase 2 design notes (docs/tech-design/features/031-config-service.md).
+///
+/// Record layout (little-endian):
+/// ```
+/// [0]   magic                : uint32 (&quot;MADC&quot; = 0x4344414D LE)
+/// [4]   version              : uint8  (currently 1)
+/// [5]   commandType          : uint8  (AdminCommandType wire value)
+/// [6]   reserved             : uint16 (zero)
+/// [8]   correlationId        : int64
+/// [16]  wallClockNanos       : int64
+/// [24]  principalNameLength  : uint16
+/// [...] principalName        : UTF-8 bytes
+/// [...] principalRolesLength : uint16
+/// [...] principalRoles       : UTF-8 bytes (comma-separated)
+/// [...] reasonLength         : uint16
+/// [...] reason               : UTF-8 bytes
+/// [...] entryCount           : uint16
+/// [...] entries:
+///         [...] keyNameLength : uint16
+///         [...] keyName       : UTF-8 bytes
+///         [...] typeTag       : uint8
+///         [...] valueLength   : uint16
+///         [...] valueBytes    : bytes (interpreted per typeTag)
+/// ```
+///
+/// Type tag encoding (see `AdminConfigTypeTag`):
+/// - 0x01 LONG        — valueBytes = 8 bytes, int64 little-endian
+/// - 0x02 INTEGER     — valueBytes = 4 bytes, int32 little-endian
+/// - 0x03 BOOLEAN     — valueBytes = 1 byte, 0x00 or 0x01
+/// - 0x04 STRING      — valueBytes = UTF-8 bytes
+/// - 0x05 ENUM        — valueBytes = UTF-8 bytes (enum constant name)
+/// - 0x06 ENTITY_JSON — valueBytes = UTF-8 JSON (Jackson); used for Feature 031
+///                      Phase 3b `MembershipService` entity payloads (Firm/Account
+///                      and their update DTOs). `keyName` holds the entity id as
+///                      a decimal string.
+/// - 0xFF ABSENT      — valueBytes empty; used for `RESET_CONFIG_TYPED` entries
+public final class AdminBroadcastFrame {
+
+    /// Magic bytes &quot;MADC&quot; — Market Admin Direct Command.
+    public static final int MAGIC = 0x4344414D;
+
+    /// Current record format version.
+    public static final byte VERSION = 1;
+
+    /// Maximum serialized record size. Any attempt to encode a record
+    /// larger than this throws `IllegalArgumentException`; any tailer
+    /// that reads a frame exceeding this rejects the record.
+    public static final int MAX_RECORD_BYTES = 64 * 1024;
+
+    private AdminBroadcastFrame() {}
+
+    /// Numeric type tags embedded in admin broadcast records.
+    public static final class TypeTag {
+        public static final byte LONG        = 0x01;
+        public static final byte INTEGER     = 0x02;
+        public static final byte BOOLEAN     = 0x03;
+        public static final byte STRING      = 0x04;
+        public static final byte ENUM        = 0x05;
+        public static final byte ENTITY_JSON = 0x06;
+        public static final byte ABSENT      = (byte) 0xFF;
+
+        private TypeTag() {}
+    }
+
+    /// Decoded entry: key name, type tag, and raw value bytes. The value
+    /// bytes are interpreted per the `typeTag` per `AdminBroadcastFrame`
+    /// contract; helpers `asLong`, `asInteger`, `asBoolean`, `asString`
+    /// convert.
+    ///
+    /// Modelled as a final class (not a `record`) because the payload includes
+    /// a `byte[]` and record-component arrays compare by reference identity —
+    /// callers never rely on `Entry.equals` / `hashCode`, so explicit
+    /// content-based identity isn't worth synthesising.
+    public static final class Entry {
+
+        private final String keyName;
+        private final byte typeTag;
+        private final byte[] valueBytes;
+
+<span class="fc" id="L103">        public Entry(final String keyNameArg, final byte typeTagArg, final byte[] valueBytesArg) {</span>
+<span class="fc" id="L104">            this.keyName = keyNameArg;</span>
+<span class="fc" id="L105">            this.typeTag = typeTagArg;</span>
+<span class="fc" id="L106">            this.valueBytes = valueBytesArg;</span>
+<span class="fc" id="L107">        }</span>
+
+        public String keyName() {
+<span class="fc" id="L110">            return keyName;</span>
+        }
+
+        public byte typeTag() {
+<span class="fc" id="L114">            return typeTag;</span>
+        }
+
+        /// Returns the raw value bytes. The reference is shared with the
+        /// caller; consumers MUST treat the contents as immutable.
+        ///
+        /// @return the raw value bytes
+        public byte[] valueBytes() {
+<span class="fc" id="L122">            return valueBytes;</span>
+        }
+
+        /// Returns the entry value as a `Long` for `TypeTag.LONG`.
+        /// Throws `IllegalStateException` if the tag is different.
+        public long asLong() {
+<span class="pc bpc" id="L128" title="1 of 2 branches missed.">            if (typeTag != TypeTag.LONG) {</span>
+<span class="nc" id="L129">                throw new IllegalStateException(&quot;entry is not LONG: tag=&quot; + typeTag);</span>
+            }
+<span class="pc bpc" id="L131" title="1 of 2 branches missed.">            if (valueBytes.length != 8) {</span>
+<span class="nc" id="L132">                throw new IllegalStateException(&quot;LONG entry length != 8: &quot; + valueBytes.length);</span>
+            }
+<span class="fc" id="L134">            return ByteBuffer.wrap(valueBytes).order(ByteOrder.LITTLE_ENDIAN).getLong();</span>
+        }
+
+        /// Returns the entry value as an `Integer` for `TypeTag.INTEGER`.
+        /// Throws `IllegalStateException` if the tag is different.
+        public int asInteger() {
+<span class="pc bpc" id="L140" title="1 of 2 branches missed.">            if (typeTag != TypeTag.INTEGER) {</span>
+<span class="nc" id="L141">                throw new IllegalStateException(&quot;entry is not INTEGER: tag=&quot; + typeTag);</span>
+            }
+<span class="pc bpc" id="L143" title="1 of 2 branches missed.">            if (valueBytes.length != 4) {</span>
+<span class="nc" id="L144">                throw new IllegalStateException(&quot;INTEGER entry length != 4: &quot; + valueBytes.length);</span>
+            }
+<span class="fc" id="L146">            return ByteBuffer.wrap(valueBytes).order(ByteOrder.LITTLE_ENDIAN).getInt();</span>
+        }
+
+        /// Returns the entry value as a `Boolean` for `TypeTag.BOOLEAN`.
+        /// Throws `IllegalStateException` if the tag is different.
+        public boolean asBoolean() {
+<span class="fc bfc" id="L152" title="All 2 branches covered.">            if (typeTag != TypeTag.BOOLEAN) {</span>
+<span class="fc" id="L153">                throw new IllegalStateException(&quot;entry is not BOOLEAN: tag=&quot; + typeTag);</span>
+            }
+<span class="pc bpc" id="L155" title="1 of 2 branches missed.">            if (valueBytes.length != 1) {</span>
+<span class="nc" id="L156">                throw new IllegalStateException(&quot;BOOLEAN entry length != 1: &quot; + valueBytes.length);</span>
+            }
+<span class="fc bfc" id="L158" title="All 2 branches covered.">            return valueBytes[0] != 0;</span>
+        }
+
+        /// Returns the entry value as a UTF-8 string for `TypeTag.STRING`
+        /// or `TypeTag.ENUM`.
+        public String asString() {
+<span class="pc bpc" id="L164" title="1 of 4 branches missed.">            if (typeTag != TypeTag.STRING &amp;&amp; typeTag != TypeTag.ENUM) {</span>
+<span class="fc" id="L165">                throw new IllegalStateException(&quot;entry is not STRING/ENUM: tag=&quot; + typeTag);</span>
+            }
+<span class="fc" id="L167">            return new String(valueBytes, StandardCharsets.UTF_8);</span>
+        }
+
+        /// Returns the JSON payload as a UTF-8 string for `TypeTag.ENTITY_JSON`.
+        /// Caller is responsible for Jackson deserialization into the target
+        /// record (`Firm`, `Account`, `FirmUpdate`, `AccountUpdate`).
+        public String asEntityJson() {
+<span class="nc bnc" id="L174" title="All 2 branches missed.">            if (typeTag != TypeTag.ENTITY_JSON) {</span>
+<span class="nc" id="L175">                throw new IllegalStateException(&quot;entry is not ENTITY_JSON: tag=&quot; + typeTag);</span>
+            }
+<span class="nc" id="L177">            return new String(valueBytes, StandardCharsets.UTF_8);</span>
+        }
+
+        /// Returns true if the entry represents a reset (no value).
+        public boolean isAbsent() {
+<span class="pc bpc" id="L182" title="1 of 2 branches missed.">            return typeTag == TypeTag.ABSENT;</span>
+        }
+    }
+
+    /// Decoded admin broadcast record — all header fields plus the list
+    /// of entries.
+<span class="fc" id="L188">    public record Decoded(</span>
+            byte commandType,
+            long correlationId,
+            long wallClockNanos,
+            String principalName,
+            List&lt;String&gt; principalRoles,
+            String reason,
+            List&lt;Entry&gt; entries) {}
+
+    /// Encodes a record into the given buffer starting at offset 0.
+    /// Returns the number of bytes written.
+    ///
+    /// @param dst destination buffer (must have capacity for the record)
+    /// @param commandType the `AdminCommandType` wire value
+    /// @param correlationId monotonic correlation id
+    /// @param wallClockNanos `System.currentTimeMillis() * 1_000_000` at ingress
+    /// @param principalName the actor name (short form)
+    /// @param principalRoles the actor's roles
+    /// @param reason the mandatory why-string
+    /// @param entries one or more typed-update entries
+    /// @return bytes written
+    public static int encode(
+            final byte[] dst,
+            final byte commandType,
+            final long correlationId,
+            final long wallClockNanos,
+            final String principalName,
+            final List&lt;String&gt; principalRoles,
+            final String reason,
+            final List&lt;Entry&gt; entries) {
+<span class="pc bpc" id="L218" title="1 of 2 branches missed.">        if (dst == null) {</span>
+<span class="nc" id="L219">            throw new IllegalArgumentException(&quot;dst is required&quot;);</span>
+        }
+<span class="pc bpc" id="L221" title="1 of 4 branches missed.">        if (entries == null || entries.isEmpty()) {</span>
+<span class="fc" id="L222">            throw new IllegalArgumentException(&quot;entries must not be empty&quot;);</span>
+        }
+<span class="pc bpc" id="L224" title="1 of 2 branches missed.">        if (entries.size() &gt; 0xFFFF) {</span>
+<span class="nc" id="L225">            throw new IllegalArgumentException(&quot;too many entries: &quot; + entries.size());</span>
+        }
+<span class="pc bpc" id="L227" title="1 of 2 branches missed.">        String rolesJoined = String.join(&quot;,&quot;, principalRoles == null</span>
+<span class="pc" id="L228">                ? Collections.emptyList() : principalRoles);</span>
+<span class="pc bpc" id="L229" title="1 of 2 branches missed.">        byte[] principalNameBytes = principalName == null</span>
+<span class="pc" id="L230">                ? new byte[0] : principalName.getBytes(StandardCharsets.UTF_8);</span>
+<span class="fc" id="L231">        byte[] rolesBytes = rolesJoined.getBytes(StandardCharsets.UTF_8);</span>
+<span class="pc bpc" id="L232" title="1 of 2 branches missed.">        byte[] reasonBytes = reason == null</span>
+<span class="pc" id="L233">                ? new byte[0] : reason.getBytes(StandardCharsets.UTF_8);</span>
+
+<span class="fc" id="L235">        ByteBuffer buf = ByteBuffer.wrap(dst).order(ByteOrder.LITTLE_ENDIAN);</span>
+<span class="fc" id="L236">        buf.putInt(MAGIC);</span>
+<span class="fc" id="L237">        buf.put(VERSION);</span>
+<span class="fc" id="L238">        buf.put(commandType);</span>
+<span class="fc" id="L239">        buf.putShort((short) 0);</span>
+<span class="fc" id="L240">        buf.putLong(correlationId);</span>
+<span class="fc" id="L241">        buf.putLong(wallClockNanos);</span>
+<span class="fc" id="L242">        putVarStr(buf, principalNameBytes);</span>
+<span class="fc" id="L243">        putVarStr(buf, rolesBytes);</span>
+<span class="fc" id="L244">        putVarStr(buf, reasonBytes);</span>
+<span class="fc" id="L245">        buf.putShort((short) entries.size());</span>
+<span class="fc bfc" id="L246" title="All 2 branches covered.">        for (Entry e : entries) {</span>
+<span class="fc" id="L247">            byte[] keyBytes = e.keyName().getBytes(StandardCharsets.UTF_8);</span>
+<span class="fc" id="L248">            putVarStr(buf, keyBytes);</span>
+<span class="fc" id="L249">            buf.put(e.typeTag());</span>
+<span class="pc bpc" id="L250" title="1 of 2 branches missed.">            byte[] valBytes = e.valueBytes() != null ? e.valueBytes() : new byte[0];</span>
+<span class="pc bpc" id="L251" title="1 of 2 branches missed.">            if (valBytes.length &gt; 0xFFFF) {</span>
+<span class="nc" id="L252">                throw new IllegalArgumentException(</span>
+                        &quot;entry value too large: &quot; + valBytes.length);
+            }
+<span class="fc" id="L255">            buf.putShort((short) valBytes.length);</span>
+<span class="fc" id="L256">            buf.put(valBytes);</span>
+<span class="fc" id="L257">        }</span>
+<span class="fc" id="L258">        int written = buf.position();</span>
+<span class="pc bpc" id="L259" title="1 of 2 branches missed.">        if (written &gt; MAX_RECORD_BYTES) {</span>
+<span class="nc" id="L260">            throw new IllegalArgumentException(</span>
+                    &quot;record too large: &quot; + written + &quot; &gt; &quot; + MAX_RECORD_BYTES);
+        }
+<span class="fc" id="L263">        return written;</span>
+    }
+
+    /// Decodes a record from the given buffer, validating magic + version.
+    /// Throws `IllegalArgumentException` on any structural violation.
+    ///
+    /// @param src source buffer
+    /// @param offset start offset
+    /// @param length record length
+    /// @return the decoded record
+    public static Decoded decode(final byte[] src, final int offset, final int length) {
+<span class="pc bpc" id="L274" title="1 of 2 branches missed.">        if (src == null) {</span>
+<span class="nc" id="L275">            throw new IllegalArgumentException(&quot;src is required&quot;);</span>
+        }
+<span class="pc bpc" id="L277" title="1 of 2 branches missed.">        if (length &gt; MAX_RECORD_BYTES) {</span>
+<span class="nc" id="L278">            throw new IllegalArgumentException(</span>
+                    &quot;record too large: &quot; + length + &quot; &gt; &quot; + MAX_RECORD_BYTES);
+        }
+<span class="pc bpc" id="L281" title="1 of 2 branches missed.">        if (length &lt; 26) {</span>
+<span class="nc" id="L282">            throw new IllegalArgumentException(</span>
+                    &quot;record too small: &quot; + length);
+        }
+<span class="fc" id="L285">        ByteBuffer buf = ByteBuffer.wrap(src, offset, length).order(ByteOrder.LITTLE_ENDIAN);</span>
+<span class="fc" id="L286">        int magic = buf.getInt();</span>
+<span class="fc bfc" id="L287" title="All 2 branches covered.">        if (magic != MAGIC) {</span>
+<span class="fc" id="L288">            throw new IllegalArgumentException(</span>
+<span class="fc" id="L289">                    &quot;bad magic: 0x&quot; + Integer.toHexString(magic));</span>
+        }
+<span class="fc" id="L291">        byte version = buf.get();</span>
+<span class="pc bpc" id="L292" title="1 of 2 branches missed.">        if (version != VERSION) {</span>
+<span class="nc" id="L293">            throw new IllegalArgumentException(&quot;unsupported version: &quot; + version);</span>
+        }
+<span class="fc" id="L295">        byte commandType = buf.get();</span>
+<span class="fc" id="L296">        buf.getShort(); // reserved</span>
+<span class="fc" id="L297">        long correlationId = buf.getLong();</span>
+<span class="fc" id="L298">        long wallClockNanos = buf.getLong();</span>
+<span class="fc" id="L299">        String principalName = getVarStr(buf);</span>
+<span class="fc" id="L300">        String rolesJoined = getVarStr(buf);</span>
+<span class="fc bfc" id="L301" title="All 2 branches covered.">        List&lt;String&gt; roles = rolesJoined.isEmpty()</span>
+<span class="fc" id="L302">                ? Collections.emptyList()</span>
+<span class="fc" id="L303">                : List.of(rolesJoined.split(&quot;,&quot;));</span>
+<span class="fc" id="L304">        String reason = getVarStr(buf);</span>
+<span class="fc" id="L305">        int entryCount = buf.getShort() &amp; 0xFFFF;</span>
+<span class="fc" id="L306">        List&lt;Entry&gt; entries = new ArrayList&lt;&gt;(entryCount);</span>
+<span class="fc bfc" id="L307" title="All 2 branches covered.">        for (int i = 0; i &lt; entryCount; i++) {</span>
+<span class="fc" id="L308">            String keyName = getVarStr(buf);</span>
+<span class="fc" id="L309">            byte typeTag = buf.get();</span>
+<span class="fc" id="L310">            int valLen = buf.getShort() &amp; 0xFFFF;</span>
+<span class="fc" id="L311">            byte[] valBytes = new byte[valLen];</span>
+<span class="fc" id="L312">            buf.get(valBytes);</span>
+<span class="fc" id="L313">            entries.add(new Entry(keyName, typeTag, valBytes));</span>
+        }
+<span class="fc" id="L315">        return new Decoded(commandType, correlationId, wallClockNanos,</span>
+                principalName, roles, reason, entries);
+    }
+
+    /// Encodes a long value into an 8-byte little-endian array.
+    ///
+    /// @param v the long value
+    /// @return 8-byte array
+    public static byte[] encodeLong(final long v) {
+<span class="fc" id="L324">        byte[] out = new byte[8];</span>
+<span class="fc" id="L325">        ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).putLong(v);</span>
+<span class="fc" id="L326">        return out;</span>
+    }
+
+    /// Encodes an integer value into a 4-byte little-endian array.
+    ///
+    /// @param v the int value
+    /// @return 4-byte array
+    public static byte[] encodeInteger(final int v) {
+<span class="fc" id="L334">        byte[] out = new byte[4];</span>
+<span class="fc" id="L335">        ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).putInt(v);</span>
+<span class="fc" id="L336">        return out;</span>
+    }
+
+    /// Encodes a boolean as a single byte.
+    ///
+    /// @param v the boolean value
+    /// @return 1-byte array
+    public static byte[] encodeBoolean(final boolean v) {
+<span class="fc bfc" id="L344" title="All 2 branches covered.">        return new byte[] { v ? (byte) 1 : (byte) 0 };</span>
+    }
+
+    /// Encodes a UTF-8 string as a byte array.
+    ///
+    /// @param v the string (non-null)
+    /// @return UTF-8 bytes
+    public static byte[] encodeString(final @Nullable String v) {
+<span class="pc bpc" id="L352" title="1 of 2 branches missed.">        return v == null ? new byte[0] : v.getBytes(StandardCharsets.UTF_8);</span>
+    }
+
+    /// Encodes a Jackson-produced JSON document as UTF-8 bytes for a
+    /// `TypeTag.ENTITY_JSON` entry. Identical to `encodeString` in body —
+    /// exists as a dedicated name so call sites read as entity payloads
+    /// rather than opaque strings.
+    ///
+    /// @param json the JSON document
+    /// @return UTF-8 bytes
+    public static byte[] encodeEntityJson(final String json) {
+<span class="nc bnc" id="L363" title="All 2 branches missed.">        return json == null ? new byte[0] : json.getBytes(StandardCharsets.UTF_8);</span>
+    }
+
+    // ------------------------------------------------------------------
+    // internals
+    // ------------------------------------------------------------------
+
+    private static void putVarStr(final ByteBuffer buf, final byte[] bytes) {
+<span class="pc bpc" id="L371" title="1 of 2 branches missed.">        if (bytes.length &gt; 0xFFFF) {</span>
+<span class="nc" id="L372">            throw new IllegalArgumentException(</span>
+                    &quot;string too long: &quot; + bytes.length);
+        }
+<span class="fc" id="L375">        buf.putShort((short) bytes.length);</span>
+<span class="fc" id="L376">        buf.put(bytes);</span>
+<span class="fc" id="L377">    }</span>
+
+    private static String getVarStr(final ByteBuffer buf) {
+<span class="fc" id="L380">        int len = buf.getShort() &amp; 0xFFFF;</span>
+<span class="fc" id="L381">        byte[] bytes = new byte[len];</span>
+<span class="fc" id="L382">        buf.get(bytes);</span>
+<span class="fc" id="L383">        return new String(bytes, StandardCharsets.UTF_8);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

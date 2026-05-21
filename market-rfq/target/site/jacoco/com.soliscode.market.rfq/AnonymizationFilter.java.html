@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AnonymizationFilter.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-rfq</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.rfq</a> &gt; <span class="el_source">AnonymizationFilter.java</span></div><h1>AnonymizationFilter.java</h1><pre class="source lang-java linenums">package com.soliscode.market.rfq;
+
+import org.agrona.collections.Long2LongHashMap;
+
+import com.soliscode.market.api.AnonymizationStrategy;
+import com.soliscode.market.api.RfqStage;
+
+/// Wraps the active `AnonymizationStrategy` and maintains the
+/// quoteId-to-dealer mapping needed for post-trade disclosure.
+///
+/// Uses Agrona `Long2LongHashMap` for allocation-free lookup (no boxed Long keys).
+/// Dealer session IDs (int) are stored as long values.
+///
+/// Thread safety: NOT thread-safe. Called exclusively from the RFQ consumer thread.
+public class AnonymizationFilter {
+
+    private static final long MISSING_VALUE = -1L;
+
+    private final AnonymizationStrategy strategy;
+    private final Long2LongHashMap quoteToDealer;
+
+    /// Creates a filter backed by the given strategy.
+    ///
+    /// @param strategyArg the anonymization strategy to apply
+<span class="fc" id="L25">    public AnonymizationFilter(final AnonymizationStrategy strategyArg) {</span>
+<span class="fc" id="L26">        this.strategy = strategyArg;</span>
+<span class="fc" id="L27">        this.quoteToDealer = new Long2LongHashMap(MISSING_VALUE);</span>
+<span class="fc" id="L28">    }</span>
+
+    /// Registers a quote's dealer mapping for potential post-trade reveal.
+    ///
+    /// @param quoteId the quote identifier
+    /// @param dealerSessionId the dealer's session identifier
+    public void register(final long quoteId, final int dealerSessionId) {
+<span class="fc" id="L35">        quoteToDealer.put(quoteId, dealerSessionId);</span>
+<span class="fc" id="L36">    }</span>
+
+    /// Returns the identifier to present to the requester.
+    ///
+    /// @param dealerSessionId the real dealer session identifier
+    /// @param quoteId the quote identifier
+    /// @return the anonymized or real identifier per strategy
+    public int anonymize(final int dealerSessionId, final long quoteId) {
+<span class="fc" id="L44">        return strategy.anonymize(dealerSessionId, quoteId);</span>
+    }
+
+    /// Returns the real dealer session ID if disclosure is allowed at this stage,
+    /// otherwise returns the anonymized identifier.
+    ///
+    /// @param quoteId the quote identifier
+    /// @param dealerSessionId the real dealer session identifier
+    /// @param stage the current RFQ stage
+    /// @return the real or anonymized identifier depending on stage
+    public int revealIfAllowed(final long quoteId, final int dealerSessionId, final RfqStage stage) {
+<span class="fc bfc" id="L55" title="All 2 branches covered.">        if (strategy.shouldDisclose(stage)) {</span>
+<span class="fc" id="L56">            return dealerSessionId;</span>
+        }
+<span class="fc" id="L58">        return strategy.anonymize(dealerSessionId, quoteId);</span>
+    }
+
+    /// Removes the mappings for all quotes in the given collector on terminal state.
+    /// Full map clear -- called when the owning `RfqProcessor` is reset.
+    ///
+    /// @param collector the quote collector whose mappings should be removed
+    public void removeAll(final QuoteCollector collector) {
+<span class="fc" id="L66">        quoteToDealer.clear();</span>
+<span class="fc" id="L67">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

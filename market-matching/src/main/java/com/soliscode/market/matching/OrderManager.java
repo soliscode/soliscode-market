@@ -1,0 +1,812 @@
+package com.soliscode.market.matching;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+import org.agrona.collections.Int2ObjectHashMap;
+import org.agrona.collections.Long2ObjectHashMap;
+import org.agrona.collections.LongArrayList;
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.Side;
+import com.soliscode.market.api.features.ExecInstFlags;
+
+/// Maintains order lifecycle state and orchestrates matching. Owns the `OrderStatePool`
+/// and three session/firm/account-to-order indexes.
+///
+/// Thread safety: NOT thread-safe. Single-threaded access guaranteed by the
+/// owning `InstrumentProcessor`.
+public final class OrderManager {
+
+    /// Sentinel value: cancel all sessions (POST_CLOSE wind-down).
+    static final int ALL_SESSIONS_SENTINEL = -1;
+
+    // orderId -> OrderState
+    private final Long2ObjectHashMap<OrderState> orderStates;
+    // T-0062 / ADR 023: bucket key is `command.participantId()` when set
+    // (production path with `ParticipantIdAllocator` wired) and falls
+    // back to `command.sessionId()` when participantId is the sentinel
+    // 0 (legacy / Topology A / unit tests). The key is consistent
+    // between add and remove because `OrderState.participantId()` is
+    // captured at NewOrder time and re-used at Cancel time.
+    private final Int2ObjectHashMap<LongArrayList> sessionOrders;
+    // firmId -> [orderId]
+    private final Int2ObjectHashMap<LongArrayList> firmOrders;
+    // accountId -> [orderId]
+    private final Int2ObjectHashMap<LongArrayList> accountOrders;
+
+    private final OrderStatePool statePool;
+    private final StopList stopList;
+
+    // Pre-allocated event for emitting New/Cancelled/Rejected events
+    private final ClobMatchingEngine.MutableMatchingEventImpl syntheticEvent;
+
+    // Pre-allocated result list for per-call events
+    private final List<MatchingEvent> localResults = new ArrayList<>(32);
+
+    /// T-0044 — All-Or-None resting facility.
+    /// Orders carrying `ExecInst='G'` that cannot fully fill on submission and
+    /// are not IOC/FOK rest here off-ladder (not in the displayed book) and
+    /// are re-evaluated on every contra-side book change. FIFO time priority
+    /// within the facility; `aonFifo` preserves submission order.
+    private final Long2ObjectHashMap<OrderState> restingAonByOrderId =
+            new Long2ObjectHashMap<>(64, 0.6f);
+    private final LongArrayList aonFifo = new LongArrayList();
+
+    /// Creates an order manager.
+    ///
+    /// @param maxOrders maximum number of concurrent live orders
+    /// @param statePoolArg pre-allocated pool of `OrderState` instances
+    /// @param stopListArg the stop list for this instrument
+    public OrderManager(final int maxOrders, final OrderStatePool statePoolArg, final StopList stopListArg) {
+        this.orderStates    = new Long2ObjectHashMap<>(maxOrders * 2, 0.6f);
+        this.sessionOrders  = new Int2ObjectHashMap<>(64, 0.6f);
+        this.firmOrders     = new Int2ObjectHashMap<>(64, 0.6f);
+        this.accountOrders  = new Int2ObjectHashMap<>(64, 0.6f);
+        this.statePool      = statePoolArg;
+        this.stopList       = stopListArg;
+        this.syntheticEvent = new ClobMatchingEngine.MutableMatchingEventImpl();
+    }
+
+    // -------------------------------------------------------------------------
+    // Main command dispatch
+    // -------------------------------------------------------------------------
+
+    /// Processes a command through the order lifecycle.
+    ///
+    /// @param command the matching command
+    /// @param engine the CLOB engine for this instrument
+    ///
+    /// @return list of resulting events
+    public List<MatchingEvent> process(final MatchingCommand command, final ClobMatchingEngine engine) {
+        localResults.clear();
+
+        int commandType = command.commandType();
+        // NEW_ORDER
+        if (commandType == 1) {
+            processNewOrder(command, engine, localResults);
+        // CANCEL
+        } else if (commandType == 2) {
+            processCancel(command, engine, localResults);
+        // CANCEL_REPLACE
+        } else if (commandType == 3) {
+            processCancelReplace(command, engine, localResults);
+        // CANCEL_ALL
+        } else if (commandType == 4) {
+            processCancelAll(indexKey(command), engine, localResults);
+        }
+
+        return localResults;
+    }
+
+    /// T-0062 / ADR 023: returns the bucket key for the per-participant
+    /// `sessionOrders` index. Production commands carry a non-zero
+    /// `participantId` from `ParticipantIdAllocator`; legacy / test
+    /// commands carry `participantId=0` and fall back to `sessionId`.
+    private static int indexKey(final MatchingCommand command) {
+        int pid = command.participantId();
+        return pid != 0 ? pid : command.sessionId();
+    }
+
+    /// T-0062 / ADR 023: returns the bucket key for an `OrderState`
+    /// captured at NewOrder time. Mirrors [`indexKey(MatchingCommand)`]
+    /// so add and remove always use the same key.
+    private static int indexKey(final OrderState state) {
+        int pid = state.participantId();
+        return pid != 0 ? pid : state.sessionId();
+    }
+
+    // -------------------------------------------------------------------------
+    // Kill-switch operations
+    // -------------------------------------------------------------------------
+
+    /// Cancels all orders for the given session.
+    ///
+    /// @param sessionId the session to cancel
+    /// @param eventSink receives each cancelled event
+    /// @param engine the CLOB engine for book removal
+    public void cancelAllForSession(final int sessionId, final Consumer<MatchingEvent> eventSink,
+                                    final ClobMatchingEngine engine) {
+        LongArrayList orderIds = sessionOrders.get(sessionId);
+        if (orderIds == null || orderIds.isEmpty()) {
+            return;
+        }
+
+        // Iterate a copy since removal modifies the list
+        long[] ids = orderIds.toLongArray();
+        for (long orderId : ids) {
+            cancelOrder(orderId, engine, eventSink);
+        }
+    }
+
+    /// Cancels all orders for the given firm across all sessions.
+    ///
+    /// @param firmId the firm to cancel
+    /// @param eventSink receives each cancelled event
+    /// @param engine the CLOB engine for book removal
+    public void cancelAllForFirm(final int firmId, final Consumer<MatchingEvent> eventSink,
+                                 final ClobMatchingEngine engine) {
+        LongArrayList orderIds = firmOrders.get(firmId);
+        if (orderIds == null || orderIds.isEmpty()) {
+            return;
+        }
+
+        long[] ids = orderIds.toLongArray();
+        for (long orderId : ids) {
+            cancelOrder(orderId, engine, eventSink);
+        }
+    }
+
+    /// Cancels all orders for the given account across all sessions.
+    ///
+    /// @param accountId the account to cancel
+    /// @param eventSink receives each cancelled event
+    /// @param engine the CLOB engine for book removal
+    public void cancelAllForAccount(final int accountId, final Consumer<MatchingEvent> eventSink,
+                                    final ClobMatchingEngine engine) {
+        LongArrayList orderIds = accountOrders.get(accountId);
+        if (orderIds == null || orderIds.isEmpty()) {
+            return;
+        }
+
+        long[] ids = orderIds.toLongArray();
+        for (long orderId : ids) {
+            cancelOrder(orderId, engine, eventSink);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Time-in-force bulk cancel (Feature 029)
+    // -------------------------------------------------------------------------
+
+    /// Cancels all live orders whose time-in-force matches the given wire value.
+    /// Used by CANCEL_ALL_DAY to cancel all DAY orders while preserving GTC/GTD.
+    ///
+    /// @param targetTif the time-in-force wire value to match (e.g. 0 for DAY)
+    /// @param eventSink receives each cancelled event
+    /// @param engine the CLOB engine for book removal
+    public void cancelAllByTimeInForce(final int targetTif,
+                                       final Consumer<MatchingEvent> eventSink,
+                                       final ClobMatchingEngine engine) {
+        // Snapshot keys to avoid ConcurrentModificationException during removal
+        Long[] keys = orderStates.keySet().toArray(new Long[0]);
+        for (Long orderId : keys) {
+            OrderState state = orderStates.get(orderId);
+            if (state != null && state.timeInForce() == targetTif) {
+                cancelOrder(orderId, engine, eventSink);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // OrderState accessors
+    // -------------------------------------------------------------------------
+
+    /// Returns the `OrderState` for the given orderId, or `null`.
+    ///
+    /// @param orderId the order ID to look up
+    /// @return the order state, or `null` if not found
+    public OrderState getState(final long orderId) {
+        return orderStates.get(orderId);
+    }
+
+    /// Returns the number of live orders.
+    ///
+    /// @return live order count
+    public int liveOrderCount() {
+        return orderStates.size();
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Internal processing
+    /// -------------------------------------------------------------------------
+
+    private void processNewOrder(final MatchingCommand command, final ClobMatchingEngine engine,
+                                 final List<MatchingEvent> results) {
+        int orderType = command.orderType();
+
+        /// Re-use an existing OrderState if this orderId is already tracked. This
+        /// happens when InstrumentProcessor re-submits a stop order via a synthetic
+        /// NEW_ORDER after trigger — the OrderState was created on the original
+        /// submission and must be updated in place, not replaced.
+        OrderState state = orderStates.get(command.orderId());
+        boolean isResubmit = (state != null);
+        if (!isResubmit) {
+            state = statePool.claim();
+            if (state == null) {
+                // Pool exhausted — emit rejected event
+                emitRejected(command.orderId(), command.quantity(), results);
+                return;
+            }
+        }
+
+        // Initialize state
+        state.orderId(command.orderId())
+             .sessionId(command.sessionId())
+             .side(command.side())
+             .orderType(orderType)
+             .timeInForce(command.timeInForce())
+             .price(command.price())
+             .leavesQty(command.quantity())
+             .cumQty(0)
+             .status(OrderState.WORKING)
+             .firmId(command.firmId())
+             .accountId(command.accountId())
+             .participantId(command.participantId());
+
+        // Iceberg setup (Feature 023)
+        if (command.displayQuantity() > 0) {
+            state.displayQty(command.displayQuantity())
+                    .hiddenQty(command.quantity() - command.displayQuantity());
+        }
+
+        // Register in state map and indexes (only on first submission)
+        if (!isResubmit) {
+            orderStates.put(command.orderId(), state);
+            addToIndex(sessionOrders, indexKey(command), command.orderId());
+            if (command.firmId() != 0) {
+                addToIndex(firmOrders, command.firmId(), command.orderId());
+            }
+            if (command.accountId() != 0) {
+                addToIndex(accountOrders, command.accountId(), command.orderId());
+            }
+        }
+
+        // Stop/StopLimit: add to stop list, do not submit to engine
+        if (orderType == OrderType.STOP.wireValue()
+                || orderType == OrderType.STOP_LIMIT.wireValue()) {
+            StopEntry stopEntry = stopList.claim();
+            if (stopEntry == null) {
+                // Pool exhausted — clean up and reject
+                orderStates.remove(command.orderId());
+                removeFromIndex(sessionOrders, indexKey(command), command.orderId());
+                if (command.firmId() != 0) {
+                    removeFromIndex(firmOrders, command.firmId(), command.orderId());
+                }
+                if (command.accountId() != 0) {
+                    removeFromIndex(accountOrders, command.accountId(), command.orderId());
+                }
+                statePool.release(state);
+                emitRejected(command.orderId(), command.quantity(), results);
+                return;
+            }
+            stopEntry.orderId(command.orderId())
+                     .stopPrice(command.stopPrice())
+                     .orderType(orderType)
+                     .limitPrice(command.price())
+                     .side(command.side())
+                     .quantity(command.quantity())
+                     .accountId(command.accountId())
+                     .firmId(command.firmId())
+                     .sessionId(command.sessionId())
+                     .state(StopEntry.RESTING)
+                     .entryNanos(System.nanoTime())
+                     .displayQty(command.displayQuantity())
+                     .minQty(command.minQuantity());
+            stopList.add(stopEntry);
+            // Emit ExecType=New for the stop order ack
+            emitNew(command.orderId(), command.quantity(), results);
+            return;
+        }
+
+        // FOK: dry-run check before emitting New ack
+        if (orderType == OrderType.FOK.wireValue()) {
+            long fillable = engine.computeFillableQty(command);
+            if (fillable < command.quantity()) {
+                // Insufficient liquidity — cancel immediately, no fills, no New ack
+                orderStates.remove(command.orderId());
+                removeFromIndex(sessionOrders, indexKey(command), command.orderId());
+                if (command.firmId() != 0) {
+                    removeFromIndex(firmOrders, command.firmId(), command.orderId());
+                }
+                if (command.accountId() != 0) {
+                    removeFromIndex(accountOrders, command.accountId(), command.orderId());
+                }
+                state.status(OrderState.CANCELLED);
+                statePool.release(state);
+                emitCancelledEvent(command.orderId(), 0, 0, results);
+                return;
+            }
+        }
+
+        // T-0044 — All-Or-None gate. AON requires the entire order to clear in a single
+        // sweep. For IOC/FOK semantics the partial case is cancelled outright (mirrors FOK
+        // pre-check). For DAY/GTC/GTD the order rests off-ladder in the AON facility and
+        // is re-evaluated on every contra-side book change.
+        boolean isAon = (command.execInstFlags() & ExecInstFlags.AON) != 0;
+        if (isAon && orderType != OrderType.FOK.wireValue()) {
+            long aonFillable = engine.computeFillableQty(command);
+            if (aonFillable < command.quantity()) {
+                if (orderType == OrderType.IOC.wireValue()
+                        || orderType == OrderType.MARKET.wireValue()) {
+                    orderStates.remove(command.orderId());
+                    removeFromIndex(sessionOrders, indexKey(command), command.orderId());
+                    if (command.firmId() != 0) {
+                        removeFromIndex(firmOrders, command.firmId(), command.orderId());
+                    }
+                    if (command.accountId() != 0) {
+                        removeFromIndex(accountOrders, command.accountId(), command.orderId());
+                    }
+                    state.status(OrderState.CANCELLED);
+                    statePool.release(state);
+                    emitCancelledEvent(command.orderId(), 0, 0, results);
+                    return;
+                }
+                // DAY / GTC / GTD — park off-ladder. Emit only the New ack.
+                state.aonResting(true);
+                restingAonByOrderId.put(command.orderId(), state);
+                aonFifo.addLong(command.orderId());
+                emitNew(command.orderId(), command.quantity(), results);
+                return;
+            }
+        }
+
+        // Emit ExecType=New before matching (acknowledgement)
+        emitNew(command.orderId(), command.quantity(), results);
+
+        // Submit to engine for matching
+        List<MatchingEvent> engineEvents = engine.submit(command);
+        mergeAndUpdateState(state, engineEvents, results);
+
+        // IOC residual cancellation
+        if (orderType == OrderType.IOC.wireValue()
+                && state.leavesQty() > 0
+                && state.status() == OrderState.WORKING) {
+            cancelOrderFromBook(command.orderId(), state, engine, results);
+        }
+    }
+
+    private void processCancel(final MatchingCommand command, final ClobMatchingEngine engine,
+                               final List<MatchingEvent> results) {
+        OrderState state = orderStates.get(command.orderId());
+        if (state == null) {
+            // Order not found — ignore
+            return;
+        }
+
+        cancelOrderFromBook(command.orderId(), state, engine, results);
+    }
+
+    private void processCancelReplace(final MatchingCommand command, final ClobMatchingEngine engine,
+                                      final List<MatchingEvent> results) {
+        OrderState state = orderStates.get(command.orderId());
+        if (state == null) {
+            return;
+        }
+
+        // T-0044 — Release any AON-resting state before the standard replace path
+        // touches the book. The replacement is re-evaluated through `engine.submit`
+        // below; if the new command still carries AON it will fall through this
+        // priority-preserving path (book-resident-only) and pick up AON semantics
+        // on the next inbound command via a fresh new-order submission.
+        if (state.aonResting()) {
+            removeFromAonFacility(command.orderId());
+            state.aonResting(false);
+        }
+
+        long newLeavesQty = command.quantity() - state.cumQty();
+
+        // Priority-preserving path: same price, same order type, quantity unchanged
+        // or decreased. Update the resting order quantity in place so its queue
+        // position is retained.
+        if (newLeavesQty > 0
+                && command.price() == state.price()
+                && command.orderType() == state.orderType()
+                && newLeavesQty <= state.leavesQty()) {
+            OrderBook book = state.side() == Side.BUY.wireValue() ? engine.bids() : engine.asks();
+            if (book.updateQuantityInPlace(command.orderId(), state.price(), newLeavesQty)) {
+                state.leavesQty(newLeavesQty);
+                emitReplaceEvent(command.orderId(), newLeavesQty, state.cumQty(), results);
+                return;
+            }
+        }
+
+        // Remove old order from book using the old (current) resting price
+        OrderEntry removed = null;
+        if (state.side() == Side.BUY.wireValue()) {
+            removed = engine.bids().remove(command.orderId(), state.price());
+        } else {
+            removed = engine.asks().remove(command.orderId(), state.price());
+        }
+        if (removed != null) {
+            engine.orderEntryPool().release(removed);
+        }
+
+        // Update state — preserve cumQty from prior fills, track new price/type
+        state.leavesQty(Math.max(0, newLeavesQty))
+                .orderType(command.orderType())
+                .price(command.price());
+
+        // Re-submit to engine
+        List<MatchingEvent> engineEvents = engine.submit(command);
+        mergeAndUpdateState(state, engineEvents, results);
+    }
+
+    private void processCancelAll(final int sessionId, final ClobMatchingEngine engine,
+                                  final List<MatchingEvent> results) {
+        if (sessionId == ALL_SESSIONS_SENTINEL) {
+            // Cancel everything — copy keys to avoid ConcurrentModificationException
+            Long[] keys = orderStates.keySet().toArray(new Long[0]);
+            for (Long orderId : keys) {
+                cancelOrder(orderId, engine, results::add);
+            }
+        } else {
+            cancelAllForSession(sessionId, results::add, engine);
+        }
+    }
+
+    void cancelOrder(final long orderId, final ClobMatchingEngine engine, final Consumer<MatchingEvent> eventSink) {
+        OrderState state = orderStates.get(orderId);
+        if (state == null) {
+            return;
+        }
+        cancelOrderFromBook(orderId, state, engine, null);
+        // Emit via eventSink
+        syntheticEvent.reset();
+        syntheticEvent.eventType(1)
+                      .orderId(orderId)
+                      .execType(ExecType.CANCELLED.wireValue())
+                      .fillPrice(0)
+                      .fillQuantity(0)
+                      .leavesQuantity(0)
+                      .cumulativeQuantity(state.cumQty())
+                      .eventSeqNo(0)
+                      .receiptTimestampNs(0)
+                      .executionTimestampNs(0)
+                      .clOrdId("");
+        eventSink.accept(syntheticEvent);
+    }
+
+    private void cancelOrderFromBook(final long orderId, final OrderState state, final ClobMatchingEngine engine,
+                                     final @Nullable List<MatchingEvent> results) {
+        // T-0044 — AON resting orders never enter the book. Remove from the
+        // AON facility (FIFO list + map) instead of attempting book / stop-list
+        // removal so the standard cancel path remains unchanged for normal orders.
+        if (state.aonResting()) {
+            removeFromAonFacility(orderId);
+            state.aonResting(false);
+            orderStates.remove(orderId);
+            removeFromIndex(sessionOrders, indexKey(state), orderId);
+            if (state.firmId() != 0) {
+                removeFromIndex(firmOrders, state.firmId(), orderId);
+            }
+            if (state.accountId() != 0) {
+                removeFromIndex(accountOrders, state.accountId(), orderId);
+            }
+            state.status(OrderState.CANCELLED);
+            statePool.release(state);
+            if (results != null) {
+                emitCancelledEvent(orderId, 0, state.cumQty(), results);
+            }
+            return;
+        }
+
+        // Remove from book or stop list
+        boolean removedFromBook = false;
+
+        if (state.side() == Side.BUY.wireValue()) {
+            OrderEntry removed = engine.bids().remove(orderId, state.price());
+            if (removed != null) {
+                engine.orderEntryPool().release(removed);
+                removedFromBook = true;
+            }
+        } else {
+            OrderEntry removed = engine.asks().remove(orderId, state.price());
+            if (removed != null) {
+                engine.orderEntryPool().release(removed);
+                removedFromBook = true;
+            }
+        }
+
+        if (!removedFromBook) {
+            // Try stop list
+            stopList.remove(orderId);
+        }
+
+        // Remove from state map and indexes
+        orderStates.remove(orderId);
+        removeFromIndex(sessionOrders, indexKey(state), orderId);
+        if (state.firmId() != 0) {
+            removeFromIndex(firmOrders, state.firmId(), orderId);
+        }
+        if (state.accountId() != 0) {
+            removeFromIndex(accountOrders, state.accountId(), orderId);
+        }
+
+        state.status(OrderState.CANCELLED);
+        statePool.release(state);
+
+        if (results != null) {
+            // Per FIX 4.4: LeavesQty=0 on cancel (nothing remains open)
+            emitCancelledEvent(orderId, 0, state.cumQty(), results);
+        }
+    }
+
+    private void mergeAndUpdateState(final OrderState state, final List<MatchingEvent> engineEvents,
+                                     final List<MatchingEvent> results) {
+        boolean aggressorReleased = false;
+        for (MatchingEvent event : engineEvents) {
+            if (event.orderId()
+                    == state.orderId()) {
+                if (aggressorReleased) {
+                    // State already released by an earlier terminal event in this batch.
+                    results.add(event);
+                    continue;
+                }
+                // Update the aggressor's state from engine events
+                if (event.execType() != ExecType.CANCELLED.wireValue()) {
+                    state.leavesQty(event.leavesQuantity())
+                            .cumQty(event.cumulativeQuantity());
+                }
+                boolean fullyFilled = event.leavesQuantity()
+                        == 0
+                        && (event.execType() == ExecType.FILL.wireValue()
+                                || event.execType() == ExecType.PARTIAL_FILL.wireValue());
+                boolean cancelledMidSweep =
+                        event.execType() == ExecType.CANCELLED.wireValue();
+                if (fullyFilled || cancelledMidSweep) {
+                    state.status(fullyFilled ? OrderState.FILLED : OrderState.CANCELLED);
+                    // Remove from indexes
+                    orderStates.remove(state.orderId());
+                    removeFromIndex(sessionOrders, indexKey(state), state.orderId());
+                    if (state.firmId()
+                            != 0) {
+                        removeFromIndex(firmOrders, state.firmId(), state.orderId());
+                    }
+                    if (state.accountId()
+                            != 0) {
+                        removeFromIndex(accountOrders, state.accountId(), state.orderId());
+                    }
+                    statePool.release(state);
+                    aggressorReleased = true;
+                }
+            } else {
+                /// Passive (resting) side: update its OrderState so subsequent
+                /// lifecycle operations (cancel/replace) see the correct cumQty.
+                /// The engine emits resting-side fill events with cumulativeQuantity=0,
+                /// so we accumulate fillQuantity into the existing state instead of
+                /// overwriting. Fully-filled resting orders are released.
+                int passiveExec = event.execType();
+                if (passiveExec == ExecType.FILL.wireValue()
+                        || passiveExec == ExecType.PARTIAL_FILL.wireValue()) {
+                    OrderState passiveState = orderStates.get(event.orderId());
+                    if (passiveState != null) {
+                        passiveState.cumQty(passiveState.cumQty() + event.fillQuantity())
+                                    .leavesQty(event.leavesQuantity());
+                        if (event.leavesQuantity() == 0) {
+                            releasePassiveState(passiveState, event.orderId(), OrderState.FILLED);
+                        }
+                    }
+                } else if (passiveExec == ExecType.CANCELLED.wireValue()) {
+                    /// Resting order cancelled by the engine (e.g., SMP CANCEL_RESTING /
+                    /// CANCEL_BOTH). Release its state and indexes so it stops appearing
+                    /// in cancel-all targets and the live order count.
+                    OrderState passiveState = orderStates.get(event.orderId());
+                    if (passiveState != null) {
+                        releasePassiveState(passiveState, event.orderId(), OrderState.CANCELLED);
+                    }
+                }
+            }
+            results.add(event);
+        }
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Index management
+    /// -------------------------------------------------------------------------
+
+    private void addToIndex(final Int2ObjectHashMap<LongArrayList> index, final int key, final long orderId) {
+        LongArrayList list = index.get(key);
+        if (list == null) {
+            list = new LongArrayList();
+            index.put(key, list);
+        }
+        list.addLong(orderId);
+    }
+
+    private void removeFromIndex(final Int2ObjectHashMap<LongArrayList> index, final int key, final long orderId) {
+        LongArrayList list = index.get(key);
+        if (list == null) {
+            return;
+        }
+        int idx = list.indexOf(orderId);
+        if (idx >= 0) {
+            // Swap with last to avoid O(N) shift
+            int last = list.size() - 1;
+            if (idx < last) {
+                list.setLong(idx, list.getLong(last));
+            }
+            list.removeAt(last);
+        }
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Event builders
+    /// -------------------------------------------------------------------------
+
+    private void emitNew(final long orderId, final long quantity, final List<MatchingEvent> results) {
+        ClobMatchingEngine.MutableMatchingEventImpl event = new ClobMatchingEngine.MutableMatchingEventImpl();
+        event.eventType(1).orderId(orderId).execType(ExecType.NEW.wireValue())
+             .fillPrice(0).fillQuantity(0).leavesQuantity(quantity).cumulativeQuantity(0)
+             .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
+        results.add(event);
+    }
+
+    private void emitRejected(final long orderId, final long quantity, final List<MatchingEvent> results) {
+        ClobMatchingEngine.MutableMatchingEventImpl event = new ClobMatchingEngine.MutableMatchingEventImpl();
+        event.eventType(1).orderId(orderId).execType(ExecType.REJECTED.wireValue())
+             .fillPrice(0).fillQuantity(0).leavesQuantity(quantity).cumulativeQuantity(0)
+             .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
+        results.add(event);
+    }
+
+    private void releasePassiveState(final OrderState passiveState, final long orderId, final int terminalStatus) {
+        passiveState.status(terminalStatus);
+        orderStates.remove(orderId);
+        removeFromIndex(sessionOrders, indexKey(passiveState), orderId);
+        if (passiveState.firmId() != 0) {
+            removeFromIndex(firmOrders, passiveState.firmId(), orderId);
+        }
+        if (passiveState.accountId() != 0) {
+            removeFromIndex(accountOrders, passiveState.accountId(), orderId);
+        }
+        statePool.release(passiveState);
+    }
+
+    private void emitReplaceEvent(final long orderId, final long leavesQty, final long cumQty,
+                                  final List<MatchingEvent> results) {
+        ClobMatchingEngine.MutableMatchingEventImpl event = new ClobMatchingEngine.MutableMatchingEventImpl();
+        event.eventType(1).orderId(orderId).execType(ExecType.REPLACE.wireValue())
+             .fillPrice(0).fillQuantity(0).leavesQuantity(leavesQty).cumulativeQuantity(cumQty)
+             .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
+        results.add(event);
+    }
+
+    private void emitCancelledEvent(final long orderId, final long leavesQty, final long cumQty,
+                                    final List<MatchingEvent> results) {
+        ClobMatchingEngine.MutableMatchingEventImpl event = new ClobMatchingEngine.MutableMatchingEventImpl();
+        event.eventType(1).orderId(orderId).execType(ExecType.CANCELLED.wireValue())
+             .fillPrice(0).fillQuantity(0).leavesQuantity(leavesQty).cumulativeQuantity(cumQty)
+             .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
+        results.add(event);
+    }
+
+    /// Resets all order state. Test-only.
+    ///
+    /// @param engine the CLOB engine to reset
+    public void reset(final ClobMatchingEngine engine) {
+        // Return all OrderState objects to the pool
+        for (OrderState state : orderStates.values()) {
+            statePool.release(state);
+        }
+        orderStates.clear();
+        sessionOrders.clear();
+        firmOrders.clear();
+        accountOrders.clear();
+        restingAonByOrderId.clear();
+        aonFifo.clear();
+        localResults.clear();
+
+        // Clear the matching engine order book
+        engine.reset();
+
+        // Clear the stop list
+        stopList.clear();
+    }
+
+    /// -------------------------------------------------------------------------
+    /// T-0044 — All-Or-None facility (off-ladder resting + re-evaluation)
+    /// -------------------------------------------------------------------------
+
+    /// Removes the given orderId from the AON facility. No-op if not parked.
+    private void removeFromAonFacility(final long orderId) {
+        if (restingAonByOrderId.remove(orderId) == null) {
+            return;
+        }
+        int idx = aonFifo.indexOf(orderId);
+        if (idx >= 0) {
+            // Preserve FIFO order: shift, not swap. The list is small in practice.
+            aonFifo.removeAt(idx);
+        }
+    }
+
+    /// Returns the current AON facility depth (number of off-ladder orders awaiting full fill).
+    /// Package-private for matching-layer diagnostics and tests.
+    int aonRestingCount() {
+        return aonFifo.size();
+    }
+
+    /// Re-evaluates every order parked in the AON facility against the current book
+    /// state. Called by `InstrumentProcessor` after each matching cycle (and after stop
+    /// triggers fire). FIFO order: the oldest resting AON is offered the available
+    /// liquidity first, so an AON that lights up consumes contra liquidity ahead of
+    /// any younger AON that might otherwise have matched the same level.
+    ///
+    /// Filling semantics: an AON whose `computeFillableQty` against the current book
+    /// returns at least its `leavesQty` is re-submitted to the engine via the supplied
+    /// synthetic command and fully filled in one sweep; the resulting events are
+    /// merged into `results` exactly as for an aggressive new order.
+    ///
+    /// @param syntheticCommand pre-allocated synthetic command (mutated in place)
+    /// @param engine the CLOB engine for this instrument
+    /// @param results event sink — fill events are appended here, in FIFO order
+    public void reEvaluateAonFacility(final SyntheticMatchingCommand syntheticCommand,
+                                      final ClobMatchingEngine engine,
+                                      final List<MatchingEvent> results) {
+        if (aonFifo.isEmpty()) {
+            return;
+        }
+        // Snapshot FIFO order so removals during iteration don't disturb indexing.
+        long[] snapshot = aonFifo.toLongArray();
+        for (long orderId : snapshot) {
+            OrderState state = restingAonByOrderId.get(orderId);
+            if (state == null || state.leavesQty() <= 0
+                    || state.status() != OrderState.WORKING) {
+                continue;
+            }
+
+            // Build the sweep command from the parked OrderState. We deliberately
+            // route through the LIMIT path (not the original OrderType, which may
+            // have been IOC/FOK when it arrived) — AON-IOC and AON-FOK are caught
+            // at submission and never enter the facility, so anything resting here
+            // is DAY/GTC/GTD with explicit limit price semantics.
+            syntheticCommand.reset();
+            syntheticCommand
+                    .commandType(CommandType.NEW_ORDER.wireValue())
+                    .sessionId(state.sessionId())
+                    .instrumentId(0) // unused inside the engine; InstrumentProcessor scopes per-instrument
+                    .orderId(orderId)
+                    .side(state.side())
+                    .orderType(OrderType.LIMIT.wireValue())
+                    .accountId(state.accountId())
+                    .firmId(state.firmId())
+                    .price(state.price())
+                    .stopPrice(0)
+                    .quantity(state.leavesQty())
+                    .displayQuantity(0)
+                    .minQuantity(0)
+                    .receiptTimestampNs(0)
+                    .clOrdId("");
+
+            long fillable = engine.computeFillableQty(syntheticCommand);
+            if (fillable < state.leavesQty()) {
+                continue;
+            }
+
+            // Predicate passed — release from the facility before re-submission so
+            // the merge path can release state on full fill without leaving a dangling
+            // facility entry.
+            removeFromAonFacility(orderId);
+            state.aonResting(false);
+
+            List<MatchingEvent> engineEvents = engine.submit(syntheticCommand);
+            mergeAndUpdateState(state, engineEvents, results);
+        }
+    }
+}

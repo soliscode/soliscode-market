@@ -1,0 +1,49 @@
+spring:
+  config:
+    import: classpath:application-features-full.yml
+
+# Overlay profile for Peg Order system tests (Feature 025).
+# Active alongside topology-a. Adds peg configuration and uses distinct
+# CompIDs (PEGMARKET / PEGCLIENT1 / PEGCLIENT2 / MDPEGCLIENT1) to avoid
+# QFJ process-global session registry collisions with the base context.
+
+market:
+  order-entry:
+    port: 0
+  market-data:
+    port: 0
+  drop-copy:
+    enabled: false
+  matching:
+    peg:
+      enabled: true
+      enabled-types:
+        - BID_PEG
+        - ASK_PEG
+        - MID_PEG
+        - MARKET_PEG
+      offset-mode: ANY_OFFSET
+      unavailable-reference-action: ACCEPT_AND_HOLD
+      non-continuous-phase-action: HOLD_DORMANT
+      reprice-cascade-depth-limit: 8
+  firms:
+    - name: "Peg Test Firm"
+      id: 1
+      sessions:
+        - target-comp-id: PEGCLIENT1
+          sender-comp-id: PEGMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: PEGCLIENT2
+          sender-comp-id: PEGMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+  sessions:
+    acceptor-comp-id: PEGMARKET
+    list:
+      - target-comp-id: MDPEGCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA

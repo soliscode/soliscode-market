@@ -1,0 +1,448 @@
+package com.soliscode.market.admin.instrument;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+
+import jakarta.servlet.http.HttpServletRequest;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.soliscode.market.api.InMemoryInstrumentService;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.TradingMode;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@Tag("unit")
+class AdminInstrumentRestControllerMutationTest {
+
+    private static final Principal SYSTEM = new Principal("system", Set.of("VENUE_OPERATOR"), null);
+
+    @SuppressWarnings("NullAway")
+    private InMemoryInstrumentService instrumentService;
+    @SuppressWarnings("NullAway")
+    private AdminInstrumentRestController controller;
+    @SuppressWarnings("NullAway")
+    private HttpServletRequest request;
+
+    @BeforeEach
+    void setUp() {
+        instrumentService = new InMemoryInstrumentService();
+        controller = new AdminInstrumentRestController(instrumentService, 100L);
+        request = Mockito.mock(HttpServletRequest.class);
+        Principal principal = new Principal("test-op", Set.of("VENUE_OPERATOR"), "test");
+        Mockito.when(request.getAttribute(com.soliscode.market.admin.AdminApiKeyFilter.REQUEST_ATTRIBUTE))
+               .thenReturn(principal);
+    }
+
+    // ------------------------------------------------------------------
+    // POST /admin/instruments — createInstrument
+    // ------------------------------------------------------------------
+
+    @Test
+    void createInstrument_success_returns200() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("id", 1);
+        body.put("symbol", "AAPL");
+        body.put("tickSize", 100L);
+        body.put("lotSize", 1L);
+        body.put("tradingMode", "ORDER");
+        body.put("reason", "listing");
+
+        ResponseEntity<?> response = controller.createInstrument(body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("OK");
+        assertThat(rb).containsKey("entity");
+    }
+
+    @Test
+    void createInstrument_missingReason_returns400() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("id", 1);
+        body.put("symbol", "AAPL");
+        body.put("tickSize", 100L);
+        body.put("lotSize", 1L);
+        body.put("tradingMode", "ORDER");
+
+        ResponseEntity<?> response = controller.createInstrument(body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("MISSING_REASON");
+    }
+
+    @Test
+    void createInstrument_missingIdSymbol_returns400() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("tickSize", 100L);
+        body.put("lotSize", 1L);
+        body.put("tradingMode", "ORDER");
+        body.put("reason", "listing");
+
+        ResponseEntity<?> response = controller.createInstrument(body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("MISSING_FIELD");
+    }
+
+    @Test
+    void createInstrument_missingTickSizeLotSize_returns400() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("id", 1);
+        body.put("symbol", "AAPL");
+        body.put("tradingMode", "ORDER");
+        body.put("reason", "listing");
+
+        ResponseEntity<?> response = controller.createInstrument(body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("MISSING_FIELD");
+    }
+
+    @Test
+    void createInstrument_missingTradingMode_returns400() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("id", 1);
+        body.put("symbol", "AAPL");
+        body.put("tickSize", 100L);
+        body.put("lotSize", 1L);
+        body.put("reason", "listing");
+
+        ResponseEntity<?> response = controller.createInstrument(body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("MISSING_FIELD");
+    }
+
+    @Test
+    void createInstrument_invalidTradingMode_returns400() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("id", 1);
+        body.put("symbol", "AAPL");
+        body.put("tickSize", 100L);
+        body.put("lotSize", 1L);
+        body.put("tradingMode", "BOGUS");
+        body.put("reason", "listing");
+
+        ResponseEntity<?> response = controller.createInstrument(body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("INVALID");
+    }
+
+    // ------------------------------------------------------------------
+    // PATCH /admin/instruments/{id} — updateInstrument
+    // ------------------------------------------------------------------
+
+    @Test
+    void updateInstrument_success_returns200() {
+        createInstrumentFixture(1, "AAPL");
+
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("tickSize", 200L);
+        body.put("reason", "adjusted");
+
+        ResponseEntity<?> response = controller.updateInstrument(1, body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void updateInstrument_missingReason_returns400() {
+        createInstrumentFixture(1, "AAPL");
+
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("tickSize", 200L);
+
+        ResponseEntity<?> response = controller.updateInstrument(1, body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("MISSING_REASON");
+    }
+
+    @Test
+    void updateInstrument_emptyUpdate_returns400() {
+        createInstrumentFixture(1, "AAPL");
+
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("reason", "no actual changes");
+
+        ResponseEntity<?> response = controller.updateInstrument(1, body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("EMPTY_UPDATE");
+    }
+
+    @Test
+    void updateInstrument_invalidTradingMode_returns400() {
+        createInstrumentFixture(1, "AAPL");
+
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("tradingMode", "BOGUS");
+        body.put("reason", "switch");
+
+        ResponseEntity<?> response = controller.updateInstrument(1, body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("INVALID");
+    }
+
+    // ------------------------------------------------------------------
+    // POST /admin/instruments/{id}/halt
+    // ------------------------------------------------------------------
+
+    @Test
+    void haltInstrument_success_returns200() {
+        createInstrumentFixture(1, "AAPL");
+        ObjectNode body = reasonBody("risk");
+
+        ResponseEntity<?> response = controller.haltInstrument(1, body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("OK");
+    }
+
+    @Test
+    void haltInstrument_missingReason_returns400() {
+        createInstrumentFixture(1, "AAPL");
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+
+        ResponseEntity<?> response = controller.haltInstrument(1, body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    // ------------------------------------------------------------------
+    // POST /admin/instruments/{id}/resume
+    // ------------------------------------------------------------------
+
+    @Test
+    void resumeInstrument_success_returns200() {
+        createInstrumentFixture(1, "AAPL");
+        ObjectNode body = reasonBody("cleared");
+
+        ResponseEntity<?> response = controller.resumeInstrument(1, body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void resumeInstrument_missingReason_returns400() {
+        createInstrumentFixture(1, "AAPL");
+        ResponseEntity<?> response = controller.resumeInstrument(1,
+                JsonNodeFactory.instance.objectNode(), request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    // ------------------------------------------------------------------
+    // POST /admin/instruments/{id}/suspend
+    // ------------------------------------------------------------------
+
+    @Test
+    void suspendInstrument_success_returns200() {
+        createInstrumentFixture(1, "AAPL");
+        ObjectNode body = reasonBody("risk");
+
+        ResponseEntity<?> response = controller.suspendInstrument(1, body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void suspendInstrument_missingReason_returns400() {
+        createInstrumentFixture(1, "AAPL");
+        ResponseEntity<?> response = controller.suspendInstrument(1,
+                JsonNodeFactory.instance.objectNode(), request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    // ------------------------------------------------------------------
+    // POST /admin/instruments/{id}/unsuspend
+    // ------------------------------------------------------------------
+
+    @Test
+    void unsuspendInstrument_success_returns200() {
+        createInstrumentFixture(1, "AAPL");
+        // suspend first so unsuspend is valid
+        instrumentService.applyInstrumentSuspended(
+                instrumentService.findInstrument(1).orElseThrow(), SYSTEM, "setup");
+        ObjectNode body = reasonBody("cleared");
+
+        ResponseEntity<?> response = controller.unsuspendInstrument(1, body, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void unsuspendInstrument_missingReason_returns400() {
+        createInstrumentFixture(1, "AAPL");
+        ResponseEntity<?> response = controller.unsuspendInstrument(1,
+                JsonNodeFactory.instance.objectNode(), request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    // ------------------------------------------------------------------
+    // Error paths using Mockito service
+    // ------------------------------------------------------------------
+
+    @Test
+    void haltInstrument_timeout_returns504() {
+        InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
+        Mockito.when(mockSvc.haltInstrument(Mockito.anyInt(), Mockito.any(), Mockito.anyString()))
+               .thenReturn(new CompletableFuture<>()); // never completes
+        AdminInstrumentRestController c = new AdminInstrumentRestController(mockSvc, 50L);
+
+        ResponseEntity<?> response = c.haltInstrument(1, reasonBody("risk"), request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(504);
+    }
+
+    @Test
+    void createInstrument_forbidden_returns403() {
+        InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
+        CompletableFuture<Instrument> failed = new CompletableFuture<>();
+        failed.completeExceptionally(
+                new IllegalStateException("principal lacks required role"));
+        Mockito.when(mockSvc.createInstrument(Mockito.any(), Mockito.any(), Mockito.anyString()))
+               .thenReturn(failed);
+        AdminInstrumentRestController c = new AdminInstrumentRestController(mockSvc, 100L);
+
+        ObjectNode body = createBody(1, "AAPL");
+        ResponseEntity<?> response = c.createInstrument(body, request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(403);
+    }
+
+    @Test
+    void createInstrument_conflict_returns409() {
+        InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
+        CompletableFuture<Instrument> failed = new CompletableFuture<>();
+        failed.completeExceptionally(new IllegalStateException("duplicate instrument id"));
+        Mockito.when(mockSvc.createInstrument(Mockito.any(), Mockito.any(), Mockito.anyString()))
+               .thenReturn(failed);
+        AdminInstrumentRestController c = new AdminInstrumentRestController(mockSvc, 100L);
+
+        ResponseEntity<?> response = c.createInstrument(createBody(1, "AAPL"), request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(409);
+    }
+
+    @Test
+    void haltInstrument_notFound_returns404() {
+        InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
+        CompletableFuture<Void> failed = new CompletableFuture<>();
+        failed.completeExceptionally(new IllegalArgumentException("unknown instrument 1"));
+        Mockito.when(mockSvc.haltInstrument(Mockito.anyInt(), Mockito.any(), Mockito.anyString()))
+               .thenReturn(failed);
+        AdminInstrumentRestController c = new AdminInstrumentRestController(mockSvc, 100L);
+
+        ResponseEntity<?> response = c.haltInstrument(1, reasonBody("risk"), request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(404);
+    }
+
+    @Test
+    void haltInstrument_internalError_returns500() {
+        InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
+        CompletableFuture<Void> failed = new CompletableFuture<>();
+        failed.completeExceptionally(new RuntimeException("unexpected error"));
+        Mockito.when(mockSvc.haltInstrument(Mockito.anyInt(), Mockito.any(), Mockito.anyString()))
+               .thenReturn(failed);
+        AdminInstrumentRestController c = new AdminInstrumentRestController(mockSvc, 100L);
+
+        ResponseEntity<?> response = c.haltInstrument(1, reasonBody("risk"), request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(500);
+    }
+
+    @Test
+    void haltInstrument_invalidArgNotFound_returns404() {
+        InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
+        CompletableFuture<Void> failed = new CompletableFuture<>();
+        failed.completeExceptionally(new IllegalArgumentException("unknown instrument 999"));
+        Mockito.when(mockSvc.haltInstrument(Mockito.anyInt(), Mockito.any(), Mockito.anyString()))
+               .thenReturn(failed);
+        AdminInstrumentRestController c = new AdminInstrumentRestController(mockSvc, 100L);
+
+        ResponseEntity<?> response = c.haltInstrument(999, reasonBody("risk"), request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(404);
+    }
+
+    @Test
+    void haltInstrument_invalidArgBadRequest_returns400() {
+        InstrumentService mockSvc = Mockito.mock(InstrumentService.class);
+        CompletableFuture<Void> failed = new CompletableFuture<>();
+        failed.completeExceptionally(new IllegalArgumentException("bad value"));
+        Mockito.when(mockSvc.haltInstrument(Mockito.anyInt(), Mockito.any(), Mockito.anyString()))
+               .thenReturn(failed);
+        AdminInstrumentRestController c = new AdminInstrumentRestController(mockSvc, 100L);
+
+        ResponseEntity<?> response = c.haltInstrument(1, reasonBody("risk"), request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(400);
+    }
+
+    // ------------------------------------------------------------------
+    // helpers
+    // ------------------------------------------------------------------
+
+    private void createInstrumentFixture(final int id, final String symbol) {
+        instrumentService.applyInstrumentCreated(
+                new Instrument(id, symbol, 100L, 0L, 0L, 1L, 0L,
+                        TradingMode.ORDER, 0L, 0L, false, null, 0, 0L,
+                        false, false, "DEFAULT", 0L, 0L),
+                SYSTEM);
+    }
+
+    private static ObjectNode reasonBody(final String reason) {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("reason", reason);
+        return body;
+    }
+
+    @SuppressWarnings("NullAway")
+    private static ObjectNode createBody(final int id, final String symbol) {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("id", id);
+        body.put("symbol", symbol);
+        body.put("tickSize", 100L);
+        body.put("lotSize", 1L);
+        body.put("tradingMode", "ORDER");
+        body.put("reason", "create");
+        return body;
+    }
+}

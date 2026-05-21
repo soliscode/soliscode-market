@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AeronRelayChannel.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">AeronRelayChannel.java</span></div><h1>AeronRelayChannel.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import org.agrona.DirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
+import org.jspecify.annotations.Nullable;
+
+import io.aeron.Aeron;
+import io.aeron.ExclusivePublication;
+import io.aeron.Subscription;
+import io.aeron.logbuffer.FragmentHandler;
+import io.aeron.logbuffer.Header;
+
+/// Topology C `RelayChannel` over an Aeron publication/subscription pair.
+///
+/// Uses the same 17-byte frame header as `ChronicleRelayChannel`:
+/// `[frameType:1 | instrumentId:4 | seq:8 | bodyLength:4 | body:N]`. Each
+/// `publishFrame` call writes one Aeron message; each `pollFrame` call polls
+/// one fragment and invokes the handler inline.
+///
+/// Two factory methods select the role:
+///
+/// - `forPrimary(Aeron, String, int, int)` — primary-side writer:
+///   opens an `ExclusivePublication`; `pollFrame` is a no-op.
+/// - `forRelay(Aeron, String, int, int)` — relay-side reader: opens a
+///   `Subscription`; `publishFrame` is a no-op.
+///
+/// Thread safety: each instance is single-threaded. The primary drives one
+/// writer thread; the relay drives one poll thread.
+///
+/// Buffer allocation: a pre-allocated `UnsafeBuffer` wraps a `byte[]` of
+/// size `FRAME_HEADER_BYTES + maxBodyBytes` for the write path. A separate
+/// scratch `byte[]` of size `maxBodyBytes` is reused on every `pollFrame`.
+/// The `FragmentHandler` delegate is bound once at construction to avoid
+/// per-poll lambda allocation.
+public final class AeronRelayChannel implements RelayChannel {
+
+    /// Frame-header size in bytes — matches `ChronicleRelayChannel`.
+    public static final int FRAME_HEADER_BYTES = 17;
+
+    @Nullable
+    private final ExclusivePublication pub;
+    @Nullable
+    private final Subscription sub;
+    private final UnsafeBuffer writeBuffer;
+    private final byte[] readBuffer;
+    private final FragmentHandler fragmentDispatcher;
+
+    @Nullable
+    private RelayFrameHandler currentHandler;
+
+    private AeronRelayChannel(
+            final @Nullable ExclusivePublication pubArg,
+            final @Nullable Subscription subArg,
+<span class="nc" id="L54">            final int maxBodyBytes) {</span>
+<span class="nc bnc" id="L55" title="All 2 branches missed.">        if (maxBodyBytes &lt;= 0) {</span>
+<span class="nc" id="L56">            throw new IllegalArgumentException(</span>
+                    &quot;maxBodyBytes must be positive: &quot; + maxBodyBytes);
+        }
+<span class="nc" id="L59">        this.pub = pubArg;</span>
+<span class="nc" id="L60">        this.sub = subArg;</span>
+<span class="nc" id="L61">        byte[] writeBytes = new byte[FRAME_HEADER_BYTES + maxBodyBytes];</span>
+<span class="nc" id="L62">        this.writeBuffer = new UnsafeBuffer(writeBytes);</span>
+<span class="nc" id="L63">        this.readBuffer = new byte[maxBodyBytes];</span>
+<span class="nc" id="L64">        this.fragmentDispatcher = this::dispatchFragment;</span>
+<span class="nc" id="L65">    }</span>
+
+    /// Opens an `ExclusivePublication` for the primary-side write path.
+    ///
+    /// @param aeron connected Aeron client
+    /// @param channel Aeron channel URI
+    /// @param streamId stream identifier
+    /// @param maxBodyBytes maximum frame-body size; sets the write-buffer
+    ///                     capacity
+    /// @return primary-mode channel
+    public static AeronRelayChannel forPrimary(final Aeron aeron, final String channel,
+                                               final int streamId, final int maxBodyBytes) {
+<span class="nc" id="L77">        ExclusivePublication p = aeron.addExclusivePublication(channel, streamId);</span>
+<span class="nc" id="L78">        return new AeronRelayChannel(p, null, maxBodyBytes);</span>
+    }
+
+    /// Opens a `Subscription` for the relay-side read path.
+    ///
+    /// @param aeron connected Aeron client
+    /// @param channel Aeron channel URI
+    /// @param streamId stream identifier
+    /// @param maxBodyBytes maximum frame-body size; sets the read-scratch
+    ///                     buffer capacity
+    /// @return relay-mode channel
+    public static AeronRelayChannel forRelay(final Aeron aeron, final String channel,
+                                             final int streamId, final int maxBodyBytes) {
+<span class="nc" id="L91">        Subscription s = aeron.addSubscription(channel, streamId);</span>
+<span class="nc" id="L92">        return new AeronRelayChannel(null, s, maxBodyBytes);</span>
+    }
+
+    /// Returns true when the primary-side `ExclusivePublication` is connected
+    /// to at least one subscriber. Always returns false for relay-mode
+    /// instances (subscription only). Test harnesses call this after booting
+    /// both contexts to avoid publishing frames before the Aeron IPC handshake
+    /// completes.
+    public boolean isPublicationConnected() {
+<span class="nc" id="L101">        ExclusivePublication p = pub;</span>
+<span class="nc bnc" id="L102" title="All 4 branches missed.">        return p != null &amp;&amp; p.isConnected();</span>
+    }
+
+    /// Primary-side write path. Encodes the 17-byte frame header into the
+    /// pre-allocated `UnsafeBuffer` followed by the body bytes and offers
+    /// the buffer to the `ExclusivePublication`. Returns `false` when the
+    /// publication is not connected or back-pressured (all negative offer
+    /// return codes map to `false`).
+    @Override
+    public boolean publishFrame(final byte frameType, final int instrumentId, final long seq,
+                                final byte[] body, final int offset, final int length) {
+<span class="nc" id="L113">        ExclusivePublication p = pub;</span>
+<span class="nc bnc" id="L114" title="All 2 branches missed.">        if (p == null) {</span>
+<span class="nc" id="L115">            return false;</span>
+        }
+<span class="nc bnc" id="L117" title="All 6 branches missed.">        if (length &lt; 0 || offset &lt; 0 || offset + length &gt; body.length) {</span>
+<span class="nc" id="L118">            throw new IllegalArgumentException(</span>
+                    &quot;invalid body range: offset=&quot; + offset
+                    + &quot; length=&quot; + length + &quot; body.length=&quot; + body.length);
+        }
+<span class="nc" id="L122">        writeBuffer.putByte(0, frameType);</span>
+<span class="nc" id="L123">        writeBuffer.putInt(1, instrumentId);</span>
+<span class="nc" id="L124">        writeBuffer.putLong(5, seq);</span>
+<span class="nc" id="L125">        writeBuffer.putInt(13, length);</span>
+<span class="nc bnc" id="L126" title="All 2 branches missed.">        if (length &gt; 0) {</span>
+<span class="nc" id="L127">            writeBuffer.putBytes(17, body, offset, length);</span>
+        }
+<span class="nc bnc" id="L129" title="All 2 branches missed.">        return p.offer(writeBuffer, 0, FRAME_HEADER_BYTES + length) &gt;= 0;</span>
+    }
+
+    /// Relay-side read path — polls one Aeron fragment. If a fragment is
+    /// available, the 17-byte header is parsed and the body is copied into
+    /// the pre-allocated scratch buffer before `handler.onFrame` is called.
+    /// Returns `true` if a frame was consumed.
+    @Override
+    public boolean pollFrame(final RelayFrameHandler handler) {
+<span class="nc" id="L138">        Subscription s = sub;</span>
+<span class="nc bnc" id="L139" title="All 2 branches missed.">        if (s == null) {</span>
+<span class="nc" id="L140">            return false;</span>
+        }
+<span class="nc" id="L142">        this.currentHandler = handler;</span>
+<span class="nc" id="L143">        int consumed = s.poll(fragmentDispatcher, 1);</span>
+<span class="nc" id="L144">        this.currentHandler = null;</span>
+<span class="nc bnc" id="L145" title="All 2 branches missed.">        return consumed &gt; 0;</span>
+    }
+
+    private void dispatchFragment(final DirectBuffer buffer, final int offset,
+                                  final int length, final Header aeronHeader) {
+<span class="nc" id="L150">        RelayFrameHandler h = currentHandler;</span>
+<span class="nc bnc" id="L151" title="All 4 branches missed.">        if (h == null || length &lt; FRAME_HEADER_BYTES) {</span>
+<span class="nc" id="L152">            return;</span>
+        }
+<span class="nc" id="L154">        byte frameType = buffer.getByte(offset);</span>
+<span class="nc" id="L155">        int instrumentId = buffer.getInt(offset + 1);</span>
+<span class="nc" id="L156">        long seq = buffer.getLong(offset + 5);</span>
+<span class="nc" id="L157">        int bodyLength = buffer.getInt(offset + 13);</span>
+<span class="nc bnc" id="L158" title="All 4 branches missed.">        if (bodyLength &lt; 0 || bodyLength &gt; readBuffer.length) {</span>
+<span class="nc" id="L159">            throw new IllegalStateException(</span>
+                    &quot;frame body length &quot; + bodyLength
+                    + &quot; exceeds scratch buffer capacity &quot; + readBuffer.length);
+        }
+<span class="nc bnc" id="L163" title="All 2 branches missed.">        if (bodyLength &gt; 0) {</span>
+<span class="nc" id="L164">            buffer.getBytes(offset + 17, readBuffer, 0, bodyLength);</span>
+        }
+<span class="nc" id="L166">        h.onFrame(frameType, instrumentId, seq, readBuffer, 0, bodyLength);</span>
+<span class="nc" id="L167">    }</span>
+
+    /// Back-compat `publish` — routes through `publishFrame` as a
+    /// `MATCHING_EVENT` frame with `seq=0`.
+    @Override
+    public boolean publish(final int instrumentId, final byte[] body, final int offset, final int length) {
+<span class="nc" id="L173">        return publishFrame(RelayFrameType.MATCHING_EVENT.value(), instrumentId,</span>
+                /*seq=*/0L, body, offset, length);
+    }
+
+    /// Back-compat `poll` — routes through `pollFrame`, discarding the
+    /// frame-type byte and seq.
+    @Override
+    public boolean poll(final RelayMessageHandler handler) {
+<span class="nc" id="L181">        return pollFrame((frameType, instrumentId, seq, body, bodyOffset, bodyLength) -&gt;</span>
+<span class="nc" id="L182">                handler.onMessage(instrumentId, body, bodyOffset, bodyLength));</span>
+    }
+
+    /// Closes the underlying publication or subscription.
+    @Override
+    public void close() {
+<span class="nc" id="L188">        ExclusivePublication p = pub;</span>
+<span class="nc bnc" id="L189" title="All 2 branches missed.">        if (p != null) {</span>
+<span class="nc" id="L190">            p.close();</span>
+        }
+<span class="nc" id="L192">        Subscription s = sub;</span>
+<span class="nc bnc" id="L193" title="All 2 branches missed.">        if (s != null) {</span>
+<span class="nc" id="L194">            s.close();</span>
+        }
+<span class="nc" id="L196">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

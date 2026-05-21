@@ -1,0 +1,1989 @@
+# market-rfq Module Design
+
+> Java design for the `market-rfq` module -- the RFQ lifecycle engine. Manages quote collection, selection, anonymization, and execution for Request-for-Quote workflows. Runs on a dedicated FIX 4.4 port, fully isolated from the CLOB matching engine.
+
+**Package:** `com.soliscode.market.rfq`
+
+---
+
+## 1. Module Constraints
+
+| Constraint | Rationale |
+|-----------|-----------|
+| Annotation-free | No Spring, no QuickFIX/J, no SBE annotations. All framework wiring happens in `market-app`. |
+| Depends only on `market-api` | Compile-time dependency on `market-api` only. Never references a `Transport` or `Codec` implementation. Transports are injected by `market-app` at startup. |
+| Single-threaded command processing | All `RfqCommand` messages are consumed and dispatched on a single thread. No locking on `RfqProcessor` state. |
+| Allocation-free hot path (Topology B/C) | Pre-allocated `RfqProcessor` pool, pre-allocated `DirectBuffer`s for outbound events, Agrona `LongHashMap` for allocation-free maps. Same principle as N-03 for the matching engine, though RFQ latency requirements are less strict. |
+| Full isolation from order book | No compile-time or runtime dependency on `market-matching`. RFQ quotes and CLOB orders share no liquidity. RFQ executed prices do not trigger CLOB stop orders (segmented `LastTradePriceCache`). |
+
+---
+
+## 2. Package Structure
+
+```
+com.soliscode.market.rfq/
+    RfqEngine.java
+    RfqCommandConsumer.java
+    RfqEventPublisher.java
+    RfqProcessor.java
+    RfqRegistry.java
+    QuoteCollector.java
+    QuoteEntry.java
+    QuoteTypeEnforcer.java
+    QuoteSelector.java
+    QuoteWindowManager.java
+    PerQuoteExpiryMonitor.java
+    SelectionTimeoutMonitor.java
+    NegotiationTimeoutMonitor.java
+    AnonymizationFilter.java
+    DealerRouter.java
+    RfqTradeReporter.java
+    RfqLeaseHolder.java
+    RfqTimerCommandPublisher.java
+    RfqTimerStateTracker.java
+    RfqProcessorPool.java
+    strategy/
+        TimerWindowStrategy.java
+        MinDealerWindowStrategy.java
+        RequesterControlledStrategy.java
+        FirstResponseStrategy.java
+        BestPriceStrategy.java
+        BestPriceAndSizeStrategy.java
+        WeightedStrategy.java
+        FullDisclosureStrategy.java
+        AnonymousStrategy.java
+        PostTradeDisclosureStrategy.java
+```
+
+---
+
+## 3. Class Inventory
+
+| Class | Responsibility |
+|-------|---------------|
+| `RfqEngine` | Top-level entry point. Owns the `RfqCommandConsumer` loop. Dispatches each `RfqCommand` to an `RfqProcessor` keyed on `rfqId`. Manages startup, shutdown, and lease-aware event routing. |
+| `RfqCommandConsumer` | Drains `RfqCommand` messages from the inbound transport (MPSC queue in Topology A, `SequencerLogTransport` in Topology B/C). Delivers each command to `RfqEngine.onCommand()`. |
+| `RfqEventPublisher` | Writes `RfqEvent` messages to per-session `SpscArrayQueue`. Checks `isHeld()` before each write in Topology B/C. Provides a null-sink mode for standby. |
+| `RfqProcessor` | Per-RFQ state machine: OPEN -> QUOTES_PRESENTED -> NEGOTIATING -> EXECUTED / EXPIRED / CANCELLED. Orchestrates window management, quote collection, selection, anonymization, and execution for a single RFQ session. Pooled and reset between sessions. |
+| `RfqRegistry` | `LongHashMap<RfqProcessor>` mapping `rfqId -> RfqProcessor`. Entries removed on terminal state. Processor returned to pool on removal. |
+| `RfqProcessorPool` | Fixed-size pool of pre-allocated `RfqProcessor` instances. Claim on `QuoteRequest`, release on terminal state. Pool exhaustion rejects with `QuoteRequestReject` (35=AG). |
+| `QuoteCollector` | Per-RFQ quote set. Manages per-dealer state (ACTIVE_INDICATIVE, ACTIVE_TRADEABLE, PASSED, WITHDRAWN, QUOTE_EXPIRED). Handles add, replace, withdraw, and pass per Q-S-1..Q-S-6. Uses pre-allocated arrays sized to `max-dealers`. |
+| `QuoteEntry` | Mutable value holder for a single dealer's quote within an RFQ session. Implements `Quote` interface from `market-api`. Holds quoteId, dealerSessionId, bidPrice, askPrice, quantity, quoteType, validUntilTime, and dealer state. |
+| `QuoteTypeEnforcer` | Validates `QuoteType` (tag 537) on incoming `Quote` messages per QT-1. Assigns the configured default if absent and `require-dealer-specification=false`. |
+| `QuoteSelector` | Applies the active `QuoteSelectionStrategy`. Ranks `ACTIVE_TRADEABLE` quotes first, appends `ACTIVE_INDICATIVE` quotes. Filters by quantity-matching policy. |
+| `QuoteWindowManager` | Holds the active `QuoteWindowStrategy`. Records timer deadlines as absolute epoch timestamps. Fires window-close signals via `RfqTimerCommandPublisher`. |
+| `PerQuoteExpiryMonitor` | `PriorityQueue<(validUntilEpochMs, quoteId, rfqId)>` on the timer thread. Fires `QUOTE_EXPIRED` synthetic commands via `RfqTimerCommandPublisher` when a quote's `ValidUntilTime` elapses before the window closes. |
+| `SelectionTimeoutMonitor` | Arms a per-RFQ timer on entering `QUOTES_PRESENTED` when `selection-timeout-seconds > 0`. Fires `SELECTION_TIMEOUT` synthetic command via `RfqTimerCommandPublisher`. |
+| `NegotiationTimeoutMonitor` | Arms a per-RFQ timer on entering `NEGOTIATING` when `negotiation-timeout-seconds > 0`. Fires `NEGOTIATION_TIMEOUT` synthetic command. Window timer is always the absolute backstop. |
+| `AnonymizationFilter` | Applies the active `AnonymizationStrategy`. Maintains `quoteId -> dealerSessionId` mapping using Agrona `LongHashMap` (no boxed `Long` keys). Supports post-trade disclosure reveal. |
+| `DealerRouter` | Resolves eligible dealers from per-instrument allowlist or global DEALER participant set. Returns a list of dealer session IDs to invite. |
+| `RfqTradeReporter` | On `TRADE_EXECUTED`, claims a pre-allocated `FillEvent` from its pool, populates it (source=RFQ), and calls `fillEventQueue.offer(fillEvent)` (non-blocking; drops and increments `rfq.fill.dropped` if the queue is full). Also emits `LastTradePriceUpdate` to the session layer (updates RFQ venue slot in `LastTradePriceCache`). |
+| `RfqLeaseHolder` | In Topology B/C: owns a `LeaseManager` (lease key `market/rfq/lease/shard-N`). Heartbeats on a background thread. Exposes `isHeld()` and `currentFencingToken()` to `RfqEngine`. In Topology A: wraps `InMemoryLeaseManager` (always held). |
+| `RfqTimerCommandPublisher` | In primary role: submits synthetic `RfqCommand` frames (`WINDOW_EXPIRED`, `QUOTE_EXPIRED`, `SELECTION_TIMEOUT`, `NEGOTIATION_TIMEOUT`) to the RFQ sequencer when a timer fires. |
+| `RfqTimerStateTracker` | In standby role: records timers as `FIRED_PENDING` when they fire. On lease acquisition, submits all `FIRED_PENDING` timer commands before resuming log tailing. Provides idempotency via `RfqProcessor` state machine. |
+
+---
+
+## 4. Interface Contracts
+
+### 4.1 Consumed Interfaces (from market-api)
+
+| Interface | Usage |
+|-----------|-------|
+| `Transport<RfqCommand, RfqEvent>` | Inbound `RfqCommand` from session layer via MPSC queue. Outbound `RfqEvent` to session layer via per-session SPSC queues. |
+| `RfqCommand` | Accessor interface for inbound commands. Flyweight in Topology B/C, POJO in Topology A. |
+| `RfqEvent` | Accessor interface for outbound events. Flyweight in Topology B/C, POJO in Topology A. |
+| `Quote` | Value object interface consumed by `QuoteSelectionStrategy.rank()`. Implemented by `QuoteEntry`. |
+| `QuoteWindowStrategy` | Injected at startup. `onRfqOpened()` returns window deadline. `onQuoteReceived()` returns whether to close immediately. |
+| `QuoteSelectionStrategy` | Injected at startup. `rank(quotes, side)` returns quotes in priority order. |
+| `AnonymizationStrategy` | Injected at startup. `anonymize(dealerSessionId, quoteId)` returns the presented identity. `shouldDisclose(stage)` gates real identity disclosure. |
+| `FillEvent` | Interface implemented by pool-allocated objects in `RfqTradeReporter`. Carries instrumentId, price, quantity, and source=RFQ (value 1) to the market-data consumer. |
+| `LeaseManager` | Injected at startup. Used by `RfqLeaseHolder` for primary/standby coordination. |
+| `RfqCommandType` | Enum discriminator for command dispatch. |
+| `RfqEventType` | Enum discriminator for outbound event construction. |
+| `RfqSessionState` | Enum for `RfqProcessor` state machine. |
+| `RfqSide` | Extended side enum supporting BUY, SELL, TWO_WAY. |
+| `TimerType` | Enum discriminator for synthetic timer commands. |
+| `RfqStage` | Enum for `AnonymizationStrategy.shouldDisclose()`. |
+
+### 4.2 Provided Interfaces
+
+| Interface | Consumer | Description |
+|-----------|----------|-------------|
+| `RfqEvent` producer | Session layer | Per-session SPSC queues carrying `QuoteRequestBroadcast`, `QuoteStatusUpdate`, `QuotePresented`, `TradeExecuted`, `RfqCancelled`, `QuoteExpired` events |
+| `FillEvent` producer | Market data layer | On execution, `RfqTradeReporter` offers a pre-allocated `FillEvent` (source=RFQ) to a `SpscArrayQueue<FillEvent>` (or `MpscArrayQueue` when CLOB fills are also active) wired by `market-app`; consumed by `BookChangeConsumer.drainFillEvents()` to update last-trade price and session statistics |
+| `LastTradePriceUpdate` producer | Session layer | Updates RFQ venue slot in `LastTradePriceCache` |
+
+---
+
+## 5. Class Details
+
+### 5.1 RfqEngine
+
+The top-level orchestrator. Constructed by `market-app` with all dependencies injected.
+
+```java
+/**
+ * RFQ lifecycle engine. Single-threaded command processing.
+ *
+ * <p>Owns the command consumer loop and dispatches to per-RFQ processors.
+ * All mutable state (RfqRegistry, QuoteWindowManager, PerQuoteExpiryMonitor)
+ * is accessed exclusively from the consumer thread -- no locking.</p>
+ *
+ * <p>Thread safety: NOT thread-safe. The consumer thread is the sole accessor.
+ * Timer signals arrive via the inbound transport (sequenced in Topology B/C,
+ * queued in Topology A) and are processed on the consumer thread.</p>
+ */
+public class RfqEngine {
+
+    private final RfqRegistry registry;
+    private final RfqProcessorPool processorPool;
+    private final RfqCommandConsumer commandConsumer;
+    private final RfqEventPublisher eventPublisher;
+    private final QuoteWindowManager windowManager;
+    private final PerQuoteExpiryMonitor quoteExpiryMonitor;
+    private final SelectionTimeoutMonitor selectionTimeoutMonitor;
+    private final NegotiationTimeoutMonitor negotiationTimeoutMonitor;
+    private final QuoteSelector quoteSelector;
+    private final AnonymizationFilter anonymizationFilter;
+    private final DealerRouter dealerRouter;
+    private final QuoteTypeEnforcer quoteTypeEnforcer;
+    private final RfqTradeReporter tradeReporter;
+    private final RfqLeaseHolder leaseHolder;
+    private final RfqTimerCommandPublisher timerCommandPublisher;
+    private final RfqTimerStateTracker timerStateTracker;
+
+    // Configuration
+    private final boolean allowDealerQuoteUpdate;
+    private final boolean allowNegotiation;
+    private final boolean doneAwayNotification;
+    private final int quantityMatchingPolicy;  // EXACT, DEALER_QUANTITY, MINIMUM
+    private final int executionMode;            // EXPLICIT, AUTO_BEST
+
+    /**
+     * Constructs the engine. All dependencies are injected by market-app.
+     * No framework annotations.
+     */
+    public RfqEngine(
+            RfqProcessorPool processorPool,
+            RfqCommandConsumer commandConsumer,
+            RfqEventPublisher eventPublisher,
+            QuoteWindowStrategy windowStrategy,
+            QuoteSelectionStrategy selectionStrategy,
+            AnonymizationStrategy anonymizationStrategy,
+            DealerRouter dealerRouter,
+            RfqTradeReporter tradeReporter,
+            RfqLeaseHolder leaseHolder,
+            RfqTimerCommandPublisher timerCommandPublisher,
+            /* config values */
+            boolean allowDealerQuoteUpdate,
+            boolean allowNegotiation,
+            boolean doneAwayNotification,
+            int quantityMatchingPolicy,
+            int executionMode,
+            int selectionTimeoutSeconds,
+            int negotiationTimeoutSeconds) {
+        // ...
+    }
+
+    /**
+     * Main processing loop. Called from the consumer thread.
+     * Drains the inbound transport and dispatches each command.
+     */
+    public void run() {
+        while (!Thread.currentThread().isInterrupted()) {
+            int drained = commandConsumer.drain(this::onCommand, 64);
+            if (drained == 0) {
+                Thread.onSpinWait();
+            }
+        }
+    }
+
+    /**
+     * Dispatches a single command to the appropriate processor.
+     */
+    void onCommand(RfqCommand command) {
+        int type = command.commandType();
+        switch (type) {
+            case 1 -> onQuoteRequest(command);     // QUOTE_REQUEST
+            case 2 -> onQuote(command);             // QUOTE
+            case 3 -> onQuoteCancel(command);       // QUOTE_CANCEL
+            case 4 -> onQuoteResponse(command);     // QUOTE_RESPONSE
+            case 5 -> onTimerExpiry(command);        // TIMER_EXPIRY
+            default -> { /* log unknown command type */ }
+        }
+    }
+
+    private void onQuoteRequest(RfqCommand command) {
+        RfqProcessor processor = processorPool.claim();
+        if (processor == null) {
+            // Pool exhausted -- reject with QuoteRequestReject
+            eventPublisher.publishReject(command.sessionId(), command.rfqId(),
+                "RFQ capacity exceeded");
+            return;
+        }
+        processor.open(command, dealerRouter, windowManager, eventPublisher);
+        registry.put(command.rfqId(), processor);
+
+        if (executionMode == 1 /* AUTO_BEST */ &&
+            processor.state() == RfqSessionState.QUOTES_PRESENTED) {
+            // Window closed immediately (FIRST_RESPONSE) -- auto-execute
+            autoExecute(processor);
+        }
+    }
+
+    private void onQuote(RfqCommand command) {
+        RfqProcessor processor = registry.get(command.rfqId());
+        if (processor == null) {
+            eventPublisher.publishQuoteReject(command.sessionId(), command.rfqId(),
+                "Unknown RFQ");
+            return;
+        }
+        processor.onQuote(command);
+
+        // Check if window should close after this quote
+        if (processor.state() == RfqSessionState.QUOTES_PRESENTED
+                && executionMode == 1 /* AUTO_BEST */) {
+            autoExecute(processor);
+        }
+    }
+
+    // ... similar dispatch methods for onQuoteCancel, onQuoteResponse, onTimerExpiry
+
+    private void autoExecute(RfqProcessor processor) {
+        processor.autoExecuteBest(quoteSelector, anonymizationFilter, tradeReporter);
+        if (processor.isTerminal()) {
+            releaseProcessor(processor);
+        }
+    }
+
+    private void releaseProcessor(RfqProcessor processor) {
+        long rfqId = processor.rfqId();
+        registry.remove(rfqId);
+        processor.reset();
+        processorPool.release(processor);
+    }
+}
+```
+
+### 5.2 RfqProcessor
+
+The per-RFQ state machine. Pooled and reused between sessions.
+
+```java
+/**
+ * Per-RFQ state machine managing the lifecycle of a single RFQ session.
+ *
+ * <p>States: OPEN -> QUOTES_PRESENTED -> NEGOTIATING -> EXECUTED | EXPIRED | CANCELLED</p>
+ *
+ * <p>This class is pooled. After reaching a terminal state, {@code reset()} clears
+ * all fields and the instance is returned to {@code RfqProcessorPool}.</p>
+ *
+ * <p>Thread safety: NOT thread-safe. Single-threaded access guaranteed by
+ * the owning RfqEngine consumer thread.</p>
+ */
+public class RfqProcessor {
+
+    private long rfqId;
+    private int requesterSessionId;
+    private int instrumentId;
+    private int side;                          // RfqSide wire value
+    private long requestedQuantity;
+    private long windowCloseTimeEpochMs;
+    private RfqSessionState state;
+    private int counterTargetDealerSessionId;  // 0 when not NEGOTIATING
+    private long counterTargetQuoteId;         // 0 when not NEGOTIATING
+
+    private final QuoteCollector quoteCollector;
+    private final QuoteTypeEnforcer quoteTypeEnforcer;
+
+    public RfqProcessor(int maxDealers, QuoteTypeEnforcer quoteTypeEnforcer) {
+        this.quoteCollector = new QuoteCollector(maxDealers);
+        this.quoteTypeEnforcer = quoteTypeEnforcer;
+        this.state = null; // uninitialized until open()
+    }
+
+    /**
+     * Opens a new RFQ session from a QuoteRequest command.
+     */
+    public void open(RfqCommand command, DealerRouter dealerRouter,
+                     QuoteWindowManager windowManager, RfqEventPublisher publisher) {
+        this.rfqId = command.rfqId();
+        this.requesterSessionId = command.sessionId();
+        this.instrumentId = command.instrumentId();
+        this.side = command.side();
+        this.requestedQuantity = command.quantity();
+        this.state = RfqSessionState.OPEN;
+
+        // Determine window deadline
+        this.windowCloseTimeEpochMs = windowManager.openWindow(rfqId, instrumentId, 0);
+
+        // Invite eligible dealers
+        int[] dealers = dealerRouter.resolveEligibleDealers(instrumentId);
+        for (int dealerSessionId : dealers) {
+            publisher.publishQuoteRequestBroadcast(
+                dealerSessionId, rfqId, instrumentId, side, requestedQuantity);
+        }
+    }
+
+    /**
+     * Processes an incoming Quote from a dealer.
+     */
+    public void onQuote(RfqCommand command, QuoteWindowManager windowManager,
+                        RfqEventPublisher publisher,
+                        boolean allowDealerQuoteUpdate, int quantityMatchingPolicy) {
+        if (state != RfqSessionState.OPEN && state != RfqSessionState.NEGOTIATING) {
+            publisher.publishQuoteReject(command.sessionId(), rfqId,
+                "RFQ not accepting quotes");
+            return;
+        }
+
+        // Enforce QuoteType
+        int quoteType = quoteTypeEnforcer.enforceQuoteType(command);
+        if (quoteType < 0) {
+            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,
+                command.quoteId(), 5 /* Rejected */, "QuoteType required");
+            return;
+        }
+
+        // Validate quantity per TE-4
+        if (!validateQuantityPolicy(command, quantityMatchingPolicy)) {
+            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,
+                command.quoteId(), 5 /* Rejected */,
+                "Quoted quantity must match requested quantity");
+            return;
+        }
+
+        // Delegate to QuoteCollector (handles Q-S-1..Q-S-6)
+        boolean accepted = quoteCollector.addOrReplace(
+            command.sessionId(), command.quoteId(), command.bidPrice(),
+            command.askPrice(), command.quantity(), quoteType,
+            0 /* validUntilTime from command */, allowDealerQuoteUpdate);
+
+        if (accepted) {
+            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,
+                command.quoteId(), 0 /* Accepted */, null);
+
+            // Check if window should close
+            boolean shouldClose = windowManager.onQuoteReceived(rfqId,
+                quoteCollector.tradeableQuoteCount());
+            if (shouldClose) {
+                closeWindow(publisher);
+            }
+        } else {
+            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,
+                command.quoteId(), 5 /* Rejected */,
+                quoteCollector.lastRejectReason());
+        }
+    }
+
+    /**
+     * Closes the quote window. Transitions to QUOTES_PRESENTED or EXPIRED.
+     */
+    void closeWindow(RfqEventPublisher publisher) {
+        if (quoteCollector.tradeableQuoteCount() == 0) {
+            this.state = RfqSessionState.EXPIRED;
+            publisher.publishRfqExpired(requesterSessionId, rfqId,
+                "No tradeable quotes received");
+            notifyAllDealersExpired(publisher);
+            return;
+        }
+
+        this.state = RfqSessionState.QUOTES_PRESENTED;
+        // Quote presentation happens in RfqEngine via QuoteSelector + AnonymizationFilter
+    }
+
+    /**
+     * Handles HIT_LIFT from the requester.
+     */
+    public void onHitLift(long quoteId, RfqEventPublisher publisher,
+                          AnonymizationFilter filter, RfqTradeReporter reporter,
+                          boolean doneAwayNotification) {
+        if (state != RfqSessionState.QUOTES_PRESENTED
+                && state != RfqSessionState.NEGOTIATING) {
+            publisher.publishQuoteReject(requesterSessionId, rfqId,
+                "RFQ not in executable state");
+            return;
+        }
+
+        QuoteEntry quote = quoteCollector.getByQuoteId(quoteId);
+        if (quote == null || !quote.isTradeable()) {
+            publisher.publishQuoteStatusUpdate(requesterSessionId, rfqId,
+                quoteId, 5, "Quote no longer active");
+            return;
+        }
+
+        // If NEGOTIATING, HIT_LIFT must target a different dealer than the counter
+        if (state == RfqSessionState.NEGOTIATING
+                && quote.dealerSessionId() == counterTargetDealerSessionId) {
+            publisher.publishQuoteReject(requesterSessionId, rfqId,
+                "Cannot hit/lift counter-targeted dealer; await counter response");
+            return;
+        }
+
+        // Execute trade
+        long execPrice = resolveExecPrice(quote);
+        long execQty = resolveExecQuantity(quote);
+
+        this.state = RfqSessionState.EXECUTED;
+
+        // Notify requester and winning dealer
+        publisher.publishTradeExecuted(requesterSessionId, rfqId, instrumentId,
+            side, execPrice, execQty);
+        int realDealerId = filter.revealIfAllowed(quote.quoteId(),
+            quote.dealerSessionId(), RfqStage.TRADE_EXECUTION);
+        publisher.publishTradeExecuted(realDealerId, rfqId, instrumentId,
+            oppositeSide(side), execPrice, execQty);
+
+        // Report trade to market data and session layer price cache
+        reporter.reportTrade(instrumentId, execPrice, execQty);
+
+        // Notify non-selected dealers
+        notifyNonWinners(quote.dealerSessionId(), publisher, doneAwayNotification);
+    }
+
+    /**
+     * Handles COUNTER from the requester (NEG rules).
+     */
+    public void onCounter(RfqCommand command, RfqEventPublisher publisher,
+                          boolean allowNegotiation) {
+        if (!allowNegotiation) {
+            publisher.publishQuoteReject(requesterSessionId, rfqId,
+                "Negotiation not enabled");
+            return;
+        }
+        if (state == RfqSessionState.NEGOTIATING) {
+            publisher.publishQuoteReject(requesterSessionId, rfqId,
+                "Counter already outstanding");
+            return;
+        }
+        if (state != RfqSessionState.QUOTES_PRESENTED) {
+            publisher.publishQuoteReject(requesterSessionId, rfqId,
+                "RFQ not in presentable state");
+            return;
+        }
+
+        long targetQuoteId = command.quoteId();
+        QuoteEntry quote = quoteCollector.getByQuoteId(targetQuoteId);
+        if (quote == null || !quote.isTradeable()) {
+            publisher.publishQuoteReject(requesterSessionId, rfqId,
+                "Quote no longer active");
+            return;
+        }
+
+        // Check that this dealer has not already been countered
+        if (quoteCollector.wasCountered(quote.dealerSessionId())) {
+            publisher.publishQuoteReject(requesterSessionId, rfqId,
+                "Second counter to same dealer not permitted");
+            return;
+        }
+
+        this.state = RfqSessionState.NEGOTIATING;
+        this.counterTargetDealerSessionId = quote.dealerSessionId();
+        this.counterTargetQuoteId = targetQuoteId;
+
+        // Forward counter to the targeted dealer
+        publisher.publishCounterReceived(quote.dealerSessionId(), rfqId,
+            targetQuoteId, command.bidPrice(), command.askPrice(), command.quantity());
+
+        quoteCollector.markCountered(quote.dealerSessionId());
+    }
+
+    /**
+     * Handles QuoteCancel from the requester. Moves to CANCELLED.
+     */
+    public void onRequesterCancel(RfqEventPublisher publisher) {
+        if (isTerminal()) return;
+        this.state = RfqSessionState.CANCELLED;
+        notifyAllDealersExpired(publisher);
+    }
+
+    /**
+     * Handles requester PASS (QuoteRespType=6). Moves to CANCELLED.
+     */
+    public void onRequesterPass(RfqEventPublisher publisher) {
+        if (isTerminal()) return;
+        this.state = RfqSessionState.CANCELLED;
+        notifyAllDealersExpired(publisher);
+    }
+
+    /**
+     * Timer-driven window close.
+     */
+    public void onWindowExpired(RfqEventPublisher publisher) {
+        if (state != RfqSessionState.OPEN) return; // idempotent
+        closeWindow(publisher);
+    }
+
+    /**
+     * Timer-driven individual quote expiry.
+     */
+    public void onQuoteExpired(long quoteId, RfqEventPublisher publisher) {
+        QuoteEntry quote = quoteCollector.getByQuoteId(quoteId);
+        if (quote == null || !quote.isActive()) return;
+        quoteCollector.expireQuote(quoteId);
+        publisher.publishQuoteExpired(quote.dealerSessionId(), rfqId, quoteId);
+
+        // If no tradeable quotes remain in OPEN, let window timer handle EXPIRED
+        // If in QUOTES_PRESENTED, check if any tradeable quotes remain
+        if (state == RfqSessionState.QUOTES_PRESENTED
+                && quoteCollector.tradeableQuoteCount() == 0) {
+            this.state = RfqSessionState.EXPIRED;
+            publisher.publishRfqExpired(requesterSessionId, rfqId,
+                "All quotes expired");
+        }
+    }
+
+    /**
+     * Selection timeout fired while in QUOTES_PRESENTED.
+     */
+    public void onSelectionTimeout(RfqEventPublisher publisher) {
+        if (state != RfqSessionState.QUOTES_PRESENTED) return;
+        this.state = RfqSessionState.EXPIRED;
+        publisher.publishRfqExpired(requesterSessionId, rfqId,
+            "Selection timeout expired");
+        notifyAllDealersExpired(publisher);
+    }
+
+    /**
+     * Negotiation timeout fired while in NEGOTIATING.
+     */
+    public void onNegotiationTimeout(RfqEventPublisher publisher) {
+        if (state != RfqSessionState.NEGOTIATING) return;
+        this.state = RfqSessionState.EXPIRED;
+        publisher.publishRfqExpired(requesterSessionId, rfqId,
+            "Negotiation timeout expired");
+        publisher.publishRfqExpired(counterTargetDealerSessionId, rfqId,
+            "Negotiation timeout expired");
+        notifyAllDealersExpired(publisher);
+    }
+
+    /**
+     * Handles dealer disconnect (rfq-cancel-on-disconnect=true).
+     */
+    public void onDealerWithdrawAll(int dealerSessionId, RfqEventPublisher publisher) {
+        quoteCollector.withdrawByDealer(dealerSessionId);
+
+        if (state == RfqSessionState.NEGOTIATING
+                && dealerSessionId == counterTargetDealerSessionId) {
+            // Counter target disconnected -- return to QUOTES_PRESENTED or EXPIRED
+            counterTargetDealerSessionId = 0;
+            counterTargetQuoteId = 0;
+            if (quoteCollector.tradeableQuoteCount() > 0) {
+                this.state = RfqSessionState.QUOTES_PRESENTED;
+            } else {
+                this.state = RfqSessionState.EXPIRED;
+                publisher.publishRfqExpired(requesterSessionId, rfqId,
+                    "No tradeable quotes remaining");
+            }
+        } else if (state == RfqSessionState.QUOTES_PRESENTED
+                && quoteCollector.tradeableQuoteCount() == 0) {
+            this.state = RfqSessionState.EXPIRED;
+            publisher.publishRfqExpired(requesterSessionId, rfqId,
+                "No tradeable quotes remaining");
+        }
+    }
+
+    /**
+     * Auto-execute against the best tradeable quote (AUTO_BEST mode).
+     */
+    public void autoExecuteBest(QuoteSelector selector,
+                                AnonymizationFilter filter,
+                                RfqTradeReporter reporter) {
+        // delegated from RfqEngine when executionMode=AUTO_BEST
+    }
+
+    public boolean isTerminal() {
+        return state == RfqSessionState.EXECUTED
+            || state == RfqSessionState.EXPIRED
+            || state == RfqSessionState.CANCELLED;
+    }
+
+    public RfqSessionState state() { return state; }
+    public long rfqId() { return rfqId; }
+
+    /**
+     * Resets all fields. Called before returning to pool.
+     */
+    public void reset() {
+        this.rfqId = 0;
+        this.requesterSessionId = 0;
+        this.instrumentId = 0;
+        this.side = 0;
+        this.requestedQuantity = 0;
+        this.windowCloseTimeEpochMs = 0;
+        this.state = null;
+        this.counterTargetDealerSessionId = 0;
+        this.counterTargetQuoteId = 0;
+        this.quoteCollector.reset();
+    }
+
+    // --- private helpers ---
+
+    private void notifyAllDealersExpired(RfqEventPublisher publisher) {
+        quoteCollector.forEachActiveDealer(dealerSessionId ->
+            publisher.publishQuoteStatusExpired(dealerSessionId, rfqId));
+    }
+
+    private void notifyNonWinners(int winnerSessionId,
+                                  RfqEventPublisher publisher,
+                                  boolean doneAwayNotification) {
+        quoteCollector.forEachActiveDealer(dealerSessionId -> {
+            if (dealerSessionId != winnerSessionId) {
+                if (doneAwayNotification) {
+                    publisher.publishDoneAway(dealerSessionId, rfqId);
+                } else {
+                    publisher.publishQuoteStatusExpired(dealerSessionId, rfqId);
+                }
+            }
+        });
+    }
+
+    private long resolveExecPrice(QuoteEntry quote) {
+        return (side == 0) ? quote.askPrice() : quote.bidPrice(); // BUY hits ask
+    }
+
+    private long resolveExecQuantity(QuoteEntry quote) {
+        // TE-4 quantity matching policy delegated from RfqEngine config
+        return requestedQuantity; // simplified; actual impl branches on policy
+    }
+
+    private int oppositeSide(int side) {
+        return (side == 0) ? 1 : 0;
+    }
+
+    private boolean validateQuantityPolicy(RfqCommand command, int quantityMatchingPolicy) {
+        if (quantityMatchingPolicy == 0 /* EXACT */) {
+            return command.quantity() == requestedQuantity;
+        }
+        return true; // DEALER_QUANTITY and MINIMUM accept any quantity
+    }
+}
+```
+
+### 5.3 RfqProcessorPool
+
+```java
+/**
+ * Fixed-size pool of pre-allocated RfqProcessor instances.
+ *
+ * <p>Bounded by {@code market.rfq.max-concurrent-rfqs} (default: 1024).
+ * If the pool is exhausted, {@code claim()} returns null and the
+ * QuoteRequest is rejected.</p>
+ *
+ * <p>Thread safety: single-threaded access from the RFQ consumer thread.</p>
+ */
+public class RfqProcessorPool {
+
+    private final RfqProcessor[] pool;
+    private int top;
+
+    public RfqProcessorPool(int maxConcurrentRfqs, int maxDealers,
+                            QuoteTypeEnforcer enforcer) {
+        this.pool = new RfqProcessor[maxConcurrentRfqs];
+        for (int i = 0; i < maxConcurrentRfqs; i++) {
+            pool[i] = new RfqProcessor(maxDealers, enforcer);
+        }
+        this.top = maxConcurrentRfqs;
+    }
+
+    /** Returns null if pool exhausted. */
+    public RfqProcessor claim() {
+        if (top == 0) return null;
+        return pool[--top];
+    }
+
+    /** Returns the processor to the pool after reset(). */
+    public void release(RfqProcessor processor) {
+        pool[top++] = processor;
+    }
+
+    public int available() { return top; }
+}
+```
+
+### 5.4 QuoteCollector
+
+```java
+/**
+ * Per-RFQ quote set. Maintains per-dealer state and enforces Q-S-1..Q-S-6.
+ *
+ * <p>Uses pre-allocated arrays sized to {@code maxDealers}. No heap allocation
+ * after construction. Reset between RFQ sessions.</p>
+ *
+ * <p>Thread safety: NOT thread-safe. Single-threaded access from RfqProcessor.</p>
+ */
+public class QuoteCollector {
+
+    private final QuoteEntry[] entries;  // pre-allocated
+    private int count;
+    private int tradeableCount;
+    private String lastRejectReason;
+
+    // Parallel arrays for O(1) dealer lookup
+    private final int[] dealerSessionIds;
+    private final int[] dealerToIndex;   // sparse index by dealerSessionId
+    private final boolean[] passedDealers;
+    private final boolean[] counteredDealers;
+
+    public QuoteCollector(int maxDealers) {
+        this.entries = new QuoteEntry[maxDealers];
+        for (int i = 0; i < maxDealers; i++) {
+            entries[i] = new QuoteEntry();
+        }
+        this.dealerSessionIds = new int[maxDealers];
+        this.dealerToIndex = new int[65536]; // sparse by sessionId
+        this.passedDealers = new boolean[65536];
+        this.counteredDealers = new boolean[65536];
+    }
+
+    /**
+     * Adds or replaces a quote from a dealer.
+     * @return true if accepted, false if rejected (reason in lastRejectReason)
+     */
+    public boolean addOrReplace(int dealerSessionId, long quoteId,
+                                long bidPrice, long askPrice, long quantity,
+                                int quoteType, long validUntilTime,
+                                boolean allowUpdate) {
+        // Q-S-4: check if dealer has PASSED
+        if (passedDealers[dealerSessionId]) {
+            lastRejectReason = "Dealer has passed; cannot resubmit";
+            return false;
+        }
+
+        int existingIdx = dealerToIndex[dealerSessionId];
+        if (existingIdx > 0 && entries[existingIdx - 1].isActive()) {
+            // Q-S-2: existing active quote
+            if (!allowUpdate) {
+                lastRejectReason = "Duplicate quote; updates not allowed";
+                return false;
+            }
+            // Replace existing
+            QuoteEntry existing = entries[existingIdx - 1];
+            if (existing.isTradeable()) tradeableCount--;
+            existing.update(quoteId, bidPrice, askPrice, quantity,
+                           quoteType, validUntilTime);
+            if (existing.isTradeable()) tradeableCount++;
+            return true;
+        }
+
+        // New quote from this dealer
+        if (count >= entries.length) {
+            lastRejectReason = "Maximum dealer capacity reached";
+            return false;
+        }
+
+        QuoteEntry entry = entries[count];
+        entry.set(dealerSessionId, quoteId, bidPrice, askPrice, quantity,
+                  quoteType, validUntilTime);
+        dealerSessionIds[count] = dealerSessionId;
+        dealerToIndex[dealerSessionId] = count + 1; // 1-based
+        count++;
+        if (entry.isTradeable()) tradeableCount++;
+        return true;
+    }
+
+    public void passByDealer(int dealerSessionId) {
+        passedDealers[dealerSessionId] = true;
+        int idx = dealerToIndex[dealerSessionId];
+        if (idx > 0 && entries[idx - 1].isActive()) {
+            if (entries[idx - 1].isTradeable()) tradeableCount--;
+            entries[idx - 1].markPassed();
+        }
+    }
+
+    public void withdrawByDealer(int dealerSessionId) {
+        int idx = dealerToIndex[dealerSessionId];
+        if (idx > 0 && entries[idx - 1].isActive()) {
+            if (entries[idx - 1].isTradeable()) tradeableCount--;
+            entries[idx - 1].markWithdrawn();
+        }
+    }
+
+    public void expireQuote(long quoteId) {
+        QuoteEntry entry = getByQuoteId(quoteId);
+        if (entry != null && entry.isActive()) {
+            if (entry.isTradeable()) tradeableCount--;
+            entry.markExpired();
+        }
+    }
+
+    public QuoteEntry getByQuoteId(long quoteId) {
+        for (int i = 0; i < count; i++) {
+            if (entries[i].quoteId() == quoteId) return entries[i];
+        }
+        return null;
+    }
+
+    public int tradeableQuoteCount() { return tradeableCount; }
+
+    public String lastRejectReason() { return lastRejectReason; }
+
+    public boolean wasCountered(int dealerSessionId) {
+        return counteredDealers[dealerSessionId];
+    }
+
+    public void markCountered(int dealerSessionId) {
+        counteredDealers[dealerSessionId] = true;
+    }
+
+    /**
+     * Iterates over all dealers with active quotes (ACTIVE_TRADEABLE or
+     * ACTIVE_INDICATIVE), invoking the callback for each.
+     */
+    public void forEachActiveDealer(java.util.function.IntConsumer callback) {
+        for (int i = 0; i < count; i++) {
+            if (entries[i].isActive()) {
+                callback.accept(entries[i].dealerSessionId());
+            }
+        }
+    }
+
+    /**
+     * Returns all active tradeable quotes as a list for ranking.
+     * The returned list is pre-allocated and reused.
+     */
+    public java.util.List<Quote> collectTradeableQuotes() {
+        // ...
+    }
+
+    /**
+     * Returns all active quotes (tradeable + indicative) for presentation.
+     */
+    public java.util.List<Quote> collectAllActiveQuotes() {
+        // ...
+    }
+
+    public void reset() {
+        for (int i = 0; i < count; i++) {
+            int sid = dealerSessionIds[i];
+            dealerToIndex[sid] = 0;
+            passedDealers[sid] = false;
+            counteredDealers[sid] = false;
+            entries[i].reset();
+        }
+        count = 0;
+        tradeableCount = 0;
+        lastRejectReason = null;
+    }
+}
+```
+
+### 5.5 QuoteEntry
+
+```java
+/**
+ * Mutable value holder for a single dealer's quote within an RFQ session.
+ * Implements the {@code Quote} interface from market-api for use with
+ * strategy interfaces.
+ *
+ * <p>Pre-allocated and reset between RFQ sessions -- no per-quote heap
+ * allocation.</p>
+ */
+public class QuoteEntry implements Quote {
+
+    private int dealerSessionId;
+    private long quoteId;
+    private long bidPrice;
+    private long askPrice;
+    private long quantity;
+    private int quoteType;       // 0=Indicative, 1=Tradeable
+    private long validUntilTime; // epoch ms, 0 = no expiry
+    private int state;           // 0=ACTIVE_INDICATIVE, 1=ACTIVE_TRADEABLE,
+                                 // 2=PASSED, 3=WITHDRAWN, 4=QUOTE_EXPIRED
+
+    // Quote interface accessors
+    @Override public long quoteId() { return quoteId; }
+    @Override public int dealerSessionId() { return dealerSessionId; }
+    @Override public long bidPrice() { return bidPrice; }
+    @Override public long askPrice() { return askPrice; }
+    @Override public long quantity() { return quantity; }
+
+    public boolean isActive() {
+        return state == 0 || state == 1;
+    }
+
+    public boolean isTradeable() {
+        return state == 1;
+    }
+
+    public void set(int dealerSessionId, long quoteId, long bidPrice,
+                    long askPrice, long quantity, int quoteType,
+                    long validUntilTime) {
+        this.dealerSessionId = dealerSessionId;
+        this.quoteId = quoteId;
+        this.bidPrice = bidPrice;
+        this.askPrice = askPrice;
+        this.quantity = quantity;
+        this.quoteType = quoteType;
+        this.validUntilTime = validUntilTime;
+        this.state = (quoteType == 0) ? 0 : 1;
+    }
+
+    public void update(long quoteId, long bidPrice, long askPrice,
+                       long quantity, int quoteType, long validUntilTime) {
+        set(this.dealerSessionId, quoteId, bidPrice, askPrice, quantity,
+            quoteType, validUntilTime);
+    }
+
+    public void markPassed()    { this.state = 2; }
+    public void markWithdrawn() { this.state = 3; }
+    public void markExpired()   { this.state = 4; }
+
+    public void reset() {
+        this.dealerSessionId = 0;
+        this.quoteId = 0;
+        this.bidPrice = 0;
+        this.askPrice = 0;
+        this.quantity = 0;
+        this.quoteType = 0;
+        this.validUntilTime = 0;
+        this.state = 0;
+    }
+}
+```
+
+### 5.6 RfqCommandConsumer
+
+```java
+/**
+ * Drains RfqCommand messages from the inbound transport.
+ *
+ * <p>In Topology A: reads from MpscArrayQueue directly.
+ * In Topology B/C: reads from SequencerLogTransport (sequenced commands).</p>
+ *
+ * <p>Thread safety: single-reader on the RFQ consumer thread.</p>
+ */
+public class RfqCommandConsumer {
+
+    private final Transport<RfqCommand, RfqEvent> transport;
+
+    public RfqCommandConsumer(Transport<RfqCommand, RfqEvent> transport) {
+        this.transport = transport;
+    }
+
+    /**
+     * Drains up to {@code limit} commands, passing each to the handler.
+     * @return the number of commands drained
+     */
+    public int drain(java.util.function.Consumer<RfqCommand> handler, int limit) {
+        return transport.drain(handler::accept, limit);
+    }
+}
+```
+
+### 5.7 RfqEventPublisher
+
+```java
+/**
+ * Publishes RfqEvent messages to per-session SPSC queues.
+ *
+ * <p>Same routing pattern as MatchingEvent dispatch: the target session's
+ * SPSC queue is selected by {@code targetSessionId}.</p>
+ *
+ * <p>In Topology B/C, checks {@code isHeld()} before each write to prevent
+ * stale primary from producing events. In standby mode, writes to a null sink.</p>
+ *
+ * <p>Thread safety: called from the RFQ consumer thread only.</p>
+ */
+public class RfqEventPublisher {
+
+    private final java.util.function.IntFunction<Transport<RfqCommand, RfqEvent>>
+        sessionTransportLookup;
+    private final RfqLeaseHolder leaseHolder;
+
+    public void publishQuoteRequestBroadcast(int targetSessionId, long rfqId,
+            int instrumentId, int side, long quantity) { /* ... */ }
+
+    public void publishQuoteStatusUpdate(int targetSessionId, long rfqId,
+            long quoteId, int quoteStatus, String text) { /* ... */ }
+
+    public void publishQuotePresented(int targetSessionId, long rfqId,
+            long quoteId, int instrumentId, int side, long price,
+            long quantity) { /* ... */ }
+
+    public void publishTradeExecuted(int targetSessionId, long rfqId,
+            int instrumentId, int side, long price, long quantity) { /* ... */ }
+
+    public void publishRfqCancelled(int targetSessionId, long rfqId,
+            int reason) { /* ... */ }
+
+    public void publishRfqExpired(int targetSessionId, long rfqId,
+            String text) { /* ... */ }
+
+    public void publishQuoteExpired(int targetSessionId, long rfqId,
+            long quoteId) { /* ... */ }
+
+    public void publishDoneAway(int targetSessionId, long rfqId) { /* ... */ }
+
+    public void publishCounterReceived(int targetSessionId, long rfqId,
+            long quoteId, long bidPrice, long askPrice, long quantity) { /* ... */ }
+
+    public void publishReject(int targetSessionId, long rfqId,
+            String text) { /* ... */ }
+
+    public void publishQuoteReject(int targetSessionId, long rfqId,
+            String text) { /* ... */ }
+
+    public void publishQuoteStatusExpired(int targetSessionId, long rfqId) { /* ... */ }
+}
+```
+
+### 5.8 QuoteWindowManager
+
+```java
+/**
+ * Manages quote window lifecycle for all active RFQs.
+ *
+ * <p>Holds the active {@code QuoteWindowStrategy} (injected at startup).
+ * Records timer deadlines as absolute epoch-millisecond timestamps.
+ * Fires window-close signals via {@code RfqTimerCommandPublisher}.</p>
+ *
+ * <p>Thread safety: called from the RFQ consumer thread (openWindow,
+ * onQuoteReceived). Timer scheduling is delegated to the timer thread;
+ * timer-fire signals arrive on the consumer thread via the inbound transport.</p>
+ */
+public class QuoteWindowManager {
+
+    private final QuoteWindowStrategy strategy;
+    private final RfqTimerCommandPublisher timerPublisher;
+    private final long maxTimerSeconds;
+
+    public QuoteWindowManager(QuoteWindowStrategy strategy,
+                              RfqTimerCommandPublisher timerPublisher,
+                              long maxTimerSeconds) {
+        this.strategy = strategy;
+        this.timerPublisher = timerPublisher;
+        this.maxTimerSeconds = maxTimerSeconds;
+    }
+
+    /**
+     * Opens a new window for an RFQ. Returns the absolute deadline epoch ms.
+     * Schedules a timer if the strategy produces a time-based deadline.
+     */
+    public long openWindow(long rfqId, int instrumentId, long requestedExpiry) {
+        long deadline = strategy.onRfqOpened(rfqId, instrumentId, requestedExpiry);
+
+        // Cap at max-timer-seconds
+        long maxDeadline = System.currentTimeMillis() + maxTimerSeconds * 1000;
+        if (deadline > maxDeadline) {
+            deadline = maxDeadline;
+        }
+
+        if (deadline != Long.MAX_VALUE) {
+            timerPublisher.scheduleWindowExpiry(rfqId, deadline);
+        }
+        return deadline;
+    }
+
+    /**
+     * Called after each quote is received. Returns true if the window should
+     * close immediately (e.g., FIRST_RESPONSE or MIN_DEALER threshold met).
+     */
+    public boolean onQuoteReceived(long rfqId, int tradeableQuoteCount) {
+        return strategy.onQuoteReceived(rfqId, tradeableQuoteCount);
+    }
+}
+```
+
+### 5.9 QuoteWindowStrategy Implementations
+
+All strategy implementations reside in `com.soliscode.market.rfq.strategy`.
+
+```java
+/**
+ * Closes the window after a configured duration.
+ * The deadline is set in onRfqOpened() and the timer fires via the
+ * timer thread -> RfqTimerCommandPublisher -> sequencer -> consumer thread.
+ */
+public class TimerWindowStrategy implements QuoteWindowStrategy {
+
+    private final long timerSeconds;
+
+    public TimerWindowStrategy(long timerSeconds) {
+        this.timerSeconds = timerSeconds;
+    }
+
+    @Override
+    public long onRfqOpened(long rfqId, int instrumentId, long requestedExpiry) {
+        if (requestedExpiry > 0) {
+            return requestedExpiry; // requester-supplied, will be capped by manager
+        }
+        return System.currentTimeMillis() + timerSeconds * 1000;
+    }
+
+    @Override
+    public boolean onQuoteReceived(long rfqId, int quoteCount) {
+        return false; // timer only -- never closes early on quote receipt
+    }
+}
+```
+
+```java
+/**
+ * Closes when minDealerCount tradeable quotes are received.
+ * A timer acts as the outer bound.
+ */
+public class MinDealerWindowStrategy implements QuoteWindowStrategy {
+
+    private final int minDealerCount;
+    private final long timerSeconds;
+
+    public MinDealerWindowStrategy(int minDealerCount, long timerSeconds) {
+        this.minDealerCount = minDealerCount;
+        this.timerSeconds = timerSeconds;
+    }
+
+    @Override
+    public long onRfqOpened(long rfqId, int instrumentId, long requestedExpiry) {
+        return System.currentTimeMillis() + timerSeconds * 1000;
+    }
+
+    @Override
+    public boolean onQuoteReceived(long rfqId, int quoteCount) {
+        return quoteCount >= minDealerCount;
+    }
+}
+```
+
+```java
+/**
+ * Window stays open until the requester sends a QuoteResponse or QuoteCancel.
+ * A maximum timer still applies as a safety bound.
+ */
+public class RequesterControlledStrategy implements QuoteWindowStrategy {
+
+    private final long maxTimerSeconds;
+
+    @Override
+    public long onRfqOpened(long rfqId, int instrumentId, long requestedExpiry) {
+        return System.currentTimeMillis() + maxTimerSeconds * 1000;
+    }
+
+    @Override
+    public boolean onQuoteReceived(long rfqId, int quoteCount) {
+        return false; // requester controls close
+    }
+}
+```
+
+```java
+/**
+ * Single-dealer mode. Closes immediately on first quote or pass.
+ */
+public class FirstResponseStrategy implements QuoteWindowStrategy {
+
+    private final long maxTimerSeconds;
+
+    @Override
+    public long onRfqOpened(long rfqId, int instrumentId, long requestedExpiry) {
+        return System.currentTimeMillis() + maxTimerSeconds * 1000;
+    }
+
+    @Override
+    public boolean onQuoteReceived(long rfqId, int quoteCount) {
+        return true; // close on first response
+    }
+}
+```
+
+### 5.10 QuoteSelectionStrategy Implementations
+
+```java
+/**
+ * Ranks quotes by price only. For BUY RFQs, lowest ask wins.
+ * For SELL RFQs, highest bid wins. Ties broken by submission time
+ * (earlier quote wins -- index order in QuoteCollector).
+ */
+public class BestPriceStrategy implements QuoteSelectionStrategy {
+
+    @Override
+    public java.util.List<Quote> rank(java.util.List<Quote> quotes, Side side) {
+        quotes.sort((a, b) -> {
+            long pa = (side == Side.BUY) ? a.askPrice() : a.bidPrice();
+            long pb = (side == Side.BUY) ? b.askPrice() : b.bidPrice();
+            if (side == Side.BUY) {
+                return Long.compare(pa, pb); // ascending ask (lowest wins)
+            } else {
+                return Long.compare(pb, pa); // descending bid (highest wins)
+            }
+        });
+        return quotes;
+    }
+}
+```
+
+```java
+/**
+ * Ranks by price first, then by quantity (largest wins among equal prices).
+ */
+public class BestPriceAndSizeStrategy implements QuoteSelectionStrategy {
+
+    @Override
+    public java.util.List<Quote> rank(java.util.List<Quote> quotes, Side side) {
+        quotes.sort((a, b) -> {
+            long pa = (side == Side.BUY) ? a.askPrice() : a.bidPrice();
+            long pb = (side == Side.BUY) ? b.askPrice() : b.bidPrice();
+            int priceCompare = (side == Side.BUY)
+                ? Long.compare(pa, pb)
+                : Long.compare(pb, pa);
+            if (priceCompare != 0) return priceCompare;
+            return Long.compare(b.quantity(), a.quantity()); // larger qty wins
+        });
+        return quotes;
+    }
+}
+```
+
+```java
+/**
+ * Configurable weighted ranking combining price and size.
+ * Score = priceWeight * normalizedPrice + sizeWeight * normalizedSize
+ */
+public class WeightedStrategy implements QuoteSelectionStrategy {
+
+    private final double priceWeight;
+    private final double sizeWeight;
+
+    public WeightedStrategy(double priceWeight, double sizeWeight) {
+        this.priceWeight = priceWeight;
+        this.sizeWeight = sizeWeight;
+    }
+
+    @Override
+    public java.util.List<Quote> rank(java.util.List<Quote> quotes, Side side) {
+        // Compute min/max for normalization, then score and sort
+        // ...
+        return quotes;
+    }
+}
+```
+
+### 5.11 AnonymizationStrategy Implementations
+
+```java
+/**
+ * Always returns the real dealer session identity.
+ */
+public class FullDisclosureStrategy implements AnonymizationStrategy {
+
+    @Override
+    public int anonymize(int dealerSessionId, long quoteId) {
+        return dealerSessionId;
+    }
+
+    @Override
+    public boolean shouldDisclose(RfqStage stage) {
+        return true;
+    }
+}
+```
+
+```java
+/**
+ * Always returns an opaque identifier. Real identity is never revealed.
+ * Uses the lower 16 bits of quoteId as the opaque identifier.
+ */
+public class AnonymousStrategy implements AnonymizationStrategy {
+
+    @Override
+    public int anonymize(int dealerSessionId, long quoteId) {
+        return (int) (quoteId & 0xFFFF); // opaque identifier
+    }
+
+    @Override
+    public boolean shouldDisclose(RfqStage stage) {
+        return false; // never disclose
+    }
+}
+```
+
+```java
+/**
+ * Returns opaque identifier during quote presentation.
+ * Real identity disclosed only after trade execution.
+ * Maintains quoteId -> dealerSessionId mapping for reveal.
+ */
+public class PostTradeDisclosureStrategy implements AnonymizationStrategy {
+
+    @Override
+    public int anonymize(int dealerSessionId, long quoteId) {
+        return (int) (quoteId & 0xFFFF); // opaque during presentation
+    }
+
+    @Override
+    public boolean shouldDisclose(RfqStage stage) {
+        return stage == RfqStage.TRADE_EXECUTION;
+    }
+}
+```
+
+### 5.12 AnonymizationFilter
+
+```java
+/**
+ * Wraps the active AnonymizationStrategy and maintains the quoteId-to-dealer
+ * mapping needed for post-trade disclosure.
+ *
+ * <p>Uses Agrona LongHashMap for allocation-free lookup (no boxed Long keys).</p>
+ */
+public class AnonymizationFilter {
+
+    private final AnonymizationStrategy strategy;
+    // org.agrona.collections.Int2IntHashMap would be ideal, but LongHashMap
+    // satisfies the contract with quoteId (long) -> dealerSessionId (int)
+    private final org.agrona.collections.Long2IntHashMap quoteToDealer;
+
+    public AnonymizationFilter(AnonymizationStrategy strategy) {
+        this.strategy = strategy;
+        this.quoteToDealer = new org.agrona.collections.Long2IntHashMap(-1);
+    }
+
+    /**
+     * Registers a quote's dealer mapping for potential post-trade reveal.
+     */
+    public void register(long quoteId, int dealerSessionId) {
+        quoteToDealer.put(quoteId, dealerSessionId);
+    }
+
+    /**
+     * Returns the identifier to present to the requester.
+     */
+    public int anonymize(int dealerSessionId, long quoteId) {
+        return strategy.anonymize(dealerSessionId, quoteId);
+    }
+
+    /**
+     * Returns the real dealer session ID if disclosure is allowed at this stage,
+     * otherwise returns the anonymized identifier.
+     */
+    public int revealIfAllowed(long quoteId, int dealerSessionId, RfqStage stage) {
+        if (strategy.shouldDisclose(stage)) {
+            return dealerSessionId;
+        }
+        return strategy.anonymize(dealerSessionId, quoteId);
+    }
+
+    /**
+     * Removes the mapping for an RFQ on terminal state.
+     */
+    public void removeAll(QuoteCollector collector) {
+        // iterate and remove entries for all quotes in the collector
+    }
+}
+```
+
+### 5.13 DealerRouter
+
+```java
+/**
+ * Resolves eligible dealers for an incoming QuoteRequest.
+ *
+ * <p>Uses per-instrument dealer allowlists (from config) when present.
+ * Falls back to all participants with DEALER or BOTH role.</p>
+ *
+ * <p>Thread safety: read-only after construction. Dealer lists are loaded
+ * from config at startup and not modified at runtime.</p>
+ */
+public class DealerRouter {
+
+    // instrumentId -> array of eligible dealer sessionIds
+    private final java.util.Map<Integer, int[]> instrumentDealerMap;
+    private final int[] allDealers;  // fallback when no per-instrument list
+
+    public DealerRouter(java.util.Map<Integer, int[]> instrumentDealerMap,
+                        int[] allDealers) {
+        this.instrumentDealerMap = instrumentDealerMap;
+        this.allDealers = allDealers;
+    }
+
+    /**
+     * Returns the array of eligible dealer session IDs for the given instrument.
+     */
+    public int[] resolveEligibleDealers(int instrumentId) {
+        int[] perInstrument = instrumentDealerMap.get(instrumentId);
+        return (perInstrument != null) ? perInstrument : allDealers;
+    }
+}
+```
+
+### 5.14 QuoteTypeEnforcer
+
+```java
+/**
+ * Validates QuoteType (tag 537) on incoming Quote messages per QT-1.
+ *
+ * <p>If require-dealer-specification is true and QuoteType is absent,
+ * returns -1 (rejection). If require-dealer-specification is false and
+ * QuoteType is absent, applies the configured default.</p>
+ */
+public class QuoteTypeEnforcer {
+
+    private final boolean requireSpecification;
+    private final int defaultQuoteType; // 0=INDICATIVE, 1=TRADEABLE
+
+    public QuoteTypeEnforcer(boolean requireSpecification, int defaultQuoteType) {
+        this.requireSpecification = requireSpecification;
+        this.defaultQuoteType = defaultQuoteType;
+    }
+
+    /**
+     * Enforces QuoteType policy.
+     * @return the effective QuoteType (0 or 1), or -1 if rejected
+     */
+    public int enforceQuoteType(RfqCommand command) {
+        // Reads quoteType from RfqCommand.quoteType() (offset 5, uint8).
+        // 255 (0xFF) = FIX tag 537 absent from inbound Quote; apply QT-1 policy.
+        // See market-api.md §4.7 for the full field encoding contract.
+        int quoteType = extractQuoteType(command);
+        if (quoteType < 0) {
+            // Not specified
+            if (requireSpecification) return -1;
+            return defaultQuoteType;
+        }
+        return quoteType;
+    }
+
+    private int extractQuoteType(RfqCommand command) {
+        int raw = command.quoteType();  // reads uint8 from offset 5 of RfqCommand
+        if (raw == 0xFF) return -1;     // 255 = absent from FIX message
+        // raw is already the FIX wire value: 0=Indicative, 1=Tradeable, 2=RestrictedTradeable
+        return raw;
+    }
+}
+```
+
+### 5.15 RfqTradeReporter
+
+**Purpose:** Emits trade reports on RFQ execution to the market-data fill queue and the session layer's last-trade-price cache.
+
+**Thread safety:** Single-threaded — called exclusively from the RFQ consumer thread.
+
+**Dependencies (constructor):**
+- `SpscArrayQueue<FillEvent> fillEventQueue` — wired by `market-app`; carries fills to the market-data consumer thread. `null` when neither `LAST_TRADE` nor `SESSION_STATS` field groups are enabled.
+- `Transport<?, ?> sessionTransport` — for emitting `LastTradePriceUpdate` to the session layer.
+- `FillEvent[] fillEventPool` — fixed-size array of pre-allocated `FillEvent` instances, pre-populated by `market-app` at startup. Pool size equals `market.rfq.max-concurrent-rfqs` (one outstanding fill at a time per RFQ session is the upper bound).
+- `AtomicLong fillsDropped` — Agrona off-heap counter incremented when the queue is full (shared with the `rfq.fill.dropped` metric slot).
+
+```java
+/**
+ * Emits trade reports on RFQ execution.
+ *
+ * <p>On TRADE_EXECUTED:
+ * <ol>
+ *   <li>Claims a pre-allocated {@code FillEvent} from the pool and populates
+ *       it with instrumentId, price, quantity, and source=RFQ (source value 1).</li>
+ *   <li>Calls {@code fillEventQueue.offer(fillEvent)}. The offer is non-blocking:
+ *       if the queue is full, the {@code FillEvent} is returned to the pool and
+ *       {@code fillsDropped} is incremented (drop-on-full semantics). No exception
+ *       is thrown and no retry occurs -- market-data last-trade updates are
+ *       best-effort on the hot path.</li>
+ *   <li>Emits {@code LastTradePriceUpdate} to the session layer via
+ *       {@code sessionTransport} (updates the RFQ venue slot in
+ *       {@code LastTradePriceCache}).</li>
+ * </ol>
+ *
+ * <p>If {@code fillEventQueue} is {@code null} (field groups disabled), steps 1
+ * and 2 are skipped entirely -- no pool access, no queue interaction.</p>
+ *
+ * <p>Quote prices are never published to market data (MD-2).</p>
+ *
+ * <p>Thread safety: NOT thread-safe. Single-threaded access from the RFQ consumer
+ * thread. The {@code SpscArrayQueue} enforces the single-producer contract.</p>
+ */
+public class RfqTradeReporter {
+
+    private final org.jctools.queues.SpscArrayQueue<FillEvent> fillEventQueue; // null if disabled
+    private final Transport<?, ?> sessionTransport;
+    private final FillEvent[] fillEventPool;
+    private int fillEventPoolTop;
+    private final org.agrona.concurrent.AtomicBuffer fillsDroppedCounter; // off-heap Agrona counter
+
+    public RfqTradeReporter(
+            org.jctools.queues.SpscArrayQueue<FillEvent> fillEventQueue,
+            Transport<?, ?> sessionTransport,
+            FillEvent[] fillEventPool,
+            org.agrona.concurrent.AtomicBuffer fillsDroppedCounter) {
+        this.fillEventQueue = fillEventQueue;
+        this.sessionTransport = sessionTransport;
+        this.fillEventPool = fillEventPool;
+        this.fillEventPoolTop = fillEventPool.length;
+        this.fillsDroppedCounter = fillsDroppedCounter;
+    }
+
+    /**
+     * Reports a completed RFQ trade.
+     *
+     * @param instrumentId  integer instrument identifier
+     * @param price         execution price, fixed-point x 10,000
+     * @param quantity      executed quantity
+     * @param side          RFQ side wire value (used for session-layer update)
+     */
+    public void reportTrade(int instrumentId, long price, long quantity, int side) {
+        if (fillEventQueue != null) {
+            if (fillEventPoolTop > 0) {
+                FillEvent event = fillEventPool[--fillEventPoolTop];
+                // populate fields: instrumentId, price, quantity, source=1 (RFQ)
+                boolean offered = fillEventQueue.offer(event);
+                if (!offered) {
+                    // Queue full -- return to pool and record drop
+                    fillEventPool[fillEventPoolTop++] = event;
+                    fillsDroppedCounter.getAndAddLong(0, 1L);
+                }
+                // On successful offer, the market-data consumer is responsible
+                // for returning the FillEvent to the pool after reading it.
+            } else {
+                // Pool exhausted (should not occur under normal sizing) -- count as drop
+                fillsDroppedCounter.getAndAddLong(0, 1L);
+            }
+        }
+        // Emit LastTradePriceUpdate to session layer (RFQ venue slot)
+        // sessionTransport.publish(lastTradePriceUpdate);
+    }
+}
+```
+
+**Pool sizing and lifecycle note:** The `FillEvent` pool is pre-allocated by `market-app` at startup with capacity equal to `market.rfq.max-concurrent-rfqs`. Each call to `reportTrade` claims one pool slot. The market-data consumer (`BookChangeConsumer.drainFillEvents()`) reads the event and returns the object to the pool via a callback or a companion return queue wired by `market-app`. This keeps the hot path allocation-free.
+
+**Queue type note:** Because both the CLOB matching thread(s) and the RFQ consumer thread may write fills to the market-data thread simultaneously, `market-app` selects the queue type at startup:
+- If only RFQ fills are possible (`market.matching.enabled=false`): `SpscArrayQueue<FillEvent>`.
+- If both CLOB and RFQ fills are possible: `MpscArrayQueue<FillEvent>`.
+
+`RfqTradeReporter` always receives a `SpscArrayQueue`-typed field (declared as such), and `market-app` injects an `MpscArrayQueue` (which is a subtype compatible via the `MessagePassingQueue` interface) when needed. The field declaration in `RfqTradeReporter` therefore uses the `org.jctools.queues.MessagePassingQueue<FillEvent>` interface to remain queue-type agnostic.
+
+### 5.16 RfqLeaseHolder
+
+```java
+/**
+ * Manages the RFQ-layer lease for primary/standby coordination.
+ *
+ * <p>In Topology A: wraps InMemoryLeaseManager (always held).
+ * In Topology B/C: wraps EtcdLeaseManager with lease key
+ * {@code market/rfq/lease/shard-N}.</p>
+ *
+ * <p>Heartbeats on a dedicated background thread. Exposes isHeld()
+ * and currentFencingToken() for the RfqEngine consumer thread.</p>
+ */
+public class RfqLeaseHolder {
+
+    private final LeaseManager leaseManager;
+    private volatile long fencingToken = -1;
+
+    public RfqLeaseHolder(LeaseManager leaseManager) {
+        this.leaseManager = leaseManager;
+    }
+
+    public boolean isHeld() {
+        return leaseManager.isHeld();
+    }
+
+    public long currentFencingToken() {
+        return leaseManager.currentFencingToken();
+    }
+
+    /** Called on a background heartbeat thread. */
+    public void heartbeat() {
+        if (fencingToken >= 0) {
+            leaseManager.heartbeat(fencingToken);
+        }
+    }
+
+    public long tryAcquire() {
+        long token = leaseManager.tryAcquire();
+        if (token >= 0) {
+            this.fencingToken = token;
+        }
+        return token;
+    }
+
+    public void release() {
+        if (fencingToken >= 0) {
+            leaseManager.release(fencingToken);
+            fencingToken = -1;
+        }
+    }
+}
+```
+
+### 5.17 RfqTimerCommandPublisher
+
+```java
+/**
+ * In the primary role, schedules timer events and submits synthetic
+ * RfqCommand frames to the RFQ sequencer when timers fire.
+ *
+ * <p>Timer deadlines are recorded as absolute epoch-millisecond timestamps.
+ * The timer thread fires at the deadline, then this publisher submits the
+ * synthetic command to the inbound transport (MPSC queue or sequencer).</p>
+ *
+ * <p>In standby role, this publisher is replaced by RfqTimerStateTracker.</p>
+ */
+public class RfqTimerCommandPublisher {
+
+    private final Transport<RfqCommand, RfqEvent> sequencerTransport;
+    private final java.util.PriorityQueue<TimerEntry> timerQueue;
+
+    public void scheduleWindowExpiry(long rfqId, long deadlineEpochMs) {
+        timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, 0,
+            TimerType.WINDOW_EXPIRED.wireValue()));
+    }
+
+    public void scheduleQuoteExpiry(long rfqId, long quoteId,
+                                     long deadlineEpochMs) {
+        timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, quoteId,
+            TimerType.QUOTE_EXPIRED.wireValue()));
+    }
+
+    public void scheduleSelectionTimeout(long rfqId, long deadlineEpochMs) {
+        timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, 0,
+            3 /* SELECTION_TIMEOUT */));
+    }
+
+    public void scheduleNegotiationTimeout(long rfqId, long deadlineEpochMs) {
+        timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, 0,
+            4 /* NEGOTIATION_TIMEOUT */));
+    }
+
+    /**
+     * Called by the timer thread. Fires all expired timers.
+     */
+    public void fireExpired(long currentTimeMs) {
+        while (!timerQueue.isEmpty()
+                && timerQueue.peek().deadlineMs <= currentTimeMs) {
+            TimerEntry entry = timerQueue.poll();
+            // Submit synthetic RfqCommand to sequencer
+            submitTimerCommand(entry);
+        }
+    }
+
+    private record TimerEntry(long deadlineMs, long rfqId, long quoteId,
+                              int timerType) implements Comparable<TimerEntry> {
+        @Override
+        public int compareTo(TimerEntry o) {
+            return Long.compare(deadlineMs, o.deadlineMs);
+        }
+    }
+}
+```
+
+### 5.18 RfqTimerStateTracker
+
+```java
+/**
+ * In standby role: records timers as FIRED_PENDING when they fire locally.
+ * On lease acquisition, submits all FIRED_PENDING timer commands to the
+ * RFQ sequencer before resuming log tailing.
+ *
+ * <p>Provides idempotency via the RfqProcessor state machine: if the
+ * previous primary had already submitted the synthetic command, the
+ * duplicate is rejected because the RFQ is already in a terminal or
+ * later state.</p>
+ */
+public class RfqTimerStateTracker {
+
+    // Guarded by volatile flushing flag for cross-thread visibility.
+    // T13 (rfq-timer) writes via recordFiredPending(); T12 (rfq-consumer) reads via flushToSequencer().
+    // Memory ordering contract: T12 acquires the lease, then reads the volatile 'flushing' flag
+    // (set to true by T12 itself). The volatile write-read pair establishes happens-before:
+    // all T13 writes to 'firedPending' before T12 sets 'flushing=true' are visible to T12.
+    // After T12 sets 'flushing=true', T13 must stop calling recordFiredPending() (checked by assert).
+    private final java.util.List<PendingTimer> firedPending = new java.util.ArrayList<>();
+    private volatile boolean flushing = false;
+
+    /** Called by T13 (rfq-timer thread) in standby role. */
+    public void recordFiredPending(long rfqId, long quoteId, int timerType) {
+        assert !flushing : "recordFiredPending called after flush began";
+        firedPending.add(new PendingTimer(rfqId, quoteId, timerType));
+    }
+
+    /**
+     * Called by T12 (rfq-consumer thread) on lease acquisition.
+     * Sets the flushing flag (volatile write) to establish happens-before with T13 writes,
+     * then drains all pending timers and submits them to the sequencer.
+     */
+    public void flushToSequencer(Transport<RfqCommand, RfqEvent> transport) {
+        flushing = true;  // volatile write: all T13 writes to firedPending are now visible
+        for (PendingTimer pending : firedPending) {
+            // Build and submit synthetic RfqCommand
+        }
+        firedPending.clear();
+    }
+
+    private record PendingTimer(long rfqId, long quoteId, int timerType) {}
+}
+```
+
+### 5.19 QuoteSelector
+
+```java
+/**
+ * Applies the active QuoteSelectionStrategy and prepares the ranked
+ * quote list for presentation.
+ *
+ * <p>ACTIVE_TRADEABLE quotes are ranked first by the strategy.
+ * ACTIVE_INDICATIVE quotes are appended after all tradeable quotes.</p>
+ */
+public class QuoteSelector {
+
+    private final QuoteSelectionStrategy strategy;
+
+    public QuoteSelector(QuoteSelectionStrategy strategy) {
+        this.strategy = strategy;
+    }
+
+    /**
+     * Ranks quotes from the collector and returns the ordered list.
+     * Tradeable quotes ranked by strategy, indicative appended.
+     */
+    public java.util.List<Quote> selectAndRank(QuoteCollector collector, Side side) {
+        java.util.List<Quote> tradeable = collector.collectTradeableQuotes();
+        java.util.List<Quote> ranked = strategy.rank(tradeable, side);
+        // Append indicative quotes
+        // ...
+        return ranked;
+    }
+}
+```
+
+---
+
+## 6. Configuration
+
+All RFQ configuration resides under the `market.rfq.*` namespace. Values are loaded by `market-app` from YAML or JDBC (per `market.config.source`).
+
+```yaml
+market:
+  rfq:
+    enabled: true                          # false = RFQ engine not started
+    fix-port: 9879                         # FIX 4.4 RFQ acceptor port
+    max-concurrent-rfqs: 1024              # RfqProcessorPool size
+    max-dealers: 64                        # QuoteCollector pre-allocated array size
+
+    quote-window:
+      default-type: TIMER                  # TIMER | MIN_DEALER | REQUESTER_CLOSE | FIRST_RESPONSE
+      timer-seconds: 30                    # default window duration
+      max-timer-seconds: 120              # hard cap on requester-supplied ExpireTime
+      min-dealer-count: 2                 # for MIN_DEALER strategy
+
+    quote-type:
+      require-dealer-specification: false  # true = Quote must include QuoteType tag
+      default: TRADEABLE                   # INDICATIVE | TRADEABLE
+
+    quote-selection:
+      strategy: BEST_PRICE                # BEST_PRICE | BEST_PRICE_AND_SIZE | WEIGHTED
+      weighted-price-weight: 0.7          # for WEIGHTED strategy
+      weighted-size-weight: 0.3           # for WEIGHTED strategy
+
+    anonymization:
+      strategy: ANONYMOUS                 # FULL_DISCLOSURE | ANONYMOUS | POST_TRADE
+
+    execution-mode: EXPLICIT              # EXPLICIT | AUTO_BEST
+    quantity-matching: EXACT              # EXACT | DEALER_QUANTITY | MINIMUM
+    allow-dealer-quote-update: true
+    allow-negotiation: false
+    negotiation-timeout-seconds: 0        # 0 = disabled
+    selection-timeout-seconds: 0          # 0 = disabled
+    done-away-notification: false
+
+  instruments:
+    - id: 1
+      symbol: AAPL
+      trading-mode: BOTH                  # ORDER | RFQ | BOTH
+      rfq:
+        quote-window-type: TIMER          # per-instrument override
+        dealers:                          # optional per-instrument allowlist
+          - DEALER_A
+          - DEALER_B
+```
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `market.rfq.enabled` | boolean | `false` | Whether the RFQ engine is started |
+| `market.rfq.fix-port` | int | `9879` | FIX 4.4 RFQ acceptor port |
+| `market.rfq.max-concurrent-rfqs` | int | `1024` | RfqProcessorPool capacity |
+| `market.rfq.max-dealers` | int | `64` | Max dealers per RFQ (QuoteCollector array size) |
+| `market.rfq.quote-window.default-type` | enum | `TIMER` | Default QuoteWindowStrategy |
+| `market.rfq.quote-window.timer-seconds` | int | `30` | Default window duration |
+| `market.rfq.quote-window.max-timer-seconds` | int | `120` | Hard cap on requester ExpireTime |
+| `market.rfq.quote-window.min-dealer-count` | int | `2` | Threshold for MIN_DEALER strategy |
+| `market.rfq.quote-type.require-dealer-specification` | boolean | `false` | Require QuoteType on Quote messages |
+| `market.rfq.quote-type.default` | enum | `TRADEABLE` | Default QuoteType when absent |
+| `market.rfq.quote-selection.strategy` | enum | `BEST_PRICE` | QuoteSelectionStrategy |
+| `market.rfq.anonymization.strategy` | enum | `ANONYMOUS` | AnonymizationStrategy |
+| `market.rfq.execution-mode` | enum | `EXPLICIT` | EXPLICIT or AUTO_BEST |
+| `market.rfq.quantity-matching` | enum | `EXACT` | EXACT, DEALER_QUANTITY, or MINIMUM |
+| `market.rfq.allow-dealer-quote-update` | boolean | `true` | Allow dealer to update existing quote |
+| `market.rfq.allow-negotiation` | boolean | `false` | Enable single-round counter-quote |
+| `market.rfq.negotiation-timeout-seconds` | int | `0` | 0 = disabled; positive = per-counter timeout |
+| `market.rfq.selection-timeout-seconds` | int | `0` | 0 = disabled; positive = max seconds in QUOTES_PRESENTED |
+| `market.rfq.done-away-notification` | boolean | `false` | true = QuoteResponse DONE_AWAY to non-winners |
+
+---
+
+## 7. Metrics
+
+All RFQ metrics use the `rfq.` prefix. Hot-path counters use Agrona off-heap counter slots (same pattern as the matching engine). The `MetricsReporter` bridge reads counter values on a background thread.
+
+| Metric | Type | Description |
+|--------|------|-------------|
+| `rfq.sessions.active` | Gauge | Current number of non-terminal RFQ sessions |
+| `rfq.sessions.opened` | Counter | Total QuoteRequests opened |
+| `rfq.sessions.executed` | Counter | Total trades executed |
+| `rfq.sessions.expired` | Counter | Total RFQs expired |
+| `rfq.sessions.cancelled` | Counter | Total RFQs cancelled |
+| `rfq.quotes.received` | Counter | Total quotes submitted by dealers |
+| `rfq.quotes.accepted` | Counter | Total quotes accepted |
+| `rfq.quotes.rejected` | Counter | Total quotes rejected |
+| `rfq.quotes.withdrawn` | Counter | Total quotes withdrawn |
+| `rfq.quotes.expired` | Counter | Total individual quotes expired (ValidUntilTime) |
+| `rfq.window.close.latency.ns` | Histogram | Time from OPEN to QUOTES_PRESENTED |
+| `rfq.execution.latency.ns` | Histogram | Time from QUOTES_PRESENTED to EXECUTED |
+| `rfq.pool.available` | Gauge | Available RfqProcessor instances in pool |
+| `rfq.pool.exhausted` | Counter | QuoteRequests rejected due to pool exhaustion |
+| `queue.rfq.overflow` | Counter | RfqCommand queue overflow rejections |
+| `rfq.lease.held` | Gauge | 1 if this instance holds the RFQ lease, 0 otherwise |
+| `rfq.standby.lag` | Gauge | Standby lag behind primary in sequencer log entries |
+| `rfq.timer.fired` | Counter | Total timer events fired (window + quote expiry) |
+| `rfq.negotiation.started` | Counter | Total counter-quotes initiated |
+| `rfq.negotiation.timeout` | Counter | Total negotiation timeouts |
+| `rfq.selection.timeout` | Counter | Total selection timeouts |
+| `rfq.fill.dropped` | Counter | FillEvent offers dropped because the fill queue was full (best-effort market-data update; does not affect trade settlement) |
+
+---
+
+## 8. Module Dependencies
+
+```mermaid
+graph TD
+    market_rfq["market-rfq"] --> market_api["market-api"]
+```
+
+### Compile-time Dependencies
+
+| Dependency | Module | Purpose |
+|-----------|--------|---------|
+| `market-api` | `com.soliscode.market.api` | All domain types, interfaces, enums, strategy interfaces |
+
+### Runtime Dependencies (provided by `market-app` injection)
+
+| Dependency | Purpose |
+|-----------|---------|
+| JCTools | `MpscArrayQueue` (inbound RFQ commands), `SpscArrayQueue` (outbound per-session events) |
+| Agrona | `Long2IntHashMap` in `AnonymizationFilter`, `LongHashMap` in `RfqRegistry` |
+| etcd / jetcd (optional) | `EtcdLeaseManager` for Topology B/C lease coordination. **Note:** `market-rfq` never directly references `EtcdLeaseManager` or jetcd at compile time. `market-app` (`RfqConfiguration`) injects the `LeaseManager` interface; the concrete `EtcdLeaseManager` implementation lives in `market-matching` and is wired by `TopologyBCConfiguration`. jetcd is a transitive runtime dependency only. |
+
+### What market-rfq does NOT depend on
+
+| Excluded | Reason |
+|----------|--------|
+| `market-matching` | Full isolation: no shared state between order book and RFQ engine |
+| `market-transport` | Transport implementations injected by `market-app`; compile-time isolation preserved |
+| `market-session` | No direct dependency; session layer communicates via Transport interface only |
+| Spring / QuickFIX/J | Annotation-free module; all framework wiring confined to `market-app` |
+
+---
+
+## 9. Threading Model
+
+```
+RFQ Consumer Thread (single)
+    |
+    +-- drains MpscArrayQueue (Topology A) or SequencerLogTransport (Topology B/C)
+    +-- dispatches to RfqProcessor by rfqId
+    +-- reads timer signals (sequenced alongside regular commands)
+    +-- writes RfqEvent to per-session SpscArrayQueue via RfqEventPublisher
+
+RFQ Timer Thread (single)
+    |
+    +-- shared by QuoteWindowManager, PerQuoteExpiryMonitor,
+    |   SelectionTimeoutMonitor, NegotiationTimeoutMonitor
+    +-- fires window-close, per-quote expiry, selection timeout,
+    |   and negotiation timeout signals
+    +-- primary: submits synthetic RfqCommand via RfqTimerCommandPublisher
+    +-- standby: records FIRED_PENDING via RfqTimerStateTracker
+
+RFQ Lease Heartbeat Thread (single, Topology B/C only)
+    |
+    +-- periodic heartbeat to etcd
+    +-- updates RfqLeaseHolder cached state
+```
+
+**Key invariants:**
+
+- The RFQ consumer thread is the sole accessor of all `RfqProcessor`, `RfqRegistry`, `QuoteCollector`, and `QuoteEntry` state. No locking.
+- Timer signals are delivered as sequenced `RfqCommand` messages (via the RFQ sequencer in Topology B/C, or the MPSC queue in Topology A). They arrive on the consumer thread in the same command stream as client commands, guaranteeing deterministic ordering.
+- The timer thread never directly modifies `RfqProcessor` state. It only publishes synthetic commands to the inbound transport.
+
+---
+
+## 10. Design Notes
+
+### 10.1 Allocation-Free Hot Path
+
+The `market-rfq` module follows the same allocation-free principle as `market-matching` for the command processing path in Topology B/C:
+
+- **`RfqProcessor` pooling:** Fixed pool pre-allocated at startup. Claimed on `QuoteRequest`, returned on terminal state. No `new RfqProcessor()` during operation.
+- **`QuoteCollector` reuse:** Each `RfqProcessor` owns a `QuoteCollector` that is `reset()` (not re-created) between sessions. Internal storage uses pre-allocated arrays.
+- **`QuoteEntry` pre-allocation:** Each `QuoteCollector` pre-allocates `maxDealers` entries. Fields are set/reset in place.
+- **`AnonymizationFilter` map:** Uses Agrona `Long2IntHashMap` to avoid boxed `Long` keys.
+- **`RfqEvent` flyweight reuse:** Outbound events written to pre-allocated `DirectBuffer`s (same pattern as `MatchingEvent` in the matching layer).
+- **Timer signals:** Pre-allocated `RfqCommand` objects from a per-thread pool; no allocation on the timer thread.
+
+### 10.2 Idempotency for Timer Commands
+
+Timer commands (window expiry, quote expiry, selection timeout, negotiation timeout) are idempotent by design. The `RfqProcessor` state machine checks the current state before applying a timer event:
+
+- `WINDOW_EXPIRED` is a no-op if the processor is not in `OPEN` state.
+- `QUOTE_EXPIRED` is a no-op if the quote is not in an active state.
+- `SELECTION_TIMEOUT` is a no-op if the processor is not in `QUOTES_PRESENTED` state.
+- `NEGOTIATION_TIMEOUT` is a no-op if the processor is not in `NEGOTIATING` state.
+
+This guarantees correctness during failover: if the primary submitted a timer command before crashing and the standby submits the same command on lease acquisition, the duplicate has no effect.
+
+### 10.3 Standby Replay and Timer Re-arming
+
+On startup, a standby `RfqEngine` replays the entire RFQ sequencer log from the beginning. For each command:
+
+1. `QUOTE_REQUEST` -- creates an `RfqProcessor`, opens the RFQ, and re-arms the window timer from the absolute epoch timestamp recorded in the log.
+2. `QUOTE` with `ValidUntilTime` -- re-arms the per-quote expiry timer.
+3. `WINDOW_EXPIRED` / `QUOTE_EXPIRED` -- advances the state machine normally.
+
+After replay reaches the current tail, the standby is warm and all timers reflect the current state. Standby lag (distance behind primary) is monitored as `rfq.standby.lag`.
+
+### 10.4 Cross-Trade Execution
+
+When an RFQ executes, the RFQ engine does not directly modify the order book. Instead:
+
+1. `RfqProcessor` computes the execution price and quantity.
+2. `RfqEventPublisher` emits `TradeExecuted` events to both the requester and winning dealer sessions.
+3. `RfqTradeReporter` offers a pre-allocated `FillEvent` (source=RFQ) to the `fillEventQueue` (non-blocking, drop-on-full) so the market-data thread can update last-trade price and session statistics, and emits a `LastTradePriceUpdate` to the session layer.
+
+The session layer's `ExecutionReportBuilder` translates `TradeExecuted` into FIX `ExecutionReport` (35=8, ExecType=Trade) for both sides.
+
+### 10.5 RFQ Sequencer Separation
+
+The RFQ engine has its own dedicated sequencer instance, completely separate from the matching-layer sequencer:
+
+- Different process, different Chronicle Queue log, different shard namespace.
+- The RFQ sequencer is schema-agnostic: it treats `RfqCommand` payloads as opaque byte blobs, prepends a sequence number, and appends the frame to the log.
+- This separation ensures the RFQ engine can be scaled, deployed, and restarted independently of the matching engine.
+
+### 10.6 FIX Session Layer Integration
+
+The session layer (in `market-session`) is responsible for:
+
+- Running a second QuickFIX/J acceptor on the RFQ port (FIX 4.4).
+- Translating FIX messages (35=R, 35=S, 35=Z, 35=AJ) into `RfqCommand` messages.
+- Translating `RfqEvent` messages into FIX responses (35=AI, 35=AG, 35=AJ, 35=8).
+- Enforcing pre-trade validation rules RF-1..RF-6 before forwarding commands.
+- Managing `ActiveRfqSet` to gate stale quote submissions after `QuoteCancel`.
+
+The `market-rfq` module has no knowledge of FIX protocol details. All FIX translation is confined to `market-session`.
+
+---
+
+## Change Log
+
+| Date | Change | Reason |
+|------|--------|--------|
+| 2026-03-18 | **AL-05: Replaced vague `RfqTradeReporter` market-data transport with `FillEvent` queue** — Updated §3 class inventory entry, §4.1 consumed interfaces (added `FillEvent`), §4.2 provided interfaces (replaced `RfqTradeEvent` row with `FillEvent` producer row), and §5.15 class detail to document: `SpscArrayQueue<FillEvent> fillEventQueue` wired by `market-app`; pre-allocated `FillEvent` pool on the RFQ thread; non-blocking `fillEventQueue.offer(fillEvent)` semantics; drop-on-full behaviour with `rfq.fill.dropped` counter increment; queue-type selection (`SpscArrayQueue` vs `MpscArrayQueue`) delegated to `market-app` based on whether both CLOB and RFQ fills are active. Also added `rfq.fill.dropped` metric to §7. | `FillEvent` interface is now defined in `market-api` (`com.soliscode.market.api.event.FillEvent`); the previous design left the market-data publication path undefined (AL-05 from synthesis review). |

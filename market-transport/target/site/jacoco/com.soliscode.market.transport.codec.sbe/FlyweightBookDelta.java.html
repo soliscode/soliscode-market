@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>FlyweightBookDelta.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-transport</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.transport.codec.sbe</a> &gt; <span class="el_source">FlyweightBookDelta.java</span></div><h1>FlyweightBookDelta.java</h1><pre class="source lang-java linenums">package com.soliscode.market.transport.codec.sbe;
+
+import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.transport.codec.sbe.generated.BookDeltaDecoder;
+
+/// Flyweight implementation of `BookDelta` backed by the SBE-generated
+/// `BookDeltaDecoder`.
+///
+/// The SBE repeating-group decoder (`EntriesDecoder`) is a stateful forward
+/// iterator — it can only be traversed once per decode and has no indexed
+/// access. The `BookDelta` interface requires indexed accessors, so each
+/// call to `wrap(decoder)` iterates the group once and copies entry fields
+/// into preallocated arrays. The arrays are sized at construction from
+/// `maxEntries`, so no heap allocation occurs per decode after the
+/// flyweight is constructed.
+///
+/// Thread safety: NOT thread-safe. One instance per thread (or per-call if
+/// the caller copies data out before the next `wrap`).
+public final class FlyweightBookDelta implements BookDelta {
+
+    private final int maxEntries;
+    private final int[] sides;
+    private final int[] updateActions;
+    private final long[] prices;
+    private final long[] quantities;
+    private final int[] orderCounts;
+
+    private int instrumentId;
+    private long sequenceNumber;
+    private int entryCount;
+
+    /// Creates a flyweight sized for up to `maxEntries` per-level entries.
+    /// Must be initialized via `wrap(BookDeltaDecoder)` before any accessor
+    /// is called.
+    ///
+    /// @param maxEntriesArg maximum number of entries this flyweight can hold
+    ///        in a single decoded `BookDelta` (typically
+    ///        `market.market-data.incremental.max-delta-entries`)
+<span class="fc" id="L39">    public FlyweightBookDelta(final int maxEntriesArg) {</span>
+<span class="pc bpc" id="L40" title="1 of 2 branches missed.">        if (maxEntriesArg &lt;= 0) {</span>
+<span class="nc" id="L41">            throw new IllegalArgumentException(</span>
+                    &quot;maxEntries must be positive: &quot; + maxEntriesArg);
+        }
+<span class="fc" id="L44">        this.maxEntries = maxEntriesArg;</span>
+<span class="fc" id="L45">        this.sides = new int[maxEntriesArg];</span>
+<span class="fc" id="L46">        this.updateActions = new int[maxEntriesArg];</span>
+<span class="fc" id="L47">        this.prices = new long[maxEntriesArg];</span>
+<span class="fc" id="L48">        this.quantities = new long[maxEntriesArg];</span>
+<span class="fc" id="L49">        this.orderCounts = new int[maxEntriesArg];</span>
+<span class="fc" id="L50">    }</span>
+
+    /// Populates the flyweight from the given decoder. Iterates the
+    /// `entries` repeating group exactly once and copies each field into
+    /// the internal arrays.
+    ///
+    /// Entries past `maxEntries` are silently truncated — the caller should
+    /// size the flyweight to the deployment's configured delta-entry cap.
+    ///
+    /// @param decoder the SBE decoder, already positioned on a `BookDelta`
+    ///        message (via `decoder.wrap(buffer, offset, blockLength,
+    ///        version)`)
+    void wrap(final BookDeltaDecoder decoder) {
+<span class="fc" id="L63">        this.instrumentId = decoder.instrumentId();</span>
+<span class="fc" id="L64">        this.sequenceNumber = decoder.sequenceNumber();</span>
+<span class="fc" id="L65">        BookDeltaDecoder.EntriesDecoder entries = decoder.entries();</span>
+<span class="fc" id="L66">        int count = Math.min(entries.count(), maxEntries);</span>
+<span class="fc bfc" id="L67" title="All 2 branches covered.">        for (int i = 0; i &lt; count; i++) {</span>
+<span class="fc" id="L68">            entries.next();</span>
+<span class="fc" id="L69">            sides[i] = entries.side();</span>
+<span class="fc" id="L70">            updateActions[i] = entries.updateAction();</span>
+<span class="fc" id="L71">            prices[i] = entries.price();</span>
+<span class="fc" id="L72">            quantities[i] = entries.quantity();</span>
+<span class="fc" id="L73">            orderCounts[i] = entries.orderCount();</span>
+        }
+<span class="fc" id="L75">        this.entryCount = count;</span>
+<span class="fc" id="L76">    }</span>
+
+<span class="fc" id="L78">    @Override public long sequenceNumber() { return sequenceNumber; }</span>
+<span class="fc" id="L79">    @Override public int instrumentId()    { return instrumentId; }</span>
+<span class="fc" id="L80">    @Override public int entryCount()      { return entryCount; }</span>
+<span class="fc" id="L81">    @Override public int side(final int entry)          { return sides[entry]; }</span>
+<span class="fc" id="L82">    @Override public long price(final int entry)        { return prices[entry]; }</span>
+<span class="fc" id="L83">    @Override public long quantity(final int entry)     { return quantities[entry]; }</span>
+<span class="fc" id="L84">    @Override public int updateAction(final int entry)  { return updateActions[entry]; }</span>
+<span class="fc" id="L85">    @Override public int orderCount(final int entry)    { return orderCounts[entry]; }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

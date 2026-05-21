@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>FirmTokenBucketRegistry.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">FirmTokenBucketRegistry.java</span></div><h1>FirmTokenBucketRegistry.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.jspecify.annotations.Nullable;
+
+/// Registry of per-firm token buckets (Feature 027).
+///
+/// Populated at startup before any session threads start; entries never removed after startup.
+/// Session threads call `.bucketFor(int)` on every order message — reads via non-blocking
+/// `ConcurrentHashMap.get(Object)`.
+///
+/// Thread safety: thread-safe (`ConcurrentHashMap`).
+public final class FirmTokenBucketRegistry {
+
+<span class="fc" id="L16">    private final ConcurrentHashMap&lt;Integer, FirmTokenBucket&gt; buckets = new ConcurrentHashMap&lt;&gt;();</span>
+
+    /// Creates an empty registry.
+<span class="fc" id="L19">    public FirmTokenBucketRegistry() {}</span>
+
+    /// Returns the `FirmTokenBucket` for the given firmId, or `null` if no firm-level
+    /// rate limit is configured for this firm.
+    ///
+    /// @param firmId the firm identifier
+    /// @return the bucket, or `null` if not configured
+    public @Nullable FirmTokenBucket bucketFor(final int firmId) {
+<span class="fc" id="L27">        return buckets.get(firmId);</span>
+    }
+
+    /// Registers a bucket for the given firmId at startup.
+    /// Must not be called after session threads have started.
+    ///
+    /// @param firmId the firm identifier
+    /// @param bucket the token bucket to register
+    public void register(final int firmId, final FirmTokenBucket bucket) {
+<span class="fc" id="L36">        buckets.put(firmId, bucket);</span>
+<span class="fc" id="L37">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,242 @@
+package com.soliscode.market.orchestrator.agent;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/// Per-host process supervisor.
+///
+/// Owns the set of locally-supervised JVMs. Each role has at most one
+/// running process at a time, tracked via [SupervisedProcess]. Lifecycle
+/// rules per F-036 §requirements:
+///
+///   - **Start** (Rule AGT-1): `ProcessBuilder.start()` → record handle →
+///     register `ProcessHandle.onExit()` to drive `onUnexpectedExit`.
+///   - **Stop** (Rule AGT-3): `Process.destroy()` (SIGTERM equivalent on
+///     POSIX); wait up to `gracefulShutdownTimeout`; if still alive,
+///     `Process.destroyForcibly()` (SIGKILL) and emit `FORCED_KILL`.
+///   - **Restart-on-crash** (Rule AGT-1): when `onExit` fires without a
+///     prior explicit-stop, increment the circuit breaker; auto-restart
+///     if the breaker is still closed; emit `CIRCUIT_OPEN` if the
+///     breaker opens as a result.
+///   - **Re-attach** (Rule AGT-7): on agent self-respawn, the caller
+///     invokes [#reattach(String, long, List)] to attach to an
+///     existing PID rather than start a new process.
+///
+/// Callers (the agent's REST API and the agent's main lifecycle) hold a
+/// single `ProcessSupervisor`. All public methods are thread-safe.
+public final class ProcessSupervisor {
+
+    private static final Logger log = LoggerFactory.getLogger(ProcessSupervisor.class);
+
+    private final Duration gracefulShutdownTimeout;
+    private final CircuitBreakerFactory breakerFactory;
+    private final ConcurrentHashMap<String, SupervisedProcess> processes = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CircuitBreaker> breakers = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Boolean> stopRequested = new ConcurrentHashMap<>();
+    private final BiConsumer<String, AgentEvent> auditSink;
+
+    public ProcessSupervisor(final Duration gracefulShutdownTimeoutArg,
+                               final CircuitBreakerFactory breakerFactoryArg,
+                               final BiConsumer<String, AgentEvent> auditSinkArg) {
+        this.gracefulShutdownTimeout = gracefulShutdownTimeoutArg;
+        this.breakerFactory = breakerFactoryArg;
+        this.auditSink = auditSinkArg;
+    }
+
+    /// Starts a process under the given role. If a process for the role
+    /// is already running, throws `IllegalStateException`.
+    public SupervisedProcess start(final String role, final List<String> command) {
+        return start(role, command, /*reattach*/ false, /*reattachPid*/ -1L);
+    }
+
+    /// Re-attaches to a process previously started under this role,
+    /// known to be alive at the given PID (Rule AGT-7). If the PID is
+    /// not alive on this host, the agent falls back to a fresh start.
+    public SupervisedProcess reattach(final String role, final long pid, final List<String> command) {
+        return start(role, command, /*reattach*/ true, pid);
+    }
+
+    private SupervisedProcess start(final String role, final List<String> command,
+                                      final boolean reattach, final long reattachPid) {
+        if (processes.containsKey(role) && processes.get(role).isRunning()) {
+            throw new IllegalStateException("Process already running for role " + role);
+        }
+        CircuitBreaker breaker = breakers.computeIfAbsent(role,
+            r -> breakerFactory.create());
+        if (breaker.isOpen()) {
+            throw new IllegalStateException(
+                "Circuit breaker open for role " + role
+                + "; operator must `restart --force` to reset");
+        }
+
+        if (reattach) {
+            Optional<ProcessHandle> existing = ProcessHandle.of(reattachPid);
+            if (existing.isPresent() && existing.get().isAlive()) {
+                long startedAtNs = System.nanoTime();
+                SupervisedProcess sp = new SupervisedProcess(role, command)
+                    .withHandle(existing.get(), startedAtNs);
+                processes.put(role, sp);
+                wireOnExit(role, existing.get());
+                log.info("Reattached to existing process: role={} pid={}", role, reattachPid);
+                auditSink.accept(role, AgentEvent.REATTACHED);
+                return sp;
+            }
+            // Fall through to a fresh start.
+            log.info("Reattach PID {} for role {} not alive; starting fresh", reattachPid, role);
+        }
+
+        ProcessBuilder pb = new ProcessBuilder(command);
+        pb.redirectErrorStream(true);
+        Process process;
+        try {
+            process = pb.start();
+        } catch (IOException e) {
+            auditSink.accept(role, AgentEvent.START_FAILED);
+            throw new RuntimeException("Failed to start process for role " + role, e);
+        }
+        long startedAtNs = System.nanoTime();
+        ProcessHandle handle = process.toHandle();
+        SupervisedProcess sp = new SupervisedProcess(role, command).withHandle(handle, startedAtNs);
+        processes.put(role, sp);
+        stopRequested.put(role, false);
+        wireOnExit(role, handle);
+
+        log.info("Started role={} pid={} cmd={}", role, handle.pid(), command);
+        auditSink.accept(role, AgentEvent.STARTED);
+        return sp;
+    }
+
+    private void wireOnExit(final String role, final ProcessHandle handle) {
+        handle.onExit().whenComplete((h, err) -> onProcessExit(role, h, err));
+    }
+
+    private void onProcessExit(final String role, final ProcessHandle handle, final @Nullable Throwable err) {
+        if (err != null) {
+            log.warn("onExit completed with throwable for role={}: {}", role, err.getMessage());
+        }
+        int exitCode = -1;
+        try {
+            // ProcessHandle does not expose exitValue; only the Process does.
+            // We retain the Process internally? — for simplicity we record -1 and
+            // let the OS report the exit elsewhere (lsof / pid file).
+            exitCode = -1;
+        } catch (Exception ignored) {
+            // ignored
+        }
+
+        SupervisedProcess prior = processes.get(role);
+        long now = System.nanoTime();
+        if (prior != null) {
+            processes.put(role, prior.withStopped(exitCode, now));
+        }
+        boolean wasStopRequest = stopRequested.getOrDefault(role, false);
+        if (wasStopRequest) {
+            auditSink.accept(role, AgentEvent.STOPPED);
+            stopRequested.put(role, false);
+            return;
+        }
+
+        // Unexpected exit → consult breaker
+        CircuitBreaker breaker = breakers.get(role);
+        boolean opened = breaker != null && breaker.recordFailure();
+        if (opened) {
+            log.warn("Circuit OPEN for role {} — auto-restart disabled until operator reset",
+                role);
+            auditSink.accept(role, AgentEvent.CIRCUIT_OPEN);
+            return;
+        }
+        auditSink.accept(role, AgentEvent.RESTARTING_AFTER_CRASH);
+        if (prior != null) {
+            try {
+                start(role, prior.command());
+            } catch (RuntimeException restartFail) {
+                log.warn("Auto-restart failed for role {}: {}", role, restartFail.getMessage());
+                auditSink.accept(role, AgentEvent.START_FAILED);
+            }
+        }
+    }
+
+    /// Sends SIGTERM and waits up to `gracefulShutdownTimeout`; escalates
+    /// to SIGKILL if needed. Returns true if the process exited within
+    /// the graceful window, false if SIGKILL was needed.
+    public boolean stop(final String role) {
+        SupervisedProcess sp = processes.get(role);
+        if (sp == null || !sp.isRunning()) {
+            return true;
+        }
+        ProcessHandle handle = sp.handle().orElseThrow();
+        stopRequested.put(role, true);
+        boolean graceful = handle.destroy();
+        try {
+            handle.onExit().get(gracefulShutdownTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            log.info("Stopped role={} pid={} (graceful)", role, handle.pid());
+            return true;
+        } catch (java.util.concurrent.TimeoutException e) {
+            log.warn("Role={} pid={} did not exit within {}; sending SIGKILL",
+                role, handle.pid(), gracefulShutdownTimeout);
+            handle.destroyForcibly();
+            try {
+                handle.onExit().get(2, TimeUnit.SECONDS);
+            } catch (Exception ignored) {
+                // ignored — best effort
+            }
+            auditSink.accept(role, AgentEvent.FORCED_KILL);
+            return false;
+        } catch (Exception e) {
+            log.warn("Error stopping role={}: {}", role, e.getMessage());
+            return false;
+        }
+    }
+
+    public Optional<SupervisedProcess> get(final String role) {
+        return Optional.ofNullable(processes.get(role));
+    }
+
+    public Collection<SupervisedProcess> all() {
+        return processes.values();
+    }
+
+    public Optional<CircuitBreaker> breaker(final String role) {
+        return Optional.ofNullable(breakers.get(role));
+    }
+
+    /// Forces a breaker reset. Used by `restart --force` per Rule AGT-2.
+    public void resetBreaker(final String role) {
+        CircuitBreaker b = breakers.get(role);
+        if (b != null) {
+            b.reset();
+            auditSink.accept(role, AgentEvent.CIRCUIT_RESET);
+        }
+    }
+
+    /// Observable events the supervisor emits via the audit sink. The
+    /// agent's audit writer maps these to `AuditRecord.EventType` values
+    /// where appropriate (e.g. CIRCUIT_OPEN, FORCED_KILL).
+    public enum AgentEvent {
+        STARTED,
+        REATTACHED,
+        STOPPED,
+        START_FAILED,
+        RESTARTING_AFTER_CRASH,
+        CIRCUIT_OPEN,
+        CIRCUIT_RESET,
+        FORCED_KILL
+    }
+
+    /// Factory used so tests can inject deterministic breakers (e.g.
+    /// failureThreshold=2 for a short test) without changing the
+    /// production agent's configuration.
+    public interface CircuitBreakerFactory {
+        CircuitBreaker create();
+    }
+}

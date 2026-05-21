@@ -1,0 +1,340 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>TopologyBCConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">TopologyBCConfiguration.java</span></div><h1>TopologyBCConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.nio.file.Path;
+
+import net.openhft.chronicle.bytes.Bytes;
+import net.openhft.chronicle.queue.ChronicleQueue;
+import net.openhft.chronicle.queue.ExcerptTailer;
+import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
+
+import org.jctools.queues.SpscArrayQueue;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Profile;
+
+import com.soliscode.market.api.Codec;
+import com.soliscode.market.api.EventLogTailer;
+import com.soliscode.market.api.EventLogTailerSupplier;
+import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.marketdata.FieldGroup;
+import com.soliscode.market.matching.BookChangedBuffer;
+import com.soliscode.market.matching.BookDeltaBufferPool;
+import com.soliscode.market.matching.EventLogRelayServer;
+import com.soliscode.market.matching.InMemoryLeaseManager;
+import com.soliscode.market.matching.MutableBookDelta;
+import com.soliscode.market.sequencer.EmbeddedSequencer;
+import com.soliscode.market.transport.codec.sbe.SbeCodec;
+import com.soliscode.market.transport.codec.text.TextCodec;
+import com.soliscode.market.transport.inprocess.InProcessTransport;
+import com.soliscode.market.transport.inprocess.InProcessTransportMatchingSide;
+import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
+
+/// Wires transport, codec, and relay beans for Topology B
+/// (multi-process local) and Topology C (multi-machine).
+///
+/// Both topologies use a `Codec` (SBE or Text) for matching
+/// command/event serialization. In Topology B the session and matching
+/// layers communicate over loopback sockets and share a local
+/// filesystem for the event log. In Topology C they communicate over
+/// TCP sockets across machines with event log relay for catch-up
+/// reads.
+///
+/// Activated by `@Profile({&quot;topology-b&quot;, &quot;topology-c&quot;, &quot;topology-b-primary&quot;,
+/// &quot;topology-c-primary&quot;, &quot;restart-test&quot;})` — Feature 026 Phase E2a split-mode
+/// primaries need the matching-layer queues, event-log tailer, and lease manager
+/// just like the legacy single-context topologies. Split-mode *relay* profiles
+/// (`topology-b-relay` / `topology-c-relay`) deliberately do NOT activate this
+/// configuration; the relay process runs only market-data-relay beans and never
+/// hosts matching/sequencer.
+/// `restart-test` activates the same beans for programmatic context-restart
+/// tests (see `PersistenceRestartSystemTest`).
+@Configuration
+@Profile({&quot;topology-b&quot;, &quot;topology-c&quot;, &quot;topology-b-primary&quot;, &quot;topology-c-primary&quot;,
+        &quot;restart-test&quot;, &quot;session-restart-test&quot;})
+public class TopologyBCConfiguration {
+
+<span class="fc" id="L67">    private static final Logger log =</span>
+<span class="fc" id="L68">            LoggerFactory.getLogger(TopologyBCConfiguration.class);</span>
+
+    /// Creates TopologyBCConfiguration.
+<span class="nc" id="L71">    public TopologyBCConfiguration() {}</span>
+
+    /// Codec for matching command/event encoding over socket
+    /// transport. Selects SBE (default) or Text based on
+    /// `market.codec.type`.
+    ///
+    /// @param props market properties
+    /// @return matching codec
+    @Bean
+    public Codec&lt;MatchingCommand, MatchingEvent&gt; codec(
+            final MarketProperties props) {
+<span class="nc bnc" id="L82" title="All 2 branches missed.">        if (props.codec() != null</span>
+<span class="nc bnc" id="L83" title="All 2 branches missed.">                &amp;&amp; props.codec().type()</span>
+                == MarketProperties.CodecConfig.CodecType.TEXT) {
+<span class="nc" id="L85">            log.info(&quot;Using TextCodec for Topology B/C&quot;);</span>
+<span class="nc" id="L86">            return new TextCodec();</span>
+        }
+<span class="nc" id="L88">        log.info(&quot;Using SbeCodec for Topology B/C&quot;);</span>
+<span class="nc" id="L89">        return new SbeCodec();</span>
+    }
+
+    /// Matching transport backed by an in-process queue for
+    /// Topology B/C. In a single-context Topology B deployment the
+    /// matching layer communicates via an in-process MPSC queue
+    /// (same as Topology A) while persistence provides durability.
+    ///
+    /// @param props market properties
+    /// @return matching transport
+    @Bean
+    @Primary
+    public Transport&lt;MatchingCommand, MatchingEvent&gt; matchingTransport(
+            final MarketProperties props) {
+<span class="nc bnc" id="L103" title="All 2 branches missed.">        int capacity = props.transport() != null</span>
+<span class="nc" id="L104">                ? props.transport().inboundQueueCapacity() : 4096;</span>
+<span class="nc" id="L105">        return new InProcessTransport&lt;&gt;(</span>
+                capacity, InProcessTransport.QueueMode.MPSC);
+    }
+
+    /// Matching-engine view of the in-process matching transport (T-0091
+    /// Phase B-2). See `TopologyAConfiguration.matchingSideTransport` for
+    /// rationale.
+    @Bean
+    public Transport&lt;MatchingCommand, MatchingEvent&gt; matchingSideTransport(
+            final Transport&lt;MatchingCommand, MatchingEvent&gt; matchingTransport) {
+<span class="nc" id="L115">        InProcessTransport&lt;MatchingCommand, MatchingEvent&gt; ipt =</span>
+                (InProcessTransport&lt;MatchingCommand, MatchingEvent&gt;) matchingTransport;
+<span class="nc" id="L117">        return new InProcessTransportMatchingSide&lt;&gt;(ipt);</span>
+    }
+
+    /// Off-path queue: matching to market data consumer (in-memory
+    /// SPSC).
+    ///
+    /// @param props market properties
+    /// @return BookChanged event queue
+    @Bean
+    public SpscArrayQueue&lt;BookChangedBuffer&gt; bookChangedQueue(
+            final MarketProperties props) {
+<span class="nc bnc" id="L128" title="All 2 branches missed.">        int capacity = props.transport() != null</span>
+<span class="nc" id="L129">                ? props.transport().outboundQueueCapacity() : 4096;</span>
+<span class="nc" id="L130">        return new SpscArrayQueue&lt;&gt;(capacity);</span>
+    }
+
+    /// Off-path queue: matching to market data consumer for
+    /// `BookDelta` events (Feature 026, Rule IMD-02).
+    ///
+    /// @param props market properties
+    /// @return BookDelta event queue
+    @Bean
+    public SpscArrayQueue&lt;MutableBookDelta&gt; bookDeltaQueue(
+            final MarketProperties props) {
+<span class="nc bnc" id="L141" title="All 2 branches missed.">        int capacity = props.transport() != null</span>
+<span class="nc" id="L142">                ? props.transport().outboundQueueCapacity() : 4096;</span>
+<span class="nc" id="L143">        return new SpscArrayQueue&lt;&gt;(capacity);</span>
+    }
+
+    /// Per-shard `BookDelta` buffer pool (Feature 026).
+    ///
+    /// @param props market properties
+    /// @return BookDelta buffer pool
+    @Bean
+    public BookDeltaBufferPool bookDeltaBufferPool(final MarketProperties props) {
+<span class="nc" id="L152">        MarketProperties.MarketData md = props.marketData();</span>
+<span class="nc bnc" id="L153" title="All 4 branches missed.">        int poolSize = md != null &amp;&amp; md.poolSize() &gt; 0 ? md.poolSize() : 256;</span>
+        MarketProperties.MarketData.Incremental inc =
+<span class="nc bnc" id="L155" title="All 4 branches missed.">                md != null &amp;&amp; md.incremental() != null</span>
+<span class="nc" id="L156">                    ? md.incremental()</span>
+<span class="nc" id="L157">                    : MarketProperties.MarketData.Incremental.disabled();</span>
+<span class="nc bnc" id="L158" title="All 4 branches missed.">        boolean orderCountEnabled = md != null &amp;&amp; md.fields() != null</span>
+<span class="nc bnc" id="L159" title="All 2 branches missed.">                &amp;&amp; md.fields().contains(FieldGroup.ORDER_COUNT);</span>
+<span class="nc" id="L160">        return new BookDeltaBufferPool(poolSize, inc.maxDeltaEntries(),</span>
+                orderCountEnabled);
+    }
+
+    /// Off-path queue: matching to audit consumer (in-memory SPSC).
+    ///
+    /// @param props market properties
+    /// @return audit event queue
+    @Bean
+    public SpscArrayQueue&lt;MatchingEvent&gt; auditQueue(
+            final MarketProperties props) {
+<span class="nc bnc" id="L171" title="All 2 branches missed.">        int capacity = props.transport() != null</span>
+<span class="nc" id="L172">                ? props.transport().outboundQueueCapacity() : 4096;</span>
+<span class="nc" id="L173">        return new SpscArrayQueue&lt;&gt;(capacity);</span>
+    }
+
+    /// RFQ inbound transport (Topology B/C -- in-process, no RFQ
+    /// sequencer).
+    ///
+    /// @param props market properties
+    /// @return RFQ transport
+    @Bean
+    @ConditionalOnProperty(
+            name = &quot;market.rfq.enabled&quot;, havingValue = &quot;true&quot;)
+    public Transport&lt;RfqCommand, RfqEvent&gt; rfqTransport(
+            final MarketProperties props) {
+<span class="nc bnc" id="L186" title="All 2 branches missed.">        int capacity = props.transport() != null</span>
+<span class="nc" id="L187">                ? props.transport().inboundQueueCapacity() : 4096;</span>
+<span class="nc" id="L188">        return new InProcessTransport&lt;&gt;(</span>
+                capacity, InProcessTransport.QueueMode.MPSC);
+    }
+
+    /// Lease manager: in-memory for Topology B (single host).
+    /// Topology C would use an etcd-backed lease manager, but the
+    /// in-memory fallback is used when `market.lease.type=IN_MEMORY`.
+    ///
+    /// @return matching lease manager
+    @Bean
+    public LeaseManager matchingLeaseManager() {
+<span class="nc" id="L199">        return new InMemoryLeaseManager();</span>
+    }
+
+    /// Creates the RFQ lease manager.
+    ///
+    /// @return RFQ lease manager
+    @Bean
+    @ConditionalOnProperty(
+            name = &quot;market.rfq.enabled&quot;, havingValue = &quot;true&quot;)
+    public LeaseManager rfqLeaseManager() {
+<span class="nc" id="L209">        return new InMemoryLeaseManager();</span>
+    }
+
+    /// Creates the market data lease manager.
+    ///
+    /// @return market data lease manager
+    @Bean
+    public LeaseManager marketDataLeaseManager() {
+<span class="nc" id="L217">        return new InMemoryLeaseManager();</span>
+    }
+
+    /// Embedded sequencer counter for Topology B/C.
+    ///
+    /// @return embedded sequencer
+    @Bean
+    public EmbeddedSequencer embeddedSequencer() {
+<span class="nc" id="L225">        return new EmbeddedSequencer();</span>
+    }
+
+    /// Event log tailer supplier for session-layer catch-up reads.
+    ///
+    /// Opens a Chronicle Queue at `persistence.eventLogPath` and
+    /// creates a tailer positioned at the requested index. Used by
+    /// `EventLogCatchUpReader` to rebuild session state on startup.
+    ///
+    /// @param props market properties
+    /// @return event log tailer supplier
+    @Bean
+    @ConditionalOnProperty(
+            name = &quot;market.persistence.enabled&quot;,
+            havingValue = &quot;true&quot;)
+    public EventLogTailerSupplier eventLogTailerSupplier(
+            final MarketProperties props) {
+<span class="nc" id="L242">        String eventLogPath = props.persistence().eventLogPath();</span>
+<span class="nc" id="L243">        return position -&gt; {</span>
+<span class="nc" id="L244">            ChronicleQueue queue = ChronicleQueue.singleBuilder(</span>
+<span class="nc" id="L245">                            Path.of(eventLogPath))</span>
+<span class="nc" id="L246">                    .rollCycle(LegacyRollCycles.DAILY)</span>
+<span class="nc" id="L247">                    .build();</span>
+<span class="nc" id="L248">            ExcerptTailer tailer = queue.createTailer();</span>
+<span class="nc bnc" id="L249" title="All 2 branches missed.">            if (position &gt; 0) {</span>
+<span class="nc" id="L250">                tailer.moveToIndex(position);</span>
+            }
+<span class="nc" id="L252">            return new ChronicleQueueEventLogTailer(tailer);</span>
+        };
+    }
+
+    /// Event log relay server for Topology C remote consumers.
+    /// Streams event log entries over TCP to session-layer instances
+    /// on remote machines.
+    ///
+    /// Opens its own Chronicle Queue reader at the same event log
+    /// path used by `EventLogWriter`.
+    ///
+    /// @param props market properties
+    /// @return event log relay server
+    @Bean(initMethod = &quot;start&quot;, destroyMethod = &quot;stop&quot;)
+    @ConditionalOnProperty(
+            name = &quot;market.persistence.enabled&quot;,
+            havingValue = &quot;true&quot;)
+    public EventLogRelayServer eventLogRelayServer(
+            final MarketProperties props) {
+<span class="nc" id="L271">        String eventLogPath = props.persistence().eventLogPath();</span>
+<span class="nc" id="L272">        ChronicleQueue relayQueue = ChronicleQueue.singleBuilder(</span>
+<span class="nc" id="L273">                        Path.of(eventLogPath))</span>
+<span class="nc" id="L274">                .rollCycle(LegacyRollCycles.DAILY)</span>
+<span class="nc" id="L275">                .readOnly(true)</span>
+<span class="nc" id="L276">                .build();</span>
+<span class="nc" id="L277">        int relayPort = 0; // bind to a free port</span>
+<span class="nc" id="L278">        return new EventLogRelayServer(</span>
+                relayPort,
+                relayQueue,
+<span class="nc" id="L281">                (host, port) -&gt; log.info(</span>
+                        &quot;Event log relay published at {}:{}&quot;,
+<span class="nc" id="L283">                        host, port));</span>
+    }
+
+    /// Chronicle Queue adapter implementing `EventLogTailer` for
+    /// Topology B local reads. Wraps a Chronicle Queue
+    /// `ExcerptTailer` and decodes raw event log entries into
+    /// `MatchingEvent` instances.
+    ///
+    /// Package-private -- only used by the tailer supplier lambda.
+    static final class ChronicleQueueEventLogTailer
+            implements EventLogTailer {
+
+        private final ExcerptTailer tailer;
+<span class="nc" id="L296">        private final MutableMatchingEvent reusableEvent =</span>
+                new MutableMatchingEvent();
+        private long position;
+
+<span class="nc" id="L300">        ChronicleQueueEventLogTailer(final ExcerptTailer tailerArg) {</span>
+<span class="nc" id="L301">            this.tailer = tailerArg;</span>
+<span class="nc" id="L302">        }</span>
+
+        @Override
+        public @Nullable MatchingEvent poll() {
+<span class="nc" id="L306">            try (var dc = tailer.readingDocument()) {</span>
+<span class="nc bnc" id="L307" title="All 4 branches missed.">                if (!dc.isPresent() || dc.wire() == null) {</span>
+<span class="nc" id="L308">                    return null;</span>
+                }
+<span class="nc" id="L310">                Bytes&lt;?&gt; bytes =</span>
+<span class="nc" id="L311">                        dc.wire().bytes();</span>
+<span class="nc bnc" id="L312" title="All 2 branches missed.">                if (bytes.readRemaining() == 0) {</span>
+<span class="nc" id="L313">                    return null;</span>
+                }
+<span class="nc" id="L315">                reusableEvent.reset();</span>
+<span class="nc" id="L316">                reusableEvent.eventType(bytes.readInt());</span>
+<span class="nc" id="L317">                reusableEvent.orderId(bytes.readLong());</span>
+<span class="nc" id="L318">                reusableEvent.execType(bytes.readInt());</span>
+<span class="nc" id="L319">                reusableEvent.fillPrice(bytes.readLong());</span>
+<span class="nc" id="L320">                reusableEvent.fillQuantity(bytes.readLong());</span>
+<span class="nc" id="L321">                reusableEvent.leavesQuantity(bytes.readLong());</span>
+<span class="nc" id="L322">                reusableEvent.cumulativeQuantity(</span>
+<span class="nc" id="L323">                        bytes.readLong());</span>
+<span class="nc" id="L324">                reusableEvent.eventSeqNo(bytes.readLong());</span>
+<span class="nc" id="L325">                reusableEvent.receiptTimestampNs(</span>
+<span class="nc" id="L326">                        bytes.readLong());</span>
+<span class="nc" id="L327">                reusableEvent.executionTimestampNs(</span>
+<span class="nc" id="L328">                        bytes.readLong());</span>
+<span class="nc" id="L329">                position = dc.index();</span>
+<span class="nc" id="L330">                return reusableEvent;</span>
+<span class="nc bnc" id="L331" title="All 4 branches missed.">            }</span>
+        }
+
+        @Override
+        public long currentPosition() {
+<span class="nc" id="L336">            return position;</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

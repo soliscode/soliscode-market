@@ -1,0 +1,37 @@
+package com.soliscode.market.api.features;
+
+/// Session-layer features. Affect FIX session lifecycle, not order flow.
+///
+/// See `docs/system-design/features/034-feature-catalog/requirements.md` §2.12.
+public enum SessionLayerFeature implements CatalogValue {
+    /// `ResendRequest (35=2)` gap-fill support.
+    RESEND_REQUEST(FeatureStatus.implemented()),
+    /// Cancel-on-Disconnect venue capability. Per-session opt-in remains
+    /// in `market.sessions[].cancel-on-disconnect`.
+    CANCEL_ON_DISCONNECT(FeatureStatus.implemented()),
+    /// Whether more than one FIX session may share a `firm-id`.
+    MULTI_SESSION_PER_FIRM(FeatureStatus.implemented()),
+    /// Password expiry / rotation policy.
+    PASSWORD_EXPIRY(new FeatureStatus.Unimplemented("T-0034")),
+    /// TLS on FIX listener — capability flag; cert config remains in
+    /// `server.ssl.*`.
+    TLS(new FeatureStatus.Unimplemented("T-0034")),
+    /// FIXT.1.1 logon negotiation.
+    FIXT_1_1(new FeatureStatus.Unimplemented("T-0034"));
+
+    private final FeatureStatus status;
+
+    SessionLayerFeature(final FeatureStatus statusArg) {
+        this.status = statusArg;
+    }
+
+    @Override
+    public FeatureStatus status() {
+        return status;
+    }
+
+    @Override
+    public FeatureCategory category() {
+        return FeatureCategory.SESSION_LAYER;
+    }
+}

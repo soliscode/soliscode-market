@@ -1,0 +1,270 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>EtcdTestHarness.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test.etcd</a> &gt; <span class="el_source">EtcdTestHarness.java</span></div><h1>EtcdTestHarness.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test.etcd;
+
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.locks.LockSupport;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import io.etcd.jetcd.Client;
+
+/// T-0082 bare-process etcd test harness.
+///
+/// Provides a reliable, low-overhead path for tests that need to exercise
+/// real etcd CAS, watch streams, and lease semantics. Spawns a local
+/// `etcd` binary as a child `ProcessBuilder` process bound to ephemeral
+/// 127.0.0.1 ports; waits on the etcd HTTP `/health` endpoint before
+/// returning; SIGTERMs the process at teardown with a grace window before
+/// escalating to SIGKILL.
+///
+/// **Usage**:
+/// ```java
+/// try (var handle = EtcdTestHarness.start()) {
+///     Client client = handle.client();
+///     // ... test code ...
+/// }
+/// ```
+///
+/// **Skipping when etcd is unavailable**: the harness probes `$PATH` and
+/// the conventional Homebrew install paths (`/usr/local/bin/etcd`,
+/// `/opt/homebrew/bin/etcd`) for the etcd binary. When none is found,
+/// [#findBinary()] returns empty; tests should consult
+/// [#isAvailable()] from a JUnit 5 `@EnabledIf` / `Assumptions.assumeTrue`
+/// guard rather than failing the build. The expectation is that
+/// developers install etcd via `brew install etcd` (macOS) /
+/// `apt install etcd-server` (Debian/Ubuntu); CI runners install in their
+/// workflow setup step.
+///
+/// **Why not Testcontainers**: T-0081 spike's IT hung 37 minutes on
+/// Docker daemon during Testcontainers startup. Bare-process avoids
+/// Docker daemon dependency entirely and matches the production
+/// orchestrator's own primitive (ADR-026 — bare JVMs, no containers).
+public final class EtcdTestHarness {
+
+<span class="nc" id="L55">    private static final Logger log = LoggerFactory.getLogger(EtcdTestHarness.class);</span>
+
+<span class="nc" id="L57">    private static final List&lt;String&gt; FALLBACK_BINARY_PATHS = List.of(</span>
+        &quot;/usr/local/bin/etcd&quot;,
+        &quot;/opt/homebrew/bin/etcd&quot;,
+        &quot;/usr/bin/etcd&quot;);
+
+<span class="nc" id="L62">    private static final Duration HEALTH_TIMEOUT = Duration.ofSeconds(10);</span>
+<span class="nc" id="L63">    private static final Duration HEALTH_POLL_INTERVAL = Duration.ofMillis(50);</span>
+<span class="nc" id="L64">    private static final Duration SIGTERM_GRACE = Duration.ofSeconds(5);</span>
+
+    private EtcdTestHarness() {}
+
+    /// Resolves the etcd binary. Returns empty if none is found.
+    public static Optional&lt;Path&gt; findBinary() {
+<span class="nc" id="L70">        String pathEnv = System.getenv(&quot;PATH&quot;);</span>
+<span class="nc bnc" id="L71" title="All 2 branches missed.">        if (pathEnv != null) {</span>
+<span class="nc bnc" id="L72" title="All 2 branches missed.">            for (String dir : pathEnv.split(java.io.File.pathSeparator)) {</span>
+<span class="nc bnc" id="L73" title="All 2 branches missed.">                if (dir.isEmpty()) {</span>
+<span class="nc" id="L74">                    continue;</span>
+                }
+<span class="nc" id="L76">                Path candidate = Path.of(dir, &quot;etcd&quot;);</span>
+<span class="nc bnc" id="L77" title="All 2 branches missed.">                if (Files.isExecutable(candidate)) {</span>
+<span class="nc" id="L78">                    return Optional.of(candidate);</span>
+                }
+            }
+        }
+<span class="nc bnc" id="L82" title="All 2 branches missed.">        for (String path : FALLBACK_BINARY_PATHS) {</span>
+<span class="nc" id="L83">            Path candidate = Path.of(path);</span>
+<span class="nc bnc" id="L84" title="All 2 branches missed.">            if (Files.isExecutable(candidate)) {</span>
+<span class="nc" id="L85">                return Optional.of(candidate);</span>
+            }
+<span class="nc" id="L87">        }</span>
+<span class="nc" id="L88">        return Optional.empty();</span>
+    }
+
+    /// Returns true if the etcd binary is available — call from test
+    /// assumptions or `@EnabledIf` guards so the test skips cleanly when
+    /// etcd isn't installed.
+    public static boolean isAvailable() {
+<span class="nc" id="L95">        return findBinary().isPresent();</span>
+    }
+
+    /// Starts a single-node etcd on ephemeral 127.0.0.1 ports. Blocks
+    /// until the etcd `/health` endpoint reports `{&quot;health&quot;:&quot;true&quot;}` or
+    /// throws after [#HEALTH_TIMEOUT].
+    public static Handle start() {
+<span class="nc" id="L102">        Path binary = findBinary().orElseThrow(() -&gt;</span>
+<span class="nc" id="L103">            new IllegalStateException(</span>
+                &quot;etcd binary not found on $PATH or in /usr/local/bin /opt/homebrew/bin /usr/bin. &quot;
+                + &quot;Install via 'brew install etcd' (macOS) or 'apt install etcd-server' (Debian/Ubuntu). &quot;
+                + &quot;Use EtcdTestHarness.isAvailable() in test guards to skip cleanly.&quot;));
+
+        int clientPort;
+        int peerPort;
+<span class="nc" id="L110">        try (ServerSocket s1 = new ServerSocket(0); ServerSocket s2 = new ServerSocket(0)) {</span>
+<span class="nc" id="L111">            clientPort = s1.getLocalPort();</span>
+<span class="nc" id="L112">            peerPort = s2.getLocalPort();</span>
+<span class="nc" id="L113">        } catch (IOException e) {</span>
+<span class="nc" id="L114">            throw new RuntimeException(&quot;Failed to allocate ephemeral ports for etcd&quot;, e);</span>
+<span class="nc" id="L115">        }</span>
+
+        Path dataDir;
+        try {
+<span class="nc" id="L119">            dataDir = Files.createTempDirectory(&quot;etcd-test-&quot; + UUID.randomUUID());</span>
+<span class="nc" id="L120">        } catch (IOException e) {</span>
+<span class="nc" id="L121">            throw new RuntimeException(&quot;Failed to create etcd data dir&quot;, e);</span>
+<span class="nc" id="L122">        }</span>
+
+<span class="nc" id="L124">        String clientUrl = &quot;http://127.0.0.1:&quot; + clientPort;</span>
+<span class="nc" id="L125">        String peerUrl = &quot;http://127.0.0.1:&quot; + peerPort;</span>
+
+<span class="nc" id="L127">        ProcessBuilder pb = new ProcessBuilder(</span>
+<span class="nc" id="L128">            binary.toString(),</span>
+            &quot;--name=test-node&quot;,
+            &quot;--data-dir=&quot; + dataDir,
+            &quot;--listen-client-urls=&quot; + clientUrl,
+            &quot;--advertise-client-urls=&quot; + clientUrl,
+            &quot;--listen-peer-urls=&quot; + peerUrl,
+            &quot;--initial-advertise-peer-urls=&quot; + peerUrl,
+            &quot;--initial-cluster=test-node=&quot; + peerUrl,
+            &quot;--logger=zap&quot;,
+            &quot;--log-level=warn&quot;);
+<span class="nc" id="L138">        pb.redirectErrorStream(true);</span>
+<span class="nc" id="L139">        pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);</span>
+
+        Process process;
+        try {
+<span class="nc" id="L143">            process = pb.start();</span>
+<span class="nc" id="L144">        } catch (IOException e) {</span>
+<span class="nc" id="L145">            throw new RuntimeException(&quot;Failed to start etcd at &quot; + binary, e);</span>
+<span class="nc" id="L146">        }</span>
+
+<span class="nc" id="L148">        waitForHealth(clientUrl, process);</span>
+
+<span class="nc" id="L150">        Client client = Client.builder()</span>
+<span class="nc" id="L151">            .endpoints(clientUrl)</span>
+<span class="nc" id="L152">            .build();</span>
+
+<span class="nc" id="L154">        log.info(&quot;EtcdTestHarness started: pid={} client={} peer={} dataDir={}&quot;,</span>
+<span class="nc" id="L155">            process.pid(), clientUrl, peerUrl, dataDir);</span>
+
+<span class="nc" id="L157">        return new Handle(process, client, clientUrl, dataDir);</span>
+    }
+
+    private static void waitForHealth(final String clientUrl, final Process process) {
+<span class="nc" id="L161">        HttpClient http = HttpClient.newBuilder()</span>
+<span class="nc" id="L162">            .connectTimeout(Duration.ofMillis(200))</span>
+<span class="nc" id="L163">            .build();</span>
+<span class="nc" id="L164">        long deadline = System.nanoTime() + HEALTH_TIMEOUT.toNanos();</span>
+<span class="nc" id="L165">        Throwable lastError = null;</span>
+<span class="nc bnc" id="L166" title="All 2 branches missed.">        while (System.nanoTime() &lt; deadline) {</span>
+<span class="nc bnc" id="L167" title="All 2 branches missed.">            if (!process.isAlive()) {</span>
+<span class="nc" id="L168">                throw new RuntimeException(</span>
+<span class="nc" id="L169">                    &quot;etcd exited with code &quot; + process.exitValue()</span>
+                    + &quot; before reporting healthy&quot;);
+            }
+            try {
+<span class="nc" id="L173">                HttpResponse&lt;String&gt; resp = http.send(</span>
+<span class="nc" id="L174">                    HttpRequest.newBuilder(URI.create(clientUrl + &quot;/health&quot;))</span>
+<span class="nc" id="L175">                        .timeout(Duration.ofMillis(500))</span>
+<span class="nc" id="L176">                        .GET()</span>
+<span class="nc" id="L177">                        .build(),</span>
+<span class="nc" id="L178">                    HttpResponse.BodyHandlers.ofString());</span>
+<span class="nc bnc" id="L179" title="All 2 branches missed.">                if (resp.statusCode() == 200</span>
+<span class="nc bnc" id="L180" title="All 2 branches missed.">                        &amp;&amp; resp.body().contains(&quot;\&quot;health\&quot;:\&quot;true\&quot;&quot;)) {</span>
+<span class="nc" id="L181">                    return;</span>
+                }
+<span class="nc" id="L183">                lastError = new RuntimeException(</span>
+<span class="nc" id="L184">                    &quot;/health returned &quot; + resp.statusCode() + &quot; body=&quot; + resp.body());</span>
+<span class="nc" id="L185">            } catch (Exception e) {</span>
+<span class="nc" id="L186">                lastError = e;</span>
+<span class="nc" id="L187">            }</span>
+<span class="nc" id="L188">            LockSupport.parkNanos(HEALTH_POLL_INTERVAL.toNanos());</span>
+        }
+<span class="nc" id="L190">        process.destroy();</span>
+<span class="nc" id="L191">        throw new RuntimeException(</span>
+            &quot;etcd did not report healthy within &quot; + HEALTH_TIMEOUT
+            + &quot; (lastError=&quot; + lastError + &quot;)&quot;, lastError);
+    }
+
+    /// Active harness instance. Implements [AutoCloseable] for use with
+    /// try-with-resources.
+    public static final class Handle implements AutoCloseable {
+
+        private final Process process;
+        private final Client client;
+        private final String clientUrl;
+        private final Path dataDir;
+
+        private Handle(final Process processArg, final Client clientArg, final String clientUrlArg,
+<span class="nc" id="L206">                       final Path dataDirArg) {</span>
+<span class="nc" id="L207">            this.process = processArg;</span>
+<span class="nc" id="L208">            this.client = clientArg;</span>
+<span class="nc" id="L209">            this.clientUrl = clientUrlArg;</span>
+<span class="nc" id="L210">            this.dataDir = dataDirArg;</span>
+<span class="nc" id="L211">        }</span>
+
+        /// Returns the jetcd `Client` configured to talk to this harness'
+        /// etcd. The handle owns the client; do not close it independently
+        /// of [#close()].
+        public Client client() {
+<span class="nc" id="L217">            return client;</span>
+        }
+
+        /// Client URL the etcd is listening on (e.g. `http://127.0.0.1:38291`).
+        public String clientUrl() {
+<span class="nc" id="L222">            return clientUrl;</span>
+        }
+
+        public long pid() {
+<span class="nc" id="L226">            return process.pid();</span>
+        }
+
+        @Override
+        public void close() {
+            try {
+<span class="nc" id="L232">                client.close();</span>
+<span class="nc" id="L233">            } catch (Exception e) {</span>
+<span class="nc" id="L234">                log.warn(&quot;Error closing jetcd client: {}&quot;, e.getMessage());</span>
+<span class="nc" id="L235">            }</span>
+<span class="nc bnc" id="L236" title="All 2 branches missed.">            if (process.isAlive()) {</span>
+<span class="nc" id="L237">                process.destroy();</span>
+                try {
+<span class="nc bnc" id="L239" title="All 2 branches missed.">                    if (!process.waitFor(SIGTERM_GRACE.toMillis(),</span>
+                            java.util.concurrent.TimeUnit.MILLISECONDS)) {
+<span class="nc" id="L241">                        log.warn(&quot;etcd pid={} did not exit within {} after SIGTERM; sending SIGKILL&quot;,</span>
+<span class="nc" id="L242">                            process.pid(), SIGTERM_GRACE);</span>
+<span class="nc" id="L243">                        process.destroyForcibly();</span>
+<span class="nc" id="L244">                        process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);</span>
+                    }
+<span class="nc" id="L246">                } catch (InterruptedException e) {</span>
+<span class="nc" id="L247">                    Thread.currentThread().interrupt();</span>
+<span class="nc" id="L248">                    process.destroyForcibly();</span>
+<span class="nc" id="L249">                }</span>
+            }
+<span class="nc" id="L251">            deleteDataDir(dataDir);</span>
+<span class="nc" id="L252">            log.info(&quot;EtcdTestHarness stopped: pid={} dataDir={}&quot;, process.pid(), dataDir);</span>
+<span class="nc" id="L253">        }</span>
+
+        private static void deleteDataDir(final Path dir) {
+<span class="nc bnc" id="L256" title="All 2 branches missed.">            if (!Files.exists(dir)) {</span>
+<span class="nc" id="L257">                return;</span>
+            }
+<span class="nc" id="L259">            try (var paths = Files.walk(dir)) {</span>
+<span class="nc" id="L260">                paths.sorted(java.util.Comparator.reverseOrder())</span>
+<span class="nc" id="L261">                    .forEach(p -&gt; {</span>
+<span class="nc" id="L262">                        try { Files.deleteIfExists(p); } catch (IOException ignored) { }</span>
+<span class="nc" id="L263">                    });</span>
+<span class="nc" id="L264">            } catch (IOException e) {</span>
+<span class="nc" id="L265">                log.warn(&quot;Failed to clean up etcd data dir {}: {}&quot;, dir, e.getMessage());</span>
+<span class="nc" id="L266">            }</span>
+<span class="nc" id="L267">        }</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,44 @@
+package com.soliscode.market.api;
+
+/// A dealer quote within an RFQ session. Used by QuoteSelectionStrategy.
+///
+/// This is a value holder passed to strategy implementations. The concrete
+/// mutable implementation lives in market-rfq (QuoteEntry). This interface allows
+/// market-api strategies to operate without a compile-time dependency on market-rfq.
+public interface Quote {
+
+    /// Quote identity.
+    ///
+    /// @return the quote ID
+    long quoteId();
+
+    /// Dealer session identity (may be anonymized in presentation).
+    ///
+    /// @return the dealer session ID
+    int dealerSessionId();
+
+    /// Bid price; fixed-point x 10,000; 0 if not quoted.
+    ///
+    /// @return the bid price, or 0
+    long bidPrice();
+
+    /// Ask price; fixed-point x 10,000; 0 if not quoted.
+    ///
+    /// @return the ask price, or 0
+    long askPrice();
+
+    /// Quoted quantity.
+    ///
+    /// @return the quantity
+    long quantity();
+
+    /// Quote type: 0=Indicative, 1=Tradeable.
+    ///
+    /// @return the quote type
+    int quoteType();
+
+    /// Quote expiry epoch milliseconds; `Long.MAX_VALUE` if no expiry.
+    ///
+    /// @return the expiry timestamp in epoch milliseconds
+    long validUntilEpochMs();
+}

@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>OrderCancelRequestBuilder.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test.fix.builder</a> &gt; <span class="el_source">OrderCancelRequestBuilder.java</span></div><h1>OrderCancelRequestBuilder.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test.fix.builder;
+
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+
+import org.jspecify.annotations.Nullable;
+
+import quickfix.field.ClOrdID;
+import quickfix.field.OrigClOrdID;
+import quickfix.field.Side;
+import quickfix.field.Symbol;
+import quickfix.field.TransactTime;
+import quickfix.fix44.OrderCancelRequest;
+
+/// Fluent builder for FIX 4.4 OrderCancelRequest (35=F) messages.
+public final class OrderCancelRequestBuilder {
+
+<span class="nc" id="L18">    private String origClOrdId = &quot;&quot;;</span>
+<span class="nc" id="L19">    private String clOrdId = &quot;&quot;;</span>
+<span class="nc" id="L20">    private String symbol = &quot;&quot;;</span>
+    private char side;
+    private @Nullable LocalDateTime transactTime;
+
+<span class="nc" id="L24">    private OrderCancelRequestBuilder() {}</span>
+
+    /// Creates a new builder instance.
+    ///
+    /// @return a new builder
+    public static OrderCancelRequestBuilder create() {
+<span class="nc" id="L30">        return new OrderCancelRequestBuilder();</span>
+    }
+
+    /// Sets the OrigClOrdID (tag 41).
+    ///
+    /// @param value the original client order ID
+    /// @return this builder for chaining
+    public OrderCancelRequestBuilder origClOrdId(final String value) {
+<span class="nc" id="L38">        this.origClOrdId = value;</span>
+<span class="nc" id="L39">        return this;</span>
+    }
+
+    /// Sets the ClOrdID (tag 11).
+    ///
+    /// @param value the new client order ID for the cancel
+    /// @return this builder for chaining
+    public OrderCancelRequestBuilder clOrdId(final String value) {
+<span class="nc" id="L47">        this.clOrdId = value;</span>
+<span class="nc" id="L48">        return this;</span>
+    }
+
+    /// Sets the Symbol (tag 55).
+    ///
+    /// @param value the instrument symbol
+    /// @return this builder for chaining
+    public OrderCancelRequestBuilder symbol(final String value) {
+<span class="nc" id="L56">        this.symbol = value;</span>
+<span class="nc" id="L57">        return this;</span>
+    }
+
+    /// Sets the Side (tag 54).
+    ///
+    /// @param value the order side character
+    /// @return this builder for chaining
+    public OrderCancelRequestBuilder side(final char value) {
+<span class="nc" id="L65">        this.side = value;</span>
+<span class="nc" id="L66">        return this;</span>
+    }
+
+    /// Sets the TransactTime (tag 60).
+    ///
+    /// @param value the transaction time
+    /// @return this builder for chaining
+    public OrderCancelRequestBuilder transactTime(final LocalDateTime value) {
+<span class="nc" id="L74">        this.transactTime = value;</span>
+<span class="nc" id="L75">        return this;</span>
+    }
+
+    /// Builds the OrderCancelRequest FIX message.
+    ///
+    /// @return a well-formed OrderCancelRequest message
+    public OrderCancelRequest build() {
+<span class="nc" id="L82">        OrderCancelRequest ocr = new OrderCancelRequest();</span>
+<span class="nc" id="L83">        ocr.set(new OrigClOrdID(origClOrdId));</span>
+<span class="nc" id="L84">        ocr.set(new ClOrdID(clOrdId));</span>
+<span class="nc" id="L85">        ocr.set(new Symbol(symbol));</span>
+<span class="nc" id="L86">        ocr.set(new Side(side));</span>
+
+<span class="nc bnc" id="L88" title="All 2 branches missed.">        LocalDateTime tt = transactTime != null</span>
+<span class="nc" id="L89">            ? transactTime</span>
+<span class="nc" id="L90">            : LocalDateTime.now(ZoneOffset.UTC);</span>
+<span class="nc" id="L91">        ocr.set(new TransactTime(tt));</span>
+
+<span class="nc" id="L93">        return ocr;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

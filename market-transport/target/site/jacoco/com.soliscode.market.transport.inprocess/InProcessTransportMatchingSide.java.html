@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>InProcessTransportMatchingSide.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-transport</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.transport.inprocess</a> &gt; <span class="el_source">InProcessTransportMatchingSide.java</span></div><h1>InProcessTransportMatchingSide.java</h1><pre class="source lang-java linenums">package com.soliscode.market.transport.inprocess;
+
+import java.util.function.Consumer;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.Transport;
+
+/// Adapter that presents the matching-engine (consumer) view of an
+/// `InProcessTransport`.
+///
+/// The `Transport` interface is session-oriented: `send(C)`
+/// enqueues commands, `drain(Consumer E)` reads events. The matching
+/// engine needs the inverse: drain commands and send events.
+///
+/// This adapter wraps the concrete `InProcessTransport` methods
+/// (`drainCommands`, `sendEvent`, `pollCommand`) behind
+/// the generic `Transport` interface using raw-typed delegation to
+/// avoid generic cast issues at runtime.
+///
+/// @param &lt;C&gt; command type
+/// @param &lt;E&gt; event type
+public class InProcessTransportMatchingSide&lt;C, E&gt;
+        implements Transport&lt;C, E&gt; {
+
+    private final InProcessTransport&lt;C, E&gt; delegate;
+
+    /// Creates a matching-side adapter for the given transport.
+    ///
+    /// @param delegateArg the underlying in-process transport
+    public InProcessTransportMatchingSide(
+<span class="nc" id="L32">            final InProcessTransport&lt;C, E&gt; delegateArg) {</span>
+<span class="nc" id="L33">        this.delegate = delegateArg;</span>
+<span class="nc" id="L34">    }</span>
+
+    /// Matching engine &quot;send&quot; = place event on event queue.
+    /// At runtime the argument is a MatchingEvent routed back to session.
+    @Override
+    @SuppressWarnings({&quot;unchecked&quot;, &quot;rawtypes&quot;})
+    public boolean send(final C command) {
+        // command is actually a MatchingEvent at the call site (type-erased)
+<span class="nc" id="L42">        return ((InProcessTransport) delegate).sendEvent(command);</span>
+    }
+
+    /// Matching engine &quot;poll&quot; = read next command from command queue.
+    @Override
+    @SuppressWarnings({&quot;unchecked&quot;, &quot;rawtypes&quot;})
+    public @Nullable E poll() {
+<span class="nc" id="L49">        return (E) ((InProcessTransport) delegate).pollCommand();</span>
+    }
+
+    /// Matching engine &quot;drain&quot; = drain commands from command queue.
+    /// The handler receives MatchingCommand objects from the queue.
+    @Override
+    @SuppressWarnings({&quot;unchecked&quot;, &quot;rawtypes&quot;})
+    public int drain(final Consumer&lt;E&gt; handler, final int limit) {
+<span class="nc" id="L57">        return ((InProcessTransport) delegate)</span>
+<span class="nc" id="L58">                .drainCommands((Consumer) handler, limit);</span>
+    }
+
+    @Override
+    public void close() {
+<span class="nc" id="L63">        delegate.close();</span>
+<span class="nc" id="L64">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

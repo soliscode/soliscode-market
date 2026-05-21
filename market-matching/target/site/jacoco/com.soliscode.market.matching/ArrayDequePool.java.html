@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ArrayDequePool.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-matching</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.matching</a> &gt; <span class="el_source">ArrayDequePool.java</span></div><h1>ArrayDequePool.java</h1><pre class="source lang-java linenums">package com.soliscode.market.matching;
+
+import java.util.ArrayDeque;
+
+import org.jspecify.annotations.Nullable;
+
+/// Fixed-size pool of pre-allocated `ArrayDeque` instances.
+///
+/// Used by `OrderBook` and `StopList` to avoid allocating new deques
+/// when a new price level is created. No heap allocation after construction.
+///
+/// Thread safety: NOT thread-safe. Single-threaded access guaranteed by the
+/// owning `InstrumentProcessor`.
+///
+/// @param &lt;E&gt; the element type of the deques
+public final class ArrayDequePool&lt;E&gt; {
+
+    @SuppressWarnings(&quot;unchecked&quot;)
+    private final ArrayDeque&lt;E&gt;[] pool;
+    private int freeHead;
+
+    /// Creates a pool of pre-allocated `ArrayDeque` instances.
+    ///
+    /// @param capacity number of deques to pre-allocate; must be positive
+    /// @param initialDequeSize initial capacity hint for each `ArrayDeque`
+    @SuppressWarnings(&quot;unchecked&quot;)
+<span class="fc" id="L27">    public ArrayDequePool(final int capacity, final int initialDequeSize) {</span>
+<span class="fc bfc" id="L28" title="All 2 branches covered.">        if (capacity &lt;= 0) {</span>
+<span class="fc" id="L29">            throw new IllegalArgumentException(&quot;Capacity must be positive: &quot; + capacity);</span>
+        }
+<span class="fc" id="L31">        pool = new ArrayDeque[capacity];</span>
+<span class="fc bfc" id="L32" title="All 2 branches covered.">        for (int i = 0; i &lt; capacity; i++) {</span>
+<span class="fc" id="L33">            pool[i] = new ArrayDeque&lt;&gt;(initialDequeSize);</span>
+        }
+<span class="fc" id="L35">        freeHead = 0;</span>
+<span class="fc" id="L36">    }</span>
+
+    /// Claims an empty `ArrayDeque` from the pool.
+    ///
+    /// @return an empty deque, or `null` if the pool is exhausted
+    public @Nullable ArrayDeque&lt;E&gt; claim() {
+<span class="fc bfc" id="L42" title="All 2 branches covered.">        if (freeHead &gt;= pool.length) {</span>
+<span class="fc" id="L43">            return null;</span>
+        }
+<span class="fc" id="L45">        return pool[freeHead++];</span>
+    }
+
+    /// Returns an empty `ArrayDeque` to the pool. The caller must clear the deque before returning.
+    ///
+    /// @param deque the deque to release; must be empty
+    public void release(final ArrayDeque&lt;E&gt; deque) {
+<span class="fc" id="L52">        pool[--freeHead] = deque;</span>
+<span class="fc" id="L53">    }</span>
+
+    /// Returns the total pool capacity.
+    ///
+    /// @return the total number of deques in this pool
+    public int capacity() {
+<span class="fc" id="L59">        return pool.length;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

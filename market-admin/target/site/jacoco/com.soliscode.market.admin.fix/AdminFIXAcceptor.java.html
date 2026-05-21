@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminFIXAcceptor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-admin</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.admin.fix</a> &gt; <span class="el_source">AdminFIXAcceptor.java</span></div><h1>AdminFIXAcceptor.java</h1><pre class="source lang-java linenums">package com.soliscode.market.admin.fix;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.admin.AdminProperties;
+
+import quickfix.Application;
+import quickfix.ConfigError;
+import quickfix.DefaultMessageFactory;
+import quickfix.Dictionary;
+import quickfix.DoNotSend;
+import quickfix.FieldNotFound;
+import quickfix.IncorrectDataFormat;
+import quickfix.IncorrectTagValue;
+import quickfix.MemoryStoreFactory;
+import quickfix.Message;
+import quickfix.RejectLogon;
+import quickfix.SessionID;
+import quickfix.SessionSettings;
+import quickfix.ThreadedSocketAcceptor;
+import quickfix.UnsupportedMessageType;
+import quickfix.field.MsgType;
+import quickfix.field.SenderCompID;
+import quickfix.field.TargetCompID;
+
+/// Manages the QuickFIX/J ThreadedSocketAcceptor lifecycle for the admin FIX port.
+///
+/// Validates Logon CompIDs via AdminCompIdValidator. No Spring annotations;
+/// instantiated by AdminConfiguration in market-app.
+public class AdminFIXAcceptor implements Application {
+
+<span class="nc" id="L34">    private static final Logger log = LoggerFactory.getLogger(AdminFIXAcceptor.class);</span>
+
+    private volatile @Nullable ThreadedSocketAcceptor acceptor;    // null before start()
+    private final AdminFIXHandler handler;
+    private final AdminCompIdValidator compIdValidator;
+    private final AdminProperties properties;
+
+    /// Creates the FIX acceptor with the given handler and validator.
+    ///
+    /// @param handlerArg processes cracked FIX messages
+    /// @param compIdValidatorArg validates Logon CompID pairs
+    /// @param propertiesArg admin configuration properties
+    public AdminFIXAcceptor(
+            final AdminFIXHandler handlerArg,
+            final AdminCompIdValidator compIdValidatorArg,
+<span class="nc" id="L49">            final AdminProperties propertiesArg) {</span>
+<span class="nc" id="L50">        this.handler = handlerArg;</span>
+<span class="nc" id="L51">        this.compIdValidator = compIdValidatorArg;</span>
+<span class="nc" id="L52">        this.properties = propertiesArg;</span>
+<span class="nc" id="L53">    }</span>
+
+    /// Creates and starts the QFJ ThreadedSocketAcceptor on market.admin.fix.port.
+    /// Called by AdminConfiguration @Bean with initMethod.
+    public void start() {
+        try {
+<span class="nc" id="L59">            SessionSettings settings = buildSessionSettings();</span>
+<span class="nc" id="L60">            acceptor = new ThreadedSocketAcceptor(this, new MemoryStoreFactory(),</span>
+                                                   settings, new DefaultMessageFactory());
+<span class="nc" id="L62">            acceptor.start();</span>
+<span class="nc" id="L63">            log.info(&quot;AdminFIXAcceptor started on port {}&quot;, properties.fix().port());</span>
+<span class="nc" id="L64">        } catch (Exception e) {</span>
+<span class="nc" id="L65">            log.error(&quot;Failed to start AdminFIXAcceptor: {}&quot;, e.getMessage(), e);</span>
+<span class="nc" id="L66">            throw new RuntimeException(&quot;AdminFIXAcceptor startup failed&quot;, e);</span>
+<span class="nc" id="L67">        }</span>
+<span class="nc" id="L68">    }</span>
+
+    /// Stops the QFJ acceptor and releases socket resources. Idempotent.
+    /// Called by AdminConfiguration @Bean with destroyMethod.
+    public void stop() {
+<span class="nc" id="L73">        ThreadedSocketAcceptor a = this.acceptor;</span>
+<span class="nc bnc" id="L74" title="All 2 branches missed.">        if (a != null) {</span>
+<span class="nc" id="L75">            a.stop();</span>
+<span class="nc" id="L76">            this.acceptor = null;</span>
+<span class="nc" id="L77">            log.info(&quot;AdminFIXAcceptor stopped&quot;);</span>
+        }
+<span class="nc" id="L79">    }</span>
+
+    @Override
+    public void onCreate(final SessionID sessionId) {
+<span class="nc" id="L83">        log.info(&quot;Admin FIX session created: {}&quot;, sessionId);</span>
+<span class="nc" id="L84">    }</span>
+
+    @Override
+    public void onLogon(final SessionID sessionId) {
+<span class="nc" id="L88">        log.info(&quot;Admin FIX session logon: {}&quot;, sessionId);</span>
+<span class="nc" id="L89">    }</span>
+
+    @Override
+    public void onLogout(final SessionID sessionId) {
+<span class="nc" id="L93">        log.info(&quot;Admin FIX session logout: {}&quot;, sessionId);</span>
+<span class="nc" id="L94">    }</span>
+
+    @Override
+<span class="nc" id="L97">    public void toAdmin(final Message message, final SessionID sessionId) { /* no-op */ }</span>
+
+    @Override
+    public void fromAdmin(final Message message, final SessionID sessionId)
+            throws FieldNotFound, IncorrectDataFormat, IncorrectTagValue, RejectLogon {
+        // Validate Logon CompIDs
+<span class="nc bnc" id="L103" title="All 2 branches missed.">        if (message.getHeader().getString(MsgType.FIELD).equals(&quot;A&quot;)) {</span>
+<span class="nc" id="L104">            String senderCompId = message.getHeader().getString(SenderCompID.FIELD);</span>
+<span class="nc" id="L105">            String targetCompId = message.getHeader().getString(TargetCompID.FIELD);</span>
+<span class="nc bnc" id="L106" title="All 2 branches missed.">            if (!compIdValidator.isAuthorized(senderCompId, targetCompId)) {</span>
+<span class="nc" id="L107">                log.warn(&quot;Rejected unauthorized admin FIX Logon: sender={} target={}&quot;,</span>
+                         senderCompId, targetCompId);
+<span class="nc" id="L109">                throw new RejectLogon(&quot;Unauthorized CompID: &quot; + senderCompId);</span>
+            }
+        }
+<span class="nc" id="L112">    }</span>
+
+    @Override
+<span class="nc" id="L115">    public void toApp(final Message message, final SessionID sessionId) throws DoNotSend { /* no-op */ }</span>
+
+    @Override
+    public void fromApp(final Message message, final SessionID sessionId)
+            throws FieldNotFound, IncorrectDataFormat, IncorrectTagValue, UnsupportedMessageType {
+<span class="nc" id="L120">        handler.crack(message, sessionId);</span>
+<span class="nc" id="L121">    }</span>
+
+    private SessionSettings buildSessionSettings() throws ConfigError {
+<span class="nc" id="L124">        SessionSettings settings = new SessionSettings();</span>
+<span class="nc" id="L125">        Dictionary defaults = new Dictionary();</span>
+<span class="nc" id="L126">        defaults.setString(&quot;ConnectionType&quot;, &quot;acceptor&quot;);</span>
+<span class="nc" id="L127">        defaults.setString(&quot;SocketAcceptPort&quot;, String.valueOf(properties.fix().port()));</span>
+<span class="nc" id="L128">        defaults.setString(&quot;StartTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L129">        defaults.setString(&quot;EndTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L130">        defaults.setString(&quot;HeartBtInt&quot;, &quot;30&quot;);</span>
+<span class="nc" id="L131">        defaults.setString(&quot;BeginString&quot;, &quot;FIX.4.4&quot;);</span>
+<span class="nc" id="L132">        settings.set(defaults);</span>
+<span class="nc" id="L133">        return settings;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

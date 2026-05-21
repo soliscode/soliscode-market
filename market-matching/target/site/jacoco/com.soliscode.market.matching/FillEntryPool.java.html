@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>FillEntryPool.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-matching</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.matching</a> &gt; <span class="el_source">FillEntryPool.java</span></div><h1>FillEntryPool.java</h1><pre class="source lang-java linenums">package com.soliscode.market.matching;
+
+import org.jspecify.annotations.Nullable;
+
+/// Fixed-size array-backed pool of `FillEntry` instances.
+/// Allocation-free after construction. Single-threaded (matching thread only).
+///
+/// Pool size is governed by `market.matching.fill-entry-pool-size`
+/// (default: same as `order-state-pool-size`).
+///
+/// Thread safety: NOT thread-safe. Single-threaded access on matching thread.
+public final class FillEntryPool {
+
+    private final FillEntry[] entries;
+    private int top;
+
+    /// Creates a pool of fill entries.
+    ///
+    /// @param capacity maximum number of fill entries; must be positive
+<span class="fc" id="L20">    public FillEntryPool(final int capacity) {</span>
+<span class="fc bfc" id="L21" title="All 2 branches covered.">        if (capacity &lt;= 0) {</span>
+<span class="fc" id="L22">            throw new IllegalArgumentException(&quot;Capacity must be positive: &quot; + capacity);</span>
+        }
+<span class="fc" id="L24">        entries = new FillEntry[capacity];</span>
+<span class="fc bfc" id="L25" title="All 2 branches covered.">        for (int i = 0; i &lt; capacity; i++) {</span>
+<span class="fc" id="L26">            entries[i] = new FillEntry();</span>
+        }
+<span class="fc" id="L28">        top = capacity;</span>
+<span class="fc" id="L29">    }</span>
+
+    /// Claims a `FillEntry` from the pool.
+    ///
+    /// @return a reset entry, or `null` if exhausted
+    public @Nullable FillEntry claim() {
+<span class="fc bfc" id="L35" title="All 2 branches covered.">        if (top == 0) {</span>
+<span class="fc" id="L36">            return null;</span>
+        }
+<span class="fc" id="L38">        FillEntry e = entries[--top];</span>
+<span class="fc" id="L39">        e.reset();</span>
+<span class="fc" id="L40">        return e;</span>
+    }
+
+    /// Returns a `FillEntry` to the pool.
+    ///
+    /// @param e the entry to release
+    public void release(final FillEntry e) {
+<span class="fc" id="L47">        entries[top++] = e;</span>
+<span class="fc" id="L48">    }</span>
+
+    /// Returns the current number of free (available) entries.
+    ///
+    /// @return available entry count
+    public int available() {
+<span class="fc" id="L54">        return top;</span>
+    }
+
+    /// Returns the total pool capacity.
+    ///
+    /// @return pool capacity
+    public int capacity() {
+<span class="fc" id="L61">        return entries.length;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

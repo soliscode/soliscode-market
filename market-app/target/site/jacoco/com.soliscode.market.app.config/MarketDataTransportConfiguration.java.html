@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketDataTransportConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">MarketDataTransportConfiguration.java</span></div><h1>MarketDataTransportConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+
+import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.matching.InMemoryLeaseManager;
+
+/// Role-gated source of the market-data transport-tier beans for
+/// market-data-only JVMs (T-0091 Phase B-4 follow-on).
+///
+/// **Activation**: only when `market.topology=ROLE_DRIVEN` AND the
+/// `market-data-primary` or `market-data-standby` profile is active. Mirrors
+/// [MatchingTransportConfiguration]'s activation guard — the property guard
+/// prevents `BeanDefinitionOverrideException` with `TopologyBCConfiguration`
+/// in single-JVM mode.
+///
+/// **v1 scope**: provides `marketDataLeaseManager` for the market-data role's
+/// JVM. Real lease coordination across JVMs is the `EtcdLeaseManager` work
+/// (Topology C+).
+@Configuration
+@Profile({&quot;market-data-primary&quot;, &quot;market-data-standby&quot;})
+@ConditionalOnProperty(name = &quot;market.topology&quot;, havingValue = &quot;ROLE_DRIVEN&quot;)
+public class MarketDataTransportConfiguration {
+
+    /// Creates the market-data role transport-tier fallback configuration.
+<span class="nc" id="L29">    public MarketDataTransportConfiguration() {}</span>
+
+    /// Market-data-side lease manager. In-memory placeholder; real
+    /// cross-JVM lease coordination is `EtcdLeaseManager` (Topology C+).
+    @Bean
+    public LeaseManager marketDataLeaseManager() {
+<span class="nc" id="L35">        return new InMemoryLeaseManager();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

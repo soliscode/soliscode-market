@@ -1,0 +1,256 @@
+package com.soliscode.market.admin.config;
+
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+import jakarta.servlet.http.HttpServletRequest;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.soliscode.market.admin.AdminApiKeyFilter;
+import com.soliscode.market.api.ConfigKey;
+import com.soliscode.market.api.ConfigKeyCatalog;
+import com.soliscode.market.api.ConfigRole;
+import com.soliscode.market.api.InMemorySystemConfigService;
+import com.soliscode.market.api.Mutability;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.TakesEffect;
+import com.soliscode.market.api.Validator;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@Tag("unit")
+class AdminConfigRestControllerTest {
+
+    private static final ConfigKey<Integer> LIVE_KEY = new ConfigKey<>(
+            "test.live.key", Integer.class, 42,
+            Mutability.LIVE, TakesEffect.IMMEDIATE,
+            ConfigRole.VENUE_OPERATOR, Validator.alwaysValid());
+
+    private static final ConfigKey<Integer> DEFERRED_KEY = new ConfigKey<>(
+            "test.deferred.key", Integer.class, 10,
+            Mutability.DEFERRED_TO_SCHEDULED_EVENT, TakesEffect.AT_SCHEDULED_EVENT,
+            ConfigRole.VENUE_OPERATOR, Validator.alwaysValid());
+
+    private static final ConfigKey<Integer> IMMUTABLE_KEY = new ConfigKey<>(
+            "test.immutable.key", Integer.class, 7,
+            Mutability.IMMUTABLE, TakesEffect.IMMEDIATE,
+            ConfigRole.VENUE_OPERATOR, Validator.alwaysValid());
+
+    private InMemorySystemConfigService configService;
+    private SimpleMeterRegistry meterRegistry;
+    private AdminConfigRestController controller;
+
+    @BeforeEach
+    void setUp() {
+        configService = new InMemorySystemConfigService(null,
+                catalogOf(LIVE_KEY, DEFERRED_KEY, IMMUTABLE_KEY));
+        meterRegistry = new SimpleMeterRegistry();
+        controller = new AdminConfigRestController(configService, 100L, meterRegistry);
+    }
+
+    // ------------------------------------------------------------------
+    // GET /admin/config
+    // ------------------------------------------------------------------
+
+    @Test
+    void listConfig_returnsAllRegisteredKeys() {
+        ResponseEntity<?> response = controller.listConfig();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) response.getBody();
+        assertThat(body).containsKey("keys");
+        List<?> keys = (List<?>) body.get("keys");
+        assertThat(keys).hasSize(3);
+    }
+
+    @Test
+    @SuppressWarnings("NullAway")
+    void listConfig_entryIncludesCurrentValueAndMutability() {
+        ResponseEntity<?> response = controller.listConfig();
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> keys = (List<Map<String, Object>>)
+                ((Map<?, ?>) response.getBody()).get("keys");
+
+        Map<String, Object> entry = keys.stream()
+                .filter(e -> "test.live.key".equals(e.get("name")))
+                .findFirst().orElseThrow();
+
+        assertThat(entry.get("currentValue")).isEqualTo(42);
+        assertThat(entry.get("mutability")).isEqualTo("LIVE");
+        assertThat(entry.get("type")).isEqualTo("Integer");
+    }
+
+    // ------------------------------------------------------------------
+    // GET /admin/config/{key}
+    // ------------------------------------------------------------------
+
+    @Test
+    void getConfig_knownKey_returns200WithEntry() {
+        ResponseEntity<?> response = controller.getConfig("test.live.key");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> entry = (Map<String, Object>) response.getBody();
+        assertThat(entry.get("name")).isEqualTo("test.live.key");
+        assertThat(entry.get("currentValue")).isEqualTo(42);
+    }
+
+    @Test
+    void getConfig_unknownKey_returns404() {
+        ResponseEntity<?> response = controller.getConfig("no.such.key");
+
+        assertThat(response.getStatusCode().value()).isEqualTo(404);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) response.getBody();
+        assertThat(body.get("code")).isEqualTo("UNKNOWN_KEY");
+    }
+
+    // ------------------------------------------------------------------
+    // PUT /admin/config/{key} — DEFERRED returns 202
+    // ------------------------------------------------------------------
+
+    @Test
+    void updateConfig_deferredKey_returns202() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("value", 99);
+        body.put("reason", "deferred test");
+
+        ResponseEntity<?> response = controller.updateConfigTyped(
+                "test.deferred.key", body, mockRequest());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("DEFERRED");
+    }
+
+    @Test
+    void updateConfig_liveKey_returns200() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("value", 100);
+        body.put("reason", "live test");
+
+        ResponseEntity<?> response = controller.updateConfigTyped(
+                "test.live.key", body, mockRequest());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("OK");
+    }
+
+    @Test
+    void updateConfig_immutableKey_returns422() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("value", 99);
+        body.put("reason", "should be rejected");
+
+        ResponseEntity<?> response = controller.updateConfigTyped(
+                "test.immutable.key", body, mockRequest());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rb = (Map<String, Object>) response.getBody();
+        assertThat(rb.get("code")).isEqualTo("IMMUTABLE");
+    }
+
+    // ------------------------------------------------------------------
+    // Micrometer counters
+    // ------------------------------------------------------------------
+
+    @Test
+    void updateConfig_success_recordsSuccessCounter() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("value", 55);
+        body.put("reason", "metered test");
+
+        controller.updateConfigTyped("test.live.key", body, mockRequest());
+
+        assertCounter("test.live.key", "success", 1.0);
+    }
+
+    @Test
+    void updateConfig_deferred_recordsDeferredCounter() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("value", 5);
+        body.put("reason", "deferred metered");
+
+        controller.updateConfigTyped("test.deferred.key", body, mockRequest());
+
+        assertCounter("test.deferred.key", "deferred", 1.0);
+    }
+
+    @Test
+    void updateConfig_immutable_recordsImmutableCounter() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("value", 99);
+        body.put("reason", "immutable test");
+
+        controller.updateConfigTyped("test.immutable.key", body, mockRequest());
+
+        assertCounter("test.immutable.key", "immutable", 1.0);
+    }
+
+    @Test
+    void deleteConfig_success_recordsSuccessCounter() {
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("reason", "reset test");
+
+        controller.resetConfigTyped("test.live.key", body, mockRequest());
+
+        assertCounter("test.live.key", "success", 1.0);
+    }
+
+    // ------------------------------------------------------------------
+    // helpers
+    // ------------------------------------------------------------------
+
+    private void assertCounter(final String key, final String outcome, final double expected) {
+        Counter counter = meterRegistry.find("admin.config.mutations")
+                .tag("key", key)
+                .tag("outcome", outcome)
+                .counter();
+        assertThat(counter).as("counter[key=%s,outcome=%s]", key, outcome).isNotNull();
+        assertThat(counter.count()).isEqualTo(expected);
+    }
+
+    private static HttpServletRequest mockRequest() {
+        HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
+        Principal principal = new Principal("test-operator", Set.of("VENUE_OPERATOR"), "test");
+        Mockito.when(request.getAttribute(AdminApiKeyFilter.REQUEST_ATTRIBUTE))
+               .thenReturn(principal);
+        return request;
+    }
+
+    private static ConfigKeyCatalog catalogOf(final ConfigKey<?>... keys) {
+        Map<String, ConfigKey<?>> map = new HashMap<>();
+        for (ConfigKey<?> k : keys) {
+            map.put(k.name(), k);
+        }
+        return new ConfigKeyCatalog() {
+            @Override public Optional<ConfigKey<?>> find(final String name) {
+                return Optional.ofNullable(map.get(name));
+            }
+            @Override public Collection<ConfigKey<?>> all() {
+                return map.values();
+            }
+        };
+    }
+}

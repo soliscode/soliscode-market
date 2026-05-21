@@ -1,0 +1,221 @@
+package com.soliscode.market.api;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@Tag("unit")
+class InstrumentEffectiveConfigResolverTest {
+
+    private static final Principal OPERATOR =
+            new Principal("op", Set.of(ConfigRole.VENUE_OPERATOR.name()), "test");
+
+    @SuppressWarnings("NullAway")
+    private InMemoryInstrumentGroupService groupService;
+
+    private final AtomicReference<InstrumentEffectiveConfigResolver.InstrumentOverrides> overridesA =
+            new AtomicReference<>();
+
+    private final InstrumentEffectiveConfigResolver.VenueDefaultsLookup venueDefaults =
+            new InstrumentEffectiveConfigResolver.VenueDefaultsLookup() {
+                @Override public @Nullable String tradingScheduleJson() { return null; }
+                @Override public Duration rfqQuoteWindow() { return Duration.ofSeconds(15); }
+                @Override public Set<String> rfqDealers() { return Set.of(); }
+                @Override public @Nullable String priceBandJson() { return null; }
+                @Override public RiskLimitsConfig riskLimits() {
+                    return new RiskLimitsConfig(1_000_000L, null, null);
+                }
+                @Override public Set<TradingMode> sessionTypeEligibility() {
+                    return Set.of(TradingMode.ORDER, TradingMode.RFQ);
+                }
+            };
+
+    @SuppressWarnings("NullAway")
+    private InstrumentEffectiveConfigResolver resolver;
+
+    @BeforeEach
+    void setUp() {
+        groupService = new InMemoryInstrumentGroupService();
+        resolver = new InstrumentEffectiveConfigResolver(
+                id -> id == 1 ? overridesA.get() : null,
+                groupService.catalog(),
+                venueDefaults);
+    }
+
+    @Test
+    void resolve_noOverrideAtAnyTier_returnsVenueDefault() {
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "DEFAULT", null, null, null, null, null, null));
+        InstrumentEffectiveConfig ec = resolver.effective(1);
+        assertThat(ec.rfqQuoteWindow()).isEqualTo(Duration.ofSeconds(15));
+        assertThat(ec.sourceTier().get(GroupableField.RFQ_QUOTE_WINDOW))
+                .isEqualTo(ResolutionTier.VENUE);
+    }
+
+    @Test
+    void resolve_groupOverrideOnly_returnsGroupValue() {
+        groupService.createGroup(new NewGroupRequest(
+                "US_LC", "US LC", null, Duration.ofSeconds(30), null, null, null, null),
+                OPERATOR, "create");
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "US_LC", null, null, null, null, null, null));
+        InstrumentEffectiveConfig ec = resolver.effective(1);
+        assertThat(ec.rfqQuoteWindow()).isEqualTo(Duration.ofSeconds(30));
+        assertThat(ec.sourceTier().get(GroupableField.RFQ_QUOTE_WINDOW))
+                .isEqualTo(ResolutionTier.GROUP);
+    }
+
+    @Test
+    void resolve_instrumentAndGroupOverride_returnsInstrumentValue() {
+        groupService.createGroup(new NewGroupRequest(
+                "US_LC", "US LC", null, Duration.ofSeconds(30), null, null, null, null),
+                OPERATOR, "create");
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "US_LC", null, Duration.ofSeconds(45), null, null, null, null));
+        InstrumentEffectiveConfig ec = resolver.effective(1);
+        assertThat(ec.rfqQuoteWindow()).isEqualTo(Duration.ofSeconds(45));
+        assertThat(ec.sourceTier().get(GroupableField.RFQ_QUOTE_WINDOW))
+                .isEqualTo(ResolutionTier.INSTRUMENT);
+    }
+
+    @Test
+    void effectiveValue_typedAccessor_returnsField() {
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "DEFAULT", null, null, null, null, null, null));
+        Duration window = resolver.effectiveValue(1, GroupableField.RFQ_QUOTE_WINDOW);
+        assertThat(window).isEqualTo(Duration.ofSeconds(15));
+        Set<String> dealers = resolver.effectiveValue(1, GroupableField.RFQ_DEALERS);
+        assertThat(dealers).isEmpty();
+        RiskLimitsConfig risk = Objects.requireNonNull(
+                resolver.effectiveValue(1, GroupableField.RISK_LIMITS));
+        assertThat(risk.maxOrderNotional()).isEqualTo(1_000_000L);
+    }
+
+    @Test
+    void rebuildForInstrument_firesOnlyForChangedFields() {
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "DEFAULT", null, null, null, null, null, null));
+        resolver.effective(1); // warm cache
+
+        List<GroupableField<?>> firedFields = new ArrayList<>();
+        resolver.onEffectiveConfigChanged((id, field, oldV, newV, source) -> firedFields.add(field));
+
+        // No tier change → rebuild should fire nothing
+        resolver.rebuildForInstrument(1, ChangeSource.REST);
+        assertThat(firedFields).isEmpty();
+
+        // Add an instrument-level RFQ_QUOTE_WINDOW override → only that field fires
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "DEFAULT", null, Duration.ofSeconds(99), null, null, null, null));
+        resolver.rebuildForInstrument(1, ChangeSource.REST);
+        assertThat(firedFields).containsExactly(GroupableField.RFQ_QUOTE_WINDOW);
+    }
+
+    @Test
+    void rebuildForGroup_firesForAllInstrumentsInGroup() {
+        groupService.createGroup(new NewGroupRequest(
+                "G1", "G1", null, Duration.ofSeconds(30), null, null, null, null),
+                OPERATOR, "create");
+        groupService.applyAssignment(1, null, "G1");
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "G1", null, null, null, null, null, null));
+        resolver.effective(1); // warm
+
+        List<Integer> fired = new ArrayList<>();
+        resolver.onEffectiveConfigChanged((id, field, oldV, newV, source) -> {
+            if (field == GroupableField.RFQ_QUOTE_WINDOW) {
+                fired.add(id);
+            }
+        });
+
+        groupService.updateGroup("G1", new GroupUpdate(
+                null, FieldOverride.keep(),
+                FieldOverride.set(Duration.ofSeconds(60)),
+                FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep()),
+                OPERATOR, "bump");
+        resolver.rebuildForGroup("G1", ChangeSource.REST);
+
+        assertThat(fired).containsExactly(1);
+        assertThat(resolver.effectiveValue(1, GroupableField.RFQ_QUOTE_WINDOW))
+                .isEqualTo(Duration.ofSeconds(60));
+    }
+
+    @Test
+    void rebuildForGroup_doesNotFireForInstrumentWithOwnOverride() {
+        groupService.createGroup(new NewGroupRequest(
+                "G1", "G1", null, Duration.ofSeconds(30), null, null, null, null),
+                OPERATOR, "create");
+        groupService.applyAssignment(1, null, "G1");
+        // Instrument has its OWN override that masks the group value
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "G1", null, Duration.ofSeconds(45), null, null, null, null));
+        resolver.effective(1);
+
+        List<GroupableField<?>> fired = new ArrayList<>();
+        resolver.onEffectiveConfigChanged((id, field, oldV, newV, source) -> fired.add(field));
+
+        // Update the group's window — the instrument's effective value
+        // is still 45s (its own override wins) so no event fires.
+        groupService.updateGroup("G1", new GroupUpdate(
+                null, FieldOverride.keep(),
+                FieldOverride.set(Duration.ofSeconds(60)),
+                FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep()),
+                OPERATOR, "bump");
+        resolver.rebuildForGroup("G1", ChangeSource.REST);
+
+        assertThat(fired).isEmpty();
+        assertThat(resolver.effectiveValue(1, GroupableField.RFQ_QUOTE_WINDOW))
+                .isEqualTo(Duration.ofSeconds(45));
+    }
+
+    @Test
+    void rebuildAll_rebuildsEveryCachedEntry() {
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "DEFAULT", null, null, null, null, null, null));
+        resolver.effective(1);
+        resolver.rebuildAll(ChangeSource.REST);
+        assertThat(resolver.effective(1).groupId()).isEqualTo("DEFAULT");
+    }
+
+    @Test
+    void evict_removesCacheEntry() {
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "DEFAULT", null, null, null, null, null, null));
+        resolver.effective(1);
+        resolver.evict(1);
+        // Re-warm — should hit cold path and rebuild
+        InstrumentEffectiveConfig ec = resolver.effective(1);
+        assertThat(ec).isNotNull();
+    }
+
+    @Test
+    void listenerThrows_doesNotPreventOtherListeners() {
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "DEFAULT", null, null, null, null, null, null));
+        resolver.effective(1);
+
+        resolver.onEffectiveConfigChanged((id, f, o, n, s) -> {
+            throw new RuntimeException("boom");
+        });
+        List<GroupableField<?>> fired = new ArrayList<>();
+        resolver.onEffectiveConfigChanged((id, f, o, n, s) -> fired.add(f));
+
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "DEFAULT", null, Duration.ofSeconds(99), null, null, null, null));
+        resolver.rebuildForInstrument(1, ChangeSource.REST);
+
+        assertThat(fired).containsExactly(GroupableField.RFQ_QUOTE_WINDOW);
+    }
+}

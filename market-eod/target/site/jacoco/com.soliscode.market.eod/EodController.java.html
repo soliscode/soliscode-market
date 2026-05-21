@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>EodController.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-eod</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.eod</a> &gt; <span class="el_source">EodController.java</span></div><h1>EodController.java</h1><pre class="source lang-java linenums">package com.soliscode.market.eod;
+
+import java.nio.ByteBuffer;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.EodEventSource;
+import com.soliscode.market.api.InjectionResult;
+import com.soliscode.market.api.SequencerInjectionPort;
+
+/// Top-level orchestrator for an EOD run.
+///
+/// Monitors the event log for MarketStateChangedEvent(CLOSED) (scheduled-close mode)
+/// or fires at the configured wall-clock time (administrative-cut mode). Calls
+/// SequencerInjectionPort.inject() to inject EOD_CUT, then delegates to EodProcessor.
+///
+/// Thread safety: single-threaded; runs on a dedicated EOD controller thread managed
+/// by market-app.
+public class EodController {
+
+<span class="fc" id="L25">    private static final Logger log = LoggerFactory.getLogger(EodController.class);</span>
+
+    private final SequencerInjectionPort injectionPort;
+    private final EodProcessor eodProcessor;
+    // wired for future replay/recovery; eodProcessor owns the live read path
+    @SuppressWarnings({ &quot;UnusedVariable&quot;, &quot;unused&quot; })
+    private final EodEventSource eventSource;
+    @SuppressWarnings({ &quot;UnusedVariable&quot;, &quot;unused&quot; }) // wired for future schedule/timeout config; not yet consumed
+    private final EodControllerConfig config;
+    private final Runnable nextDayInitCallback;
+
+    /// Creates a new EOD controller.
+    ///
+    /// @param injectionPortArg port for injecting EOD_CUT into the sequencer
+    /// @param eodProcessorArg processor that accumulates events and writes settlement files
+    /// @param eventSourceArg event source for replay and recovery
+    /// @param configArg controller configuration (trigger mode, cut time, shard, output dir)
+    /// @param nextDayInitCallbackArg callback for next-day initialization (e.g.
+    ///     EodResetScheduler::runEndOfDayReset), invoked after EOD settlement completes
+    public EodController(
+            final SequencerInjectionPort injectionPortArg,
+            final EodProcessor eodProcessorArg,
+            final EodEventSource eventSourceArg,
+            final EodControllerConfig configArg,
+<span class="fc" id="L49">            final Runnable nextDayInitCallbackArg) {</span>
+<span class="fc" id="L50">        this.injectionPort = injectionPortArg;</span>
+<span class="fc" id="L51">        this.eodProcessor = eodProcessorArg;</span>
+<span class="fc" id="L52">        this.eventSource = eventSourceArg;</span>
+<span class="fc" id="L53">        this.config = configArg;</span>
+<span class="fc" id="L54">        this.nextDayInitCallback = nextDayInitCallbackArg;</span>
+<span class="fc" id="L55">    }</span>
+
+    /// Called when a CLOSED event is detected for one or more instruments.
+    /// Encodes and injects the EOD_CUT command, calls `eodProcessor.run()`, then
+    /// calls `runNextDayInit()` after successful processor completion.
+    ///
+    /// @param instrumentId the instrument that triggered the close event
+    public void runScheduledClose(final int instrumentId) {
+<span class="fc" id="L63">        log.info(&quot;EOD_SCHEDULED_CLOSE: instrumentId={}&quot;, instrumentId);</span>
+<span class="fc" id="L64">        LocalDate businessDate = LocalDate.now(ZoneOffset.UTC);</span>
+<span class="fc" id="L65">        long cutSeqNo = injectEodCut(businessDate);</span>
+<span class="pc bpc" id="L66" title="1 of 2 branches missed.">        if (cutSeqNo &lt; 0) {</span>
+<span class="nc" id="L67">            log.error(&quot;Failed to inject EOD_CUT — aborting EOD run&quot;);</span>
+<span class="nc" id="L68">            return;</span>
+        }
+<span class="fc" id="L70">        eodProcessor.run(cutSeqNo, businessDate);</span>
+<span class="fc" id="L71">        runNextDayInit(businessDate);</span>
+<span class="fc" id="L72">    }</span>
+
+    /// Called by market-app's EodResetScheduler or by the operator admin API at the configured
+    /// cut time. Same injection and delegation flow; does not call `runNextDayInit()` for 24/7 markets.
+    ///
+    /// @param businessDate the business date for the administrative cut
+    public void runAdminCut(final LocalDate businessDate) {
+<span class="fc" id="L79">        log.info(&quot;EOD_ADMIN_CUT: businessDate={}&quot;, businessDate);</span>
+<span class="fc" id="L80">        long cutSeqNo = injectEodCut(businessDate);</span>
+<span class="fc bfc" id="L81" title="All 2 branches covered.">        if (cutSeqNo &lt; 0) {</span>
+<span class="fc" id="L82">            log.error(&quot;Failed to inject EOD_CUT — aborting EOD run&quot;);</span>
+<span class="fc" id="L83">            return;</span>
+        }
+<span class="fc" id="L85">        eodProcessor.run(cutSeqNo, businessDate);</span>
+        // No runNextDayInit for 24/7 markets
+<span class="fc" id="L87">    }</span>
+
+    /// Executes the next-day initialization sequence for scheduled-close markets.
+    /// Blocks until all six steps complete before returning.
+    ///
+    /// Steps: (1) DailyVolumeStore reset, (2) GTD expiry scan, (3) GTC re-validation,
+    /// (4) stop list scan, (5) TradingState to PRE_OPEN, (6) OpenOrderTracker re-initialization.
+    ///
+    /// @param businessDate the business date that just completed
+    public void runNextDayInit(final LocalDate businessDate) {
+<span class="fc" id="L97">        log.info(&quot;EOD_NEXT_DAY_INIT: businessDate={}&quot;, businessDate.plusDays(1));</span>
+<span class="fc" id="L98">        nextDayInitCallback.run();</span>
+<span class="fc" id="L99">    }</span>
+
+    /// Checks for an incomplete EOD run on startup and recovers.
+    public void recoverOnStartup() {
+<span class="fc" id="L103">        log.info(&quot;EOD_RECOVERY: checking for incomplete EOD run&quot;);</span>
+        // Phase 1: check for missing EOD_CUT in command log; re-inject if absent
+        // Phase 2: check settlement file and watermark; resume accumulation pass if needed
+        // Both phases are implemented by market-app using the topology-specific event sources.
+<span class="fc" id="L107">    }</span>
+
+    private long injectEodCut(final LocalDate businessDate) {
+        // Step 1: Inject CANCEL_ALL_DAY to cancel all DAY orders before the cut
+<span class="fc" id="L111">        ByteBuffer cancelFrame = ByteBuffer.allocate(72);</span>
+<span class="fc" id="L112">        cancelFrame.put(0, (byte) 11); // commandType = CANCEL_ALL_DAY</span>
+<span class="fc" id="L113">        cancelFrame.position(0);</span>
+
+<span class="fc" id="L115">        InjectionResult cancelResult = injectionPort.inject(cancelFrame);</span>
+<span class="fc bfc" id="L116" title="All 2 branches covered.">        if (cancelResult.status() != InjectionResult.STATUS_OK) {</span>
+<span class="fc" id="L117">            log.error(&quot;CANCEL_ALL_DAY injection failed: status={}&quot;, cancelResult.status());</span>
+<span class="fc" id="L118">            return -1L;</span>
+        }
+<span class="fc" id="L120">        log.info(&quot;CANCEL_ALL_DAY injected: seqNo={}&quot;, cancelResult.sequenceNumber());</span>
+
+        // Step 2: Inject EOD_CUT
+<span class="fc" id="L123">        ByteBuffer frame = ByteBuffer.allocate(72);</span>
+<span class="fc" id="L124">        frame.put(0, (byte) 9);  // commandType = EOD_CUT</span>
+<span class="fc" id="L125">        long businessDateEncoded = businessDate.getYear() * 10000L</span>
+<span class="fc" id="L126">            + businessDate.getMonthValue() * 100L</span>
+<span class="fc" id="L127">            + businessDate.getDayOfMonth();</span>
+<span class="fc" id="L128">        frame.putLong(8, businessDateEncoded);   // orderId field carries businessDate</span>
+<span class="fc" id="L129">        frame.putLong(16, System.nanoTime());    // price field carries cut timestamp</span>
+<span class="fc" id="L130">        frame.position(0);</span>
+
+<span class="fc" id="L132">        InjectionResult result = injectionPort.inject(frame);</span>
+<span class="pc bpc" id="L133" title="1 of 2 branches missed.">        if (result.status() != InjectionResult.STATUS_OK) {</span>
+<span class="nc" id="L134">            log.error(&quot;EOD_CUT injection failed: status={}&quot;, result.status());</span>
+<span class="nc" id="L135">            return -1L;</span>
+        }
+<span class="fc" id="L137">        log.info(&quot;EOD_CUT injected: seqNo={} businessDate={}&quot;, result.sequenceNumber(), businessDate);</span>
+<span class="fc" id="L138">        return result.sequenceNumber();</span>
+    }
+
+    /// Configuration record for `EodController`.
+    ///
+    /// @param triggerMode whether EOD fires on scheduled close or admin command
+    /// @param adminCutTime wall-clock cut time in HH:MM format
+    /// @param shardId the matching shard this controller manages
+    /// @param outputDir directory for settlement and watermark files
+<span class="fc" id="L147">    public record EodControllerConfig(</span>
+        TriggerMode triggerMode,
+        String adminCutTime,
+        int shardId,
+        Path outputDir
+    ) {
+        /// EOD trigger modes.
+<span class="fc" id="L154">        public enum TriggerMode {</span>
+            /// Fires EOD when the market reaches its configured close time.
+<span class="fc" id="L156">            SCHEDULED_CLOSE,</span>
+            /// Fires EOD on an explicit admin command.
+<span class="fc" id="L158">            ADMIN_CUT</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

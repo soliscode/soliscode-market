@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>PreEncodedRawSecurityStatusMessage.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">PreEncodedRawSecurityStatusMessage.java</span></div><h1>PreEncodedRawSecurityStatusMessage.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import quickfix.fix44.SecurityStatus;
+
+/// Pre-encoded `35=f SecurityStatus` that consumes plugin-emitted FIX body
+/// bytes and writes them to QFJ's serialization buffer. Sibling of
+/// [PreEncodedRawSnapshotMessage] / [PreEncodedRawIncrementalRefreshMessage]
+/// for the per-instrument trading-status path (T-0035 sub-scope A).
+///
+/// SecurityStatus does **not** carry `262 (MDReqID)` on the wire — it is a
+/// broadcast message keyed only on `Symbol (55)` — so this class always
+/// takes the no-splice path through [PreEncodedRawBodyAssembler]
+/// (`spliceOffset = -1`). The `buildBody` signature still accepts an
+/// `mdReqId` array for shape parity with the sibling classes, but the
+/// value is ignored.
+///
+/// **Thread safety**: not thread-safe; owned by the `MdFixWriter` that drives
+/// delivery.
+public final class PreEncodedRawSecurityStatusMessage extends SecurityStatus {
+
+    private final PreEncodedRawBodyAssembler assembler;
+
+    /// Creates a message with an internal buffer of the given capacity in chars.
+    ///
+    /// @param capacity maximum assembled body length (in chars)
+<span class="fc" id="L26">    public PreEncodedRawSecurityStatusMessage(final int capacity) {</span>
+<span class="fc" id="L27">        this.assembler = new PreEncodedRawBodyAssembler(capacity);</span>
+<span class="fc" id="L28">    }</span>
+
+    /// Assembles the body bytes for one delivery. `mdReqId*` and
+    /// `spliceOffset` parameters are accepted for shape parity with the
+    /// sibling typed messages but are ignored — `35=f` carries no
+    /// `MDReqID`; this always invokes the assembler's no-splice path.
+    ///
+    /// @param mdReqId       ignored
+    /// @param mdReqIdOffset ignored
+    /// @param mdReqIdLength ignored
+    /// @param body          plugin-emitted body bytes; MUST start with `35=f&lt;SOH&gt;`
+    /// @param bodyOffset    start offset within `body`
+    /// @param bodyLength    number of valid bytes
+    /// @param spliceOffset  ignored (forced to `-1`)
+    public void buildBody(final byte[] mdReqId, final int mdReqIdOffset, final int mdReqIdLength,
+                          final byte[] body, final int bodyOffset, final int bodyLength,
+                          final int spliceOffset) {
+<span class="fc" id="L45">        assembler.buildBody(mdReqId, mdReqIdOffset, mdReqIdLength,</span>
+                body, bodyOffset, bodyLength, /*spliceOffset=*/ -1);
+<span class="fc" id="L47">    }</span>
+
+    @Override
+    protected void calculateString(final StringBuilder buffer,
+                                   final int[] preFields, final int[] postFields) {
+<span class="fc" id="L52">        assembler.appendTo(buffer);</span>
+<span class="fc" id="L53">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

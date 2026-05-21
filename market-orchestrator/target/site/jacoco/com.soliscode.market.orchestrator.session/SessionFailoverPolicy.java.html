@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SessionFailoverPolicy.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.session</a> &gt; <span class="el_source">SessionFailoverPolicy.java</span></div><h1>SessionFailoverPolicy.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.session;
+
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.orchestrator.audit.AuditMirror;
+import com.soliscode.market.orchestrator.audit.AuditRecord;
+import com.soliscode.market.orchestrator.session.SessionBindingStore.BindingWithRevision;
+
+/// Orchestrator-side policy that owns the per-region session binding.
+///
+/// Two triggers for changing the binding (i.e. promoting a cold-spare
+/// session to active):
+///
+///   1. **Operator command** — via REST / CLI; the operator names the
+///      target host explicitly. Used during planned drains or when the
+///      operator wants to switch back after host-1 is restored.
+///   2. **Automated failover** (Phase 8 hardening) — invoked by the
+///      coordinator when `EtcdHostStateStore` reports the current
+///      active host as offline (key TTL'd out per Rule AGT-5). Not
+///      implemented in Phase 7 (v1 is operator-driven).
+///
+/// The `SessionColdSpareController` on the named host watches its
+/// region's binding key via an etcd watch (analogous to
+/// [com.soliscode.market.orchestrator.failover.LeaseObserver] for
+/// matching) and binds its QFJ acceptor when it sees its own host id.
+/// ADR-024 implication: existing TCP connections terminate; clients
+/// reconnect with `ResetOnLogon=Y`.
+///
+/// Thread safety: `requestBind` is safe to call concurrently — CAS on
+/// modRevision serialises competing writes (e.g. operator-CLI and the
+/// future automated path racing). Read methods are lock-free.
+public final class SessionFailoverPolicy {
+
+<span class="fc" id="L39">    private static final Logger log = LoggerFactory.getLogger(SessionFailoverPolicy.class);</span>
+
+    private final SessionBindingStore store;
+    private final AuditMirror audit;
+    private final java.util.function.Function&lt;String, Optional&lt;String&gt;&gt; coldSpareLookup;
+
+    public SessionFailoverPolicy(final SessionBindingStore storeArg, final AuditMirror auditArg) {
+<span class="pc" id="L46">        this(storeArg, auditArg, region -&gt; Optional.empty());</span>
+<span class="fc" id="L47">    }</span>
+
+    /// Constructor with a cold-spare lookup callback. The callback
+    /// returns the configured cold-spare host id for a region (typically
+    /// derived from the manifest's `session-cold-spare` role assignment).
+    /// When [#onHostLost] fires for the active host, the policy
+    /// automatically rebinds to the cold-spare if one is configured.
+    public SessionFailoverPolicy(final SessionBindingStore storeArg,
+                                   final AuditMirror auditArg,
+<span class="fc" id="L56">                                   final java.util.function.Function&lt;String, Optional&lt;String&gt;&gt; coldSpareLookupArg) {</span>
+<span class="fc" id="L57">        this.store = storeArg;</span>
+<span class="fc" id="L58">        this.audit = auditArg;</span>
+<span class="fc" id="L59">        this.coldSpareLookup = coldSpareLookupArg;</span>
+<span class="fc" id="L60">    }</span>
+
+    /// Invoked by a host-state observer when a host's TTL'd
+    /// `HostStateReport` expires in etcd (i.e. the agent stopped
+    /// reporting, typically because the host was lost). If the lost
+    /// host is the currently-bound active session host for the named
+    /// region AND a cold-spare is configured for the region, the
+    /// policy rebinds to the cold-spare automatically. Emits a
+    /// `policy:auto-session-failover` audit record.
+    ///
+    /// Returns the new binding (rebound to the cold-spare) or empty if
+    /// no rebind was needed (the lost host wasn't active for the
+    /// region, or no cold-spare is configured).
+    ///
+    /// The caller provides the region because v1's
+    /// [SessionBindingStore] does not expose a list-all-bindings
+    /// surface; the host-state observer derives the region from the
+    /// manifest or from per-host config.
+    public Optional&lt;SessionBinding&gt; onHostLost(final String hostId, final String region) {
+<span class="fc" id="L79">        Optional&lt;SessionBinding&gt; current = currentBinding(region);</span>
+<span class="pc bpc" id="L80" title="1 of 4 branches missed.">        if (current.isEmpty() || !current.get().activeHostId().equals(hostId)) {</span>
+<span class="fc" id="L81">            return Optional.empty();</span>
+        }
+<span class="fc" id="L83">        Optional&lt;String&gt; coldSpare = coldSpareLookup.apply(region);</span>
+<span class="pc bpc" id="L84" title="1 of 4 branches missed.">        if (coldSpare.isEmpty() || coldSpare.get().equals(hostId)) {</span>
+<span class="fc" id="L85">            log.warn(&quot;Active session host {} lost in region {}, but no usable cold-spare configured&quot;,</span>
+                hostId, region);
+<span class="fc" id="L87">            return Optional.empty();</span>
+        }
+<span class="fc" id="L89">        log.info(&quot;Active session host {} lost; auto-rebinding region {} to cold-spare {}&quot;,</span>
+<span class="fc" id="L90">            hostId, region, coldSpare.get());</span>
+<span class="fc" id="L91">        return Optional.of(requestBind(region, coldSpare.get(),</span>
+            &quot;policy:auto-session-failover&quot;));
+    }
+
+    /// Writes the binding for `region` to name `newActiveHostId`.
+    /// Returns the binding that was written. Throws on CAS conflict
+    /// (caller may retry with a fresh read).
+    public SessionBinding requestBind(final String region,
+                                        final String newActiveHostId,
+                                        final String operator) {
+<span class="fc" id="L101">        Optional&lt;BindingWithRevision&gt; existing = store.read(region);</span>
+<span class="fc" id="L102">        long expectedRev = existing.map(BindingWithRevision::modRevision).orElse(0L);</span>
+<span class="fc" id="L103">        SessionBinding next = new SessionBinding(</span>
+<span class="fc" id="L104">            region, newActiveHostId, System.currentTimeMillis(), operator);</span>
+
+<span class="fc" id="L106">        Optional&lt;Long&gt; rev = store.compareAndWrite(next, expectedRev);</span>
+<span class="fc bfc" id="L107" title="All 2 branches covered.">        if (rev.isEmpty()) {</span>
+<span class="fc" id="L108">            emitAudit(next, AuditRecord.Outcome.FAILED,</span>
+                &quot;CAS conflict — another coordinator wrote the binding concurrently&quot;);
+<span class="fc" id="L110">            throw new IllegalStateException(</span>
+                &quot;SESSION_BIND_CONFLICT — another coordinator wrote region &quot;
+                + region + &quot; concurrently; retry after reading current binding&quot;);
+        }
+<span class="fc" id="L114">        emitAudit(next, AuditRecord.Outcome.OK, null);</span>
+<span class="fc" id="L115">        log.info(&quot;Session binding for region {} is now host {} (operator={})&quot;,</span>
+            region, newActiveHostId, operator);
+<span class="fc" id="L117">        return next;</span>
+    }
+
+    /// Returns the current binding for the region.
+    public Optional&lt;SessionBinding&gt; currentBinding(final String region) {
+<span class="fc" id="L122">        return store.read(region).map(BindingWithRevision::binding);</span>
+    }
+
+    private void emitAudit(final SessionBinding b, final AuditRecord.Outcome outcome, final String error) {
+<span class="fc" id="L126">        audit.append(new AuditRecord(</span>
+<span class="fc" id="L127">            recordId(),</span>
+            AuditRecord.EventType.PHASE_TRANSITION,
+<span class="fc" id="L129">            b.boundByOperator(),</span>
+<span class="fc" id="L130">            Map.of(</span>
+                &quot;kind&quot;, &quot;cold-spare-bind&quot;,
+<span class="fc" id="L132">                &quot;region&quot;, b.region(),</span>
+<span class="fc" id="L133">                &quot;newActiveHost&quot;, b.activeHostId()),</span>
+<span class="fc" id="L134">            &quot;session bind for region &quot; + b.region() + &quot; → &quot; + b.activeHostId(),</span>
+            outcome,
+            error,
+<span class="fc" id="L137">            b.boundAtEpochMillis()));</span>
+<span class="fc" id="L138">    }</span>
+
+    private static String recordId() {
+<span class="fc" id="L141">        return System.currentTimeMillis() + &quot;-&quot; + UUID.randomUUID().toString().substring(0, 8);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

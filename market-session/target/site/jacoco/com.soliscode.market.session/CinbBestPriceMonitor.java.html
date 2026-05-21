@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CinbBestPriceMonitor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">CinbBestPriceMonitor.java</span></div><h1>CinbBestPriceMonitor.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.features.ExecInstFlags;
+
+/// T-0046 — Runtime enforcement of FIX `ExecInst='d' (CINB / Cancel If Not Best)`.
+///
+/// Subscribes to [BestPriceCache] as the single
+/// [BestPriceCache.BestPriceChangeListener]. On every best-bid or
+/// best-ask change for an instrument, scans [OrderContextStore] via
+/// [OrderContextStore#enumerateByInstrument] and identifies resting
+/// orders carrying the CINB flag whose limit price is no longer at
+/// the best on their side. Each such order is:
+///
+/// 1. Stamped with `cancelText=&quot;CINB: no longer at best&quot;` so the
+///    eventual `ExecutionReport ExecType=4 (Cancelled)` carries the
+///    canonical reason in FIX tag 58.
+/// 2. Dispatched as a `Cancel` matching command via the singleton
+///    [SessionDispatcher], which routes to the correct matching shard.
+///
+/// **Idempotency.** The `cancelText` field doubles as a &quot;cancel
+/// dispatched&quot; marker: an order whose text is already set is skipped,
+/// so a duplicate `BestPriceCache.update` (e.g. multiple sessions
+/// draining the same PriceReference fanout) cannot dispatch a second
+/// Cancel for the same order. Orders that are currently pending a
+/// cancel/replace are also skipped to avoid colliding with the
+/// in-flight replace.
+///
+/// **Threading.** `BestPriceCache.update` is called from the QFJ
+/// session thread (T1) while draining `PriceReference` events. The
+/// monitor's [#onBestPriceChange] therefore runs on T1; the
+/// dispatch into the matching layer is the same single-thread
+/// hand-off pattern used by `SessionHandler.handleMassCancelForSymbol`.
+///
+/// Singleton — wired by `SessionConfiguration` alongside
+/// [BestPriceCache] and [OrderContextStore].
+public final class CinbBestPriceMonitor implements BestPriceCache.BestPriceChangeListener {
+
+    /// Canonical reject text emitted on the `ExecutionReport ExecType=4`
+    /// for orders cancelled by this monitor. Stable for clients that
+    /// grep on it.
+    public static final String CANCEL_REASON_TEXT = &quot;CINB: no longer at best&quot;;
+
+<span class="fc" id="L49">    private static final Logger log = LoggerFactory.getLogger(CinbBestPriceMonitor.class);</span>
+
+    /// Side wire values mirror `com.soliscode.market.api.Side`.
+    private static final int SIDE_BUY  = 0;
+    private static final int SIDE_SELL = 1;
+
+    /// Builds and dispatches a session-originated Cancel command for
+    /// the given order. Implemented in production by chaining
+    /// [FIXTranslator#buildCancel] into [SessionDispatcher#dispatch];
+    /// tests supply a recording lambda. Keeps the monitor free of the
+    /// heavy `FIXTranslator` constructor in unit-test setUp.
+    @FunctionalInterface
+    public interface CancelDispatcher {
+        /// Dispatches a cancel command for the identified order.
+        ///
+        /// @param sessionId    the order's session identifier
+        /// @param instrumentId the order's instrument identifier
+        /// @param orderId      the server-assigned order identifier
+        /// @return `true` if the cancel was accepted by the matching-layer
+        ///         inbound queue; `false` on backpressure
+        boolean dispatchCancel(int sessionId, int instrumentId, long orderId);
+    }
+
+    private final OrderContextStore orderContextStore;
+    private final CancelDispatcher cancelDispatcher;
+
+    /// Pre-allocated scratch list reused across `onBestPriceChange`
+    /// calls so a quiet listener fires no garbage. Cleared at the top
+    /// of each invocation.
+<span class="fc" id="L78">    private final List&lt;MutableOrderContext&gt; toCancel = new ArrayList&lt;&gt;(8);</span>
+
+    /// Constructs the monitor.
+    ///
+    /// @param orderContextStoreArg shared session-layer order store
+    /// @param cancelDispatcherArg  builds and dispatches the Cancel for each
+    ///                          off-best CINB order; production wiring is
+    ///                          `(s,i,o) -&gt; dispatcher.dispatch(translator.buildCancel(s,i,o))`
+    public CinbBestPriceMonitor(final OrderContextStore orderContextStoreArg,
+<span class="fc" id="L87">                                 final CancelDispatcher cancelDispatcherArg) {</span>
+<span class="fc" id="L88">        this.orderContextStore = orderContextStoreArg;</span>
+<span class="fc" id="L89">        this.cancelDispatcher = cancelDispatcherArg;</span>
+<span class="fc" id="L90">    }</span>
+
+    @Override
+    public void onBestPriceChange(final int instrumentId, final long newBestBid, final long newBestAsk) {
+<span class="fc" id="L94">        toCancel.clear();</span>
+<span class="fc" id="L95">        orderContextStore.enumerateByInstrument(instrumentId, ctx -&gt; {</span>
+<span class="fc bfc" id="L96" title="All 2 branches covered.">            if ((ctx.execInst() &amp; ExecInstFlags.CINB) == 0) {</span>
+<span class="fc" id="L97">                return;</span>
+            }
+<span class="fc bfc" id="L99" title="All 2 branches covered.">            if (ctx.cancelText() != null) {</span>
+                // Already dispatched a Cancel for this order in a prior
+                // listener fire; matching-layer ack pending.
+<span class="fc" id="L102">                return;</span>
+            }
+<span class="fc bfc" id="L104" title="All 2 branches covered.">            if (ctx.isPendingReplace()) {</span>
+                // Don't fight an in-flight cancel/replace; the replace
+                // path resolves the order's lifecycle on its own.
+<span class="fc" id="L107">                return;</span>
+            }
+<span class="fc bfc" id="L109" title="All 2 branches covered.">            if (isNoLongerAtBest(ctx, newBestBid, newBestAsk)) {</span>
+<span class="fc" id="L110">                ctx.setCancelText(CANCEL_REASON_TEXT);</span>
+<span class="fc" id="L111">                toCancel.add(ctx);</span>
+            }
+<span class="fc" id="L113">        });</span>
+
+<span class="fc bfc" id="L115" title="All 2 branches covered.">        if (toCancel.isEmpty()) {</span>
+<span class="fc" id="L116">            return;</span>
+        }
+<span class="fc bfc" id="L118" title="All 2 branches covered.">        for (MutableOrderContext ctx : toCancel) {</span>
+<span class="fc" id="L119">            boolean sent = cancelDispatcher.dispatchCancel(</span>
+<span class="fc" id="L120">                    ctx.sessionId(), ctx.instrumentId(), ctx.orderId());</span>
+<span class="fc bfc" id="L121" title="All 2 branches covered.">            if (!sent) {</span>
+                // Inbound queue full — roll back the marker so a later
+                // best-price change can retry. The order is still on
+                // the book and the matching layer never saw the Cancel.
+<span class="fc" id="L125">                ctx.setCancelText(null);</span>
+<span class="fc" id="L126">                log.warn(&quot;CINB cancel dispatch dropped for orderId={} instrument={}: &quot;</span>
+<span class="fc" id="L127">                        + &quot;matching-layer queue full&quot;, ctx.orderId(), instrumentId);</span>
+            }
+<span class="fc" id="L129">        }</span>
+<span class="fc" id="L130">        toCancel.clear();</span>
+<span class="fc" id="L131">    }</span>
+
+    /// Returns `true` when the order's limit price is no longer at or
+    /// better than the current best on its side. Empty book sides (best
+    /// price == 0) are treated as &quot;no contra liquidity&quot; and never
+    /// trigger a cancel — an order resting alone at the top of its side
+    /// remains at the best by definition.
+    private static boolean isNoLongerAtBest(final MutableOrderContext ctx,
+                                             final long newBestBid, final long newBestAsk) {
+<span class="fc bfc" id="L140" title="All 2 branches covered.">        if (ctx.side() == SIDE_BUY) {</span>
+<span class="pc bpc" id="L141" title="1 of 4 branches missed.">            return newBestBid &gt; 0 &amp;&amp; ctx.price() &lt; newBestBid;</span>
+        }
+<span class="pc bpc" id="L143" title="1 of 2 branches missed.">        if (ctx.side() == SIDE_SELL) {</span>
+<span class="pc bpc" id="L144" title="2 of 4 branches missed.">            return newBestAsk &gt; 0 &amp;&amp; ctx.price() &gt; newBestAsk;</span>
+        }
+<span class="nc" id="L146">        return false;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

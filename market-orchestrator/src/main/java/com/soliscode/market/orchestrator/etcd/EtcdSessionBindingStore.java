@@ -1,0 +1,110 @@
+package com.soliscode.market.orchestrator.etcd;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.market.orchestrator.session.SessionBinding;
+import com.soliscode.market.orchestrator.session.SessionBindingStore;
+
+import io.etcd.jetcd.ByteSequence;
+import io.etcd.jetcd.Client;
+import io.etcd.jetcd.KeyValue;
+import io.etcd.jetcd.Txn;
+import io.etcd.jetcd.kv.GetResponse;
+import io.etcd.jetcd.kv.TxnResponse;
+import io.etcd.jetcd.op.Cmp;
+import io.etcd.jetcd.op.CmpTarget;
+import io.etcd.jetcd.op.Op;
+import io.etcd.jetcd.options.PutOption;
+
+/// Production jetcd-backed implementation of [SessionBindingStore].
+///
+/// One key per region at
+/// `<keyPrefix>/<region>/active-binding`. CAS-on-modRevision
+/// matches the pattern used by every other orchestrator etcd store
+/// (`EtcdHandoffStore`, `EtcdManifestStore`, etc.).
+public final class EtcdSessionBindingStore implements SessionBindingStore {
+
+    private static final Logger log = LoggerFactory.getLogger(EtcdSessionBindingStore.class);
+
+    private final Client client;
+    private final String keyPrefix;
+    private final ObjectMapper mapper;
+
+    public EtcdSessionBindingStore(final Client clientArg, final String keyPrefixArg) {
+        if (!keyPrefixArg.endsWith("/")) {
+            throw new IllegalArgumentException("keyPrefix must end with '/' — got " + keyPrefixArg);
+        }
+        this.client = clientArg;
+        this.keyPrefix = keyPrefixArg;
+        this.mapper = new ObjectMapper();
+    }
+
+    @Override
+    public Optional<BindingWithRevision> read(final String region) {
+        try {
+            GetResponse resp = client.getKVClient().get(keyFor(region))
+                .get(5, TimeUnit.SECONDS);
+            if (resp.getKvs().isEmpty()) {
+                return Optional.empty();
+            }
+            KeyValue kv = resp.getKvs().get(0);
+            SessionBinding b = mapper.readValue(kv.getValue().getBytes(), SessionBinding.class);
+            return Optional.of(new BindingWithRevision(b, kv.getModRevision()));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("interrupted reading session binding", e);
+        } catch (ExecutionException | TimeoutException | java.io.IOException e) {
+            throw new RuntimeException("failed reading session binding", e);
+        }
+    }
+
+    @Override
+    public Optional<Long> compareAndWrite(final SessionBinding next, final long expectedModRevision) {
+        ByteSequence key = keyFor(next.region());
+        try {
+            byte[] body = mapper.writeValueAsBytes(next);
+            ByteSequence value = ByteSequence.from(body);
+            Txn txn = client.getKVClient().txn()
+                .If(new Cmp(key, Cmp.Op.EQUAL, CmpTarget.modRevision(expectedModRevision)))
+                .Then(Op.put(key, value, PutOption.DEFAULT));
+            TxnResponse resp = txn.commit().get(5, TimeUnit.SECONDS);
+            if (!resp.isSucceeded()) {
+                return Optional.empty();
+            }
+            long newRev = resp.getHeader().getRevision();
+            log.info("Session binding written: region={} activeHost={} operator={} rev={}",
+                next.region(), next.activeHostId(), next.boundByOperator(), newRev);
+            return Optional.of(newRev);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("interrupted writing session binding", e);
+        } catch (ExecutionException | TimeoutException | JsonProcessingException e) {
+            throw new RuntimeException("failed writing session binding", e);
+        }
+    }
+
+    @Override
+    public void deleteForTest(final String region) {
+        try {
+            client.getKVClient().delete(keyFor(region)).get(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException e) {
+            log.warn("delete for test failed: {}", e.getMessage());
+        }
+    }
+
+    private ByteSequence keyFor(final String region) {
+        return ByteSequence.from(keyPrefix + region + "/active-binding",
+            StandardCharsets.UTF_8);
+    }
+}

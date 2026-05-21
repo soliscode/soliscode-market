@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>BestPriceAndSizeStrategy.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-rfq</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.rfq.strategy</a> &gt; <span class="el_source">BestPriceAndSizeStrategy.java</span></div><h1>BestPriceAndSizeStrategy.java</h1><pre class="source lang-java linenums">package com.soliscode.market.rfq.strategy;
+
+import java.util.List;
+
+import com.soliscode.market.api.Quote;
+import com.soliscode.market.api.QuoteSelectionStrategy;
+import com.soliscode.market.api.Side;
+
+/// Ranks by price first, then by quantity (largest wins among equal prices).
+///
+/// Thread safety: stateless. Safe for single-threaded access from the RFQ consumer thread.
+public class BestPriceAndSizeStrategy implements QuoteSelectionStrategy {
+
+    /// Creates a best-price-and-size strategy instance.
+<span class="fc" id="L15">    public BestPriceAndSizeStrategy() {}</span>
+
+    @Override
+    public List&lt;Quote&gt; rank(final List&lt;Quote&gt; quotes, final Side side) {
+<span class="fc" id="L19">        quotes.sort((a, b) -&gt; {</span>
+<span class="fc bfc" id="L20" title="All 2 branches covered.">            long pa = (side == Side.BUY) ? a.askPrice() : a.bidPrice();</span>
+<span class="fc bfc" id="L21" title="All 2 branches covered.">            long pb = (side == Side.BUY) ? b.askPrice() : b.bidPrice();</span>
+<span class="fc bfc" id="L22" title="All 2 branches covered.">            int priceCompare = (side == Side.BUY)</span>
+<span class="fc" id="L23">                ? Long.compare(pa, pb)</span>
+<span class="fc" id="L24">                : Long.compare(pb, pa);</span>
+<span class="fc bfc" id="L25" title="All 2 branches covered.">            if (priceCompare != 0) {</span>
+<span class="fc" id="L26">                return priceCompare;</span>
+            }
+<span class="fc" id="L28">            return Long.compare(b.quantity(), a.quantity()); // larger qty wins</span>
+        });
+<span class="fc" id="L30">        return quotes;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

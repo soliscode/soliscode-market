@@ -1,0 +1,274 @@
+package com.soliscode.market.app.membership;
+
+import java.util.Locale;
+import java.util.Set;
+import java.util.function.Consumer;
+
+import jakarta.annotation.PostConstruct;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.InMemoryMembershipService;
+import com.soliscode.market.api.MembershipService;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.Session;
+import com.soliscode.market.api.SessionType;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.session.MarketAcceptor;
+import com.soliscode.market.session.SessionRegistry;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+/// Wires the `MembershipService` beans for Feature 031 Phase 3b.
+///
+/// Topology A (single process): produces a plain `InMemoryMembershipService`.
+/// Topology B/C primary: wraps it in `CommandLogMembershipService` so
+/// mutations also publish to the admin broadcast channel.
+/// Topology B/C relay / standby: produces a plain `InMemoryMembershipService`
+/// and starts a `MembershipBroadcastTailer` that populates it from the
+/// channel.
+///
+/// YAML-configured firms (`market.firms[]`) are seeded into the service at
+/// startup via `MembershipBootstrap` (primary / standalone only — relays
+/// receive them through replay).
+@Configuration
+public class MembershipConfiguration {
+
+    /// Creates membership configuration.
+    public MembershipConfiguration() {}
+
+    /// Creates the shared in-memory membership service. Always present;
+    /// the primary-side `CommandLogMembershipService` wraps this and
+    /// the relay-side `MembershipBroadcastTailer` applies to it.
+    ///
+    /// @return the in-memory overlay
+    @Bean
+    public InMemoryMembershipService inMemoryMembershipService() {
+        return new InMemoryMembershipService();
+    }
+
+    /// Topology B/C primary — wraps the in-memory service with the
+    /// broadcast-publishing `CommandLogMembershipService`. Gated on
+    /// `market.admin.broadcast.mode=PRIMARY` so relay and Topology A contexts
+    /// fall through to the plain in-memory bean below.
+    ///
+    /// @param inner   in-memory overlay
+    /// @param channel primary-side admin broadcast channel (writer)
+    /// @param mapper  Jackson mapper
+    /// @return the primary-facing service wrapping `inner`
+    @Bean
+    @Primary
+    @ConditionalOnExpression(
+            "'${market.admin.broadcast.mode:}'.equals('PRIMARY')")
+    public MembershipService primaryMembershipService(
+            final InMemoryMembershipService inner,
+            final AdminBroadcastChannel channel,
+            final ObjectMapper mapper) {
+        return new CommandLogMembershipService(inner, channel, mapper);
+    }
+
+    // In non-PRIMARY contexts (Topology A, relay), `MembershipService` is
+    // resolved from the `inMemoryMembershipService` bean itself
+    // (InMemoryMembershipService implements MembershipService). No separate
+    // fallback @Bean is needed — declaring one would register the same
+    // instance under two names and trip Spring's "expected single matching
+    // bean but found 2" when other beans inject `InMemoryMembershipService`
+    // by type.
+
+    /// Creates the per-record membership dispatcher. Registered on relay
+    /// processes (`market.admin.broadcast.mode=TAILER`) and wired into
+    /// `ConfigBroadcastTailer`'s extra-handlers list so membership records
+    /// arrive on the same poll loop + channel that the config tailer is
+    /// already draining. One daemon thread per process, one
+    /// `AdminBroadcastChannel` poll cursor — avoids Chronicle Queue
+    /// `StoreTailer` contention.
+    ///
+    /// Returned as `Consumer<AdminBroadcastFrame.Decoded>` to match the
+    /// handler signature `ConfigBroadcastTailer` consumes.
+    ///
+    /// @param inner   the in-memory overlay to populate
+    /// @param mapper  Jackson mapper
+    /// @return the membership dispatcher
+    @Bean
+    @ConditionalOnExpression(
+            "'${market.admin.broadcast.mode:}'.equals('TAILER')")
+    public Consumer<AdminBroadcastFrame.Decoded> membershipBroadcastDispatcher(
+            final InMemoryMembershipService inner,
+            final ObjectMapper mapper) {
+        return new MembershipBroadcastTailer(inner, mapper);
+    }
+
+    /// Creates the YAML-seed bootstrap bean. At context refresh it:
+    ///
+    /// 1. Registers the `SessionRegistry` as a listener on membership session
+    ///    events so runtime `addSession` / `updateSession` / `removeSession`
+    ///    calls (and the initial YAML seed below) mirror into the
+    ///    session-layer registry.
+    /// 2. Seeds `market.firms[]` into the overlay.
+    /// 3. Seeds `market.firms[].sessions[]` into the overlay — the listener
+    ///    forwards each to `SessionRegistry.register(...)`.
+    ///
+    /// Seeds bypass the broadcast channel — they're local config, not runtime
+    /// mutations. Relay processes still receive runtime mutations through
+    /// their tailer.
+    ///
+    /// @param overlay         the in-memory overlay to seed
+    /// @param sessionRegistry the session-layer registry to keep in sync
+    /// @param props           market properties (source of `market.firms[]`)
+    /// @return the bootstrap runner
+    @Bean
+    public MembershipBootstrap membershipBootstrap(
+            final InMemoryMembershipService overlay,
+            final @Autowired(required = false)
+                    SessionRegistry sessionRegistry,
+            final @Autowired(required = false)
+                    MarketAcceptor marketAcceptor,
+            final MarketProperties props) {
+        return new MembershipBootstrap(overlay, sessionRegistry, marketAcceptor, props);
+    }
+
+    /// Reads `market.firms[]` from `MarketProperties`, seeds firms + their
+    /// sessions into `InMemoryMembershipService`, and bridges
+    /// `MembershipService` session events into the session-layer
+    /// `SessionRegistry`. Runs on both primary and relay.
+    public static final class MembershipBootstrap {
+
+        private final InMemoryMembershipService overlay;
+        private final @Nullable SessionRegistry sessionRegistry;
+        private final @Nullable MarketAcceptor marketAcceptor;
+        private final MarketProperties props;
+
+        /// Creates the bootstrap runner.
+        ///
+        /// @param overlayArg         the service to seed
+        /// @param sessionRegistryArg session-layer registry to bridge into;
+        ///                        optional (null on relay processes that don't run a FIX acceptor)
+        /// @param marketAcceptorArg  acceptor used to force-logout active sessions on removal;
+        ///                        optional (null on relay processes)
+        /// @param propsArg           market properties
+        public MembershipBootstrap(final InMemoryMembershipService overlayArg,
+                                   final @Nullable SessionRegistry sessionRegistryArg,
+                                   final @Nullable MarketAcceptor marketAcceptorArg,
+                                   final MarketProperties propsArg) {
+            this.overlay = overlayArg;
+            this.sessionRegistry = sessionRegistryArg;
+            this.marketAcceptor = marketAcceptorArg;
+            this.props = propsArg;
+        }
+
+        /// Called by Spring after construction; wires the listener bridge
+        /// and seeds the overlay.
+        @PostConstruct
+        public void seed() {
+            // 1. Bridge membership session events into SessionRegistry
+            //    (skipped on relay processes that don't run a FIX acceptor).
+            if (sessionRegistry != null) {
+                overlay.onSessionAdded((session, by) ->
+                        sessionRegistry.register(toSessionInfo(session)));
+                overlay.onSessionUpdated((previous, current, by) ->
+                        sessionRegistry.register(toSessionInfo(current)));
+            }
+            // Force-logout any active FIX client and unregister from the session-layer
+            // registry when a session is removed. Both guards are checked independently
+            // so that relay processes (sessionRegistry==null, marketAcceptor==null) are
+            // handled correctly — the listener body is a no-op in that case.
+            overlay.onSessionRemoved((session, by, reason) -> {
+                if (marketAcceptor != null) {
+                    marketAcceptor.disconnectSession(
+                            session.senderCompId(), session.targetCompId(),
+                            "Session removed by " + by.name());
+                }
+                if (sessionRegistry != null) {
+                    sessionRegistry.unregister(session.senderCompId(), session.targetCompId());
+                }
+            });
+
+            // 2. Seed firms + sessions from YAML (events flow through the listener above).
+            if (props.firms() == null) {
+                return;
+            }
+            String acceptorCompId = resolveAcceptorCompId(props);
+            int nextAutoId = 1;
+            for (MarketProperties.Firm y : props.firms()) {
+                if (y == null || y.name() == null) {
+                    continue;
+                }
+                int firmId = y.id() != null ? y.id() : nextAutoId++;
+                if (y.id() == null) {
+                    nextAutoId = Math.max(nextAutoId, firmId + 1);
+                } else {
+                    nextAutoId = Math.max(nextAutoId, y.id() + 1);
+                }
+                if (overlay.findFirm(firmId).isEmpty()) {
+                    overlay.applyFirmCreated(
+                            new Firm(firmId, y.name(), y.smpEnabled(), false, 0L, 0L),
+                            Principal.SYSTEM);
+                }
+                if (y.sessions() == null) {
+                    continue;
+                }
+                for (MarketProperties.SessionConfig sc : y.sessions()) {
+                    if (sc == null || sc.targetCompId() == null) {
+                        continue;
+                    }
+                    String senderCompId = sc.senderCompId() != null
+                            ? sc.senderCompId() : acceptorCompId;
+                    if (overlay.findSession(senderCompId, sc.targetCompId()).isPresent()) {
+                        continue;
+                    }
+                    Session session = new Session(
+                            sc.targetCompId(), senderCompId, firmId,
+                            resolveSessionType(sc),
+                            Set.of(),  // allowed instruments — YAML "*" = all
+                            sc.cancelOnDisconnect(),
+                            false, 0L, 0L);
+                    overlay.applySessionAdded(session, Principal.SYSTEM);
+                }
+            }
+        }
+
+        /// Converts a membership `Session` entity into a session-layer
+        /// `SessionRegistry.SessionInfo` for the bridge. Session types
+        /// convert by enum name — both enums declare the same four constants.
+        private static SessionRegistry.SessionInfo toSessionInfo(final Session session) {
+            return new SessionRegistry.SessionInfo(
+                    session.senderCompId(),
+                    session.targetCompId(),
+                    session.firmId(),
+                    SessionRegistry.SessionType.valueOf(session.sessionType().name()),
+                    session.allowedInstrumentIds(),
+                    session.cancelOnDisconnect());
+        }
+
+        private static SessionType resolveSessionType(final MarketProperties.SessionConfig session) {
+            // Null `session-type` defaults to ORDER_ENTRY (the common
+            // case). MARKET_DATA / DROP_COPY / RFQ must be set
+            // explicitly — the legacy "starts-with MD ⇒ MARKET_DATA"
+            // heuristic was removed because a non-MD session sharing
+            // the prefix would mis-route silently.
+            if (session.sessionType() == null) {
+                return SessionType.ORDER_ENTRY;
+            }
+            return switch (session.sessionType().toUpperCase(Locale.ROOT)) {
+                case "DROP_COPY"   -> SessionType.DROP_COPY;
+                case "MARKET_DATA" -> SessionType.MARKET_DATA;
+                case "RFQ"         -> SessionType.RFQ;
+                default            -> SessionType.ORDER_ENTRY;
+            };
+        }
+
+        private static String resolveAcceptorCompId(final MarketProperties props) {
+            if (props.sessions() != null && props.sessions().acceptorCompId() != null) {
+                return props.sessions().acceptorCompId();
+            }
+            return "MARKET";
+        }
+    }
+}

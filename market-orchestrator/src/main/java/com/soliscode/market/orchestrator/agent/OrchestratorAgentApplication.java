@@ -1,0 +1,114 @@
+package com.soliscode.market.orchestrator.agent;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.Function;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+
+import com.soliscode.market.orchestrator.etcd.EtcdHostStateStore;
+
+import io.etcd.jetcd.Client;
+
+/// Per-host orchestrator agent — Spring Boot main.
+///
+/// One instance runs on every host in topologies B/C/D/E (Topology A
+/// doesn't run the orchestrator). Supervises locally-resident JVMs via
+/// [ProcessSupervisor], polls their health via [HealthProbe], publishes
+/// state to etcd via [AgentReporter], and exposes lifecycle commands via
+/// [AgentRestApi].
+///
+/// The agent itself is supervised by an OS-level parent (systemd /
+/// dumb-init / equivalent) per Rule AGT-7. The Java side relies on the
+/// parent to respawn on crash; on respawn, the agent reads etcd state to
+/// recover and re-attaches to existing PIDs rather than restarting them.
+@SpringBootApplication
+@EnableConfigurationProperties(AgentProperties.class)
+public class OrchestratorAgentApplication {
+
+    public static void main(final String[] args) {
+        SpringApplication.run(OrchestratorAgentApplication.class, args);
+    }
+
+    @Bean
+    public Client etcdClient(final @Value("${market.orchestrator.etcd.endpoints}") String endpoints) {
+        return Client.builder()
+            .endpoints(endpoints.split(","))
+            .build();
+    }
+
+    @Bean
+    public EtcdHostStateStore hostStateStore(final Client etcd, final AgentProperties props) {
+        return new EtcdHostStateStore(etcd, props.etcdHostsKeyPrefix(), props.etcdHostsTtlSeconds());
+    }
+
+    @Bean
+    public ProcessSupervisor processSupervisor(final AgentProperties props) {
+        ProcessSupervisor.CircuitBreakerFactory factory = () ->
+            new CircuitBreaker(props.circuitBreakerConsecutiveFailures(),
+                props.circuitBreakerWindow());
+        return new ProcessSupervisor(props.gracefulShutdownTimeout(), factory,
+            (role, event) -> {
+                // v1: log; v2 wires to AuditWriter once that lands in
+                // Phase 6 of the F-036 implementation plan.
+            });
+    }
+
+    /// Map of role → actuator port. v1 reads this from the agent's local
+    /// configuration; production replaces this with a dynamic mapping
+    /// populated by the supervised process at start time (via a small
+    /// `port-bind` write to a per-process file the agent watches).
+    @Bean
+    public Function<String, Integer> actuatorPortFor(
+            final @Value("${market.orchestrator.agent.actuator-ports:}") String mapping) {
+        Map<String, Integer> ports = new HashMap<>();
+        if (mapping != null && !mapping.isBlank()) {
+            for (String entry : mapping.split(",")) {
+                String[] parts = entry.split(":");
+                if (parts.length == 2) {
+                    ports.put(parts[0].trim(), Integer.parseInt(parts[1].trim()));
+                }
+            }
+        }
+        return role -> {
+            Integer p = ports.get(role);
+            if (p == null) {
+                throw new IllegalArgumentException(
+                    "No actuator port configured for role " + role
+                    + " (set market.orchestrator.agent.actuator-ports)");
+            }
+            return p;
+        };
+    }
+
+    @Bean
+    public HealthProbe healthProbe(final AgentProperties props, final Function<String, Integer> ports) {
+        HealthProbe probe = new HealthProbe(
+            props.healthPollInterval(),
+            props.healthFailureThreshold(),
+            ports);
+        probe.start();
+        return probe;
+    }
+
+    @Bean
+    public AgentReporter agentReporter(final AgentProperties props,
+                                          final ProcessSupervisor supervisor,
+                                          final HealthProbe probe,
+                                          final EtcdHostStateStore store) {
+        AgentReporter reporter = new AgentReporter(
+            props.hostId(), props.agentVersion(),
+            supervisor, probe, store, props.reportInterval());
+        reporter.start();
+        return reporter;
+    }
+
+    @Bean
+    public AgentRestApi agentRestApi(final ProcessSupervisor supervisor, final AgentReporter reporter) {
+        return new AgentRestApi(supervisor, reporter);
+    }
+}

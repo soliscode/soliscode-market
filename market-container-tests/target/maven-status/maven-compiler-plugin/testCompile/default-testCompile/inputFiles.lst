@@ -1,0 +1,7 @@
+/Users/evanbergstrom/aidev/market/market-container-tests/src/test/java/com/soliscode/market/containertests/ContainerReadinessPoller.java
+/Users/evanbergstrom/aidev/market/market-container-tests/src/test/java/com/soliscode/market/containertests/ContainerTestBase.java
+/Users/evanbergstrom/aidev/market/market-container-tests/src/test/java/com/soliscode/market/containertests/HaContainerTestBase.java
+/Users/evanbergstrom/aidev/market/market-container-tests/src/test/java/com/soliscode/market/containertests/phase1/HappyPathContainerTest.java
+/Users/evanbergstrom/aidev/market/market-container-tests/src/test/java/com/soliscode/market/containertests/phase1/IncrementalMarketDataContainerTest.java
+/Users/evanbergstrom/aidev/market/market-container-tests/src/test/java/com/soliscode/market/containertests/phase1/MarketDataRelayContainerTest.java
+/Users/evanbergstrom/aidev/market/market-container-tests/src/test/java/com/soliscode/market/containertests/phase2/CrashAndPromoteContainerTest.java

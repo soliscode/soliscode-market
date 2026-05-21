@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>OrchestratorLauncher.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator</a> &gt; <span class="el_source">OrchestratorLauncher.java</span></div><h1>OrchestratorLauncher.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator;
+
+import java.util.Arrays;
+
+import com.soliscode.market.orchestrator.agent.OrchestratorAgentApplication;
+import com.soliscode.market.orchestrator.cli.OrchestratorCli;
+import com.soliscode.market.orchestrator.coordinator.OrchestratorCoordinatorApplication;
+
+import picocli.CommandLine;
+
+/// Single Main-Class entry for the orchestrator fat jar.
+///
+/// Dispatches on the first argument:
+///
+/// - `coordinator [args...]` — boots [OrchestratorCoordinatorApplication]
+/// - `agent       [args...]` — boots [OrchestratorAgentApplication]
+/// - `cli         [args...]` — invokes [OrchestratorCli]
+///
+/// This lets the same fat jar serve all three roles. The system-test
+/// harness uses this dispatcher to spawn coordinator + agent JVMs from
+/// one jar produced by `spring-boot:repackage`.
+public final class OrchestratorLauncher {
+
+    private OrchestratorLauncher() { }
+
+    /// Fat-jar entry point. First arg selects the role; rest is forwarded.
+    ///
+    /// @param args role + role-specific args
+    public static void main(final String[] args) {
+<span class="nc bnc" id="L30" title="All 2 branches missed.">        if (args.length == 0) {</span>
+<span class="nc" id="L31">            usageAndExit();</span>
+        }
+<span class="nc" id="L33">        String role = args[0];</span>
+<span class="nc" id="L34">        String[] rest = Arrays.copyOfRange(args, 1, args.length);</span>
+<span class="nc bnc" id="L35" title="All 4 branches missed.">        switch (role) {</span>
+<span class="nc" id="L36">            case &quot;coordinator&quot; -&gt; OrchestratorCoordinatorApplication.main(rest);</span>
+<span class="nc" id="L37">            case &quot;agent&quot;       -&gt; OrchestratorAgentApplication.main(rest);</span>
+<span class="nc" id="L38">            case &quot;cli&quot;         -&gt; System.exit(</span>
+<span class="nc" id="L39">                new CommandLine(new OrchestratorCli()).execute(rest));</span>
+            default -&gt; {
+<span class="nc" id="L41">                System.err.println(&quot;Unknown role: &quot; + role);</span>
+<span class="nc" id="L42">                usageAndExit();</span>
+            }
+        }
+<span class="nc" id="L45">    }</span>
+
+    private static void usageAndExit() {
+<span class="nc" id="L48">        System.err.println(</span>
+            &quot;Usage: java -jar market-orchestrator.jar &lt;coordinator|agent|cli&gt; [args...]&quot;);
+<span class="nc" id="L50">        System.exit(2);</span>
+<span class="nc" id="L51">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

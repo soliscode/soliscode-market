@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>TradeCaptureReportBuilder.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">TradeCaptureReportBuilder.java</span></div><h1>TradeCaptureReportBuilder.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.features.ExecInstFlags;
+
+import quickfix.Message;
+import quickfix.field.Account;
+import quickfix.field.ClOrdID;
+import quickfix.field.CumQty;
+import quickfix.field.ExecInst;
+import quickfix.field.LastPx;
+import quickfix.field.LastQty;
+import quickfix.field.LeavesQty;
+import quickfix.field.NoSides;
+import quickfix.field.OrdStatus;
+import quickfix.field.OrderID;
+import quickfix.field.Side;
+import quickfix.field.TradeDate;
+import quickfix.field.TradeReportID;
+import quickfix.field.TradeReportTransType;
+import quickfix.field.TransactTime;
+import quickfix.fix44.TradeCaptureReport;
+
+/// Builds FIX `TradeCaptureReport` (MsgType=AE) for drop copy sessions.
+///
+/// Constructs a report from two fill events and their `MutableOrderContext` objects
+/// (aggressive side and passive side). The `NoSides` repeating group (tag 552) is populated
+/// with buy-side and sell-side entries.
+///
+/// Thread safety: session thread (T1) only — no synchronization.
+public final class TradeCaptureReportBuilder {
+
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // fixed-point scale, reachable once price conversion lands
+    private static final long PRICE_SCALE = 10_000L;
+
+    private final TradeReportIdGenerator tradeReportIdGenerator;
+
+    /// Creates a builder backed by the given ID generator.
+    ///
+    /// @param tradeReportIdGeneratorArg the trade report ID source
+<span class="fc" id="L45">    public TradeCaptureReportBuilder(final TradeReportIdGenerator tradeReportIdGeneratorArg) {</span>
+<span class="fc" id="L46">        this.tradeReportIdGenerator = tradeReportIdGeneratorArg;</span>
+<span class="fc" id="L47">    }</span>
+
+    /// Builds a `TradeCaptureReport` from an aggressor/passive fill pair.
+    ///
+    /// @param aggressorEvent the fill event for the aggressor side
+    /// @param aggressorCtx the order context for the aggressor
+    /// @param restingEvent the fill event for the resting (passive) side
+    /// @param restingCtx the order context for the resting order
+    /// @param transactTimeMs trade time in epoch milliseconds
+    /// @param transType 0=New, 1=Cancel (bust), 2=Replace (correction)
+    ///
+    /// @return the built `TradeCaptureReport` FIX message
+    public Message build(
+            final MatchingEvent aggressorEvent, final MutableOrderContext aggressorCtx,
+            final MatchingEvent restingEvent,   final MutableOrderContext restingCtx,
+            final long transactTimeMs, final int transType) {
+
+<span class="fc" id="L64">        TradeCaptureReport report = new TradeCaptureReport();</span>
+
+<span class="fc" id="L66">        report.set(new TradeReportID(tradeReportIdGenerator.next()));</span>
+<span class="fc" id="L67">        report.set(new TradeReportTransType(transType));</span>
+<span class="fc" id="L68">        report.set(new LastPx(toDouble(aggressorEvent.fillPrice())));</span>
+<span class="fc" id="L69">        report.set(new LastQty(aggressorEvent.fillQuantity()));</span>
+<span class="fc" id="L70">        report.set(new TradeDate(toTradeDate(transactTimeMs)));</span>
+<span class="fc" id="L71">        LocalDateTime ldt = LocalDateTime.ofInstant(</span>
+<span class="fc" id="L72">                Instant.ofEpochMilli(transactTimeMs), ZoneOffset.UTC);</span>
+<span class="fc" id="L73">        report.set(new TransactTime(ldt));</span>
+<span class="fc" id="L74">        report.set(new NoSides(2));</span>
+
+        // Build aggressor side entry
+<span class="fc" id="L77">        TradeCaptureReport.NoSides aggressorGroup = buildSideGroup(aggressorCtx, aggressorEvent);</span>
+<span class="fc" id="L78">        report.addGroup(aggressorGroup);</span>
+
+        // Build passive side entry
+<span class="fc" id="L81">        TradeCaptureReport.NoSides restingGroup = buildSideGroup(restingCtx, restingEvent);</span>
+<span class="fc" id="L82">        report.addGroup(restingGroup);</span>
+
+<span class="fc" id="L84">        return report;</span>
+    }
+
+    // --- private helpers ---
+
+    private TradeCaptureReport.NoSides buildSideGroup(
+            final MutableOrderContext ctx, final MatchingEvent event) {
+<span class="fc" id="L91">        TradeCaptureReport.NoSides group = new TradeCaptureReport.NoSides();</span>
+<span class="fc" id="L92">        group.set(new Side((char) ('0' + ctx.side())));</span>
+<span class="fc" id="L93">        group.set(new OrderID(Long.toString(ctx.orderId())));</span>
+<span class="pc bpc" id="L94" title="1 of 2 branches missed.">        group.set(new ClOrdID(ctx.clOrdId() != null ? ctx.clOrdId() : &quot;&quot;));</span>
+<span class="fc" id="L95">        group.setField(new CumQty(ctx.cumQty()));</span>
+<span class="fc" id="L96">        group.setField(new LeavesQty(event.leavesQuantity()));</span>
+<span class="pc bpc" id="L97" title="1 of 2 branches missed.">        if (ctx.account()</span>
+<span class="pc bpc" id="L98" title="1 of 2 branches missed.">                != null &amp;&amp; !ctx.account().isEmpty()) {</span>
+<span class="fc" id="L99">            group.set(new Account(ctx.account()));</span>
+        }
+        // T-0028: echo ExecInst (tag 18) parsed flags for the side
+<span class="pc bpc" id="L102" title="1 of 2 branches missed.">        if (ctx.execInst() != ExecInstFlags.NONE) {</span>
+<span class="nc" id="L103">            group.setField(new ExecInst(ExecInstFlags.toFixString(ctx.execInst())));</span>
+        }
+        // Filled or PartialFill
+<span class="pc bpc" id="L106" title="1 of 2 branches missed.">        char ordStatus = event.leavesQuantity() == 0 ? '2' : '1';</span>
+<span class="fc" id="L107">        group.setField(new OrdStatus(ordStatus));</span>
+<span class="fc" id="L108">        return group;</span>
+    }
+
+    private static double toDouble(final long fixedPrice) {
+<span class="fc" id="L112">        return fixedPrice / 10_000.0;</span>
+    }
+
+    private static String toTradeDate(final long epochMs) {
+<span class="fc" id="L116">        LocalDateTime ldt = LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMs), ZoneOffset.UTC);</span>
+<span class="fc" id="L117">        return String.format(&quot;%04d%02d%02d&quot;,</span>
+<span class="fc" id="L118">                ldt.getYear(), ldt.getMonthValue(), ldt.getDayOfMonth());</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

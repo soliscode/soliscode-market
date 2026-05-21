@@ -1,0 +1,493 @@
+package com.soliscode.market.test;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.Objects;
+import java.util.stream.Stream;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.context.ConfigurableApplicationContext;
+
+import com.soliscode.market.app.MarketApplication;
+import com.soliscode.market.app.MarketDataRelayApplication;
+import com.soliscode.market.marketdata.AeronRelayChannel;
+import com.soliscode.market.marketdata.RelayChannel;
+import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.MarketDataTestClient;
+
+import io.aeron.driver.MediaDriver;
+
+/// Feature 026 Phase F test base class for the real two-process
+/// Topology C split.
+///
+/// Starts an embedded Aeron `MediaDriver` and **two Spring Boot application
+/// contexts in one JVM**:
+///
+/// 1. `MarketApplication` with profile `topology-c-primary` — hosts
+///    matching + session + order-entry FIX acceptor + primary
+///    `BookChangeConsumer` publishing `SNAPSHOT` / `EMPTY_SNAPSHOT` /
+///    `DELTA` frames to an `AeronRelayChannel` (Aeron IPC).
+/// 2. `MarketDataRelayApplication` with profile `topology-c-relay` —
+///    subscribes to the same Aeron IPC channel, routes inbound frames
+///    through `RelayFrameDispatcher.onFrame`, and serves a market-data
+///    FIX acceptor.
+///
+/// Both contexts connect to the embedded `MediaDriver` via its
+/// `aeronDirectoryName`, passed as
+/// `--market.market-data.relay-channel.aeron.media-driver-dir`.
+///
+/// Subclasses get two FIX clients:
+///
+/// - `orderEntryClient` — order-entry FIX to the primary (CCLIENT1/CMARKET).
+/// - `marketDataClient` — market-data FIX to the relay (CMDCLIENT1/CMARKET).
+///
+/// Contexts start in `@BeforeAll` and close in `@AfterAll`. The MediaDriver
+/// is closed after both contexts.
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+public abstract class TopologyCRelaySystemTest {
+
+    private static final String ADMIN_BROADCAST_DIR_BASE =
+            System.getProperty("java.io.tmpdir")
+                    + File.separator
+                    + "market-test-c-admin-broadcast-"
+                    + ProcessHandle.current().pid()
+                    + "-" + System.nanoTime();
+
+    private static final class SharedPorts {
+        static final int OE_PORT = SharedPortAllocator.allocate();
+        static final int MD_PORT = SharedPortAllocator.allocate();
+        static final int DC_PORT = SharedPortAllocator.allocate();
+        static final int ADMIN_SERVER_PORT = SharedPortAllocator.allocate();
+        static final String COMMAND_LOG = tmpDir("commands");
+        static final String EVENT_LOG   = tmpDir("events");
+        static final String SNAPSHOT    = tmpDir("snapshots");
+
+        private static String tmpDir(final String tag) {
+            return System.getProperty("java.io.tmpdir")
+                    + File.separator
+                    + "market-test-c-relay-" + tag + "-"
+                    + ProcessHandle.current().pid()
+                    + "-" + System.nanoTime();
+        }
+    }
+
+    private static @Nullable MediaDriver mediaDriver;
+    private static @Nullable ConfigurableApplicationContext primaryContext;
+    private static @Nullable ConfigurableApplicationContext relayContext;
+
+    private static volatile @Nullable FixTestClient cachedOrderEntryClient;
+    private static volatile @Nullable MarketDataTestClient cachedMarketDataClient;
+
+    /// T-0047: identifies the configuration bucket of the currently-alive
+    /// shared context bundle. Two test classes with equal `BundleKey`
+    /// reuse the same `MediaDriver` + primary + relay contexts; a class
+    /// with a different key tears down and re-boots. Within a fork, only
+    /// one bundle is alive at a time (QFJ's static session registry would
+    /// conflict if two buckets shared CompIDs — all topology-c profiles do).
+    private record BundleKey(java.util.List<String> profiles,
+                             WebApplicationType webType) {}
+
+    private static @Nullable BundleKey currentBundleKey;
+
+    /// JVM-shared cache of additional order-entry clients keyed by CompID
+    /// (Phase 2 item 2). A test class that calls `additionalOrderEntryClient(id)`
+    /// and stops it in `@AfterEach` would otherwise leave QFJ's static session
+    /// registry with the session in `disabled` state — breaking the next test
+    /// method (or next test class) that asks for the same CompID. Caching the
+    /// initiator across the whole JVM avoids the stop/restart cycle entirely.
+    /// Cleared in `@AfterAll closeContexts()`.
+    private static final java.util.concurrent.ConcurrentHashMap<String, FixTestClient>
+            ADDITIONAL_CLIENT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /// Primary's order-entry FIX client.
+    protected FixTestClient orderEntryClient;
+
+    /// Relay's market-data FIX client.
+    protected MarketDataTestClient marketDataClient;
+
+    /// Creates a TopologyCRelaySystemTest.
+    protected TopologyCRelaySystemTest() {}
+
+    /// Additional Spring profiles to activate on the primary context beyond
+    /// "topology-c-primary". Subclasses override to activate overlay YAMLs
+    /// (e.g. "topology-c-peg" loads `application-topology-c-peg.yml`).
+    protected String[] extraPrimaryProfiles() {
+        return new String[0];
+    }
+
+    /// Additional CLI args to pass to the primary context beyond the fixed set.
+    /// Subclasses override to add e.g. `--server.port=<ADMIN_PORT>` when they
+    /// need an embedded web server for admin REST.
+    protected String[] extraPrimaryArgs() {
+        return new String[0];
+    }
+
+    /// Web application type for the primary context.
+    /// Default is NONE (no embedded HTTP server). Admin REST test subclasses
+    /// override to SERVLET to expose the admin REST endpoints.
+    protected WebApplicationType primaryWebApplicationType() {
+        return WebApplicationType.NONE;
+    }
+
+    /// Returns the admin HTTP server port allocated for this JVM.
+    /// Only meaningful when {@link #primaryWebApplicationType()} returns SERVLET.
+    protected static int adminServerPort() {
+        return SharedPorts.ADMIN_SERVER_PORT;
+    }
+
+    /// Returns the order-entry FIX port allocated for this JVM.
+    /// Use this when creating FIX clients manually (e.g. dynamic session tests).
+    protected static int orderEntryPort() {
+        return SharedPorts.OE_PORT;
+    }
+
+    /// Creates a fresh, non-cached order-entry FIX client. Unlike
+    /// {@link #additionalOrderEntryClient}, the returned client is not managed
+    /// by the harness and MUST be stopped by the caller (e.g. in
+    /// {@code @AfterEach}). Safe to stop because this client is not registered
+    /// in the JVM-shared cache.
+    ///
+    /// @param senderCompId the SenderCompID (must match a configured TargetCompID)
+    /// @return a started FixTestClient
+    protected static FixTestClient freshOrderEntryClient(final String senderCompId) {
+        FixTestClient client = new FixTestClient(
+                FixTestClient.buildInitiatorSettings(
+                        SharedPorts.OE_PORT, senderCompId, "CMARKET"),
+                senderCompId, "CMARKET");
+        client.start();
+        return client;
+    }
+
+    /// Boots an Aeron `MediaDriver` and the primary + relay Spring contexts
+    /// for this test class's configuration bucket — OR reuses an existing
+    /// bundle from a previous test class if the bucket matches.
+    ///
+    /// **T-0047**: when the prior class shares this class's `BundleKey`
+    /// (`extraPrimaryProfiles` + `primaryWebApplicationType`), we keep the
+    /// existing contexts alive and skip both teardown and re-boot — saving
+    /// ~12s per shared class. When the key differs (a topology-c overlay
+    /// profile, e.g. `topology-c-peg` or `topology-c-admin-rest`), we tear
+    /// down the prior bundle (releasing its FIX/admin ports) and boot a
+    /// fresh one. Only one bundle is alive at a time per fork because
+    /// every topology-c profile uses the same QFJ CompIDs and would
+    /// collide in QFJ's static `Session.sessions` registry.
+    ///
+    /// `@AfterAll` is intentionally a no-op; the JVM exit reclaims the
+    /// surviving bundle. Within a fork that runs many same-bucket classes
+    /// in a row (the common case), context boot happens once.
+    @BeforeAll
+    void bootContexts() throws Exception {
+        BundleKey myKey = new BundleKey(
+                java.util.List.copyOf(java.util.Arrays.asList(extraPrimaryProfiles())),
+                primaryWebApplicationType());
+
+        if (myKey.equals(currentBundleKey)) {
+            // Same bucket as the previous class — reuse the live bundle.
+            return;
+        }
+
+        if (currentBundleKey != null) {
+            // Different bucket — tear down the prior bundle so its FIX
+            // ports / QFJ sessions are released before we boot ours.
+            tearDownCurrentBundle();
+        }
+
+        // **T-0053**: keep ONE MediaDriver alive for the whole JVM
+        // lifetime. Closing/relaunching the embedded MediaDriver per
+        // bucket transition produced fresh `aeron-${pid}/${uuid}` dirs
+        // and (more importantly) a brand-new client-liveness window;
+        // under fork CPU contention the Aeron client conductor could
+        // miss the driver's ~10s liveness heartbeat, causing the driver
+        // to invalidate publications/subscriptions mid-test. The poll
+        // thread then SIGSEGVed reading the unmapped log buffer. A
+        // long-lived MediaDriver removes the per-transition restart
+        // cost AND keeps Aeron's internal liveness state stable.
+        //
+        // `publicationUnblockTimeoutNs` MUST be > `clientLivenessTimeoutNs`
+        // (Aeron `validateUnblockTimeout` in `Configuration.java`); the
+        // 15s default is below the 5min liveness here, which fails
+        // `MediaDriver.launchEmbedded` validation. Bump to 10min so the
+        // constraint holds. The publication unblock timeout governs how
+        // long the driver waits before unblocking a publication whose
+        // publisher crashed mid-frame — irrelevant for clean test
+        // shutdown, so a high value is safe.
+        if (mediaDriver == null) {
+            mediaDriver = MediaDriver.launchEmbedded(
+                    new io.aeron.driver.MediaDriver.Context()
+                            .clientLivenessTimeoutNs(java.util.concurrent.TimeUnit.MINUTES.toNanos(5))
+                            .publicationUnblockTimeoutNs(java.util.concurrent.TimeUnit.MINUTES.toNanos(10))
+                            .timerIntervalNs(java.util.concurrent.TimeUnit.SECONDS.toNanos(1))
+                            .dirDeleteOnStart(true)
+                            .dirDeleteOnShutdown(true));
+        }
+        String aeronDir = mediaDriver.aeronDirectoryName();
+
+        Path adminBroadcastDir = Path.of(ADMIN_BROADCAST_DIR_BASE);
+        Files.createDirectories(adminBroadcastDir);
+
+        primaryContext = bootPrimary(aeronDir, adminBroadcastDir, extraPrimaryProfiles(),
+                primaryWebApplicationType(), extraPrimaryArgs());
+        relayContext = bootRelay(aeronDir, adminBroadcastDir);
+
+        awaitAeronPublicationConnected(primaryContext, Duration.ofSeconds(10));
+
+        primaryContext.getBean(com.soliscode.market.session.MarketStateManager.class)
+                .open();
+
+        currentBundleKey = myKey;
+    }
+
+    /// T-0047: no-op. The surviving bundle is reclaimed at JVM exit.
+    /// Tearing down here would cost a re-boot for every same-bucket
+    /// successor class (the very overhead this task removes).
+    @AfterAll
+    static void closeContexts() {
+        // intentionally empty
+    }
+
+    /// Shuts the current shared bundle (FIX clients, contexts, MediaDriver)
+    /// so its ports and QFJ sessions are freed before a different-bucket
+    /// class boots. Mirrors the pre-T-0047 `closeContexts()` body.
+    private static void tearDownCurrentBundle() {
+        for (FixTestClient c : ADDITIONAL_CLIENT_CACHE.values()) {
+            try { c.stop(); } catch (Exception ignore) { /* shutdown */ }
+        }
+        ADDITIONAL_CLIENT_CACHE.clear();
+        if (cachedOrderEntryClient != null) {
+            try { cachedOrderEntryClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            cachedOrderEntryClient = null;
+        }
+        if (cachedMarketDataClient != null) {
+            try { cachedMarketDataClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            cachedMarketDataClient = null;
+        }
+        if (relayContext != null) {
+            relayContext.close();
+            relayContext = null;
+        }
+        if (primaryContext != null) {
+            primaryContext.close();
+            primaryContext = null;
+        }
+        // **T-0053**: deliberately do NOT close `mediaDriver` here. It
+        // is JVM-static and shared across all bundles in this fork; see
+        // `bootContexts()` for rationale.
+        currentBundleKey = null;
+    }
+
+    @BeforeEach
+    void ensureClients() {
+        if (cachedOrderEntryClient == null) {
+            FixTestClient c = new FixTestClient(
+                    FixTestClient.buildInitiatorSettings(
+                            SharedPorts.OE_PORT, "CCLIENT1", "CMARKET"),
+                    "CCLIENT1", "CMARKET");
+            c.start();
+            cachedOrderEntryClient = c;
+        }
+        if (cachedMarketDataClient == null) {
+            MarketDataTestClient c = new MarketDataTestClient(
+                    MarketDataTestClient.buildInitiatorSettings(
+                            SharedPorts.MD_PORT, "CMDCLIENT1", "CMARKET"),
+                    "CMDCLIENT1", "CMARKET");
+            c.start();
+            cachedMarketDataClient = c;
+        }
+        this.orderEntryClient = Objects.requireNonNull(cachedOrderEntryClient);
+        this.marketDataClient = Objects.requireNonNull(cachedMarketDataClient);
+
+        // T-0023: reset matching/session state between test methods.
+        // `TestResetService` is now wired on topology-C primary because its
+        // `MarketDataFIXAcceptor` dependency was made optional — the MD
+        // acceptor lives on the relay process. The reset path skips the
+        // acceptor-side steps when the bean is absent.
+        com.soliscode.market.app.config.TestResetService resetService =
+                primaryContext().getBeanProvider(
+                        com.soliscode.market.app.config.TestResetService.class)
+                        .getIfAvailable();
+        if (resetService != null) {
+            resetService.resetAll();
+        }
+
+        // T-0047: with shared bundles across same-bucket classes, the
+        // relay's `MarketDataFIXAcceptor.activeSubscriptions` and
+        // `pendingInitialSnapshots` survive class boundaries. Reset them
+        // explicitly so a new test class doesn't see stale subscriptions
+        // bound to MDReqIDs from the prior class. The relay's depth cache
+        // is reset indirectly via the post-RESET BookChanged frame the
+        // primary's BookChangeConsumer emits; we add a defensive direct
+        // reset here too in case the timing window slips.
+        com.soliscode.market.marketdata.MarketDataFIXAcceptor relayMdAcceptor =
+                relayContext().getBeanProvider(
+                        com.soliscode.market.marketdata.MarketDataFIXAcceptor.class)
+                        .getIfAvailable();
+        if (relayMdAcceptor != null) {
+            relayMdAcceptor.drainPendingEvents();
+            relayMdAcceptor.clearSubscriptions();
+        }
+        com.soliscode.market.marketdata.DepthCacheStore relayDepthCache =
+                relayContext().getBeanProvider(
+                        com.soliscode.market.marketdata.DepthCacheStore.class)
+                        .getIfAvailable();
+        if (relayDepthCache != null) {
+            relayDepthCache.reset();
+        }
+
+        // Re-open the market between tests. `MarketDataRelayTopologyCSystemTest`
+        // and other ported tests may invoke `EodResetScheduler.runEndOfDayReset()`
+        // which transitions the market to CLOSED; without reopening here, new
+        // orders submitted by subsequent test classes are silently rejected.
+        // Idempotent — `open()` is a no-op if the market is already open.
+        primaryContext().getBean(com.soliscode.market.session.MarketStateManager.class)
+                .open();
+
+        this.orderEntryClient.clearCaptured();
+        this.marketDataClient.clearCaptured();
+    }
+
+    /// Returns a JVM-cached additional order-entry FIX client for the given
+    /// CompID. Started on first request, kept alive across all test methods
+    /// and test classes, stopped in `@AfterAll closeContexts()`.
+    /// The target CompID must be registered in the topology-c-primary YAML
+    /// sessions list.
+    ///
+    /// **Important:** callers must NOT call `stop()` on the returned client
+    /// — doing so puts QFJ's static session registry into a `disabled` state
+    /// that the next caller's logon attempt will hit as
+    /// `Logon attempt when session is disabled` (or `Connection refused` if
+    /// the underlying socket is mid-cycle). The harness manages the
+    /// lifecycle. Tests should call `clearCaptured()` if they need a clean
+    /// message buffer.
+    ///
+    /// @param senderCompId the SenderCompID (must match a configured TargetCompID)
+    /// @return a started FixTestClient
+    protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
+        FixTestClient cached = ADDITIONAL_CLIENT_CACHE.computeIfAbsent(senderCompId, id -> {
+            FixTestClient client = new FixTestClient(
+                    FixTestClient.buildInitiatorSettings(
+                            SharedPorts.OE_PORT, id, "CMARKET"),
+                    id, "CMARKET");
+            client.start();
+            return client;
+        });
+        cached.clearCaptured();
+        return cached;
+    }
+
+    /// Creates a fresh drop-copy FIX client connected to the primary's DC port.
+    /// Each call returns a new client instance. Callers are responsible for
+    /// stopping the returned client (typically in `@AfterEach tearDown()`).
+    /// The senderCompId must match a configured DROP_COPY session's TargetCompID.
+    ///
+    /// @param senderCompId the SenderCompID for the drop-copy client
+    /// @return a started FixTestClient connected to the drop-copy port
+    protected FixTestClient dropCopyClient(final String senderCompId) {
+        return dropCopyClient(senderCompId, /* resetOnLogon */ true);
+    }
+
+    /// Creates a fresh drop-copy FIX client with configurable ResetOnLogon.
+    /// Use `resetOnLogon=false` for reconnect / gap-fill scenarios where
+    /// sequence numbers must be preserved across disconnect/reconnect cycles.
+    ///
+    /// @param senderCompId the SenderCompID for the drop-copy client
+    /// @param resetOnLogon whether to reset sequence numbers on logon
+    /// @return a started FixTestClient connected to the drop-copy port
+    protected FixTestClient dropCopyClient(final String senderCompId, final boolean resetOnLogon) {
+        FixTestClient client = new FixTestClient(
+                FixTestClient.buildInitiatorSettings(
+                        SharedPorts.DC_PORT, senderCompId, "CMARKET", resetOnLogon),
+                senderCompId, "CMARKET");
+        client.start();
+        return client;
+    }
+
+    /// Accessor for subclasses that need the primary context directly.
+    ///
+    /// @return the primary Spring application context
+    protected static ConfigurableApplicationContext primaryContext() {
+        return Objects.requireNonNull(primaryContext);
+    }
+
+    /// Accessor for subclasses that need the relay context directly.
+    ///
+    /// @return the relay Spring application context
+    protected static ConfigurableApplicationContext relayContext() {
+        return Objects.requireNonNull(relayContext);
+    }
+
+    // ------------------------------------------------------------------
+    // context bootstrap
+    // ------------------------------------------------------------------
+
+    private static void awaitAeronPublicationConnected(
+            final ConfigurableApplicationContext ctx, final Duration timeout) {
+        RelayChannel channel = ctx.getBean(RelayChannel.class);
+        if (!(channel instanceof AeronRelayChannel aeronChannel)) {
+            return;
+        }
+        Instant deadline = Instant.now().plus(timeout);
+        while (!aeronChannel.isPublicationConnected()) {
+            if (Instant.now().isAfter(deadline)) {
+                throw new IllegalStateException(
+                        "Aeron publication did not connect within " + timeout);
+            }
+            Thread.onSpinWait();
+        }
+    }
+
+    private static ConfigurableApplicationContext bootPrimary(final String aeronDir,
+                                                               final Path adminBroadcastDir,
+                                                               final String[] extraProfiles,
+                                                               final WebApplicationType webType,
+                                                               final String[] extraArgs) {
+        SpringApplication app = new SpringApplication(MarketApplication.class);
+        String[] profiles = Stream.concat(
+                Stream.of("topology-c-primary"),
+                Arrays.stream(extraProfiles))
+                .toArray(String[]::new);
+        app.setAdditionalProfiles(profiles);
+        app.setWebApplicationType(webType);
+        app.setRegisterShutdownHook(false);
+        String[] fixedArgs = {
+                "--market.order-entry.port=" + SharedPorts.OE_PORT,
+                "--market.market-data.port=0",
+                "--market.drop-copy.port=" + SharedPorts.DC_PORT,
+                "--market.persistence.command-log-path=" + SharedPorts.COMMAND_LOG,
+                "--market.persistence.event-log-path=" + SharedPorts.EVENT_LOG,
+                "--market.persistence.snapshot-path=" + SharedPorts.SNAPSHOT,
+                "--market.market-data.relay-channel.aeron.media-driver-dir=" + aeronDir,
+                "--market.market-data.relay-channel.aeron.driver-timeout-ms=300000",
+                "--market.admin.broadcast.mode=PRIMARY",
+                "--market.admin.broadcast.log-path=" + adminBroadcastDir,
+                "--market.admin.broadcast.park-nanos-on-idle=100000"
+        };
+        String[] allArgs = Stream.concat(Arrays.stream(fixedArgs), Arrays.stream(extraArgs))
+                .toArray(String[]::new);
+        return app.run(allArgs);
+    }
+
+    private static ConfigurableApplicationContext bootRelay(final String aeronDir,
+                                                             final Path adminBroadcastDir) {
+        SpringApplication app = new SpringApplication(MarketDataRelayApplication.class);
+        app.setAdditionalProfiles("topology-c-relay");
+        app.setWebApplicationType(WebApplicationType.NONE);
+        app.setRegisterShutdownHook(false);
+        return app.run(
+                "--market.market-data.port=" + SharedPorts.MD_PORT,
+                "--market.market-data.relay-channel.aeron.media-driver-dir=" + aeronDir,
+                "--market.market-data.relay-channel.aeron.driver-timeout-ms=300000",
+                "--market.admin.broadcast.mode=TAILER",
+                "--market.admin.broadcast.log-path=" + adminBroadcastDir,
+                "--market.admin.broadcast.park-nanos-on-idle=100000");
+    }
+}

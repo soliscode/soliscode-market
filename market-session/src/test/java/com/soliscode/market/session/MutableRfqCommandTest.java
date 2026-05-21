@@ -1,0 +1,96 @@
+package com.soliscode.market.session;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@Tag("unit")
+class MutableRfqCommandTest {
+
+    @Test
+    void defaultValues_areCorrect() {
+        MutableRfqCommand cmd = new MutableRfqCommand();
+        assertThat(cmd.commandType()).isEqualTo(0);
+        assertThat(cmd.sessionId()).isEqualTo(0);
+        assertThat(cmd.side()).isEqualTo(0);
+        assertThat(cmd.timerType()).isEqualTo(0);
+        assertThat(cmd.quoteType()).isEqualTo(0xFF);
+        assertThat(cmd.rfqId()).isEqualTo(0L);
+        assertThat(cmd.quoteId()).isEqualTo(0L);
+        assertThat(cmd.instrumentId()).isEqualTo(0);
+        assertThat(cmd.bidPrice()).isEqualTo(0L);
+        assertThat(cmd.askPrice()).isEqualTo(0L);
+        assertThat(cmd.bidQuantity()).isEqualTo(0L);
+        assertThat(cmd.askQuantity()).isEqualTo(0L);
+        assertThat(cmd.quantity()).isEqualTo(0L);
+    }
+
+    @Test
+    void fluentSetters_setAllFields() {
+        MutableRfqCommand cmd = new MutableRfqCommand()
+                .commandType(1)
+                .sessionId(2)
+                .side(1)
+                .timerType(3)
+                .quoteType(4)
+                .rfqId(100L)
+                .quoteId(200L)
+                .instrumentId(5)
+                .bidPrice(99_0000L)
+                .askPrice(101_0000L)
+                .bidQuantity(500L)
+                .askQuantity(300L)
+                .quantity(800L);
+
+        assertThat(cmd.commandType()).isEqualTo(1);
+        assertThat(cmd.sessionId()).isEqualTo(2);
+        assertThat(cmd.side()).isEqualTo(1);
+        assertThat(cmd.timerType()).isEqualTo(3);
+        assertThat(cmd.quoteType()).isEqualTo(4);
+        assertThat(cmd.rfqId()).isEqualTo(100L);
+        assertThat(cmd.quoteId()).isEqualTo(200L);
+        assertThat(cmd.instrumentId()).isEqualTo(5);
+        assertThat(cmd.bidPrice()).isEqualTo(99_0000L);
+        assertThat(cmd.askPrice()).isEqualTo(101_0000L);
+        assertThat(cmd.bidQuantity()).isEqualTo(500L);
+        assertThat(cmd.askQuantity()).isEqualTo(300L);
+        assertThat(cmd.quantity()).isEqualTo(800L);
+    }
+
+    @Test
+    void fluentSetters_returnSameInstance_forChaining() {
+        MutableRfqCommand cmd = new MutableRfqCommand();
+        assertThat(cmd.commandType(1)).isSameAs(cmd);
+        assertThat(cmd.sessionId(1)).isSameAs(cmd);
+        assertThat(cmd.side(1)).isSameAs(cmd);
+        assertThat(cmd.timerType(1)).isSameAs(cmd);
+        assertThat(cmd.quoteType(1)).isSameAs(cmd);
+        assertThat(cmd.rfqId(1L)).isSameAs(cmd);
+        assertThat(cmd.quoteId(1L)).isSameAs(cmd);
+        assertThat(cmd.instrumentId(1)).isSameAs(cmd);
+        assertThat(cmd.bidPrice(1L)).isSameAs(cmd);
+        assertThat(cmd.askPrice(1L)).isSameAs(cmd);
+        assertThat(cmd.bidQuantity(1L)).isSameAs(cmd);
+        assertThat(cmd.askQuantity(1L)).isSameAs(cmd);
+        assertThat(cmd.quantity(1L)).isSameAs(cmd);
+    }
+
+    @Test
+    void reset_clearsAllFields_andRestoresQuoteTypeDefault() {
+        MutableRfqCommand cmd = new MutableRfqCommand()
+                .commandType(5)
+                .sessionId(7)
+                .quoteType(8)
+                .rfqId(999L)
+                .bidPrice(50_0000L);
+
+        cmd.reset();
+
+        assertThat(cmd.commandType()).isEqualTo(0);
+        assertThat(cmd.sessionId()).isEqualTo(0);
+        assertThat(cmd.quoteType()).isEqualTo(0xFF);
+        assertThat(cmd.rfqId()).isEqualTo(0L);
+        assertThat(cmd.bidPrice()).isEqualTo(0L);
+    }
+}

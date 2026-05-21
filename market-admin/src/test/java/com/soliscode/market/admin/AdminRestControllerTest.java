@@ -1,0 +1,303 @@
+package com.soliscode.market.admin;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.http.ResponseEntity;
+
+import com.soliscode.market.admin.response.AdminResponseConverter;
+import com.soliscode.market.api.AdminCommandType;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@Tag("unit")
+class AdminRestControllerTest {
+
+    private static final ResponseEntity<?> OK_ENTITY = ResponseEntity.ok("ok");
+    private static final ResponseEntity<?> NOT_FOUND_ENTITY =
+            ResponseEntity.status(404).body("not found");
+
+    @SuppressWarnings("NullAway")
+    private AdminCommandRouter router;
+    @SuppressWarnings("NullAway")
+    private AdminInstrumentResolver instrumentResolver;
+    @SuppressWarnings("NullAway")
+    private AdminResponseConverter converter;
+    @SuppressWarnings("NullAway")
+    private AdminCorrelationIdGenerator correlationIdGenerator;
+    @SuppressWarnings("NullAway")
+    private AdminRestController controller;
+
+    @BeforeEach
+    void setUp() {
+        router = Mockito.mock(AdminCommandRouter.class);
+        instrumentResolver = Mockito.mock(AdminInstrumentResolver.class);
+        converter = Mockito.mock(AdminResponseConverter.class);
+        correlationIdGenerator = Mockito.mock(AdminCorrelationIdGenerator.class);
+        controller = new AdminRestController(router, instrumentResolver, converter, correlationIdGenerator);
+
+        Mockito.when(correlationIdGenerator.next()).thenReturn(1L);
+        Mockito.when(router.route(Mockito.any(), Mockito.anyString()))
+               .thenReturn(SimpleAdminResponse.ok(1L, 0L));
+        Mockito.doReturn(OK_ENTITY).when(converter)
+               .toResponseEntity(Mockito.any(), Mockito.anyString(), Mockito.any());
+    }
+
+    // ------------------------------------------------------------------
+    // Instrument endpoints
+    // ------------------------------------------------------------------
+
+    @Test
+    void haltInstrument_knownSymbol_routes() {
+        Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
+
+        ResponseEntity<?> response = controller.haltInstrument("AAPL");
+
+        assertThat(response).isEqualTo(OK_ENTITY);
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.HALT_INSTRUMENT.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void haltInstrument_unknownSymbol_returns404() {
+        Mockito.when(instrumentResolver.resolveSymbol("UNKNOWN"))
+               .thenThrow(new InstrumentNotFoundException("unknown UNKNOWN"));
+        Mockito.doReturn(NOT_FOUND_ENTITY).when(converter)
+               .toResponseEntity(Mockito.any(), Mockito.anyString(), Mockito.any());
+
+        ResponseEntity<?> response = controller.haltInstrument("UNKNOWN");
+
+        assertThat(response).isEqualTo(NOT_FOUND_ENTITY);
+        Mockito.verify(router, Mockito.never()).route(Mockito.any(), Mockito.anyString());
+    }
+
+    @Test
+    void resumeInstrument_routes() {
+        Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
+
+        controller.resumeInstrument("AAPL");
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.RESUME_INSTRUMENT.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void resumeInstrumentViaAuction_routes() {
+        Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
+
+        controller.resumeInstrumentViaAuction("AAPL");
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.RESUME_INSTRUMENT_AUCTION.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void suspendInstrument_routes() {
+        Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
+
+        controller.suspendInstrument("AAPL");
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.SUSPEND_INSTRUMENT.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void unsuspendInstrument_routes() {
+        Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
+
+        controller.unsuspendInstrument("AAPL");
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UNSUSPEND_INSTRUMENT.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void triggerIntradayAuction_routes() {
+        Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
+
+        controller.triggerIntradayAuction("AAPL");
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.TRIGGER_INTRADAY_AUCTION.wireValue()),
+                Mockito.anyString());
+    }
+
+    // ------------------------------------------------------------------
+    // Kill switch endpoints
+    // ------------------------------------------------------------------
+
+    @Test
+    void killSwitchSession_routes() {
+        controller.killSwitchSession("CLIENT1");
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.KILL_SWITCH_SESSION.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void killSwitchFirm_routes() {
+        controller.killSwitchFirm(1);
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.KILL_SWITCH_FIRM.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void killSwitchAccount_routes() {
+        controller.killSwitchAccount(1);
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.KILL_SWITCH_ACCOUNT.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void unblockSession_routes() {
+        controller.unblockSession("CLIENT1");
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UNBLOCK_TARGET.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void unblockFirm_routes() {
+        controller.unblockFirm(1);
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UNBLOCK_TARGET.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void unblockAccount_routes() {
+        controller.unblockAccount(1);
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UNBLOCK_TARGET.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void queryBlocked_routes() {
+        controller.queryBlocked();
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.QUERY_BLOCKED.wireValue()),
+                Mockito.anyString());
+    }
+
+    // ------------------------------------------------------------------
+    // Participant endpoints
+    // ------------------------------------------------------------------
+
+    @Test
+    void suspendParticipant_routes() {
+        controller.suspendParticipant("CLIENT1");
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.SUSPEND_PARTICIPANT.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void unsuspendParticipant_routes() {
+        controller.unsuspendParticipant("CLIENT1");
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UNSUSPEND_PARTICIPANT.wireValue()),
+                Mockito.anyString());
+    }
+
+    // ------------------------------------------------------------------
+    // Query endpoints
+    // ------------------------------------------------------------------
+
+    @Test
+    void queryInstrumentState_routes() {
+        Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
+
+        controller.queryInstrumentState("AAPL");
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.QUERY_INSTRUMENT_STATE.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void queryInstrumentBook_routes() {
+        Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
+
+        controller.queryInstrumentBook("AAPL");
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.QUERY_INSTRUMENT_BOOK.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void queryAllInstruments_routes() {
+        controller.queryAllInstruments();
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.QUERY_ALL_INSTRUMENTS.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void queryAllSessions_routes() {
+        controller.queryAllSessions();
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.QUERY_ALL_SESSIONS.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void querySessionDetail_routes() {
+        controller.querySessionDetail("CLIENT1");
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.QUERY_SESSION_DETAIL.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void queryParticipant_routes() {
+        controller.queryParticipant("CLIENT1");
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.QUERY_PARTICIPANT.wireValue()),
+                Mockito.anyString());
+    }
+
+    @Test
+    void querySystemHealth_routes() {
+        controller.querySystemHealth();
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.QUERY_SYSTEM_HEALTH.wireValue()),
+                Mockito.anyString());
+    }
+
+    // ------------------------------------------------------------------
+    // Config endpoint
+    // ------------------------------------------------------------------
+
+    @Test
+    void updateConfig_routes() {
+        controller.updateConfig("risk.max-order-notional", 500_000L);
+
+        Mockito.verify(router).route(
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UPDATE_CONFIG.wireValue()),
+                Mockito.anyString());
+    }
+}

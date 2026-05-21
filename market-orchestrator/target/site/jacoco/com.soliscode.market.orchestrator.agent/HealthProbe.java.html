@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>HealthProbe.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.agent</a> &gt; <span class="el_source">HealthProbe.java</span></div><h1>HealthProbe.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.agent;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.orchestrator.host.HostStateReport.HealthState;
+
+/// Polls `/actuator/health` on each supervised process per Rule AGT-4.
+///
+/// State machine per role:
+///
+///   - Initial: `UNKNOWN`
+///   - On poll returning 200 with `&quot;status&quot;:&quot;UP&quot;`: `UP`, consecutive
+///     failure count reset to 0.
+///   - On poll returning anything else (non-200, connection refused,
+///     timeout, body without `UP`): increment consecutive-failure
+///     counter; when it reaches `failureThreshold` (default 3), state
+///     transitions to whatever the body reports (`DOWN` / `OUT_OF_SERVICE`)
+///     or to `DOWN` if the body is unparseable.
+///
+/// The probe does not itself trigger any orchestrator action — it
+/// publishes state via [#stateFor(String)] which the agent's reporter
+/// reads when assembling a `HostStateReport`. The coordinator decides
+/// recovery action based on those reports.
+///
+/// Thread safety: state is held in a `ConcurrentHashMap`; updates use
+/// AtomicReference per role to avoid lost-update races between the
+/// poll-loop and the reporter thread.
+public final class HealthProbe implements AutoCloseable {
+
+<span class="nc" id="L43">    private static final Logger log = LoggerFactory.getLogger(HealthProbe.class);</span>
+
+    private final HttpClient http;
+    private final Duration pollInterval;
+    private final int failureThreshold;
+    private final Function&lt;String, Integer&gt; actuatorPortFor;
+    private final ScheduledExecutorService scheduler;
+<span class="nc" id="L50">    private final ConcurrentHashMap&lt;String, AtomicReference&lt;HealthState&gt;&gt; states =</span>
+        new ConcurrentHashMap&lt;&gt;();
+<span class="nc" id="L52">    private final ConcurrentHashMap&lt;String, Integer&gt; consecutiveFailures =</span>
+        new ConcurrentHashMap&lt;&gt;();
+
+    public HealthProbe(final Duration pollIntervalArg, final int failureThresholdArg,
+<span class="nc" id="L56">                         final Function&lt;String, Integer&gt; actuatorPortForArg) {</span>
+<span class="nc bnc" id="L57" title="All 6 branches missed.">        if (pollIntervalArg == null || pollIntervalArg.isNegative() || pollIntervalArg.isZero()) {</span>
+<span class="nc" id="L58">            throw new IllegalArgumentException(&quot;pollInterval must be positive&quot;);</span>
+        }
+<span class="nc bnc" id="L60" title="All 2 branches missed.">        if (failureThresholdArg &lt; 1) {</span>
+<span class="nc" id="L61">            throw new IllegalArgumentException(&quot;failureThreshold must be &gt;= 1&quot;);</span>
+        }
+<span class="nc" id="L63">        this.pollInterval = pollIntervalArg;</span>
+<span class="nc" id="L64">        this.failureThreshold = failureThresholdArg;</span>
+<span class="nc" id="L65">        this.actuatorPortFor = actuatorPortForArg;</span>
+<span class="nc" id="L66">        this.http = HttpClient.newBuilder()</span>
+<span class="nc" id="L67">            .connectTimeout(Duration.ofMillis(500))</span>
+<span class="nc" id="L68">            .build();</span>
+<span class="nc" id="L69">        this.scheduler = Executors.newSingleThreadScheduledExecutor(r -&gt; {</span>
+<span class="nc" id="L70">            Thread t = new Thread(r, &quot;health-probe&quot;);</span>
+<span class="nc" id="L71">            t.setDaemon(true);</span>
+<span class="nc" id="L72">            return t;</span>
+        });
+<span class="nc" id="L74">    }</span>
+
+    /// Registers a role for periodic probing.
+    public void register(final String role) {
+<span class="nc" id="L78">        states.putIfAbsent(role, new AtomicReference&lt;&gt;(HealthState.UNKNOWN));</span>
+<span class="nc" id="L79">        consecutiveFailures.putIfAbsent(role, 0);</span>
+<span class="nc" id="L80">    }</span>
+
+    public void unregister(final String role) {
+<span class="nc" id="L83">        states.remove(role);</span>
+<span class="nc" id="L84">        consecutiveFailures.remove(role);</span>
+<span class="nc" id="L85">    }</span>
+
+    public void start() {
+<span class="nc" id="L88">        scheduler.scheduleAtFixedRate(this::pollAll,</span>
+<span class="nc" id="L89">            pollInterval.toMillis(), pollInterval.toMillis(),</span>
+            TimeUnit.MILLISECONDS);
+<span class="nc" id="L91">    }</span>
+
+    public HealthState stateFor(final String role) {
+<span class="nc" id="L94">        AtomicReference&lt;HealthState&gt; ref = states.get(role);</span>
+<span class="nc bnc" id="L95" title="All 2 branches missed.">        return ref == null ? HealthState.UNKNOWN : ref.get();</span>
+    }
+
+    @Override
+    public void close() {
+<span class="nc" id="L100">        scheduler.shutdownNow();</span>
+<span class="nc" id="L101">    }</span>
+
+    private void pollAll() {
+<span class="nc bnc" id="L104" title="All 2 branches missed.">        for (String role : states.keySet()) {</span>
+            try {
+<span class="nc" id="L106">                pollOne(role);</span>
+<span class="nc" id="L107">            } catch (RuntimeException e) {</span>
+<span class="nc" id="L108">                log.warn(&quot;health probe iteration for role {} threw: {}&quot;, role, e.getMessage());</span>
+<span class="nc" id="L109">            }</span>
+<span class="nc" id="L110">        }</span>
+<span class="nc" id="L111">    }</span>
+
+    private void pollOne(final String role) {
+        int port;
+        try {
+<span class="nc" id="L116">            port = actuatorPortFor.apply(role);</span>
+<span class="nc" id="L117">        } catch (RuntimeException e) {</span>
+            // Role not yet running or port unknown — treat as NOT_RUNNING
+<span class="nc" id="L119">            updateState(role, HealthState.NOT_RUNNING);</span>
+<span class="nc" id="L120">            return;</span>
+<span class="nc" id="L121">        }</span>
+<span class="nc" id="L122">        URI uri = URI.create(&quot;http://127.0.0.1:&quot; + port + &quot;/actuator/health&quot;);</span>
+        try {
+<span class="nc" id="L124">            HttpResponse&lt;String&gt; resp = http.send(</span>
+<span class="nc" id="L125">                HttpRequest.newBuilder(uri)</span>
+<span class="nc" id="L126">                    .timeout(Duration.ofMillis(500))</span>
+<span class="nc" id="L127">                    .GET().build(),</span>
+<span class="nc" id="L128">                HttpResponse.BodyHandlers.ofString());</span>
+<span class="nc bnc" id="L129" title="All 4 branches missed.">            if (resp.statusCode() == 200 &amp;&amp; resp.body().contains(&quot;\&quot;status\&quot;:\&quot;UP\&quot;&quot;)) {</span>
+<span class="nc" id="L130">                states.get(role).set(HealthState.UP);</span>
+<span class="nc" id="L131">                consecutiveFailures.put(role, 0);</span>
+<span class="nc" id="L132">                return;</span>
+            }
+<span class="nc" id="L134">            recordFailure(role, parseStatus(resp.body()));</span>
+<span class="nc" id="L135">        } catch (java.io.IOException | InterruptedException e) {</span>
+<span class="nc bnc" id="L136" title="All 2 branches missed.">            if (e instanceof InterruptedException) {</span>
+<span class="nc" id="L137">                Thread.currentThread().interrupt();</span>
+            }
+<span class="nc" id="L139">            recordFailure(role, HealthState.DOWN);</span>
+<span class="nc" id="L140">        }</span>
+<span class="nc" id="L141">    }</span>
+
+    private void recordFailure(final String role, final HealthState observed) {
+<span class="nc" id="L144">        int next = consecutiveFailures.getOrDefault(role, 0) + 1;</span>
+<span class="nc" id="L145">        consecutiveFailures.put(role, next);</span>
+<span class="nc bnc" id="L146" title="All 2 branches missed.">        if (next &gt;= failureThreshold) {</span>
+<span class="nc" id="L147">            updateState(role, observed);</span>
+        }
+<span class="nc" id="L149">    }</span>
+
+    private void updateState(final String role, final HealthState s) {
+<span class="nc" id="L152">        AtomicReference&lt;HealthState&gt; ref = states.get(role);</span>
+<span class="nc bnc" id="L153" title="All 2 branches missed.">        if (ref != null) {</span>
+<span class="nc" id="L154">            HealthState prior = ref.getAndSet(s);</span>
+<span class="nc bnc" id="L155" title="All 2 branches missed.">            if (prior != s) {</span>
+<span class="nc" id="L156">                log.info(&quot;Health state changed: role={} {} → {}&quot;, role, prior, s);</span>
+            }
+        }
+<span class="nc" id="L159">    }</span>
+
+    private static HealthState parseStatus(final String body) {
+<span class="nc bnc" id="L162" title="All 2 branches missed.">        if (body == null) {</span>
+<span class="nc" id="L163">            return HealthState.DOWN;</span>
+        }
+<span class="nc bnc" id="L165" title="All 2 branches missed.">        if (body.contains(&quot;\&quot;status\&quot;:\&quot;OUT_OF_SERVICE\&quot;&quot;)) {</span>
+<span class="nc" id="L166">            return HealthState.OUT_OF_SERVICE;</span>
+        }
+<span class="nc bnc" id="L168" title="All 2 branches missed.">        if (body.contains(&quot;\&quot;status\&quot;:\&quot;DOWN\&quot;&quot;)) {</span>
+<span class="nc" id="L169">            return HealthState.DOWN;</span>
+        }
+<span class="nc" id="L171">        return HealthState.DOWN;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

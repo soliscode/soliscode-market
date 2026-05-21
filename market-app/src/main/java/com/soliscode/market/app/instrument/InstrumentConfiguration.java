@@ -1,0 +1,176 @@
+package com.soliscode.market.app.instrument;
+
+import java.util.Locale;
+import java.util.function.Consumer;
+
+import jakarta.annotation.PostConstruct;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.market.api.InMemoryInstrumentService;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+/// Wires the `InstrumentService` beans for Feature 031 Phase 5.
+///
+/// Topology A (single process): produces a plain `InMemoryInstrumentService`.
+/// Topology B/C primary: wraps it in `CommandLogInstrumentService` so
+/// mutations also publish to the admin broadcast channel.
+/// Topology B/C relay / standby: produces a plain `InMemoryInstrumentService`
+/// and starts an `InstrumentBroadcastTailer` that populates it from the
+/// channel.
+///
+/// YAML-configured instruments (`market.instruments[]`) are seeded into the
+/// service at startup via `InstrumentBootstrap` (primary / standalone only —
+/// relays receive them through replay).
+@Configuration
+public class InstrumentConfiguration {
+
+    /// Creates instrument configuration.
+    public InstrumentConfiguration() {}
+
+    /// Creates the shared in-memory instrument service. Always present;
+    /// the primary-side `CommandLogInstrumentService` wraps this and
+    /// the relay-side `InstrumentBroadcastTailer` applies to it.
+    ///
+    /// @return the in-memory overlay
+    @Bean
+    public InMemoryInstrumentService inMemoryInstrumentService() {
+        return new InMemoryInstrumentService();
+    }
+
+    /// Topology B/C primary — wraps the in-memory service with the
+    /// broadcast-publishing `CommandLogInstrumentService`. Gated on
+    /// `market.admin.broadcast.mode=PRIMARY`.
+    ///
+    /// @param inner   in-memory overlay
+    /// @param channel primary-side admin broadcast channel (writer)
+    /// @param mapper  Jackson mapper
+    /// @return the primary-facing service wrapping `inner`
+    @Bean
+    @Primary
+    @ConditionalOnExpression("'${market.admin.broadcast.mode:}'.equals('PRIMARY')")
+    public InstrumentService primaryInstrumentService(
+            final InMemoryInstrumentService inner,
+            final AdminBroadcastChannel channel,
+            final ObjectMapper mapper) {
+        return new CommandLogInstrumentService(inner, channel, mapper);
+    }
+
+    /// Creates the per-record instrument dispatcher for relay processes.
+    /// Registered on `market.admin.broadcast.mode=TAILER` and wired into
+    /// `ConfigBroadcastTailer`'s extra-handlers list so instrument records
+    /// arrive on the same poll loop + channel.
+    ///
+    /// @param inner   the in-memory overlay to populate
+    /// @param mapper  Jackson mapper
+    /// @return the instrument dispatcher
+    @Bean
+    @ConditionalOnExpression("'${market.admin.broadcast.mode:}'.equals('TAILER')")
+    public Consumer<AdminBroadcastFrame.Decoded> instrumentBroadcastDispatcher(
+            final InMemoryInstrumentService inner,
+            final ObjectMapper mapper) {
+        return new InstrumentBroadcastTailer(inner, mapper);
+    }
+
+    /// Seeds `market.instruments[]` into the `InMemoryInstrumentService` at
+    /// startup. Seeds bypass the broadcast channel — they're local config, not
+    /// runtime mutations. Relay processes receive runtime mutations through
+    /// their tailer.
+    ///
+    /// @param overlay the in-memory overlay to seed
+    /// @param props   market properties (source of `market.instruments[]`)
+    /// @return the bootstrap runner
+    @Bean
+    public InstrumentBootstrap instrumentBootstrap(
+            final InMemoryInstrumentService overlay,
+            final MarketProperties props) {
+        return new InstrumentBootstrap(overlay, props);
+    }
+
+    /// Seeds `market.instruments[]` into `InMemoryInstrumentService` at
+    /// context startup.
+    public static final class InstrumentBootstrap {
+
+        private final InMemoryInstrumentService overlay;
+        private final MarketProperties props;
+
+        /// Creates the bootstrap runner.
+        ///
+        /// @param overlayArg the service to seed
+        /// @param propsArg   market properties
+        public InstrumentBootstrap(final InMemoryInstrumentService overlayArg,
+                                   final MarketProperties propsArg) {
+            this.overlay = overlayArg;
+            this.props = propsArg;
+        }
+
+        /// Called by Spring after construction; seeds `market.instruments[]`
+        /// into the overlay.
+        @PostConstruct
+        public void seed() {
+            if (props.instruments() == null) {
+                return;
+            }
+            for (MarketProperties.InstrumentConfig cfg : props.instruments()) {
+                if (cfg == null || cfg.symbol() == null || cfg.symbol().isBlank()) {
+                    continue;
+                }
+                if (overlay.findInstrument(cfg.id()).isPresent()) {
+                    continue;
+                }
+                boolean pbEnabled = cfg.priceBand() != null && cfg.priceBand().enabled();
+                String pbRef = (cfg.priceBand() != null && cfg.priceBand().reference() != null)
+                        ? cfg.priceBand().reference().name()
+                        : "LAST_TRADE";
+                int pbWidthBps = cfg.priceBand() != null ? cfg.priceBand().widthBps() : 0;
+
+                String groupId = cfg.groupId() != null && !cfg.groupId().isBlank()
+                        ? cfg.groupId() : "DEFAULT";
+                Instrument instrument = new Instrument(
+                        cfg.id(),
+                        cfg.symbol(),
+                        (long) cfg.tickSize(),
+                        cfg.minPrice() != null ? cfg.minPrice() : 0L,
+                        cfg.maxPrice() != null ? cfg.maxPrice() : 0L,
+                        cfg.lotSize() != null ? (long) cfg.lotSize() : 1L,
+                        cfg.maxQty() != null ? cfg.maxQty() : 0L,
+                        resolveTradingMode(cfg.tradingMode()),
+                        cfg.minQty() != null ? cfg.minQty() : 1L,
+                        cfg.maxQty() != null ? cfg.maxQty() : 0L,
+                        pbEnabled,
+                        pbRef,
+                        pbWidthBps,
+                        cfg.minDisplayQty() != null ? (long) cfg.minDisplayQty() : 0L,
+                        false,
+                        false,
+                        groupId,
+                        0L,
+                        0L);
+                overlay.applyInstrumentCreated(instrument, Principal.SYSTEM);
+            }
+        }
+
+        private static TradingMode resolveTradingMode(
+                final @Nullable String value) {
+            if (value == null) {
+                return TradingMode.ORDER;
+            }
+            return switch (value.toUpperCase(Locale.ROOT)) {
+                case "RFQ"  -> TradingMode.RFQ;
+                case "BOTH" -> TradingMode.BOTH;
+                default     -> TradingMode.ORDER;
+            };
+        }
+    }
+}

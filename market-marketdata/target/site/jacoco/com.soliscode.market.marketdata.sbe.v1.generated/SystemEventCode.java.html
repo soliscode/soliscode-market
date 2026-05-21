@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SystemEventCode.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.sbe.v1.generated</a> &gt; <span class="el_source">SystemEventCode.java</span></div><h1>SystemEventCode.java</h1><pre class="source lang-java linenums">/* Generated SBE (Simple Binary Encoding) message codec. */
+package com.soliscode.market.marketdata.sbe.v1.generated;
+
+<span class="fc" id="L4">@SuppressWarnings(&quot;all&quot;)</span>
+public enum SystemEventCode
+{
+<span class="fc" id="L7">    SESSION_START(1),</span>
+
+<span class="fc" id="L9">    SESSION_END(2),</span>
+
+<span class="fc" id="L11">    MARKET_OPEN(3),</span>
+
+<span class="fc" id="L13">    MARKET_CLOSE(4),</span>
+
+<span class="fc" id="L15">    MARKET_STATE_CHANGE(5),</span>
+
+    /**
+     * To be used to represent not present or null.
+     */
+<span class="fc" id="L20">    NULL_VAL(65535);</span>
+
+    private final int value;
+
+    SystemEventCode(final int value)
+<span class="fc" id="L25">    {</span>
+<span class="fc" id="L26">        this.value = value;</span>
+<span class="fc" id="L27">    }</span>
+
+    /**
+     * The raw encoded value in the Java type representation.
+     *
+     * @return the raw value encoded.
+     */
+    public int value()
+    {
+<span class="fc" id="L36">        return value;</span>
+    }
+
+    /**
+     * Lookup the enum value representing the value.
+     *
+     * @param value encoded to be looked up.
+     * @return the enum value representing the value.
+     */
+    public static SystemEventCode get(final int value)
+    {
+<span class="pc bpc" id="L47" title="6 of 7 branches missed.">        switch (value)</span>
+        {
+<span class="nc" id="L49">            case 1: return SESSION_START;</span>
+<span class="nc" id="L50">            case 2: return SESSION_END;</span>
+<span class="fc" id="L51">            case 3: return MARKET_OPEN;</span>
+<span class="nc" id="L52">            case 4: return MARKET_CLOSE;</span>
+<span class="nc" id="L53">            case 5: return MARKET_STATE_CHANGE;</span>
+<span class="nc" id="L54">            case 65535: return NULL_VAL;</span>
+        }
+
+<span class="nc" id="L57">        throw new IllegalArgumentException(&quot;Unknown value: &quot; + value);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

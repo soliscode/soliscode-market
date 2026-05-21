@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>NewSessionRequest.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">NewSessionRequest.java</span></div><h1>NewSessionRequest.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+import java.util.Objects;
+import java.util.Set;
+
+/// DTO passed to `MembershipService.addSession(...)`. Validated at ingress;
+/// applied as-is on replay.
+///
+/// @param targetCompId        the client CompID (non-blank, unique)
+/// @param senderCompId        the acceptor CompID (non-blank)
+/// @param firmId              the owning firm (must exist)
+/// @param sessionType         FIX session classification
+/// @param allowedInstrumentIds set of instrument IDs; null / empty = all allowed
+/// @param cancelOnDisconnect  cancel-on-disconnect flag
+public record NewSessionRequest(
+        String targetCompId,
+        String senderCompId,
+        int firmId,
+        SessionType sessionType,
+        Set&lt;Integer&gt; allowedInstrumentIds,
+        boolean cancelOnDisconnect
+) {
+
+    /// Compact constructor validating required fields.
+<span class="fc" id="L25">    public NewSessionRequest {</span>
+<span class="fc" id="L26">        Objects.requireNonNull(targetCompId, &quot;targetCompId&quot;);</span>
+<span class="pc bpc" id="L27" title="1 of 2 branches missed.">        if (targetCompId.isBlank()) {</span>
+<span class="nc" id="L28">            throw new IllegalArgumentException(&quot;targetCompId must not be blank&quot;);</span>
+        }
+<span class="fc" id="L30">        Objects.requireNonNull(senderCompId, &quot;senderCompId&quot;);</span>
+<span class="pc bpc" id="L31" title="1 of 2 branches missed.">        if (senderCompId.isBlank()) {</span>
+<span class="nc" id="L32">            throw new IllegalArgumentException(&quot;senderCompId must not be blank&quot;);</span>
+        }
+<span class="pc bpc" id="L34" title="1 of 2 branches missed.">        if (firmId &lt;= 0) {</span>
+<span class="nc" id="L35">            throw new IllegalArgumentException(&quot;firmId must be positive: &quot; + firmId);</span>
+        }
+<span class="fc" id="L37">        Objects.requireNonNull(sessionType, &quot;sessionType&quot;);</span>
+<span class="pc bpc" id="L38" title="1 of 2 branches missed.">        allowedInstrumentIds = allowedInstrumentIds != null</span>
+<span class="pc" id="L39">                ? Set.copyOf(allowedInstrumentIds) : Set.of();</span>
+<span class="fc" id="L40">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

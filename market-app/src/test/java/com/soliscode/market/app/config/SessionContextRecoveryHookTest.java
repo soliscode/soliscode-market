@@ -1,0 +1,113 @@
+package com.soliscode.market.app.config;
+
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.session.EventLogCatchUpReader;
+import com.soliscode.market.session.EventLogCatchUpReader.CatchUpResult;
+import com.soliscode.market.session.MutableOrderContext;
+import com.soliscode.market.session.OrderContextLogWriter;
+import com.soliscode.market.session.OrderContextStore;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/// Verifies the recovery sequence run by `SessionContextRecoveryHook` —
+/// the wiring on which BOARD T-0056 / ADR 020 depends. The hook is
+/// always constructed (so beans declaring
+/// `@DependsOn("sessionContextRecoveryHook")` resolve regardless of
+/// the persistence profile) but only runs the replay sequence when
+/// both writer and reader are present.
+@Tag("unit")
+class SessionContextRecoveryHookTest {
+
+    @TempDir
+    @SuppressWarnings("NullAway")
+    Path tempDir;
+
+    @Test
+    void persistenceDisabled_isNoOp_andLeavesStoreUntouched() {
+        OrderContextStore store = new OrderContextStore();
+
+        SessionContextRecoveryHook hook = new SessionContextRecoveryHook(store, null, null, null);
+
+        assertThat(hook.persistenceEnabled()).isFalse();
+        assertThat(store.size()).isZero();
+    }
+
+    @Test
+    void persistenceDisabled_marksAcceptorRecoveryComplete() {
+        OrderContextStore store = new OrderContextStore();
+        com.soliscode.market.session.MarketAcceptor acceptor =
+                mock(com.soliscode.market.session.MarketAcceptor.class);
+
+        new SessionContextRecoveryHook(store, null, null, acceptor);
+
+        verify(acceptor).setRecoveryComplete();
+    }
+
+    @Test
+    @SuppressWarnings("NullAway")
+    void persistenceEnabled_replaysContextLog_andRunsCatchUp() {
+        // Pre-populate a real OrderContextLogWriter — simulates a
+        // prior process having written context records to disk before
+        // the restart.
+        Path logDir = tempDir.resolve("ocl");
+        try (OrderContextLogWriter prior = new OrderContextLogWriter(logDir.toString())) {
+            prior.appendPut(ctx(7L, "ORD-7", "CLIENT1"));
+            prior.appendPut(ctx(8L, "ORD-8", "CLIENT2"));
+        }
+
+        // The hook does not call setLogWriter — that happens upstream
+        // in `PersistenceConfiguration.orderContextLogWriter`. We
+        // simulate that here so `store.replay()` knows where to read.
+        OrderContextStore store = new OrderContextStore();
+        OrderContextLogWriter writer = new OrderContextLogWriter(logDir.toString());
+        store.setLogWriter(writer);
+        EventLogCatchUpReader reader = mock(EventLogCatchUpReader.class);
+        when(reader.catchUp()).thenReturn(new CatchUpResult(0L, 0L));
+
+        try {
+            SessionContextRecoveryHook hook =
+                    new SessionContextRecoveryHook(store, writer, reader, null);
+
+            // (a) Hook reports persistence enabled.
+            assertThat(hook.persistenceEnabled()).isTrue();
+
+            // (b) Replay populated the store from the durable log.
+            assertThat(store.size()).isEqualTo(2);
+            MutableOrderContext seven = store.findByCompIdAndClOrdId("CLIENT1", "ORD-7");
+            assertThat(seven).isNotNull();
+            assertThat(seven.orderId()).isEqualTo(7L);
+            MutableOrderContext eight = store.findByCompIdAndClOrdId("CLIENT2", "ORD-8");
+            assertThat(eight).isNotNull();
+            assertThat(eight.orderId()).isEqualTo(8L);
+
+            // (c) Catch-up was invoked exactly once.
+            verify(reader).catchUp();
+        } finally {
+            writer.close();
+        }
+    }
+
+    private static MutableOrderContext ctx(final long orderId, final String clOrdId, final String senderCompId) {
+        OrderContext immutable = new OrderContext(
+                orderId, clOrdId,
+                /* instrumentId */ 1, /* sessionId */ 1,
+                /* side */ 0, /* orderType */ 2, /* tif */ 0,
+                /* price */ 10_0000L, /* qty */ 100L,
+                /* displayQty */ 0L, /* minQty */ 0L,
+                /* accountId */ 0, /* firmId */ 0,
+                /* gtdExpireAt */ 0L, /* receiptTimestampNs */ System.nanoTime(),
+                /* expireDate */ null, /* stopPx */ 0L,
+                /* pegType */ (byte) 0, /* pegOffset */ 0,
+                /* pegLimitPrice */ 0L, /* placeholder */ 0);
+        return new MutableOrderContext(immutable, "AAPL", null, senderCompId);
+    }
+}

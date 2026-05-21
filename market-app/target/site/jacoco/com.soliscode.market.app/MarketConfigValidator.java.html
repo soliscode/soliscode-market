@@ -1,0 +1,844 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketConfigValidator.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app</a> &gt; <span class="el_source">MarketConfigValidator.java</span></div><h1>MarketConfigValidator.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.PropertySource;
+import org.springframework.stereotype.Component;
+
+import com.soliscode.market.api.ConfigKey;
+import com.soliscode.market.api.ConfigKeyCatalog;
+import com.soliscode.market.api.SystemConfigService;
+import com.soliscode.market.api.ValidationResult;
+import com.soliscode.market.api.features.AuxChannelFeature;
+import com.soliscode.market.api.features.CatalogValue;
+import com.soliscode.market.api.features.CrossMultilegFeature;
+import com.soliscode.market.api.features.ExecInstFeature;
+import com.soliscode.market.api.features.FeatureStatus;
+import com.soliscode.market.api.features.MarketDataFeature;
+import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.api.features.MassOpFeature;
+import com.soliscode.market.api.features.OrderTypeFeature;
+import com.soliscode.market.api.features.PegTypeFeature;
+import com.soliscode.market.api.features.PostTradeFeature;
+import com.soliscode.market.api.features.PreTradeFeature;
+import com.soliscode.market.api.features.QuoteFeature;
+import com.soliscode.market.api.features.SessionLayerFeature;
+import com.soliscode.market.api.features.SideFeature;
+import com.soliscode.market.api.features.TifFeature;
+import com.soliscode.market.app.config.FeatureSetValidator;
+import com.soliscode.market.app.config.LegacyFeatureAliasResolver;
+import com.soliscode.market.marketdata.FieldGroup;
+
+/// Validates `MarketProperties` during `ApplicationContext` refresh,
+/// after all singleton beans have been instantiated but before any domain processing starts.
+///
+/// All validation failures are collected and reported together in a single
+/// `IllegalStateException`. Warning-level issues (e.g. Topology C admin TLS disabled)
+/// are logged but do not abort startup.
+@Component
+public class MarketConfigValidator implements SmartInitializingSingleton {
+
+<span class="fc" id="L52">    private static final Logger log = LoggerFactory.getLogger(MarketConfigValidator.class);</span>
+
+    private final MarketProperties props;
+    private final SystemConfigService systemConfigService;
+    private final MarketFeatureSet featureSet;
+    private final FeatureSetValidator featureSetValidator;
+    private final @Nullable Environment environment;
+
+    /// Creates a config validator for the given properties. Feature 031
+    /// Phase 2: `systemConfigService` supplies the catalog + baseline
+    /// snapshot for typed-key validation at startup. Feature 034:
+    /// `featureSet` and `featureSetValidator` enforce the venue feature
+    /// catalog dependency rules at startup; `environment` lets the
+    /// validator detect legacy-key contradictions by inspecting raw
+    /// property sources (the [LegacyFeatureAliasResolver] projection
+    /// hides them from `props`).
+    ///
+    /// @param propsArg               market properties to validate
+    /// @param systemConfigServiceArg the typed-key service (providing catalog + snapshot)
+    /// @param featureSetArg          resolved venue feature catalog
+    /// @param featureSetValidatorArg dependency-rule validator for the catalog
+    /// @param environmentArg         Spring environment for raw property-source inspection
+    public MarketConfigValidator(final MarketProperties propsArg,
+                                 final SystemConfigService systemConfigServiceArg,
+                                 final MarketFeatureSet featureSetArg,
+                                 final FeatureSetValidator featureSetValidatorArg,
+<span class="fc" id="L78">                                 final @Nullable Environment environmentArg) {</span>
+<span class="fc" id="L79">        this.props = propsArg;</span>
+<span class="fc" id="L80">        this.systemConfigService = systemConfigServiceArg;</span>
+<span class="fc" id="L81">        this.featureSet = featureSetArg;</span>
+<span class="fc" id="L82">        this.featureSetValidator = featureSetValidatorArg;</span>
+<span class="fc" id="L83">        this.environment = environmentArg;</span>
+<span class="fc" id="L84">    }</span>
+
+    @Override
+    public void afterSingletonsInstantiated() {
+<span class="fc" id="L88">        List&lt;String&gt; errors = new ArrayList&lt;&gt;();</span>
+
+<span class="fc" id="L90">        validateTopologyTransportCompatibility(errors);</span>
+<span class="fc" id="L91">        validateTopologyPersistenceCompatibility(errors);</span>
+<span class="fc" id="L92">        validateCodecCompatibility(errors);</span>
+<span class="fc" id="L93">        validateCollarConfig(errors);</span>
+<span class="fc" id="L94">        validatePriceBandConfig(errors);</span>
+<span class="fc" id="L95">        validatePoolSizes(errors);</span>
+<span class="fc" id="L96">        validateReferencePricePath(errors);</span>
+<span class="fc" id="L97">        validatePersistencePaths(errors);</span>
+<span class="fc" id="L98">        validateJdbcDatasource(errors);</span>
+<span class="fc" id="L99">        validateEtcdEndpoints(errors);</span>
+<span class="fc" id="L100">        validateInstrumentUniqueness(errors);</span>
+<span class="fc" id="L101">        validateSessionUniqueness(errors);</span>
+<span class="fc" id="L102">        validateMarketDataDepth(errors);</span>
+<span class="fc" id="L103">        validateIncrementalConfig(errors);</span>
+<span class="fc" id="L104">        validateSubscriptionLimitConfig(errors);</span>
+<span class="fc" id="L105">        validateSymbolsPerRequestConfig(errors);</span>
+<span class="fc" id="L106">        validateMatchingThreadCount(errors);</span>
+<span class="fc" id="L107">        validateLeaseTtl(errors);</span>
+<span class="fc" id="L108">        validateRfqPoolSize(errors);</span>
+<span class="fc" id="L109">        validatePriceLevelCap(errors);</span>
+<span class="fc" id="L110">        validateStopTriggerBatchSize(errors);</span>
+<span class="fc" id="L111">        validateAdminRestBindAddress(errors);</span>
+<span class="fc" id="L112">        validateMtlsTruststore(errors);</span>
+<span class="fc" id="L113">        validateDropCopyStorePath(errors);</span>
+<span class="fc" id="L114">        validatePegConfig(errors);</span>
+<span class="fc" id="L115">        validateQuiescenceConfig(errors);</span>
+<span class="fc" id="L116">        validateTypedConfigKeys(errors);</span>
+<span class="fc" id="L117">        validateInstrumentGroups(errors);</span>
+<span class="fc" id="L118">        validateFeatureCatalog(errors);</span>
+<span class="fc" id="L119">        detectLegacyAliasContradictions(errors);</span>
+
+        // Warning-only checks
+<span class="fc" id="L122">        warnAdminTransportTlsTopologyC();</span>
+<span class="fc" id="L123">        warnRecoveryTimeoutMismatch();</span>
+<span class="fc" id="L124">        warnUnimplementedFeatures();</span>
+
+<span class="fc bfc" id="L126" title="All 2 branches covered.">        if (!errors.isEmpty()) {</span>
+<span class="fc" id="L127">            throw new IllegalStateException(</span>
+                    &quot;Configuration validation failed:\n  - &quot;
+<span class="fc" id="L129">                    + String.join(&quot;\n  - &quot;, errors));</span>
+        }
+<span class="fc" id="L131">    }</span>
+
+    /// -------------------------------------------------------------------------
+    /// Validation methods
+    /// -------------------------------------------------------------------------
+
+    private void validateTopologyTransportCompatibility(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L138" title="2 of 4 branches missed.">        if (props.topology() == null || props.transport()</span>
+            == null
+<span class="pc bpc" id="L140" title="1 of 2 branches missed.">                || props.transport().type() == null) {</span>
+<span class="nc" id="L141">            return;</span>
+        }
+        // ROLE_DRIVEN (T-0091): role profile is the source of truth; the
+        // JVM's transport type is dictated by its role-gated transport
+        // config, not by a topology-bundle expectation.
+<span class="pc bpc" id="L146" title="1 of 2 branches missed.">        if (props.topology() == MarketProperties.Topology.ROLE_DRIVEN) {</span>
+<span class="nc" id="L147">            return;</span>
+        }
+<span class="fc bfc" id="L149" title="All 2 branches covered.">        if (props.topology()</span>
+            == MarketProperties.Topology.SINGLE_PROCESS
+<span class="fc bfc" id="L151" title="All 2 branches covered.">                &amp;&amp; props.transport().type() != MarketProperties.TransportConfig.TransportType.IN_PROCESS) {</span>
+<span class="fc" id="L152">            errors.add(&quot;Topology A requires transport.type=IN_PROCESS&quot;);</span>
+        }
+<span class="fc bfc" id="L154" title="All 2 branches covered.">        if (props.topology()</span>
+            != MarketProperties.Topology.SINGLE_PROCESS
+<span class="fc bfc" id="L156" title="All 2 branches covered.">                &amp;&amp; props.transport().type() == MarketProperties.TransportConfig.TransportType.IN_PROCESS) {</span>
+<span class="fc" id="L157">            errors.add(&quot;Topology B/C requires transport.type=SOCKET or HIGH_PERF&quot;);</span>
+        }
+<span class="fc" id="L159">    }</span>
+
+    private void validateTopologyPersistenceCompatibility(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L162" title="1 of 4 branches missed.">        if (props.topology() == null || props.persistence()</span>
+            == null) {
+<span class="fc" id="L164">            return;</span>
+        }
+        // ROLE_DRIVEN: persistence is a per-role concern, not topology-wide.
+<span class="pc bpc" id="L167" title="1 of 2 branches missed.">        if (props.topology() == MarketProperties.Topology.ROLE_DRIVEN) {</span>
+<span class="nc" id="L168">            return;</span>
+        }
+<span class="fc bfc" id="L170" title="All 2 branches covered.">        if (props.topology()</span>
+            == MarketProperties.Topology.SINGLE_PROCESS
+<span class="fc bfc" id="L172" title="All 2 branches covered.">                &amp;&amp; props.persistence().enabled()) {</span>
+<span class="fc" id="L173">            errors.add(&quot;Persistence is not supported in Topology A (single-process)&quot;);</span>
+        }
+<span class="fc bfc" id="L175" title="All 2 branches covered.">        if (props.topology()</span>
+            != MarketProperties.Topology.SINGLE_PROCESS
+<span class="fc bfc" id="L177" title="All 2 branches covered.">                &amp;&amp; !props.persistence().enabled()) {</span>
+<span class="fc" id="L178">            errors.add(&quot;Persistence must be enabled in Topology B/C&quot;);</span>
+        }
+<span class="fc" id="L180">    }</span>
+
+    private void validateCodecCompatibility(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L183" title="1 of 4 branches missed.">        if (props.transport() == null || props.codec()</span>
+            == null) {
+<span class="fc" id="L185">            return;</span>
+        }
+<span class="pc bpc" id="L187" title="1 of 2 branches missed.">        if (props.transport().type()</span>
+            == MarketProperties.TransportConfig.TransportType.HIGH_PERF
+<span class="fc bfc" id="L189" title="All 2 branches covered.">                &amp;&amp; props.codec().type() == MarketProperties.CodecConfig.CodecType.TEXT) {</span>
+<span class="fc" id="L190">            errors.add(&quot;TEXT codec is not compatible with HIGH_PERF transport&quot;</span>
+                    + &quot; (requires fixed-size binary frames)&quot;);
+        }
+<span class="fc" id="L193">    }</span>
+
+    private void validateCollarConfig(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L196" title="1 of 2 branches missed.">        if (props.matching() == null) {</span>
+<span class="nc" id="L197">            return;</span>
+        }
+<span class="fc bfc" id="L199" title="All 2 branches covered.">        if (props.matching().marketOrderPriceProtection()</span>
+                == MarketProperties.Matching.MarketOrderPriceProtection.COLLAR) {
+<span class="pc bpc" id="L201" title="1 of 2 branches missed.">            int widthBps = (props.matching().marketOrderCollar() != null)</span>
+<span class="fc" id="L202">                    ? props.matching().marketOrderCollar().widthBps()</span>
+<span class="pc" id="L203">                    : 0;</span>
+<span class="fc bfc" id="L204" title="All 2 branches covered.">            if (widthBps &lt; 1) {</span>
+<span class="fc" id="L205">                errors.add(&quot;Collar width-bps must be &gt;= 1; zero-width collar is not permitted&quot;</span>
+                        + &quot; (use market-order-price-protection=NONE to disable)&quot;);
+            }
+        }
+<span class="fc" id="L209">    }</span>
+
+    private void validatePriceBandConfig(final List&lt;String&gt; errors) {
+<span class="fc bfc" id="L212" title="All 4 branches covered.">        if (props.preTrade() == null || props.preTrade().priceBand() == null) {</span>
+<span class="fc" id="L213">            return;</span>
+        }
+<span class="pc bpc" id="L215" title="1 of 2 branches missed.">        if (props.preTrade().priceBand().enabled()</span>
+<span class="pc bpc" id="L216" title="1 of 2 branches missed.">                &amp;&amp; props.preTrade().priceBand().widthBps() &lt; 1) {</span>
+<span class="fc" id="L217">            errors.add(&quot;Price band width-bps must be &gt;= 1;&quot;</span>
+                    + &quot; zero-width band is not permitted (disable price-band instead)&quot;);
+        }
+<span class="fc" id="L220">    }</span>
+
+    private void validatePoolSizes(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L223" title="1 of 4 branches missed.">        if (props.matching() == null || props.preTrade() == null) {</span>
+<span class="fc" id="L224">            return;</span>
+        }
+<span class="fc" id="L226">        int poolSize = props.matching().orderStatePoolSize();</span>
+<span class="fc" id="L227">        int maxResting = props.preTrade().maxRestingOrders();</span>
+<span class="pc bpc" id="L228" title="2 of 6 branches missed.">        if (poolSize &gt; 0 &amp;&amp; maxResting &gt; 0 &amp;&amp; poolSize &lt; maxResting) {</span>
+<span class="fc" id="L229">            errors.add(&quot;order-state-pool-size must be &gt;= max-resting-orders&quot;);</span>
+        }
+<span class="fc" id="L231">    }</span>
+
+    private void validateReferencePricePath(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L234" title="1 of 4 branches missed.">        if (props.session() == null || props.session().referencePrice() == null) {</span>
+<span class="fc" id="L235">            return;</span>
+        }
+<span class="pc bpc" id="L237" title="1 of 2 branches missed.">        if (props.session().referencePrice().storeType()</span>
+                == MarketProperties.SessionStore.ReferencePrice.ReferencePriceStoreType.FILE
+<span class="fc bfc" id="L239" title="All 2 branches covered.">                &amp;&amp; (props.session().referencePrice().filePath() == null</span>
+<span class="pc bpc" id="L240" title="1 of 2 branches missed.">                        || props.session().referencePrice().filePath().isBlank())) {</span>
+<span class="fc" id="L241">            errors.add(&quot;reference-price.file-path is required when store-type=FILE&quot;);</span>
+        }
+<span class="fc" id="L243">    }</span>
+
+    private void validatePersistencePaths(final List&lt;String&gt; errors) {
+<span class="fc bfc" id="L246" title="All 4 branches covered.">        if (props.persistence() == null || !props.persistence().enabled()) {</span>
+<span class="fc" id="L247">            return;</span>
+        }
+<span class="fc bfc" id="L249" title="All 2 branches covered.">        boolean commandLogMissing = props.persistence().commandLogPath() == null</span>
+<span class="pc bpc" id="L250" title="1 of 2 branches missed.">                || props.persistence().commandLogPath().isBlank();</span>
+<span class="fc bfc" id="L251" title="All 2 branches covered.">        boolean eventLogMissing   = props.persistence().eventLogPath() == null</span>
+<span class="pc bpc" id="L252" title="1 of 2 branches missed.">                || props.persistence().eventLogPath().isBlank();</span>
+<span class="fc bfc" id="L253" title="All 2 branches covered.">        boolean snapshotMissing   = props.persistence().snapshotPath() == null</span>
+<span class="pc bpc" id="L254" title="1 of 2 branches missed.">                || props.persistence().snapshotPath().isBlank();</span>
+<span class="pc bpc" id="L255" title="2 of 6 branches missed.">        if (commandLogMissing || eventLogMissing || snapshotMissing) {</span>
+<span class="fc" id="L256">            errors.add(&quot;persistence paths (commandLogPath, eventLogPath, snapshotPath)&quot;</span>
+                    + &quot; are required when persistence is enabled&quot;);
+        }
+<span class="fc" id="L259">    }</span>
+
+    private void validateJdbcDatasource(final List&lt;String&gt; errors) {
+<span class="fc bfc" id="L262" title="All 2 branches covered.">        if (props.config()</span>
+            == null
+<span class="fc bfc" id="L264" title="All 2 branches covered.">                || props.config().source() != MarketProperties.ConfigSource.Source.JDBC) {</span>
+<span class="fc" id="L265">            return;</span>
+        }
+<span class="pc bpc" id="L267" title="1 of 2 branches missed.">        if (props.config().datasource()</span>
+            == null
+<span class="pc bpc" id="L269" title="1 of 2 branches missed.">                || props.config().datasource().url() == null</span>
+<span class="nc bnc" id="L270" title="All 2 branches missed.">                || props.config().datasource().url().isBlank()) {</span>
+<span class="fc" id="L271">            errors.add(&quot;datasource.url is required when config.source=JDBC&quot;);</span>
+        }
+<span class="fc" id="L273">    }</span>
+
+    private void validateEtcdEndpoints(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L276" title="1 of 2 branches missed.">        if (props.topology() == null</span>
+<span class="fc bfc" id="L277" title="All 2 branches covered.">                || props.topology()</span>
+                == MarketProperties.Topology.SINGLE_PROCESS) {
+<span class="fc" id="L279">            return;</span>
+        }
+        // etcd endpoints only required when lease type is ETCD.
+        // Topology B with IN_MEMORY leases does not need etcd.
+<span class="pc bpc" id="L283" title="1 of 2 branches missed.">        if (props.lease() != null</span>
+<span class="fc bfc" id="L284" title="All 2 branches covered.">                &amp;&amp; props.lease().type()</span>
+                == MarketProperties.Lease.LeaseType.IN_MEMORY) {
+<span class="fc" id="L286">            return;</span>
+        }
+<span class="pc bpc" id="L288" title="2 of 4 branches missed.">        if (props.lease() == null || props.lease().etcd()</span>
+                == null
+<span class="pc bpc" id="L290" title="1 of 2 branches missed.">                || props.lease().etcd().endpoints() == null</span>
+<span class="fc" id="L291">                || props.lease().etcd().endpoints()</span>
+<span class="fc bfc" id="L292" title="All 2 branches covered.">                        .isEmpty()) {</span>
+<span class="fc" id="L293">            errors.add(</span>
+                    &quot;lease.etcd.endpoints required for&quot;
+                            + &quot; Topology B/C with etcd lease&quot;);
+        }
+<span class="fc" id="L297">    }</span>
+
+    private void validateInstrumentUniqueness(final List&lt;String&gt; errors) {
+<span class="fc bfc" id="L300" title="All 2 branches covered.">        if (props.instruments() == null) {</span>
+<span class="fc" id="L301">            return;</span>
+        }
+<span class="fc" id="L303">        Set&lt;Integer&gt; ids     = new HashSet&lt;&gt;();</span>
+<span class="fc" id="L304">        Set&lt;String&gt;  symbols = new HashSet&lt;&gt;();</span>
+<span class="fc bfc" id="L305" title="All 2 branches covered.">        for (var inst : props.instruments()) {</span>
+<span class="fc bfc" id="L306" title="All 2 branches covered.">            if (!ids.add(inst.id())) {</span>
+<span class="fc" id="L307">                errors.add(&quot;Duplicate instrument id: &quot; + inst.id());</span>
+            }
+<span class="pc bpc" id="L309" title="1 of 2 branches missed.">            if (inst.symbol()</span>
+<span class="fc bfc" id="L310" title="All 2 branches covered.">                != null &amp;&amp; !symbols.add(inst.symbol())) {</span>
+<span class="fc" id="L311">                errors.add(&quot;Duplicate instrument symbol: &quot; + inst.symbol());</span>
+            }
+<span class="fc" id="L313">        }</span>
+<span class="fc" id="L314">    }</span>
+
+    private void validateSessionUniqueness(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L317" title="1 of 4 branches missed.">        if (props.sessions() == null || props.sessions().list() == null) {</span>
+<span class="fc" id="L318">            return;</span>
+        }
+<span class="fc" id="L320">        Set&lt;String&gt; pairs = new HashSet&lt;&gt;();</span>
+<span class="fc bfc" id="L321" title="All 2 branches covered.">        for (var sess : props.sessions().list()) {</span>
+<span class="fc" id="L322">            String key = sess.senderCompId() + &quot;:&quot; + sess.targetCompId();</span>
+<span class="fc bfc" id="L323" title="All 2 branches covered.">            if (!pairs.add(key)) {</span>
+<span class="fc" id="L324">                errors.add(&quot;Duplicate session: &quot; + key);</span>
+            }
+<span class="fc" id="L326">        }</span>
+<span class="fc" id="L327">    }</span>
+
+    private void validateMarketDataDepth(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L330" title="1 of 4 branches missed.">        if (props.marketData() != null &amp;&amp; props.marketData().depth()</span>
+            &lt; 1) {
+<span class="fc" id="L332">            errors.add(&quot;market-data.depth must be &gt;= 1&quot;);</span>
+        }
+<span class="fc" id="L334">    }</span>
+
+    /// Feature 026: validates the `Incremental` nested record when enabled.
+    /// Disabled (`incremental == null` or `enabled=false`) is treated as
+    /// &quot;feature off&quot; and skipped — matching the runtime contract that the
+    /// matching layer still emits `BookDelta` events but the market-data
+    /// layer discards them (Rule IMD-14).
+    private void validateIncrementalConfig(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L342" title="1 of 2 branches missed.">        if (props.marketData() == null</span>
+<span class="fc bfc" id="L343" title="All 2 branches covered.">                || props.marketData().incremental() == null</span>
+<span class="fc bfc" id="L344" title="All 2 branches covered.">                || !props.marketData().incremental().enabled()) {</span>
+<span class="fc" id="L345">            return;</span>
+        }
+<span class="fc" id="L347">        var inc = props.marketData().incremental();</span>
+
+<span class="fc bfc" id="L349" title="All 2 branches covered.">        if (inc.maxDeltaEntries() &lt; 1) {</span>
+<span class="fc" id="L350">            errors.add(&quot;market-data.incremental.max-delta-entries must be &gt;= 1&quot;);</span>
+        }
+<span class="fc bfc" id="L352" title="All 2 branches covered.">        if (inc.relayDeltaQueueCapacity() &lt; 1) {</span>
+<span class="fc" id="L353">            errors.add(</span>
+                    &quot;market-data.incremental.relay-delta-queue-capacity must be &gt;= 1&quot;);
+        }
+<span class="fc bfc" id="L356" title="All 2 branches covered.">        if (inc.deltaBufferSize() &lt; 0) {</span>
+<span class="fc" id="L357">            errors.add(</span>
+                    &quot;market-data.incremental.delta-buffer-size must be &gt;= 0&quot;
+                            + &quot; (0 = compute from max-delta-entries)&quot;);
+<span class="pc bpc" id="L360" title="1 of 4 branches missed.">        } else if (inc.deltaBufferSize() &gt; 0 &amp;&amp; inc.maxDeltaEntries() &gt;= 1) {</span>
+            // Tech-design §3.1 buffer formula:
+            //   header (20 bytes) + max-delta-entries × per-entry-size
+            //   per-entry-size = 28 if ORDER_COUNT enabled, else 20
+<span class="pc bpc" id="L364" title="1 of 2 branches missed.">            boolean orderCount = props.marketData().fields() != null</span>
+<span class="pc bpc" id="L365" title="1 of 2 branches missed.">                    &amp;&amp; props.marketData().fields().contains(</span>
+                            FieldGroup.ORDER_COUNT);
+<span class="pc bpc" id="L367" title="1 of 2 branches missed.">            int perEntry = orderCount ? 28 : 20;</span>
+<span class="fc" id="L368">            int minSize = 20 + inc.maxDeltaEntries() * perEntry;</span>
+<span class="pc bpc" id="L369" title="1 of 2 branches missed.">            if (inc.deltaBufferSize() &lt; minSize) {</span>
+<span class="fc" id="L370">                errors.add(</span>
+                        &quot;market-data.incremental.delta-buffer-size (&quot;
+<span class="fc" id="L372">                                + inc.deltaBufferSize()</span>
+                                + &quot;) is below the computed minimum (&quot; + minSize
+                                + &quot; bytes for max-delta-entries=&quot;
+<span class="fc" id="L375">                                + inc.maxDeltaEntries()</span>
+                                + &quot;, order-count=&quot; + orderCount + &quot;)&quot;);
+            }
+        }
+<span class="fc" id="L379">    }</span>
+
+    /// Feature 006 Rule D-20 / Feature 026 Rule IMD-11: when
+    /// `max-subscriptions-per-session` is configured it must be a positive
+    /// integer. Absent (`null`) means unlimited and is the default.
+    private void validateSubscriptionLimitConfig(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L385" title="1 of 2 branches missed.">        if (props.marketData() == null</span>
+<span class="fc bfc" id="L386" title="All 2 branches covered.">                || props.marketData().maxSubscriptionsPerSession() == null) {</span>
+<span class="fc" id="L387">            return;</span>
+        }
+<span class="fc bfc" id="L389" title="All 2 branches covered.">        if (props.marketData().maxSubscriptionsPerSession() &lt; 1) {</span>
+<span class="fc" id="L390">            errors.add(</span>
+                    &quot;market-data.max-subscriptions-per-session must be &gt;= 1&quot;
+                            + &quot; when configured (omit the key for unlimited)&quot;);
+        }
+<span class="fc" id="L394">    }</span>
+
+    /// Feature 006 Rule D-20 (second clause): when
+    /// `max-symbols-per-request` is configured it must be a positive integer.
+    /// Absent (`null`) means unlimited and is the default.
+    private void validateSymbolsPerRequestConfig(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L400" title="1 of 2 branches missed.">        if (props.marketData() == null</span>
+<span class="fc bfc" id="L401" title="All 2 branches covered.">                || props.marketData().maxSymbolsPerRequest() == null) {</span>
+<span class="fc" id="L402">            return;</span>
+        }
+<span class="fc bfc" id="L404" title="All 2 branches covered.">        if (props.marketData().maxSymbolsPerRequest() &lt; 1) {</span>
+<span class="fc" id="L405">            errors.add(</span>
+                    &quot;market-data.max-symbols-per-request must be &gt;= 1&quot;
+                            + &quot; when configured (omit the key for unlimited)&quot;);
+        }
+<span class="fc" id="L409">    }</span>
+
+    private void validateMatchingThreadCount(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L412" title="1 of 4 branches missed.">        if (props.matching() != null &amp;&amp; props.matching().threadCount()</span>
+            &lt; 1) {
+<span class="fc" id="L414">            errors.add(&quot;matching.thread-count must be &gt;= 1&quot;);</span>
+        }
+<span class="fc" id="L416">    }</span>
+
+    private void validateLeaseTtl(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L419" title="1 of 2 branches missed.">        if (props.lease() == null) {</span>
+<span class="nc" id="L420">            return;</span>
+        }
+<span class="fc" id="L422">        int ttl       = props.lease().ttlSeconds();</span>
+<span class="fc" id="L423">        int heartbeat = props.lease().heartbeatIntervalSeconds();</span>
+<span class="fc bfc" id="L424" title="All 4 branches covered.">        if (ttl &lt; 2 || heartbeat &gt;= ttl / 2) {</span>
+<span class="fc" id="L425">            errors.add(&quot;lease heartbeat-interval must be &lt; ttl / 2&quot;);</span>
+        }
+<span class="fc" id="L427">    }</span>
+
+    private void validateRfqPoolSize(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L430" title="1 of 4 branches missed.">        if (props.rfq() == null || !props.rfq().enabled()) {</span>
+<span class="fc" id="L431">            return;</span>
+        }
+<span class="pc bpc" id="L433" title="1 of 2 branches missed.">        if (props.rfq().maxConcurrentRfqs()</span>
+            &lt; 1) {
+<span class="fc" id="L435">            errors.add(&quot;rfq.max-concurrent-rfqs must be &gt;= 1&quot;);</span>
+        }
+<span class="fc" id="L437">    }</span>
+
+    private void validatePriceLevelCap(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L440" title="1 of 4 branches missed.">        if (props.matching() != null &amp;&amp; props.matching().maxPriceLevelsPerInstrument()</span>
+            &lt; 1) {
+<span class="fc" id="L442">            errors.add(&quot;max-price-levels-per-instrument must be &gt;= 1&quot;);</span>
+        }
+<span class="fc" id="L444">    }</span>
+
+    private void validateStopTriggerBatchSize(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L447" title="1 of 2 branches missed.">        if (props.matching() == null) {</span>
+<span class="nc" id="L448">            return;</span>
+        }
+<span class="pc bpc" id="L450" title="1 of 2 branches missed.">        if (props.matching().stopTriggerMode()</span>
+                == MarketProperties.Matching.StopTriggerMode.DEFERRED
+<span class="fc bfc" id="L452" title="All 2 branches covered.">                &amp;&amp; props.matching().stopTriggerBatchSize() &lt; 1) {</span>
+<span class="fc" id="L453">            errors.add(&quot;stop-trigger-batch-size must be &gt;= 1&quot;);</span>
+        }
+<span class="fc" id="L455">    }</span>
+
+    private void validateAdminRestBindAddress(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L458" title="1 of 2 branches missed.">        if (props.topology()</span>
+            == null
+<span class="fc bfc" id="L460" title="All 2 branches covered.">                || props.topology() == MarketProperties.Topology.SINGLE_PROCESS) {</span>
+<span class="fc" id="L461">            return;</span>
+        }
+<span class="pc bpc" id="L463" title="3 of 4 branches missed.">        if (props.admin() == null || props.admin().rest() == null) {</span>
+<span class="fc" id="L464">            return;</span>
+        }
+<span class="nc" id="L466">        String bindAddress = props.admin().rest().bindAddress();</span>
+<span class="nc bnc" id="L467" title="All 2 branches missed.">        if (&quot;0.0.0.0&quot;.equals(bindAddress)</span>
+<span class="nc bnc" id="L468" title="All 2 branches missed.">            || &quot;::&quot;.equals(bindAddress)) {</span>
+<span class="nc" id="L469">            errors.add(&quot;Admin REST bind-address must not be a wildcard (0.0.0.0 or ::) in&quot;</span>
+                    + &quot; Topology B/C — bind to a management network interface&quot;);
+        }
+<span class="nc" id="L472">    }</span>
+
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // errors reserved for future truststore-validation accumulation
+    private void validateMtlsTruststore(final List&lt;String&gt; errors) {
+<span class="fc bfc" id="L476" title="All 2 branches covered.">        if (props.sessions() == null) {</span>
+<span class="fc" id="L477">            return;</span>
+        }
+        // TLS config is at the top level; check indirectly via presence of tls record
+        // Full TLS record validation is done if tls bean is present
+        // Lightweight check: if a tls record exists with requireClientCert=true, truststore is needed
+        // (MarketProperties.Tls is not yet in the current record; skipped until implemented)
+<span class="fc" id="L483">    }</span>
+
+    /// Drop-copy is persistence-backed: `FileStoreFactory` needs a concrete
+    /// directory so seqnums and outbound messages survive reconnects. Fail
+    /// startup if drop-copy is enabled without `market.drop-copy.store-path`
+    /// configured, since missing config would silently fall back to whatever
+    /// QFJ decides (typically cwd) and lose the intended persistence guarantee.
+    private void validateDropCopyStorePath(final List&lt;String&gt; errors) {
+<span class="fc" id="L491">        MarketProperties.DropCopy dc = props.dropCopy();</span>
+<span class="pc bpc" id="L492" title="3 of 4 branches missed.">        if (dc == null || !dc.enabled()) {</span>
+<span class="fc" id="L493">            return;</span>
+        }
+<span class="nc bnc" id="L495" title="All 4 branches missed.">        if (dc.storePath() == null || dc.storePath().isBlank()) {</span>
+<span class="nc" id="L496">            errors.add(&quot;market.drop-copy.store-path must be set when drop-copy &quot;</span>
+                    + &quot;is enabled (FileStore persistence requires a configured directory)&quot;);
+        }
+<span class="nc" id="L499">    }</span>
+
+    /// Feature 031 Phase 2: runs every typed `ConfigKey&lt;?&gt;` validator
+    /// against the process's baseline snapshot at startup. Ensures that
+    /// anything the validator would reject at runtime is also rejected at
+    /// startup — one quality bar for configuration values regardless of
+    /// how they arrive (YAML, command log replay, operator mutation).
+    ///
+    /// @param errors accumulator for failure messages
+    private void validateTypedConfigKeys(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L509" title="1 of 2 branches missed.">        if (systemConfigService == null) {</span>
+<span class="nc" id="L510">            return;</span>
+        }
+<span class="fc" id="L512">        ConfigKeyCatalog catalog = systemConfigService.catalog();</span>
+<span class="pc bpc" id="L513" title="1 of 2 branches missed.">        if (catalog == null) {</span>
+<span class="nc" id="L514">            return;</span>
+        }
+<span class="fc bfc" id="L516" title="All 2 branches covered.">        for (ConfigKey&lt;?&gt; key : catalog.all()) {</span>
+<span class="fc" id="L517">            String error = runValidator(key);</span>
+<span class="pc bpc" id="L518" title="1 of 2 branches missed.">            if (error != null) {</span>
+<span class="fc" id="L519">                errors.add(error);</span>
+            }
+<span class="fc" id="L521">        }</span>
+<span class="fc" id="L522">    }</span>
+
+    @SuppressWarnings(&quot;unchecked&quot;)
+    private &lt;T&gt; @Nullable String runValidator(final ConfigKey&lt;T&gt; key) {
+        T baseline;
+        try {
+<span class="fc" id="L528">            baseline = systemConfigService.get(key);</span>
+<span class="nc" id="L529">        } catch (Exception e) {</span>
+<span class="nc" id="L530">            return &quot;typed key '&quot; + key.name() + &quot;' — baseline read failed: &quot;</span>
+<span class="nc" id="L531">                    + e.getMessage();</span>
+<span class="fc" id="L532">        }</span>
+<span class="pc bpc" id="L533" title="1 of 2 branches missed.">        if (baseline == null) {</span>
+            // Absence of a baseline is permitted (some keys only have a
+            // runtime override path); nothing to validate.
+<span class="nc" id="L536">            return null;</span>
+        }
+<span class="fc" id="L538">        ValidationResult vr = ((ConfigKey&lt;Object&gt;) key).validator()</span>
+<span class="fc" id="L539">                .validate(baseline, systemConfigService.snapshot());</span>
+<span class="pc bpc" id="L540" title="1 of 2 branches missed.">        if (!vr.valid()) {</span>
+<span class="pc bpc" id="L541" title="1 of 2 branches missed.">            String code = vr.code() != null ? vr.code() : &quot;INVALID&quot;;</span>
+<span class="pc bpc" id="L542" title="1 of 2 branches missed.">            String reason = vr.reason() != null ? vr.reason() : &quot;&lt;no reason&gt;&quot;;</span>
+<span class="fc" id="L543">            return &quot;typed key '&quot; + key.name() + &quot;' failed baseline validation: &quot;</span>
+                    + code + &quot; — &quot; + reason;
+        }
+<span class="nc" id="L546">        return null;</span>
+    }
+
+    private void validatePegConfig(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L550" title="2 of 4 branches missed.">        if (props.matching() == null || props.matching().peg() == null) {</span>
+<span class="fc" id="L551">            return;</span>
+        }
+<span class="nc" id="L553">        MarketProperties.Matching.Peg peg = props.matching().peg();</span>
+<span class="nc bnc" id="L554" title="All 2 branches missed.">        if (!peg.enabled()) {</span>
+<span class="nc" id="L555">            return;</span>
+        }
+<span class="nc bnc" id="L557" title="All 4 branches missed.">        if (peg.enabledTypes() == null || peg.enabledTypes().isEmpty()) {</span>
+<span class="nc" id="L558">            errors.add(&quot;market.matching.peg.enabled-types must contain at least one&quot;</span>
+                    + &quot; type when peg is enabled&quot;);
+        }
+<span class="nc" id="L561">        int depth = peg.repriceCascadeDepthLimit();</span>
+<span class="nc bnc" id="L562" title="All 4 branches missed.">        if (depth &lt; 1 || depth &gt; 64) {</span>
+<span class="nc" id="L563">            errors.add(&quot;market.matching.peg.reprice-cascade-depth-limit must be in range [1, 64]&quot;);</span>
+        }
+<span class="nc bnc" id="L565" title="All 2 branches missed.">        if (peg.defaultTickSize() &lt; 0) {</span>
+<span class="nc" id="L566">            errors.add(&quot;market.matching.peg.default-tick-size must be &gt;= 0&quot;</span>
+                    + &quot; (0 means use engine default of 1)&quot;);
+        }
+<span class="nc" id="L569">    }</span>
+
+    /// Feature 033 — instrument-group startup validation.
+    ///
+    /// Validates: (1) every YAML group has a unique non-blank groupId; (2) every
+    /// `market.instruments[].groupId` references a known group or DEFAULT;
+    /// (3) the reserved DEFAULT group cannot be redeclared with diverging values
+    /// (WARN, not FATAL — operators may have legitimate reasons).
+    private void validateInstrumentGroups(final List&lt;String&gt; errors) {
+<span class="fc" id="L578">        MarketProperties.InstrumentGroups ig = props.instrumentGroups();</span>
+<span class="fc" id="L579">        Set&lt;String&gt; known = new HashSet&lt;&gt;();</span>
+        // DEFAULT is always implicitly known.
+<span class="fc bfc" id="L581" title="All 2 branches covered.">        known.add(ig != null ? ig.defaultGroupIdOrDefault() : &quot;DEFAULT&quot;);</span>
+
+<span class="pc bpc" id="L583" title="1 of 4 branches missed.">        if (ig != null &amp;&amp; ig.groups() != null) {</span>
+<span class="fc" id="L584">            Set&lt;String&gt; seen = new HashSet&lt;&gt;();</span>
+<span class="fc bfc" id="L585" title="All 2 branches covered.">            for (MarketProperties.InstrumentGroups.GroupConfig g : ig.groups()) {</span>
+<span class="pc bpc" id="L586" title="1 of 2 branches missed.">                if (g == null) {</span>
+<span class="nc" id="L587">                    continue;</span>
+                }
+<span class="fc" id="L589">                String gid = g.groupId();</span>
+<span class="pc bpc" id="L590" title="2 of 4 branches missed.">                if (gid == null || gid.isBlank()) {</span>
+<span class="nc" id="L591">                    errors.add(&quot;market.instrument-groups.groups[].group-id&quot;</span>
+                            + &quot; must not be blank&quot;);
+<span class="nc" id="L593">                    continue;</span>
+                }
+<span class="fc bfc" id="L595" title="All 2 branches covered.">                if (!seen.add(gid)) {</span>
+<span class="fc" id="L596">                    errors.add(&quot;Duplicate instrument-group id: &quot; + gid);</span>
+<span class="fc" id="L597">                    continue;</span>
+                }
+<span class="pc bpc" id="L599" title="1 of 4 branches missed.">                if (g.name() == null || g.name().isBlank()) {</span>
+<span class="fc" id="L600">                    errors.add(&quot;market.instrument-groups.groups[&quot; + gid</span>
+                            + &quot;].name must not be blank&quot;);
+                }
+<span class="fc" id="L603">                known.add(gid);</span>
+<span class="fc" id="L604">            }</span>
+        }
+
+<span class="fc bfc" id="L607" title="All 2 branches covered.">        if (props.instruments() != null) {</span>
+<span class="fc bfc" id="L608" title="All 2 branches covered.">            for (MarketProperties.InstrumentConfig inst : props.instruments()) {</span>
+<span class="pc bpc" id="L609" title="1 of 2 branches missed.">                if (inst == null) {</span>
+<span class="nc" id="L610">                    continue;</span>
+                }
+<span class="pc bpc" id="L612" title="1 of 4 branches missed.">                if (inst.groupId() != null &amp;&amp; !inst.groupId().isBlank()</span>
+<span class="fc bfc" id="L613" title="All 2 branches covered.">                        &amp;&amp; !known.contains(inst.groupId())) {</span>
+<span class="fc" id="L614">                    errors.add(&quot;market.instruments[id=&quot; + inst.id()</span>
+<span class="fc" id="L615">                            + &quot;].group-id references unknown group: &quot; + inst.groupId());</span>
+                }
+                // T-0012 — validate per-instrument RFQ quote-window override.
+<span class="pc bpc" id="L618" title="1 of 4 branches missed.">                if (inst.rfq() != null &amp;&amp; inst.rfq().quoteWindow() != null) {</span>
+<span class="fc" id="L619">                    Duration w = inst.rfq().quoteWindow();</span>
+<span class="fc bfc" id="L620" title="All 4 branches covered.">                    if (w.isZero() || w.isNegative()) {</span>
+<span class="fc" id="L621">                        errors.add(&quot;market.instruments[id=&quot; + inst.id()</span>
+                                + &quot;].rfq.quote-window must be a positive duration&quot;
+                                + &quot; (got &quot; + w + &quot;)&quot;);
+                    }
+                }
+<span class="fc" id="L626">            }</span>
+        }
+<span class="fc" id="L628">    }</span>
+
+    private void warnAdminTransportTlsTopologyC() {
+<span class="fc bfc" id="L631" title="All 2 branches covered.">        if (props.topology() != MarketProperties.Topology.MULTI_MACHINE) {</span>
+<span class="fc" id="L632">            return;</span>
+        }
+<span class="pc bpc" id="L634" title="3 of 4 branches missed.">        if (props.admin() == null || props.admin().transport()</span>
+            == null
+<span class="nc bnc" id="L636" title="All 2 branches missed.">                || props.admin().transport().tls() == null) {</span>
+<span class="fc" id="L637">            return;</span>
+        }
+<span class="nc bnc" id="L639" title="All 2 branches missed.">        if (!props.admin().transport().tls().enabled()) {</span>
+<span class="nc" id="L640">            log.warn(&quot;Admin transport TLS is disabled in Topology C&quot;</span>
+                    + &quot; — admin commands will traverse the network unencrypted&quot;);
+        }
+<span class="nc" id="L643">    }</span>
+
+    /// Verifies that any non-SINGLE_PROCESS deployment configures a positive
+    /// `market.quiescence.min-quiet-seconds`. The quiescence window is the
+    /// minimum interval the primary observes a quiet command-log before it
+    /// allows quiescence-driven failover to proceed; without it the failover
+    /// path can declare quiescence on a momentary lull rather than a real
+    /// drain. The check is intentionally fail-fast at boot — a mis-configured
+    /// production cluster would otherwise fail mysteriously during failover.
+    ///
+    /// Test profiles for Topology B/C MUST set this — typical test value is
+    /// `1` (see `application-topology-b.yml`, `application-restart-test.yml`,
+    /// `application-session-restart-test.yml`). Defaulting at the binding
+    /// layer was deliberately rejected (T-0049) because it would defeat the
+    /// fail-fast guarantee in production.
+    private void validateQuiescenceConfig(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L659" title="1 of 2 branches missed.">        if (props.topology() == null</span>
+<span class="fc bfc" id="L660" title="All 2 branches covered.">                || props.topology() == MarketProperties.Topology.SINGLE_PROCESS) {</span>
+<span class="fc" id="L661">            return;</span>
+        }
+<span class="fc bfc" id="L663" title="All 4 branches covered.">        if (props.quiescence() == null || props.quiescence().minQuietSeconds() &lt;= 0) {</span>
+<span class="fc" id="L664">            errors.add(&quot;quiescence.min-quiet-seconds is required in Topology B/C&quot;</span>
+                    + &quot; (must be &gt; 0)&quot;);
+        }
+<span class="fc" id="L667">    }</span>
+
+    private void warnRecoveryTimeoutMismatch() {
+<span class="fc bfc" id="L670" title="All 2 branches covered.">        if (props.quiescence() == null) {</span>
+<span class="fc" id="L671">            return;</span>
+        }
+<span class="fc bfc" id="L673" title="All 2 branches covered.">        if (props.quiescence().matchingRecoveryTimeoutSeconds() &gt; 0</span>
+<span class="pc bpc" id="L674" title="1 of 2 branches missed.">                &amp;&amp; props.quiescence().sessionRecoveryTimeoutSeconds() == 0) {</span>
+<span class="nc" id="L675">            log.warn(&quot;Recovery timeout mismatch: matching-recovery-timeout-seconds={} but&quot;</span>
+                    + &quot; session-recovery-timeout-seconds=0 — session catch-up has no timeout&quot;
+                    + &quot; and may hang if the event log is unavailable&quot;,
+<span class="nc" id="L678">                    props.quiescence().matchingRecoveryTimeoutSeconds());</span>
+        }
+<span class="fc" id="L680">    }</span>
+
+    /// Runs the venue feature catalog dependency-rule table (Feature 034).
+    /// Each violation is added as a separate error to the batch so a single
+    /// fail-fast exception names every rule that was breached.
+    private void validateFeatureCatalog(final List&lt;String&gt; errors) {
+<span class="fc" id="L686">        errors.addAll(featureSetValidator.validate(featureSet));</span>
+<span class="fc" id="L687">    }</span>
+
+    /// Detects R-07 conflicts: a legacy single-concern toggle is set to
+    /// `true` while the corresponding `market.features.*` entry is
+    /// *explicitly* disabled (i.e. present in YAML and missing the
+    /// expected value). The [LegacyFeatureAliasResolver] projection
+    /// hides explicit-empty cases from `props.features()`, so we have
+    /// to inspect raw property sources to see the operator's literal
+    /// YAML. Skipped when no environment is supplied (test isolation).
+    private void detectLegacyAliasContradictions(final List&lt;String&gt; errors) {
+<span class="fc bfc" id="L697" title="All 2 branches covered.">        if (!(environment instanceof ConfigurableEnvironment configurable)) {</span>
+<span class="fc" id="L698">            return;</span>
+        }
+        // Iterate property sources EXCEPT the projection from
+        // LegacyFeatureAliasResolver — we need the operator's literal
+        // YAML, not the projected union.
+<span class="pc bpc" id="L703" title="1 of 2 branches missed.">        if (legacySaysTrue(configurable, &quot;market.rfq.enabled&quot;)</span>
+<span class="nc bnc" id="L704" title="All 2 branches missed.">                &amp;&amp; operatorExplicitlyEmpty(configurable, &quot;market.features.quote-management&quot;)) {</span>
+<span class="nc" id="L705">            errors.add(&quot;Configuration contradiction: legacy market.rfq.enabled=true conflicts &quot;</span>
+                    + &quot;with market.features.quote-management not containing RFQ. &quot;
+                    + &quot;Remove the legacy key.&quot;);
+        }
+<span class="pc bpc" id="L709" title="1 of 2 branches missed.">        if (legacySaysTrue(configurable, &quot;market.drop-copy.enabled&quot;)</span>
+<span class="nc bnc" id="L710" title="All 2 branches missed.">                &amp;&amp; operatorExplicitlyOmits(configurable,</span>
+                        &quot;market.features.auxiliary-channels&quot;, &quot;DROP_COPY&quot;)) {
+<span class="nc" id="L712">            errors.add(&quot;Configuration contradiction: legacy market.drop-copy.enabled=true &quot;</span>
+                    + &quot;conflicts with market.features.auxiliary-channels not containing &quot;
+                    + &quot;DROP_COPY. Remove the legacy key.&quot;);
+        }
+<span class="pc bpc" id="L716" title="1 of 2 branches missed.">        if (legacySaysTrue(configurable, &quot;market.market-data.incremental.enabled&quot;)</span>
+<span class="nc bnc" id="L717" title="All 2 branches missed.">                &amp;&amp; operatorExplicitlyOmits(configurable,</span>
+                        &quot;market.features.market-data&quot;, &quot;INCREMENTAL&quot;)) {
+<span class="nc" id="L719">            errors.add(&quot;Configuration contradiction: legacy &quot;</span>
+                    + &quot;market.market-data.incremental.enabled=true conflicts with &quot;
+                    + &quot;market.features.market-data not containing INCREMENTAL. &quot;
+                    + &quot;Remove the legacy key.&quot;);
+        }
+<span class="pc bpc" id="L724" title="1 of 2 branches missed.">        if (legacySaysTrue(configurable, &quot;market.admin.fix.enabled&quot;)</span>
+<span class="nc bnc" id="L725" title="All 2 branches missed.">                &amp;&amp; operatorExplicitlyOmits(configurable,</span>
+                        &quot;market.features.auxiliary-channels&quot;, &quot;ADMIN_FIX&quot;)) {
+<span class="nc" id="L727">            errors.add(&quot;Configuration contradiction: legacy market.admin.fix.enabled=true &quot;</span>
+                    + &quot;conflicts with market.features.auxiliary-channels not containing &quot;
+                    + &quot;ADMIN_FIX. Remove the legacy key.&quot;);
+        }
+<span class="pc bpc" id="L731" title="1 of 2 branches missed.">        if (legacySaysTrue(configurable, &quot;market.admin.rest.enabled&quot;)</span>
+<span class="nc bnc" id="L732" title="All 2 branches missed.">                &amp;&amp; operatorExplicitlyOmits(configurable,</span>
+                        &quot;market.features.auxiliary-channels&quot;, &quot;ADMIN_REST&quot;)) {
+<span class="nc" id="L734">            errors.add(&quot;Configuration contradiction: legacy market.admin.rest.enabled=true &quot;</span>
+                    + &quot;conflicts with market.features.auxiliary-channels not containing &quot;
+                    + &quot;ADMIN_REST. Remove the legacy key.&quot;);
+        }
+<span class="fc" id="L738">    }</span>
+
+    /// Returns `true` only if `key` is set to a truthy value in some
+    /// property source other than the legacy-alias projection. (We must
+    /// not see our own projection — that would always say `true`
+    /// whenever the catalog key is set.)
+    private static boolean legacySaysTrue(final ConfigurableEnvironment env, final String key) {
+<span class="fc bfc" id="L745" title="All 2 branches covered.">        for (PropertySource&lt;?&gt; ps : env.getPropertySources()) {</span>
+<span class="pc bpc" id="L746" title="1 of 2 branches missed.">            if (LegacyFeatureAliasResolver.PROPERTY_SOURCE_NAME.equals(ps.getName())) {</span>
+<span class="nc" id="L747">                continue;</span>
+            }
+<span class="pc bpc" id="L749" title="1 of 2 branches missed.">            if (!ps.containsProperty(key)) {</span>
+<span class="fc" id="L750">                continue;</span>
+            }
+<span class="nc" id="L752">            Object raw = ps.getProperty(key);</span>
+<span class="nc bnc" id="L753" title="All 2 branches missed.">            if (raw == null) {</span>
+<span class="nc" id="L754">                return false;</span>
+            }
+<span class="nc" id="L756">            String s = raw.toString().trim().toLowerCase(Locale.ROOT);</span>
+<span class="nc" id="L757">            return s.equals(&quot;true&quot;);</span>
+        }
+<span class="fc" id="L759">        return false;</span>
+    }
+
+    /// True if some non-projection property source has the catalog key
+    /// `key[0]` (i.e. operator wrote at least one element) but the
+    /// expected value is missing from any element. False if the catalog
+    /// key is absent from non-projection sources entirely (operator
+    /// didn't declare it — there's no contradiction, just an alias).
+    private static boolean operatorExplicitlyOmits(final ConfigurableEnvironment env, final String key,
+                                                   final String expectedValue) {
+<span class="nc" id="L769">        boolean operatorDeclaredKey = false;</span>
+<span class="nc" id="L770">        boolean expectedFound = false;</span>
+<span class="nc" id="L771">        Locale root = Locale.ROOT;</span>
+<span class="nc bnc" id="L772" title="All 2 branches missed.">        for (PropertySource&lt;?&gt; ps : env.getPropertySources()) {</span>
+<span class="nc bnc" id="L773" title="All 2 branches missed.">            if (LegacyFeatureAliasResolver.PROPERTY_SOURCE_NAME.equals(ps.getName())) {</span>
+<span class="nc" id="L774">                continue;</span>
+            }
+<span class="nc bnc" id="L776" title="All 2 branches missed.">            for (int i = 0; i &lt; 64; i++) {</span>
+<span class="nc" id="L777">                String indexedKey = key + &quot;[&quot; + i + &quot;]&quot;;</span>
+<span class="nc bnc" id="L778" title="All 2 branches missed.">                if (!ps.containsProperty(indexedKey)) {</span>
+<span class="nc" id="L779">                    break;</span>
+                }
+<span class="nc" id="L781">                operatorDeclaredKey = true;</span>
+<span class="nc" id="L782">                Object raw = ps.getProperty(indexedKey);</span>
+<span class="nc bnc" id="L783" title="All 2 branches missed.">                if (raw != null</span>
+<span class="nc bnc" id="L784" title="All 2 branches missed.">                        &amp;&amp; raw.toString().trim().toUpperCase(root).equals(expectedValue)) {</span>
+<span class="nc" id="L785">                    expectedFound = true;</span>
+                }
+            }
+<span class="nc bnc" id="L788" title="All 2 branches missed.">            if (operatorDeclaredKey) {</span>
+<span class="nc" id="L789">                break;</span>
+            }
+<span class="nc" id="L791">        }</span>
+<span class="nc bnc" id="L792" title="All 4 branches missed.">        return operatorDeclaredKey &amp;&amp; !expectedFound;</span>
+    }
+
+    /// True if some non-projection source declares the catalog key with
+    /// zero elements (`market.features.quote-management: []`). This is
+    /// the explicit-empty case Rule R-07 calls out as FATAL when paired
+    /// with a legacy=true.
+    ///
+    /// Spring binds an empty YAML list to no indexed properties, so there is
+    /// no portable signal for &quot;operator wrote `[]`&quot; — the common contradictory
+    /// pattern is &quot;operator wrote a list missing the expected value&quot;, which
+    /// `operatorExplicitlyOmits` already detects. This method delegates to
+    /// that path; an earlier draft enumerated property sources to look for an
+    /// explicit-empty marker but no such marker exists.
+    private static boolean operatorExplicitlyEmpty(final ConfigurableEnvironment env, final String key) {
+<span class="nc" id="L807">        return operatorExplicitlyOmits(env, key, &quot;RFQ&quot;);</span>
+    }
+
+    /// Logs a startup WARN per enabled catalog value whose
+    /// `FeatureStatus` is `Unimplemented(taskId)`. Operators see one
+    /// line per unimplemented feature naming the owning BOARD task and
+    /// the rejection contract.
+    private void warnUnimplementedFeatures() {
+<span class="fc" id="L815">        warnUnimplementedIn(featureSet.orderTypes(),       OrderTypeFeature.values());</span>
+<span class="fc" id="L816">        warnUnimplementedIn(featureSet.timeInForce(),      TifFeature.values());</span>
+<span class="fc" id="L817">        warnUnimplementedIn(featureSet.sides(),            SideFeature.values());</span>
+<span class="fc" id="L818">        warnUnimplementedIn(featureSet.pegTypes(),         PegTypeFeature.values());</span>
+<span class="fc" id="L819">        warnUnimplementedIn(featureSet.execInst(),         ExecInstFeature.values());</span>
+<span class="fc" id="L820">        warnUnimplementedIn(featureSet.massOperations(),   MassOpFeature.values());</span>
+<span class="fc" id="L821">        warnUnimplementedIn(featureSet.quoteManagement(),  QuoteFeature.values());</span>
+<span class="fc" id="L822">        warnUnimplementedIn(featureSet.crossAndMultileg(), CrossMultilegFeature.values());</span>
+<span class="fc" id="L823">        warnUnimplementedIn(featureSet.postTrade(),        PostTradeFeature.values());</span>
+<span class="fc" id="L824">        warnUnimplementedIn(featureSet.marketData(),       MarketDataFeature.values());</span>
+<span class="fc" id="L825">        warnUnimplementedIn(featureSet.preTrade(),         PreTradeFeature.values());</span>
+<span class="fc" id="L826">        warnUnimplementedIn(featureSet.sessionLayer(),     SessionLayerFeature.values());</span>
+<span class="fc" id="L827">        warnUnimplementedIn(featureSet.auxChannels(),      AuxChannelFeature.values());</span>
+<span class="fc" id="L828">    }</span>
+
+    private static &lt;E extends Enum&lt;E&gt; &amp; CatalogValue&gt; void warnUnimplementedIn(
+            final Set&lt;E&gt; enabled, final E[] all) {
+<span class="fc bfc" id="L832" title="All 2 branches covered.">        for (E v : all) {</span>
+<span class="pc bpc" id="L833" title="1 of 2 branches missed.">            if (!enabled.contains(v)) {</span>
+<span class="fc" id="L834">                continue;</span>
+            }
+<span class="nc bnc" id="L836" title="All 2 branches missed.">            if (v.status() instanceof FeatureStatus.Unimplemented u) {</span>
+<span class="nc" id="L837">                log.warn(&quot;Feature {}.{} is enabled in config but not yet implemented ({}); &quot;</span>
+                        + &quot;requests will be rejected with the canonical FIX reject code.&quot;,
+<span class="nc" id="L839">                        v.category(), v.name(), u.taskId());</span>
+            }
+        }
+<span class="fc" id="L842">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

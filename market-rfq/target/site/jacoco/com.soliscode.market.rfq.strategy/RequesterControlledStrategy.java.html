@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RequesterControlledStrategy.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-rfq</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.rfq.strategy</a> &gt; <span class="el_source">RequesterControlledStrategy.java</span></div><h1>RequesterControlledStrategy.java</h1><pre class="source lang-java linenums">package com.soliscode.market.rfq.strategy;
+
+import com.soliscode.market.api.QuoteWindowStrategy;
+
+/// Window stays open until the requester sends a QuoteResponse or QuoteCancel.
+/// A maximum timer still applies as a safety bound.
+///
+/// Thread safety: NOT thread-safe. Called from the RFQ consumer thread only.
+public class RequesterControlledStrategy implements QuoteWindowStrategy {
+
+    private final long maxTimerSeconds;
+
+    /// Creates a requester-controlled strategy with the given safety timer.
+    ///
+    /// @param maxTimerSecondsArg maximum window duration in seconds
+<span class="fc" id="L16">    public RequesterControlledStrategy(final long maxTimerSecondsArg) {</span>
+<span class="fc" id="L17">        this.maxTimerSeconds = maxTimerSecondsArg;</span>
+<span class="fc" id="L18">    }</span>
+
+    @Override
+    public long onRfqOpened(final long rfqId, final int instrumentId, final long requestedExpiry) {
+<span class="fc" id="L22">        return System.currentTimeMillis() + maxTimerSeconds * 1000;</span>
+    }
+
+    @Override
+    public boolean onQuoteReceived(final long rfqId, final int quoteCount) {
+<span class="fc" id="L27">        return false; // requester controls close</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

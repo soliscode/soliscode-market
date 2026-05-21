@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>BusinessCalendar.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-eod</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.eod</a> &gt; <span class="el_source">BusinessCalendar.java</span></div><h1>BusinessCalendar.java</h1><pre class="source lang-java linenums">package com.soliscode.market.eod;
+
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.util.HashSet;
+import java.util.Set;
+
+/// Simple business calendar for settlement date calculation.
+///
+/// Default implementation: weekends (Saturday, Sunday) are non-business days.
+/// Holiday lists can be injected at construction.
+public class BusinessCalendar {
+
+    private final Set&lt;LocalDate&gt; holidays;
+
+    /// Creates a calendar with no holidays.
+<span class="fc" id="L17">    public BusinessCalendar() {</span>
+<span class="fc" id="L18">        this.holidays = new HashSet&lt;&gt;();</span>
+<span class="fc" id="L19">    }</span>
+
+    /// Creates a calendar with the given set of holidays.
+    ///
+    /// @param holidaysArg dates to treat as non-business days
+<span class="fc" id="L24">    public BusinessCalendar(final Set&lt;LocalDate&gt; holidaysArg) {</span>
+<span class="fc" id="L25">        this.holidays = new HashSet&lt;&gt;(holidaysArg);</span>
+<span class="fc" id="L26">    }</span>
+
+    /// Returns the settlement date for the given execution date with the given lag.
+    ///
+    /// @param executionDate the trade execution date
+    /// @param settlementLagDays the number of business days to add (T+N)
+    ///
+    /// @return the settlement date
+    public LocalDate settlementDate(final LocalDate executionDate, final int settlementLagDays) {
+<span class="fc" id="L35">        LocalDate date = executionDate;</span>
+<span class="fc" id="L36">        int daysAdded = 0;</span>
+<span class="fc bfc" id="L37" title="All 2 branches covered.">        while (daysAdded &lt; settlementLagDays) {</span>
+<span class="fc" id="L38">            date = date.plusDays(1);</span>
+<span class="fc bfc" id="L39" title="All 2 branches covered.">            if (isBusinessDay(date)) {</span>
+<span class="fc" id="L40">                daysAdded++;</span>
+            }
+        }
+<span class="fc" id="L43">        return date;</span>
+    }
+
+    /// Returns true if the given date is a business day.
+    ///
+    /// @param date the date to check
+    /// @return `true` if the date is neither a weekend nor a holiday
+    public boolean isBusinessDay(final LocalDate date) {
+<span class="fc" id="L51">        DayOfWeek dow = date.getDayOfWeek();</span>
+<span class="fc bfc" id="L52" title="All 4 branches covered.">        if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) {</span>
+<span class="fc" id="L53">            return false;</span>
+        }
+<span class="fc bfc" id="L55" title="All 2 branches covered.">        return !holidays.contains(date);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

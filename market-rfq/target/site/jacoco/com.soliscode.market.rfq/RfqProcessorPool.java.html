@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RfqProcessorPool.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-rfq</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.rfq</a> &gt; <span class="el_source">RfqProcessorPool.java</span></div><h1>RfqProcessorPool.java</h1><pre class="source lang-java linenums">package com.soliscode.market.rfq;
+
+import org.jspecify.annotations.Nullable;
+
+/// Fixed-size pool of pre-allocated `RfqProcessor` instances.
+///
+/// Bounded by `market.rfq.max-concurrent-rfqs` (default: 1024).
+/// If the pool is exhausted, `claim()` returns null and the
+/// QuoteRequest is rejected.
+///
+/// Thread safety: single-threaded access from the RFQ consumer thread.
+public class RfqProcessorPool {
+
+    private final RfqProcessor[] pool;
+    private int top;
+
+    /// Creates a pool of pre-allocated processors.
+    ///
+    /// @param maxConcurrentRfqs pool capacity
+    /// @param maxDealers maximum dealers per processor
+    /// @param enforcer QuoteType validation policy
+    public RfqProcessorPool(final int maxConcurrentRfqs, final int maxDealers,
+<span class="fc" id="L23">                            final QuoteTypeEnforcer enforcer) {</span>
+<span class="fc" id="L24">        this.pool = new RfqProcessor[maxConcurrentRfqs];</span>
+<span class="fc bfc" id="L25" title="All 2 branches covered.">        for (int i = 0; i &lt; maxConcurrentRfqs; i++) {</span>
+<span class="fc" id="L26">            pool[i] = new RfqProcessor(maxDealers, enforcer);</span>
+        }
+<span class="fc" id="L28">        this.top = maxConcurrentRfqs;</span>
+<span class="fc" id="L29">    }</span>
+
+    /// Claims a pre-allocated processor from the pool.
+    ///
+    /// @return an available processor, or `null` if the pool is exhausted
+    public @Nullable RfqProcessor claim() {
+<span class="fc bfc" id="L35" title="All 2 branches covered.">        if (top == 0) {</span>
+<span class="fc" id="L36">            return null;</span>
+        }
+<span class="fc" id="L38">        return pool[--top];</span>
+    }
+
+    /// Returns the processor to the pool after `reset()` has been called.
+    ///
+    /// @param processor the processor to return
+    public void release(final RfqProcessor processor) {
+<span class="fc" id="L45">        pool[top++] = processor;</span>
+<span class="fc" id="L46">    }</span>
+
+    /// Returns the number of available processors in the pool.
+    ///
+    /// @return available processor count
+<span class="fc" id="L51">    public int available() { return top; }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

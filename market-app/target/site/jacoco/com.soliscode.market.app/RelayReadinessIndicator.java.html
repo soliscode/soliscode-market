@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RelayReadinessIndicator.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app</a> &gt; <span class="el_source">RelayReadinessIndicator.java</span></div><h1>RelayReadinessIndicator.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app;
+
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.actuate.health.Health;
+import org.springframework.boot.actuate.health.HealthIndicator;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+
+/// Reports relay-process readiness for the `/actuator/health` endpoint.
+///
+/// Reports UP when both conditions hold:
+/// - `archiveReplayComplete`: Aeron Archive replay (if configured) has merged
+///   to the live stream; always `true` when archive is not configured.
+/// - `relayReady`: `DUMP_END` frame received from the matching-primary,
+///   confirming the initial depth-cache dump is complete.
+///
+/// Mirrors the `RecoveryHealthIndicator` pattern used by the matching layer.
+@Component
+@Profile({&quot;topology-b-relay&quot;, &quot;topology-c-relay&quot;})
+public class RelayReadinessIndicator implements HealthIndicator {
+
+    private final AtomicBoolean relayReady;
+    private final AtomicBoolean archiveReplayComplete;
+
+    public RelayReadinessIndicator(
+            final @Qualifier(&quot;relayReady&quot;) AtomicBoolean relayReadyArg,
+<span class="nc" id="L29">            final @Qualifier(&quot;archiveReplayComplete&quot;) AtomicBoolean archiveReplayCompleteArg) {</span>
+<span class="nc" id="L30">        this.relayReady = relayReadyArg;</span>
+<span class="nc" id="L31">        this.archiveReplayComplete = archiveReplayCompleteArg;</span>
+<span class="nc" id="L32">    }</span>
+
+    @Override
+    public Health health() {
+<span class="nc" id="L36">        boolean archiveDone = archiveReplayComplete.get();</span>
+<span class="nc" id="L37">        boolean dumpDone    = relayReady.get();</span>
+<span class="nc bnc" id="L38" title="All 4 branches missed.">        if (archiveDone &amp;&amp; dumpDone) {</span>
+<span class="nc" id="L39">            return Health.up()</span>
+<span class="nc" id="L40">                    .withDetail(&quot;reason&quot;, &quot;archive replay complete, DUMP_END received&quot;).build();</span>
+        }
+<span class="nc bnc" id="L42" title="All 2 branches missed.">        if (!archiveDone) {</span>
+<span class="nc" id="L43">            return Health.down()</span>
+<span class="nc" id="L44">                    .withDetail(&quot;reason&quot;, &quot;Awaiting archive replay completion&quot;).build();</span>
+        }
+<span class="nc" id="L46">        return Health.down()</span>
+<span class="nc" id="L47">                .withDetail(&quot;reason&quot;, &quot;Awaiting DUMP_END from matching-primary&quot;).build();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,99 @@
+package com.soliscode.market.app.config;
+
+import java.time.Clock;
+import java.time.ZoneId;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.session.DailyVolumeStore;
+import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.session.SessionTradingStateCache;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+
+/// Wires the `TradingScheduler` bean.
+///
+/// As of Feature 035 the scheduler is fully time-driven: per-instrument
+/// schedule resolved from `market.instruments[*].schedule` (with
+/// `Schedule.equityDefaults()` fallback), bound to the venue zone
+/// derived from `market.trading-schedule.timezone`, and fed by either
+/// the system `Clock` (production) or an injected `Clock` (tests).
+@Configuration
+@Profile("admin-active")
+public class TradingScheduleConfiguration {
+
+    /// Creates trading schedule configuration.
+    public TradingScheduleConfiguration() {}
+
+    /// Creates the trading scheduler.
+    ///
+    /// @param matchingTransport matching transport
+    /// @param sessionTradingStateCache session trading state cache
+    /// @param orderContextStore order context store
+    /// @param dailyVolumeStore daily volume store
+    /// @param props market properties
+    /// @param injectedClock optional clock override (test harnesses);
+    ///        falls back to `Clock.systemUTC()` when absent
+    /// @return trading scheduler
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    public TradingScheduler tradingScheduler(
+            final Transport<MatchingCommand, MatchingEvent> matchingTransport,
+            final SessionTradingStateCache sessionTradingStateCache,
+            final OrderContextStore orderContextStore,
+            final DailyVolumeStore dailyVolumeStore,
+            final MarketProperties props,
+            final @Autowired(required = false) @Nullable Clock injectedClock,
+            // T-0091 Phase C-3: optional admin broadcast for market-state
+            // commands. Absent in Topology A and any deploy where the
+            // admin broadcast channel isn't wired; market-state publishes
+            // become no-ops in that case.
+            final @Autowired(required = false) @Nullable AdminBroadcastChannel adminBroadcastChannel,
+            // T-0091 Phase C-7: bootstrap MARKET_STATE_OPEN at start().
+            // Set true by the multi-process integration test overlay so
+            // the session JVM accepts FIX logons without waiting for the
+            // venue's scheduled opening time. Default false — production
+            // relies on schedule-driven firing.
+            final @Value("${market.trading-scheduler.publish-market-open-on-start:false}")
+            boolean publishMarketOpenOnStart) {
+        List<Integer> instrumentIds = props.instruments() != null
+                ? props.instruments().stream()
+                        .map(MarketProperties.InstrumentConfig::id)
+                        .collect(Collectors.toList())
+                : List.of();
+
+        Map<Integer, MarketProperties.InstrumentConfig.Schedule> schedules = new LinkedHashMap<>();
+        if (props.instruments() != null) {
+            for (MarketProperties.InstrumentConfig cfg : props.instruments()) {
+                schedules.put(cfg.id(), cfg.scheduleOrDefault());
+            }
+        }
+
+        ZoneId zoneId;
+        if (props.tradingSchedule() != null && props.tradingSchedule().timezone() != null) {
+            zoneId = ZoneId.of(props.tradingSchedule().timezone());
+        } else {
+            zoneId = ZoneId.of("UTC");
+        }
+        Clock clock = injectedClock != null ? injectedClock : Clock.system(zoneId);
+
+        TradingScheduler scheduler = new TradingScheduler(
+                matchingTransport, sessionTradingStateCache, instrumentIds,
+                orderContextStore, dailyVolumeStore,
+                schedules, zoneId, clock,
+                adminBroadcastChannel);
+        scheduler.setPublishMarketOpenOnStart(publishMarketOpenOnStart);
+        return scheduler;
+    }
+}

@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ConfigBroadcastConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">ConfigBroadcastConfiguration.java</span></div><h1>ConfigBroadcastConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.util.List;
+import java.util.function.Consumer;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.soliscode.market.api.ConfigKeyCatalog;
+import com.soliscode.market.api.InMemorySystemConfigService;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+/// Wires the Feature 031 Phase 2 admin-broadcast plumbing — the
+/// cross-process `SystemConfigService` propagation path for Topology
+/// B/C. Guarded by `market.admin.broadcast.mode` so Topology A (in-process,
+/// no broadcast) and processes that do not need the broadcast are
+/// unaffected.
+///
+/// Modes:
+/// - `PRIMARY` — opens the broadcast channel as a writer. The
+///   `RiskBeansConfiguration.systemConfigService(...)` factory detects
+///   the channel bean and wraps its `InMemorySystemConfigService` with
+///   `CommandLogSystemConfigService`.
+/// - `TAILER` — opens the broadcast channel as a reader and starts a
+///   daemon `ConfigBroadcastTailer` that applies inbound records to the
+///   process's local `InMemorySystemConfigService` overlay.
+/// - Absent — no beans created; the in-memory service is used as-is.
+///
+/// Configuration (read via `@Value` to side-step nested-record binding
+/// quirks):
+/// - `market.admin.broadcast.mode` — required (`PRIMARY` or `TAILER`)
+/// - `market.admin.broadcast.log-path` — required (Chronicle Queue dir)
+/// - `market.admin.broadcast.park-nanos-on-idle` — optional (default 100000)
+@Configuration
+@ConditionalOnProperty(name = &quot;market.admin.broadcast.mode&quot;)
+public class ConfigBroadcastConfiguration {
+
+    /// Creates the admin broadcast configuration.
+<span class="nc" id="L44">    public ConfigBroadcastConfiguration() {}</span>
+
+    // ------------------------------------------------------------------
+    // PRIMARY mode — writer channel
+    // ------------------------------------------------------------------
+
+    /// Opens the broadcast channel in writer mode (primary process).
+    /// `tailFromStart = false` — the primary only ever appends.
+    ///
+    /// @param logPath the Chronicle Queue directory path
+    /// @return the broadcast channel
+    @Bean(destroyMethod = &quot;close&quot;)
+    @ConditionalOnExpression(
+            &quot;'${market.admin.broadcast.mode}'.equals('PRIMARY')&quot;)
+    public AdminBroadcastChannel adminBroadcastChannelPrimary(
+            final @Value(&quot;${market.admin.broadcast.log-path}&quot;) String logPath) {
+<span class="nc" id="L60">        requireNonBlank(logPath);</span>
+<span class="nc" id="L61">        return new AdminBroadcastChannel(logPath, /*tailFromStart=*/false);</span>
+    }
+
+    // ------------------------------------------------------------------
+    // TAILER mode — reader channel + daemon tailer
+    // ------------------------------------------------------------------
+
+    /// Opens the broadcast channel in reader mode (relay/standby) with
+    /// `tailFromStart = true` so cold start replays every prior mutation.
+    ///
+    /// @param logPath the Chronicle Queue directory path
+    /// @return the reader channel
+    @Bean(destroyMethod = &quot;close&quot;)
+    @ConditionalOnExpression(
+            &quot;'${market.admin.broadcast.mode}'.equals('TAILER')&quot;)
+    public AdminBroadcastChannel adminBroadcastChannelTailer(
+            final @Value(&quot;${market.admin.broadcast.log-path}&quot;) String logPath) {
+<span class="nc" id="L78">        requireNonBlank(logPath);</span>
+<span class="nc" id="L79">        return new AdminBroadcastChannel(logPath, /*tailFromStart=*/true);</span>
+    }
+
+    /// Starts the daemon tailer that applies inbound records to the
+    /// local overlay.
+    ///
+    /// @param channel         the reader channel
+    /// @param overlay         the local overlay to apply to
+    /// @param catalog         the typed-key catalog for resolving records
+    /// @param parkNanosOnIdle tailer park-between-polls duration
+    /// @return the running tailer (stopped on context close)
+    @Bean(initMethod = &quot;start&quot;, destroyMethod = &quot;stop&quot;)
+    @ConditionalOnExpression(
+            &quot;'${market.admin.broadcast.mode}'.equals('TAILER')&quot;)
+    public ConfigBroadcastTailer configBroadcastTailer(
+            final AdminBroadcastChannel channel,
+            final InMemorySystemConfigService overlay,
+            final ConfigKeyCatalog catalog,
+            final @Value(&quot;${market.admin.broadcast.park-nanos-on-idle:100000}&quot;)
+                    long parkNanosOnIdle,
+            final ObjectProvider&lt;Consumer&lt;AdminBroadcastFrame.Decoded&gt;&gt; extraHandlers) {
+<span class="nc" id="L100">        List&lt;Consumer&lt;AdminBroadcastFrame.Decoded&gt;&gt; handlers = extraHandlers</span>
+<span class="nc" id="L101">                .orderedStream()</span>
+<span class="nc" id="L102">                .toList();</span>
+<span class="nc" id="L103">        return new ConfigBroadcastTailer(</span>
+                channel, overlay, catalog,
+                &quot;admin-broadcast-tailer&quot;,
+<span class="nc" id="L106">                Math.max(parkNanosOnIdle, 1_000L),</span>
+                handlers);
+    }
+
+    private static void requireNonBlank(final String logPath) {
+<span class="nc bnc" id="L111" title="All 4 branches missed.">        if (logPath == null || logPath.isBlank()) {</span>
+<span class="nc" id="L112">            throw new IllegalStateException(</span>
+                    &quot;market.admin.broadcast.log-path must be set when &quot;
+                            + &quot;market.admin.broadcast.mode is PRIMARY or TAILER&quot;);
+        }
+<span class="nc" id="L116">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,199 @@
+package com.soliscode.market.systemtest;
+
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.UUID;
+import java.util.concurrent.locks.LockSupport;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.Banner;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
+
+import com.soliscode.market.app.MarketApplication;
+import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+
+import quickfix.Message;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// ADR 023 / T-0062 — verifies that the matching layer's
+/// `participantOrders` index is keyed on a stable `participantId` and
+/// not on the volatile `sessionId`. Pre-T-0062 a `CancelOnDisconnect`
+/// fired by a session whose process-local `sessionId` happens to
+/// coincide with a prior process's `sessionId` would cancel BOTH the
+/// disconnecting participant's fresh orders AND the prior
+/// participant's restart-survivors. Post-T-0062 the two participants
+/// hold distinct `participantId`s (allocated by
+/// `ParticipantIdAllocator` from their respective `senderCompID`s) and
+/// each sits in its own `participantOrders` bucket; the CoD-fired
+/// `CancelAll` cancels only the disconnecting participant's orders.
+@Tag("system")
+class TopologyCCancelAllParticipantIsolationSystemTest {
+
+    private static final Duration TIMEOUT = Duration.ofSeconds(10);
+    private static final String ACCEPTOR_COMP_ID = "RCMARKET";
+    private static final String CLIENT1_COMP_ID = "RCCLIENT1"; // CoD disabled
+    private static final String CLIENT2_COMP_ID = "RCCLIENT2"; // CoD enabled
+
+    @Test
+    void cancelOnDisconnect_doesNotCancelPriorProcessSurvivors_whenSessionIdCoincides()
+            throws Exception {
+        Path dir = Files.createTempDirectory("rc-codisolation-");
+        String commandLogPath = dir + "/commands";
+        String eventLogPath = dir + "/events";
+        String snapshotPath = dir + "/snapshots";
+
+        // ---- Context 1: RCCLIENT1 (CoD disabled) submits two GTC
+        // bids, then exits cleanly. The orders survive into the
+        // matching layer's persistent state and resume on restart.
+        // ----
+        String survivor1 = UUID.randomUUID().toString().substring(0, 8);
+        String survivor2 = UUID.randomUUID().toString().substring(0, 8);
+        int oePort1 = findFreePort();
+        int mdPort1 = findFreePort();
+        ConfigurableApplicationContext ctx1 = startContext(
+                oePort1, mdPort1, commandLogPath, eventLogPath, snapshotPath);
+        FixTestClient client1 = null;
+        try {
+            ctx1.getBean(MarketStateManager.class).open();
+            client1 = startClient(oePort1, CLIENT1_COMP_ID);
+
+            client1.send(gtcBid(survivor1, "1"));
+            assertThat(execType(client1.awaitExecReport(survivor1, TIMEOUT)))
+                    .as("first GTC bid acknowledged in ctx1").isEqualTo('0');
+
+            client1.send(gtcBid(survivor2, "1"));
+            assertThat(execType(client1.awaitExecReport(survivor2, TIMEOUT)))
+                    .as("second GTC bid acknowledged in ctx1").isEqualTo('0');
+        } finally {
+            if (client1 != null) {
+                client1.stop();
+            }
+            ctx1.close();
+        }
+
+        LockSupport.parkNanos(500_000_000L);
+
+        // ---- Context 2: RCCLIENT2 (CoD enabled) connects on a fresh
+        // process. RCCLIENT2's process-local `sessionId` is `1` —
+        // identical to RCCLIENT1's in ctx1, the very collision T-0062
+        // protects against. Submits one GTC bid then disconnects;
+        // the CoD-fired CancelAll must cancel only RCCLIENT2's bid,
+        // leaving RCCLIENT1's two survivors resting on the book.
+        // ----
+        String fresh = UUID.randomUUID().toString().substring(0, 8);
+        int oePort2 = findFreePort();
+        int mdPort2 = findFreePort();
+        ConfigurableApplicationContext ctx2 = startContext(
+                oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
+        FixTestClient client2 = null;
+        try {
+            ctx2.getBean(MarketStateManager.class).open();
+            client2 = startClient(oePort2, CLIENT2_COMP_ID);
+
+            client2.send(gtcBid(fresh, "2"));
+            assertThat(execType(client2.awaitExecReport(fresh, TIMEOUT)))
+                    .as("RCCLIENT2's GTC bid acknowledged").isEqualTo('0');
+
+            // Disconnect — fires CoD CancelAll for sessionId=1 (recycled).
+            // Pre-T-0062: cancels both RCCLIENT2's `fresh` bid AND
+            // RCCLIENT1's `survivor1`/`survivor2` because all three
+            // index under sessionOrders[1].
+            // Post-T-0062: cancels only `fresh` because RCCLIENT2's
+            // participantId is distinct from RCCLIENT1's.
+            client2.stop();
+            client2 = null;
+
+            // Give the CoD path time to dispatch and the matching
+            // engine time to process.
+            LockSupport.parkNanos(750_000_000L);
+
+            // Verify RCCLIENT1's survivors are still on the book by
+            // having RCCLIENT1 reconnect and submit a crossing sell.
+            // If both survivors are still resting, the sell fully
+            // fills (200 shares total at price 1).
+            client1 = startClient(oePort2, CLIENT1_COMP_ID);
+            String crossingSell = UUID.randomUUID().toString().substring(0, 8);
+            client1.send(NewOrderSingleBuilder.create()
+                    .clOrdId(crossingSell).symbol("AAPL").side('2')
+                    .orderType('2').quantity("200").price("1").build());
+
+            Message fill = client1.awaitExecReportWithType(crossingSell, 'F', TIMEOUT);
+            assertThat(execType(fill))
+                    .as("crossing sell fully fills against RCCLIENT1's two "
+                            + "200-qty surviving GTC bids — proving CoD-fired "
+                            + "CancelAll on RCCLIENT2's session did NOT cancel "
+                            + "RCCLIENT1's restart-survivors despite the recycled "
+                            + "sessionId (ADR 023 / T-0062).")
+                    .isEqualTo('F');
+        } finally {
+            if (client1 != null) {
+                client1.stop();
+            }
+            if (client2 != null) {
+                client2.stop();
+            }
+            ctx2.close();
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+
+    private static Message gtcBid(final String clOrdId, final String price) {
+        Message m = NewOrderSingleBuilder.create()
+                .clOrdId(clOrdId).symbol("AAPL").side('1')
+                .orderType('2').quantity("100").price(price).build();
+        m.setInt(quickfix.field.TimeInForce.FIELD, 1); // GTC
+        return m;
+    }
+
+    private static ConfigurableApplicationContext startContext(
+            final int oePort, final int mdPort,
+            final String commandLogPath, final String eventLogPath, final String snapshotPath) {
+        return new SpringApplicationBuilder(MarketApplication.class)
+                .bannerMode(Banner.Mode.OFF)
+                .profiles("restart-test")
+                .web(WebApplicationType.NONE)
+                .run(
+                        "--market.order-entry.port=" + oePort,
+                        "--market.market-data.port=" + mdPort,
+                        "--market.persistence.command-log-path=" + commandLogPath,
+                        "--market.persistence.event-log-path=" + eventLogPath,
+                        "--market.persistence.snapshot-path=" + snapshotPath,
+                        "--market.persistence.enabled=true");
+    }
+
+    private static FixTestClient startClient(final int port, final String senderCompId) {
+        FixTestClient client = new FixTestClient(
+                FixTestClient.buildInitiatorSettings(port, senderCompId, ACCEPTOR_COMP_ID),
+                senderCompId, ACCEPTOR_COMP_ID);
+        client.start();
+        return client;
+    }
+
+    private static int findFreePort() {
+        try (ServerSocket ss = new ServerSocket(0)) {
+            return ss.getLocalPort();
+        } catch (IOException e) {
+            throw new RuntimeException("Failed to find free port", e);
+        }
+    }
+
+    private static char execType(final Message m) {
+        try {
+            return m.getChar(150);
+        } catch (quickfix.FieldNotFound e) {
+            throw new AssertionError("ExecType missing on " + m, e);
+        }
+    }
+}

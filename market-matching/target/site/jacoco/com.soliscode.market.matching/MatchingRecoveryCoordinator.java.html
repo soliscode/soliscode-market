@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MatchingRecoveryCoordinator.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-matching</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.matching</a> &gt; <span class="el_source">MatchingRecoveryCoordinator.java</span></div><h1>MatchingRecoveryCoordinator.java</h1><pre class="source lang-java linenums">package com.soliscode.market.matching;
+
+import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.CommandLogReplayer;
+
+/// Orchestrates matching-layer startup recovery.
+///
+/// Coordinates the full recovery sequence:
+///
+///   1. Load latest valid snapshots per instrument via
+///      [SnapshotLoader]
+///   2. Read last applied sequence number from [WatermarkStore]
+///   3. Determine replay start position:
+///      `max(snapshotSeqNo, watermarkSeqNo) + 1`
+///   4. Replay commands from the sequencer log via
+///      [CommandLogReplayer]
+///   5. Write RECOVERY_FENCE sentinel to event log via
+///      [EventLogWriter]
+///   6. Signal recovery complete
+///
+/// The coordinator is called once at startup before the matching
+/// thread begins accepting live commands. After `recover()` returns,
+/// the matching engine is in a consistent state and ready for live
+/// traffic.
+///
+/// Thread safety: single-threaded. Called on the matching thread
+/// during startup. No concurrent access.
+public final class MatchingRecoveryCoordinator {
+
+    /// RECOVERY_FENCE clOrdId marker text.
+    static final String RECOVERY_FENCE_MARKER = &quot;RECOVERY_FENCE&quot;;
+
+    /// RECOVERY_FENCE eventType sentinel value.
+    /// Written to the event log after replay completes to mark the
+    /// boundary between orphan entries (from a pre-crash partial
+    /// execution) and clean post-recovery events.
+    static final int RECOVERY_FENCE_EVENT_TYPE = -1;
+
+<span class="fc" id="L43">    private static final Logger log =</span>
+<span class="fc" id="L44">            LoggerFactory.getLogger(</span>
+                    MatchingRecoveryCoordinator.class);
+
+    private final SnapshotLoader snapshotLoader;
+    private final WatermarkStore watermarkStore;
+    private final CommandLogReplayer logReplayer;
+    private final EventLogWriter eventLogWriter;
+    private final InstrumentRouter router;
+
+    private volatile boolean recovered;
+
+    /// Creates a recovery coordinator with all required dependencies.
+    ///
+    /// @param snapshotLoaderArg loads snapshots from disk
+    /// @param watermarkStoreArg reads the last applied sequence number
+    /// @param logReplayerArg replays decoded commands from the
+    ///     sequencer log
+    /// @param eventLogWriterArg writes the RECOVERY_FENCE sentinel
+    /// @param routerArg dispatches decoded commands to instrument
+    ///     processors
+    public MatchingRecoveryCoordinator(
+            final SnapshotLoader snapshotLoaderArg,
+            final WatermarkStore watermarkStoreArg,
+            final CommandLogReplayer logReplayerArg,
+            final EventLogWriter eventLogWriterArg,
+<span class="fc" id="L69">            final InstrumentRouter routerArg) {</span>
+<span class="fc" id="L70">        this.snapshotLoader = snapshotLoaderArg;</span>
+<span class="fc" id="L71">        this.watermarkStore = watermarkStoreArg;</span>
+<span class="fc" id="L72">        this.logReplayer = logReplayerArg;</span>
+<span class="fc" id="L73">        this.eventLogWriter = eventLogWriterArg;</span>
+<span class="fc" id="L74">        this.router = routerArg;</span>
+<span class="fc" id="L75">    }</span>
+
+    /// Executes the full recovery sequence.
+    ///
+    /// This method blocks until recovery is complete. After it
+    /// returns, the matching engine is in a consistent state with
+    /// all snapshots loaded, all commands replayed from the
+    /// sequencer log, and a RECOVERY_FENCE written to the event
+    /// log.
+    ///
+    /// If no snapshots exist and the watermark is zero, replay
+    /// starts from the beginning of the command log.
+    public void recover() {
+<span class="fc" id="L88">        long startTimeMs = System.currentTimeMillis();</span>
+<span class="fc" id="L89">        log.info(&quot;Recovery started&quot;);</span>
+
+        // Step 1: Load snapshots
+<span class="fc" id="L92">        Map&lt;Integer, SnapshotLoader.InstrumentSnapshot&gt; snapshots =</span>
+<span class="fc" id="L93">                snapshotLoader.loadAll();</span>
+<span class="fc" id="L94">        long maxSnapshotSeqNo = 0L;</span>
+
+<span class="fc bfc" id="L96" title="All 2 branches covered.">        if (snapshots.isEmpty()) {</span>
+<span class="fc" id="L97">            log.info(&quot;No snapshots found -- full replay required&quot;);</span>
+        } else {
+<span class="fc" id="L99">            log.info(&quot;Loaded {} instrument snapshots&quot;,</span>
+<span class="fc" id="L100">                    snapshots.size());</span>
+<span class="fc bfc" id="L101" title="All 2 branches covered.">            for (var snap : snapshots.values()) {</span>
+<span class="fc" id="L102">                log.info(&quot;  instrument={} snapshotSeqNo={}&quot;</span>
+                        + &quot; orders={} stops={} tradingState={}&quot;,
+<span class="fc" id="L104">                        snap.instrumentId(),</span>
+<span class="fc" id="L105">                        snap.snapshotSeqNo(),</span>
+<span class="fc" id="L106">                        snap.orders().size(),</span>
+<span class="fc" id="L107">                        snap.stops().size(),</span>
+<span class="fc" id="L108">                        snap.tradingState());</span>
+<span class="pc bpc" id="L109" title="1 of 2 branches missed.">                if (snap.snapshotSeqNo() &gt; maxSnapshotSeqNo) {</span>
+<span class="fc" id="L110">                    maxSnapshotSeqNo = snap.snapshotSeqNo();</span>
+                }
+<span class="fc" id="L112">            }</span>
+        }
+
+        // Step 2: Read watermark
+<span class="fc" id="L116">        long watermarkSeqNo = watermarkStore.read();</span>
+<span class="fc" id="L117">        log.info(&quot;Watermark: lastAppliedSeqNo={}&quot;, watermarkSeqNo);</span>
+
+        // Step 3: Determine replay start
+<span class="fc" id="L120">        long replayStart =</span>
+<span class="fc" id="L121">                Math.max(maxSnapshotSeqNo, watermarkSeqNo) + 1;</span>
+<span class="fc" id="L122">        log.info(&quot;Replay start position: {}&quot;, replayStart);</span>
+
+        // Step 4: Replay commands (suppress event-log writes during replay —
+        // replay runs on the Spring init thread, not the matching thread, so the
+        // Chronicle Queue StoreAppender must not be stamped to the wrong thread)
+<span class="fc" id="L127">        router.setRecoveryMode(true);</span>
+        long replayed;
+        try {
+<span class="fc" id="L130">            replayed = logReplayer.replay(replayStart, router::route);</span>
+        } finally {
+<span class="fc" id="L132">            router.setRecoveryMode(false);</span>
+        }
+
+        // Step 5: Write RECOVERY_FENCE to event log
+<span class="fc" id="L136">        writeFence();</span>
+
+        // Step 6: Signal recovery complete
+<span class="fc" id="L139">        recovered = true;</span>
+<span class="fc" id="L140">        long elapsedMs = System.currentTimeMillis() - startTimeMs;</span>
+<span class="fc" id="L141">        log.info(&quot;Recovery complete: replayed {} commands in {} ms&quot;</span>
+                + &quot; (snapshotSeqNo={} watermarkSeqNo={}&quot;
+                + &quot; replayStart={})&quot;,
+<span class="fc" id="L144">                replayed, elapsedMs,</span>
+<span class="fc" id="L145">                maxSnapshotSeqNo, watermarkSeqNo, replayStart);</span>
+<span class="fc" id="L146">    }</span>
+
+    /// Returns true if recovery has completed successfully.
+    ///
+    /// @return true if `recover()` has finished
+    public boolean isRecovered() {
+<span class="fc" id="L152">        return recovered;</span>
+    }
+
+    /// Writes a RECOVERY_FENCE sentinel entry to the event log.
+    ///
+    /// The fence marks the boundary between potentially orphan
+    /// entries (from a pre-crash partial execution) and clean
+    /// post-recovery events. Session-layer catch-up readers use
+    /// the fence to skip the orphan range (Rule P-19).
+    private void writeFence() {
+<span class="fc" id="L162">        try (var dc = eventLogWriter.queue()</span>
+<span class="fc" id="L163">                .createAppender().writingDocument()) {</span>
+<span class="fc" id="L164">            var bytes = dc.wire().bytes();</span>
+<span class="fc" id="L165">            bytes.writeInt(RECOVERY_FENCE_EVENT_TYPE);</span>
+<span class="fc" id="L166">            bytes.writeLong(0L); // orderId</span>
+<span class="fc" id="L167">            bytes.writeInt(0);   // execType</span>
+<span class="fc" id="L168">            bytes.writeLong(0L); // fillPrice</span>
+<span class="fc" id="L169">            bytes.writeLong(0L); // fillQuantity</span>
+<span class="fc" id="L170">            bytes.writeLong(0L); // leavesQuantity</span>
+<span class="fc" id="L171">            bytes.writeLong(0L); // cumulativeQuantity</span>
+<span class="fc" id="L172">            bytes.writeLong(0L); // eventSeqNo</span>
+<span class="fc" id="L173">            bytes.writeLong(0L); // receiptTimestampNs</span>
+<span class="fc" id="L174">            bytes.writeLong(0L); // executionTimestampNs</span>
+<span class="fc" id="L175">            bytes.writeUtf8(RECOVERY_FENCE_MARKER);</span>
+        }
+<span class="fc" id="L177">        log.info(&quot;RECOVERY_FENCE written to event log&quot;);</span>
+<span class="fc" id="L178">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

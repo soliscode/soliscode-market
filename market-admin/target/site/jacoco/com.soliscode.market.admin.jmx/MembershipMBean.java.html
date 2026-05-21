@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MembershipMBean.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-admin</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.admin.jmx</a> &gt; <span class="el_source">MembershipMBean.java</span></div><h1>MembershipMBean.java</h1><pre class="source lang-java linenums">package com.soliscode.market.admin.jmx;
+
+import java.util.Comparator;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.jmx.export.annotation.ManagedAttribute;
+import org.springframework.jmx.export.annotation.ManagedOperation;
+import org.springframework.jmx.export.annotation.ManagedOperationParameter;
+import org.springframework.jmx.export.annotation.ManagedOperationParameters;
+import org.springframework.jmx.export.annotation.ManagedResource;
+
+import com.soliscode.market.api.Account;
+import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.MembershipService;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.Session;
+
+/// JMX MBean facade for `MembershipService`. Feature 031 Phase 6.
+///
+/// Exposes read-only queries (list/find) and firm suspension via JMX for
+/// operators using legacy JMX tooling. Write mutations (create/update/close)
+/// are intentionally excluded from the JMX surface — they require rich JSON
+/// bodies and are better served by the admin REST API.
+///
+/// Thread safety: all operations delegate to the thread-safe `MembershipService`.
+@ManagedResource(
+        objectName = &quot;com.soliscode.market:type=Membership,name=MembershipService&quot;,
+        description = &quot;Membership service (firms, accounts, sessions) — Feature 031 Phase 6&quot;)
+public class MembershipMBean {
+
+    private final MembershipService membershipService;
+
+    /// Creates the MBean with the underlying service.
+    ///
+    /// @param membershipServiceArg the membership service to expose
+<span class="fc" id="L42">    public MembershipMBean(final MembershipService membershipServiceArg) {</span>
+<span class="fc" id="L43">        this.membershipService = membershipServiceArg;</span>
+<span class="fc" id="L44">    }</span>
+
+    /// Returns the number of registered firms.
+    ///
+    /// @return firm count
+    @ManagedAttribute(description = &quot;Number of registered firms (active + suspended)&quot;)
+    public int getFirmCount() {
+<span class="fc" id="L51">        return membershipService.allFirms().size();</span>
+    }
+
+    /// Returns the number of registered accounts.
+    ///
+    /// @return account count
+    @ManagedAttribute(description = &quot;Number of registered accounts (active + closed)&quot;)
+    public int getAccountCount() {
+<span class="fc" id="L59">        return membershipService.allAccounts().size();</span>
+    }
+
+    /// Returns the number of registered sessions.
+    ///
+    /// @return session count
+    @ManagedAttribute(description = &quot;Number of registered sessions (active + removed)&quot;)
+    public int getSessionCount() {
+<span class="fc" id="L67">        return membershipService.allSessions().size();</span>
+    }
+
+    /// Returns a summary of all firms (one line per firm: id, name, suspended status).
+    ///
+    /// @return formatted firm list
+    @ManagedAttribute(description = &quot;All firms — id|name|suspended per line&quot;)
+    public String getFirmSummary() {
+<span class="fc" id="L75">        return membershipService.allFirms().stream()</span>
+<span class="fc" id="L76">                .sorted(Comparator.comparingInt(Firm::id))</span>
+<span class="fc" id="L77">                .map(f -&gt; f.id() + &quot;|&quot; + f.name() + &quot;|suspended=&quot; + f.suspended())</span>
+<span class="fc" id="L78">                .collect(Collectors.joining(&quot;\n&quot;));</span>
+    }
+
+    /// Returns a summary of all accounts.
+    ///
+    /// @return formatted account list
+    @ManagedAttribute(description = &quot;All accounts — id|firmId|name|closed per line&quot;)
+    public String getAccountSummary() {
+<span class="fc" id="L86">        return membershipService.allAccounts().stream()</span>
+<span class="fc" id="L87">                .sorted(Comparator.comparingInt(Account::id))</span>
+<span class="fc" id="L88">                .map(a -&gt; a.id() + &quot;|&quot; + a.firmId() + &quot;|&quot; + a.name() + &quot;|closed=&quot; + a.closed())</span>
+<span class="fc" id="L89">                .collect(Collectors.joining(&quot;\n&quot;));</span>
+    }
+
+    /// Returns a summary of all sessions.
+    ///
+    /// @return formatted session list
+    @ManagedAttribute(description = &quot;All sessions — sender/target|firmId|type|removed per line&quot;)
+    public String getSessionSummary() {
+<span class="fc" id="L97">        return membershipService.allSessions().stream()</span>
+<span class="fc" id="L98">                .sorted(Comparator.comparing(Session::targetCompId))</span>
+<span class="fc" id="L99">                .map(s -&gt; s.senderCompId() + &quot;/&quot; + s.targetCompId()</span>
+<span class="fc" id="L100">                         + &quot;|firmId=&quot; + s.firmId()</span>
+<span class="fc" id="L101">                         + &quot;|&quot; + s.sessionType()</span>
+<span class="fc" id="L102">                         + &quot;|removed=&quot; + s.removed())</span>
+<span class="fc" id="L103">                .collect(Collectors.joining(&quot;\n&quot;));</span>
+    }
+
+    /// Looks up a firm by id.
+    ///
+    /// @param firmId firm id
+    /// @return formatted firm detail, or &quot;NOT_FOUND&quot;
+    @ManagedOperation(description = &quot;Find a firm by id&quot;)
+    @ManagedOperationParameters(
+            @ManagedOperationParameter(name = &quot;firmId&quot;, description = &quot;Firm id&quot;))
+    public String findFirm(final int firmId) {
+<span class="fc" id="L114">        Optional&lt;Firm&gt; maybeF = membershipService.findFirm(firmId);</span>
+<span class="fc" id="L115">        return maybeF.map(Object::toString).orElse(&quot;NOT_FOUND: firm &quot; + firmId);</span>
+    }
+
+    /// Looks up an account by id.
+    ///
+    /// @param accountId account id
+    /// @return formatted account detail, or &quot;NOT_FOUND&quot;
+    @ManagedOperation(description = &quot;Find an account by id&quot;)
+    @ManagedOperationParameters(
+            @ManagedOperationParameter(name = &quot;accountId&quot;, description = &quot;Account id&quot;))
+    public String findAccount(final int accountId) {
+<span class="fc" id="L126">        Optional&lt;Account&gt; maybeA = membershipService.findAccount(accountId);</span>
+<span class="fc" id="L127">        return maybeA.map(Object::toString).orElse(&quot;NOT_FOUND: account &quot; + accountId);</span>
+    }
+
+    /// Suspends a firm. Equivalent to `POST /admin/firms/{id}/suspend`.
+    ///
+    /// @param firmId firm id
+    /// @param reason mandatory non-blank reason for audit
+    /// @return &quot;OK&quot; or error message
+    @ManagedOperation(description = &quot;Suspend a firm (same as POST /admin/firms/{id}/suspend)&quot;)
+    @ManagedOperationParameters({
+            @ManagedOperationParameter(name = &quot;firmId&quot;, description = &quot;Firm id&quot;),
+            @ManagedOperationParameter(name = &quot;reason&quot;, description = &quot;Mandatory reason for audit&quot;)
+    })
+    public String suspendFirm(final int firmId, final @Nullable String reason) {
+<span class="fc bfc" id="L141" title="All 4 branches covered.">        if (reason == null || reason.isBlank()) {</span>
+<span class="fc" id="L142">            return &quot;ERROR: reason is mandatory&quot;;</span>
+        }
+        try {
+<span class="fc" id="L145">            membershipService.suspendFirm(firmId, jmxPrincipal(), reason)</span>
+<span class="fc" id="L146">                    .get(5, TimeUnit.SECONDS);</span>
+<span class="fc" id="L147">            return &quot;OK&quot;;</span>
+<span class="fc" id="L148">        } catch (ExecutionException ex) {</span>
+<span class="fc" id="L149">            return &quot;ERROR: &quot; + ex.getCause();</span>
+<span class="nc" id="L150">        } catch (TimeoutException ex) {</span>
+<span class="nc" id="L151">            return &quot;ERROR: timed out&quot;;</span>
+<span class="nc" id="L152">        } catch (InterruptedException ex) {</span>
+<span class="nc" id="L153">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L154">            return &quot;ERROR: interrupted&quot;;</span>
+        }
+    }
+
+    /// Resumes a suspended firm. Equivalent to `POST /admin/firms/{id}/resume`.
+    ///
+    /// @param firmId firm id
+    /// @param reason mandatory non-blank reason for audit
+    /// @return &quot;OK&quot; or error message
+    @ManagedOperation(description = &quot;Resume a suspended firm (same as POST /admin/firms/{id}/resume)&quot;)
+    @ManagedOperationParameters({
+            @ManagedOperationParameter(name = &quot;firmId&quot;, description = &quot;Firm id&quot;),
+            @ManagedOperationParameter(name = &quot;reason&quot;, description = &quot;Mandatory reason for audit&quot;)
+    })
+    public String resumeFirm(final int firmId, final String reason) {
+<span class="pc bpc" id="L169" title="1 of 4 branches missed.">        if (reason == null || reason.isBlank()) {</span>
+<span class="fc" id="L170">            return &quot;ERROR: reason is mandatory&quot;;</span>
+        }
+        try {
+<span class="fc" id="L173">            membershipService.resumeFirm(firmId, jmxPrincipal(), reason)</span>
+<span class="fc" id="L174">                    .get(5, TimeUnit.SECONDS);</span>
+<span class="fc" id="L175">            return &quot;OK&quot;;</span>
+<span class="fc" id="L176">        } catch (ExecutionException ex) {</span>
+<span class="fc" id="L177">            return &quot;ERROR: &quot; + ex.getCause();</span>
+<span class="nc" id="L178">        } catch (TimeoutException ex) {</span>
+<span class="nc" id="L179">            return &quot;ERROR: timed out&quot;;</span>
+<span class="nc" id="L180">        } catch (InterruptedException ex) {</span>
+<span class="nc" id="L181">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L182">            return &quot;ERROR: interrupted&quot;;</span>
+        }
+    }
+
+    private static Principal jmxPrincipal() {
+<span class="fc" id="L187">        return new Principal(&quot;jmx&quot;, Set.of(&quot;VENUE_OPERATOR&quot;), &quot;jmx:local&quot;);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

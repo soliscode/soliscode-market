@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SocketTransportClient.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-transport</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.transport.socket</a> &gt; <span class="el_source">SocketTransportClient.java</span></div><h1>SocketTransportClient.java</h1><pre class="source lang-java linenums">package com.soliscode.market.transport.socket;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.channels.SocketChannel;
+
+import com.soliscode.market.api.Codec;
+
+/// Establishes an outbound TCP connection and wraps it as a `SocketTransport`.
+public final class SocketTransportClient {
+
+    private SocketTransportClient() {}
+
+    /// Connects to the remote endpoint and returns a SocketTransport.
+    ///
+    /// Throws `IOException` on connection failure (caller retries via Spring Retry).
+    ///
+    /// @param host the remote host
+    /// @param port the remote port
+    /// @param codec the codec to use for encoding/decoding
+    /// @param maxFrameSize maximum wire frame size in bytes
+    /// @param &lt;C&gt; command type
+    /// @param &lt;E&gt; event type
+    ///
+    /// @return a connected SocketTransport
+    /// @throws IOException if the connection cannot be established
+    public static &lt;C, E&gt; SocketTransport&lt;C, E&gt; connect(
+            final String host, final int port, final Codec&lt;C, E&gt; codec, final int maxFrameSize) throws IOException {
+<span class="nc" id="L29">        SocketChannel channel = SocketChannel.open();</span>
+<span class="nc" id="L30">        channel.connect(new InetSocketAddress(host, port));</span>
+<span class="nc" id="L31">        return new SocketTransport&lt;&gt;(channel, codec, maxFrameSize);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

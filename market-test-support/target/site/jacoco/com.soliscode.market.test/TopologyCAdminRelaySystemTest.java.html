@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>TopologyCAdminRelaySystemTest.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test</a> &gt; <span class="el_source">TopologyCAdminRelaySystemTest.java</span></div><h1>TopologyCAdminRelaySystemTest.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test;
+
+import org.springframework.boot.WebApplicationType;
+
+/// Base class for Topology-C system tests that need the admin REST endpoints
+/// reachable over HTTP.
+///
+/// Extends {@link TopologyCRelaySystemTest} and overrides
+/// {@link #primaryWebApplicationType()} to use SERVLET so the embedded
+/// Tomcat server starts on {@link #adminServerPort()}. Subclasses get a
+/// running primary context with all admin REST controllers accessible at
+/// `http://localhost:{adminServerPort()}/admin/...`.
+///
+/// The admin API key is configured in `application-topology-c-admin-rest.yml`
+/// (activated by the &quot;topology-c-admin-rest&quot; profile returned from
+/// {@link #extraPrimaryProfiles()}).
+public abstract class TopologyCAdminRelaySystemTest extends TopologyCRelaySystemTest {
+
+    /// Creates a TopologyCAdminRelaySystemTest.
+<span class="nc" id="L20">    protected TopologyCAdminRelaySystemTest() {}</span>
+
+    @Override
+    protected WebApplicationType primaryWebApplicationType() {
+<span class="nc" id="L24">        return WebApplicationType.SERVLET;</span>
+    }
+
+    @Override
+    protected String[] extraPrimaryProfiles() {
+<span class="nc" id="L29">        return new String[]{&quot;topology-c-admin-rest&quot;};</span>
+    }
+
+    @Override
+    protected String[] extraPrimaryArgs() {
+<span class="nc" id="L34">        return new String[]{&quot;--server.port=&quot; + adminServerPort()};</span>
+    }
+
+    /// Returns the base URL for the admin REST API.
+    ///
+    /// @param path the path relative to the admin base (e.g. &quot;/admin/instruments&quot;)
+    /// @return the full URL string
+    protected String adminUrl(final String path) {
+<span class="nc" id="L42">        return &quot;http://localhost:&quot; + adminServerPort() + path;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

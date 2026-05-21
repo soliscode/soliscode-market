@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RelayMatchingEventPublisher.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">RelayMatchingEventPublisher.java</span></div><h1>RelayMatchingEventPublisher.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.MatchingEventListener;
+import com.soliscode.market.api.TradingState;
+
+/// `MatchingEventListener` registered on the **primary** side (Topology
+/// B/C primary; optionally Topology A primary when running with a relay
+/// channel). Encodes each matching event via `MatchingEventCodec` and
+/// publishes a `MATCHING_EVENT` frame on the relay channel.
+///
+/// Lease-gated: publishing is suppressed when the local process does not
+/// hold the market-data lease, matching the standby-suppresses-publishing
+/// invariant of the F-026 primary path.
+///
+/// Allocation policy: a single pre-allocated scratch buffer is reused for
+/// every encode. Buffer sizing follows `MatchingEventCodec.bookDeltaMaxSize`
+/// / `bookChangedMaxSize`, taking the max so either event type fits.
+/// Zero heap allocation per event on the calling thread.
+///
+/// Thread safety: single-threaded. Owned by whichever thread drives the
+/// broker (matching-dispatch on Topology A; primary's broker thread on
+/// Topology B/C).
+public final class RelayMatchingEventPublisher implements MatchingEventListener {
+
+    private final RelayPublisher relayPublisher;
+    private final MarketDataLeaseHolder leaseHolder;
+<span class="fc" id="L29">    private final MatchingEventCodec codec = new MatchingEventCodec();</span>
+    private final byte[] scratch;
+
+    /// @param relayPublisherArg target relay-channel publisher
+    /// @param leaseHolderArg    lease holder gating publishes
+    /// @param maxDeltaEntries   maximum per-instrument delta entries
+    ///                          (used to size the scratch buffer)
+    /// @param maxDepth          maximum per-side depth for snapshots
+    public RelayMatchingEventPublisher(final RelayPublisher relayPublisherArg,
+                                       final MarketDataLeaseHolder leaseHolderArg,
+                                       final int maxDeltaEntries,
+<span class="fc" id="L40">                                       final int maxDepth) {</span>
+<span class="fc" id="L41">        this.relayPublisher = relayPublisherArg;</span>
+<span class="fc" id="L42">        this.leaseHolder = leaseHolderArg;</span>
+<span class="fc" id="L43">        int deltaBytes = MatchingEventCodec.bookDeltaMaxSize(maxDeltaEntries);</span>
+<span class="fc" id="L44">        int snapshotBytes = MatchingEventCodec.bookChangedMaxSize(maxDepth);</span>
+<span class="fc" id="L45">        int securityStateBytes = MatchingEventCodec.SECURITY_STATE_BODY_BYTES;</span>
+<span class="fc" id="L46">        int tradeBytes = MatchingEventCodec.TRADE_BODY_BYTES;</span>
+<span class="fc" id="L47">        int systemEventBytes = MatchingEventCodec.SYSTEM_EVENT_BODY_BYTES;</span>
+<span class="fc" id="L48">        int max = Math.max(Math.max(deltaBytes, snapshotBytes), securityStateBytes);</span>
+<span class="fc" id="L49">        max = Math.max(max, tradeBytes);</span>
+<span class="fc" id="L50">        this.scratch = new byte[Math.max(max, systemEventBytes)];</span>
+<span class="fc" id="L51">    }</span>
+
+    @Override
+    public void onBookDelta(final int instrumentId, final BookDelta delta) {
+<span class="pc bpc" id="L55" title="1 of 2 branches missed.">        if (!leaseHolder.isHeld()) {</span>
+<span class="nc" id="L56">            return;</span>
+        }
+<span class="fc" id="L58">        int length = codec.encodeBookDelta(delta, scratch, 0);</span>
+<span class="fc" id="L59">        relayPublisher.publishMatchingEvent(instrumentId, delta.sequenceNumber(),</span>
+                scratch, 0, length);
+<span class="fc" id="L61">    }</span>
+
+    @Override
+    public void onBookChanged(final int instrumentId, final BookChanged book) {
+<span class="pc bpc" id="L65" title="1 of 2 branches missed.">        if (!leaseHolder.isHeld()) {</span>
+<span class="nc" id="L66">            return;</span>
+        }
+<span class="fc" id="L68">        int length = codec.encodeBookChanged(book, scratch, 0);</span>
+<span class="fc" id="L69">        relayPublisher.publishMatchingEvent(instrumentId, book.sequenceNumber(),</span>
+                scratch, 0, length);
+<span class="fc" id="L71">    }</span>
+
+    /// T-0035 sub-scope A: publish per-instrument trading-state transitions
+    /// as `MATCHING_EVENT` frames so the standby decodes them via the codec
+    /// and the standby's broker fans to `MdFixAcceptorBridge.onSecurityState`.
+    /// The frame's `seq` carries `eventTimeNanos` so the relay's RptSeq
+    /// stamping stays monotonic; the body re-encodes all five fields.
+    @Override
+    public void onSecurityState(final int instrumentId, final TradingState state,
+                                final int reasonCode, final long eventTimeNanos) {
+<span class="pc bpc" id="L81" title="1 of 2 branches missed.">        if (!leaseHolder.isHeld()) {</span>
+<span class="nc" id="L82">            return;</span>
+        }
+<span class="fc" id="L84">        int length = codec.encodeSecurityState(instrumentId, state, reasonCode,</span>
+                eventTimeNanos, scratch, 0);
+<span class="fc" id="L86">        relayPublisher.publishMatchingEvent(instrumentId, eventTimeNanos,</span>
+                scratch, 0, length);
+<span class="fc" id="L88">    }</span>
+
+    /// T-0116: publish continuous-trading fills as `MATCHING_EVENT` frames
+    /// so the standby decodes them via the codec and the standby's broker
+    /// fans to `MdFixAcceptorBridge.onTrade` → 35=X. Frame `seq` carries
+    /// the `tradeId` (monotonic per-instrument) so the relay's RptSeq
+    /// stamping stays monotonic.
+    @Override
+    public void onTrade(final int instrumentId, final long tradeId,
+                        final long price, final long quantity,
+                        final boolean aggressorIsBuy, final long executionTimeNanos) {
+<span class="pc bpc" id="L99" title="1 of 2 branches missed.">        if (!leaseHolder.isHeld()) {</span>
+<span class="nc" id="L100">            return;</span>
+        }
+<span class="fc" id="L102">        int length = codec.encodeTrade(instrumentId, tradeId, price, quantity,</span>
+                aggressorIsBuy, executionTimeNanos, scratch, 0);
+<span class="fc" id="L104">        relayPublisher.publishMatchingEvent(instrumentId, tradeId,</span>
+                scratch, 0, length);
+<span class="fc" id="L106">    }</span>
+
+    /// T-0117: publish venue-wide system events as `MATCHING_EVENT` frames.
+    /// SystemEvent has no instrumentId — using `0` as the frame key keeps
+    /// the publisher API uniform with the per-instrument paths and the
+    /// standby's broker fans the event venue-wide regardless.
+    @Override
+    public void onSystemEvent(final int eventCode, final long eventTimeNanos) {
+<span class="pc bpc" id="L114" title="1 of 2 branches missed.">        if (!leaseHolder.isHeld()) {</span>
+<span class="nc" id="L115">            return;</span>
+        }
+<span class="fc" id="L117">        int length = codec.encodeSystemEvent(eventCode, eventTimeNanos, scratch, 0);</span>
+<span class="fc" id="L118">        relayPublisher.publishMatchingEvent(/*instrumentId=*/0, eventTimeNanos,</span>
+                scratch, 0, length);
+<span class="fc" id="L120">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

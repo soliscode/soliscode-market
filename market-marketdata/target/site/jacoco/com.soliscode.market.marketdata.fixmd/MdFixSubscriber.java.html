@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MdFixSubscriber.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.fixmd</a> &gt; <span class="el_source">MdFixSubscriber.java</span></div><h1>MdFixSubscriber.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata.fixmd;
+
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Function;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.Session;
+
+/// Subscribe-time helper bridging the session-layer dialect resolution to the
+/// F-038 subscription registry.
+///
+/// At Logon time, the session-layer's `SessionDialectResolver.resolveAtLogon`
+/// binds the inbound session to a `formatId`. At subscribe time
+/// (`35=V MarketDataRequest`), the platform must translate that binding into a
+/// dense `pluginIndex` and create a [SubscriberSnapshot] with the matching
+/// state (`PENDING_SNAPSHOT` per design.md §4.4.2). This class owns that
+/// translation.
+///
+/// **Decoupling note.** market-marketdata does not depend on market-session;
+/// the dialect-resolver dependency is passed in as a `Function&lt;String,
+/// Optional&lt;String&gt;&gt;` (the `SenderCompID → formatId` lookup contract from
+/// `SessionDialectResolver.resolveFormatId`).
+///
+/// **Threading.** Subscribe / unsubscribe / disconnect run on the QFJ session
+/// thread (the same thread that called `resolveAtLogon`); allocation is
+/// acceptable.
+public final class MdFixSubscriber {
+
+<span class="fc" id="L33">    private final Logger log = LoggerFactory.getLogger(MdFixSubscriber.class);</span>
+
+    private final MdFixPluginRegistry pluginRegistry;
+    private final MdFixSubscriptionRegistry subscriptionRegistry;
+    private final Function&lt;String, Optional&lt;String&gt;&gt; formatIdResolver;
+
+    public MdFixSubscriber(
+            final MdFixPluginRegistry pluginRegistryArg,
+            final MdFixSubscriptionRegistry subscriptionRegistryArg,
+<span class="fc" id="L42">            final Function&lt;String, Optional&lt;String&gt;&gt; formatIdResolverArg) {</span>
+<span class="fc" id="L43">        this.pluginRegistry = Objects.requireNonNull(pluginRegistryArg, &quot;pluginRegistry&quot;);</span>
+<span class="fc" id="L44">        this.subscriptionRegistry = Objects.requireNonNull(subscriptionRegistryArg, &quot;subscriptionRegistry&quot;);</span>
+<span class="fc" id="L45">        this.formatIdResolver = Objects.requireNonNull(formatIdResolverArg, &quot;formatIdResolver&quot;);</span>
+<span class="fc" id="L46">    }</span>
+
+    /// Registers a subscription for `(session, instrumentId)`. The session's
+    /// bound `formatId` is resolved via the supplied dialect-resolver function;
+    /// the corresponding dense plugin index is taken from the plugin registry.
+    /// The newly-created [SubscriberSnapshot] is registered in
+    /// `PENDING_SNAPSHOT` state — the dispatcher will flip it to `ACTIVE` after
+    /// the writer sends the initial snapshot.
+    ///
+    /// Returns `Optional.empty()` if the session has no resolvable `formatId`
+    /// (caller-side bug — a session should not be subscribing without a Logon-
+    /// time binding) or if the resolved `formatId` is not loaded in the plugin
+    /// registry (operator misconfiguration; covered separately at Logon by the
+    /// `DIALECT_NOT_LOADED` reject path).
+    ///
+    /// @param session       the bound FIX session
+    /// @param instrumentId  the instrument being subscribed
+    /// @param mdReqId       the FIX `MDReqID (262)` from the inbound `35=V`,
+    ///                      pre-encoded as ASCII bytes; the snapshot stores a
+    ///                      reference (the framer reads on the writer thread)
+    /// @param pluginLocalState dialect-extension state from
+    ///                      `plugin.parseDialectMdReqExtensions`, or `null`
+    /// @return the registered snapshot, or `Optional.empty()` on resolution
+    ///         failure
+    public Optional&lt;SubscriberSnapshot&gt; subscribe(
+            final Session session, final int instrumentId, final byte[] mdReqId,
+            final @Nullable Object pluginLocalState) {
+<span class="fc" id="L73">        Objects.requireNonNull(session, &quot;session&quot;);</span>
+<span class="fc" id="L74">        Objects.requireNonNull(mdReqId, &quot;mdReqId&quot;);</span>
+
+<span class="fc" id="L76">        final String senderCompId = session.targetCompId();</span>
+<span class="fc" id="L77">        final Optional&lt;String&gt; formatIdOpt = formatIdResolver.apply(senderCompId);</span>
+<span class="fc bfc" id="L78" title="All 2 branches covered.">        if (formatIdOpt.isEmpty()) {</span>
+<span class="fc" id="L79">            log.warn(&quot;subscribe: no formatId bound to SenderCompID '{}'; skipping&quot;, senderCompId);</span>
+<span class="fc" id="L80">            return Optional.empty();</span>
+        }
+<span class="fc" id="L82">        final String formatId = formatIdOpt.get();</span>
+
+        final int pluginIndex;
+        try {
+<span class="fc" id="L86">            pluginIndex = pluginRegistry.pluginIndex(formatId);</span>
+<span class="fc" id="L87">        } catch (RuntimeException ex) {</span>
+<span class="fc" id="L88">            log.warn(&quot;subscribe: plugin '{}' is not loaded; rejecting subscribe for {}&quot;,</span>
+                    formatId, senderCompId);
+<span class="fc" id="L90">            return Optional.empty();</span>
+<span class="fc" id="L91">        }</span>
+
+<span class="fc" id="L93">        final SubscriberSnapshot snapshot = new SubscriberSnapshot(</span>
+                session, pluginIndex,
+                new SessionStateHolder(SessionState.PENDING_SNAPSHOT),
+                pluginLocalState, mdReqId,
+<span class="fc" id="L97">                subscriptionRegistry.nextEpoch());</span>
+<span class="fc" id="L98">        subscriptionRegistry.subscribe(instrumentId, snapshot);</span>
+<span class="fc" id="L99">        return Optional.of(snapshot);</span>
+    }
+
+    /// Removes the subscription for `(session, instrumentId)`. No-op if no such
+    /// subscription exists.
+    ///
+    /// @param session      the session whose subscription to remove
+    /// @param instrumentId the instrument
+    public void unsubscribe(final Session session, final int instrumentId) {
+<span class="fc" id="L108">        Objects.requireNonNull(session, &quot;session&quot;);</span>
+<span class="fc" id="L109">        subscriptionRegistry.unsubscribe(instrumentId, session);</span>
+<span class="fc" id="L110">    }</span>
+
+    /// Removes every subscription belonging to the given session. Called on
+    /// FIX `Logout` or transport disconnect.
+    ///
+    /// @param session the disconnecting session
+    public void onSessionDisconnect(final Session session) {
+<span class="fc" id="L117">        Objects.requireNonNull(session, &quot;session&quot;);</span>
+<span class="fc" id="L118">        subscriptionRegistry.removeSession(session);</span>
+<span class="fc" id="L119">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

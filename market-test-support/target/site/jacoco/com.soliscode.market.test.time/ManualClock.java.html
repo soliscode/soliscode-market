@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ManualClock.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test.time</a> &gt; <span class="el_source">ManualClock.java</span></div><h1>ManualClock.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test.time;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+
+/// Deterministic clock for integration tests. Injected into timer-dependent
+/// components (`GtdExpiryMonitor`, `TradingScheduler`,
+/// `QuoteWindowManager`) so tests can advance time programmatically
+/// without `Thread.sleep`.
+///
+/// Thread safety: `setNow(Instant)` and `advance(Duration)`
+/// use a volatile field. Safe to call from any thread but typically called
+/// from the test thread only.
+public final class ManualClock extends Clock {
+
+    private volatile Instant now;
+    private final ZoneId zone;
+
+    /// Creates a ManualClock starting at the given instant in UTC.
+    ///
+    /// @param startTime the initial time
+<span class="fc" id="L25">    public ManualClock(final Instant startTime) {</span>
+<span class="fc" id="L26">        this.now = startTime;</span>
+<span class="fc" id="L27">        this.zone = ZoneOffset.UTC;</span>
+<span class="fc" id="L28">    }</span>
+
+    /// Creates a ManualClock starting at `Instant.EPOCH`.
+    public ManualClock() {
+<span class="fc" id="L32">        this(Instant.EPOCH);</span>
+<span class="fc" id="L33">    }</span>
+
+    /// Sets the current clock value.
+    ///
+    /// @param instant the new clock instant
+    public void setNow(final Instant instant) {
+<span class="fc" id="L39">        this.now = instant;</span>
+<span class="fc" id="L40">    }</span>
+
+    /// Advances the clock by the given duration.
+    ///
+    /// @param duration the amount of time to advance
+    public void advance(final Duration duration) {
+<span class="fc" id="L46">        this.now = this.now.plus(duration);</span>
+<span class="fc" id="L47">    }</span>
+
+    @Override
+    public ZoneId getZone() {
+<span class="fc" id="L51">        return zone;</span>
+    }
+
+    @Override
+    public Clock withZone(final ZoneId zoneArg) {
+        // ManualClock always uses UTC
+<span class="fc" id="L57">        return this;</span>
+    }
+
+    @Override
+    public Instant instant() {
+<span class="fc" id="L62">        return now;</span>
+    }
+
+    @Override
+    public long millis() {
+<span class="fc" id="L67">        return now.toEpochMilli();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,71 @@
+package com.soliscode.market.orchestrator.coordinator;
+
+import java.util.List;
+import java.util.Optional;
+
+import com.soliscode.market.orchestrator.host.HostStateReport;
+
+/// Coordinator-side HTTP client interface for the per-host agent's
+/// REST API (`AgentRestApi` from Phase 2).
+///
+/// Two implementations:
+///
+///   - `HttpAgentClient` — real `java.net.http.HttpClient` wrapper used
+///     in production. Connects via `http://<hostAddress>:<agent-port>/agent/v1/...`
+///     with a shared bearer token for v1 auth.
+///   - `FakeAgentClient` — test substitute (in `src/test/java`); records
+///     calls and returns scripted responses.
+///
+/// All methods throw [AgentCallException] on network failure or non-2xx
+/// response from the agent. The [DeployDriver] catches and surfaces these
+/// via the deploy step's `errorMessage` field.
+public interface AgentClient {
+
+    /// Asks the agent on `hostId` to start the named role with the given
+    /// command. Returns the agent's `start` response: PID + reported status.
+    ProcessLaunchResult startProcess(String hostId, String role, List<String> command);
+
+    /// Asks the agent on `hostId` to stop the named role. The agent
+    /// performs SIGTERM-with-grace per Rule AGT-3; returns whether the
+    /// stop was graceful (true) or escalated to SIGKILL (false).
+    boolean stopProcess(String hostId, String role);
+
+    /// Returns the current status of `role` on `hostId`, or empty if the
+    /// agent has no record for that role.
+    Optional<ProcessStatusResult> processStatus(String hostId, String role);
+
+    /// Returns the host's most recent self-report.
+    Optional<HostStateReport> hostReport(String hostId);
+
+    /// Asks the agent to reset a circuit breaker (operator-initiated
+    /// force-restart per Rule AGT-2).
+    void resetBreaker(String hostId, String role);
+
+    /// Outcome of a `start` call.
+    record ProcessLaunchResult(String role, long pid, List<String> command) { }
+
+    /// Outcome of a `status` call.
+    record ProcessStatusResult(
+        String role,
+        boolean running,
+        long pid,
+        long startedAtNs,
+        int lastExitCode,
+        boolean circuitBreakerOpen
+    ) { }
+
+    /// Thrown by [AgentClient] implementations on network failure or
+    /// non-2xx response. Carries the host id + role + reason text so the
+    /// deploy driver can surface them in audit / status records.
+    class AgentCallException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        public AgentCallException(final String message) {
+            super(message);
+        }
+
+        public AgentCallException(final String message, final Throwable cause) {
+            super(message, cause);
+        }
+    }
+}

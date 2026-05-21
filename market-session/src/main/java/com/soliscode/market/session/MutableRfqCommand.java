@@ -1,0 +1,115 @@
+package com.soliscode.market.session;
+
+import com.soliscode.market.api.RfqCommand;
+
+/// Mutable POJO implementation of `RfqCommand` for FIX-to-domain translation.
+///
+/// One instance per session; reused across messages via `.reset()` to
+/// avoid per-message allocation on the order-entry path.
+///
+/// Thread safety: NOT thread-safe. Session thread (T1) only.
+public final class MutableRfqCommand implements RfqCommand {
+
+    private int commandType;
+    private int sessionId;
+    private int side;
+    private int timerType;
+    private int quoteType = 0xFF;
+    private long rfqId;
+    private long quoteId;
+    private int instrumentId;
+    private long bidPrice;
+    private long askPrice;
+    private long bidQuantity;
+    private long askQuantity;
+    private long quantity;
+
+    /// Creates a new mutable RFQ command with default field values.
+    public MutableRfqCommand() {}
+
+    @Override public int commandType()  { return commandType; }
+    @Override public int sessionId()    { return sessionId; }
+    @Override public int side()         { return side; }
+    @Override public int timerType()    { return timerType; }
+    @Override public int quoteType()    { return quoteType; }
+    @Override public long rfqId()       { return rfqId; }
+    @Override public long quoteId()     { return quoteId; }
+    @Override public int instrumentId() { return instrumentId; }
+    @Override public long bidPrice()    { return bidPrice; }
+    @Override public long askPrice()    { return askPrice; }
+    @Override public long bidQuantity() { return bidQuantity; }
+    @Override public long askQuantity() { return askQuantity; }
+    @Override public long quantity()    { return quantity; }
+
+    // --- Fluent mutators ---
+
+    /// Sets the command type.
+    /// @param v the command type value
+    /// @return this instance for chaining
+    public MutableRfqCommand commandType(final int v)  { this.commandType = v; return this; }
+    /// Sets the session identifier.
+    /// @param v the session identifier
+    /// @return this instance for chaining
+    public MutableRfqCommand sessionId(final int v)    { this.sessionId = v; return this; }
+    /// Sets the order side.
+    /// @param v the side value
+    /// @return this instance for chaining
+    public MutableRfqCommand side(final int v)         { this.side = v; return this; }
+    /// Sets the timer type.
+    /// @param v the timer type value
+    /// @return this instance for chaining
+    public MutableRfqCommand timerType(final int v)    { this.timerType = v; return this; }
+    /// Sets the quote type.
+    /// @param v the quote type value
+    /// @return this instance for chaining
+    public MutableRfqCommand quoteType(final int v)    { this.quoteType = v; return this; }
+    /// Sets the RFQ identifier.
+    /// @param v the RFQ identifier
+    /// @return this instance for chaining
+    public MutableRfqCommand rfqId(final long v)       { this.rfqId = v; return this; }
+    /// Sets the quote identifier.
+    /// @param v the quote identifier
+    /// @return this instance for chaining
+    public MutableRfqCommand quoteId(final long v)     { this.quoteId = v; return this; }
+    /// Sets the instrument identifier.
+    /// @param v the instrument identifier
+    /// @return this instance for chaining
+    public MutableRfqCommand instrumentId(final int v) { this.instrumentId = v; return this; }
+    /// Sets the bid price.
+    /// @param v the bid price (fixed-point x 10,000)
+    /// @return this instance for chaining
+    public MutableRfqCommand bidPrice(final long v)    { this.bidPrice = v; return this; }
+    /// Sets the ask price.
+    /// @param v the ask price (fixed-point x 10,000)
+    /// @return this instance for chaining
+    public MutableRfqCommand askPrice(final long v)    { this.askPrice = v; return this; }
+    /// Sets the bid quantity.
+    /// @param v the bid quantity
+    /// @return this instance for chaining
+    public MutableRfqCommand bidQuantity(final long v) { this.bidQuantity = v; return this; }
+    /// Sets the ask quantity.
+    /// @param v the ask quantity
+    /// @return this instance for chaining
+    public MutableRfqCommand askQuantity(final long v) { this.askQuantity = v; return this; }
+    /// Sets the quantity.
+    /// @param v the quantity
+    /// @return this instance for chaining
+    public MutableRfqCommand quantity(final long v)    { this.quantity = v; return this; }
+
+    /// Resets all fields to defaults for reuse.
+    public void reset() {
+        commandType = 0;
+        sessionId = 0;
+        side = 0;
+        timerType = 0;
+        quoteType = 0xFF;
+        rfqId = 0;
+        quoteId = 0;
+        instrumentId = 0;
+        bidPrice = 0;
+        askPrice = 0;
+        bidQuantity = 0;
+        askQuantity = 0;
+        quantity = 0;
+    }
+}

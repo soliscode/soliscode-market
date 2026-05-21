@@ -1,0 +1,1670 @@
+package com.soliscode.market.matching;
+
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.function.Consumer;
+
+import org.agrona.collections.Long2ObjectHashMap;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.AuctionResult;
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.EntryPolicy;
+import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.LatencyTaps;
+import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingCommandLogger;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.MatchingEventListener;
+import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.PegConfig;
+import com.soliscode.market.api.PostCloseMode;
+import com.soliscode.market.api.TimeInForce;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.UpdateAction;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+
+/// Single-threaded owner of all mutable state for one or more instruments.
+///
+/// Central orchestration point on the matching thread. Receives sequenced commands
+/// from `InstrumentRouter`, dispatches through `OrderManager` and
+/// `ClobMatchingEngine`, and routes resulting events to per-session transports.
+///
+/// Thread safety: NOT thread-safe. All access must come from the owning matching thread.
+public final class InstrumentProcessor implements Runnable {
+
+    static final int PEG_IDX_BID        = 0;
+    static final int PEG_IDX_ASK        = 1;
+    static final int PEG_IDX_MID        = 2;
+    static final int PEG_IDX_MARKET_BUY = 3;
+    static final int PEG_IDX_MARKET_SEL = 4;
+    /// T-0065 — pegged-to-last orders. Repriced on `lastTradePx`
+    /// changes rather than on BBO changes.
+    static final int PEG_IDX_LAST       = 5;
+
+    private static final Logger log = LoggerFactory.getLogger(InstrumentProcessor.class);
+
+    private static final int MAX_DEPTH = 10;
+
+    private static final int EVENT_COPY_RING_SIZE = 64;
+
+    /// Maximum consecutive snapshot skips before logging a warning.
+    private static final int MAX_CONSECUTIVE_SKIPS = 10;
+
+    // Core per-instrument state. Package-private so `PegSupport` (the lifted
+    // Feature-025 helper) can access them without indirection.
+    final int instrumentId;
+    final OrderManager orderManager;
+    final ClobMatchingEngine matchingEngine;
+
+    /// Peg-order state, accessed by both `processCommand` and the
+    /// `PegSupport` helper. Package-private for cross-file access within
+    /// `com.soliscode.market.matching`.
+    /// `[subIdx][slot] = orderId`; resting pegs in book.
+    long[][] pegIndex;
+    int[]    pegIndexSizes;
+    DormantPegList dormantPegList;
+    PegConfig pegConfig = PegConfig.DISABLED;
+    /// tick size used to round midpoint prices; set via initPegSupport
+    long pegTickSize = 1L;
+    /// Holds the OrderEntry for each dormant peg order (keyed by orderId).
+    /// Entries are stored here when moved to dormant so they can be re-inserted
+    /// on activation without losing minQty or other fields not held in OrderState.
+    Long2ObjectHashMap<OrderEntry> dormantEntries;
+
+    private final StopList stopList;
+    private final BookChangedBufferPool bookChangedPool;
+
+    // Feature 016 state
+    private final InstrumentStateStore stateStore;
+    private final AuctionManager auctionManager;
+    /// null if CB disabled
+    private final @Nullable CircuitBreakerMonitor cbMonitor;
+    /// null if POST_CLOSE disabled
+    private final @Nullable PostCloseManager postCloseManager;
+    @SuppressWarnings("UnusedVariable") // Feature 016 state, not yet consumed
+    private final ClosingPriceStore closingPriceStore;
+    @SuppressWarnings("UnusedVariable") // Feature 016 state, not yet consumed
+    private final PostCloseMode postCloseMode;
+    @SuppressWarnings("UnusedVariable") // Feature 016 state, not yet consumed
+    private boolean circuitBreakerPendingTransition;
+    @SuppressWarnings("UnusedVariable") // Feature 016 state, not yet consumed
+    private long collectionTimerDeadlineNanos;
+
+    // Outbound transports (injected by market-app)
+    private final Transport<MatchingCommand, MatchingEvent>[] sessionTransports;
+    private final Transport<?, BookChanged> marketDataTransport;
+    /// Feature 026: optional delta-emission config; null disables delta emission.
+    private final @Nullable BookDeltaEmission deltaEmission;
+
+    /// T-0111: matching-event listener invoked synchronously on the
+    /// matching-dispatch thread for every event the matching layer
+    /// produces (`BookDelta`, `BookChanged`, `Trade`, `SecurityState`).
+    /// Spring's `MatchingConfiguration` injects the `MatchingEventBroker`
+    /// (as `broker.asListener()`) so the matching thread fans out
+    /// directly to every registered listener (`DepthCacheUpdater`,
+    /// `MdFixAcceptorBridge`, `MdSbeEventDispatcher`,
+    /// `RelayMatchingEventPublisher` in primaries). Set-once at Spring
+    /// init; subsequent reads on the matching thread see the published
+    /// value via the `volatile` keyword. Never null.
+    private volatile MatchingEventListener matchingEventListener =
+            new MatchingEventListener() { };
+
+    // Lease holder (Topology B/C; null in Topology A)
+    private final LeaseManager leaseManager;
+
+    // Persistence hooks (Topology B/C; null in Topology A)
+    private final @Nullable EventLogWriter eventLogWriter;
+    private final @Nullable BookChangedLogWriter bookChangedLogWriter;
+    private final @Nullable SnapshotWriter snapshotWriter;
+    private final @Nullable WatermarkStore watermarkStore;
+    private @Nullable MatchingCommandLogger commandLogger;
+
+    // Pre-allocated event instances (reused per command — no allocation per order)
+    private final ClobMatchingEngine.MutableMatchingEventImpl syntheticEvent;
+
+    /// Pre-allocated event sink for AON facility re-evaluation (T-0044).
+    /// Reused across `processCommand` invocations; cleared before each scan.
+    private final ArrayList<MatchingEvent> aonResults =
+            new ArrayList<>(8);
+    private final long[] bidPrices    = new long[MAX_DEPTH];
+    private final long[] bidQtys      = new long[MAX_DEPTH];
+    private final long[] askPrices    = new long[MAX_DEPTH];
+    private final long[] askQtys      = new long[MAX_DEPTH];
+
+    /// Sequence tracking
+    /// volatile for StandbyLagMonitor reads
+    private volatile long lastAppliedSeqNo;
+    private long previousBestBid = Long.MIN_VALUE;
+    private long previousBestAsk = Long.MIN_VALUE;
+    private int previousBidDepth = -1;
+    private int previousAskDepth = -1;
+    private long previousBidDepthHash;
+    private long previousAskDepthHash;
+
+    /// Per-instrument market-data sequence counter (Feature 026, Rule IMD-01).
+    /// Shared by `BookChanged` and `BookDelta` events — incremented exactly once
+    /// per emitted event. Not reset within a session. Starts at 1.
+    private long bookSeqNo;
+
+    /// Previous-state snapshot used to compute the per-level delta.
+    private final long[] previousBidPrices = new long[MAX_DEPTH];
+    private final long[] previousBidQtys   = new long[MAX_DEPTH];
+    private final long[] previousAskPrices = new long[MAX_DEPTH];
+    private final long[] previousAskQtys   = new long[MAX_DEPTH];
+
+    // for BookChanged event
+    private int lastCommandInstrumentId;
+
+    // Deferred state transition during book-frozen phases
+    private @Nullable TradingState pendingStateTransition;
+
+    // Snapshot trigger (written by SnapshotScheduler; read and cleared by matching thread)
+    private volatile boolean snapshotRequested;
+
+    // Set true during recovery replay so routeEvent() skips event-log writes and
+    // session delivery. Commands replayed on the main thread must not stamp the
+    // Chronicle Queue StoreAppender to the main thread (it belongs to matching-0).
+    private volatile boolean recoveryMode;
+
+    // Running flag
+    private volatile boolean running = true;
+
+    // Promotion flag — set by LeaseHolder thread, consumed by matching thread
+    private volatile boolean promotionPending;
+
+    // --- Auction-only TIF support (Feature 035) ---
+    private final AuctionPendingQueue auctionPendingQueue;
+    private final EntryPolicy entryPolicy;
+    private final AuctionTifSupport tifSupport;
+    private final Consumer<OrderEntry> insertOpeningIntoBookSink;
+    private final Consumer<OrderEntry> insertClosingIntoBookSink;
+    private final Consumer<OrderEntry> expireStagedOrderSink;
+
+    /// F-035 T1-6b — defence-in-depth observability. When non-null,
+    /// matching-layer phase rejections (STAGED-policy rejections from
+    /// `AuctionPendingQueue.route()` and STRICT defence-in-depth phase
+    /// rejections) increment a `market.matching.auction.stale_cache_rejections`
+    /// counter tagged with `instrumentId`, `orderType`, and `entryPolicy`.
+    /// Wired by `market-app` after construction; null in unit tests
+    /// (counter increments become no-ops).
+    private @Nullable MeterRegistry meterRegistry;
+
+    /// Pre-allocated PHASE_CHANGE event flyweight (Feature 035 / TD-20,
+    /// reuses the existing `MutableMatchingEventImpl` envelope).
+    /// Always allocated; `phaseChangeEvent` is reset and refilled per
+    /// transition so PHASE_CHANGE emission is allocation-free.
+    private final ClobMatchingEngine.MutableMatchingEventImpl phaseChangeEvent;
+
+    // Inbound command queue (in Topology A: InProcessTransport's internal queue drain)
+    private final Transport<MatchingCommand, MatchingEvent> inboundTransport;
+
+    // Stop trigger — pre-allocated synthetic command for stop conversion (injected by market-app)
+    private final SyntheticMatchingCommand syntheticCommand;
+
+    // Pre-allocated ring buffer of event copies for outbound
+    // queuing. The matching engine's result list contains flyweight
+    // MutableMatchingEventImpl objects that are reused across
+    // commands. Sending flyweight references through the SPSC
+    // queue is unsafe — the producer overwrites the flyweight
+    // before the consumer reads it under burst conditions (e.g.,
+    // stop trigger cascades). This ring buffer provides stable
+    // copies that the consumer can read at its own pace.
+    private final ClobMatchingEngine.MutableMatchingEventImpl[]
+            eventCopyRing =
+            new ClobMatchingEngine.MutableMatchingEventImpl[
+                    EVENT_COPY_RING_SIZE];
+    private int eventCopyIndex;
+
+    {
+        for (int i = 0; i < EVENT_COPY_RING_SIZE; i++) {
+            eventCopyRing[i] =
+                new ClobMatchingEngine.MutableMatchingEventImpl();
+        }
+    }
+
+    /// Creates an `InstrumentProcessor` for the given instrument.
+    ///
+    /// @param instrumentIdArg the instrument shard ID
+    /// @param orderManagerArg manages order lifecycle state
+    /// @param matchingEngineArg the CLOB matching engine
+    /// @param stopListArg stop/stop-limit order list
+    /// @param bookChangedPoolArg pool for market data buffers
+    /// @param stateStoreArg per-instrument trading state
+    /// @param auctionManagerArg auction lifecycle orchestrator
+    /// @param cbMonitorArg circuit breaker monitor (null if disabled)
+    /// @param postCloseManagerArg post-close validator (null if disabled)
+    /// @param closingPriceStoreArg closing price store
+    /// @param postCloseModeArg post-close order acceptance policy
+    /// @param inboundTransportArg inbound command transport
+    /// @param sessionTransportsArg per-session outbound transports
+    /// @param marketDataTransportArg market data broadcast transport
+    /// @param leaseManagerArg lease manager for HA
+    /// @param syntheticCommandArg pre-allocated synthetic command
+    /// @param eventLogWriterArg event log writer (null in Topology A)
+    /// @param bookChangedLogWriterArg book-changed log writer
+    ///     (null in Topology A)
+    /// @param snapshotWriterArg snapshot writer (null in Topology A)
+    /// @param watermarkStoreArg watermark store (null in Topology A)
+    public InstrumentProcessor(
+            final int instrumentIdArg,
+            final OrderManager orderManagerArg,
+            final ClobMatchingEngine matchingEngineArg,
+            final StopList stopListArg,
+            final BookChangedBufferPool bookChangedPoolArg,
+            final InstrumentStateStore stateStoreArg,
+            final AuctionManager auctionManagerArg,
+            final @Nullable CircuitBreakerMonitor cbMonitorArg,
+            final @Nullable PostCloseManager postCloseManagerArg,
+            final ClosingPriceStore closingPriceStoreArg,
+            final PostCloseMode postCloseModeArg,
+            final Transport<MatchingCommand, MatchingEvent> inboundTransportArg,
+            final Transport<MatchingCommand, MatchingEvent>[] sessionTransportsArg,
+            final Transport<?, BookChanged> marketDataTransportArg,
+            final LeaseManager leaseManagerArg,
+            final SyntheticMatchingCommand syntheticCommandArg,
+            final @Nullable EventLogWriter eventLogWriterArg,
+            final @Nullable BookChangedLogWriter bookChangedLogWriterArg,
+            final @Nullable SnapshotWriter snapshotWriterArg,
+            final @Nullable WatermarkStore watermarkStoreArg) {
+        this(instrumentIdArg, orderManagerArg, matchingEngineArg, stopListArg, bookChangedPoolArg,
+             stateStoreArg, auctionManagerArg, cbMonitorArg, postCloseManagerArg, closingPriceStoreArg,
+             postCloseModeArg, inboundTransportArg, sessionTransportsArg, marketDataTransportArg,
+             leaseManagerArg, syntheticCommandArg, eventLogWriterArg, bookChangedLogWriterArg,
+             snapshotWriterArg, watermarkStoreArg, null, EntryPolicy.STRICT, 4096);
+    }
+
+    /// Feature 026 constructor variant accepting a `BookDeltaEmission` configuration.
+    /// Pass `null` for `deltaEmission` to disable delta emission (behavior matches the
+    /// legacy constructor — all book changes emit `BookChanged`).
+    ///
+    /// @param instrumentIdArg the instrument shard ID
+    /// @param orderManagerArg manages order lifecycle state
+    /// @param matchingEngineArg the CLOB matching engine
+    /// @param stopListArg stop/stop-limit order list
+    /// @param bookChangedPoolArg pool for market data buffers
+    /// @param stateStoreArg per-instrument trading state
+    /// @param auctionManagerArg auction lifecycle orchestrator
+    /// @param cbMonitorArg circuit breaker monitor (null if disabled)
+    /// @param postCloseManagerArg post-close validator (null if disabled)
+    /// @param closingPriceStoreArg closing price store
+    /// @param postCloseModeArg post-close order acceptance policy
+    /// @param inboundTransportArg inbound command transport
+    /// @param sessionTransportsArg per-session outbound transports
+    /// @param marketDataTransportArg market data broadcast transport
+    /// @param leaseManagerArg lease manager for HA
+    /// @param syntheticCommandArg pre-allocated synthetic command
+    /// @param eventLogWriterArg event log writer (null in Topology A)
+    /// @param bookChangedLogWriterArg book-changed log writer
+    /// @param snapshotWriterArg snapshot writer (null in Topology A)
+    /// @param watermarkStoreArg watermark store (null in Topology A)
+    /// @param deltaEmissionArg delta emission config (null to disable deltas)
+    public InstrumentProcessor(
+            final int instrumentIdArg,
+            final OrderManager orderManagerArg,
+            final ClobMatchingEngine matchingEngineArg,
+            final StopList stopListArg,
+            final BookChangedBufferPool bookChangedPoolArg,
+            final InstrumentStateStore stateStoreArg,
+            final AuctionManager auctionManagerArg,
+            final @Nullable CircuitBreakerMonitor cbMonitorArg,
+            final @Nullable PostCloseManager postCloseManagerArg,
+            final ClosingPriceStore closingPriceStoreArg,
+            final PostCloseMode postCloseModeArg,
+            final Transport<MatchingCommand, MatchingEvent> inboundTransportArg,
+            final Transport<MatchingCommand, MatchingEvent>[] sessionTransportsArg,
+            final Transport<?, BookChanged> marketDataTransportArg,
+            final LeaseManager leaseManagerArg,
+            final SyntheticMatchingCommand syntheticCommandArg,
+            final @Nullable EventLogWriter eventLogWriterArg,
+            final @Nullable BookChangedLogWriter bookChangedLogWriterArg,
+            final @Nullable SnapshotWriter snapshotWriterArg,
+            final @Nullable WatermarkStore watermarkStoreArg,
+            final @Nullable BookDeltaEmission deltaEmissionArg) {
+        this(instrumentIdArg, orderManagerArg, matchingEngineArg, stopListArg, bookChangedPoolArg,
+             stateStoreArg, auctionManagerArg, cbMonitorArg, postCloseManagerArg, closingPriceStoreArg,
+             postCloseModeArg, inboundTransportArg, sessionTransportsArg, marketDataTransportArg,
+             leaseManagerArg, syntheticCommandArg, eventLogWriterArg, bookChangedLogWriterArg,
+             snapshotWriterArg, watermarkStoreArg, deltaEmissionArg, EntryPolicy.STRICT, 4096);
+    }
+
+    /// F-035 constructor variant adding `entryPolicy` and `pendingQueueCapacity`.
+    /// Pre-existing constructors delegate here with `EntryPolicy.STRICT`
+    /// and capacity `4096` so existing call sites stay source-compatible.
+    public InstrumentProcessor(
+            final int instrumentIdArg,
+            final OrderManager orderManagerArg,
+            final ClobMatchingEngine matchingEngineArg,
+            final StopList stopListArg,
+            final BookChangedBufferPool bookChangedPoolArg,
+            final InstrumentStateStore stateStoreArg,
+            final AuctionManager auctionManagerArg,
+            final @Nullable CircuitBreakerMonitor cbMonitorArg,
+            final @Nullable PostCloseManager postCloseManagerArg,
+            final ClosingPriceStore closingPriceStoreArg,
+            final PostCloseMode postCloseModeArg,
+            final Transport<MatchingCommand, MatchingEvent> inboundTransportArg,
+            final Transport<MatchingCommand, MatchingEvent>[] sessionTransportsArg,
+            final Transport<?, BookChanged> marketDataTransportArg,
+            final LeaseManager leaseManagerArg,
+            final SyntheticMatchingCommand syntheticCommandArg,
+            final @Nullable EventLogWriter eventLogWriterArg,
+            final @Nullable BookChangedLogWriter bookChangedLogWriterArg,
+            final @Nullable SnapshotWriter snapshotWriterArg,
+            final @Nullable WatermarkStore watermarkStoreArg,
+            final @Nullable BookDeltaEmission deltaEmissionArg,
+            final EntryPolicy entryPolicyArg,
+            final int pendingQueueCapacity) {
+
+        this.instrumentId = instrumentIdArg;
+        this.orderManager = orderManagerArg;
+        this.matchingEngine = matchingEngineArg;
+        this.stopList = stopListArg;
+        this.bookChangedPool = bookChangedPoolArg;
+        this.stateStore = stateStoreArg;
+        this.auctionManager = auctionManagerArg;
+        this.cbMonitor = cbMonitorArg;
+        this.postCloseManager = postCloseManagerArg;
+        this.closingPriceStore = closingPriceStoreArg;
+        this.postCloseMode = postCloseModeArg;
+        this.inboundTransport = inboundTransportArg;
+        this.sessionTransports = sessionTransportsArg;
+        this.marketDataTransport = marketDataTransportArg;
+        this.leaseManager = leaseManagerArg;
+        this.syntheticEvent = new ClobMatchingEngine.MutableMatchingEventImpl();
+        this.syntheticCommand = syntheticCommandArg;
+        this.eventLogWriter = eventLogWriterArg;
+        this.bookChangedLogWriter = bookChangedLogWriterArg;
+        this.snapshotWriter = snapshotWriterArg;
+        this.watermarkStore = watermarkStoreArg;
+        this.deltaEmission = deltaEmissionArg;
+
+        // Wire circular dependency: engine needs OrderManager for iceberg refill
+        matchingEngineArg.setOrderManager(orderManagerArg);
+
+        // Peg fields default to disabled / empty until initPegSupport() is called
+        this.pegIndex       = new long[PegSupport.PEG_INDEX_COUNT][0];
+        this.pegIndexSizes  = new int[PegSupport.PEG_INDEX_COUNT];
+        this.dormantPegList  = new DormantPegList(0, new DormantEntryPool(1));
+        this.dormantEntries  = new Long2ObjectHashMap<>(16, 0.6f);
+
+        // Feature 035 — auction-only TIF support
+        this.entryPolicy = entryPolicyArg;
+        this.auctionPendingQueue = new AuctionPendingQueue(pendingQueueCapacity);
+        this.tifSupport = new AuctionTifSupport(auctionPendingQueue, matchingEngineArg,
+                orderManagerArg, stateStoreArg, entryPolicyArg, this::routeEvent,
+                this::recordStaleCacheRejection);
+        this.insertOpeningIntoBookSink = tifSupport::insertOpeningIntoBook;
+        this.insertClosingIntoBookSink = tifSupport::insertClosingIntoBook;
+        this.expireStagedOrderSink     = tifSupport::expireStagedOrder;
+        this.phaseChangeEvent          = new ClobMatchingEngine.MutableMatchingEventImpl();
+    }
+    /// Returns the last applied sequence number (volatile read).
+    ///
+    /// @return the last applied sequence number
+    public long lastAppliedSeqNo() { return lastAppliedSeqNo; }
+
+    /// Sets the last applied sequence number (package-private for test support).
+    void lastAppliedSeqNo(final long v) { this.lastAppliedSeqNo = v; }
+
+    /// Sets the snapshot-requested flag (called by SnapshotScheduler from a different thread).
+    public void requestSnapshot() { this.snapshotRequested = true; }
+
+    /// Wires the fill-pair listener so that each continuous-trading fill is recorded
+    /// in the admin command processor's fill index (Feature 022). Called from
+    /// `MatchingConfiguration.instrumentRouter()` after both beans are created.
+    ///
+    /// @param adminProc the admin command processor; must not be null
+    public void setAdminCommandProcessor(final AdminCommandProcessor adminProc) {
+        matchingEngine.setFillPairListener(
+                (fillId, buyId, sellId, px, qty) -> adminProc.recordFill(fillId, buyId, sellId, px, qty));
+    }
+
+    /// Enables or disables recovery mode. While `true`, `routeEvent()` skips
+    /// event-log writes and session delivery so that recovery replay on the main
+    /// thread does not stamp the event-log appender to the wrong thread.
+    ///
+    /// @param enabled `true` before recovery replay; `false` after
+    public void setRecoveryMode(final boolean enabled) {
+        this.recoveryMode = enabled;
+    }
+
+    /// Wires the command logger for Topology B/C persistence.
+    /// Called from `MatchingConfiguration` after construction when
+    /// `market.persistence.enabled=true`. The logger writes each command
+    /// to the sequencer log before `processCommand` executes it, enabling
+    /// `MatchingRecoveryCoordinator` to replay the log on restart.
+    ///
+    /// @param logger command logger; `null` disables logging (Topology A)
+    public void setCommandLogger(final @Nullable MatchingCommandLogger logger) {
+        this.commandLogger = logger;
+    }
+
+    /// T-0111 wiring hook: inject the unified `MatchingEventListener`
+    /// fired synchronously on the matching-dispatch thread alongside the
+    /// Feature 026 `marketDataTransport.send(...)` path. Default is a
+    /// no-op listener; Spring's `MatchingConfiguration` sets this to
+    /// `MatchingEventBroker.asListener()` so the matching thread fans
+    /// out to every registered listener (`DepthCacheUpdater`,
+    /// `MdFixAcceptorBridge`, `MdSbeEventDispatcher`,
+    /// `RelayMatchingEventPublisher` in primaries). Passing `null`
+    /// resets to a no-op listener. Volatile write; safe to call once at
+    /// Spring init before the matching thread starts.
+    ///
+    /// Also registers a `TradePrintListener` on the matching engine and
+    /// a `TransitionListener` on the instrument-state store so
+    /// continuous-trading fills become `onTrade` callbacks and state
+    /// transitions (admin- and scheduler-driven) become
+    /// `onSecurityState` callbacks. Both bridges read the volatile
+    /// `matchingEventListener` field freshly on each fire, so a re-wire
+    /// propagates without re-registration.
+    ///
+    /// @param listener the listener; null resets to a no-op listener
+    public void setMatchingEventListener(final @Nullable MatchingEventListener listener) {
+        this.matchingEventListener = listener != null ? listener : new MatchingEventListener() { };
+        matchingEngine.setTradePrintListener(
+                (tradeId, price, qty, aggressorIsBuy) ->
+                        matchingEventListener.onTrade(instrumentId, tradeId,
+                                price, qty, aggressorIsBuy, System.nanoTime()));
+        this.stateStore.setTransitionListener(
+                (newState) -> matchingEventListener.onSecurityState(
+                        instrumentId, newState, /*reasonCode=*/0,
+                        System.nanoTime()));
+    }
+
+    /// Called by `LeaseHolder` when lease is acquired.
+    /// Sets the promotion-pending flag; the matching thread
+    /// will handle the actual promotion on its next command
+    /// processing cycle or idle poll.
+    public void setPromotionPending() {
+        this.promotionPending = true;
+    }
+
+    /// Returns true if promotion is pending (for test polling).
+    ///
+    /// @return true if promotion pending
+    public boolean isPromotionPending() {
+        return promotionPending;
+    }
+
+
+    /// Wires the Micrometer `MeterRegistry` for defence-in-depth
+    /// observability (Feature 035 T1-6b). Called by `market-app` after
+    /// construction; null disables the counter (counter increments
+    /// become no-ops).
+    ///
+    /// @param registry the meter registry; may be null
+    public void setMeterRegistry(final @Nullable MeterRegistry registry) {
+        this.meterRegistry = registry;
+    }
+
+    /// Package-private accessor for the auction-only TIF pending queue,
+    /// for unit-test introspection (TT-5, TT-6, TT-7).
+    AuctionPendingQueue auctionPendingQueueForTest() {
+        return auctionPendingQueue;
+    }
+
+    /// Records a defence-in-depth matching-layer phase rejection.
+    /// Increments `market.matching.auction.stale_cache_rejections` and
+    /// emits a WARN log with session/matching state and (when
+    /// available) the inbound-command lag in nanoseconds. Called from
+    /// `AuctionTifSupport`-facing rejection paths via the package-private
+    /// hook below.
+    void recordStaleCacheRejection(final MatchingCommand command, final String reason) {
+        if (meterRegistry != null) {
+            Counter counter = Counter.builder("market.matching.auction.stale_cache_rejections")
+                    .description("Matching-layer phase rejections (session-cache lag)")
+                    .tag("instrumentId", Integer.toString(command.instrumentId()))
+                    .tag("orderType", Integer.toString(command.orderType()))
+                    .tag("entryPolicy", entryPolicy.name())
+                    .register(meterRegistry);
+            counter.increment();
+        }
+        long receiptNs = command.receiptTimestampNs();
+        long lagNs = receiptNs > 0 ? (System.nanoTime() - receiptNs) : -1L;
+        log.warn("matching-layer phase rejection (session cache lag): orderId={}, "
+                + "instrumentId={}, sessionState=unknown, matchingState={}, "
+                + "lagNanos={}, reason={}",
+                command.orderId(), command.instrumentId(),
+                stateStore.getState(),
+                lagNs >= 0 ? Long.toString(lagNs) : "unknown",
+                reason);
+    }
+
+    /// Injects peg support dependencies (Feature 025). Call once after construction
+    /// before any peg orders are submitted. Thread safety: must be called on the
+    /// matching thread or before the matching thread starts.
+    ///
+    /// @param config peg configuration
+    /// @param dormantList dormant peg order list
+    /// @param orderCapacity maximum concurrent live orders (sizes pegIndex arrays)
+    /// @param tickSize instrument tick size for midpoint rounding
+    public void initPegSupport(final PegConfig config, final DormantPegList dormantList,
+                               final int orderCapacity, final long tickSize) {
+        this.pegConfig       = config;
+        this.dormantPegList  = dormantList;
+        this.pegIndex        = new long[PegSupport.PEG_INDEX_COUNT][orderCapacity];
+        this.pegIndexSizes   = new int[PegSupport.PEG_INDEX_COUNT];
+        this.dormantEntries  = new Long2ObjectHashMap<>(orderCapacity * 2, 0.6f);
+        this.pegTickSize     = tickSize > 0 ? tickSize : 1L;
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Runnable: main event loop (called by MatchingThreadPool)
+    /// -------------------------------------------------------------------------
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public void run() {
+        // The inbound transport may be an adapter (InProcessTransportMatchingSide)
+        // where drain() returns MatchingCommand objects despite being typed as
+        // Consumer<MatchingEvent>. Use a raw consumer to avoid CCE from the
+        // lambda bootstrap checkcast.
+        Consumer rawHandler = cmd -> {
+            try {
+                onCommand((MatchingCommand) cmd);
+            } catch (Exception e) {
+                log.error("Error processing command on shard {}", instrumentId, e);
+            }
+        };
+        while (running) {
+            if (promotionPending) {
+                onLeaseAcquired();
+                promotionPending = false;
+            }
+            int drained = inboundTransport.drain(rawHandler, 256);
+            if (drained == 0) {
+                Thread.onSpinWait();
+            }
+        }
+        inboundTransport.drain(rawHandler, Integer.MAX_VALUE);
+    }
+
+    /// Signals the event loop to stop after draining remaining commands.
+    public void stop() {
+        running = false;
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Kill-switch callbacks (called from AdminCommandProcessor on thread 0)
+    /// -------------------------------------------------------------------------
+
+    /// Cancels all orders for the given session (kill-switch).
+    ///
+    /// @param sessionId the session to cancel
+    public void onKillSwitchSession(final int sessionId) {
+        orderManager.cancelAllForSession(sessionId, this::routeEvent, matchingEngine);
+    }
+
+    /// Cancels all orders for the given firm (kill-switch).
+    ///
+    /// @param firmId the firm to cancel
+    public void onKillSwitchFirm(final int firmId) {
+        orderManager.cancelAllForFirm(firmId, this::routeEvent, matchingEngine);
+    }
+
+    /// Cancels all orders for the given account (kill-switch).
+    ///
+    /// @param accountId the account to cancel
+    public void onKillSwitchAccount(final int accountId) {
+        orderManager.cancelAllForAccount(accountId, this::routeEvent, matchingEngine);
+    }
+
+    // -------------------------------------------------------------------------
+    // Command processing
+    // -------------------------------------------------------------------------
+
+    /// Processes a single sequenced command. Called from the event loop
+    /// and from `InstrumentRouter` for fan-out commands.
+    ///
+    /// @param seqNo the assigned sequence number
+    /// @param command the decoded matching command
+    public void processCommand(final long seqNo, final MatchingCommand command) {
+        // 1. Idempotency guard
+        if (seqNo <= lastAppliedSeqNo) {
+            return;
+        }
+
+        // 1b. Promotion check (set by LeaseHolder from background thread)
+        if (promotionPending) {
+            onLeaseAcquired();
+            promotionPending = false;
+        }
+
+        // Only track real per-instrument commands. Broadcast commands (CancelAll,
+        // KillSwitch*) carry instrumentId=0 and should not overwrite the last
+        // known instrumentId used for BookChanged emission.
+        if (command.instrumentId() > 0) {
+            lastCommandInstrumentId = command.instrumentId();
+        }
+
+        int commandType = command.commandType();
+
+        // 2. State transition
+        if (commandType == CommandType.STATE_TRANSITION.wireValue()) {
+            /// quantity encodes target TradingState ordinal;
+            /// displayQuantity encodes AuctionSubPhase ordinal + 1 (sentinel
+            /// encoding so that 0 = "not set / NONE" regardless of the
+            /// underlying enum order). Wire mapping: 0 = NONE (default /
+            /// not-set), 1 = COLLECTING (ordinal 0 + 1),
+            /// 2 = UNCROSSING (ordinal 1 + 1), 3 = NONE (ordinal 2 + 1,
+            /// also lands as NONE).
+            /// price encodes the auction-uncross deadline in nanoseconds
+            /// (Feature 035 / TD-22). Zero when not entering an auction
+            /// COLLECTING sub-phase.
+            TradingState target = TradingState.fromWireValue((int) command.quantity());
+            if (target == null) {
+                return;
+            }
+            int subPhaseWire = (int) command.displayQuantity();
+            AuctionSubPhase subPhase = subPhaseWire <= 0
+                    ? AuctionSubPhase.NONE
+                    : AuctionSubPhase.fromWireValue(subPhaseWire - 1);
+            if (subPhase == null) {
+                subPhase = AuctionSubPhase.NONE;
+            }
+            long deadlineNanos = command.price();
+            handleStateTransition(target, subPhase, deadlineNanos);
+            lastAppliedSeqNo = seqNo;
+            return;
+        }
+
+        // 3a. Test-only RESET command — clears all matching state.
+        //     Set lastAppliedSeqNo to the RESET's own seqNo so that
+        //     stale commands queued before the RESET are rejected
+        //     (their seqNo < RESET seqNo) while new commands after
+        //     RESET pass (seqNo > RESET seqNo).
+        if (commandType == CommandType.RESET.wireValue()) {
+            orderManager.reset(matchingEngine);
+            stateStore.resetToDefault();
+            lastAppliedSeqNo = seqNo;
+            previousBestBid = Long.MIN_VALUE;
+            previousBestAsk = Long.MIN_VALUE;
+            previousBidDepth = -1;
+            previousAskDepth = -1;
+            previousBidDepthHash = 0L;
+            previousAskDepthHash = 0L;
+            log.info("Matching engine reset for shard {}", instrumentId);
+            return;
+        }
+
+        // 3b. CANCEL_ALL_DAY — cancel all DAY orders, preserve GTC/GTD (Feature 029)
+        if (commandType == CommandType.CANCEL_ALL_DAY.wireValue()) {
+            orderManager.cancelAllByTimeInForce(
+                    TimeInForce.DAY.wireValue(),
+                    this::routeEvent, matchingEngine);
+            // Feature 026 Rule IMD-09: EOD / CANCEL_ALL_DAY publishes a
+            // snapshot of the post-cancel book state (typically empty depth
+            // if only DAY orders were resting) to every subscriber, skipping
+            // the delta path. A series of DELETE deltas is functionally
+            // equivalent but Rule IMD-09 specifies a single empty/full 35=W
+            // as the canonical clearing signal. Skipped when the book
+            // didn't actually change (no resting DAY orders).
+            emitBookSnapshot(/*onlyIfChanged=*/true);
+            lastAppliedSeqNo = seqNo;
+            return;
+        }
+
+        // 3c. Kill-switch commands — handled by InstrumentRouter fan-out, not here
+
+        // 4. Pre-order state guard
+        if (commandType == CommandType.NEW_ORDER.wireValue()) {
+            // F-035 Rule FRZ-1 — new-order freeze gate (allocation-free).
+            if (stateStore.isNewOrderFrozen(System.nanoTime())) {
+                emitRejectedEvent(command);
+                lastAppliedSeqNo = seqNo;
+                return;
+            }
+            if (stateStore.isBookFrozen()) {
+                emitRejectedEvent(command);
+                lastAppliedSeqNo = seqNo;
+                return;
+            }
+            if (stateStore.getState()
+                    == TradingState.POST_CLOSE && postCloseManager != null) {
+                if (!postCloseManager.validateOrder(command, instrumentId)) {
+                    emitRejectedEvent(command);
+                    lastAppliedSeqNo = seqNo;
+                    return;
+                }
+            }
+            // F-035 Rules POL-1 / POL-2: route auction-only orderTypes
+            // (MOO/LOO/MOC/LOC) through the EntryPolicy table before the
+            // generic non-matching guard below.
+            int auctionTifResult = tifSupport.tryNewOrder(command);
+            if (auctionTifResult == AuctionTifSupport.HANDLED) {
+                lastAppliedSeqNo = seqNo;
+                return;
+            }
+            // Feature 016: during non-matching phases (auction COLLECTING, PRE_OPEN, etc.)
+            // only LIMIT orders (and the auction-only TIFs handled above) may rest.
+            // Market/IOC/FOK are meaningless without matching; STOP/STOP_LIMIT must
+            // not enter the stop list — block them all here before OrderManager can
+            // add stops to the stop list.
+            if (!matchingEngine.isMatchingEnabled()
+                    && command.orderType() != OrderType.LIMIT.wireValue()
+                    && auctionTifResult != AuctionTifSupport.BOOK) {
+                emitRejectedEvent(command);
+                lastAppliedSeqNo = seqNo;
+                return;
+            }
+        }
+
+        // F-035 Rule FRZ-2 — cancel freeze gate + queued-cancel short-circuit.
+        if (commandType == CommandType.CANCEL.wireValue()) {
+            if (stateStore.isCancelFrozen(System.nanoTime())) {
+                emitRejectedEvent(command);
+                lastAppliedSeqNo = seqNo;
+                return;
+            }
+            if (tifSupport.tryCancelFromQueue(command)) {
+                lastAppliedSeqNo = seqNo;
+                return;
+            }
+        }
+
+        // 4b. Peg pre-cancel hook: capture peg state before OrderManager removes it
+        int  preCancelSubIdx  = -1;
+        boolean preCancelDormant = false;
+        long preCancelOrderId = 0;
+        if (pegConfig.enabled() && commandType == CommandType.CANCEL.wireValue()) {
+            OrderState cancelState = orderManager.getState(command.orderId());
+            if (cancelState != null && cancelState.pegType() != 0) {
+                preCancelOrderId  = command.orderId();
+                preCancelDormant  = cancelState.isDormant();
+                preCancelSubIdx   = PegSupport.resolveSubArrayIndex(cancelState.pegType(),
+                                        (byte) cancelState.side());
+                if (preCancelDormant) {
+                    // Remove from dormant list before OrderManager tries to remove from book
+                    DormantEntry dormantEntry = dormantPegList.remove(preCancelOrderId);
+                    if (dormantEntry != null) {
+                        dormantPegList.releaseEntry(dormantEntry);
+                    }
+                    // Also release the stored OrderEntry for this dormant order
+                    OrderEntry dormantOe = dormantEntries.remove(preCancelOrderId);
+                    if (dormantOe != null) {
+                        matchingEngine.orderEntryPool().release(dormantOe);
+                    }
+                    cancelState.isDormant(false);
+                }
+            }
+        }
+
+        // 4c. Peg pre-CANCEL_REPLACE hook: capture existing peg state; de-dormant if needed
+        int     preCrSubIdx   = -1;
+        byte    preCrPegType  = 0;
+        boolean preCrDormant  = false;
+        if (pegConfig.enabled() && commandType == CommandType.CANCEL_REPLACE.wireValue()) {
+            OrderState crState = orderManager.getState(command.orderId());
+            if (crState != null && crState.pegType() != 0) {
+                preCrPegType = crState.pegType();
+                preCrSubIdx  = PegSupport.resolveSubArrayIndex(crState.pegType(), (byte) crState.side());
+                preCrDormant = crState.isDormant();
+                if (preCrDormant) {
+                    // Release dormant tracking; OrderManager will re-submit to book via engine.submit()
+                    DormantEntry dormantCrEntry = dormantPegList.remove(command.orderId());
+                    if (dormantCrEntry != null) {
+                        dormantPegList.releaseEntry(dormantCrEntry);
+                    }
+                    OrderEntry dormantCrOe = dormantEntries.remove(command.orderId());
+                    if (dormantCrOe != null) {
+                        matchingEngine.orderEntryPool().release(dormantCrOe);
+                    }
+                    crState.isDormant(false);
+                }
+            }
+        }
+
+        // 4d. Capture pre-command best prices for peg reprice
+        long preBestBid = matchingEngine.bids().bestPrice();
+        long preBestAsk = matchingEngine.asks().bestPrice();
+        // T-0065: capture the engine's last trade price so we can fire a
+        // LAST-peg reprice pass whenever a fill prints during this command.
+        long preLastTradePx = matchingEngine.lastTradePx();
+
+        // T-0037: t3 — matching-thread consumption of the command, just
+        // before order-manager dispatch.
+        LatencyTaps.record(
+                LatencyTaps.T3_PROCESS_ENTRY, command.clOrdId());
+
+        // 5. Dispatch to OrderManager
+        List<MatchingEvent> events =
+                orderManager.process(command, matchingEngine);
+
+        // T-0037: t4 — order-manager has produced its events; routing
+        // back to the session layer is about to begin.
+        LatencyTaps.record(
+                LatencyTaps.T4_PROCESS_POST, command.clOrdId());
+
+        // 5b. Peg post-cancel cleanup: remove from pegIndex after cancel
+        if (pegConfig.enabled() && preCancelOrderId != 0 && preCancelSubIdx >= 0
+                && !preCancelDormant) {
+            // The order was resting in the book — remove from pegIndex.
+            // OrderState is already freed by OrderManager, so we drive the swap-remove
+            // via the slot stored in pegIndex. We do a linear search here because
+            // the order was just cancelled (rare, non-hot path).
+            PegSupport.pegIndexRemoveById(this, preCancelSubIdx, preCancelOrderId);
+        }
+
+        // 5b-cr. Peg CANCEL_REPLACE hook: propagate new peg params and reprice
+        if (pegConfig.enabled() && preCrSubIdx >= 0) {
+            PegSupport.onCancelReplacePegOrder(this, command, preCrPegType, preCrSubIdx, preCrDormant);
+        }
+
+        // 5c. Peg new-order hook: register new peg orders in index or dormant list
+        if (pegConfig.enabled() && commandType == CommandType.NEW_ORDER.wireValue()
+                && command.pegType() != 0) {
+            PegSupport.onNewPegOrder(this, command, preBestBid, preBestAsk);
+        }
+
+        // 5d. Passive peg fill cleanup: remove fully-filled passive peg orders from pegIndex
+        if (pegConfig.enabled()) {
+            PegSupport.removeFilledPegOrders(this, events, command.orderId());
+        }
+
+        // 6. Route events
+        for (MatchingEvent event : events) {
+            routeEvent(event);
+        }
+
+        // 7. Stop trigger check after fills
+        long sweepHigh = matchingEngine.sweepHighPx();
+        long sweepLow  = matchingEngine.sweepLowPx();
+        if (sweepHigh > 0 && !stopList.isEmpty()) {
+            processTriggers(sweepHigh, sweepLow, 0);
+        }
+
+        // 7a. T-0044 — All-Or-None facility re-evaluation. Resting AONs may now
+        // be fully fillable against the post-command book. Stop triggers fire
+        // first so any prints they generate are visible to the AON predicate
+        // via the standard `computeFillableQty` path. AON fills emit prints
+        // that can in turn trigger stops on the next inbound command — out
+        // of scope for this pass to avoid unbounded cycles within a single
+        // matching cycle.
+        if (orderManager.aonRestingCount() > 0) {
+            aonResults.clear();
+            orderManager.reEvaluateAonFacility(syntheticCommand, matchingEngine, aonResults);
+            for (MatchingEvent event : aonResults) {
+                routeEvent(event);
+            }
+        }
+
+        // 7b. Peg reprice passes after book mutation
+        if (pegConfig.enabled()) {
+            long postBestBid = matchingEngine.bids().bestPrice();
+            long postBestAsk = matchingEngine.asks().bestPrice();
+            if (preBestBid != postBestBid || preBestAsk != postBestAsk) {
+                PegSupport.runRepricePasses(this, preBestBid, preBestAsk, postBestBid, postBestAsk, 0);
+            }
+            // T-0065: LAST-peg reprice fires on print events (lastTradePx
+            // change), independently of BBO movement. A fill that doesn't
+            // shift the top of book (e.g., consuming the full level)
+            // still moves the LAST reference; without this branch LAST
+            // pegs would stay stale until the next BBO change.
+            long postLastTradePx = matchingEngine.lastTradePx();
+            if (preLastTradePx != postLastTradePx
+                    && pegIndexSizes[PEG_IDX_LAST] > 0) {
+                PegSupport.runLastPegPass(this, postBestBid, postBestAsk);
+            }
+        }
+
+        // 8. Circuit breaker check
+        if (cbMonitor != null && sweepHigh > 0
+                && stateStore.getState() == TradingState.CONTINUOUS) {
+            cbMonitor.checkFill(matchingEngine.lastTradePx(),
+                    matchingEngine.lastTradePx(), System.nanoTime());
+        }
+
+        // 9. Emit BookChanged if book changed
+        emitBookChangedIfNeeded();
+
+        // 10. Snapshot poll
+        pollSnapshotRequest();
+
+        // 11. Update sequence
+        lastAppliedSeqNo = seqNo;
+
+        // 12. Periodic watermark flush (every 100 commands)
+        if (watermarkStore != null && (seqNo & 0x3F) == 0) {
+            watermarkStore.write(seqNo);
+        }
+    }
+
+    private void onCommand(final MatchingCommand command) {
+        /// In Topology A (in-process), commands arrive without sequencer-assigned
+        /// sequence numbers. Use a local counter that stays ahead of lastAppliedSeqNo
+        /// so the idempotency guard in processCommand does not reject the command.
+        long nextSeqNo = lastAppliedSeqNo + 1;
+        if (commandLogger != null) {
+            commandLogger.log(nextSeqNo, command);
+        }
+        processCommand(nextSeqNo, command);
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Internal helpers
+    /// -------------------------------------------------------------------------
+
+    /// Handles promotion from standby to primary after lease acquisition.
+    ///
+    /// Collects any stops in `TRIGGERED_PENDING` state (triggered while
+    /// this instance was standby) and submits synthetic `NEW_ORDER`
+    /// commands so they enter the book. Runs on the matching thread
+    /// only — no synchronization needed.
+    private void onLeaseAcquired() {
+        log.info("Lease acquired — promoting to primary for "
+                + "shard {}", instrumentId);
+
+        // 1. Collect any TRIGGERED_PENDING stops
+        List<StopEntry> pending = new ArrayList<>();
+        stopList.collectTriggeredPending(pending);
+
+        // 2. Submit synthetic commands for each
+        for (StopEntry entry : pending) {
+            syntheticCommand.reset();
+            syntheticCommand
+                .commandType(CommandType.NEW_ORDER.wireValue())
+                .sessionId(entry.sessionId())
+                .instrumentId(instrumentId)
+                .orderId(entry.orderId())
+                .side(entry.side())
+                .quantity(entry.quantity())
+                .accountId(entry.accountId())
+                .firmId(entry.firmId())
+                .displayQuantity(entry.displayQty())
+                .minQuantity(entry.minQty());
+
+            if (entry.orderType()
+                    == OrderType.STOP.wireValue()) {
+                syntheticCommand
+                    .orderType(OrderType.MARKET.wireValue())
+                    .price(0)
+                    .stopPrice(0);
+            } else {
+                // STOP_LIMIT → LIMIT with the stored limit price
+                syntheticCommand
+                    .orderType(OrderType.LIMIT.wireValue())
+                    .price(entry.limitPrice())
+                    .stopPrice(0);
+            }
+
+            // Process through OrderManager (idempotent — if the
+            // stop was already converted, the re-submission is a
+            // no-op because OrderState already exists for this
+            // orderId)
+            List<MatchingEvent> events =
+                    orderManager.process(
+                            syntheticCommand, matchingEngine);
+            for (MatchingEvent event : events) {
+                routeEvent(event);
+            }
+        }
+
+        log.info("Promotion complete: {} triggered-pending "
+                + "stops submitted", pending.size());
+    }
+
+    private void handleStateTransition(final TradingState target, final AuctionSubPhase subPhase) {
+        handleStateTransition(target, subPhase, 0L);
+    }
+
+    private void handleStateTransition(final TradingState target, final AuctionSubPhase subPhase,
+                                       final long auctionUncrossDeadlineNanos) {
+        /// Defer non-emergency transitions only while an auction is uncrossing.
+        /// HALTED/SUSPENDED also "freeze" the book but resuming from them is an
+        /// operator action that must take effect immediately — it must not be
+        /// deferred behind an auction barrier that does not exist.
+        boolean inAuctionUncrossing = stateStore.isAuctionState()
+                && stateStore.getSubPhase() == AuctionSubPhase.UNCROSSING;
+        if (inAuctionUncrossing
+                && target != TradingState.HALTED
+                && target != TradingState.SUSPENDED) {
+            pendingStateTransition = target;
+            return;
+        }
+
+        // F-035 TD-9 — drain queue partitions BEFORE the transition flips
+        // matchingEnabled. STAGED policy only; STRICT keeps queue empty.
+        TradingState fromState = stateStore.getState();
+        if (entryPolicy == EntryPolicy.STAGED) {
+            if (fromState == TradingState.CLOSED && target == TradingState.PRE_OPEN
+                    && auctionPendingQueue.sizeOpening() > 0) {
+                auctionPendingQueue.drainOpening(insertOpeningIntoBookSink);
+            } else if (fromState == TradingState.CONTINUOUS && target == TradingState.PRE_CLOSE
+                    && auctionPendingQueue.sizeClosing() > 0) {
+                auctionPendingQueue.drainClosing(insertClosingIntoBookSink);
+            }
+        }
+
+        // F-035 TD-11 — flush residual staged orders at CLOSED transition.
+        if (target == TradingState.CLOSED) {
+            if (auctionPendingQueue.sizeOpening() > 0) {
+                auctionPendingQueue.drainOpening(expireStagedOrderSink);
+            }
+            if (auctionPendingQueue.sizeClosing() > 0) {
+                auctionPendingQueue.drainClosing(expireStagedOrderSink);
+            }
+        }
+
+        stateStore.transition(target, subPhase);
+        updateMatchingGate(target);
+
+        // F-035 — clear deadline on exit from auction COLLECTING (chunk 3
+        // wires deadline injection from the scheduler). When entering an
+        // auction COLLECTING sub-phase the scheduler supplies the
+        // pre-computed deadline via the third constructor arg.
+        if (subPhase == AuctionSubPhase.NONE && fromState != target) {
+            stateStore.setAuctionUncrossDeadlineNanos(0L);
+        } else if (subPhase == AuctionSubPhase.COLLECTING
+                && auctionUncrossDeadlineNanos > 0L) {
+            stateStore.setAuctionUncrossDeadlineNanos(auctionUncrossDeadlineNanos);
+        }
+
+        // Feature 025: move resting peg orders to dormant (or re-activate) on phase change
+        if (pegConfig.enabled()) {
+            PegSupport.applyPhaseToDormant(this, target);
+        }
+
+        // Feature 026 Rule IMD-10: entering HALTED or SUSPENDED broadcasts
+        // the current (frozen) book state as a `BookChanged` event so the
+        // market-data layer delivers a `35=W` to every subscriber (both
+        // snapshot and incremental — the `MarketDataFIXAcceptor` snapshot
+        // path has no incremental filter, so incremental subscribers receive
+        // the 35=W as a re-baseline per Rule IMD-09). Always emits as
+        // `BookChanged` regardless of `BookDeltaEmission` wiring — the rule
+        // is explicit about broadcasting a snapshot, not a delta.
+        if (target == TradingState.HALTED || target == TradingState.SUSPENDED) {
+            emitBookSnapshot(/*onlyIfChanged=*/false);
+        }
+
+        boolean isAuctionTarget = target == TradingState.OPENING_AUCTION
+                || target == TradingState.INTRADAY_AUCTION
+                || target == TradingState.CLOSING_AUCTION;
+        if (isAuctionTarget && subPhase == AuctionSubPhase.UNCROSSING) {
+            AuctionResult result = auctionManager.runAuction(
+                    matchingEngine.bids(), matchingEngine.asks(),
+                    matchingEngine.lastTradePx(),
+                    target == TradingState.CLOSING_AUCTION);
+
+            if (result.hasCrossing()) {
+                applyAuctionFills(result);
+                // Feature 026 Rule IMD-10 (auction uncross clause): emit
+                // one BookDelta reflecting all affected level changes
+                // after the uncross completes. The STATE_TRANSITION path
+                // returns early without calling the normal step-9 emit,
+                // so without this call the post-uncross book-state
+                // changes would be silent to the market-data layer.
+                //
+                // Today this path is defensive — the matching engine
+                // matches contra-side orders immediately on submission
+                // regardless of trading state, so by the time the uncross
+                // branch runs the book has typically already cleared and
+                // `hasCrossing=false`. The call stays in place for a
+                // future auction-aware refactor that queues orders during
+                // COLLECTING and only matches them at UNCROSSING.
+                emitBookChangedIfNeeded();
+            }
+
+            // F-035 TD-11 — expire residual auction-only orders post-uncross.
+            if (target == TradingState.OPENING_AUCTION) {
+                tifSupport.expireResidualAuctionOrders(EnumSet.of(OrderType.MOO, OrderType.LOO));
+            } else if (target == TradingState.CLOSING_AUCTION) {
+                tifSupport.expireResidualAuctionOrders(EnumSet.of(OrderType.MOC, OrderType.LOC));
+            }
+
+            // Auto-transition after uncrossing completes:
+            // OPENING_AUCTION/INTRADAY_AUCTION → CONTINUOUS
+            // CLOSING_AUCTION → CLOSED
+            TradingState autoNext;
+            if (pendingStateTransition != null) {
+                autoNext = pendingStateTransition;
+                pendingStateTransition = null;
+            } else if (target == TradingState.CLOSING_AUCTION) {
+                autoNext = TradingState.CLOSED;
+            } else {
+                autoNext = TradingState.CONTINUOUS;
+            }
+            stateStore.transition(autoNext, AuctionSubPhase.NONE);
+            updateMatchingGate(autoNext);
+            stateStore.setAuctionUncrossDeadlineNanos(0L);
+
+            // F-035 / TD-20: emit a PHASE_CHANGE event for the
+            // auto-transition so the session-side cache observes the
+            // exit from UNCROSSING.
+            emitPhaseChange(autoNext, AuctionSubPhase.NONE, 0L);
+        }
+
+        // F-035 / TD-20: emit PHASE_CHANGE for the primary transition.
+        // The session layer (`SessionResponsePoller` → SessionTradingStateCache)
+        // consumes this to keep `PhaseSnapshot` aligned with the
+        // matching layer's authoritative state.
+        emitPhaseChange(target, subPhase,
+                subPhase == AuctionSubPhase.COLLECTING ? auctionUncrossDeadlineNanos : 0L);
+    }
+
+    /// Emits a [EventType#PHASE_CHANGE] event via the existing per-session
+    /// SPSC pipeline. Encoded into the reused `MatchingEvent` envelope:
+    ///
+    ///   - `eventType` = `PHASE_CHANGE.wireValue()` (5)
+    ///   - `orderId` = `instrumentId` (low bits; sessionId upper bits = 0,
+    ///                 routed via the broadcast slot `sessionTransports[0]`)
+    ///   - `execType` = `TradingState` ordinal
+    ///   - `fillPrice` = `AuctionSubPhase` ordinal
+    ///   - `fillQuantity` = `auctionUncrossDeadlineNanos`
+    ///   - `executionTimestampNs` = `System.nanoTime()` transition moment
+    ///
+    /// Allocation discipline: reuses pre-allocated `phaseChangeEvent`.
+    private void emitPhaseChange(final TradingState state, final AuctionSubPhase subPhase,
+                                  final long auctionUncrossDeadlineNanos) {
+        phaseChangeEvent.reset();
+        phaseChangeEvent
+                .eventType(EventType.PHASE_CHANGE.wireValue())
+                .orderId(instrumentId & 0xFFFF_FFFFL)
+                .execType(state.wireValue())
+                .fillPrice(subPhase.wireValue())
+                .fillQuantity(auctionUncrossDeadlineNanos)
+                .leavesQuantity(0)
+                .cumulativeQuantity(0)
+                .eventSeqNo(0)
+                .receiptTimestampNs(0)
+                .executionTimestampNs(System.nanoTime())
+                .clOrdId("");
+        routeEvent(phaseChangeEvent);
+    }
+
+    /// Enables or disables the matching engine sweep gate based on trading state.
+    /// Matching is only active in CONTINUOUS and POST_CLOSE; all other states
+    /// (including auction COLLECTING, PRE_OPEN, HALTED, SUSPENDED, CLOSED) hold
+    /// incoming limit orders without sweeping the opposite book.
+    private void updateMatchingGate(final TradingState state) {
+        matchingEngine.setMatchingEnabled(
+                state == TradingState.CONTINUOUS || state == TradingState.POST_CLOSE);
+    }
+
+    private void applyAuctionFills(final AuctionResult result) {
+        long execPx = result.executionPrice();
+        for (int i = 0; i < result.fillCount(); i++) {
+            long fillQty = result.fillQuantity(i);
+            routeEvent(buildFillEvent(result.buyOrderId(i),  fillQty, execPx));
+            routeEvent(buildFillEvent(result.sellOrderId(i), fillQty, execPx));
+            adjustBookAfterFill(matchingEngine.bids(), result.buyOrderId(i),  fillQty);
+            adjustBookAfterFill(matchingEngine.asks(), result.sellOrderId(i), fillQty);
+        }
+    }
+
+    private void adjustBookAfterFill(final OrderBook book, final long orderId, final long fillQty) {
+        OrderEntry entry = book.removeById(orderId);
+        if (entry == null) {
+            return;
+        }
+        long remaining = entry.quantity() - fillQty;
+        if (remaining > 0) {
+            entry.quantity(remaining);
+            book.insert(entry);
+        }
+    }
+
+    private MatchingEvent buildFillEvent(final long orderId, final long fillQty, final long fillPx) {
+        syntheticEvent.reset();
+        syntheticEvent.eventType(1)
+                      .orderId(orderId)
+                      .execType(ExecType.FILL.wireValue())
+                      .fillPrice(fillPx)
+                      .fillQuantity(fillQty)
+                      .leavesQuantity(0)
+                      .cumulativeQuantity(fillQty)
+                      .eventSeqNo(0)
+                      .receiptTimestampNs(0)
+                      .executionTimestampNs(System.nanoTime())
+                      .clOrdId("");
+        return syntheticEvent;
+    }
+
+    private void processTriggers(final long highPx, final long lowPx, final int depth) {
+        if (depth >= 8) {
+            // cascade depth limit
+            return;
+        }
+
+        List<StopEntry> triggered =
+                stopList.checkTriggers(highPx, lowPx);
+        if (triggered.isEmpty()) {
+            return;
+        }
+
+        stopList.removeTriggered(triggered);
+
+        for (StopEntry stop : triggered) {
+            // Build synthetic command from stop entry
+            syntheticCommand.reset();
+            syntheticCommand
+                .commandType(CommandType.NEW_ORDER.wireValue())
+                .orderId(stop.orderId())
+                .sessionId(stop.sessionId())
+                .instrumentId(instrumentId)
+                .side(stop.side())
+                .accountId(stop.accountId())
+                .firmId(stop.firmId())
+                .quantity(stop.quantity())
+                .displayQuantity(stop.displayQty())
+                .receiptTimestampNs(0)
+                .clOrdId("");
+
+            if (stop.orderType()
+                    == OrderType.STOP.wireValue()) {
+                syntheticCommand.orderType(OrderType.MARKET.wireValue()).price(0).stopPrice(0);
+                // Rule MQ-9: MinQty not applicable for market
+                syntheticCommand.minQuantity(0);
+            } else {
+                // STOP_LIMIT
+                syntheticCommand.orderType(OrderType.LIMIT.wireValue())
+                        .price(stop.limitPrice()).stopPrice(0);
+                // preserve MinQty for limit
+                syntheticCommand.minQuantity(stop.minQty());
+            }
+
+            List<MatchingEvent> stopEvents = orderManager.process(syntheticCommand, matchingEngine);
+            for (MatchingEvent event : stopEvents) {
+                routeEvent(event);
+            }
+
+            long newHigh = matchingEngine.sweepHighPx();
+            long newLow  = matchingEngine.sweepLowPx();
+            if (newHigh > 0 && !stopList.isEmpty()) {
+                processTriggers(newHigh, newLow, depth + 1);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void emitBookChangedIfNeeded() {
+        if (marketDataTransport == null) {
+            return;
+        }
+
+        int bidCount = matchingEngine.bids().depthSnapshot(MAX_DEPTH, bidPrices, bidQtys);
+        int askCount = matchingEngine.asks().depthSnapshot(MAX_DEPTH, askPrices, askQtys);
+
+        long bidHash = depthHash(bidPrices, bidQtys, bidCount);
+        long askHash = depthHash(askPrices, askQtys, askCount);
+        long bestBid = bidCount > 0 ? bidPrices[0] : Long.MIN_VALUE;
+        long bestAsk = askCount > 0 ? askPrices[0] : Long.MIN_VALUE;
+
+        if (bestBid == previousBestBid && bestAsk == previousBestAsk
+                && bidCount == previousBidDepth && askCount == previousAskDepth
+                && bidHash == previousBidDepthHash && askHash == previousAskDepthHash) {
+            return;
+        }
+
+        // Feature 026: attempt BookDelta emission when enabled and the change fits.
+        boolean deltaEmitted = false;
+        if (deltaEmission != null) {
+            deltaEmitted = tryEmitBookDelta(bidCount, askCount);
+        }
+        if (!deltaEmitted) {
+            emitBookChangedFallback(bidCount, askCount);
+        }
+
+        // Update previous-state snapshot AFTER emission so the delta diff sees
+        // the prior state. Always refresh (whether delta or snapshot was emitted).
+        previousBestBid = bestBid;
+        previousBestAsk = bestAsk;
+        previousBidDepth = bidCount;
+        previousAskDepth = askCount;
+        previousBidDepthHash = bidHash;
+        previousAskDepthHash = askHash;
+        System.arraycopy(bidPrices, 0, previousBidPrices, 0, bidCount);
+        System.arraycopy(bidQtys,   0, previousBidQtys,   0, bidCount);
+        System.arraycopy(askPrices, 0, previousAskPrices, 0, askCount);
+        System.arraycopy(askQtys,   0, previousAskQtys,   0, askCount);
+    }
+
+    /// Emits a `BookChanged` full snapshot reflecting the current book state,
+    /// bypassing the delta-emission path (Feature 026 Rules IMD-09 / IMD-10).
+    /// Used for book-clearing events and HALTED/SUSPENDED transitions where
+    /// Rule IMD-09 explicitly prescribes a snapshot rather than a delta.
+    ///
+    /// When `onlyIfChanged` is true, the emit is skipped if the current depth
+    /// matches the previous-emit state (avoids seq-number inflation on no-op
+    /// EOD cancels — e.g., when no DAY orders were resting). HALTED callers
+    /// pass false because Rule IMD-10 requires an unconditional broadcast on
+    /// entry to the frozen state.
+    ///
+    /// Refreshes previous-state tracking so any delta emitted after resume
+    /// diffs from this baseline.
+    ///
+    /// @param onlyIfChanged skip emission if the book has not changed vs. the
+    ///        previously-emitted state
+    private void emitBookSnapshot(final boolean onlyIfChanged) {
+        if (marketDataTransport == null) {
+            return;
+        }
+        int bidCount = matchingEngine.bids().depthSnapshot(MAX_DEPTH, bidPrices, bidQtys);
+        int askCount = matchingEngine.asks().depthSnapshot(MAX_DEPTH, askPrices, askQtys);
+        long bidHash = depthHash(bidPrices, bidQtys, bidCount);
+        long askHash = depthHash(askPrices, askQtys, askCount);
+
+        if (onlyIfChanged
+                && bidCount == previousBidDepth
+                && askCount == previousAskDepth
+                && bidHash == previousBidDepthHash
+                && askHash == previousAskDepthHash) {
+            return;
+        }
+
+        emitBookChangedFallback(bidCount, askCount);
+
+        // Refresh previous-state tracking so any delta emitted after the
+        // next book-changing operation diffs from this baseline.
+        previousBestBid = bidCount > 0 ? bidPrices[0] : Long.MIN_VALUE;
+        previousBestAsk = askCount > 0 ? askPrices[0] : Long.MIN_VALUE;
+        previousBidDepth = bidCount;
+        previousAskDepth = askCount;
+        previousBidDepthHash = bidHash;
+        previousAskDepthHash = askHash;
+        System.arraycopy(bidPrices, 0, previousBidPrices, 0, bidCount);
+        System.arraycopy(bidQtys,   0, previousBidQtys,   0, bidCount);
+        System.arraycopy(askPrices, 0, previousAskPrices, 0, askCount);
+        System.arraycopy(askQtys,   0, previousAskQtys,   0, askCount);
+    }
+
+    /// Emits a `BookChanged` full snapshot via `marketDataTransport`. Used either
+    /// as the default path (no delta emission configured) or as a Feature 026
+    /// fallback when more than `maxDeltaEntries` levels changed.
+    @SuppressWarnings("unchecked")
+    private void emitBookChangedFallback(final int bidCount, final int askCount) {
+        BookChangedBuffer buf = bookChangedPool.claim();
+        if (buf == null) {
+            // pool exhausted — skip this update
+            return;
+        }
+        buf.populate(lastCommandInstrumentId,
+                bidPrices, bidQtys, bidCount,
+                askPrices, askQtys, askCount);
+        buf.sequenceNumber(++bookSeqNo);
+        LatencyTaps.recordBookChanged(lastCommandInstrumentId, bookSeqNo);
+
+        if (bookChangedLogWriter != null) {
+            bookChangedLogWriter.append(buf);
+        }
+
+        Transport<BookChangedBuffer, BookChanged> mdTransport =
+                (Transport<BookChangedBuffer, BookChanged>) marketDataTransport;
+        if (!mdTransport.send(buf)) {
+            // Queue full — return buffer to pool and roll back the seq counter
+            // so the next successful emission does not skip a number.
+            bookChangedPool.release(buf);
+            bookSeqNo--;
+            return;
+        }
+        // F-037 fan-out — fire any registered plugin pipeline AFTER the
+        // existing Feature 026 path has accepted the buffer. The
+        // listener defaults to NOOP when F-037 is not configured; the
+        // matching thread MUST NOT block here per Rule PLG-5.
+        try {
+            matchingEventListener.onBookChanged(buf.instrumentId(), buf);
+        } catch (RuntimeException e) {
+            // Per Rule PLG-6 — listener failures must not affect the
+            // matching thread or the Feature 026 path. The broker's
+            // exception-isolation already catches per-listener failures;
+            // this guard exists for any unexpected error in the broker
+            // itself.
+        }
+    }
+
+    /// Attempts to emit a `BookDelta` describing per-level changes between the
+    /// previous and current depth state. Returns `false` if the change exceeds
+    /// `maxDeltaEntries` or the pool is exhausted; callers should fall back to a
+    /// full `BookChanged` snapshot.
+    @SuppressWarnings("unchecked")
+    private boolean tryEmitBookDelta(final int bidCount, final int askCount) {
+        BookDeltaEmission emission = this.deltaEmission;
+        if (emission == null) {
+            return false;
+        }
+
+        // First pass: count levels changed to decide fallback vs delta.
+        int changed = countChangedLevels(
+                previousBidPrices, previousBidQtys, previousBidDepth < 0 ? 0 : previousBidDepth,
+                bidPrices, bidQtys, bidCount, /*side=*/0)
+              + countChangedLevels(
+                previousAskPrices, previousAskQtys, previousAskDepth < 0 ? 0 : previousAskDepth,
+                askPrices, askQtys, askCount, /*side=*/1);
+
+        if (changed == 0) {
+            // No per-level diff (best-bid/ask or depth changed but no level ops).
+            // Fall through to snapshot emission.
+            return false;
+        }
+        if (changed > emission.maxDeltaEntries()) {
+            return false;
+        }
+
+        MutableBookDelta delta = emission.pool().claim();
+        if (delta == null) {
+            // pool exhausted — fall back to snapshot
+            return false;
+        }
+
+        delta.setInstrumentId(lastCommandInstrumentId);
+        delta.setSequenceNumber(++bookSeqNo);
+        LatencyTaps.recordBookChanged(lastCommandInstrumentId, bookSeqNo);
+
+        appendDeltaEntries(delta, /*side=*/0,
+                previousBidPrices, previousBidQtys, previousBidDepth < 0 ? 0 : previousBidDepth,
+                bidPrices, bidQtys, bidCount);
+        appendDeltaEntries(delta, /*side=*/1,
+                previousAskPrices, previousAskQtys, previousAskDepth < 0 ? 0 : previousAskDepth,
+                askPrices, askQtys, askCount);
+
+        Transport<MutableBookDelta, BookDelta> dTransport =
+                (Transport<MutableBookDelta, BookDelta>) emission.transport();
+        if (!dTransport.send(delta)) {
+            emission.pool().release(delta);
+            bookSeqNo--;
+            return false;
+        }
+        // T-0111 fan-out: matching thread invokes the broker via the
+        // listener slot. The broker fans out to all registered listeners.
+        try {
+            matchingEventListener.onBookDelta(delta.instrumentId(), delta);
+        } catch (RuntimeException e) {
+            // Broker exception-isolation already catches per-listener failures.
+        }
+        return true;
+    }
+
+    /// Counts per-level changes between two sorted depth arrays. `side` 0 = bid
+    /// (descending price), 1 = ask (ascending price).
+    private static int countChangedLevels(final long[] prevPrices, final long[] prevQtys, final int prevCount,
+                                          final long[] currPrices, final long[] currQtys, final int currCount,
+                                          final int side) {
+        int i = 0;
+        int j = 0;
+        int changes = 0;
+        while (i < prevCount && j < currCount) {
+            long pp = prevPrices[i];
+            long cp = currPrices[j];
+            if (pp == cp) {
+                if (prevQtys[i] != currQtys[j]) {
+                    changes++;
+                }
+                i++;
+                j++;
+            } else if (priceIsBefore(pp, cp, side)) {
+                // prev level not present in curr → DELETE
+                changes++;
+                i++;
+            } else {
+                // curr level not present in prev → ADD
+                changes++;
+                j++;
+            }
+        }
+        changes += (prevCount - i) + (currCount - j);
+        return changes;
+    }
+
+    /// Appends per-level delta entries for one side to `delta`.
+    private static void appendDeltaEntries(final MutableBookDelta delta, final int side,
+                                           final long[] prevPrices, final long[] prevQtys, final int prevCount,
+                                           final long[] currPrices, final long[] currQtys, final int currCount) {
+        int i = 0;
+        int j = 0;
+        while (i < prevCount && j < currCount) {
+            long pp = prevPrices[i];
+            long cp = currPrices[j];
+            if (pp == cp) {
+                if (prevQtys[i] != currQtys[j]) {
+                    delta.appendEntry(side, UpdateAction.MODIFY, cp, currQtys[j], 0);
+                }
+                i++;
+                j++;
+            } else if (priceIsBefore(pp, cp, side)) {
+                delta.appendEntry(side, UpdateAction.DELETE, pp, 0L, 0);
+                i++;
+            } else {
+                delta.appendEntry(side, UpdateAction.ADD, cp, currQtys[j], 0);
+                j++;
+            }
+        }
+        while (i < prevCount) {
+            delta.appendEntry(side, UpdateAction.DELETE, prevPrices[i], 0L, 0);
+            i++;
+        }
+        while (j < currCount) {
+            delta.appendEntry(side, UpdateAction.ADD, currPrices[j], currQtys[j], 0);
+            j++;
+        }
+    }
+
+    /// Returns true when `a` sorts earlier than `b` given a side's ordering
+    /// (bid descending, ask ascending).
+    private static boolean priceIsBefore(final long a, final long b, final int side) {
+        return side == 0 ? a > b : a < b;
+    }
+
+    private static long depthHash(final long[] prices, final long[] qtys, final int count) {
+        long h = 1L;
+        for (int i = 0; i < count; i++) {
+            h = h * 31 + prices[i];
+            h = h * 31 + qtys[i];
+        }
+        return h;
+    }
+
+    private ClobMatchingEngine.MutableMatchingEventImpl
+            claimEventCopy(final MatchingEvent src) {
+        ClobMatchingEngine.MutableMatchingEventImpl copy =
+                eventCopyRing[eventCopyIndex];
+        eventCopyIndex =
+                (eventCopyIndex + 1) & (EVENT_COPY_RING_SIZE - 1);
+        copy.eventType(src.eventType())
+            .orderId(src.orderId())
+            .execType(src.execType())
+            .fillPrice(src.fillPrice())
+            .fillQuantity(src.fillQuantity())
+            .leavesQuantity(src.leavesQuantity())
+            .cumulativeQuantity(src.cumulativeQuantity())
+            .eventSeqNo(src.eventSeqNo())
+            .fillId(src.fillId())
+            .receiptTimestampNs(src.receiptTimestampNs())
+            .executionTimestampNs(src.executionTimestampNs())
+            .clOrdId(src.clOrdId());
+        return copy;
+    }
+
+    void routeEvent(final MatchingEvent event) {
+        if (leaseManager != null && !leaseManager.isHeld()) {
+            // standby — discard
+            return;
+        }
+
+        // During recovery replay on the main thread, skip event-log writes and
+        // session delivery. The appender must be first used on the matching thread.
+        if (recoveryMode) {
+            return;
+        }
+
+        // Persist to event log before routing (Rule P-04)
+        if (eventLogWriter != null) {
+            eventLogWriter.append(event);
+        }
+
+        // Copy flyweight data into a stable ring-buffer entry
+        // before queuing. The engine's flyweight is reused on
+        // the next command — the copy survives until the
+        // consumer (SessionResponsePoller) reads it.
+        ClobMatchingEngine.MutableMatchingEventImpl copy =
+                claimEventCopy(event);
+
+        // Derive sessionId from upper 16 bits of orderId
+        int sessionId = (int) (copy.orderId() >>> 48);
+        if (sessionId >= 0 && sessionId < sessionTransports.length
+                && sessionTransports[sessionId] != null) {
+            @SuppressWarnings("unchecked")
+            Transport<MatchingEvent, MatchingCommand>
+                    sessionTransport =
+                    (Transport<MatchingEvent, MatchingCommand>)
+                            (Transport<?, ?>)
+                            sessionTransports[sessionId];
+            sessionTransport.send(copy);
+        }
+    }
+
+    private void emitRejectedEvent(final MatchingCommand command) {
+        syntheticEvent.reset();
+        syntheticEvent.eventType(1)
+                      .orderId(command.orderId())
+                      .execType(ExecType.REJECTED.wireValue())
+                      .fillPrice(0).fillQuantity(0)
+                      .leavesQuantity(command.quantity()).cumulativeQuantity(0)
+                      .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0)
+                      .clOrdId(command.clOrdId());
+        routeEvent(syntheticEvent);
+    }
+
+    /// Routes a bust/correction event to the appropriate session transport.
+    /// Called by `AdminCommandProcessor` after processing a bust or correction command.
+    void routeBustCorrectionEvent(final MatchingEvent event) {
+        routeEvent(event);
+    }
+
+    void pollSnapshotRequest() {
+        if (snapshotRequested) {
+            snapshotRequested = false;
+            if (snapshotWriter != null) {
+                snapshotWriter.serialize(
+                        instrumentId,
+                        lastAppliedSeqNo,
+                        matchingEngine.bids(),
+                        matchingEngine.asks(),
+                        stopList,
+                        stateStore.getState(),
+                        matchingEngine.lastTradePx(),
+                        MAX_CONSECUTIVE_SKIPS);
+            }
+        }
+    }
+
+    /// Test-facing delegate for `PegSupport.computeEffectivePrice`. Kept on
+    /// `InstrumentProcessor` so existing peg unit tests (`PegEffectivePriceTest`,
+    /// `PegCancelReplaceTest`, `PegRepricePassTest`) continue to call
+    /// `processor.computeEffectivePrice(...)`. Package-private — production
+    /// callers go through `PegSupport` directly.
+    long computeEffectivePrice(final OrderState state, final long bestBid, final long bestAsk) {
+        return PegSupport.computeEffectivePrice(this, state, bestBid, bestAsk);
+    }
+}
+

@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ExecutionReportAssert.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test.assertion</a> &gt; <span class="el_source">ExecutionReportAssert.java</span></div><h1>ExecutionReportAssert.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test.assertion;
+
+import java.math.BigDecimal;
+
+import org.assertj.core.api.AbstractAssert;
+
+import quickfix.FieldNotFound;
+import quickfix.Message;
+import quickfix.field.ClOrdID;
+import quickfix.field.CumQty;
+import quickfix.field.ExecType;
+import quickfix.field.LastPx;
+import quickfix.field.LastQty;
+import quickfix.field.LeavesQty;
+import quickfix.field.OrdRejReason;
+import quickfix.field.OrdStatus;
+import quickfix.field.OrderID;
+import quickfix.field.Symbol;
+
+/// AssertJ assertion extension for QuickFIX/J ExecutionReport (35=8) messages.
+///
+/// Provides type-safe, fluent assertions over raw QuickFIX/J `Message`
+/// objects. All assertion methods return `this` for chaining.
+public class ExecutionReportAssert extends AbstractAssert&lt;ExecutionReportAssert, Message&gt; {
+
+    /// Creates an assertion for the given ExecutionReport message.
+    ///
+    /// @param actual the FIX message to assert on
+    public ExecutionReportAssert(final Message actual) {
+<span class="fc" id="L30">        super(actual, ExecutionReportAssert.class);</span>
+<span class="fc" id="L31">    }</span>
+
+    /// Asserts that the ExecType (tag 150) matches the expected value.
+    ///
+    /// @param expected the expected ExecType character
+    /// @return this assertion for chaining
+    public ExecutionReportAssert hasExecType(final char expected) {
+<span class="fc" id="L38">        isNotNull();</span>
+        try {
+<span class="fc" id="L40">            char actual = this.actual.getChar(ExecType.FIELD);</span>
+<span class="fc bfc" id="L41" title="All 2 branches covered.">            if (actual != expected) {</span>
+<span class="nc" id="L42">                failWithMessage(&quot;Expected ExecType &lt;%s&gt; but was &lt;%s&gt;&quot;, expected, actual);</span>
+            }
+<span class="fc" id="L44">        } catch (FieldNotFound e) {</span>
+<span class="nc" id="L45">            failWithMessage(&quot;ExecType (tag 150) not found in message&quot;);</span>
+<span class="fc" id="L46">        }</span>
+<span class="fc" id="L47">        return this;</span>
+    }
+
+    /// Asserts that the OrdStatus (tag 39) matches the expected value.
+    ///
+    /// @param expected the expected OrdStatus character
+    /// @return this assertion for chaining
+    public ExecutionReportAssert hasOrdStatus(final char expected) {
+<span class="fc" id="L55">        isNotNull();</span>
+        try {
+<span class="fc" id="L57">            char actual = this.actual.getChar(OrdStatus.FIELD);</span>
+<span class="fc bfc" id="L58" title="All 2 branches covered.">            if (actual != expected) {</span>
+<span class="nc" id="L59">                failWithMessage(&quot;Expected OrdStatus &lt;%s&gt; but was &lt;%s&gt;&quot;, expected, actual);</span>
+            }
+<span class="nc" id="L61">        } catch (FieldNotFound e) {</span>
+<span class="nc" id="L62">            failWithMessage(&quot;OrdStatus (tag 39) not found in message&quot;);</span>
+<span class="fc" id="L63">        }</span>
+<span class="fc" id="L64">        return this;</span>
+    }
+
+    /// Asserts that the ClOrdID (tag 11) matches the expected value.
+    ///
+    /// @param expected the expected ClOrdID string
+    /// @return this assertion for chaining
+    public ExecutionReportAssert hasClOrdId(final String expected) {
+<span class="fc" id="L72">        isNotNull();</span>
+        try {
+<span class="fc" id="L74">            String actual = this.actual.getString(ClOrdID.FIELD);</span>
+<span class="fc bfc" id="L75" title="All 2 branches covered.">            if (!expected.equals(actual)) {</span>
+<span class="nc" id="L76">                failWithMessage(&quot;Expected ClOrdID &lt;%s&gt; but was &lt;%s&gt;&quot;, expected, actual);</span>
+            }
+<span class="nc" id="L78">        } catch (FieldNotFound e) {</span>
+<span class="nc" id="L79">            failWithMessage(&quot;ClOrdID (tag 11) not found in message&quot;);</span>
+<span class="fc" id="L80">        }</span>
+<span class="fc" id="L81">        return this;</span>
+    }
+
+    /// Asserts that the OrderID (tag 37) matches the expected value.
+    ///
+    /// @param expected the expected OrderID string
+    /// @return this assertion for chaining
+    public ExecutionReportAssert hasOrderId(final String expected) {
+<span class="fc" id="L89">        isNotNull();</span>
+        try {
+<span class="fc" id="L91">            String actual = this.actual.getString(OrderID.FIELD);</span>
+<span class="pc bpc" id="L92" title="1 of 2 branches missed.">            if (!expected.equals(actual)) {</span>
+<span class="nc" id="L93">                failWithMessage(&quot;Expected OrderID &lt;%s&gt; but was &lt;%s&gt;&quot;, expected, actual);</span>
+            }
+<span class="nc" id="L95">        } catch (FieldNotFound e) {</span>
+<span class="nc" id="L96">            failWithMessage(&quot;OrderID (tag 37) not found in message&quot;);</span>
+<span class="fc" id="L97">        }</span>
+<span class="fc" id="L98">        return this;</span>
+    }
+
+    /// Asserts that the LastPx (tag 31) matches the expected fill price.
+    ///
+    /// @param expected the expected fill price
+    /// @return this assertion for chaining
+    public ExecutionReportAssert hasFillPrice(final BigDecimal expected) {
+<span class="fc" id="L106">        isNotNull();</span>
+        try {
+<span class="fc" id="L108">            double actual = this.actual.getDouble(LastPx.FIELD);</span>
+<span class="pc bpc" id="L109" title="1 of 2 branches missed.">            if (expected.compareTo(BigDecimal.valueOf(actual)) != 0) {</span>
+<span class="nc" id="L110">                failWithMessage(&quot;Expected LastPx &lt;%s&gt; but was &lt;%s&gt;&quot;, expected, actual);</span>
+            }
+<span class="nc" id="L112">        } catch (FieldNotFound e) {</span>
+<span class="nc" id="L113">            failWithMessage(&quot;LastPx (tag 31) not found in message&quot;);</span>
+<span class="fc" id="L114">        }</span>
+<span class="fc" id="L115">        return this;</span>
+    }
+
+    /// Asserts that the LastQty (tag 32) matches the expected fill quantity.
+    ///
+    /// @param expected the expected fill quantity
+    /// @return this assertion for chaining
+    public ExecutionReportAssert hasFillQty(final BigDecimal expected) {
+<span class="fc" id="L123">        isNotNull();</span>
+        try {
+<span class="fc" id="L125">            double actual = this.actual.getDouble(LastQty.FIELD);</span>
+<span class="pc bpc" id="L126" title="1 of 2 branches missed.">            if (expected.compareTo(BigDecimal.valueOf(actual)) != 0) {</span>
+<span class="nc" id="L127">                failWithMessage(&quot;Expected LastQty &lt;%s&gt; but was &lt;%s&gt;&quot;, expected, actual);</span>
+            }
+<span class="nc" id="L129">        } catch (FieldNotFound e) {</span>
+<span class="nc" id="L130">            failWithMessage(&quot;LastQty (tag 32) not found in message&quot;);</span>
+<span class="fc" id="L131">        }</span>
+<span class="fc" id="L132">        return this;</span>
+    }
+
+    /// Asserts that the CumQty (tag 14) matches the expected value.
+    ///
+    /// @param expected the expected cumulative quantity
+    /// @return this assertion for chaining
+    public ExecutionReportAssert hasCumQty(final BigDecimal expected) {
+<span class="fc" id="L140">        isNotNull();</span>
+        try {
+<span class="fc" id="L142">            double actual = this.actual.getDouble(CumQty.FIELD);</span>
+<span class="pc bpc" id="L143" title="1 of 2 branches missed.">            if (expected.compareTo(BigDecimal.valueOf(actual)) != 0) {</span>
+<span class="nc" id="L144">                failWithMessage(&quot;Expected CumQty &lt;%s&gt; but was &lt;%s&gt;&quot;, expected, actual);</span>
+            }
+<span class="nc" id="L146">        } catch (FieldNotFound e) {</span>
+<span class="nc" id="L147">            failWithMessage(&quot;CumQty (tag 14) not found in message&quot;);</span>
+<span class="fc" id="L148">        }</span>
+<span class="fc" id="L149">        return this;</span>
+    }
+
+    /// Asserts that the LeavesQty (tag 151) matches the expected value.
+    ///
+    /// @param expected the expected leaves quantity
+    /// @return this assertion for chaining
+    public ExecutionReportAssert hasLeavesQty(final BigDecimal expected) {
+<span class="fc" id="L157">        isNotNull();</span>
+        try {
+<span class="fc" id="L159">            double actual = this.actual.getDouble(LeavesQty.FIELD);</span>
+<span class="pc bpc" id="L160" title="1 of 2 branches missed.">            if (expected.compareTo(BigDecimal.valueOf(actual)) != 0) {</span>
+<span class="nc" id="L161">                failWithMessage(&quot;Expected LeavesQty &lt;%s&gt; but was &lt;%s&gt;&quot;, expected, actual);</span>
+            }
+<span class="nc" id="L163">        } catch (FieldNotFound e) {</span>
+<span class="nc" id="L164">            failWithMessage(&quot;LeavesQty (tag 151) not found in message&quot;);</span>
+<span class="fc" id="L165">        }</span>
+<span class="fc" id="L166">        return this;</span>
+    }
+
+    /// Asserts that the OrdRejReason (tag 103) matches the expected value.
+    ///
+    /// @param expected the expected rejection reason code
+    /// @return this assertion for chaining
+    public ExecutionReportAssert hasOrdRejReason(final int expected) {
+<span class="fc" id="L174">        isNotNull();</span>
+        try {
+<span class="fc" id="L176">            int actual = this.actual.getInt(OrdRejReason.FIELD);</span>
+<span class="fc bfc" id="L177" title="All 2 branches covered.">            if (actual != expected) {</span>
+<span class="nc" id="L178">                failWithMessage(&quot;Expected OrdRejReason &lt;%d&gt; but was &lt;%d&gt;&quot;, expected, actual);</span>
+            }
+<span class="nc" id="L180">        } catch (FieldNotFound e) {</span>
+<span class="nc" id="L181">            failWithMessage(&quot;OrdRejReason (tag 103) not found in message&quot;);</span>
+<span class="fc" id="L182">        }</span>
+<span class="fc" id="L183">        return this;</span>
+    }
+
+    /// Asserts that the Symbol (tag 55) matches the expected value.
+    ///
+    /// @param expected the expected symbol string
+    /// @return this assertion for chaining
+    public ExecutionReportAssert hasSymbol(final String expected) {
+<span class="fc" id="L191">        isNotNull();</span>
+        try {
+<span class="fc" id="L193">            String actual = this.actual.getString(Symbol.FIELD);</span>
+<span class="fc bfc" id="L194" title="All 2 branches covered.">            if (!expected.equals(actual)) {</span>
+<span class="nc" id="L195">                failWithMessage(&quot;Expected Symbol &lt;%s&gt; but was &lt;%s&gt;&quot;, expected, actual);</span>
+            }
+<span class="nc" id="L197">        } catch (FieldNotFound e) {</span>
+<span class="nc" id="L198">            failWithMessage(&quot;Symbol (tag 55) not found in message&quot;);</span>
+<span class="fc" id="L199">        }</span>
+<span class="fc" id="L200">        return this;</span>
+    }
+
+    /// Asserts FIX 4.4 ExecType=0 (New).
+    ///
+    /// @return this assertion for chaining
+    public ExecutionReportAssert isNew() {
+<span class="fc" id="L207">        return hasExecType('0');</span>
+    }
+
+    /// Asserts FIX 4.4 ExecType=F (Trade) for a partial fill.
+    ///
+    /// @return this assertion for chaining
+    public ExecutionReportAssert isPartialFill() {
+<span class="fc" id="L214">        return hasExecType('F');</span>
+    }
+
+    /// Asserts FIX 4.4 ExecType=F (Trade) for a full fill.
+    ///
+    /// @return this assertion for chaining
+    public ExecutionReportAssert isFill() {
+<span class="fc" id="L221">        return hasExecType('F');</span>
+    }
+
+    /// Asserts FIX 4.4 ExecType=4 (Cancelled).
+    ///
+    /// @return this assertion for chaining
+    public ExecutionReportAssert isCancelled() {
+<span class="fc" id="L228">        return hasExecType('4');</span>
+    }
+
+    /// Asserts FIX 4.4 ExecType=8 (Rejected).
+    ///
+    /// @return this assertion for chaining
+    public ExecutionReportAssert isRejected() {
+<span class="fc" id="L235">        return hasExecType('8');</span>
+    }
+
+    /// Asserts that the message contains no fill (LastQty absent or zero).
+    ///
+    /// @return this assertion for chaining
+    public ExecutionReportAssert hasNoFill() {
+<span class="fc" id="L242">        isNotNull();</span>
+        try {
+<span class="fc bfc" id="L244" title="All 2 branches covered.">            if (actual.isSetField(LastQty.FIELD)) {</span>
+<span class="fc" id="L245">                double qty = actual.getDouble(LastQty.FIELD);</span>
+<span class="fc bfc" id="L246" title="All 2 branches covered.">                if (qty != 0.0) {</span>
+<span class="nc" id="L247">                    failWithMessage(&quot;Expected no fill (LastQty=0) but was &lt;%s&gt;&quot;, qty);</span>
+                }
+            }
+<span class="nc" id="L250">        } catch (FieldNotFound ignored) {</span>
+            // LastQty absent is acceptable for hasNoFill
+<span class="fc" id="L252">        }</span>
+<span class="fc" id="L253">        return this;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

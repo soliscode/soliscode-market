@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ReferencePriceConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">ReferencePriceConfiguration.java</span></div><h1>ReferencePriceConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.util.Objects;
+
+import javax.sql.DataSource;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.session.FileReferencePriceStore;
+import com.soliscode.market.session.JdbcReferencePriceStore;
+import com.soliscode.market.session.LastTradePriceCache;
+import com.soliscode.market.session.ReferencePriceStore;
+
+/// Wires the `ReferencePriceStore` implementation selected by
+/// `market.session.reference-price.store-type`.
+///
+/// Implementations:
+///
+///   - `NONE` — no-op store; `LastTradePriceCache` starts empty
+///   - `FILE` — `FileReferencePriceStore`
+///   - `JDBC` — `JdbcReferencePriceStore`
+@Configuration
+public class ReferencePriceConfiguration {
+
+    /// Creates reference price configuration.
+<span class="nc" id="L29">    public ReferencePriceConfiguration() {}</span>
+
+    /// Creates the reference price store based on configured store type.
+    ///
+    /// @param props market properties
+    /// @param dataSource application data source (optional)
+    /// @return reference price store
+    @Bean
+    public ReferencePriceStore referencePriceStore(
+            final MarketProperties props,
+            final @Autowired(required = false) DataSource dataSource) {
+
+<span class="nc bnc" id="L41" title="All 4 branches missed.">        if (props.session() == null || props.session().referencePrice()</span>
+            == null) {
+<span class="nc" id="L43">            return noOpStore();</span>
+        }
+
+<span class="nc" id="L46">        MarketProperties.SessionStore.ReferencePrice rp = props.session().referencePrice();</span>
+<span class="nc bnc" id="L47" title="All 3 branches missed.">        return switch (rp.storeType()) {</span>
+<span class="nc" id="L48">            case NONE -&gt; noOpStore();</span>
+<span class="nc" id="L49">            case FILE -&gt; new FileReferencePriceStore(</span>
+<span class="nc" id="L50">                    Objects.requireNonNull(rp.filePath()));</span>
+            case JDBC -&gt; {
+<span class="nc bnc" id="L52" title="All 2 branches missed.">                if (dataSource == null) {</span>
+<span class="nc" id="L53">                    throw new IllegalStateException(</span>
+                            &quot;DataSource required for reference-price.store-type=JDBC&quot;);
+                }
+<span class="nc" id="L56">                yield new JdbcReferencePriceStore(dataSource);</span>
+            }
+        };
+    }
+
+    private static ReferencePriceStore noOpStore() {
+<span class="nc" id="L62">        return new ReferencePriceStore() {</span>
+            @Override
+            public void loadInto(final LastTradePriceCache cache) {
+                // no-op
+<span class="nc" id="L66">            }</span>
+
+            @Override
+            public void persist(final LastTradePriceCache cache) {
+                // no-op
+<span class="nc" id="L71">            }</span>
+        };
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

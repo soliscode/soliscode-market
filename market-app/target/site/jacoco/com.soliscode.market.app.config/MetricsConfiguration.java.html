@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MetricsConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">MetricsConfiguration.java</span></div><h1>MetricsConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.nio.ByteBuffer;
+
+import org.agrona.concurrent.UnsafeBuffer;
+import org.agrona.concurrent.status.CountersManager;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/// Allocates the Agrona `CountersManager` used by all domain modules for
+/// low-overhead counters on the critical path.
+///
+/// Active only when `market.metrics.enabled=true`.
+@Configuration
+@ConditionalOnProperty(name = &quot;market.metrics.enabled&quot;, havingValue = &quot;true&quot;)
+public class MetricsConfiguration {
+
+    private static final int METADATA_BUFFER_LENGTH = 4096 * 256;
+    private static final int VALUES_BUFFER_LENGTH   = 4096 * 256;
+
+    /// Creates metrics configuration.
+<span class="nc" id="L23">    public MetricsConfiguration() {}</span>
+
+    /// Shared Agrona counters manager. All metrics keys are claimed at startup from this
+    /// manager by the domain modules that receive it as a constructor argument.
+    ///
+    /// @return counters manager
+    @Bean
+    public CountersManager countersManager() {
+<span class="nc" id="L31">        UnsafeBuffer metadataBuffer = new UnsafeBuffer(</span>
+<span class="nc" id="L32">                ByteBuffer.allocateDirect(METADATA_BUFFER_LENGTH));</span>
+<span class="nc" id="L33">        UnsafeBuffer valuesBuffer = new UnsafeBuffer(</span>
+<span class="nc" id="L34">                ByteBuffer.allocateDirect(VALUES_BUFFER_LENGTH));</span>
+<span class="nc" id="L35">        return new CountersManager(metadataBuffer, valuesBuffer);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

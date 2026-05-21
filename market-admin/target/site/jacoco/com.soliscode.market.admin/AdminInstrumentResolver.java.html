@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminInstrumentResolver.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-admin</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.admin</a> &gt; <span class="el_source">AdminInstrumentResolver.java</span></div><h1>AdminInstrumentResolver.java</h1><pre class="source lang-java linenums">package com.soliscode.market.admin;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/// Symbol-to-instrumentId lookup and validation.
+///
+/// Resolves instrument symbols to IDs and vice versa. Loaded from
+/// instrument configuration at startup. Immutable after construction.
+///
+/// Thread safety: shared-read — immutable after construction.
+public class AdminInstrumentResolver {
+
+    private final Map&lt;String, Integer&gt; symbolToId;
+    private final Map&lt;Integer, String&gt; idToSymbol;
+
+    /// Constructs the resolver from a list of (symbol, instrumentId) pairs.
+    ///
+    /// @param instruments list of instrument entries; each entry provides symbol and id
+<span class="fc" id="L21">    public AdminInstrumentResolver(final List&lt;InstrumentEntry&gt; instruments) {</span>
+<span class="fc" id="L22">        symbolToId = new HashMap&lt;&gt;(instruments.size() * 2);</span>
+<span class="fc" id="L23">        idToSymbol = new HashMap&lt;&gt;(instruments.size() * 2);</span>
+<span class="fc bfc" id="L24" title="All 2 branches covered.">        for (InstrumentEntry entry : instruments) {</span>
+<span class="fc" id="L25">            symbolToId.put(entry.symbol(), entry.instrumentId());</span>
+<span class="fc" id="L26">            idToSymbol.put(entry.instrumentId(), entry.symbol());</span>
+<span class="fc" id="L27">        }</span>
+<span class="fc" id="L28">    }</span>
+
+    /// Resolves a symbol string to its instrumentId.
+    ///
+    /// @param symbol the instrument symbol (e.g. &quot;AAPL&quot;)
+    ///
+    /// @return the instrumentId
+    /// @throws InstrumentNotFoundException if the symbol is not known
+    public int resolveSymbol(final String symbol) {
+<span class="fc" id="L37">        Integer id = symbolToId.get(symbol);</span>
+<span class="fc bfc" id="L38" title="All 2 branches covered.">        if (id == null) {</span>
+<span class="fc" id="L39">            throw new InstrumentNotFoundException(&quot;Unknown instrument symbol: &quot; + symbol);</span>
+        }
+<span class="fc" id="L41">        return id;</span>
+    }
+
+    /// Resolves an instrumentId to its symbol string.
+    ///
+    /// @param instrumentId the integer instrument ID
+    ///
+    /// @return the symbol string
+    /// @throws InstrumentNotFoundException if the ID is not known
+    public String resolveId(final int instrumentId) {
+<span class="fc" id="L51">        String symbol = idToSymbol.get(instrumentId);</span>
+<span class="fc bfc" id="L52" title="All 2 branches covered.">        if (symbol == null) {</span>
+<span class="fc" id="L53">            throw new InstrumentNotFoundException(&quot;Unknown instrumentId: &quot; + instrumentId);</span>
+        }
+<span class="fc" id="L55">        return symbol;</span>
+    }
+
+    /// Returns true if the given symbol is known.
+    ///
+    /// @param symbol the instrument symbol to check
+    /// @return true if the symbol maps to a known instrument
+    public boolean isKnownSymbol(final String symbol) {
+<span class="fc" id="L63">        return symbolToId.containsKey(symbol);</span>
+    }
+
+    /// Simple instrument entry for construction.
+    ///
+    /// @param symbol the instrument symbol
+    /// @param instrumentId the integer instrument ID
+<span class="fc" id="L70">    public record InstrumentEntry(String symbol, int instrumentId) {}</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>FieldOverride.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">FieldOverride.java</span></div><h1>FieldOverride.java</h1><pre class="source lang-java linenums"><span class="fc" id="L1">package com.soliscode.market.api;</span>
+
+import org.jspecify.annotations.Nullable;
+
+/// Three-state override wrapper for partial-update DTOs. Encodes the
+/// distinction between &quot;leave the field alone&quot; and &quot;clear the field&quot; that
+/// `@Nullable Optional&lt;T&gt;` previously expressed, without tripping ErrorProne's
+/// `NullableOptional` check.
+///
+/// State map:
+/// - `FieldOverride.keep()` → field unchanged
+/// - `FieldOverride.clear()` → clear the override (revert to upstream default)
+/// - `FieldOverride.set(value)` → set the override to `value`
+///
+/// Named `FieldOverride` (not `Override`) because `Override` would shadow
+/// `java.lang.Override` within `com.soliscode.market.api`.
+///
+/// @param state discriminator: `KEEP`, `CLEAR`, or `SET`
+/// @param value carried value when state is `SET`; `null` otherwise
+/// @param &lt;T&gt;   value type
+public record FieldOverride&lt;T&gt;(State state, @Nullable T value) {
+
+    /// State discriminator.
+<span class="fc" id="L24">    public enum State {</span>
+<span class="fc" id="L25">        /// Caller did not touch this field.</span>
+<span class="fc" id="L26">        KEEP,</span>
+<span class="fc" id="L27">        /// Caller asked to revert this field to its upstream default.</span>
+<span class="fc" id="L28">        CLEAR,</span>
+<span class="fc" id="L29">        /// Caller supplied a new value.</span>
+<span class="fc" id="L30">        SET</span>
+    }
+
+    /// Returns the canonical &quot;unchanged&quot; instance.
+    ///
+    /// @param &lt;T&gt; value type
+    /// @return a `FieldOverride` whose state is `KEEP`
+    public static &lt;T&gt; FieldOverride&lt;T&gt; keep() {
+<span class="fc" id="L38">        return new FieldOverride&lt;&gt;(State.KEEP, null);</span>
+    }
+
+    /// Returns the canonical &quot;clear the override&quot; instance.
+    ///
+    /// @param &lt;T&gt; value type
+    /// @return a `FieldOverride` whose state is `CLEAR`
+    public static &lt;T&gt; FieldOverride&lt;T&gt; clear() {
+<span class="nc" id="L46">        return new FieldOverride&lt;&gt;(State.CLEAR, null);</span>
+    }
+
+    /// Returns a `FieldOverride` carrying the supplied value.
+    ///
+    /// @param value the new value; must not be null (use [#clear] to drop the override)
+    /// @param &lt;T&gt;   value type
+    /// @return a `FieldOverride` whose state is `SET`
+    public static &lt;T&gt; FieldOverride&lt;T&gt; set(final T value) {
+<span class="pc bpc" id="L55" title="1 of 2 branches missed.">        if (value == null) {</span>
+<span class="nc" id="L56">            throw new IllegalArgumentException(</span>
+<span class="nc" id="L57">                    &quot;FieldOverride.set requires non-null value; use clear() to drop the override&quot;);</span>
+        }
+<span class="fc" id="L59">        return new FieldOverride&lt;&gt;(State.SET, value);</span>
+    }
+
+    /// True when the caller did not touch this field.
+    ///
+    /// @return `true` for state `KEEP`
+    public boolean isKeep() {
+<span class="fc bfc" id="L66" title="All 2 branches covered.">        return state == State.KEEP;</span>
+    }
+
+    /// True when the caller asked to clear this field.
+    ///
+    /// @return `true` for state `CLEAR`
+    public boolean isClear() {
+<span class="nc bnc" id="L73" title="All 2 branches missed.">        return state == State.CLEAR;</span>
+    }
+
+    /// True when the caller supplied a new value.
+    ///
+    /// @return `true` for state `SET`
+    public boolean isSet() {
+<span class="nc bnc" id="L80" title="All 2 branches missed.">        return state == State.SET;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

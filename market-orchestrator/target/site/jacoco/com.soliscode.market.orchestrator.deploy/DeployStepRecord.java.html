@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DeployStepRecord.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.deploy</a> &gt; <span class="el_source">DeployStepRecord.java</span></div><h1>DeployStepRecord.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.deploy;
+
+import org.jspecify.annotations.Nullable;
+
+/// One process's deploy state during a rolling deploy.
+///
+/// Persisted in etcd at
+/// `/market/orchestrator/deploys/&lt;deployId&gt;/state/&lt;processId&gt;` by
+/// [com.soliscode.market.orchestrator.etcd.EtcdDeployStateStore]. The
+/// coordinator advances the state machine via CAS on modRevision.
+///
+/// @param deployId stable id for the deploy this step belongs to
+/// @param processId fully-qualified id of the supervised process
+///   (`&lt;hostId&gt;:&lt;role&gt;`, e.g. `host-2:matching-standby`)
+/// @param state current state per the per-process state machine
+/// @param attemptNumber 1-based attempt counter; increments on retry
+///   after `STARTUP_FAILED`
+/// @param startedAtNs `System.nanoTime()` at which this step entered its
+///   first non-`PLANNED` state; 0 until then
+/// @param lastTransitionAtNs `System.nanoTime()` at the most recent
+///   state transition; for verify-timeout calculation
+/// @param errorMessage failure description when `state == STARTUP_FAILED`
+///   or `ABORTED`; null otherwise
+public record DeployStepRecord(
+    String deployId,
+    String processId,
+    DeployState state,
+    int attemptNumber,
+    long startedAtNs,
+    long lastTransitionAtNs,
+    @Nullable String errorMessage
+) {
+<span class="fc" id="L33">    public DeployStepRecord {</span>
+<span class="pc bpc" id="L34" title="2 of 4 branches missed.">        if (deployId == null || deployId.isBlank()) {</span>
+<span class="nc" id="L35">            throw new IllegalArgumentException(&quot;deployId required&quot;);</span>
+        }
+<span class="pc bpc" id="L37" title="2 of 4 branches missed.">        if (processId == null || processId.isBlank()) {</span>
+<span class="nc" id="L38">            throw new IllegalArgumentException(&quot;processId required&quot;);</span>
+        }
+<span class="pc bpc" id="L40" title="1 of 2 branches missed.">        if (state == null) {</span>
+<span class="nc" id="L41">            throw new IllegalArgumentException(&quot;state required&quot;);</span>
+        }
+<span class="pc bpc" id="L43" title="1 of 2 branches missed.">        if (attemptNumber &lt; 1) {</span>
+<span class="nc" id="L44">            throw new IllegalArgumentException(&quot;attemptNumber must be &gt;= 1&quot;);</span>
+        }
+<span class="fc" id="L46">    }</span>
+
+    /// Initial step in the `PLANNED` state.
+    public static DeployStepRecord initial(final String deployId, final String processId) {
+<span class="fc" id="L50">        long now = System.nanoTime();</span>
+<span class="fc" id="L51">        return new DeployStepRecord(deployId, processId, DeployState.PLANNED, 1, 0, now, null);</span>
+    }
+
+    public DeployStepRecord withState(final DeployState newState) {
+<span class="fc" id="L55">        long now = System.nanoTime();</span>
+<span class="pc bpc" id="L56" title="1 of 4 branches missed.">        long started = state == DeployState.PLANNED &amp;&amp; newState != DeployState.PLANNED</span>
+<span class="fc" id="L57">            ? now : startedAtNs;</span>
+<span class="fc" id="L58">        return new DeployStepRecord(deployId, processId, newState, attemptNumber,</span>
+            started, now, errorMessage);
+    }
+
+    public DeployStepRecord withError(final DeployState newState, final String error) {
+<span class="fc" id="L63">        long now = System.nanoTime();</span>
+<span class="fc" id="L64">        return new DeployStepRecord(deployId, processId, newState, attemptNumber,</span>
+            startedAtNs, now, error);
+    }
+
+    public DeployStepRecord nextAttempt() {
+<span class="nc" id="L69">        return new DeployStepRecord(deployId, processId, DeployState.PLANNED,</span>
+<span class="nc" id="L70">            attemptNumber + 1, 0, System.nanoTime(), null);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

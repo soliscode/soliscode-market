@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AgentProperties.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.agent</a> &gt; <span class="el_source">AgentProperties.java</span></div><h1>AgentProperties.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.agent;
+
+import java.time.Duration;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+/// Agent-side configuration bound at `market.orchestrator.agent.*`.
+///
+/// Per the memory note about Spring Boot nested-record binding, this
+/// uses a flat record (no nested records) to avoid silent null bindings
+/// under mixed YAML/CLI sources.
+@ConfigurationProperties(prefix = &quot;market.orchestrator.agent&quot;)
+public record AgentProperties(
+    String hostId,
+    String agentVersion,
+    Duration reportInterval,
+    Duration respawnTimeout,
+    Duration healthPollInterval,
+    int healthFailureThreshold,
+    int circuitBreakerConsecutiveFailures,
+    Duration circuitBreakerWindow,
+    Duration gracefulShutdownTimeout,
+    String etcdHostsKeyPrefix,
+    long etcdHostsTtlSeconds
+) {
+<span class="nc" id="L26">    public AgentProperties {</span>
+<span class="nc bnc" id="L27" title="All 4 branches missed.">        if (hostId == null || hostId.isBlank()) {</span>
+<span class="nc" id="L28">            throw new IllegalArgumentException(&quot;market.orchestrator.agent.host-id is required&quot;);</span>
+        }
+<span class="nc bnc" id="L30" title="All 4 branches missed.">        if (agentVersion == null || agentVersion.isBlank()) {</span>
+<span class="nc" id="L31">            throw new IllegalArgumentException(&quot;market.orchestrator.agent.agent-version is required&quot;);</span>
+        }
+<span class="nc bnc" id="L33" title="All 2 branches missed.">        if (reportInterval == null) {</span>
+<span class="nc" id="L34">            reportInterval = Duration.ofSeconds(2);</span>
+        }
+<span class="nc bnc" id="L36" title="All 2 branches missed.">        if (respawnTimeout == null) {</span>
+<span class="nc" id="L37">            respawnTimeout = Duration.ofSeconds(5);</span>
+        }
+<span class="nc bnc" id="L39" title="All 2 branches missed.">        if (healthPollInterval == null) {</span>
+<span class="nc" id="L40">            healthPollInterval = Duration.ofSeconds(2);</span>
+        }
+<span class="nc bnc" id="L42" title="All 2 branches missed.">        if (healthFailureThreshold &lt;= 0) {</span>
+<span class="nc" id="L43">            healthFailureThreshold = 3;</span>
+        }
+<span class="nc bnc" id="L45" title="All 2 branches missed.">        if (circuitBreakerConsecutiveFailures &lt;= 0) {</span>
+<span class="nc" id="L46">            circuitBreakerConsecutiveFailures = 3;</span>
+        }
+<span class="nc bnc" id="L48" title="All 2 branches missed.">        if (circuitBreakerWindow == null) {</span>
+<span class="nc" id="L49">            circuitBreakerWindow = Duration.ofMinutes(5);</span>
+        }
+<span class="nc bnc" id="L51" title="All 2 branches missed.">        if (gracefulShutdownTimeout == null) {</span>
+<span class="nc" id="L52">            gracefulShutdownTimeout = Duration.ofSeconds(30);</span>
+        }
+<span class="nc bnc" id="L54" title="All 4 branches missed.">        if (etcdHostsKeyPrefix == null || etcdHostsKeyPrefix.isBlank()) {</span>
+<span class="nc" id="L55">            etcdHostsKeyPrefix = &quot;/market/orchestrator/hosts/&quot;;</span>
+        }
+<span class="nc bnc" id="L57" title="All 2 branches missed.">        if (etcdHostsTtlSeconds &lt;= 0) {</span>
+            // 2 × reportInterval default
+<span class="nc" id="L59">            etcdHostsTtlSeconds = 4;</span>
+        }
+<span class="nc" id="L61">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,138 @@
+spring:
+  application:
+    name: market
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+      - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
+  # Per-role profile groups (T-0093 — see role-profile-decomposition.md).
+  # Existing topology bundles now resolve to the set of per-role profiles
+  # that today's @Configuration classes match. As @Profile annotations land
+  # role-by-role, each topology profile's group must keep producing the
+  # same bean set as before.
+  profiles:
+    group:
+      topology-a:
+        - session-active
+        - sequencer-active
+        - matching-primary
+        - market-data-primary
+        - audit
+        - rfq-active
+        - admin-active
+      topology-b:
+        - session-active
+        - sequencer-active
+        - matching-primary
+        - market-data-primary
+        - audit
+        - rfq-active
+        - admin-active
+      topology-b-primary:
+        - session-active
+        - sequencer-active
+        - matching-primary
+        - audit
+        - rfq-active
+        - admin-active
+      topology-b-relay:
+        - market-data-primary
+      topology-b-ha-relay:
+        - market-data-primary
+      topology-b-marketdata-standby:
+        - market-data-standby
+      topology-c:
+        - session-active
+        - sequencer-active
+        - matching-primary
+        - market-data-primary
+        - audit
+        - rfq-active
+        - admin-active
+      topology-c-primary:
+        - session-active
+        - sequencer-active
+        - matching-primary
+        - audit
+        - rfq-active
+        - admin-active
+      topology-c-relay:
+        - market-data-primary
+      # Standalone test profiles that mirror Topology B single-JVM semantics —
+      # activated by PersistenceRestartSystemTest / SessionRecoverySystemTest
+      # via SpringApplicationBuilder.profiles("restart-test") without any
+      # topology profile in the active set.
+      restart-test:
+        - session-active
+        - sequencer-active
+        - matching-primary
+        - market-data-primary
+        - audit
+        - rfq-active
+        - admin-active
+      session-restart-test:
+        - session-active
+        - sequencer-active
+        - matching-primary
+        - market-data-primary
+        - audit
+        - rfq-active
+        - admin-active
+
+market:
+  topology: SINGLE_PROCESS
+
+  config:
+    source: YAML
+
+  matching:
+    thread-count: 1
+    order-state-pool-size: 10000
+    max-price-levels-per-instrument: 500
+    stop-cascade-depth-limit: 8
+    stop-trigger-mode: DEFERRED
+    stop-trigger-batch-size: 10
+
+  order-entry:
+    port: 9876
+
+  market-data:
+    port: 9877
+    depth: 10
+    io-threads: 1
+
+  # F-038 FIX MD plugin subsystem — enabled by default as of T-0108 sub-scope E
+  # (2026-05-20). With no `dialects` mappings or `default-dialect` configured,
+  # the subsystem boots but no inbound logon resolves to a plugin; sessions
+  # receive `INVALID_DIALECT_CONFIG` per Rule DIA-2. Operators add per-session
+  # mappings under `dialects.<SenderCompID>` or a fallback `default-dialect`.
+  md-fix:
+    enabled: true
+    # T-0110/T-0111: every connecting FIX session needs a format-plugin
+    # binding so the broker → bridge path can dispatch. With no
+    # SenderCompID-specific dialect configured, fall back to the standard
+    # FIX 4.4 plugin so clients work out of the box. Override per
+    # SenderCompID via `market.md-fix.dialects.<CID>` when a venue's
+    # subscriber set is multi-dialect.
+    default-dialect: fix.4.4.standard
+
+  transport:
+    type: IN_PROCESS
+    inbound-queue-capacity: 4096
+    outbound-queue-capacity: 4096
+
+  lease:
+    type: IN_MEMORY
+    ttl-seconds: 10
+    heartbeat-interval-seconds: 3
+
+  instruments:
+    - id: 1
+      symbol: AAPL
+      tick-size: 1
+      min-price: 1
+      max-price: 1000000
+      min-qty: 1
+      max-qty: 1000000
+      lot-size: 1
+      shard: 0

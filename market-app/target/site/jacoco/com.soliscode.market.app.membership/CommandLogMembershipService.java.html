@@ -1,0 +1,345 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CommandLogMembershipService.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.membership</a> &gt; <span class="el_source">CommandLogMembershipService.java</span></div><h1>CommandLogMembershipService.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.membership;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.market.api.Account;
+import com.soliscode.market.api.AccountUpdate;
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.FirmUpdate;
+import com.soliscode.market.api.InMemoryMembershipService;
+import com.soliscode.market.api.MembershipService;
+import com.soliscode.market.api.NewAccountRequest;
+import com.soliscode.market.api.NewFirmRequest;
+import com.soliscode.market.api.NewSessionRequest;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.Session;
+import com.soliscode.market.api.SessionUpdate;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+/// Topology B/C primary-side `MembershipService`. Wraps an
+/// `InMemoryMembershipService` for reads + apply + listeners, and layers on
+/// Jackson-based entity serialization plus `AdminBroadcastChannel` publish.
+///
+/// Mirrors the Phase 2 `CommandLogSystemConfigService` shape: each write
+/// method validates at ingress, serializes the post-state entity to JSON,
+/// publishes an `AdminBroadcastFrame` with a single `ENTITY_JSON` entry,
+/// and then calls the inner's bypass-validation `apply*` hook to apply
+/// locally and fire listeners. Relay processes run a
+/// `MembershipBroadcastTailer` that decodes the same record and calls the
+/// same apply hooks on their own local `InMemoryMembershipService`.
+///
+/// Thread safety: mutations serialize on the inner's write lock so the
+/// broadcast order matches the apply order. Reads delegate directly and
+/// are lock-free.
+public final class CommandLogMembershipService implements MembershipService {
+
+<span class="fc" id="L48">    private static final Logger log = LoggerFactory.getLogger(CommandLogMembershipService.class);</span>
+
+    private final InMemoryMembershipService inner;
+    private final AdminBroadcastChannel broadcast;
+    private final ObjectMapper mapper;
+<span class="fc" id="L53">    private final AtomicLong correlationIdCounter = new AtomicLong();</span>
+
+    /// Creates a primary-side service backed by the given inner overlay and
+    /// broadcast channel.
+    ///
+    /// @param innerArg     the local `InMemoryMembershipService`
+    /// @param broadcastArg the channel that propagates mutations to other
+    ///                  processes
+    /// @param mapperArg    Jackson mapper for entity serialization
+    public CommandLogMembershipService(final InMemoryMembershipService innerArg,
+                                       final AdminBroadcastChannel broadcastArg,
+<span class="fc" id="L64">                                       final ObjectMapper mapperArg) {</span>
+<span class="pc bpc" id="L65" title="1 of 2 branches missed.">        if (innerArg == null) {</span>
+<span class="nc" id="L66">            throw new IllegalArgumentException(&quot;inner is required&quot;);</span>
+        }
+<span class="pc bpc" id="L68" title="1 of 2 branches missed.">        if (broadcastArg == null) {</span>
+<span class="nc" id="L69">            throw new IllegalArgumentException(&quot;broadcast channel is required&quot;);</span>
+        }
+<span class="pc bpc" id="L71" title="1 of 2 branches missed.">        if (mapperArg == null) {</span>
+<span class="nc" id="L72">            throw new IllegalArgumentException(&quot;mapper is required&quot;);</span>
+        }
+<span class="fc" id="L74">        this.inner = innerArg;</span>
+<span class="fc" id="L75">        this.broadcast = broadcastArg;</span>
+<span class="fc" id="L76">        this.mapper = mapperArg;</span>
+<span class="fc" id="L77">    }</span>
+
+    // ------------------------------------------------------------------
+    // Reads — pass through
+    // ------------------------------------------------------------------
+
+<span class="nc" id="L83">    @Override public Optional&lt;Firm&gt;       findFirm(final int firmId)             { return inner.findFirm(firmId); }</span>
+<span class="nc" id="L84">    @Override public Collection&lt;Firm&gt;     allFirms()                       { return inner.allFirms(); }</span>
+    @Override public Optional&lt;Account&gt;    findAccount(final int accountId) {
+<span class="nc" id="L86">        return inner.findAccount(accountId);</span>
+    }
+<span class="nc" id="L88">    @Override public Collection&lt;Account&gt;  allAccounts()                    { return inner.allAccounts(); }</span>
+<span class="nc" id="L89">    @Override public int                  resolveAccountId(final String tag)     { return inner.resolveAccountId(tag); }</span>
+    @Override
+    public Optional&lt;Session&gt; findSession(final String senderCompId, final String targetCompId) {
+<span class="nc" id="L92">        return inner.findSession(senderCompId, targetCompId);</span>
+    }
+<span class="nc" id="L94">    @Override public Collection&lt;Session&gt;  allSessions()                    { return inner.allSessions(); }</span>
+
+    // ------------------------------------------------------------------
+    // Firm writes
+    // ------------------------------------------------------------------
+
+    @Override
+    public CompletableFuture&lt;Firm&gt; createFirm(final NewFirmRequest request,
+                                              final Principal who, final String reason) {
+<span class="fc" id="L103">        Throwable ingress = inner.validateCreateFirm(request, who, reason);</span>
+<span class="pc bpc" id="L104" title="1 of 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L105">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="fc" id="L107">        synchronized (inner.writeLock()) {</span>
+<span class="fc" id="L108">            Firm firm = InMemoryMembershipService.buildFirm(request, now());</span>
+<span class="fc" id="L109">            publishEntity(AdminCommandType.CREATE_FIRM, firm.id(), firm, who, reason);</span>
+<span class="fc" id="L110">            inner.applyFirmCreated(firm, who);</span>
+<span class="fc" id="L111">            return CompletableFuture.completedFuture(firm);</span>
+        }
+    }
+
+    @Override
+    public CompletableFuture&lt;Firm&gt; updateFirm(final int firmId, final FirmUpdate update,
+                                              final Principal who, final String reason) {
+<span class="nc" id="L118">        Throwable ingress = inner.validateUpdateFirm(firmId, update, who, reason);</span>
+<span class="nc bnc" id="L119" title="All 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L120">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="nc" id="L122">        synchronized (inner.writeLock()) {</span>
+<span class="nc" id="L123">            Firm existing = inner.findFirm(firmId).orElseThrow(</span>
+<span class="nc" id="L124">                    () -&gt; new IllegalStateException(&quot;firm vanished: &quot; + firmId));</span>
+<span class="nc" id="L125">            Firm post = InMemoryMembershipService.applyUpdate(existing, update, now());</span>
+<span class="nc" id="L126">            publishEntity(AdminCommandType.UPDATE_FIRM, post.id(), post, who, reason);</span>
+<span class="nc" id="L127">            inner.applyFirmUpdated(existing, post, who);</span>
+<span class="nc" id="L128">            return CompletableFuture.completedFuture(post);</span>
+        }
+    }
+
+    @Override
+    public CompletableFuture&lt;Void&gt; suspendFirm(final int firmId, final Principal who, final String reason) {
+<span class="fc" id="L134">        Throwable ingress = inner.validateSuspendFirm(firmId, who, reason);</span>
+<span class="pc bpc" id="L135" title="1 of 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L136">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="fc" id="L138">        synchronized (inner.writeLock()) {</span>
+<span class="fc" id="L139">            Firm existing = inner.findFirm(firmId).orElseThrow(</span>
+<span class="nc" id="L140">                    () -&gt; new IllegalStateException(&quot;firm vanished: &quot; + firmId));</span>
+<span class="pc bpc" id="L141" title="1 of 2 branches missed.">            if (existing.suspended()) {</span>
+<span class="nc" id="L142">                return CompletableFuture.completedFuture(null);</span>
+            }
+<span class="fc" id="L144">            Firm post = existing.withSuspended(now());</span>
+<span class="fc" id="L145">            publishEntity(AdminCommandType.SUSPEND_FIRM, post.id(), post, who, reason);</span>
+<span class="fc" id="L146">            inner.applyFirmSuspended(post, who, reason);</span>
+<span class="fc" id="L147">            return CompletableFuture.completedFuture(null);</span>
+        }
+    }
+
+    @Override
+    public CompletableFuture&lt;Void&gt; resumeFirm(final int firmId, final Principal who, final String reason) {
+<span class="nc" id="L153">        Throwable ingress = inner.validateResumeFirm(firmId, who, reason);</span>
+<span class="nc bnc" id="L154" title="All 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L155">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="nc" id="L157">        synchronized (inner.writeLock()) {</span>
+<span class="nc" id="L158">            Firm existing = inner.findFirm(firmId).orElseThrow(</span>
+<span class="nc" id="L159">                    () -&gt; new IllegalStateException(&quot;firm vanished: &quot; + firmId));</span>
+<span class="nc bnc" id="L160" title="All 2 branches missed.">            if (!existing.suspended()) {</span>
+<span class="nc" id="L161">                return CompletableFuture.completedFuture(null);</span>
+            }
+<span class="nc" id="L163">            Firm post = existing.withResumed(now());</span>
+<span class="nc" id="L164">            publishEntity(AdminCommandType.RESUME_FIRM, post.id(), post, who, reason);</span>
+<span class="nc" id="L165">            inner.applyFirmResumed(post, who, reason);</span>
+<span class="nc" id="L166">            return CompletableFuture.completedFuture(null);</span>
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Account writes
+    // ------------------------------------------------------------------
+
+    @Override
+    public CompletableFuture&lt;Account&gt; createAccount(final NewAccountRequest request,
+                                                    final Principal who, final String reason) {
+<span class="fc" id="L177">        Throwable ingress = inner.validateCreateAccount(request, who, reason);</span>
+<span class="pc bpc" id="L178" title="1 of 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L179">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="fc" id="L181">        synchronized (inner.writeLock()) {</span>
+<span class="fc" id="L182">            Account account = InMemoryMembershipService.buildAccount(request, now());</span>
+<span class="fc" id="L183">            publishEntity(AdminCommandType.CREATE_ACCOUNT, account.id(), account, who, reason);</span>
+<span class="fc" id="L184">            inner.applyAccountCreated(account, who);</span>
+<span class="fc" id="L185">            return CompletableFuture.completedFuture(account);</span>
+        }
+    }
+
+    @Override
+    public CompletableFuture&lt;Account&gt; updateAccount(final int accountId, final AccountUpdate update,
+                                                    final Principal who, final String reason) {
+<span class="nc" id="L192">        Throwable ingress = inner.validateUpdateAccount(accountId, update, who, reason);</span>
+<span class="nc bnc" id="L193" title="All 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L194">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="nc" id="L196">        synchronized (inner.writeLock()) {</span>
+<span class="nc" id="L197">            Account existing = inner.findAccount(accountId).orElseThrow(</span>
+<span class="nc" id="L198">                    () -&gt; new IllegalStateException(&quot;account vanished: &quot; + accountId));</span>
+<span class="nc" id="L199">            Account post = InMemoryMembershipService.applyUpdate(existing, update, now());</span>
+<span class="nc" id="L200">            publishEntity(AdminCommandType.UPDATE_ACCOUNT, post.id(), post, who, reason);</span>
+<span class="nc" id="L201">            inner.applyAccountUpdated(existing, post, who);</span>
+<span class="nc" id="L202">            return CompletableFuture.completedFuture(post);</span>
+        }
+    }
+
+    @Override
+    public CompletableFuture&lt;Void&gt; closeAccount(final int accountId, final Principal who, final String reason) {
+<span class="nc" id="L208">        Throwable ingress = inner.validateCloseAccount(accountId, who, reason);</span>
+<span class="nc bnc" id="L209" title="All 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L210">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="nc" id="L212">        synchronized (inner.writeLock()) {</span>
+<span class="nc" id="L213">            Account existing = inner.findAccount(accountId).orElseThrow(</span>
+<span class="nc" id="L214">                    () -&gt; new IllegalStateException(&quot;account vanished: &quot; + accountId));</span>
+<span class="nc bnc" id="L215" title="All 2 branches missed.">            if (existing.closed()) {</span>
+<span class="nc" id="L216">                return CompletableFuture.completedFuture(null);</span>
+            }
+<span class="nc" id="L218">            Account post = existing.withClosed(now());</span>
+<span class="nc" id="L219">            publishEntity(AdminCommandType.CLOSE_ACCOUNT, post.id(), post, who, reason);</span>
+<span class="nc" id="L220">            inner.applyAccountClosed(post, who, reason);</span>
+<span class="nc" id="L221">            return CompletableFuture.completedFuture(null);</span>
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Session writes
+    // ------------------------------------------------------------------
+
+    @Override
+    public CompletableFuture&lt;Session&gt; addSession(final NewSessionRequest request,
+                                                 final Principal who, final String reason) {
+<span class="fc" id="L232">        Throwable ingress = inner.validateAddSession(request, who, reason);</span>
+<span class="pc bpc" id="L233" title="1 of 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L234">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="fc" id="L236">        synchronized (inner.writeLock()) {</span>
+<span class="fc" id="L237">            Session session = InMemoryMembershipService.buildSession(request, now());</span>
+<span class="fc" id="L238">            publishEntity(AdminCommandType.ADD_SESSION,</span>
+<span class="fc" id="L239">                    session.targetCompId(), session, who, reason);</span>
+<span class="fc" id="L240">            inner.applySessionAdded(session, who);</span>
+<span class="fc" id="L241">            return CompletableFuture.completedFuture(session);</span>
+        }
+    }
+
+    @Override
+    public CompletableFuture&lt;Session&gt; updateSession(final String senderCompId, final String targetCompId,
+                                                    final SessionUpdate update,
+                                                    final Principal who, final String reason) {
+<span class="nc" id="L249">        Throwable ingress = inner.validateUpdateSession(senderCompId, targetCompId, update, who, reason);</span>
+<span class="nc bnc" id="L250" title="All 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L251">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="nc" id="L253">        synchronized (inner.writeLock()) {</span>
+<span class="nc" id="L254">            String key = InMemoryMembershipService.sessionKey(senderCompId, targetCompId);</span>
+<span class="nc" id="L255">            Session existing = inner.findSession(senderCompId, targetCompId).orElseThrow(</span>
+<span class="nc" id="L256">                    () -&gt; new IllegalStateException(&quot;session vanished: &quot; + key));</span>
+<span class="nc" id="L257">            Session post = InMemoryMembershipService.applyUpdate(existing, update, now());</span>
+<span class="nc" id="L258">            publishEntity(AdminCommandType.UPDATE_SESSION, key, post, who, reason);</span>
+<span class="nc" id="L259">            inner.applySessionUpdated(existing, post, who);</span>
+<span class="nc" id="L260">            return CompletableFuture.completedFuture(post);</span>
+        }
+    }
+
+    @Override
+    public CompletableFuture&lt;Void&gt; removeSession(final String senderCompId, final String targetCompId,
+                                                 final Principal who, final String reason) {
+<span class="fc" id="L267">        Throwable ingress = inner.validateRemoveSession(senderCompId, targetCompId, who, reason);</span>
+<span class="pc bpc" id="L268" title="1 of 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L269">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="fc" id="L271">        synchronized (inner.writeLock()) {</span>
+<span class="fc" id="L272">            String key = InMemoryMembershipService.sessionKey(senderCompId, targetCompId);</span>
+<span class="fc" id="L273">            Session existing = inner.findSession(senderCompId, targetCompId).orElseThrow(</span>
+<span class="nc" id="L274">                    () -&gt; new IllegalStateException(&quot;session vanished: &quot; + key));</span>
+<span class="pc bpc" id="L275" title="1 of 2 branches missed.">            if (existing.removed()) {</span>
+<span class="nc" id="L276">                return CompletableFuture.completedFuture(null);</span>
+            }
+<span class="fc" id="L278">            Session post = existing.withRemoved(now());</span>
+<span class="fc" id="L279">            publishEntity(AdminCommandType.REMOVE_SESSION, key, post, who, reason);</span>
+<span class="fc" id="L280">            inner.applySessionRemoved(post, who, reason);</span>
+<span class="fc" id="L281">            return CompletableFuture.completedFuture(null);</span>
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Listeners — pass through
+    // ------------------------------------------------------------------
+
+<span class="nc" id="L289">    @Override public void onFirmCreated(final FirmCreatedListener l)       { inner.onFirmCreated(l); }</span>
+<span class="nc" id="L290">    @Override public void onFirmUpdated(final FirmUpdatedListener l)       { inner.onFirmUpdated(l); }</span>
+<span class="nc" id="L291">    @Override public void onFirmSuspended(final FirmSuspendedListener l)   { inner.onFirmSuspended(l); }</span>
+<span class="nc" id="L292">    @Override public void onFirmResumed(final FirmResumedListener l)       { inner.onFirmResumed(l); }</span>
+<span class="nc" id="L293">    @Override public void onAccountCreated(final AccountCreatedListener l) { inner.onAccountCreated(l); }</span>
+<span class="nc" id="L294">    @Override public void onAccountUpdated(final AccountUpdatedListener l) { inner.onAccountUpdated(l); }</span>
+<span class="nc" id="L295">    @Override public void onAccountClosed(final AccountClosedListener l)   { inner.onAccountClosed(l); }</span>
+<span class="nc" id="L296">    @Override public void onSessionAdded(final SessionAddedListener l)     { inner.onSessionAdded(l); }</span>
+<span class="nc" id="L297">    @Override public void onSessionUpdated(final SessionUpdatedListener l) { inner.onSessionUpdated(l); }</span>
+<span class="nc" id="L298">    @Override public void onSessionRemoved(final SessionRemovedListener l) { inner.onSessionRemoved(l); }</span>
+
+    // ------------------------------------------------------------------
+    // internals
+    // ------------------------------------------------------------------
+
+    private void publishEntity(final AdminCommandType commandType, final int entityId,
+                               final Object entity, final Principal principal, final String reason) {
+<span class="fc" id="L306">        publishEntity(commandType, Integer.toString(entityId), entity, principal, reason);</span>
+<span class="fc" id="L307">    }</span>
+
+    private void publishEntity(final AdminCommandType commandType, final String entityKey,
+                               final Object entity, final Principal principal, final String reason) {
+        String json;
+        try {
+<span class="fc" id="L313">            json = mapper.writeValueAsString(entity);</span>
+<span class="nc" id="L314">        } catch (JsonProcessingException ex) {</span>
+<span class="nc" id="L315">            throw new IllegalStateException(</span>
+                    &quot;failed to serialize entity for broadcast&quot;, ex);
+<span class="fc" id="L317">        }</span>
+<span class="fc" id="L318">        AdminBroadcastFrame.Entry entry = new AdminBroadcastFrame.Entry(</span>
+                entityKey,
+                AdminBroadcastFrame.TypeTag.ENTITY_JSON,
+<span class="fc" id="L321">                AdminBroadcastFrame.encodeEntityJson(json));</span>
+<span class="fc" id="L322">        long correlationId = correlationIdCounter.incrementAndGet();</span>
+<span class="fc" id="L323">        long wallClockNanos = System.currentTimeMillis() * 1_000_000L;</span>
+<span class="fc" id="L324">        byte[] scratch = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];</span>
+<span class="fc" id="L325">        int len = AdminBroadcastFrame.encode(</span>
+                scratch,
+<span class="fc" id="L327">                (byte) commandType.wireValue(),</span>
+                correlationId,
+                wallClockNanos,
+<span class="fc" id="L330">                principal.name(),</span>
+<span class="fc" id="L331">                new ArrayList&lt;&gt;(principal.roles()),</span>
+                reason,
+<span class="fc" id="L333">                List.of(entry));</span>
+<span class="fc" id="L334">        broadcast.publish(scratch, 0, len);</span>
+<span class="pc bpc" id="L335" title="1 of 2 branches missed.">        if (log.isDebugEnabled()) {</span>
+<span class="nc" id="L336">            log.debug(&quot;membership.broadcast.publish commandType={} corr={} key={}&quot;,</span>
+<span class="nc" id="L337">                    commandType, correlationId, entityKey);</span>
+        }
+<span class="fc" id="L339">    }</span>
+
+    private static long now() {
+<span class="fc" id="L342">        return System.currentTimeMillis() * 1_000_000L;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

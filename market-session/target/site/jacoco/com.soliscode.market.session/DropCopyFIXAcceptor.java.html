@@ -1,0 +1,224 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DropCopyFIXAcceptor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">DropCopyFIXAcceptor.java</span></div><h1>DropCopyFIXAcceptor.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.MembershipService;
+
+import quickfix.ConfigError;
+import quickfix.DefaultMessageFactory;
+import quickfix.Dictionary;
+import quickfix.FileStoreFactory;
+import quickfix.LogFactory;
+import quickfix.MessageFactory;
+import quickfix.ScreenLogFactory;
+import quickfix.SessionID;
+import quickfix.SessionSettings;
+import quickfix.ThreadedSocketAcceptor;
+import quickfix.mina.acceptor.DynamicAcceptorSessionProvider;
+
+/// Manages the QuickFIX/J `ThreadedSocketAcceptor` lifecycle for the
+/// dedicated drop-copy FIX port (port C).
+///
+/// Mirrors `OrderEntryFIXAcceptor` structurally — this is a pure
+/// lifecycle wrapper. All FIX `quickfix.Application` callbacks are
+/// handled by the shared `MarketAcceptor`, which differentiates
+/// drop-copy sessions by `SessionRegistry.SessionType.DROP_COPY`
+/// in `onLogon` and rejects application messages in `fromApp`.
+///
+/// Phase E.3 of `docs/implementation-gap-plan.md`. Industry
+/// convention (CME, NYSE, NASDAQ, LSE, Eurex, ICE) is to serve drop-copy
+/// sessions on a dedicated port for latency isolation, network segmentation,
+/// and regulatory auditability.
+///
+/// Annotation-free; instantiated by `DropCopyConfiguration` in
+/// market-app.
+public class DropCopyFIXAcceptor {
+
+<span class="nc" id="L45">    private static final Logger log = LoggerFactory.getLogger(DropCopyFIXAcceptor.class);</span>
+
+    private final MarketAcceptor marketAcceptor;
+    private final int port;
+    private final List&lt;SessionConfig&gt; sessions;
+    private final @Nullable String storePath;
+    /// Optional — when present, enables runtime session acceptance via a
+    /// `MembershipAcceptorSessionProvider` installed on the bind address.
+    /// Feature 031 Phase 4.2.
+    private final @Nullable MembershipService membershipService;
+
+    private volatile @Nullable ThreadedSocketAcceptor acceptor;
+
+    /// Creates a drop-copy acceptor for the given port and sessions
+    /// (no runtime-session support).
+    ///
+    /// @param marketAcceptorArg the shared FIX application callback handler
+    /// @param portArg the TCP port to listen on
+    /// @param sessionsArg the configured drop-copy session definitions
+    /// @param storePathArg file-store directory for sequence number persistence; may be `null`
+    public DropCopyFIXAcceptor(
+            final MarketAcceptor marketAcceptorArg,
+            final int portArg,
+            final List&lt;SessionConfig&gt; sessionsArg,
+            final @Nullable String storePathArg) {
+<span class="nc" id="L70">        this(marketAcceptorArg, portArg, sessionsArg, storePathArg, null);</span>
+<span class="nc" id="L71">    }</span>
+
+    /// Creates a drop-copy acceptor with runtime-session support — logons
+    /// for `(SenderCompID, TargetCompID)` pairs not in the static session
+    /// list are accepted when
+    /// `membershipService.findSession(sender, target)` returns a
+    /// non-removed `Session`. Feature 031 Phase 4.2.
+    ///
+    /// @param marketAcceptorArg the shared FIX application callback handler
+    /// @param portArg the TCP port to listen on
+    /// @param sessionsArg the configured drop-copy session definitions
+    /// @param storePathArg file-store directory for sequence number persistence; may be `null`
+    /// @param membershipServiceArg the firm/account/session entity registry;
+    ///        null to disable runtime-session acceptance
+    public DropCopyFIXAcceptor(
+            final MarketAcceptor marketAcceptorArg,
+            final int portArg,
+            final List&lt;SessionConfig&gt; sessionsArg,
+            final @Nullable String storePathArg,
+<span class="nc" id="L90">            final @Nullable MembershipService membershipServiceArg) {</span>
+<span class="nc" id="L91">        this.marketAcceptor = marketAcceptorArg;</span>
+<span class="nc" id="L92">        this.port = portArg;</span>
+<span class="nc" id="L93">        this.sessions = List.copyOf(sessionsArg);</span>
+<span class="nc" id="L94">        this.storePath = storePathArg;</span>
+<span class="nc" id="L95">        this.membershipService = membershipServiceArg;</span>
+<span class="nc" id="L96">    }</span>
+
+    /// Starts the QFJ acceptor on the configured drop-copy port.
+    public void start() {
+<span class="nc bnc" id="L100" title="All 2 branches missed.">        if (sessions.isEmpty()) {</span>
+<span class="nc" id="L101">            log.info(&quot;DropCopyFIXAcceptor: no DROP_COPY sessions configured; skipping start&quot;);</span>
+<span class="nc" id="L102">            return;</span>
+        }
+        try {
+<span class="nc" id="L105">            SessionSettings settings = buildSessionSettings();</span>
+            // FileStore persists seqnums and sent messages so drop-copy clients
+            // can reconnect after a blip and receive missed TCRs via standard
+            // FIX ResendRequest/GapFill. See AC-DC-06.
+<span class="nc" id="L109">            Files.createDirectories(Path.of(storePath));</span>
+<span class="nc" id="L110">            FileStoreFactory storeFactory = new FileStoreFactory(settings);</span>
+<span class="nc" id="L111">            MessageFactory messageFactory = new DefaultMessageFactory();</span>
+<span class="nc" id="L112">            acceptor = new ThreadedSocketAcceptor(</span>
+                    marketAcceptor,
+                    storeFactory,
+                    settings,
+                    messageFactory);
+<span class="nc" id="L117">            installMembershipProvider(settings, storeFactory, messageFactory);</span>
+<span class="nc" id="L118">            acceptor.start();</span>
+<span class="nc" id="L119">            log.info(&quot;DropCopyFIXAcceptor started on port {} with {} session(s), &quot;</span>
+                            + &quot;runtimeSessions={}&quot;,
+<span class="nc bnc" id="L121" title="All 2 branches missed.">                     port, sessions.size(), membershipService != null);</span>
+<span class="nc" id="L122">        } catch (Exception e) {</span>
+<span class="nc" id="L123">            log.error(&quot;Failed to start DropCopyFIXAcceptor: {}&quot;, e.getMessage(), e);</span>
+<span class="nc" id="L124">            throw new RuntimeException(&quot;DropCopyFIXAcceptor startup failed&quot;, e);</span>
+<span class="nc" id="L125">        }</span>
+<span class="nc" id="L126">    }</span>
+
+    /// Phase 4.2 — install a `MembershipAcceptorSessionProvider` for the
+    /// acceptor's bind address. Mirrors `OrderEntryFIXAcceptor`; must be
+    /// called BEFORE `acceptor.start()` so QFJ's `AcceptorIoHandler`
+    /// captures the provider during MINA IoAcceptor construction.
+    private void installMembershipProvider(final SessionSettings settings,
+                                           final FileStoreFactory storeFactory,
+                                           final MessageFactory messageFactory) {
+<span class="nc" id="L135">        ThreadedSocketAcceptor a = this.acceptor;</span>
+<span class="nc bnc" id="L136" title="All 4 branches missed.">        if (a == null || membershipService == null) {</span>
+<span class="nc" id="L137">            return;</span>
+        }
+<span class="nc" id="L139">        SessionID template = new SessionID(&quot;FIX.4.4&quot;, &quot;*&quot;, &quot;*&quot;);</span>
+<span class="nc" id="L140">        LogFactory logFactory = new ScreenLogFactory(settings);</span>
+<span class="nc" id="L141">        DynamicAcceptorSessionProvider dynamic = new DynamicAcceptorSessionProvider(</span>
+                settings, template, marketAcceptor, storeFactory, logFactory, messageFactory);
+<span class="nc" id="L143">        MembershipAcceptorSessionProvider gated = new MembershipAcceptorSessionProvider(</span>
+                membershipService, dynamic);
+<span class="nc" id="L145">        SocketAddress bindAddress = new InetSocketAddress(port);</span>
+<span class="nc" id="L146">        a.setSessionProvider(bindAddress, gated);</span>
+<span class="nc" id="L147">        log.info(&quot;DropCopyFIXAcceptor installed membership session provider on {}&quot;,</span>
+                bindAddress);
+<span class="nc" id="L149">    }</span>
+
+    /// Stops the QFJ acceptor and releases socket resources. Idempotent.
+    public void stop() {
+<span class="nc" id="L153">        ThreadedSocketAcceptor a = this.acceptor;</span>
+<span class="nc bnc" id="L154" title="All 2 branches missed.">        if (a != null) {</span>
+<span class="nc" id="L155">            a.stop();</span>
+<span class="nc" id="L156">            this.acceptor = null;</span>
+<span class="nc" id="L157">            log.info(&quot;DropCopyFIXAcceptor stopped&quot;);</span>
+        }
+<span class="nc" id="L159">    }</span>
+
+    /// Returns the configured TCP port for this acceptor.
+    ///
+    /// @return the port number
+    public int port() {
+<span class="nc" id="L165">        return port;</span>
+    }
+
+    private SessionSettings buildSessionSettings() throws ConfigError {
+<span class="nc" id="L169">        SessionSettings settings = new SessionSettings();</span>
+
+<span class="nc" id="L171">        Dictionary defaults = new Dictionary();</span>
+<span class="nc" id="L172">        defaults.setString(&quot;ConnectionType&quot;, &quot;acceptor&quot;);</span>
+<span class="nc" id="L173">        defaults.setString(&quot;SocketAcceptPort&quot;, String.valueOf(port));</span>
+<span class="nc" id="L174">        defaults.setString(&quot;StartTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L175">        defaults.setString(&quot;EndTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L176">        defaults.setString(&quot;BeginString&quot;, &quot;FIX.4.4&quot;);</span>
+<span class="nc" id="L177">        defaults.setString(&quot;UseDataDictionary&quot;, &quot;N&quot;);</span>
+        // Drop-copy is a compliance channel: seqnums persist across reconnects
+        // so clients can recover missed TradeCaptureReports via standard FIX
+        // ResendRequest/GapFill. FileStore holds outbound messages during
+        // disconnect windows (AC-DC-06).
+<span class="nc" id="L182">        defaults.setString(&quot;ResetOnLogon&quot;, &quot;N&quot;);</span>
+<span class="nc" id="L183">        defaults.setString(&quot;ResetOnDisconnect&quot;, &quot;N&quot;);</span>
+<span class="nc" id="L184">        defaults.setString(&quot;ResetOnLogout&quot;, &quot;N&quot;);</span>
+<span class="nc" id="L185">        defaults.setString(&quot;FileStorePath&quot;, storePath);</span>
+        // Allow rebind of ports lingering in TIME_WAIT after a previous
+        // acceptor stop (see OrderEntryFIXAcceptor for rationale).
+<span class="nc" id="L188">        defaults.setString(&quot;SocketReuseAddress&quot;, &quot;Y&quot;);</span>
+<span class="nc" id="L189">        settings.set(defaults);</span>
+
+<span class="nc bnc" id="L191" title="All 2 branches missed.">        for (SessionConfig session : sessions) {</span>
+<span class="nc" id="L192">            SessionID sessionId = new SessionID(</span>
+                    &quot;FIX.4.4&quot;,
+<span class="nc" id="L194">                    session.senderCompId(),</span>
+<span class="nc" id="L195">                    session.targetCompId());</span>
+<span class="nc" id="L196">            Dictionary sessionDict = new Dictionary();</span>
+<span class="nc" id="L197">            sessionDict.setString(&quot;HeartBtInt&quot;, String.valueOf(session.heartbeatInterval()));</span>
+<span class="nc" id="L198">            settings.set(sessionId, sessionDict);</span>
+<span class="nc" id="L199">            log.debug(&quot;Registered drop-copy FIX session: sender={} target={} heartbeat={}s&quot;,</span>
+<span class="nc" id="L200">                      session.senderCompId(), session.targetCompId(), session.heartbeatInterval());</span>
+<span class="nc" id="L201">        }</span>
+
+<span class="nc bnc" id="L203" title="All 2 branches missed.">        if (membershipService != null) {</span>
+<span class="nc" id="L204">            SessionID templateId = new SessionID(&quot;FIX.4.4&quot;, &quot;*&quot;, &quot;*&quot;);</span>
+<span class="nc" id="L205">            Dictionary templateDict = new Dictionary();</span>
+<span class="nc" id="L206">            templateDict.setString(&quot;HeartBtInt&quot;, &quot;30&quot;);</span>
+<span class="nc" id="L207">            settings.set(templateId, templateDict);</span>
+        }
+
+<span class="nc" id="L210">        return settings;</span>
+    }
+
+    /// FIX session configuration for a single drop copy subscriber.
+    ///
+    /// @param senderCompId the acceptor (server) CompID
+    /// @param targetCompId the subscriber (client) CompID
+    /// @param heartbeatInterval the FIX heartbeat interval in seconds
+<span class="nc" id="L218">    public record SessionConfig(</span>
+            String senderCompId,
+            String targetCompId,
+            int heartbeatInterval
+    ) {}
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

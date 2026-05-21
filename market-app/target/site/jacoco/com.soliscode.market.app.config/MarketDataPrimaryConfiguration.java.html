@@ -1,0 +1,208 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketDataPrimaryConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">MarketDataPrimaryConfiguration.java</span></div><h1>MarketDataPrimaryConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.nio.file.Path;
+import java.util.EnumSet;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
+
+import org.jctools.queues.SpscArrayQueue;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.marketdata.BookChangeConsumer;
+import com.soliscode.market.marketdata.ChronicleRelayChannel;
+import com.soliscode.market.marketdata.DepthCacheEntry;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.DepthCacheUpdater;
+import com.soliscode.market.marketdata.FieldGroup;
+import com.soliscode.market.marketdata.MarketDataLeaseHolder;
+import com.soliscode.market.marketdata.MarketDataPoint;
+import com.soliscode.market.marketdata.MatchingEventBroker;
+import com.soliscode.market.marketdata.RelayChannel;
+import com.soliscode.market.marketdata.RelayMatchingEventPublisher;
+import com.soliscode.market.marketdata.RelayPublisher;
+import com.soliscode.market.matching.BookChangedBuffer;
+import com.soliscode.market.matching.BookChangedBufferPool;
+import com.soliscode.market.matching.BookDeltaBufferPool;
+import com.soliscode.market.matching.MutableBookDelta;
+
+/// T-0110 primary-process wiring (Topology B/C — Chronicle transport).
+///
+/// The primary owns the authoritative `DepthCacheStore`, drains
+/// `BookChanged` and `BookDelta` from the matching layer, and fans them
+/// through a `MatchingEventBroker` whose listener set is
+/// `DepthCacheUpdater` + `RelayMatchingEventPublisher`. The publisher
+/// encodes each event with `MatchingEventCodec` and writes a
+/// `MATCHING_EVENT (0x07)` frame to the relay channel. The primary does
+/// NOT host the FIX market-data acceptor — that lives on the relay tier.
+@Configuration
+@Profile(&quot;topology-b-primary&quot;)
+public class MarketDataPrimaryConfiguration {
+
+    /// Creates the primary-process market-data configuration.
+<span class="nc" id="L53">    public MarketDataPrimaryConfiguration() {}</span>
+
+    /// Creates the primary's local `DepthCacheStore`.
+    @Bean
+    public DepthCacheStore depthCacheStore(final MarketProperties props) {
+<span class="nc bnc" id="L58" title="All 2 branches missed.">        int instrumentCount = props.instruments() != null</span>
+<span class="nc" id="L59">                ? props.instruments().size() : 0;</span>
+<span class="nc" id="L60">        var store = new DepthCacheStore(instrumentCount);</span>
+<span class="nc" id="L61">        Set&lt;FieldGroup&gt; enabledGroups = resolveFieldGroups(props);</span>
+<span class="nc bnc" id="L62" title="All 2 branches missed.">        int depth = props.marketData() != null ? props.marketData().depth() : 10;</span>
+<span class="nc bnc" id="L63" title="All 2 branches missed.">        if (props.instruments() != null) {</span>
+<span class="nc bnc" id="L64" title="All 2 branches missed.">            for (var instrument : props.instruments()) {</span>
+<span class="nc" id="L65">                store.register(instrument.id(),</span>
+<span class="nc" id="L66">                        new DepthCacheEntry(depth, instrument.symbol(), enabledGroups));</span>
+<span class="nc" id="L67">            }</span>
+        }
+<span class="nc" id="L69">        return store;</span>
+    }
+
+    /// Primary-process market-data lease holder.
+    @Bean
+    public MarketDataLeaseHolder marketDataLeaseHolder(
+            final @Qualifier(&quot;marketDataLeaseManager&quot;) LeaseManager leaseManager) {
+<span class="nc" id="L76">        return new MarketDataLeaseHolder(leaseManager);</span>
+    }
+
+    /// Opens the Chronicle Queue as the primary-side writer.
+    @Bean(destroyMethod = &quot;close&quot;)
+    public RelayChannel relayChannel(final MarketProperties props) {
+<span class="nc" id="L82">        var channel = requireChronicleSettings(props);</span>
+<span class="nc" id="L83">        int maxBodyBytes = 4096;</span>
+<span class="nc" id="L84">        return new ChronicleRelayChannel(Path.of(channel.path()),</span>
+<span class="nc" id="L85">                LegacyRollCycles.valueOf(channel.rollCycle()),</span>
+<span class="nc" id="L86">                channel.sourceId(), maxBodyBytes,</span>
+                /*tailFromStart=*/false);
+    }
+
+    /// Wraps the relay channel as a `RelayPublisher`.
+    @Bean
+    public RelayPublisher relayPublisher(final RelayChannel channel) {
+<span class="nc" id="L93">        return new RelayPublisher(channel);</span>
+    }
+
+    /// T-0110 `MatchingEventBroker` for the primary md-process. Registers
+    /// `DepthCacheUpdater` first then `RelayMatchingEventPublisher`.
+    @Bean
+    public MatchingEventBroker matchingEventBroker(
+            final DepthCacheStore depthCacheStore,
+            final RelayPublisher relayPublisher,
+            final MarketDataLeaseHolder leaseHolder,
+            final MarketProperties props) {
+<span class="nc" id="L104">        final MatchingEventBroker broker = new MatchingEventBroker();</span>
+<span class="nc" id="L105">        broker.register(new DepthCacheUpdater(depthCacheStore));</span>
+<span class="nc bnc" id="L106" title="All 2 branches missed.">        int maxDepth = props.marketData() != null ? props.marketData().depth() : 10;</span>
+        MarketProperties.MarketData.Incremental inc =
+<span class="nc bnc" id="L108" title="All 2 branches missed.">                props.marketData() != null</span>
+<span class="nc bnc" id="L109" title="All 2 branches missed.">                        &amp;&amp; props.marketData().incremental() != null</span>
+<span class="nc" id="L110">                ? props.marketData().incremental() : null;</span>
+<span class="nc bnc" id="L111" title="All 4 branches missed.">        int maxDeltaEntries = inc != null &amp;&amp; inc.maxDeltaEntries() &gt; 0</span>
+<span class="nc" id="L112">                ? inc.maxDeltaEntries() : 32;</span>
+<span class="nc" id="L113">        broker.register(new RelayMatchingEventPublisher(</span>
+                relayPublisher, leaseHolder, maxDeltaEntries, maxDepth));
+<span class="nc" id="L115">        return broker;</span>
+    }
+
+    /// T-0111 primary `BookChangeConsumer`. Recycles pooled buffers; the
+    /// matching thread drives the broker via `InstrumentProcessor`.
+    @Bean
+    public BookChangeConsumer bookChangeConsumer(
+            final DepthCacheStore depthCacheStore,
+            final SpscArrayQueue&lt;BookChangedBuffer&gt; bookChangedQueue,
+            final BookChangedBufferPool bookChangedPool,
+            final @Autowired(required = false)
+            SpscArrayQueue&lt;MutableBookDelta&gt; bookDeltaQueue,
+            final @Autowired(required = false)
+            BookDeltaBufferPool bookDeltaPool) {
+
+<span class="nc" id="L130">        Supplier&lt;BookChanged&gt; bookChangedSource = bookChangedQueue::poll;</span>
+<span class="nc" id="L131">        Consumer&lt;Object&gt; bufferReleaser = obj -&gt; {</span>
+<span class="nc bnc" id="L132" title="All 2 branches missed.">            if (obj instanceof BookChangedBuffer buf) {</span>
+<span class="nc" id="L133">                bookChangedPool.release(buf);</span>
+            }
+<span class="nc" id="L135">        };</span>
+
+        Supplier&lt;BookDelta&gt; bookDeltaSource;
+        Consumer&lt;BookDelta&gt; bookDeltaReleaser;
+<span class="nc bnc" id="L139" title="All 4 branches missed.">        if (bookDeltaQueue != null &amp;&amp; bookDeltaPool != null) {</span>
+<span class="nc" id="L140">            final SpscArrayQueue&lt;MutableBookDelta&gt; q = bookDeltaQueue;</span>
+<span class="nc" id="L141">            final BookDeltaBufferPool pool = bookDeltaPool;</span>
+<span class="nc" id="L142">            bookDeltaSource = q::poll;</span>
+<span class="nc" id="L143">            bookDeltaReleaser = event -&gt; {</span>
+<span class="nc bnc" id="L144" title="All 2 branches missed.">                if (event instanceof MutableBookDelta buf) {</span>
+<span class="nc" id="L145">                    pool.release(buf);</span>
+                }
+<span class="nc" id="L147">            };</span>
+<span class="nc" id="L148">        } else {</span>
+<span class="nc" id="L149">            bookDeltaSource = () -&gt; null;</span>
+<span class="nc" id="L150">            bookDeltaReleaser = delta -&gt; { };</span>
+        }
+
+<span class="nc" id="L153">        return new BookChangeConsumer(</span>
+                depthCacheStore,
+                bookChangedSource,
+                bufferReleaser,
+                bookDeltaSource,
+                bookDeltaReleaser,
+                /*sinkQueue=*/null,
+                /*lagMonitor=*/null);
+    }
+
+    /// Starts the primary BookChangeConsumer on a dedicated daemon thread.
+    @Bean
+    public Thread bookChangeConsumerThread(final BookChangeConsumer bookChangeConsumer) {
+<span class="nc" id="L166">        Thread thread = new Thread(bookChangeConsumer::run,</span>
+                &quot;book-change-consumer-primary&quot;);
+<span class="nc" id="L168">        thread.setDaemon(true);</span>
+<span class="nc" id="L169">        thread.start();</span>
+<span class="nc" id="L170">        return thread;</span>
+    }
+
+    // ------------------------------------------------------------------
+    // helpers
+    // ------------------------------------------------------------------
+
+    private static MarketProperties.MarketData.RelayChannel.Chronicle
+            requireChronicleSettings(final MarketProperties props) {
+<span class="nc" id="L179">        MarketProperties.MarketData md = props.marketData();</span>
+<span class="nc bnc" id="L180" title="All 4 branches missed.">        if (md == null || md.relayChannel() == null</span>
+<span class="nc bnc" id="L181" title="All 2 branches missed.">                || md.relayChannel().chronicle() == null) {</span>
+<span class="nc" id="L182">            throw new IllegalStateException(</span>
+                    &quot;topology-b-primary requires market.market-data.relay-channel.&quot;
+                            + &quot;chronicle.{path,rollCycle,sourceId}&quot;);
+        }
+<span class="nc bnc" id="L186" title="All 2 branches missed.">        if (md.relayChannel().mode()</span>
+                != MarketProperties.MarketData.RelayChannel.Mode.CHRONICLE) {
+<span class="nc" id="L188">            throw new IllegalStateException(</span>
+                    &quot;topology-b-primary requires relay-channel.mode=CHRONICLE; got &quot;
+<span class="nc" id="L190">                            + md.relayChannel().mode());</span>
+        }
+<span class="nc" id="L192">        return md.relayChannel().chronicle();</span>
+    }
+
+    private static Set&lt;FieldGroup&gt; resolveFieldGroups(final MarketProperties props) {
+<span class="nc bnc" id="L196" title="All 4 branches missed.">        if (props.marketData() == null || props.marketData().fields() == null</span>
+<span class="nc bnc" id="L197" title="All 2 branches missed.">                || props.marketData().fields().isEmpty()) {</span>
+<span class="nc" id="L198">            return EnumSet.of(FieldGroup.DEPTH);</span>
+        }
+<span class="nc" id="L200">        Set&lt;FieldGroup&gt; groups = EnumSet.copyOf(props.marketData().fields());</span>
+<span class="nc" id="L201">        groups.add(FieldGroup.DEPTH);</span>
+<span class="nc" id="L202">        return groups;</span>
+    }
+
+    @SuppressWarnings(&quot;unused&quot;)
+<span class="nc" id="L206">    private static void ignoreUnusedImport(final MarketDataPoint ignored) { }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

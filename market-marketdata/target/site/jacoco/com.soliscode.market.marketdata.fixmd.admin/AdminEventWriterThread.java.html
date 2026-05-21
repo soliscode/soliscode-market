@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminEventWriterThread.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.fixmd.admin</a> &gt; <span class="el_source">AdminEventWriterThread.java</span></div><h1>AdminEventWriterThread.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata.fixmd.admin;
+
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.LockSupport;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/// Single drain thread (`T19 md-fix-admin-writer`) that pulls drained
+/// [AdminEvent] records from [AdminEventQueue], hands them to the configured
+/// [AdminEventSink], and returns each record to its source pool.
+///
+/// Off the matching dispatch hot path entirely. Parks on an empty queue using
+/// `LockSupport.parkNanos` with a short timeout so shutdown can wake it without a
+/// scheduler dependency.
+public final class AdminEventWriterThread implements Runnable {
+
+    private static final long PARK_NANOS = 1_000_000L;
+
+<span class="fc" id="L23">    private final Logger log = LoggerFactory.getLogger(AdminEventWriterThread.class);</span>
+    private final AdminEventQueue queue;
+    private final AdminEventSink sink;
+    private final Map&lt;String, AdminEventPool&gt; poolByFormatId;
+    private volatile boolean running;
+    private volatile @Nullable Thread worker;
+
+<span class="fc" id="L30">    public AdminEventWriterThread(final AdminEventQueue queueArg, final AdminEventSink sinkArg) {</span>
+<span class="fc" id="L31">        this.queue = Objects.requireNonNull(queueArg, &quot;queue&quot;);</span>
+<span class="fc" id="L32">        this.sink = Objects.requireNonNull(sinkArg, &quot;sink&quot;);</span>
+<span class="fc" id="L33">        this.poolByFormatId = new ConcurrentHashMap&lt;&gt;();</span>
+<span class="fc" id="L34">    }</span>
+
+    /// Registers a per-plugin pool the writer should return events to after publishing.
+    ///
+    /// @param formatId the plugin's `formatId`
+    /// @param pool     the pool owning the events emitted by that plugin's proxy
+    public void registerPool(final String formatId, final AdminEventPool pool) {
+<span class="fc" id="L41">        this.poolByFormatId.put(formatId, pool);</span>
+<span class="fc" id="L42">    }</span>
+
+    /// Starts the drain loop on a new daemon thread named `md-fix-admin-writer`.
+    public void start() {
+<span class="nc bnc" id="L46" title="All 2 branches missed.">        if (running) {</span>
+<span class="nc" id="L47">            return;</span>
+        }
+<span class="nc" id="L49">        running = true;</span>
+<span class="nc" id="L50">        final Thread t = new Thread(this, &quot;md-fix-admin-writer&quot;);</span>
+<span class="nc" id="L51">        t.setDaemon(true);</span>
+<span class="nc" id="L52">        this.worker = t;</span>
+<span class="nc" id="L53">        t.start();</span>
+<span class="nc" id="L54">    }</span>
+
+    /// Signals shutdown and unparks the worker. Idempotent.
+    public void stop() {
+<span class="nc" id="L58">        running = false;</span>
+<span class="nc" id="L59">        final Thread t = worker;</span>
+<span class="nc bnc" id="L60" title="All 2 branches missed.">        if (t != null) {</span>
+<span class="nc" id="L61">            LockSupport.unpark(t);</span>
+        }
+<span class="nc" id="L63">    }</span>
+
+    @Override
+    public void run() {
+<span class="nc bnc" id="L67" title="All 2 branches missed.">        while (running) {</span>
+<span class="nc" id="L68">            final AdminEvent event = queue.poll();</span>
+<span class="nc bnc" id="L69" title="All 2 branches missed.">            if (event == null) {</span>
+<span class="nc" id="L70">                LockSupport.parkNanos(PARK_NANOS);</span>
+<span class="nc" id="L71">                continue;</span>
+            }
+            try {
+<span class="nc" id="L74">                sink.publish(event);</span>
+<span class="nc" id="L75">            } catch (RuntimeException ex) {</span>
+<span class="nc" id="L76">                log.warn(&quot;md-fix-admin-writer: sink threw publishing event for plugin '{}'&quot;,</span>
+<span class="nc" id="L77">                        event.formatId(), ex);</span>
+            } finally {
+<span class="nc" id="L79">                final AdminEventPool pool = poolByFormatId.get(event.formatId());</span>
+<span class="nc bnc" id="L80" title="All 2 branches missed.">                if (pool != null) {</span>
+<span class="nc" id="L81">                    pool.release(event);</span>
+                }
+            }
+<span class="nc" id="L84">        }</span>
+<span class="nc" id="L85">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

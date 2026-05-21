@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>InProcessTransport.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-transport</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.transport.inprocess</a> &gt; <span class="el_source">InProcessTransport.java</span></div><h1>InProcessTransport.java</h1><pre class="source lang-java linenums">package com.soliscode.market.transport.inprocess;
+
+import java.util.Queue;
+import java.util.function.Consumer;
+
+import org.jctools.queues.MpscArrayQueue;
+import org.jctools.queues.SpscArrayQueue;
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.Transport;
+
+/// In-process transport using JCTools lock-free queues. Used exclusively in Topology A.
+/// No codec, no encoding — objects are passed by reference through the queue.
+///
+/// Thread safety:
+///
+///   - `send(C)`: thread-safe for multiple producers (MPSC) or single producer (SPSC),
+///       determined at construction time by `QueueMode`.
+///   - `poll()` / `drain()`: single consumer thread only.
+///
+/// @param &lt;C&gt; command type
+/// @param &lt;E&gt; event type
+public class InProcessTransport&lt;C, E&gt; implements Transport&lt;C, E&gt; {
+
+    /// Queue implementation mode for the command (inbound) queue.
+<span class="fc" id="L26">    public enum QueueMode {</span>
+        /// Multiple-producer, single-consumer queue.
+<span class="fc" id="L28">        MPSC,</span>
+        /// Single-producer, single-consumer queue.
+<span class="fc" id="L30">        SPSC</span>
+    }
+
+    // inbound: producer → consumer
+    private final Queue&lt;C&gt; commandQueue;
+    // outbound: consumer → producer
+    private final Queue&lt;E&gt; eventQueue;
+    private volatile boolean closed;
+
+    /// Creates an in-process transport with the given queue capacity and mode.
+    ///
+    /// @param capacity the queue capacity (must be a power of 2)
+    /// @param commandMode MPSC or SPSC mode for the command queue
+<span class="fc" id="L43">    public InProcessTransport(final int capacity, final QueueMode commandMode) {</span>
+<span class="fc bfc" id="L44" title="All 2 branches covered.">        this.commandQueue = commandMode == QueueMode.MPSC</span>
+<span class="fc" id="L45">            ? new MpscArrayQueue&lt;&gt;(capacity)</span>
+<span class="fc" id="L46">            : new SpscArrayQueue&lt;&gt;(capacity);</span>
+<span class="fc" id="L47">        this.eventQueue = new SpscArrayQueue&lt;&gt;(capacity);</span>
+<span class="fc" id="L48">    }</span>
+
+    @Override
+    public boolean send(final C command) {
+<span class="fc bfc" id="L52" title="All 2 branches covered.">        if (closed) {</span>
+<span class="fc" id="L53">            return false;</span>
+        }
+<span class="fc" id="L55">        return commandQueue.offer(command);</span>
+    }
+
+    @Override
+    public @Nullable E poll() {
+<span class="fc bfc" id="L60" title="All 2 branches covered.">        if (closed) {</span>
+<span class="fc" id="L61">            return null;</span>
+        }
+<span class="fc" id="L63">        return eventQueue.poll();</span>
+    }
+
+    @Override
+    public int drain(final Consumer&lt;E&gt; handler, final int limit) {
+<span class="pc bpc" id="L68" title="1 of 2 branches missed.">        if (closed) {</span>
+<span class="nc" id="L69">            return 0;</span>
+        }
+<span class="fc" id="L71">        int count = 0;</span>
+        E event;
+<span class="fc bfc" id="L73" title="All 4 branches covered.">        while (count &lt; limit &amp;&amp; (event = eventQueue.poll())</span>
+            != null) {
+<span class="fc" id="L75">            handler.accept(event);</span>
+<span class="fc" id="L76">            count++;</span>
+        }
+<span class="fc" id="L78">        return count;</span>
+    }
+
+    @Override
+    public void close() {
+<span class="fc" id="L83">        closed = true;</span>
+<span class="fc" id="L84">    }</span>
+
+    /// Consumer-side method: poll for inbound commands from the producer.
+    ///
+    /// @return the next command, or null if the queue is empty
+    public @Nullable C pollCommand() {
+<span class="fc" id="L90">        return commandQueue.poll();</span>
+    }
+
+    /// Consumer-side method: drain inbound commands up to `limit`.
+    ///
+    /// @param handler the handler to invoke for each command
+    /// @param limit maximum number of commands to drain
+    /// @return the number of commands drained
+    @SuppressWarnings({&quot;unchecked&quot;, &quot;rawtypes&quot;})
+    public int drainCommands(final Consumer handler, final int limit) {
+<span class="nc" id="L100">        int count = 0;</span>
+        Object cmd;
+<span class="nc bnc" id="L102" title="All 4 branches missed.">        while (count &lt; limit &amp;&amp; (cmd = commandQueue.poll()) != null) {</span>
+<span class="nc" id="L103">            handler.accept(cmd);</span>
+<span class="nc" id="L104">            count++;</span>
+        }
+<span class="nc" id="L106">        return count;</span>
+    }
+
+    /// Consumer-side method: send an event back to the producer.
+    ///
+    /// @param event the event to enqueue
+    /// @return true if the event was enqueued, false if full or closed
+    public boolean sendEvent(final E event) {
+<span class="pc bpc" id="L114" title="1 of 2 branches missed.">        if (closed) {</span>
+<span class="nc" id="L115">            return false;</span>
+        }
+<span class="fc" id="L117">        return eventQueue.offer(event);</span>
+    }
+
+    /// Returns true if the transport has been closed.
+    ///
+    /// @return true if closed
+    public boolean isClosed() {
+<span class="nc" id="L124">        return closed;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

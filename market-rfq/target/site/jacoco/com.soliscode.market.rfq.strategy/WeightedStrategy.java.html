@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>WeightedStrategy.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-rfq</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.rfq.strategy</a> &gt; <span class="el_source">WeightedStrategy.java</span></div><h1>WeightedStrategy.java</h1><pre class="source lang-java linenums">package com.soliscode.market.rfq.strategy;
+
+import java.util.List;
+
+import com.soliscode.market.api.Quote;
+import com.soliscode.market.api.QuoteSelectionStrategy;
+import com.soliscode.market.api.Side;
+
+/// Configurable weighted ranking combining price and size.
+/// Score = priceWeight * normalizedPrice + sizeWeight * normalizedSize.
+/// Higher score wins.
+///
+/// Thread safety: stateless after construction. Safe for single-threaded access.
+public class WeightedStrategy implements QuoteSelectionStrategy {
+
+    private final double priceWeight;
+    private final double sizeWeight;
+
+    /// Creates a weighted strategy with the given score weights.
+    ///
+    /// @param priceWeightArg weight applied to normalized price
+    /// @param sizeWeightArg weight applied to normalized size
+<span class="fc" id="L23">    public WeightedStrategy(final double priceWeightArg, final double sizeWeightArg) {</span>
+<span class="fc" id="L24">        this.priceWeight = priceWeightArg;</span>
+<span class="fc" id="L25">        this.sizeWeight = sizeWeightArg;</span>
+<span class="fc" id="L26">    }</span>
+
+    @Override
+    public List&lt;Quote&gt; rank(final List&lt;Quote&gt; quotes, final Side side) {
+<span class="fc bfc" id="L30" title="All 2 branches covered.">        if (quotes.isEmpty()) {</span>
+<span class="fc" id="L31">            return quotes;</span>
+        }
+
+        // Find min/max price for normalization
+<span class="fc" id="L35">        long minPrice = Long.MAX_VALUE;</span>
+<span class="fc" id="L36">        long maxPrice = Long.MIN_VALUE;</span>
+<span class="fc" id="L37">        long minQty = Long.MAX_VALUE;</span>
+<span class="fc" id="L38">        long maxQty = Long.MIN_VALUE;</span>
+
+<span class="fc bfc" id="L40" title="All 2 branches covered.">        for (Quote q : quotes) {</span>
+<span class="pc bpc" id="L41" title="1 of 2 branches missed.">            long price = (side == Side.BUY) ? q.askPrice() : q.bidPrice();</span>
+<span class="fc bfc" id="L42" title="All 2 branches covered.">            if (price &lt; minPrice) {</span>
+<span class="fc" id="L43">                minPrice = price;</span>
+            }
+<span class="fc bfc" id="L45" title="All 2 branches covered.">            if (price &gt; maxPrice) {</span>
+<span class="fc" id="L46">                maxPrice = price;</span>
+            }
+<span class="fc bfc" id="L48" title="All 2 branches covered.">            if (q.quantity() &lt; minQty) {</span>
+<span class="fc" id="L49">                minQty = q.quantity();</span>
+            }
+<span class="fc bfc" id="L51" title="All 2 branches covered.">            if (q.quantity() &gt; maxQty) {</span>
+<span class="fc" id="L52">                maxQty = q.quantity();</span>
+            }
+<span class="fc" id="L54">        }</span>
+
+<span class="fc" id="L56">        final long minP = minPrice;</span>
+<span class="fc" id="L57">        final long maxP = maxPrice;</span>
+<span class="fc" id="L58">        final long minQ = minQty;</span>
+<span class="fc" id="L59">        final long maxQ = maxQty;</span>
+<span class="fc" id="L60">        final long priceRange = maxP - minP;</span>
+<span class="fc" id="L61">        final long qtyRange = maxQ - minQ;</span>
+
+<span class="fc" id="L63">        quotes.sort((a, b) -&gt; {</span>
+<span class="fc" id="L64">            double scoreA = computeScore(a, side, minP, priceRange, minQ, qtyRange);</span>
+<span class="fc" id="L65">            double scoreB = computeScore(b, side, minP, priceRange, minQ, qtyRange);</span>
+<span class="fc" id="L66">            return Double.compare(scoreB, scoreA); // descending (higher score wins)</span>
+        });
+
+<span class="fc" id="L69">        return quotes;</span>
+    }
+
+    private double computeScore(final Quote q, final Side side,
+                                final long minP, final long priceRange,
+                                final long minQ, final long qtyRange) {
+<span class="pc bpc" id="L75" title="1 of 2 branches missed.">        long price = (side == Side.BUY) ? q.askPrice() : q.bidPrice();</span>
+        // For BUY: lower price is better -&gt; invert normalization
+<span class="fc bfc" id="L77" title="All 2 branches covered.">        double normalizedPrice = (priceRange == 0) ? 1.0 :</span>
+<span class="pc bpc" id="L78" title="1 of 2 branches missed.">            (side == Side.BUY)</span>
+<span class="fc" id="L79">                ? 1.0 - (double)(price - minP) / priceRange</span>
+<span class="pc" id="L80">                : (double)(price - minP) / priceRange;</span>
+<span class="fc bfc" id="L81" title="All 2 branches covered.">        double normalizedQty = (qtyRange == 0) ? 1.0 :</span>
+<span class="fc" id="L82">            (double)(q.quantity() - minQ) / qtyRange;</span>
+<span class="fc" id="L83">        return priceWeight * normalizedPrice + sizeWeight * normalizedQty;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

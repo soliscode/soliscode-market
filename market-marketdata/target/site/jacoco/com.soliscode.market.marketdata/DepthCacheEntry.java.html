@@ -1,0 +1,432 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DepthCacheEntry.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">DepthCacheEntry.java</span></div><h1>DepthCacheEntry.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import java.util.Arrays;
+import java.util.Set;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.BookDelta;
+
+/// Pre-allocated depth state for a single instrument.
+///
+/// Arrays are sized to `depth` at construction. All updates
+/// are in-place overwrites — no allocation after startup.
+///
+/// Thread safety: accessed only by the single BookChangeConsumer thread.
+///
+/// The `generation` field is incremented twice per mutator — odd value while
+/// a write is in progress, even when quiescent — implementing the T-0104
+/// seq-lock pattern that lets off-thread readers detect torn reads. Because
+/// the writer is single-threaded by class invariant, a plain `volatile++` is
+/// sufficient; the suppression below acknowledges that ErrorProne's generic
+/// `NonAtomicVolatileUpdate` warning does not apply under this threading
+/// contract.
+@SuppressWarnings(&quot;NonAtomicVolatileUpdate&quot;)
+public class DepthCacheEntry {
+
+    private final int depth;
+    private final String symbol;
+
+    // DEPTH (always present)
+    private int bidCount;
+    private int askCount;
+    private final long[] bidPrices;
+    private final long[] bidQtys;
+    private final long[] askPrices;
+    private final long[] askQtys;
+
+    // ORDER_COUNT (optional)
+    private final int @Nullable [] bidOrderCounts;  // null if ORDER_COUNT disabled
+    private final int @Nullable [] askOrderCounts;  // null if ORDER_COUNT disabled
+
+    // LAST_TRADE (optional)
+    private long lastPx;
+    private long lastQty;
+
+    // TRADING_STATUS (optional)
+    private int tradingStatus;
+
+    // SESSION_STATS (optional)
+    private long highPx;
+    private long lowPx;
+    private long openPx;
+    private long closePx;
+    private long totalVolume;
+
+    /// Latest per-instrument sequence number observed (Feature 026, Rule IMD-06).
+    /// Incremented by both `updateFromBookChanged(BookChanged)` and
+    /// `applyDelta(BookDelta)`; read by `MarketDataFIXAcceptor` to stamp `RptSeq`
+    /// on initial snapshots for incremental subscribers.
+    private long lastSequenceNumber;
+
+    /// Seq-lock generation counter (T-0104). Bracketed odd → even by each
+    /// writer method to allow off-thread readers (`DepthCacheSnapshotProvider`)
+    /// to detect torn reads. Odd value means &quot;write in progress&quot;; even means
+    /// &quot;quiescent&quot;. Readers retry until two volatile reads return the same
+    /// even value bracketing their payload reads. Single writer
+    /// (`BookChangeConsumer` thread) means a plain increment is sufficient.
+    private volatile int generation;
+
+    /// Creates a new depth cache entry for the given instrument.
+    ///
+    /// @param depthArg maximum number of price levels per side
+    /// @param symbolArg the instrument symbol
+    /// @param enabledGroups field groups to enable for this entry
+<span class="fc" id="L76">    public DepthCacheEntry(final int depthArg, final String symbolArg, final Set&lt;FieldGroup&gt; enabledGroups) {</span>
+<span class="fc" id="L77">        this.depth = depthArg;</span>
+<span class="fc" id="L78">        this.symbol = symbolArg;</span>
+<span class="fc" id="L79">        this.bidPrices = new long[depthArg];</span>
+<span class="fc" id="L80">        this.bidQtys = new long[depthArg];</span>
+<span class="fc" id="L81">        this.askPrices = new long[depthArg];</span>
+<span class="fc" id="L82">        this.askQtys = new long[depthArg];</span>
+<span class="fc bfc" id="L83" title="All 2 branches covered.">        this.bidOrderCounts = enabledGroups.contains(FieldGroup.ORDER_COUNT) ? new int[depthArg] : null;</span>
+<span class="fc bfc" id="L84" title="All 2 branches covered.">        this.askOrderCounts = enabledGroups.contains(FieldGroup.ORDER_COUNT) ? new int[depthArg] : null;</span>
+<span class="fc" id="L85">    }</span>
+
+    /// Overwrites depth arrays from a BookChanged event.
+    /// O(depth) copy -- no allocation.
+    ///
+    /// @param event the book-changed event to apply
+    public void updateFromBookChanged(final BookChanged event) {
+<span class="fc" id="L92">        generation++;  // odd: write in progress (T-0104 seq-lock)</span>
+<span class="fc" id="L93">        this.bidCount = event.bidLevelCount();</span>
+<span class="fc" id="L94">        this.askCount = event.askLevelCount();</span>
+<span class="fc bfc" id="L95" title="All 2 branches covered.">        for (int i = 0; i &lt; bidCount; i++) {</span>
+<span class="fc" id="L96">            bidPrices[i] = event.bidPrice(i);</span>
+<span class="fc" id="L97">            bidQtys[i] = event.bidQuantity(i);</span>
+        }
+<span class="fc bfc" id="L99" title="All 2 branches covered.">        for (int i = 0; i &lt; askCount; i++) {</span>
+<span class="fc" id="L100">            askPrices[i] = event.askPrice(i);</span>
+<span class="fc" id="L101">            askQtys[i] = event.askQuantity(i);</span>
+        }
+<span class="fc" id="L103">        long eventSeq = event.sequenceNumber();</span>
+<span class="fc bfc" id="L104" title="All 2 branches covered.">        if (eventSeq &gt; 0) {</span>
+<span class="fc" id="L105">            this.lastSequenceNumber = eventSeq;</span>
+        }
+<span class="fc" id="L107">        generation++;  // even: write complete</span>
+<span class="fc" id="L108">    }</span>
+
+    /// Applies a per-level `BookDelta` event in place (Feature 026, Rule IMD-07).
+    /// Entries are applied in the order they appear in the delta. ADD inserts
+    /// a new level at the appropriate sorted position; MODIFY overwrites the
+    /// quantity at a matching price; DELETE removes the level.
+    ///
+    /// Levels falling outside the published depth window are silently ignored,
+    /// matching the snapshot truncation semantics of `updateFromBookChanged`.
+    ///
+    /// @param delta the per-level delta event to apply
+    public void applyDelta(final BookDelta delta) {
+<span class="fc" id="L120">        generation++;  // odd: write in progress (T-0104 seq-lock)</span>
+<span class="fc" id="L121">        int count = delta.entryCount();</span>
+<span class="fc bfc" id="L122" title="All 2 branches covered.">        for (int i = 0; i &lt; count; i++) {</span>
+<span class="fc" id="L123">            int side = delta.side(i);</span>
+<span class="fc" id="L124">            long price = delta.price(i);</span>
+<span class="fc" id="L125">            long qty = delta.quantity(i);</span>
+<span class="fc" id="L126">            int action = delta.updateAction(i);</span>
+<span class="fc" id="L127">            int ordCnt = delta.orderCount(i);</span>
+<span class="pc bpc" id="L128" title="1 of 4 branches missed.">            switch (action) {</span>
+<span class="fc" id="L129">                case 0 -&gt; applyAdd(side, price, qty, ordCnt);</span>
+<span class="fc" id="L130">                case 1 -&gt; applyModify(side, price, qty, ordCnt);</span>
+<span class="fc" id="L131">                case 2 -&gt; applyDelete(side, price);</span>
+                default -&gt; { /* unknown action: ignore */ }
+            }
+        }
+<span class="fc" id="L135">        this.lastSequenceNumber = delta.sequenceNumber();</span>
+<span class="fc" id="L136">        generation++;  // even: write complete</span>
+<span class="fc" id="L137">    }</span>
+
+    private void applyAdd(final int side, final long price, final long qty, final int ordCnt) {
+<span class="fc bfc" id="L140" title="All 2 branches covered.">        long[] prices = (side == 0) ? bidPrices : askPrices;</span>
+<span class="fc bfc" id="L141" title="All 2 branches covered.">        long[] qtys   = (side == 0) ? bidQtys   : askQtys;</span>
+<span class="fc bfc" id="L142" title="All 2 branches covered.">        int[]  ords   = (side == 0) ? bidOrderCounts : askOrderCounts;</span>
+<span class="fc bfc" id="L143" title="All 2 branches covered.">        int    count  = (side == 0) ? bidCount  : askCount;</span>
+
+<span class="fc" id="L145">        int lo = 0;</span>
+<span class="fc" id="L146">        int hi = count;</span>
+<span class="fc bfc" id="L147" title="All 2 branches covered.">        while (lo &lt; hi) {</span>
+<span class="fc" id="L148">            int mid = (lo + hi) &gt;&gt;&gt; 1;</span>
+<span class="fc bfc" id="L149" title="All 6 branches covered.">            boolean before = (side == 0) ? (prices[mid] &lt; price) : (prices[mid] &gt; price);</span>
+<span class="fc bfc" id="L150" title="All 2 branches covered.">            if (before) {</span>
+<span class="fc" id="L151">                hi = mid;</span>
+            } else {
+<span class="fc" id="L153">                lo = mid + 1;</span>
+            }
+<span class="fc" id="L155">        }</span>
+<span class="fc" id="L156">        int insertAt = lo;</span>
+
+<span class="fc bfc" id="L158" title="All 2 branches covered.">        if (count &lt; depth) {</span>
+<span class="fc" id="L159">            int tail = count - insertAt;</span>
+<span class="fc bfc" id="L160" title="All 2 branches covered.">            if (tail &gt; 0) {</span>
+<span class="fc" id="L161">                System.arraycopy(prices, insertAt, prices, insertAt + 1, tail);</span>
+<span class="fc" id="L162">                System.arraycopy(qtys,   insertAt, qtys,   insertAt + 1, tail);</span>
+<span class="pc bpc" id="L163" title="1 of 2 branches missed.">                if (ords != null) {</span>
+<span class="nc" id="L164">                    System.arraycopy(ords, insertAt, ords, insertAt + 1, tail);</span>
+                }
+            }
+<span class="fc" id="L167">            prices[insertAt] = price;</span>
+<span class="fc" id="L168">            qtys[insertAt] = qty;</span>
+<span class="fc bfc" id="L169" title="All 2 branches covered.">            if (ords != null) {</span>
+<span class="fc" id="L170">                ords[insertAt] = ordCnt;</span>
+            }
+<span class="fc bfc" id="L172" title="All 2 branches covered.">            if (side == 0) {</span>
+<span class="fc" id="L173">                bidCount++;</span>
+            } else {
+<span class="fc" id="L175">                askCount++;</span>
+            }
+<span class="fc bfc" id="L177" title="All 2 branches covered.">        } else if (insertAt &lt; depth) {</span>
+            // Displace the worst level off the bottom of the window.
+<span class="fc" id="L179">            int tail = depth - insertAt - 1;</span>
+<span class="pc bpc" id="L180" title="1 of 2 branches missed.">            if (tail &gt; 0) {</span>
+<span class="nc" id="L181">                System.arraycopy(prices, insertAt, prices, insertAt + 1, tail);</span>
+<span class="nc" id="L182">                System.arraycopy(qtys,   insertAt, qtys,   insertAt + 1, tail);</span>
+<span class="nc bnc" id="L183" title="All 2 branches missed.">                if (ords != null) {</span>
+<span class="nc" id="L184">                    System.arraycopy(ords, insertAt, ords, insertAt + 1, tail);</span>
+                }
+            }
+<span class="fc" id="L187">            prices[insertAt] = price;</span>
+<span class="fc" id="L188">            qtys[insertAt] = qty;</span>
+<span class="pc bpc" id="L189" title="1 of 2 branches missed.">            if (ords != null) {</span>
+<span class="nc" id="L190">                ords[insertAt] = ordCnt;</span>
+            }
+        }
+        // else: insertAt == depth &amp;&amp; count == depth → level is outside
+        // published window; silently ignore, consistent with truncation.
+<span class="fc" id="L195">    }</span>
+
+    private void applyModify(final int side, final long price, final long qty, final int ordCnt) {
+<span class="fc bfc" id="L198" title="All 2 branches covered.">        long[] prices = (side == 0) ? bidPrices : askPrices;</span>
+<span class="fc bfc" id="L199" title="All 2 branches covered.">        long[] qtys   = (side == 0) ? bidQtys   : askQtys;</span>
+<span class="fc bfc" id="L200" title="All 2 branches covered.">        int[]  ords   = (side == 0) ? bidOrderCounts : askOrderCounts;</span>
+<span class="fc bfc" id="L201" title="All 2 branches covered.">        int    count  = (side == 0) ? bidCount  : askCount;</span>
+<span class="fc bfc" id="L202" title="All 2 branches covered.">        for (int i = 0; i &lt; count; i++) {</span>
+<span class="fc bfc" id="L203" title="All 2 branches covered.">            if (prices[i] == price) {</span>
+<span class="fc" id="L204">                qtys[i] = qty;</span>
+<span class="fc bfc" id="L205" title="All 2 branches covered.">                if (ords != null) {</span>
+<span class="fc" id="L206">                    ords[i] = ordCnt;</span>
+                }
+<span class="fc" id="L208">                return;</span>
+            }
+        }
+        // Price not found (below published depth): ignore.
+<span class="fc" id="L212">    }</span>
+
+    private void applyDelete(final int side, final long price) {
+<span class="fc bfc" id="L215" title="All 2 branches covered.">        long[] prices = (side == 0) ? bidPrices : askPrices;</span>
+<span class="fc bfc" id="L216" title="All 2 branches covered.">        long[] qtys   = (side == 0) ? bidQtys   : askQtys;</span>
+<span class="fc bfc" id="L217" title="All 2 branches covered.">        int[]  ords   = (side == 0) ? bidOrderCounts : askOrderCounts;</span>
+<span class="fc bfc" id="L218" title="All 2 branches covered.">        int    count  = (side == 0) ? bidCount  : askCount;</span>
+<span class="pc bpc" id="L219" title="1 of 2 branches missed.">        for (int i = 0; i &lt; count; i++) {</span>
+<span class="pc bpc" id="L220" title="1 of 2 branches missed.">            if (prices[i] == price) {</span>
+<span class="fc" id="L221">                int tail = count - i - 1;</span>
+<span class="pc bpc" id="L222" title="1 of 2 branches missed.">                if (tail &gt; 0) {</span>
+<span class="fc" id="L223">                    System.arraycopy(prices, i + 1, prices, i, tail);</span>
+<span class="fc" id="L224">                    System.arraycopy(qtys,   i + 1, qtys,   i, tail);</span>
+<span class="fc bfc" id="L225" title="All 2 branches covered.">                    if (ords != null) {</span>
+<span class="fc" id="L226">                        System.arraycopy(ords, i + 1, ords, i, tail);</span>
+                    }
+                }
+<span class="fc bfc" id="L229" title="All 2 branches covered.">                if (side == 0) {</span>
+<span class="fc" id="L230">                    bidCount--;</span>
+                } else {
+<span class="fc" id="L232">                    askCount--;</span>
+                }
+<span class="fc" id="L234">                return;</span>
+            }
+        }
+<span class="nc" id="L237">    }</span>
+
+    /// Updates session statistics from a fill event.
+    ///
+    /// @param fillPrice the fill price (scaled long)
+    /// @param fillQty the fill quantity
+    public void updateFromFill(final long fillPrice, final long fillQty) {
+<span class="fc" id="L244">        this.lastPx = fillPrice;</span>
+<span class="fc" id="L245">        this.lastQty = fillQty;</span>
+<span class="fc bfc" id="L246" title="All 2 branches covered.">        if (fillPrice &gt; highPx) {</span>
+<span class="fc" id="L247">            highPx = fillPrice;</span>
+        }
+<span class="fc bfc" id="L249" title="All 4 branches covered.">        if (lowPx == 0 || fillPrice &lt; lowPx) {</span>
+<span class="fc" id="L250">            lowPx = fillPrice;</span>
+        }
+<span class="fc bfc" id="L252" title="All 2 branches covered.">        if (openPx == 0) {</span>
+<span class="fc" id="L253">            openPx = fillPrice;</span>
+        }
+<span class="fc" id="L255">        totalVolume += fillQty;</span>
+<span class="fc" id="L256">    }</span>
+
+    /// Clears all depth state (bid/ask levels and session statistics).
+    /// Used by test reset to restore the entry to its initial empty state.
+    public void clear() {
+<span class="fc" id="L261">        bidCount = 0;</span>
+<span class="fc" id="L262">        askCount = 0;</span>
+<span class="fc" id="L263">        Arrays.fill(bidPrices, 0L);</span>
+<span class="fc" id="L264">        Arrays.fill(bidQtys, 0L);</span>
+<span class="fc" id="L265">        Arrays.fill(askPrices, 0L);</span>
+<span class="fc" id="L266">        Arrays.fill(askQtys, 0L);</span>
+<span class="fc bfc" id="L267" title="All 2 branches covered.">        if (bidOrderCounts != null) {</span>
+<span class="fc" id="L268">            Arrays.fill(bidOrderCounts, 0);</span>
+        }
+<span class="fc bfc" id="L270" title="All 2 branches covered.">        if (askOrderCounts != null) {</span>
+<span class="fc" id="L271">            Arrays.fill(askOrderCounts, 0);</span>
+        }
+<span class="fc" id="L273">        lastPx = 0;</span>
+<span class="fc" id="L274">        lastQty = 0;</span>
+<span class="fc" id="L275">        tradingStatus = 0;</span>
+<span class="fc" id="L276">        highPx = 0;</span>
+<span class="fc" id="L277">        lowPx = 0;</span>
+<span class="fc" id="L278">        openPx = 0;</span>
+<span class="fc" id="L279">        closePx = 0;</span>
+<span class="fc" id="L280">        totalVolume = 0;</span>
+<span class="fc" id="L281">        lastSequenceNumber = 0;</span>
+<span class="fc" id="L282">    }</span>
+
+    /// Returns the most recent per-instrument market-data sequence number
+    /// observed (Feature 026, Rule IMD-06). Used to stamp `RptSeq` on initial
+    /// snapshots for incremental subscribers.
+    ///
+    /// @return the last observed sequence number (0 if no events have been applied)
+    public long lastSequenceNumber() {
+<span class="fc" id="L290">        return lastSequenceNumber;</span>
+    }
+
+    /// Returns the current seq-lock generation (T-0104). Used by
+    /// `DepthCacheSnapshotProvider` (and any future off-thread reader) to
+    /// detect torn reads: read generation → read fields → re-read generation;
+    /// retry if values differ or the generation is odd. A volatile read; never
+    /// blocks the writer.
+    ///
+    /// @return the generation counter; even = quiescent, odd = write in progress
+    public int generation() {
+<span class="fc" id="L301">        return generation;</span>
+    }
+
+    /// Resets session statistics at the start of a new trading session.
+    public void resetSessionStats() {
+<span class="fc" id="L306">        highPx = 0;</span>
+<span class="fc" id="L307">        lowPx = 0;</span>
+<span class="fc" id="L308">        openPx = 0;</span>
+<span class="fc" id="L309">        totalVolume = 0;</span>
+        // closePx carries over from previous session until explicitly set
+<span class="fc" id="L311">    }</span>
+
+    // Accessors
+
+    /// Returns the maximum depth (number of price levels per side).
+    ///
+    /// @return the configured depth
+<span class="fc" id="L318">    public int depth() { return depth; }</span>
+
+    /// Returns the instrument symbol.
+    ///
+    /// @return the symbol string
+<span class="fc" id="L323">    public String symbol() { return symbol; }</span>
+
+    /// Returns the current number of bid levels.
+    ///
+    /// @return bid level count
+<span class="fc" id="L328">    public int bidCount() { return bidCount; }</span>
+
+    /// Returns the current number of ask levels.
+    ///
+    /// @return ask level count
+<span class="fc" id="L333">    public int askCount() { return askCount; }</span>
+
+    /// Returns the bid price at the given level.
+    ///
+    /// @param level the depth level index
+    /// @return the bid price (scaled long)
+<span class="fc" id="L339">    public long bidPrice(final int level) { return bidPrices[level]; }</span>
+
+    /// Returns the bid quantity at the given level.
+    ///
+    /// @param level the depth level index
+    /// @return the bid quantity
+<span class="fc" id="L345">    public long bidQty(final int level) { return bidQtys[level]; }</span>
+
+    /// Returns the ask price at the given level.
+    ///
+    /// @param level the depth level index
+    /// @return the ask price (scaled long)
+<span class="fc" id="L351">    public long askPrice(final int level) { return askPrices[level]; }</span>
+
+    /// Returns the ask quantity at the given level.
+    ///
+    /// @param level the depth level index
+    /// @return the ask quantity
+<span class="fc" id="L357">    public long askQty(final int level) { return askQtys[level]; }</span>
+
+    /// Returns the bid order count at the given level.
+    ///
+    /// @param level the depth level index
+    /// @return the order count, or 0 if order counts are disabled
+    public int bidOrderCount(final int level) {
+<span class="fc bfc" id="L364" title="All 2 branches covered.">        return bidOrderCounts != null ? bidOrderCounts[level] : 0;</span>
+    }
+
+    /// Returns the ask order count at the given level.
+    ///
+    /// @param level the depth level index
+    /// @return the order count, or 0 if order counts are disabled
+    public int askOrderCount(final int level) {
+<span class="fc bfc" id="L372" title="All 2 branches covered.">        return askOrderCounts != null ? askOrderCounts[level] : 0;</span>
+    }
+
+    /// Returns whether order count tracking is enabled.
+    ///
+    /// @return true if order counts are available
+<span class="fc bfc" id="L378" title="All 2 branches covered.">    public boolean hasOrderCounts() { return bidOrderCounts != null; }</span>
+
+    /// Returns the last trade price.
+    ///
+    /// @return the last trade price (scaled long)
+<span class="fc" id="L383">    public long lastPx() { return lastPx; }</span>
+
+    /// Returns the last trade quantity.
+    ///
+    /// @return the last trade quantity
+<span class="fc" id="L388">    public long lastQty() { return lastQty; }</span>
+
+    /// Returns the current trading status code.
+    ///
+    /// @return the trading status
+<span class="fc" id="L393">    public int tradingStatus() { return tradingStatus; }</span>
+
+    /// Sets the trading status code.
+    ///
+    /// @param tradingStatusArg the new trading status
+    public void setTradingStatus(final int tradingStatusArg) {
+<span class="fc" id="L399">        this.tradingStatus = tradingStatusArg;</span>
+<span class="fc" id="L400">    }</span>
+
+    /// Returns the session high price.
+    ///
+    /// @return the high price (scaled long)
+<span class="fc" id="L405">    public long highPx() { return highPx; }</span>
+
+    /// Returns the session low price.
+    ///
+    /// @return the low price (scaled long)
+<span class="fc" id="L410">    public long lowPx() { return lowPx; }</span>
+
+    /// Returns the session opening price.
+    ///
+    /// @return the opening price (scaled long)
+<span class="fc" id="L415">    public long openPx() { return openPx; }</span>
+
+    /// Returns the session closing price.
+    ///
+    /// @return the closing price (scaled long)
+<span class="fc" id="L420">    public long closePx() { return closePx; }</span>
+
+    /// Sets the closing price.
+    ///
+    /// @param closePxArg the closing price (scaled long)
+<span class="fc" id="L425">    public void setClosePx(final long closePxArg) { this.closePx = closePxArg; }</span>
+
+    /// Returns the cumulative session volume.
+    ///
+    /// @return the total volume
+<span class="fc" id="L430">    public long totalVolume() { return totalVolume; }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

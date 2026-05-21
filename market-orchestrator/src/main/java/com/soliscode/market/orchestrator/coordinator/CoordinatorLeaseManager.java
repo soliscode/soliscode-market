@@ -1,0 +1,195 @@
+package com.soliscode.market.orchestrator.coordinator;
+
+import java.time.Duration;
+import java.util.Optional;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.orchestrator.etcd.EtcdCoordinatorLease;
+
+/// Lifecycle wrapper around [EtcdCoordinatorLease].
+///
+/// On [#start()], runs an acquire-loop on a background thread: if the
+/// lease is unclaimed, tries to acquire; on success, starts a renew-loop
+/// that calls `keepAliveOnce` every `ttlSeconds / 3`. The wrapper exposes
+/// [#isActive()] for the rest of the coordinator's code to check whether
+/// it is the authoritative coordinator.
+///
+/// On lease loss (renew fails — partition, GC pause, etcd outage) the
+/// wrapper marks itself inactive, calls the optional [#onLost] callback,
+/// and re-enters the acquire-loop.
+///
+/// **State machine** (also per design.md §3.1):
+///
+/// ```
+///     STANDBY  ── tryAcquire succeeds ──▶  ACTIVE
+///     STANDBY  ◀── tryAcquire fails  ──────────── (keep polling)
+///     ACTIVE   ── keepAlive fails ──▶ STANDBY    (acquire-loop resumes)
+/// ```
+///
+/// Thread safety: [#isActive()] and [#currentHolder()] are safe to call
+/// from any thread; internal state is guarded by atomic / volatile.
+public final class CoordinatorLeaseManager implements AutoCloseable {
+
+    private static final Logger log = LoggerFactory.getLogger(CoordinatorLeaseManager.class);
+
+    private final EtcdCoordinatorLease lease;
+    private final String coordinatorId;
+    private final long ttlSeconds;
+    private final long renewIntervalSeconds;
+    private final long acquirePollIntervalMillis;
+    private final Runnable onAcquired;
+    private final Runnable onLost;
+
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private volatile boolean active = false;
+    private volatile long currentLeaseId = -1L;
+
+    private @Nullable ScheduledExecutorService scheduler;
+    private @Nullable ScheduledFuture<?> renewFuture;
+    private @Nullable Thread acquireThread;
+
+    public CoordinatorLeaseManager(final EtcdCoordinatorLease leaseArg,
+                                     final String coordinatorIdArg,
+                                     final long ttlSecondsArg,
+                                     final Runnable onAcquiredArg,
+                                     final Runnable onLostArg) {
+        this.lease = leaseArg;
+        this.coordinatorId = coordinatorIdArg;
+        this.ttlSeconds = ttlSecondsArg;
+        this.renewIntervalSeconds = Math.max(1, ttlSecondsArg / 3);
+        this.acquirePollIntervalMillis = Math.max(100, ttlSecondsArg * 100L);
+        this.onAcquired = onAcquiredArg;
+        this.onLost = onLostArg;
+    }
+
+    /// Starts the acquire-loop. Returns immediately; readiness is signaled
+    /// via [#isActive()] (poll) or the `onAcquired` callback.
+    public void start() {
+        if (!running.compareAndSet(false, true)) {
+            return;
+        }
+        scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "coordinator-lease-renew-" + coordinatorId);
+            t.setDaemon(true);
+            return t;
+        });
+        acquireThread = new Thread(this::acquireLoop, "coordinator-lease-acquire-" + coordinatorId);
+        acquireThread.setDaemon(true);
+        acquireThread.start();
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public Optional<String> currentHolder() {
+        return lease.currentHolder();
+    }
+
+    public String coordinatorId() {
+        return coordinatorId;
+    }
+
+    @Override
+    public void close() {
+        if (!running.compareAndSet(true, false)) {
+            return;
+        }
+        ScheduledFuture<?> f = renewFuture;
+        if (f != null) {
+            f.cancel(true);
+        }
+        ScheduledExecutorService s = scheduler;
+        if (s != null) {
+            s.shutdownNow();
+        }
+        Thread t = acquireThread;
+        if (t != null) {
+            t.interrupt();
+        }
+        if (active && currentLeaseId >= 0) {
+            lease.revoke(currentLeaseId);
+        }
+        active = false;
+        currentLeaseId = -1L;
+    }
+
+    private void acquireLoop() {
+        while (running.get()) {
+            if (active) {
+                // Already active — renew-loop handles transitions out of
+                // ACTIVE; just sleep until something changes.
+                LockSupport.parkNanos(Duration.ofMillis(acquirePollIntervalMillis).toNanos());
+                continue;
+            }
+            try {
+                Optional<Long> acquired = lease.tryAcquire(coordinatorId);
+                if (acquired.isPresent()) {
+                    currentLeaseId = acquired.get();
+                    active = true;
+                    scheduleRenew();
+                    try {
+                        onAcquired.run();
+                    } catch (RuntimeException e) {
+                        log.warn("onAcquired callback threw: {}", e.getMessage(), e);
+                    }
+                } else {
+                    LockSupport.parkNanos(
+                        Duration.ofMillis(acquirePollIntervalMillis).toNanos());
+                }
+            } catch (RuntimeException e) {
+                log.warn("acquire attempt failed: {}", e.getMessage());
+                LockSupport.parkNanos(
+                    Duration.ofMillis(acquirePollIntervalMillis).toNanos());
+            }
+        }
+    }
+
+    private void scheduleRenew() {
+        ScheduledExecutorService s = scheduler;
+        if (s == null) {
+            return;
+        }
+        renewFuture = s.scheduleAtFixedRate(
+            this::tickRenew, renewIntervalSeconds, renewIntervalSeconds, TimeUnit.SECONDS);
+    }
+
+    private void tickRenew() {
+        long leaseId = currentLeaseId;
+        if (leaseId < 0) {
+            return;
+        }
+        boolean ok;
+        try {
+            ok = lease.keepAliveOnce(leaseId);
+        } catch (RuntimeException e) {
+            log.warn("keepAlive threw: {}", e.getMessage());
+            ok = false;
+        }
+        if (!ok) {
+            log.warn("Coordinator lease lost (leaseId={}); transitioning to STANDBY", leaseId);
+            active = false;
+            currentLeaseId = -1L;
+            ScheduledFuture<?> f = renewFuture;
+            if (f != null) {
+                f.cancel(false);
+            }
+            try {
+                onLost.run();
+            } catch (RuntimeException e) {
+                log.warn("onLost callback threw: {}", e.getMessage(), e);
+            }
+            // Acquire-loop notices active=false on its next iteration and
+            // resumes polling.
+        }
+    }
+}

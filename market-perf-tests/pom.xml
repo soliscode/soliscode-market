@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.soliscode</groupId>
+        <artifactId>market</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>market-perf-tests</artifactId>
+    <packaging>jar</packaging>
+
+    <description>Performance and backpressure tests: JMH micro-benchmarks for the
+        hot path, a sustained-throughput load test, and a backpressure flood test.
+        Excluded from mvn test by default; run via
+        mvn verify -pl market-perf-tests -Dskip.perf.tests=false</description>
+
+    <properties>
+        <skip.perf.tests>true</skip.perf.tests>
+        <jacoco.check.skip>true</jacoco.check.skip>
+        <!-- Benchmark defaults — override any of these with -Dbenchmark.xxx=value -->
+        <benchmark.ops>500</benchmark.ops>
+        <benchmark.warmup>10</benchmark.warmup>
+        <benchmark.duration>30</benchmark.duration>
+        <benchmark.instruments>1</benchmark.instruments>
+        <benchmark.sessions>1</benchmark.sessions>
+        <benchmark.format>json</benchmark.format>
+        <benchmark.output>benchmark-results.json</benchmark.output>
+        <!-- Production-grade JVM config for perf benchmarking. See
+             docs/tech-design/cross-cutting/test-infrastructure.md §7.1. -->
+        <benchmark.heap>4g</benchmark.heap>
+    </properties>
+
+    <dependencies>
+        <!-- JMH benchmark sources (DeltaPathBenchmark lives in src/main/java) -->
+        <dependency>
+            <groupId>org.openjdk.jmh</groupId>
+            <artifactId>jmh-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.openjdk.jmh</groupId>
+            <artifactId>jmh-generator-annprocess</artifactId>
+        </dependency>
+
+        <!-- Market module under test: delta encoding and IoThread dispatch -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-marketdata</artifactId>
+        </dependency>
+
+        <!-- Test infrastructure (compile scope: BenchmarkHarness main class uses FixTestClient) -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-test-support</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.junit.vintage</groupId>
+                    <artifactId>junit-vintage-engine</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <!-- Test assertions -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Logging at test runtime -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-slf4j2-impl</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <!-- Pull in the topology-a* and topology-b* application YAMLs from
+             market-system-tests so the IT classes (which extend
+             `IncrementalTopologyASystemTest` / `IncrementalTopologyBSystemTest`
+             from `market-test-support`, activating profiles
+             `topology-{a,b}` and `topology-{a,b}-incremental`) can resolve
+             their FIX session config. T-0079 added the topology-b variants
+             for the multi-process IPC + persistence perf measurement.
+             Avoids duplicating the YAML in this module. -->
+        <testResources>
+            <testResource>
+                <directory>src/test/resources</directory>
+            </testResource>
+            <testResource>
+                <directory>${project.basedir}/../market-system-tests/src/test/resources</directory>
+                <includes>
+                    <include>application-topology-a.yml</include>
+                    <include>application-topology-a-incremental.yml</include>
+                    <include>application-topology-b.yml</include>
+                    <include>application-topology-b-incremental.yml</include>
+                </includes>
+            </testResource>
+        </testResources>
+        <plugins>
+            <!-- JMH annotation processor wired into the main compile phase so
+                 the generated BenchmarkList / GeneratedBenchmark sources are
+                 produced before the IT test compiler runs. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <release>25</release>
+                    <compilerArgs>
+                        <arg>--enable-preview</arg>
+                    </compilerArgs>
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.openjdk.jmh</groupId>
+                            <artifactId>jmh-generator-annprocess</artifactId>
+                            <version>${jmh.version}</version>
+                        </path>
+                    </annotationProcessorPaths>
+                </configuration>
+            </plugin>
+
+            <!-- Surefire: no plain unit tests in this module. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <skipTests>true</skipTests>
+                </configuration>
+            </plugin>
+            <!-- JaCoCo: benchmarks run in a forked JVM; instrumentation is not meaningful. -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <configuration>
+                    <skip>true</skip>
+                </configuration>
+            </plugin>
+
+            <!-- Failsafe: runs *IT.java during the integration-test phase.
+                 Gated by skip.perf.tests (default: true). -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <skipITs>${skip.perf.tests}</skipITs>
+                    <!-- Fork a fresh JVM per test class so QFJ test-client static
+                         state (SharedClients in IncrementalTopologyASystemTest)
+                         and the QFJ global session registry do not leak across
+                         classes whose Spring context was recreated by
+                         @DirtiesContext(AFTER_CLASS). -->
+                    <forkCount>1</forkCount>
+                    <reuseForks>false</reuseForks>
+                    <argLine>--enable-preview
+                        --sun-misc-unsafe-memory-access=allow
+                        -XX:+EnableDynamicAgentLoading
+                        -Xshare:off
+                        -Xms${benchmark.heap}
+                        -Xmx${benchmark.heap}
+                        -XX:+UseZGC
+                        -XX:+AlwaysPreTouch
+                        -XX:+UseLargePages
+                        --add-opens java.base/jdk.internal.misc=ALL-UNNAMED
+                        --add-opens java.base/sun.nio.ch=ALL-UNNAMED
+                        --add-opens java.base/java.lang.reflect=ALL-UNNAMED
+                        --add-opens java.base/java.lang=ALL-UNNAMED</argLine>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- Builds the runtime classpath into property bench.cp so exec:exec
+                 can reference it explicitly (exec-maven-plugin %classpath does
+                 not expand when executable is set to a full java path).
+                 Bound to initialize so it runs as part of the compile lifecycle. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>build-bench-cp</id>
+                        <phase>initialize</phase>
+                        <goals>
+                            <goal>build-classpath</goal>
+                        </goals>
+                        <configuration>
+                            <outputProperty>bench.cp</outputProperty>
+                            <includeScope>runtime</includeScope>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- Standalone benchmark runner — forks a new JVM with add-opens flags.
+                 Run: mvn -pl market-perf-tests compile exec:exec [-Dbenchmark.ops=1000 ...] -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.1.0</version>
+                <configuration>
+                    <executable>${java.home}/bin/java</executable>
+                    <arguments>
+                        <argument>--enable-preview</argument>
+                        <argument>-Xms${benchmark.heap}</argument>
+                        <argument>-Xmx${benchmark.heap}</argument>
+                        <argument>-XX:+UseZGC</argument>
+                        <argument>-XX:+AlwaysPreTouch</argument>
+                        <argument>-XX:+UseLargePages</argument>
+                        <argument>--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED</argument>
+                        <argument>--add-opens=java.base/sun.nio.ch=ALL-UNNAMED</argument>
+                        <argument>--add-opens=java.base/java.lang.reflect=ALL-UNNAMED</argument>
+                        <argument>--add-opens=java.base/java.lang=ALL-UNNAMED</argument>
+                        <argument>-Dbenchmark.ops=${benchmark.ops}</argument>
+                        <argument>-Dbenchmark.warmup=${benchmark.warmup}</argument>
+                        <argument>-Dbenchmark.duration=${benchmark.duration}</argument>
+                        <argument>-Dbenchmark.instruments=${benchmark.instruments}</argument>
+                        <argument>-Dbenchmark.sessions=${benchmark.sessions}</argument>
+                        <argument>-Dbenchmark.format=${benchmark.format}</argument>
+                        <argument>-Dbenchmark.output=${benchmark.output}</argument>
+                        <argument>-cp</argument>
+                        <argument>${project.build.outputDirectory}:${bench.cp}</argument>
+                        <argument>com.soliscode.market.perf.BenchmarkHarness</argument>
+                    </arguments>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>

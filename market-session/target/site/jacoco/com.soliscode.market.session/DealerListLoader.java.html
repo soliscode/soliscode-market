@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DealerListLoader.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">DealerListLoader.java</span></div><h1>DealerListLoader.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/// Loads per-instrument dealer allowlists for the RFQ engine.
+///
+/// Supports two sources:
+///
+///   - **YAML** — called by `RfqConfiguration` at startup from
+///       `market.instruments[].rfq.dealers` (list of TargetCompIDs).
+///       CompIDs are resolved to integer session IDs via
+///       `SessionRegistry`.
+///   - **JDBC** — called when `market.config.source=JDBC`, reading
+///       from a `rfq_dealer_allowlist` table with columns
+///       `instrument_id INT` and `dealer_comp_id VARCHAR`.
+///
+///
+/// The resulting `DealerRouter` maps instrumentId to an array of
+/// eligible dealer session IDs.
+///
+/// Thread safety: load methods are called once at startup before any
+/// session threads start. The resulting `DealerRouter` is immutable
+/// after construction.
+public final class DealerListLoader {
+
+<span class="fc" id="L37">    private static final Logger log = LoggerFactory.getLogger(DealerListLoader.class);</span>
+
+    /// Dealer IDs start above 0x10000000 (268 million) to avoid collision with
+    /// integer session IDs, which are 16-bit values allocated by `MarketAcceptor`.
+    private static final int DEALER_ID_BASE = 0x10000000;
+
+    private final SessionRegistry sessionRegistry;
+<span class="fc" id="L44">    private final Map&lt;Integer, List&lt;Integer&gt;&gt; instrumentDealerMap = new HashMap&lt;&gt;();</span>
+<span class="fc" id="L45">    private final List&lt;Integer&gt; allDealers = new ArrayList&lt;&gt;();</span>
+
+    /// Per-session dealer ID: maps TargetCompID → stable integer dealer ID.
+    /// Assigned sequentially; independent of firmId so two dealers in the same
+    /// firm get different IDs. Shared with `MarketAcceptor` so logon/logoff
+    /// updates in `idToFixSession` route RFQ broadcasts to the correct session.
+    private final Map&lt;String, Integer&gt; compIdToDealerId;
+<span class="fc" id="L52">    private int dealerIdCounter = DEALER_ID_BASE;</span>
+
+    /// Creates a loader backed by the given participant registry, writing dealer
+    /// IDs to the provided shared map.
+    ///
+    /// @param sessionRegistryArg registry used to validate dealer CompIDs
+    /// @param compIdToDealerIdArg shared map written by this loader and read by
+    ///     `MarketAcceptor` to route RFQ broadcasts at logon time
+    public DealerListLoader(final SessionRegistry sessionRegistryArg,
+<span class="fc" id="L61">                            final Map&lt;String, Integer&gt; compIdToDealerIdArg) {</span>
+<span class="fc" id="L62">        this.sessionRegistry = sessionRegistryArg;</span>
+<span class="fc" id="L63">        this.compIdToDealerId = compIdToDealerIdArg;</span>
+<span class="fc" id="L64">    }</span>
+
+    /// Registers a dealer CompID for an instrument from the YAML config.
+    /// The CompID is resolved to an integer session ID at logon time; for
+    /// startup loading we store the CompID and resolve lazily.
+    ///
+    /// For simplicity in this phase, we store the dealer's firm ID
+    /// (from `SessionRegistry`) as the session ID placeholder.
+    /// The real session ID is assigned at logon and may differ; the
+    /// `DealerRouter` will be refreshed when sessions log on.
+    ///
+    /// @param instrumentId the instrument to associate the dealer with
+    /// @param dealerCompId the dealer's TargetCompID from config
+    public void addDealer(final int instrumentId, final String dealerCompId) {
+<span class="fc bfc" id="L78" title="All 2 branches covered.">        if (sessionRegistry.findByTargetCompId(dealerCompId) == null) {</span>
+<span class="fc" id="L79">            log.warn(&quot;DealerListLoader: unknown dealer CompID '{}' for instrumentId={}&quot;,</span>
+<span class="fc" id="L80">                     dealerCompId, instrumentId);</span>
+<span class="fc" id="L81">            return;</span>
+        }
+        // Assign a unique dealer ID per CompID, independent of firmId.
+        // Two dealers in the same firm get different IDs so RfqResponsePoller
+        // can route broadcasts to the correct individual session.
+<span class="fc" id="L86">        int dealerId = compIdToDealerId.computeIfAbsent(dealerCompId, k -&gt; dealerIdCounter++);</span>
+<span class="fc" id="L87">        instrumentDealerMap.computeIfAbsent(instrumentId, k -&gt; new ArrayList&lt;&gt;())</span>
+<span class="fc" id="L88">                .add(dealerId);</span>
+<span class="fc bfc" id="L89" title="All 2 branches covered.">        if (!allDealers.contains(dealerId)) {</span>
+<span class="fc" id="L90">            allDealers.add(dealerId);</span>
+        }
+<span class="fc" id="L92">    }</span>
+
+    /// Loads dealer lists from JDBC.
+    ///
+    /// @param conn the JDBC connection to read from
+    /// @throws SQLException if the query fails
+    public void loadFromJdbc(final Connection conn) throws SQLException {
+<span class="nc" id="L99">        String sql = &quot;SELECT instrument_id, dealer_comp_id FROM rfq_dealer_allowlist&quot;;</span>
+<span class="nc" id="L100">        try (PreparedStatement ps = conn.prepareStatement(sql);</span>
+<span class="nc" id="L101">                ResultSet rs = ps.executeQuery()) {</span>
+<span class="nc bnc" id="L102" title="All 2 branches missed.">            while (rs.next()) {</span>
+<span class="nc" id="L103">                int instrumentId = rs.getInt(&quot;instrument_id&quot;);</span>
+<span class="nc" id="L104">                String dealerCompId = rs.getString(&quot;dealer_comp_id&quot;);</span>
+<span class="nc" id="L105">                addDealer(instrumentId, dealerCompId);</span>
+<span class="nc" id="L106">            }</span>
+        }
+<span class="nc" id="L108">        log.info(&quot;DealerListLoader: loaded {} instrument-dealer mappings from JDBC&quot;,</span>
+<span class="nc" id="L109">                instrumentDealerMap.values().stream().mapToInt(List::size).sum());</span>
+<span class="nc" id="L110">    }</span>
+
+    /// Returns the per-instrument dealer map (instrumentId to dealer session IDs).
+    /// Used by `RfqConfiguration` to construct a `DealerRouter`.
+    ///
+    /// @return map from instrumentId to array of dealer session IDs
+    public Map&lt;Integer, int[]&gt; buildInstrumentDealerMap() {
+<span class="fc" id="L117">        Map&lt;Integer, int[]&gt; map = new HashMap&lt;&gt;();</span>
+<span class="fc bfc" id="L118" title="All 2 branches covered.">        for (var entry : instrumentDealerMap.entrySet()) {</span>
+<span class="fc" id="L119">            map.put(entry.getKey(), entry.getValue().stream().mapToInt(Integer::intValue).toArray());</span>
+<span class="fc" id="L120">        }</span>
+<span class="fc" id="L121">        return map;</span>
+    }
+
+    /// Returns all known dealer session IDs as a flat array (fallback for
+    /// instruments with no per-instrument allowlist).
+    ///
+    /// @return array of all dealer session IDs
+    public int[] buildAllDealers() {
+<span class="fc" id="L129">        return allDealers.stream().mapToInt(Integer::intValue).toArray();</span>
+    }
+
+    /// Returns the mapping from dealer TargetCompID to stable dealer ID.
+    /// Used by `MarketAcceptor` to maintain dealer entries in `idToFixSession`
+    /// so `RfqResponsePoller` can route broadcasts to the correct session.
+    ///
+    /// @return unmodifiable view of the compId → dealerId map
+    public Map&lt;String, Integer&gt; compIdToDealerId() {
+<span class="fc" id="L138">        return Collections.unmodifiableMap(compIdToDealerId);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

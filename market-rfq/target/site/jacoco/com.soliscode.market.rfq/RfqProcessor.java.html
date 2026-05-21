@@ -1,0 +1,454 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RfqProcessor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-rfq</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.rfq</a> &gt; <span class="el_source">RfqProcessor.java</span></div><h1>RfqProcessor.java</h1><pre class="source lang-java linenums">package com.soliscode.market.rfq;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqSessionState;
+import com.soliscode.market.api.RfqStage;
+
+/// Per-RFQ state machine managing the lifecycle of a single RFQ session.
+///
+/// States: OPEN -&gt; QUOTES_PRESENTED -&gt; NEGOTIATING -&gt; EXECUTED | EXPIRED | CANCELLED
+///
+/// This class is pooled. After reaching a terminal state, `reset()` clears
+/// all fields and the instance is returned to `RfqProcessorPool`.
+///
+/// Thread safety: NOT thread-safe. Single-threaded access guaranteed by
+/// the owning RfqEngine consumer thread.
+public class RfqProcessor {
+
+    private long rfqId;
+    private int requesterSessionId;
+    private int instrumentId;
+    private int side;                         // RfqSide wire value
+    private long requestedQuantity;
+    @SuppressWarnings({ &quot;UnusedVariable&quot;, &quot;unused&quot; }) // reserved for window-close reporting
+    private long windowCloseTimeEpochMs;
+    private @Nullable RfqSessionState state;
+    private int counterTargetDealerSessionId; // 0 when not NEGOTIATING
+    @SuppressWarnings({ &quot;UnusedVariable&quot;, &quot;unused&quot; }) // reserved for negotiation target tracking
+    private long counterTargetQuoteId;        // 0 when not NEGOTIATING
+
+    private final QuoteCollector quoteCollector;
+    private final QuoteTypeEnforcer quoteTypeEnforcer;
+
+    /// Creates a processor with the given dealer capacity and quote type enforcer.
+    ///
+    /// @param maxDealers maximum concurrent dealers per RFQ
+    /// @param quoteTypeEnforcerArg QuoteType validation policy
+<span class="fc" id="L39">    public RfqProcessor(final int maxDealers, final QuoteTypeEnforcer quoteTypeEnforcerArg) {</span>
+<span class="fc" id="L40">        this.quoteCollector = new QuoteCollector(maxDealers);</span>
+<span class="fc" id="L41">        this.quoteTypeEnforcer = quoteTypeEnforcerArg;</span>
+<span class="fc" id="L42">        this.state = null; // uninitialized until open()</span>
+<span class="fc" id="L43">    }</span>
+
+    /// Opens a new RFQ session from a QuoteRequest command.
+    ///
+    /// @param command the QuoteRequest command
+    /// @param dealerRouter resolves eligible dealers
+    /// @param windowManager manages the quote collection window
+    /// @param publisher outbound event publisher
+    public void open(final RfqCommand command, final DealerRouter dealerRouter,
+                     final QuoteWindowManager windowManager, final RfqEventPublisher publisher) {
+<span class="fc" id="L53">        this.rfqId = command.rfqId();</span>
+<span class="fc" id="L54">        this.requesterSessionId = command.sessionId();</span>
+<span class="fc" id="L55">        this.instrumentId = command.instrumentId();</span>
+<span class="fc" id="L56">        this.side = command.side();</span>
+<span class="fc" id="L57">        this.requestedQuantity = command.quantity();</span>
+<span class="fc" id="L58">        this.state = RfqSessionState.OPEN;</span>
+
+<span class="fc" id="L60">        this.windowCloseTimeEpochMs = windowManager.openWindow(rfqId, instrumentId, 0);</span>
+
+<span class="fc" id="L62">        int[] dealers = dealerRouter.resolveEligibleDealers(instrumentId);</span>
+<span class="fc bfc" id="L63" title="All 2 branches covered.">        for (int dealerSessionId : dealers) {</span>
+<span class="fc" id="L64">            publisher.publishQuoteRequestBroadcast(</span>
+                dealerSessionId, rfqId, instrumentId, side, requestedQuantity);
+        }
+<span class="fc" id="L67">    }</span>
+
+    /// Processes an incoming Quote from a dealer.
+    ///
+    /// @param command the Quote command
+    /// @param windowManager manages the quote collection window
+    /// @param publisher outbound event publisher
+    /// @param allowDealerQuoteUpdate whether quote replacement is allowed
+    /// @param quantityMatchingPolicy 0=EXACT, 1=DEALER_QUANTITY, 2=MINIMUM
+    public void onQuote(final RfqCommand command, final QuoteWindowManager windowManager,
+                        final RfqEventPublisher publisher,
+                        final boolean allowDealerQuoteUpdate, final int quantityMatchingPolicy) {
+<span class="pc bpc" id="L79" title="1 of 4 branches missed.">        if (state != RfqSessionState.OPEN &amp;&amp; state != RfqSessionState.NEGOTIATING) {</span>
+<span class="fc" id="L80">            publisher.publishQuoteReject(command.sessionId(), rfqId,</span>
+                &quot;RFQ not accepting quotes&quot;);
+<span class="fc" id="L82">            return;</span>
+        }
+
+<span class="fc" id="L85">        int quoteType = quoteTypeEnforcer.enforceQuoteType(command);</span>
+<span class="fc bfc" id="L86" title="All 2 branches covered.">        if (quoteType &lt; 0) {</span>
+<span class="fc" id="L87">            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,</span>
+<span class="fc" id="L88">                command.quoteId(), 5 /* Rejected */, &quot;QuoteType required&quot;);</span>
+<span class="fc" id="L89">            return;</span>
+        }
+
+<span class="fc bfc" id="L92" title="All 2 branches covered.">        if (!validateQuantityPolicy(command, quantityMatchingPolicy)) {</span>
+<span class="fc" id="L93">            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,</span>
+<span class="fc" id="L94">                command.quoteId(), 5 /* Rejected */,</span>
+                &quot;Quoted quantity must match requested quantity&quot;);
+<span class="fc" id="L96">            return;</span>
+        }
+
+<span class="fc" id="L99">        boolean accepted = quoteCollector.addOrReplace(</span>
+<span class="fc" id="L100">            command.sessionId(), command.quoteId(), command.bidPrice(),</span>
+<span class="fc" id="L101">            command.askPrice(), command.quantity(), quoteType,</span>
+            0 /* validUntilTime from command -- 0 means no expiry */, allowDealerQuoteUpdate);
+
+<span class="pc bpc" id="L104" title="1 of 2 branches missed.">        if (accepted) {</span>
+<span class="fc" id="L105">            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,</span>
+<span class="fc" id="L106">                command.quoteId(), 0 /* Accepted */, null);</span>
+
+<span class="fc" id="L108">            boolean shouldClose = windowManager.onQuoteReceived(rfqId,</span>
+<span class="fc" id="L109">                quoteCollector.tradeableQuoteCount());</span>
+<span class="fc bfc" id="L110" title="All 2 branches covered.">            if (shouldClose) {</span>
+<span class="fc" id="L111">                closeWindow(publisher);</span>
+            }
+<span class="fc" id="L113">        } else {</span>
+<span class="nc" id="L114">            publisher.publishQuoteStatusUpdate(command.sessionId(), rfqId,</span>
+<span class="nc" id="L115">                command.quoteId(), 5 /* Rejected */,</span>
+<span class="nc" id="L116">                quoteCollector.lastRejectReason());</span>
+        }
+<span class="fc" id="L118">    }</span>
+
+    /// Simplified onQuote overload used by `RfqEngine` dispatch.
+    ///
+    /// @param command the Quote command
+    public void onQuote(final RfqCommand command) {
+        // State check only -- RfqEngine dispatches full parameters separately
+<span class="nc bnc" id="L125" title="All 4 branches missed.">        if (state != RfqSessionState.OPEN &amp;&amp; state != RfqSessionState.NEGOTIATING) {</span>
+            // State mismatch -- no action (engine will log)
+        }
+<span class="nc" id="L128">    }</span>
+
+    /// Closes the quote window. Transitions to QUOTES_PRESENTED or EXPIRED.
+    void closeWindow(final RfqEventPublisher publisher) {
+<span class="fc bfc" id="L132" title="All 2 branches covered.">        if (quoteCollector.tradeableQuoteCount() == 0) {</span>
+<span class="fc" id="L133">            this.state = RfqSessionState.EXPIRED;</span>
+<span class="fc" id="L134">            publisher.publishRfqExpired(requesterSessionId, rfqId,</span>
+                &quot;No tradeable quotes received&quot;);
+<span class="fc" id="L136">            notifyAllDealersExpired(publisher);</span>
+<span class="fc" id="L137">            return;</span>
+        }
+<span class="fc" id="L139">        this.state = RfqSessionState.QUOTES_PRESENTED;</span>
+<span class="fc" id="L140">    }</span>
+
+    /// Handles HIT_LIFT from the requester (QuoteResponse with EXEC type).
+    ///
+    /// @param quoteId the quote to execute against
+    /// @param publisher outbound event publisher
+    /// @param filter anonymization filter for dealer identity
+    /// @param reporter trade fill reporter
+    /// @param doneAwayNotification whether to notify losing dealers
+    public void onHitLift(final long quoteId, final RfqEventPublisher publisher,
+                          final AnonymizationFilter filter, final RfqTradeReporter reporter,
+                          final boolean doneAwayNotification) {
+<span class="pc bpc" id="L152" title="3 of 4 branches missed.">        if (state != RfqSessionState.QUOTES_PRESENTED</span>
+                &amp;&amp; state != RfqSessionState.NEGOTIATING) {
+<span class="nc" id="L154">            publisher.publishQuoteReject(requesterSessionId, rfqId,</span>
+                &quot;RFQ not in executable state&quot;);
+<span class="nc" id="L156">            return;</span>
+        }
+
+<span class="fc" id="L159">        QuoteEntry quote = quoteCollector.getByQuoteId(quoteId);</span>
+<span class="pc bpc" id="L160" title="2 of 4 branches missed.">        if (quote == null || !quote.isTradeable()) {</span>
+<span class="nc" id="L161">            publisher.publishQuoteStatusUpdate(requesterSessionId, rfqId,</span>
+                quoteId, 5, &quot;Quote no longer active&quot;);
+<span class="nc" id="L163">            return;</span>
+        }
+
+<span class="pc bpc" id="L166" title="1 of 2 branches missed.">        if (state == RfqSessionState.NEGOTIATING</span>
+<span class="nc bnc" id="L167" title="All 2 branches missed.">                &amp;&amp; quote.dealerSessionId() == counterTargetDealerSessionId) {</span>
+<span class="nc" id="L168">            publisher.publishQuoteReject(requesterSessionId, rfqId,</span>
+                &quot;Cannot hit/lift counter-targeted dealer; await counter response&quot;);
+<span class="nc" id="L170">            return;</span>
+        }
+
+<span class="fc" id="L173">        long execPrice = resolveExecPrice(quote);</span>
+<span class="fc" id="L174">        long execQty = resolveExecQuantity(quote);</span>
+
+<span class="fc" id="L176">        this.state = RfqSessionState.EXECUTED;</span>
+
+<span class="fc" id="L178">        publisher.publishTradeExecuted(requesterSessionId, rfqId, instrumentId,</span>
+            side, execPrice, execQty);
+<span class="fc" id="L180">        int realDealerId = filter.revealIfAllowed(quote.quoteId(),</span>
+<span class="fc" id="L181">            quote.dealerSessionId(), RfqStage.TRADE_EXECUTION);</span>
+<span class="fc" id="L182">        publisher.publishTradeExecuted(realDealerId, rfqId, instrumentId,</span>
+<span class="fc" id="L183">            oppositeSide(side), execPrice, execQty);</span>
+
+<span class="fc" id="L185">        reporter.reportTrade(instrumentId, execPrice, execQty);</span>
+
+<span class="fc" id="L187">        notifyNonWinners(quote.dealerSessionId(), publisher, doneAwayNotification);</span>
+<span class="fc" id="L188">    }</span>
+
+    /// Handles COUNTER from the requester (single-round negotiation).
+    ///
+    /// @param command the counter command
+    /// @param publisher outbound event publisher
+    /// @param allowNegotiation whether negotiation is enabled
+    public void onCounter(final RfqCommand command, final RfqEventPublisher publisher,
+                          final boolean allowNegotiation) {
+<span class="pc bpc" id="L197" title="1 of 2 branches missed.">        if (!allowNegotiation) {</span>
+<span class="nc" id="L198">            publisher.publishQuoteReject(requesterSessionId, rfqId,</span>
+                &quot;Negotiation not enabled&quot;);
+<span class="nc" id="L200">            return;</span>
+        }
+<span class="pc bpc" id="L202" title="1 of 2 branches missed.">        if (state == RfqSessionState.NEGOTIATING) {</span>
+<span class="nc" id="L203">            publisher.publishQuoteReject(requesterSessionId, rfqId,</span>
+                &quot;Counter already outstanding&quot;);
+<span class="nc" id="L205">            return;</span>
+        }
+<span class="pc bpc" id="L207" title="1 of 2 branches missed.">        if (state != RfqSessionState.QUOTES_PRESENTED) {</span>
+<span class="nc" id="L208">            publisher.publishQuoteReject(requesterSessionId, rfqId,</span>
+                &quot;RFQ not in presentable state&quot;);
+<span class="nc" id="L210">            return;</span>
+        }
+
+<span class="fc" id="L213">        long targetQuoteId = command.quoteId();</span>
+<span class="fc" id="L214">        QuoteEntry quote = quoteCollector.getByQuoteId(targetQuoteId);</span>
+<span class="pc bpc" id="L215" title="2 of 4 branches missed.">        if (quote == null || !quote.isTradeable()) {</span>
+<span class="nc" id="L216">            publisher.publishQuoteReject(requesterSessionId, rfqId,</span>
+                &quot;Quote no longer active&quot;);
+<span class="nc" id="L218">            return;</span>
+        }
+
+<span class="pc bpc" id="L221" title="1 of 2 branches missed.">        if (quoteCollector.wasCountered(quote.dealerSessionId())) {</span>
+<span class="nc" id="L222">            publisher.publishQuoteReject(requesterSessionId, rfqId,</span>
+                &quot;Second counter to same dealer not permitted&quot;);
+<span class="nc" id="L224">            return;</span>
+        }
+
+<span class="fc" id="L227">        this.state = RfqSessionState.NEGOTIATING;</span>
+<span class="fc" id="L228">        this.counterTargetDealerSessionId = quote.dealerSessionId();</span>
+<span class="fc" id="L229">        this.counterTargetQuoteId = targetQuoteId;</span>
+
+<span class="fc" id="L231">        publisher.publishCounterReceived(quote.dealerSessionId(), rfqId,</span>
+<span class="fc" id="L232">            targetQuoteId, command.bidPrice(), command.askPrice(), command.quantity());</span>
+
+<span class="fc" id="L234">        quoteCollector.markCountered(quote.dealerSessionId());</span>
+<span class="fc" id="L235">    }</span>
+
+    /// Handles QuoteCancel from the requester. Moves to CANCELLED.
+    ///
+    /// @param publisher outbound event publisher
+    public void onRequesterCancel(final RfqEventPublisher publisher) {
+<span class="pc bpc" id="L241" title="1 of 2 branches missed.">        if (isTerminal()) {</span>
+<span class="nc" id="L242">            return;</span>
+        }
+<span class="fc" id="L244">        this.state = RfqSessionState.CANCELLED;</span>
+<span class="fc" id="L245">        notifyAllDealersExpired(publisher);</span>
+<span class="fc" id="L246">    }</span>
+
+    /// Handles requester PASS. Moves to CANCELLED.
+    ///
+    /// @param publisher outbound event publisher
+    public void onRequesterPass(final RfqEventPublisher publisher) {
+<span class="pc bpc" id="L252" title="1 of 2 branches missed.">        if (isTerminal()) {</span>
+<span class="nc" id="L253">            return;</span>
+        }
+<span class="fc" id="L255">        this.state = RfqSessionState.CANCELLED;</span>
+<span class="fc" id="L256">        notifyAllDealersExpired(publisher);</span>
+<span class="fc" id="L257">    }</span>
+
+    /// Timer-driven window close (idempotent: no-op if not OPEN).
+    ///
+    /// @param publisher outbound event publisher
+    public void onWindowExpired(final RfqEventPublisher publisher) {
+<span class="fc bfc" id="L263" title="All 2 branches covered.">        if (state != RfqSessionState.OPEN) {</span>
+<span class="fc" id="L264">            return;</span>
+        }
+<span class="fc" id="L266">        closeWindow(publisher);</span>
+<span class="fc" id="L267">    }</span>
+
+    /// Timer-driven individual quote expiry.
+    ///
+    /// @param quoteId the expired quote identifier
+    /// @param publisher outbound event publisher
+    public void onQuoteExpired(final long quoteId, final RfqEventPublisher publisher) {
+<span class="fc" id="L274">        QuoteEntry quote = quoteCollector.getByQuoteId(quoteId);</span>
+<span class="pc bpc" id="L275" title="2 of 4 branches missed.">        if (quote == null || !quote.isActive()) {</span>
+<span class="nc" id="L276">            return;</span>
+        }
+<span class="fc" id="L278">        quoteCollector.expireQuote(quoteId);</span>
+<span class="fc" id="L279">        publisher.publishQuoteExpired(quote.dealerSessionId(), rfqId, quoteId);</span>
+
+<span class="pc bpc" id="L281" title="1 of 2 branches missed.">        if (state == RfqSessionState.QUOTES_PRESENTED</span>
+<span class="pc bpc" id="L282" title="1 of 2 branches missed.">                &amp;&amp; quoteCollector.tradeableQuoteCount() == 0) {</span>
+<span class="fc" id="L283">            this.state = RfqSessionState.EXPIRED;</span>
+<span class="fc" id="L284">            publisher.publishRfqExpired(requesterSessionId, rfqId,</span>
+                &quot;All quotes expired&quot;);
+        }
+<span class="fc" id="L287">    }</span>
+
+    /// Selection timeout fired while in QUOTES_PRESENTED (idempotent).
+    ///
+    /// @param publisher outbound event publisher
+    public void onSelectionTimeout(final RfqEventPublisher publisher) {
+<span class="pc bpc" id="L293" title="1 of 2 branches missed.">        if (state != RfqSessionState.QUOTES_PRESENTED) {</span>
+<span class="nc" id="L294">            return;</span>
+        }
+<span class="fc" id="L296">        this.state = RfqSessionState.EXPIRED;</span>
+<span class="fc" id="L297">        publisher.publishRfqExpired(requesterSessionId, rfqId,</span>
+            &quot;Selection timeout expired&quot;);
+<span class="fc" id="L299">        notifyAllDealersExpired(publisher);</span>
+<span class="fc" id="L300">    }</span>
+
+    /// Negotiation timeout fired while in NEGOTIATING (idempotent).
+    ///
+    /// @param publisher outbound event publisher
+    public void onNegotiationTimeout(final RfqEventPublisher publisher) {
+<span class="pc bpc" id="L306" title="1 of 2 branches missed.">        if (state != RfqSessionState.NEGOTIATING) {</span>
+<span class="nc" id="L307">            return;</span>
+        }
+<span class="fc" id="L309">        this.state = RfqSessionState.EXPIRED;</span>
+<span class="fc" id="L310">        publisher.publishRfqExpired(requesterSessionId, rfqId,</span>
+            &quot;Negotiation timeout expired&quot;);
+<span class="fc" id="L312">        publisher.publishRfqExpired(counterTargetDealerSessionId, rfqId,</span>
+            &quot;Negotiation timeout expired&quot;);
+<span class="fc" id="L314">        notifyAllDealersExpired(publisher);</span>
+<span class="fc" id="L315">    }</span>
+
+    /// Handles dealer disconnect (rfq-cancel-on-disconnect=true).
+    ///
+    /// @param dealerSessionId the disconnected dealer's session ID
+    /// @param publisher outbound event publisher
+    public void onDealerWithdrawAll(final int dealerSessionId, final RfqEventPublisher publisher) {
+<span class="nc" id="L322">        quoteCollector.withdrawByDealer(dealerSessionId);</span>
+
+<span class="nc bnc" id="L324" title="All 4 branches missed.">        if (state == RfqSessionState.NEGOTIATING</span>
+                &amp;&amp; dealerSessionId == counterTargetDealerSessionId) {
+<span class="nc" id="L326">            counterTargetDealerSessionId = 0;</span>
+<span class="nc" id="L327">            counterTargetQuoteId = 0;</span>
+<span class="nc bnc" id="L328" title="All 2 branches missed.">            if (quoteCollector.tradeableQuoteCount() &gt; 0) {</span>
+<span class="nc" id="L329">                this.state = RfqSessionState.QUOTES_PRESENTED;</span>
+            } else {
+<span class="nc" id="L331">                this.state = RfqSessionState.EXPIRED;</span>
+<span class="nc" id="L332">                publisher.publishRfqExpired(requesterSessionId, rfqId,</span>
+                    &quot;No tradeable quotes remaining&quot;);
+            }
+<span class="nc bnc" id="L335" title="All 2 branches missed.">        } else if (state == RfqSessionState.QUOTES_PRESENTED</span>
+<span class="nc bnc" id="L336" title="All 2 branches missed.">                &amp;&amp; quoteCollector.tradeableQuoteCount() == 0) {</span>
+<span class="nc" id="L337">            this.state = RfqSessionState.EXPIRED;</span>
+<span class="nc" id="L338">            publisher.publishRfqExpired(requesterSessionId, rfqId,</span>
+                &quot;No tradeable quotes remaining&quot;);
+        }
+<span class="nc" id="L341">    }</span>
+
+    /// Auto-execute against the best tradeable quote (AUTO_BEST mode).
+    ///
+    /// @param selector quote selector for ranking
+    /// @param filter anonymization filter for dealer identity
+    /// @param reporter trade fill reporter
+    public void autoExecuteBest(final QuoteSelector selector,
+                                final AnonymizationFilter filter,
+                                final RfqTradeReporter reporter) {
+<span class="pc bpc" id="L351" title="1 of 2 branches missed.">        if (state != RfqSessionState.QUOTES_PRESENTED) {</span>
+<span class="nc" id="L352">            return;</span>
+        }
+        /// Select best quote and auto-execute
+        /// QuoteSelector returns ranked list; first entry is the best
+<span class="fc" id="L356">        var ranked = selector.selectAndRank(quoteCollector, side);</span>
+<span class="pc bpc" id="L357" title="1 of 2 branches missed.">        if (ranked.isEmpty()) {</span>
+<span class="nc" id="L358">            this.state = RfqSessionState.EXPIRED;</span>
+<span class="nc" id="L359">            return;</span>
+        }
+<span class="fc" id="L361">        var best = ranked.get(0);</span>
+<span class="pc bpc" id="L362" title="1 of 2 branches missed.">        if (!(best instanceof QuoteEntry quote)) {</span>
+<span class="nc" id="L363">            return;</span>
+        }
+
+<span class="fc" id="L366">        long execPrice = resolveExecPrice(quote);</span>
+<span class="fc" id="L367">        long execQty = resolveExecQuantity(quote);</span>
+
+<span class="fc" id="L369">        this.state = RfqSessionState.EXECUTED;</span>
+
+        // Notify both sides -- no publisher available here, delegated to RfqEngine
+<span class="fc" id="L372">        reporter.reportTrade(instrumentId, execPrice, execQty);</span>
+<span class="fc" id="L373">    }</span>
+
+    /// Returns whether this RFQ is in a terminal state.
+    ///
+    /// @return `true` if EXECUTED, EXPIRED, or CANCELLED
+    public boolean isTerminal() {
+<span class="fc bfc" id="L379" title="All 6 branches covered.">        return state == RfqSessionState.EXECUTED</span>
+            || state == RfqSessionState.EXPIRED
+            || state == RfqSessionState.CANCELLED;
+    }
+
+    /// Returns the current session state, or `null` if uninitialized.
+    ///
+    /// @return the current state
+<span class="fc" id="L387">    public @Nullable RfqSessionState state()          { return state; }</span>
+
+    /// Returns the RFQ identifier for this session.
+    ///
+    /// @return the RFQ ID
+<span class="fc" id="L392">    public long rfqId()                     { return rfqId; }</span>
+
+    /// Returns the quote collector for this session.
+    ///
+    /// @return the quote collector
+<span class="fc" id="L397">    QuoteCollector quoteCollector()         { return quoteCollector; }</span>
+
+    /// Resets all fields. Called before returning to pool.
+    public void reset() {
+<span class="fc" id="L401">        this.rfqId = 0;</span>
+<span class="fc" id="L402">        this.requesterSessionId = 0;</span>
+<span class="fc" id="L403">        this.instrumentId = 0;</span>
+<span class="fc" id="L404">        this.side = 0;</span>
+<span class="fc" id="L405">        this.requestedQuantity = 0;</span>
+<span class="fc" id="L406">        this.windowCloseTimeEpochMs = 0;</span>
+<span class="fc" id="L407">        this.state = null;</span>
+<span class="fc" id="L408">        this.counterTargetDealerSessionId = 0;</span>
+<span class="fc" id="L409">        this.counterTargetQuoteId = 0;</span>
+<span class="fc" id="L410">        this.quoteCollector.reset();</span>
+<span class="fc" id="L411">    }</span>
+
+    // --- private helpers ---
+
+    private void notifyAllDealersExpired(final RfqEventPublisher publisher) {
+<span class="fc" id="L416">        quoteCollector.forEachActiveDealer(dealerSessionId -&gt;</span>
+<span class="fc" id="L417">            publisher.publishQuoteStatusExpired(dealerSessionId, rfqId));</span>
+<span class="fc" id="L418">    }</span>
+
+    private void notifyNonWinners(final int winnerSessionId,
+                                  final RfqEventPublisher publisher,
+                                  final boolean doneAwayNotification) {
+<span class="fc" id="L423">        quoteCollector.forEachActiveDealer(dealerSessionId -&gt; {</span>
+<span class="pc bpc" id="L424" title="1 of 2 branches missed.">            if (dealerSessionId != winnerSessionId) {</span>
+<span class="nc bnc" id="L425" title="All 2 branches missed.">                if (doneAwayNotification) {</span>
+<span class="nc" id="L426">                    publisher.publishDoneAway(dealerSessionId, rfqId);</span>
+                } else {
+<span class="nc" id="L428">                    publisher.publishQuoteStatusExpired(dealerSessionId, rfqId);</span>
+                }
+            }
+<span class="fc" id="L431">        });</span>
+<span class="fc" id="L432">    }</span>
+
+    private long resolveExecPrice(final QuoteEntry quote) {
+<span class="pc bpc" id="L435" title="1 of 2 branches missed.">        return (side == 0) ? quote.askPrice() : quote.bidPrice(); // BUY hits ask</span>
+    }
+
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // quote reserved for dealer-quantity and minimum-quantity policies
+    private long resolveExecQuantity(final QuoteEntry quote) {
+<span class="fc" id="L440">        return requestedQuantity;</span>
+    }
+
+    private int oppositeSide(final int sideArg) {
+<span class="pc bpc" id="L444" title="1 of 2 branches missed.">        return (sideArg == 0) ? 1 : 0;</span>
+    }
+
+    private boolean validateQuantityPolicy(final RfqCommand command, final int quantityMatchingPolicy) {
+<span class="fc bfc" id="L448" title="All 2 branches covered.">        if (quantityMatchingPolicy == 0 /* EXACT */) {</span>
+<span class="fc bfc" id="L449" title="All 2 branches covered.">            return command.quantity() == requestedQuantity;</span>
+        }
+<span class="fc" id="L451">        return true; // DEALER_QUANTITY and MINIMUM accept any quantity</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

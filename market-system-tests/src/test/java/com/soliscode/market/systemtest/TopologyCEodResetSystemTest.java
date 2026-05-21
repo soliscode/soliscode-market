@@ -1,0 +1,246 @@
+package com.soliscode.market.systemtest;
+
+import java.time.Duration;
+import java.util.UUID;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.app.config.TestResetService;
+import com.soliscode.market.app.config.TradingScheduler;
+import com.soliscode.market.session.DailyVolumeStore;
+import com.soliscode.market.test.TopologyCRelaySystemTest;
+import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+
+import quickfix.Message;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0015 phase 2 third batch tier 2: Topology-C port of `EodResetSystemTest`.
+/// Drives closing auction + `runEndOfDayReset()` end-to-end across the
+/// Aeron primary↔relay split. The harness `@BeforeEach` reopens the market
+/// after each EOD reset transitions it to CLOSED.
+@Tag("system")
+class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
+
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    /// VLO owned by this test class (T-0015 instrument allocation, id 29
+    /// in `application-topology-c-primary.yml`).
+    private static final String SYMBOL = "VLO";
+    private static final int INSTRUMENT_ID = 29;
+
+    private FixTestClient client2;
+
+    private static TradingScheduler scheduler() {
+        return primaryContext().getBean(TradingScheduler.class);
+    }
+
+    private static DailyVolumeStore dailyVolumeStore() {
+        return primaryContext().getBean(DailyVolumeStore.class);
+    }
+
+    private static TestResetService testResetService() {
+        return primaryContext().getBeanProvider(TestResetService.class).getIfAvailable();
+    }
+
+    @AfterEach
+    void restore() {
+        // Cached client managed by the harness — don't call stop() here.
+        client2 = null;
+        // Matching-side reset, then session-side cache transition.
+        TestResetService reset = testResetService();
+        if (reset != null) {
+            reset.resetAll();
+        }
+        scheduler().transition(INSTRUMENT_ID, TradingState.CONTINUOUS, AuctionSubPhase.NONE);
+        pause(200);
+    }
+
+    /// F-035 / TT-11 — Topology C port: `runEndOfDayReset()` preserves GTC,
+    /// cancels DAY (default `gtc-carry-over=true` from chunk 4).
+    @Test
+    void cancelAllDay_preservesGtcOrders() {
+        String gtcId = uniqueId();
+        Message gtcNos = NewOrderSingleBuilder.create()
+                .clOrdId(gtcId).symbol(SYMBOL).side('1').orderType('2')
+                .quantity("75").price("75").build();
+        gtcNos.setInt(quickfix.field.TimeInForce.FIELD, 1); // GTC
+        orderEntryClient.send(gtcNos);
+        Message gtcAck = orderEntryClient.awaitExecReport(gtcId, TIMEOUT);
+        assertThat(getCharField(gtcAck, 150)).isEqualTo('0');
+
+        String dayId = uniqueId();
+        orderEntryClient.send(NewOrderSingleBuilder.create()
+                .clOrdId(dayId).symbol(SYMBOL).side('1').orderType('2')
+                .quantity("25").price("70").build());
+        Message dayAck = orderEntryClient.awaitExecReport(dayId, TIMEOUT);
+        assertThat(getCharField(dayAck, 150)).isEqualTo('0');
+
+        scheduler().runEndOfDayReset();
+        pause(500);
+
+        // Reopen the venue; bring this instrument back to CONTINUOUS.
+        primaryContext().getBean(
+                com.soliscode.market.session.MarketStateManager.class).open();
+        scheduler().triggerOpeningAuctionCollecting(INSTRUMENT_ID);
+        pause(50);
+        scheduler().triggerOpeningAuctionUncrossing(INSTRUMENT_ID);
+        pause(200);
+
+        client2 = additionalOrderEntryClient("CCLIENT2");
+        pause(200);
+        String sellId = uniqueId();
+        client2.send(NewOrderSingleBuilder.create()
+                .clOrdId(sellId).symbol(SYMBOL).side('2').orderType('2')
+                .quantity("75").price("75").build());
+        client2.awaitExecReport(sellId, TIMEOUT);
+        Message sellFill = client2.awaitExecReport(sellId, TIMEOUT);
+        assertThat(getCharField(sellFill, 150))
+                .as("GTC at 75 should survive EOD reset and fill the crossing sell")
+                .isEqualTo('F');
+    }
+
+    /// AC-EOD-01: GTC orders survive EOD reset; DAY orders are cancelled.
+    /// Verified via post-reset crossing fill of the original GTC.
+    @Test
+    void eodCut_dayOrdersCancelled_gtcSurvive() {
+        String dayId = uniqueId();
+        orderEntryClient.send(NewOrderSingleBuilder.create()
+                .clOrdId(dayId).symbol(SYMBOL).side('1').orderType('2')
+                .quantity("100").price("90").build());
+        Message dayAck = orderEntryClient.awaitExecReport(dayId, TIMEOUT);
+        assertThat(getCharField(dayAck, 150)).isEqualTo('0');
+
+        String gtcId = uniqueId();
+        Message gtcNos = NewOrderSingleBuilder.create()
+                .clOrdId(gtcId).symbol(SYMBOL).side('1').orderType('2')
+                .quantity("50").price("85").build();
+        gtcNos.setInt(quickfix.field.TimeInForce.FIELD, 1); // GTC
+        orderEntryClient.send(gtcNos);
+        Message gtcAck = orderEntryClient.awaitExecReport(gtcId, TIMEOUT);
+        assertThat(getCharField(gtcAck, 150)).isEqualTo('0');
+
+        scheduler().triggerClosingAuctionCollecting(INSTRUMENT_ID);
+        pause(50);
+        scheduler().triggerClosingAuctionUncrossing(INSTRUMENT_ID);
+        pause(200);
+        scheduler().runEndOfDayReset();
+        pause(500);
+
+        // Reopen the venue (EOD reset transitions MarketStateManager to CLOSED).
+        primaryContext().getBean(com.soliscode.market.session.MarketStateManager.class).open();
+
+        // Reopen this instrument for matching.
+        scheduler().triggerOpeningAuctionCollecting(INSTRUMENT_ID);
+        pause(50);
+        scheduler().triggerOpeningAuctionUncrossing(INSTRUMENT_ID);
+        pause(200);
+
+        client2 = additionalOrderEntryClient("CCLIENT2");
+        pause(200);
+        String sellId = uniqueId();
+        client2.send(NewOrderSingleBuilder.create()
+                .clOrdId(sellId).symbol(SYMBOL).side('2').orderType('2')
+                .quantity("50").price("85").build());
+        client2.awaitExecReport(sellId, TIMEOUT); // New ack
+        Message sellFill = client2.awaitExecReport(sellId, TIMEOUT);
+        assertThat(getCharField(sellFill, 150))
+                .as("GTC order should survive EOD reset and fill the crossing sell")
+                .isEqualTo('F');
+    }
+
+    /// AC-EOD-05: closing auction with crossing orders produces fills,
+    /// confirming AuctionManager ran and wrote the closing price.
+    @Test
+    void closingAuction_producesClosingFills() {
+        client2 = additionalOrderEntryClient("CCLIENT2");
+
+        String buyId = uniqueId();
+        orderEntryClient.send(NewOrderSingleBuilder.create()
+                .clOrdId(buyId).symbol(SYMBOL).side('1').orderType('2')
+                .quantity("100").price("100").build());
+        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+
+        scheduler().triggerClosingAuctionCollecting(INSTRUMENT_ID);
+        pause(100);
+
+        String sellId = uniqueId();
+        client2.send(NewOrderSingleBuilder.create()
+                .clOrdId(sellId).symbol(SYMBOL).side('2').orderType('2')
+                .quantity("100").price("100").build());
+        client2.awaitExecReport(sellId, TIMEOUT);
+
+        scheduler().triggerClosingAuctionUncrossing(INSTRUMENT_ID);
+        pause(500);
+
+        Message buyFill = orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        assertThat(getCharField(buyFill, 150))
+                .as("buyer should receive fill from closing auction")
+                .isEqualTo('F');
+
+        Message sellFill = client2.awaitExecReport(sellId, TIMEOUT);
+        assertThat(getCharField(sellFill, 150))
+                .as("seller should receive fill from closing auction")
+                .isEqualTo('F');
+    }
+
+    /// AC-EOD-09: DailyVolumeStore counters are zeroed by EOD reset.
+    @Test
+    void dailyVolumeStoreReset_atResetTime() {
+        client2 = additionalOrderEntryClient("CCLIENT2");
+
+        String sellId = uniqueId();
+        orderEntryClient.send(NewOrderSingleBuilder.create()
+                .clOrdId(sellId).symbol(SYMBOL).side('2').orderType('2')
+                .quantity("100").price("100").build());
+        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+
+        String buyId = uniqueId();
+        client2.send(NewOrderSingleBuilder.create()
+                .clOrdId(buyId).symbol(SYMBOL).side('1').orderType('2')
+                .quantity("100").price("100").build());
+        client2.awaitExecReport(buyId, TIMEOUT);
+        client2.awaitExecReport(buyId, TIMEOUT); // fill
+
+        pause(200);
+
+        assertThat(dailyVolumeStore().size())
+                .as("DailyVolumeStore should have entries after a fill")
+                .isGreaterThan(0);
+
+        scheduler().triggerClosingAuctionCollecting(INSTRUMENT_ID);
+        pause(50);
+        scheduler().triggerClosingAuctionUncrossing(INSTRUMENT_ID);
+        pause(200);
+        scheduler().runEndOfDayReset();
+        pause(200);
+
+        assertThat(dailyVolumeStore().checkLimits(0, INSTRUMENT_ID, 1_000_000L, 1_000_000_000L,
+                1_000_000L, 1_000_000_000L))
+                .as("DailyVolumeStore should pass any limit check after reset (values zeroed)")
+                .isTrue();
+    }
+
+    private static String uniqueId() {
+        return UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    private static char getCharField(final Message msg, final int tag) {
+        try {
+            return msg.getChar(tag);
+        } catch (quickfix.FieldNotFound e) {
+            throw new AssertionError("Field " + tag + " not found in " + msg, e);
+        }
+    }
+
+    private static void pause(final long ms) {
+        long deadline = System.currentTimeMillis() + ms;
+        while (System.currentTimeMillis() < deadline) {
+            java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
+        }
+    }
+}

@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>OrderMassCancelReportBuilder.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">OrderMassCancelReportBuilder.java</span></div><h1>OrderMassCancelReportBuilder.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+
+import org.jspecify.annotations.Nullable;
+
+import quickfix.Message;
+import quickfix.field.ClOrdID;
+import quickfix.field.MassCancelRejectReason;
+import quickfix.field.MassCancelRequestType;
+import quickfix.field.MassCancelResponse;
+import quickfix.field.MsgType;
+import quickfix.field.OrderID;
+import quickfix.field.Symbol;
+import quickfix.field.Text;
+import quickfix.field.TotalAffectedOrders;
+import quickfix.field.TransactTime;
+
+/// Builds `OrderMassCancelReport (35=r)` responses to a participant's
+/// `OrderMassCancelRequest (35=q)`. Per FIX 4.4 §6.5: every 35=q is
+/// answered by exactly one 35=r summarising what happened (per-order
+/// `ExecutionReport` `ExecType=4 (Canceled)` events flow separately on
+/// the same outbound path).
+///
+/// Reuses the existing `Message` construction style from
+/// `ExecutionReportBuilder` — plain `quickfix.Message` with
+/// per-field setters; QFJ rebuilds the envelope (BeginString, MsgType,
+/// SenderCompID, TargetCompID, MsgSeqNum, SendingTime, CheckSum) on
+/// `Session.sendToTarget(...)`.
+///
+/// Thread safety: stateless; safe to share. All inputs are immutable
+/// or owned by the calling thread for the duration of the build.
+public final class OrderMassCancelReportBuilder {
+
+    /// FIX 4.4 `MassCancelResponse` (tag 531) values.
+    public static final char RESPONSE_REJECTED                 = '0';
+    /// Cancelled orders for a single security.
+    public static final char RESPONSE_CANCEL_ORDERS_FOR_SECURITY = '1';
+    /// Cancelled all orders.
+    public static final char RESPONSE_CANCEL_ALL_ORDERS        = '7';
+
+    /// FIX 4.4 `MassCancelRejectReason` (tag 532) values.
+    public static final int REJECT_NOT_SUPPORTED          = 0;
+    /// Invalid or unknown security.
+    public static final int REJECT_INVALID_OR_UNKNOWN_SEC = 1;
+    /// Catch-all.
+    public static final int REJECT_OTHER                  = 99;
+
+    /// Creates a builder. The class is stateless; one instance suffices.
+<span class="fc" id="L51">    public OrderMassCancelReportBuilder() {}</span>
+
+    /// Builds an acknowledgement 35=r reporting the requested scope was
+    /// applied to `affectedOrders` orders.
+    ///
+    /// @param clOrdId            ClOrdID echoed from the inbound 35=q
+    ///                           (FIX 4.4 §6.5 — required on 35=r)
+    /// @param massCancelResponse one of [#RESPONSE_CANCEL_ORDERS_FOR_SECURITY]
+    ///                           or [#RESPONSE_CANCEL_ALL_ORDERS]
+    /// @param affectedOrders     count of orders that were cancelled
+    /// @param symbol             optional echoed symbol; required for
+    ///                           per-security scope
+    /// @return the FIX `OrderMassCancelReport (35=r)` message
+    public Message buildAck(final String clOrdId,
+                            final char massCancelResponse,
+                            final int affectedOrders,
+                            final @Nullable String symbol) {
+<span class="fc" id="L68">        return buildAck(clOrdId, massCancelResponse, affectedOrders, symbol, null);</span>
+    }
+
+    /// Overload that adds a `Text (58)` note to the acknowledgement —
+    /// used by T-0041's `CONFIRMED` semantics when the
+    /// `confirmation-timeout-seconds` deadline fires before all
+    /// per-order ER=4 reports arrive.
+    ///
+    /// @param clOrdId            ClOrdID echoed from the inbound 35=q
+    /// @param massCancelResponse one of [#RESPONSE_CANCEL_ORDERS_FOR_SECURITY]
+    ///                           or [#RESPONSE_CANCEL_ALL_ORDERS]
+    /// @param affectedOrders     count of orders to report
+    /// @param symbol             optional echoed symbol
+    /// @param text               optional `Text (58)` note; emitted
+    ///                           verbatim when non-null
+    /// @return the FIX `OrderMassCancelReport (35=r)` message
+    public Message buildAck(final String clOrdId,
+                            final char massCancelResponse,
+                            final int affectedOrders,
+                            final @Nullable String symbol,
+                            final @Nullable String text) {
+<span class="fc" id="L89">        Message report = baseMessage(clOrdId, requestTypeFromResponse(massCancelResponse), symbol);</span>
+<span class="fc" id="L90">        report.setChar(MassCancelResponse.FIELD, massCancelResponse);</span>
+<span class="fc" id="L91">        report.setInt(TotalAffectedOrders.FIELD, affectedOrders);</span>
+<span class="fc bfc" id="L92" title="All 2 branches covered.">        if (text != null) {</span>
+<span class="fc" id="L93">            report.setString(Text.FIELD, text);</span>
+        }
+<span class="fc" id="L95">        return report;</span>
+    }
+
+    /// Builds a rejection 35=r explaining why the inbound 35=q was not
+    /// honoured.
+    ///
+    /// @param clOrdId             ClOrdID echoed from the inbound 35=q
+    /// @param massCancelRequestType the request scope that was rejected
+    ///                              (echoed back per FIX 4.4 §6.5)
+    /// @param rejectReason        one of [#REJECT_NOT_SUPPORTED],
+    ///                            [#REJECT_INVALID_OR_UNKNOWN_SEC],
+    ///                            or [#REJECT_OTHER]
+    /// @param text                human-readable explanation in tag 58
+    /// @param symbol              optional echoed symbol
+    /// @return the FIX `OrderMassCancelReport (35=r)` reject message
+    public Message buildReject(final String clOrdId,
+                               final char massCancelRequestType,
+                               final int rejectReason,
+                               final String text,
+                               final @Nullable String symbol) {
+<span class="fc" id="L115">        Message report = baseMessage(clOrdId, massCancelRequestType, symbol);</span>
+<span class="fc" id="L116">        report.setChar(MassCancelResponse.FIELD, RESPONSE_REJECTED);</span>
+<span class="fc" id="L117">        report.setInt(MassCancelRejectReason.FIELD, rejectReason);</span>
+<span class="fc" id="L118">        report.setInt(TotalAffectedOrders.FIELD, 0);</span>
+<span class="fc" id="L119">        report.setString(Text.FIELD, text);</span>
+<span class="fc" id="L120">        return report;</span>
+    }
+
+    private static Message baseMessage(final String clOrdId, final char massCancelRequestType,
+                                        final @Nullable String symbol) {
+<span class="fc" id="L125">        Message report = new Message();</span>
+<span class="fc" id="L126">        report.getHeader().setField(new MsgType(&quot;r&quot;));</span>
+        // OrderID (37) is required by FIX 4.4 even on the report; no
+        // single order is being identified, so emit &quot;NONE&quot; per common
+        // venue practice (matches OrderCancelReject behaviour for
+        // unknown-target rejections).
+<span class="fc" id="L131">        report.setString(OrderID.FIELD, &quot;NONE&quot;);</span>
+<span class="fc" id="L132">        report.setString(ClOrdID.FIELD, clOrdId);</span>
+<span class="fc" id="L133">        report.setChar(MassCancelRequestType.FIELD, massCancelRequestType);</span>
+<span class="fc bfc" id="L134" title="All 2 branches covered.">        if (symbol != null) {</span>
+<span class="fc" id="L135">            report.setString(Symbol.FIELD, symbol);</span>
+        }
+<span class="fc" id="L137">        report.setUtcTimeStamp(TransactTime.FIELD, LocalDateTime.now(ZoneOffset.UTC));</span>
+<span class="fc" id="L138">        return report;</span>
+    }
+
+    /// Maps the chosen [MassCancelResponse] back to the corresponding
+    /// `MassCancelRequestType` for the echoed tag 530. The mapping is
+    /// the identity for both currently-supported scopes
+    /// (`CancelOrdersForASecurity = 1`, `CancelAllOrders = 7`).
+    private static char requestTypeFromResponse(final char response) {
+<span class="fc" id="L146">        return response;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

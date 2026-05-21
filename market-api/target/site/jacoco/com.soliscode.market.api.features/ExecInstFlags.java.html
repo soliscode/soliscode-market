@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ExecInstFlags.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api.features</a> &gt; <span class="el_source">ExecInstFlags.java</span></div><h1>ExecInstFlags.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api.features;
+
+import org.jspecify.annotations.Nullable;
+
+/// Bit-mask helper for FIX 4.4 `ExecInst (tag 18)` flags. The full
+/// `ExecInst` value is a space-delimited list of single-character
+/// flags (e.g. `&quot;G E F&quot;` = AON + DNI + DNR). Inside the platform we
+/// represent the parsed set as an `int` bitmask — one bit per known
+/// flag — for allocation-free comparisons on the hot path.
+///
+/// The bit positions correspond to the [ExecInstFeature] enum
+/// constants. New flags added to the enum in future tasks must
+/// extend the bit-mapping table here in lockstep (one bit per flag).
+///
+/// All values in v1 fit in a single byte (6 catalog flags + 2 reserve
+/// bits). The wire-level field is therefore a uint8 on
+/// `MatchingCommand` (added at offset 65 of the SBE schema) and an
+/// `int` in [com.soliscode.market.api.OrderContext] for ergonomic
+/// JVM access.
+public final class ExecInstFlags {
+
+    /// All-Or-None — `G` in FIX tag 18.
+    public static final int AON     = 1 &lt;&lt; 0;
+    /// Participate Don't Initiate — `6` in FIX tag 18.
+    public static final int PDI     = 1 &lt;&lt; 1;
+    /// Do Not Increase — `E` in FIX tag 18.
+    public static final int DNI     = 1 &lt;&lt; 2;
+    /// Do Not Reduce — `F` in FIX tag 18.
+    public static final int DNR     = 1 &lt;&lt; 3;
+    /// Suspend — `S` in FIX tag 18.
+    public static final int SUSPEND = 1 &lt;&lt; 4;
+    /// Cancel If Not Best — `d` in FIX tag 18.
+    public static final int CINB    = 1 &lt;&lt; 5;
+
+    /// Empty mask — no flags set.
+    public static final int NONE = 0;
+
+    private ExecInstFlags() {
+        // utility class
+    }
+
+    /// Returns the bit value for a catalog [ExecInstFeature] constant.
+    /// The returned int is a single-bit mask (`1 &lt;&lt; ordinal`).
+    ///
+    /// @param feature catalog flag
+    /// @return single-bit mask, or 0 if the feature is unrecognised
+    public static int bit(final ExecInstFeature feature) {
+<span class="fc bfc" id="L48" title="All 6 branches covered.">        return switch (feature) {</span>
+<span class="fc" id="L49">            case AON     -&gt; AON;</span>
+<span class="fc" id="L50">            case PDI     -&gt; PDI;</span>
+<span class="fc" id="L51">            case DNI     -&gt; DNI;</span>
+<span class="fc" id="L52">            case DNR     -&gt; DNR;</span>
+<span class="fc" id="L53">            case SUSPEND -&gt; SUSPEND;</span>
+<span class="fc" id="L54">            case CINB    -&gt; CINB;</span>
+        };
+    }
+
+    /// True if `mask` carries the bit for `feature`.
+    ///
+    /// @param mask    parsed flag set
+    /// @param feature catalog flag to test
+    /// @return whether the flag is set in the mask
+    public static boolean has(final int mask, final ExecInstFeature feature) {
+<span class="fc bfc" id="L64" title="All 2 branches covered.">        return (mask &amp; bit(feature)) != 0;</span>
+    }
+
+    /// Parses the FIX `ExecInst` field text (tag 18) into the bit-mask
+    /// representation. The wire format is a space-delimited list of
+    /// single-character flag values (FIX 4.4 §6.5):
+    ///
+    /// ```text
+    ///   ExecInst=&quot;G E F&quot;        // AON + DNI + DNR
+    ///   ExecInst=&quot;6&quot;            // PDI
+    ///   ExecInst=&quot;G&quot;            // AON
+    /// ```
+    ///
+    /// Returns the parsed bitmask. Unrecognised flags produce a
+    /// `null` return — the caller is expected to emit a rejection
+    /// (catalog gate handles disabled flags; truly unknown flags
+    /// should be rejected with `OrdRejReason=11`).
+    ///
+    /// @param raw FIX tag 18 string; may be `null` (yields [#NONE])
+    /// @return parsed bitmask, or `null` if any token is unrecognised
+    public static @Nullable Integer parse(final @Nullable String raw) {
+<span class="fc bfc" id="L85" title="All 4 branches covered.">        if (raw == null || raw.isEmpty()) {</span>
+<span class="fc" id="L86">            return NONE;</span>
+        }
+<span class="fc" id="L88">        int mask = 0;</span>
+        // FIX tag 18 is space-delimited; some venues use single-char no-space.
+        // Walk the chars directly: every non-whitespace char is a single-character
+        // flag token. Two consecutive non-whitespace chars are a multi-character
+        // token, which we reject. Avoids String.split's allocation and
+        // surprising-edge-case semantics.
+<span class="fc" id="L94">        boolean midToken = false;</span>
+<span class="fc bfc" id="L95" title="All 2 branches covered.">        for (int i = 0; i &lt; raw.length(); i++) {</span>
+<span class="fc" id="L96">            char c = raw.charAt(i);</span>
+<span class="fc bfc" id="L97" title="All 2 branches covered.">            if (Character.isWhitespace(c)) {</span>
+<span class="fc" id="L98">                midToken = false;</span>
+<span class="fc" id="L99">                continue;</span>
+            }
+<span class="fc bfc" id="L101" title="All 2 branches covered.">            if (midToken) {</span>
+                // Second non-whitespace char in the same token — multi-character
+                // tokens are not used in FIX 4.4's catalog set.
+<span class="fc" id="L104">                return null;</span>
+            }
+<span class="fc" id="L106">            midToken = true;</span>
+<span class="fc" id="L107">            int bit = bitForFixChar(c);</span>
+<span class="fc bfc" id="L108" title="All 2 branches covered.">            if (bit == 0) {</span>
+<span class="fc" id="L109">                return null;</span>
+            }
+<span class="fc" id="L111">            mask |= bit;</span>
+        }
+<span class="fc" id="L113">        return mask;</span>
+    }
+
+    /// Maps a FIX 4.4 `ExecInst` single-character wire value to its
+    /// bit. Returns 0 for unrecognised characters.
+    ///
+    /// FIX 4.4 §6.5 wire mapping:
+    ///
+    /// - `G` → AON (All Or None)
+    /// - `6` → PDI (Participate Don't Initiate)
+    /// - `E` → DNI (Do Not Increase)
+    /// - `F` → DNR (Do Not Reduce)
+    /// - `S` → SUSPEND (Suspend)
+    /// - `d` → CINB (Cancel If Not Best — venue extension; FIX 4.4
+    ///   reserves `d` per the standard)
+    ///
+    /// @param fixChar single FIX wire character
+    /// @return single-bit mask, or 0 if unrecognised
+    public static int bitForFixChar(final char fixChar) {
+<span class="fc bfc" id="L132" title="All 7 branches covered.">        return switch (fixChar) {</span>
+<span class="fc" id="L133">            case 'G' -&gt; AON;</span>
+<span class="fc" id="L134">            case '6' -&gt; PDI;</span>
+<span class="fc" id="L135">            case 'E' -&gt; DNI;</span>
+<span class="fc" id="L136">            case 'F' -&gt; DNR;</span>
+<span class="fc" id="L137">            case 'S' -&gt; SUSPEND;</span>
+<span class="fc" id="L138">            case 'd' -&gt; CINB;</span>
+<span class="fc" id="L139">            default  -&gt; 0;</span>
+        };
+    }
+
+    /// Encodes a bitmask back to the FIX `ExecInst` wire format
+    /// (space-delimited single-character tokens). Empty mask yields
+    /// the empty string. Used by `ExecutionReportBuilder` and
+    /// `TradeCaptureReportBuilder` to echo the parsed flags back to
+    /// the participant.
+    ///
+    /// @param mask parsed bitmask
+    /// @return space-delimited FIX wire format
+    public static String toFixString(final int mask) {
+<span class="fc bfc" id="L152" title="All 2 branches covered.">        if (mask == NONE) {</span>
+<span class="fc" id="L153">            return &quot;&quot;;</span>
+        }
+<span class="fc" id="L155">        StringBuilder sb = new StringBuilder(11);</span>
+<span class="fc bfc" id="L156" title="All 2 branches covered.">        if ((mask &amp; AON) != 0) {</span>
+<span class="fc" id="L157">            appendFlag(sb, 'G');</span>
+        }
+<span class="fc bfc" id="L159" title="All 2 branches covered.">        if ((mask &amp; PDI) != 0) {</span>
+<span class="fc" id="L160">            appendFlag(sb, '6');</span>
+        }
+<span class="fc bfc" id="L162" title="All 2 branches covered.">        if ((mask &amp; DNI) != 0) {</span>
+<span class="fc" id="L163">            appendFlag(sb, 'E');</span>
+        }
+<span class="fc bfc" id="L165" title="All 2 branches covered.">        if ((mask &amp; DNR) != 0) {</span>
+<span class="fc" id="L166">            appendFlag(sb, 'F');</span>
+        }
+<span class="fc bfc" id="L168" title="All 2 branches covered.">        if ((mask &amp; SUSPEND) != 0) {</span>
+<span class="fc" id="L169">            appendFlag(sb, 'S');</span>
+        }
+<span class="fc bfc" id="L171" title="All 2 branches covered.">        if ((mask &amp; CINB) != 0) {</span>
+<span class="fc" id="L172">            appendFlag(sb, 'd');</span>
+        }
+<span class="fc" id="L174">        return sb.toString();</span>
+    }
+
+    private static void appendFlag(final StringBuilder sb, final char flag) {
+<span class="fc bfc" id="L178" title="All 2 branches covered.">        if (sb.length() &gt; 0) {</span>
+<span class="fc" id="L179">            sb.append(' ');</span>
+        }
+<span class="fc" id="L181">        sb.append(flag);</span>
+<span class="fc" id="L182">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

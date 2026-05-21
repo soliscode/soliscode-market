@@ -1,0 +1,122 @@
+package com.soliscode.market.orchestrator.etcd;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.market.orchestrator.manifest.DeploymentManifest;
+
+import io.etcd.jetcd.ByteSequence;
+import io.etcd.jetcd.Client;
+import io.etcd.jetcd.KeyValue;
+import io.etcd.jetcd.Txn;
+import io.etcd.jetcd.kv.GetResponse;
+import io.etcd.jetcd.kv.TxnResponse;
+import io.etcd.jetcd.op.Cmp;
+import io.etcd.jetcd.op.CmpTarget;
+import io.etcd.jetcd.op.Op;
+import io.etcd.jetcd.options.PutOption;
+
+/// Etcd-backed store for the venue's [DeploymentManifest].
+///
+/// Persists exactly one manifest at a well-known key (default
+/// `/market/orchestrator/manifest`). Updates use CAS on `modRevision`
+/// so two coordinators racing to apply different manifests cannot both
+/// land — only the one whose CAS matches the current revision succeeds.
+///
+/// Mirrors the existing `EtcdHandoffStore` pattern from the T-0081 spike.
+///
+/// **Note:** validation is not the store's responsibility — callers must
+/// invoke [com.soliscode.market.orchestrator.manifest.ManifestValidator]
+/// before write to enforce ADR-027's per-topology rules.
+public final class EtcdManifestStore {
+
+    private static final Logger log = LoggerFactory.getLogger(EtcdManifestStore.class);
+
+    private final Client client;
+    private final ByteSequence key;
+    private final ObjectMapper mapper;
+
+    public EtcdManifestStore(final Client clientArg, final String keyPath) {
+        this.client = clientArg;
+        this.key = ByteSequence.from(keyPath, StandardCharsets.UTF_8);
+        this.mapper = new ObjectMapper();
+    }
+
+    /// Reads the current manifest + its `modRevision`. Returns empty when
+    /// no manifest has been written yet (initial deploy state).
+    public Optional<ManifestWithRevision> read() {
+        try {
+            GetResponse resp = client.getKVClient().get(key).get(5, TimeUnit.SECONDS);
+            if (resp.getKvs().isEmpty()) {
+                return Optional.empty();
+            }
+            KeyValue kv = resp.getKvs().get(0);
+            DeploymentManifest m = mapper.readValue(
+                kv.getValue().getBytes(), DeploymentManifest.class);
+            return Optional.of(new ManifestWithRevision(m, kv.getModRevision()));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("interrupted reading manifest", e);
+        } catch (ExecutionException | TimeoutException | java.io.IOException e) {
+            throw new RuntimeException("failed reading manifest", e);
+        }
+    }
+
+    /// Writes a new manifest conditional on the current revision being
+    /// `expectedModRevision`. Returns the new revision on success or
+    /// empty if the CAS failed (caller re-reads + retries).
+    ///
+    /// Pass `expectedModRevision = 0` for the initial create.
+    public Optional<Long> compareAndWrite(final DeploymentManifest next, final long expectedModRevision) {
+        try {
+            byte[] body = mapper.writeValueAsBytes(next);
+            ByteSequence value = ByteSequence.from(body);
+            Txn txn = client.getKVClient().txn()
+                .If(new Cmp(key, Cmp.Op.EQUAL, CmpTarget.modRevision(expectedModRevision)))
+                .Then(Op.put(key, value, PutOption.DEFAULT));
+            TxnResponse resp = txn.commit().get(5, TimeUnit.SECONDS);
+            if (!resp.isSucceeded()) {
+                return Optional.empty();
+            }
+            long newRev = resp.getHeader().getRevision();
+            log.info("Manifest written: version={} topology={} region={} rev={}",
+                next.version(), next.topology(), next.region(), newRev);
+            return Optional.of(newRev);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("interrupted writing manifest", e);
+        } catch (ExecutionException | TimeoutException | JsonProcessingException e) {
+            throw new RuntimeException("failed writing manifest", e);
+        }
+    }
+
+    /// Test-only: removes the manifest entirely.
+    public void deleteForTest() {
+        try {
+            client.getKVClient().delete(key).get(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException e) {
+            log.warn("delete for test failed: {}", e.getMessage());
+        }
+    }
+
+    /// A manifest paired with the etcd `modRevision` it was read at.
+    /// Callers pass `modRevision()` back into [#compareAndWrite] to
+    /// perform an atomic update.
+    public record ManifestWithRevision(DeploymentManifest manifest, long modRevision) {
+        public static @Nullable ManifestWithRevision orNull(
+                final Optional<ManifestWithRevision> opt) {
+            return opt.orElse(null);
+        }
+    }
+}

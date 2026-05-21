@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ExposureReleaseHandler.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">ExposureReleaseHandler.java</span></div><h1>ExposureReleaseHandler.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import com.soliscode.market.api.MatchingEvent;
+
+/// Releases open-order exposure from `OpenOrderTracker` and
+/// `FirmOpenOrderTracker` when an order reaches a terminal state
+/// (Fill, Cancel, Reject, Expired).
+///
+/// Invoked from `SessionResponsePoller.routeToSession` on the
+/// single response-poller thread, after the event has been routed to the
+/// owning `SessionHandler`. This placement matches the
+/// `TradePairingCoordinator` pattern introduced by Phase A.2 and
+/// avoids adding any new cross-layer dependencies — the session thread
+/// records exposure at order-entry time (via `PreTradeValidator`
+/// step 24), and the poller thread releases it at terminal-event time.
+///
+/// The tracker's `removeOrder` / `removeOrder(firmId, notional)`
+/// are idempotent: calling them for an orderId that was never tracked (e.g.
+/// a rejected order whose exposure was never added because validation
+/// failed at an earlier step) is a harmless no-op. This guarantees that
+/// every event can be forwarded to this handler without a pre-check.
+///
+/// **Thread safety.** NOT thread-safe. Called exclusively from the
+/// poller thread.
+public final class ExposureReleaseHandler {
+
+    private final OpenOrderTracker openOrderTracker;
+    private final FirmOpenOrderTracker firmOpenOrderTracker;
+    private final OrderContextStore orderContextStore;
+
+    /// Creates a handler wired to the given trackers and context store.
+    ///
+    /// @param openOrderTrackerArg per-account open order exposure tracker
+    /// @param firmOpenOrderTrackerArg per-firm open order exposure tracker
+    /// @param orderContextStoreArg store for looking up order context on terminal events
+    public ExposureReleaseHandler(
+            final OpenOrderTracker openOrderTrackerArg,
+            final FirmOpenOrderTracker firmOpenOrderTrackerArg,
+<span class="fc" id="L39">            final OrderContextStore orderContextStoreArg) {</span>
+<span class="fc" id="L40">        this.openOrderTracker = openOrderTrackerArg;</span>
+<span class="fc" id="L41">        this.firmOpenOrderTracker = firmOpenOrderTrackerArg;</span>
+<span class="fc" id="L42">        this.orderContextStore = orderContextStoreArg;</span>
+<span class="fc" id="L43">    }</span>
+
+    /// Called for every `MatchingEvent` drained from the matching
+    /// outbound transport. Only terminal events trigger an exposure release;
+    /// non-terminal events are no-ops.
+    ///
+    /// Terminal event detection: an event is terminal when
+    /// `leavesQuantity == 0` (full fill or cancel) or
+    /// `execType` is `3` (Cancelled), `4` (Rejected),
+    /// or `6` (Expired). Partial fills (`execType == 1`,
+    /// `leavesQuantity &gt; 0`) are NOT terminal — the order still
+    /// rests and its exposure is unchanged.
+    /// @param event the matching event to process
+    public void onEvent(final MatchingEvent event) {
+<span class="fc bfc" id="L57" title="All 2 branches covered.">        if (!isTerminal(event)) {</span>
+<span class="fc" id="L58">            return;</span>
+        }
+<span class="fc" id="L60">        long orderId = event.orderId();</span>
+<span class="fc" id="L61">        openOrderTracker.removeOrder(orderId);</span>
+
+<span class="fc" id="L63">        MutableOrderContext ctx = orderContextStore.get(orderId);</span>
+<span class="pc bpc" id="L64" title="1 of 4 branches missed.">        if (ctx != null &amp;&amp; ctx.firmId() &gt; 0) {</span>
+            /// The notional to release is the original order notional that was
+            /// recorded at entry time. We approximate it from the context's
+            /// price * quantity. The tracker itself stores the exact value that
+            /// was passed to tryAddOrder; for the firm tracker we pass the same
+            /// approximation and the tracker handles the case where the orderId
+            /// was never tracked (no-op).
+<span class="fc" id="L71">            long notional = ctx.price() * ctx.quantity();</span>
+<span class="fc" id="L72">            firmOpenOrderTracker.removeOrder(ctx.firmId(), notional);</span>
+        }
+<span class="fc" id="L74">    }</span>
+
+    private static boolean isTerminal(final MatchingEvent event) {
+<span class="fc" id="L77">        int execType = event.execType();</span>
+        // Cancelled(3), Rejected(4), Expired(6)
+<span class="fc bfc" id="L79" title="All 6 branches covered.">        if (execType == 3 || execType == 4 || execType == 6) {</span>
+<span class="fc" id="L80">            return true;</span>
+        }
+        // Full fill: execType == 2 (Fill) with leavesQuantity == 0
+<span class="pc bpc" id="L83" title="1 of 4 branches missed.">        return execType == 2 &amp;&amp; event.leavesQuantity() == 0;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.soliscode</groupId>
+        <artifactId>market</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>market-container-tests</artifactId>
+    <packaging>jar</packaging>
+
+    <description>
+        Container-based system tests for Topology C using Testcontainers.
+        Skipped by default (skip.container.tests=true). Activate with:
+        mvn verify -pl market-container-tests -Dskip.container.tests=false -am
+    </description>
+
+    <properties>
+        <jacoco.check.skip>true</jacoco.check.skip>
+    </properties>
+
+    <dependencies>
+        <!-- market-app: provided scope so Maven builds the fat JAR before tests run -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-app</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- Shared test infrastructure: FixTestClient, MarketDataTestClient, builders -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-test-support</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Testcontainers core + JUnit 5 integration -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Jackson for Actuator JSON parsing in ContainerReadinessPoller -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- JUnit 5 -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- AssertJ -->
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- SLF4J + Log4j2 (needed for test logging) -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-slf4j2-impl</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Surefire: skip all tests in this module (no unit tests here) -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <skipTests>true</skipTests>
+                </configuration>
+            </plugin>
+
+            <!-- Copy the JaCoCo runtime agent JAR to target/ so ContainerTestBase
+                 can bind-mount it into containers via the jacoco.agent.jar property. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>copy-jacoco-agent</id>
+                        <phase>process-test-resources</phase>
+                        <goals>
+                            <goal>copy</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${skip.container.tests}</skip>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>org.jacoco</groupId>
+                                    <artifactId>org.jacoco.agent</artifactId>
+                                    <version>${jacoco.version}</version>
+                                    <classifier>runtime</classifier>
+                                    <outputDirectory>${project.build.directory}</outputDirectory>
+                                    <destFileName>jacoco-agent.jar</destFileName>
+                                </artifactItem>
+                            </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- Failsafe: runs *ContainerTest.java as integration tests -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <version>${maven.failsafe.plugin.version}</version>
+                <configuration>
+                    <!-- Skip by default; activate with -Dskip.container.tests=false -->
+                    <skipITs>${skip.container.tests}</skipITs>
+                    <includes>
+                        <include>**/*ContainerTest.java</include>
+                    </includes>
+                    <reportsDirectory>${project.build.directory}/failsafe-reports</reportsDirectory>
+                    <argLine>
+                        --enable-preview
+                        --sun-misc-unsafe-memory-access=allow
+                        -XX:+EnableDynamicAgentLoading
+                        -Xshare:off
+                        --add-exports java.base/jdk.internal.ref=ALL-UNNAMED
+                        --add-opens java.base/jdk.internal.misc=ALL-UNNAMED
+                        --add-opens java.base/sun.nio.ch=ALL-UNNAMED
+                    </argLine>
+                    <systemPropertyVariables>
+                        <!-- Path to the JaCoCo runtime agent JAR for container injection.
+                             ContainerTestBase reads this to bind-mount the agent into
+                             each Docker container via JAVA_TOOL_OPTIONS. -->
+                        <jacoco.agent.jar>${project.build.directory}/jacoco-agent.jar</jacoco.agent.jar>
+                        <!-- Host directory where containers write their .exec files.
+                             Bind-mounted at /coverage/ inside each container. -->
+                        <jacoco.output.dir>${project.build.directory}</jacoco.output.dir>
+                    </systemPropertyVariables>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- JaCoCo: disable inherited prepare-agent / report for this module;
+                 container exec files (jacoco-*.exec) are collected by report-aggregate
+                 in market-coverage instead. -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <phase>none</phase>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>none</phase>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

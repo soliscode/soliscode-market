@@ -1,0 +1,297 @@
+package com.soliscode.market.api;
+
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import org.jspecify.annotations.Nullable;
+
+/// Three-tier (instrument → group → venue) effective-config resolver
+/// with per-instrument cached snapshots.
+///
+/// Hot-path readers (`effective(int)` / `effectiveValue(int, GroupableField<T>)`)
+/// perform exactly one `ConcurrentHashMap.get` and one record-field
+/// access — lock-free, allocation-free, and safe under concurrent
+/// rebuild because `ConcurrentHashMap.put` provides the necessary
+/// release/acquire semantics. Readers see either the pre-rebuild or
+/// post-rebuild `InstrumentEffectiveConfig` instance, never a torn one.
+///
+/// Rebuild runs on the consumer's command-drain thread (single-threaded
+/// per process) when (a) the instrument's group assignment changes,
+/// (b) the assigned group's config changes, or (c) a venue default
+/// flips. Rebuild fires
+/// [`EffectiveConfigChangeListener`][EffectiveConfigChangeListener] for
+/// each field whose resolved value changed.
+///
+/// **Wiring contract.** This class does not subscribe to upstream events
+/// itself; the wiring class (typically a `@Configuration` in `market-app`)
+/// is responsible for invoking
+/// `rebuildForInstrument` / `rebuildForGroup` / `rebuildAll` from the
+/// appropriate listeners on `InstrumentService`,
+/// `InstrumentGroupService`, and `SystemConfigService`.
+///
+/// **Inputs.** The resolver pulls inputs from three pluggable lookups:
+/// (i) `instrumentLookup` — the per-instrument override values keyed by
+/// instrument id, (ii) `groupCatalog` — the registered groups, and
+/// (iii) `venueDefaults` — the venue-tier baseline values. Each lookup
+/// is a small functional interface so the resolver can be unit-tested
+/// without pulling in `InstrumentService` or `SystemConfigService`.
+public final class InstrumentEffectiveConfigResolver {
+
+    /// Per-instrument override lookup. The resolver calls this on every
+    /// rebuild to pull tier-1 values; null returned for any field means
+    /// "no instrument-level override at this tier."
+    public interface InstrumentOverridesLookup {
+        /// Returns the per-instrument overrides for the given instrument,
+        /// or null if the instrument is unknown.
+        @Nullable InstrumentOverrides find(int instrumentId);
+    }
+
+    /// Per-instrument override values along with the assigned groupId.
+    /// Each field is nullable; null means no instrument-level override.
+    ///
+    /// @param groupId               the assigned group id (non-null;
+    ///                              `"DEFAULT"` for unassigned)
+    /// @param tradingScheduleJson   instrument-level schedule override
+    /// @param rfqQuoteWindow        instrument-level RFQ window override
+    /// @param rfqDealers            instrument-level RFQ dealer override
+    /// @param priceBandJson         instrument-level price-band override
+    /// @param riskLimits            instrument-level risk-limit override
+    /// @param sessionTypeEligibility instrument-level eligibility override
+    public record InstrumentOverrides(
+            String groupId,
+            @Nullable String tradingScheduleJson,
+            @Nullable Duration rfqQuoteWindow,
+            @Nullable Set<String> rfqDealers,
+            @Nullable String priceBandJson,
+            @Nullable RiskLimitsConfig riskLimits,
+            @Nullable Set<TradingMode> sessionTypeEligibility
+    ) {}
+
+    /// Venue-default lookup. The resolver consults this for tier-3 values.
+    /// Implementations typically delegate to `SystemConfigService` and/or
+    /// `MarketProperties`; they must return non-null values for every field
+    /// (the venue tier is the floor of resolution).
+    public interface VenueDefaultsLookup {
+        @Nullable String tradingScheduleJson();
+        Duration rfqQuoteWindow();
+        Set<String> rfqDealers();
+        @Nullable String priceBandJson();
+        RiskLimitsConfig riskLimits();
+        Set<TradingMode> sessionTypeEligibility();
+    }
+
+    /// Listener fired on the rebuild thread for each field whose resolved
+    /// value differs from the pre-rebuild value. The cast in the
+    /// listener body is verified by the typed `GroupableField<T>` constant.
+    @FunctionalInterface
+    public interface EffectiveConfigChangeListener {
+        void onEffectiveConfigChanged(int instrumentId,
+                                       GroupableField<?> field,
+                                       @Nullable Object oldValue,
+                                       @Nullable Object newValue,
+                                       ChangeSource source);
+    }
+
+    private final ConcurrentHashMap<Integer, InstrumentEffectiveConfig> cache =
+            new ConcurrentHashMap<>();
+    private final InstrumentOverridesLookup instrumentLookup;
+    private final InstrumentGroupCatalog groupCatalog;
+    private final VenueDefaultsLookup venueDefaults;
+    private final List<EffectiveConfigChangeListener> listeners = new CopyOnWriteArrayList<>();
+
+    /// Creates a resolver with the given lookups.
+    public InstrumentEffectiveConfigResolver(final InstrumentOverridesLookup instrumentLookupArg,
+                                              final InstrumentGroupCatalog groupCatalogArg,
+                                              final VenueDefaultsLookup venueDefaultsArg) {
+        this.instrumentLookup = instrumentLookupArg;
+        this.groupCatalog = groupCatalogArg;
+        this.venueDefaults = venueDefaultsArg;
+    }
+
+    // ------------------------------------------------------------------
+    // Hot-path readers — lock-free, allocation-free
+    // ------------------------------------------------------------------
+
+    /// Returns the cached effective config for the given instrument.
+    /// Triggers a synchronous rebuild on cache miss (cold start; rare).
+    ///
+    /// @param instrumentId the instrument id
+    /// @return the cached effective config
+    public InstrumentEffectiveConfig effective(final int instrumentId) {
+        InstrumentEffectiveConfig ec = cache.get(instrumentId);
+        if (ec == null) {
+            ec = resolve(instrumentId);
+            cache.put(instrumentId, ec);
+        }
+        return ec;
+    }
+
+    /// Returns the resolved value for one typed field.
+    ///
+    /// @param instrumentId the instrument id
+    /// @param field        the typed field constant
+    /// @param <T>          the field's value type
+    /// @return the resolved value (may be null only for nullable fields)
+    public <T> @Nullable T effectiveValue(final int instrumentId, final GroupableField<T> field) {
+        return effective(instrumentId).value(field);
+    }
+
+    // ------------------------------------------------------------------
+    // Rebuild — called from the command-drain thread
+    // ------------------------------------------------------------------
+
+    /// Rebuilds the cache entry for the given instrument and fires
+    /// `EffectiveConfigChangeListener` for each field whose resolved
+    /// value changed. Safe to call when the instrument has no prior
+    /// cache entry — fires no listener events in that case.
+    ///
+    /// @param instrumentId the instrument id
+    /// @param source       the change source for listener notification
+    public void rebuildForInstrument(final int instrumentId, final ChangeSource source) {
+        InstrumentEffectiveConfig oldEc = cache.get(instrumentId);
+        InstrumentEffectiveConfig newEc = resolve(instrumentId);
+        cache.put(instrumentId, newEc);
+        if (oldEc != null) {
+            fireFieldDiffs(instrumentId, oldEc, newEc, source);
+        }
+    }
+
+    /// Rebuilds every instrument currently assigned to the given group.
+    /// Used when a group's configuration changes.
+    public void rebuildForGroup(final String groupId, final ChangeSource source) {
+        Set<Integer> ids = groupCatalog.instrumentsInGroup(groupId);
+        for (int id : ids) {
+            rebuildForInstrument(id, source);
+        }
+    }
+
+    /// Rebuilds every cached entry. Used when a venue default flips
+    /// (rare; only fields that participate in tier-3 resolution).
+    public void rebuildAll(final ChangeSource source) {
+        for (Integer id : cache.keySet()) {
+            rebuildForInstrument(id, source);
+        }
+    }
+
+    /// Removes the cache entry for the given instrument (e.g., on delist).
+    public void evict(final int instrumentId) {
+        cache.remove(instrumentId);
+    }
+
+    // ------------------------------------------------------------------
+    // Listeners
+    // ------------------------------------------------------------------
+
+    /// Registers a listener for effective-config change events.
+    public void onEffectiveConfigChanged(final EffectiveConfigChangeListener listener) {
+        listeners.add(listener);
+    }
+
+    // ------------------------------------------------------------------
+    // Resolution
+    // ------------------------------------------------------------------
+
+    private InstrumentEffectiveConfig resolve(final int instrumentId) {
+        InstrumentOverrides overrides = instrumentLookup.find(instrumentId);
+        String groupId = overrides != null
+                ? overrides.groupId()
+                : InstrumentGroup.DEFAULT_GROUP_ID;
+        InstrumentGroup group = groupCatalog.find(groupId).orElse(null);
+
+        // GroupableField is a typed sentinel class (not an enum) so we
+        // use a small HashMap; built on rebuild only, never on the hot path.
+        Map<GroupableField<?>, ResolutionTier> tier = new HashMap<>();
+
+        String schedule = pickString(
+                overrides != null ? overrides.tradingScheduleJson() : null,
+                group != null ? group.tradingScheduleJson() : null,
+                venueDefaults.tradingScheduleJson(),
+                GroupableField.TRADING_SCHEDULE_JSON, tier);
+        Duration window = pickNonNull(
+                overrides != null ? overrides.rfqQuoteWindow() : null,
+                group != null ? group.rfqQuoteWindow() : null,
+                venueDefaults.rfqQuoteWindow(),
+                GroupableField.RFQ_QUOTE_WINDOW, tier);
+        Set<String> dealers = pickNonNull(
+                overrides != null ? overrides.rfqDealers() : null,
+                group != null ? group.rfqDealers() : null,
+                venueDefaults.rfqDealers(),
+                GroupableField.RFQ_DEALERS, tier);
+        String band = pickString(
+                overrides != null ? overrides.priceBandJson() : null,
+                group != null ? group.priceBandJson() : null,
+                venueDefaults.priceBandJson(),
+                GroupableField.PRICE_BAND_JSON, tier);
+        RiskLimitsConfig risk = pickNonNull(
+                overrides != null ? overrides.riskLimits() : null,
+                group != null ? group.riskLimits() : null,
+                venueDefaults.riskLimits(),
+                GroupableField.RISK_LIMITS, tier);
+        Set<TradingMode> eligibility = pickNonNull(
+                overrides != null ? overrides.sessionTypeEligibility() : null,
+                group != null ? group.sessionTypeEligibility() : null,
+                venueDefaults.sessionTypeEligibility(),
+                GroupableField.SESSION_TYPE_ELIGIBILITY, tier);
+
+        return new InstrumentEffectiveConfig(
+                instrumentId, groupId,
+                schedule, window, dealers, band, risk, eligibility,
+                Map.copyOf(tier));
+    }
+
+    private static <T> @Nullable T pickString(final @Nullable T inst, final @Nullable T grp,
+                                              final @Nullable T venue,
+                                              final GroupableField<?> field,
+                                              final Map<GroupableField<?>, ResolutionTier> tier) {
+        if (inst != null) { tier.put(field, ResolutionTier.INSTRUMENT); return inst; }
+        if (grp  != null) { tier.put(field, ResolutionTier.GROUP);      return grp;  }
+        tier.put(field, ResolutionTier.VENUE);
+        return venue;
+    }
+
+    private static <T> T pickNonNull(final @Nullable T inst, final @Nullable T grp, final T venue,
+                                      final GroupableField<?> field,
+                                      final Map<GroupableField<?>, ResolutionTier> tier) {
+        if (inst != null) { tier.put(field, ResolutionTier.INSTRUMENT); return inst; }
+        if (grp  != null) { tier.put(field, ResolutionTier.GROUP);      return grp;  }
+        tier.put(field, ResolutionTier.VENUE);
+        return venue;
+    }
+
+    private void fireFieldDiffs(final int instrumentId,
+                                 final InstrumentEffectiveConfig oldEc,
+                                 final InstrumentEffectiveConfig newEc,
+                                 final ChangeSource source) {
+        fireIfChanged(instrumentId, GroupableField.TRADING_SCHEDULE_JSON,
+                oldEc.tradingScheduleJson(), newEc.tradingScheduleJson(), source);
+        fireIfChanged(instrumentId, GroupableField.RFQ_QUOTE_WINDOW,
+                oldEc.rfqQuoteWindow(), newEc.rfqQuoteWindow(), source);
+        fireIfChanged(instrumentId, GroupableField.RFQ_DEALERS,
+                oldEc.rfqDealers(), newEc.rfqDealers(), source);
+        fireIfChanged(instrumentId, GroupableField.PRICE_BAND_JSON,
+                oldEc.priceBandJson(), newEc.priceBandJson(), source);
+        fireIfChanged(instrumentId, GroupableField.RISK_LIMITS,
+                oldEc.riskLimits(), newEc.riskLimits(), source);
+        fireIfChanged(instrumentId, GroupableField.SESSION_TYPE_ELIGIBILITY,
+                oldEc.sessionTypeEligibility(), newEc.sessionTypeEligibility(), source);
+    }
+
+    private void fireIfChanged(final int instrumentId, final GroupableField<?> field,
+                                final @Nullable Object oldValue, final @Nullable Object newValue,
+                                final ChangeSource source) {
+        if (Objects.equals(oldValue, newValue)) {
+            return;
+        }
+        for (EffectiveConfigChangeListener l : listeners) {
+            try {
+                l.onEffectiveConfigChanged(instrumentId, field, oldValue, newValue, source);
+            } catch (Exception ignored) { /* listener-isolation per ADR 015 */ }
+        }
+    }
+}

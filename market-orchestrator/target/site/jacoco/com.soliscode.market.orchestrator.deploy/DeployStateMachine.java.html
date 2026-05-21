@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DeployStateMachine.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.deploy</a> &gt; <span class="el_source">DeployStateMachine.java</span></div><h1>DeployStateMachine.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.deploy;
+
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.Map;
+import java.util.Set;
+
+/// Per-process deploy state machine — pure transition logic.
+///
+/// Encodes the legal transitions from F-036 design.md §3.2:
+///
+///   PLANNED ─stop→ STOPPED ─upgrade→ UPGRADED ─start→ STARTED ─health-ok→ READY
+///                                                                          │
+///                                                                  role-readiness
+///                                                                          │
+///                                                                          ▼
+///                                                                      VERIFIED
+///                                                                          │
+///                                                                          ▼
+///                                                                      ADVANCED
+///
+/// Failure paths:
+///
+///   - STARTED → STARTUP_FAILED (timeout)
+///   - any → ABORTED (operator)
+///   - STARTUP_FAILED → ROLLED_BACK (post-rollback)
+///
+/// Used by [DeployDriver] to validate each transition before persisting
+/// to [com.soliscode.market.orchestrator.etcd.EtcdDeployStateStore].
+///
+/// Stateless and thread-safe — all methods are pure functions of the
+/// arguments.
+<span class="fc" id="L33">public final class DeployStateMachine {</span>
+
+<span class="fc" id="L35">    private static final Map&lt;DeployState, Set&lt;DeployState&gt;&gt; ALLOWED =</span>
+        new EnumMap&lt;&gt;(DeployState.class);
+
+    static {
+<span class="fc" id="L39">        ALLOWED.put(DeployState.PLANNED, EnumSet.of(</span>
+            DeployState.STOPPED, DeployState.ABORTED));
+<span class="fc" id="L41">        ALLOWED.put(DeployState.STOPPED, EnumSet.of(</span>
+            DeployState.UPGRADED, DeployState.ABORTED));
+<span class="fc" id="L43">        ALLOWED.put(DeployState.UPGRADED, EnumSet.of(</span>
+            DeployState.STARTED, DeployState.ABORTED));
+<span class="fc" id="L45">        ALLOWED.put(DeployState.STARTED, EnumSet.of(</span>
+            DeployState.READY, DeployState.STARTUP_FAILED, DeployState.ABORTED));
+<span class="fc" id="L47">        ALLOWED.put(DeployState.READY, EnumSet.of(</span>
+            DeployState.VERIFIED, DeployState.ABORTED));
+<span class="fc" id="L49">        ALLOWED.put(DeployState.VERIFIED, EnumSet.of(</span>
+            DeployState.ADVANCED, DeployState.ABORTED));
+        // Terminal states: ADVANCED, ABORTED, ROLLED_BACK
+<span class="fc" id="L52">        ALLOWED.put(DeployState.ADVANCED, EnumSet.noneOf(DeployState.class));</span>
+<span class="fc" id="L53">        ALLOWED.put(DeployState.ABORTED, EnumSet.noneOf(DeployState.class));</span>
+<span class="fc" id="L54">        ALLOWED.put(DeployState.ROLLED_BACK, EnumSet.noneOf(DeployState.class));</span>
+<span class="fc" id="L55">        ALLOWED.put(DeployState.STARTUP_FAILED, EnumSet.of(</span>
+            DeployState.PLANNED,        // retry (next attempt)
+            DeployState.ROLLED_BACK,
+            DeployState.ABORTED));
+<span class="fc" id="L59">    }</span>
+
+    public boolean isValidTransition(final DeployState from, final DeployState to) {
+<span class="fc" id="L62">        Set&lt;DeployState&gt; next = ALLOWED.get(from);</span>
+<span class="pc bpc" id="L63" title="1 of 4 branches missed.">        return next != null &amp;&amp; next.contains(to);</span>
+    }
+
+    /// Returns true iff the state is a terminal of the per-process state
+    /// machine: ADVANCED (success), ABORTED, or ROLLED_BACK.
+    public boolean isTerminal(final DeployState state) {
+<span class="fc bfc" id="L69" title="All 6 branches covered.">        return state == DeployState.ADVANCED</span>
+            || state == DeployState.ABORTED
+            || state == DeployState.ROLLED_BACK;
+    }
+
+    /// Returns the action the coordinator must take at the current state to
+    /// drive the next transition. STOPPED/UPGRADED/STARTED → an agent call;
+    /// READY → a role-specific readiness check; VERIFIED → an advance write.
+    public StepAction actionFor(final DeployState current) {
+<span class="fc bfc" id="L78" title="All 7 branches covered.">        return switch (current) {</span>
+<span class="fc" id="L79">            case PLANNED -&gt; StepAction.STOP_OLD_PROCESS;</span>
+<span class="fc" id="L80">            case STOPPED -&gt; StepAction.UPGRADE_ARTIFACT;</span>
+<span class="fc" id="L81">            case UPGRADED -&gt; StepAction.START_NEW_PROCESS;</span>
+<span class="fc" id="L82">            case STARTED -&gt; StepAction.AWAIT_HEALTH_UP;</span>
+<span class="fc" id="L83">            case READY -&gt; StepAction.AWAIT_ROLE_READY;</span>
+<span class="fc" id="L84">            case VERIFIED -&gt; StepAction.WRITE_ADVANCED;</span>
+<span class="fc" id="L85">            case ADVANCED, ABORTED, ROLLED_BACK, STARTUP_FAILED -&gt; StepAction.NONE;</span>
+        };
+    }
+
+    /// The natural successor of `current` along the happy path. Returns
+    /// null for terminal states.
+    public DeployState successorOnSuccess(final DeployState current) {
+<span class="fc bfc" id="L92" title="All 7 branches covered.">        return switch (current) {</span>
+<span class="fc" id="L93">            case PLANNED -&gt; DeployState.STOPPED;</span>
+<span class="fc" id="L94">            case STOPPED -&gt; DeployState.UPGRADED;</span>
+<span class="fc" id="L95">            case UPGRADED -&gt; DeployState.STARTED;</span>
+<span class="fc" id="L96">            case STARTED -&gt; DeployState.READY;</span>
+<span class="fc" id="L97">            case READY -&gt; DeployState.VERIFIED;</span>
+<span class="fc" id="L98">            case VERIFIED -&gt; DeployState.ADVANCED;</span>
+<span class="fc" id="L99">            case ADVANCED, ABORTED, ROLLED_BACK, STARTUP_FAILED -&gt; null;</span>
+        };
+    }
+
+    /// Action the [DeployDriver] should take at the current state. Names
+    /// are imperative rather than declarative — they answer &quot;what does
+    /// the coordinator do next?&quot;
+<span class="fc" id="L106">    public enum StepAction {</span>
+        /// Tell the agent to stop the old process (SIGTERM-with-grace
+        /// per Rule AGT-3).
+<span class="fc" id="L109">        STOP_OLD_PROCESS,</span>
+        /// Stage the new artifact on the host (file copy / symlink swap).
+        /// v1: assumes pre-staged; this is a no-op transition.
+<span class="fc" id="L112">        UPGRADE_ARTIFACT,</span>
+        /// Tell the agent to start the role with the new artifact.
+<span class="fc" id="L114">        START_NEW_PROCESS,</span>
+        /// Poll `/actuator/health` via the agent until UP or until the
+        /// verify-timeout fires.
+<span class="fc" id="L117">        AWAIT_HEALTH_UP,</span>
+        /// Role-specific readiness check (e.g. matching standby's
+        /// replication-lag tolerance). v1 default: pass-through.
+<span class="fc" id="L120">        AWAIT_ROLE_READY,</span>
+        /// Write the ADVANCED state record and move the deploy cursor
+        /// to the next process.
+<span class="fc" id="L123">        WRITE_ADVANCED,</span>
+        /// Terminal — no action.
+<span class="fc" id="L125">        NONE</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

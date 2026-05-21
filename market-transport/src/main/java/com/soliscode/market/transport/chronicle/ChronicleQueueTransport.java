@@ -1,0 +1,150 @@
+package com.soliscode.market.transport.chronicle;
+
+import java.nio.ByteBuffer;
+import java.nio.file.Path;
+import java.util.function.Consumer;
+
+import net.openhft.chronicle.bytes.Bytes;
+import net.openhft.chronicle.queue.ChronicleQueue;
+import net.openhft.chronicle.queue.ExcerptAppender;
+import net.openhft.chronicle.queue.ExcerptTailer;
+import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
+import net.openhft.chronicle.wire.DocumentContext;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.Codec;
+import com.soliscode.market.api.Transport;
+
+/// Session-side view of a Chronicle-Queue-backed inter-JVM transport.
+///
+/// File layout (Phase B-1 of T-0091's transport extraction — see
+/// `role-profile-decomposition.md`):
+/// ```
+/// <rootDir>/commands/   producer→consumer (session writes, matching reads)
+/// <rootDir>/events/     consumer→producer (matching writes, session reads)
+/// ```
+///
+/// This class is the *session* side. It owns:
+///
+///   - an `ExcerptAppender` on `commands/` (writes outbound commands)
+///   - an `ExcerptTailer` on `events/` (reads inbound events)
+///
+/// The matching side is symmetric — see [ChronicleQueueTransportMatchingSide].
+/// Both sides open their own `ChronicleQueue` references against the same
+/// on-disk paths; the IPC is purely file-mediated.
+///
+/// Threading: same contract as [com.soliscode.market.transport.inprocess.InProcessTransport].
+/// One thread owns each instance. Chronicle Queue's appender/tailer are
+/// single-threaded by contract.
+///
+/// Backpressure: Chronicle Queue is disk-bounded, not memory-bounded. `send`
+/// returns `false` only after `close()`. Operators size disks per roll cycle.
+///
+/// @param <C> command type flowing from session to matching
+/// @param <E> event type flowing from matching to session
+public final class ChronicleQueueTransport<C, E> implements Transport<C, E> {
+
+    /// Default encoded-message buffer size. Matches the existing SBE payload
+    /// envelope used by `SbeCodec`. A `BufferOverflowException` from a codec
+    /// indicates this needs raising.
+    public static final int DEFAULT_BUFFER_BYTES = 2048;
+
+    private final Codec<C, E> codec;
+    private final ChronicleQueue commandsQueue;
+    private final ChronicleQueue eventsQueue;
+    private final ExcerptAppender commandsAppender;
+    private final ExcerptTailer eventsTailer;
+    private final ByteBuffer encodeBuffer;
+    private final ByteBuffer decodeBuffer;
+    private final byte[] decodeBytes;
+    private volatile boolean closed;
+
+    /// Opens the session-side view at `<rootDir>/commands/` (write) and
+    /// `<rootDir>/events/` (read).
+    public ChronicleQueueTransport(final Path rootDir, final Codec<C, E> codecArg) {
+        this(rootDir, codecArg, DEFAULT_BUFFER_BYTES);
+    }
+
+    /// Opens with a custom encode/decode buffer size.
+    public ChronicleQueueTransport(final Path rootDir, final Codec<C, E> codecArg, final int bufferBytes) {
+        this.codec = codecArg;
+        this.commandsQueue = ChronicleQueue.singleBuilder(rootDir.resolve("commands"))
+            .rollCycle(LegacyRollCycles.DAILY)
+            .build();
+        this.eventsQueue = ChronicleQueue.singleBuilder(rootDir.resolve("events"))
+            .rollCycle(LegacyRollCycles.DAILY)
+            .build();
+        this.commandsAppender = commandsQueue.createAppender();
+        this.eventsTailer = eventsQueue.createTailer();
+        this.encodeBuffer = ByteBuffer.allocate(bufferBytes);
+        this.decodeBuffer = ByteBuffer.allocate(bufferBytes);
+        this.decodeBytes = new byte[bufferBytes];
+    }
+
+    @Override
+    public boolean send(final C command) {
+        if (closed) {
+            return false;
+        }
+        encodeBuffer.clear();
+        int len = codec.encode(command, encodeBuffer, 0);
+        try (DocumentContext dc = commandsAppender.writingDocument()) {
+            Bytes<?> bytes = dc.wire().bytes();
+            bytes.write(encodeBuffer.array(), 0, len);
+        }
+        return true;
+    }
+
+    @Override
+    public @Nullable E poll() {
+        if (closed) {
+            return null;
+        }
+        try (DocumentContext dc = eventsTailer.readingDocument()) {
+            if (!dc.isPresent() || dc.wire() == null) {
+                return null;
+            }
+            Bytes<?> bytes = dc.wire().bytes();
+            int len = (int) bytes.readRemaining();
+            if (len == 0) {
+                return null;
+            }
+            if (len > decodeBytes.length) {
+                throw new IllegalStateException(
+                    "Event larger than decode buffer: " + len + " > " + decodeBytes.length);
+            }
+            bytes.read(decodeBytes, 0, len);
+            decodeBuffer.clear();
+            decodeBuffer.put(decodeBytes, 0, len);
+            return codec.decode(decodeBuffer, 0);
+        }
+    }
+
+    @Override
+    public int drain(final Consumer<E> handler, final int limit) {
+        if (closed) {
+            return 0;
+        }
+        int count = 0;
+        while (count < limit) {
+            E event = poll();
+            if (event == null) {
+                break;
+            }
+            handler.accept(event);
+            count++;
+        }
+        return count;
+    }
+
+    @Override
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        commandsQueue.close();
+        eventsQueue.close();
+    }
+}

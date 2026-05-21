@@ -1,0 +1,168 @@
+package com.soliscode.market.sequencer;
+
+import java.nio.ByteBuffer;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.agrona.concurrent.UnsafeBuffer;
+import org.agrona.concurrent.status.CountersManager;
+import org.jctools.queues.MpscArrayQueue;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.soliscode.market.api.AdminCommand;
+import com.soliscode.market.api.AdminResponse;
+import com.soliscode.market.api.LeaseManager;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@Tag("unit")
+class SequencerProcessorTest {
+
+    @TempDir Path tempDir;
+
+    private SequencerLogWriter logWriter;
+    private SequenceNumberStore seqStore;
+    private CountersManager countersManager;
+
+    private static final class AlwaysHeldLeaseManager implements LeaseManager {
+        @Override public long tryAcquire()       { return 1L; }
+        @Override public void heartbeat(final long t)  {}
+        @Override public void release(final long t)    {}
+        @Override public boolean isHeld()        { return true; }
+        @Override public long currentFencingToken() { return 1L; }
+    }
+
+    private static AdminCommand command(final int type, final long correlationId) {
+        return new AdminCommand() {
+            @Override public int commandType()    { return type; }
+            @Override public int sessionId()      { return 0; }
+            @Override public int instrumentId()   { return -1; }
+            @Override public int firmId()         { return 0; }
+            @Override public int accountId()      { return 0; }
+            @Override public long parameter()     { return 0L; }
+            @Override public long correlationId() { return correlationId; }
+        };
+    }
+
+    private static CountersManager newCountersManager() {
+        int valuesLength = 4096 * 64;
+        return new CountersManager(
+                new UnsafeBuffer(ByteBuffer.allocateDirect(valuesLength * 4)),
+                new UnsafeBuffer(ByteBuffer.allocateDirect(valuesLength)));
+    }
+
+    @BeforeEach
+    @SuppressWarnings("NullAway")
+    void setUp() {
+        logWriter = new SequencerLogWriter(tempDir.resolve("log").toString());
+        seqStore = new SequenceNumberStore(tempDir.resolve("seq.dat"));
+        countersManager = newCountersManager();
+    }
+
+    @AfterEach
+    void tearDown() {
+        logWriter.close();
+    }
+
+    private SequencerProcessor processor(
+            final MpscArrayQueue<FrameEnvelope> queue,
+            final SequencerAdminCommandHandler adminHandler) {
+        return new SequencerProcessor(
+                queue, logWriter, adminHandler, seqStore,
+                new AlwaysHeldLeaseManager(),
+                /* leaseCheckOnWrite */ false, /* shardId */ 0, countersManager);
+    }
+
+    @Test
+    void constructor_startsNextSeqNoAtOne_whenStoreIsEmpty() {
+        MpscArrayQueue<FrameEnvelope> queue = new MpscArrayQueue<>(16);
+        SequencerAdminCommandHandler adminHandler =
+                new SequencerAdminCommandHandler(new AlwaysHeldLeaseManager());
+        SequencerProcessor proc = processor(queue, adminHandler);
+        // store.read() returns 0 → nextSequenceNumber = 1
+        // verify by processing a frame and checking the log
+        byte[] payload = {1, 2, 3, 4};
+        queue.offer(FrameEnvelope.matchingCommand(
+                ByteBuffer.wrap(payload)));
+        proc.stop(); // set running=false so run() exits after one drain
+        proc.run();  // drains the queue once in the shutdown path
+        // If nextSequenceNumber started at 1, the store should now hold 1
+        assertThat(seqStore.read()).isEqualTo(1L);
+    }
+
+    @Test
+    void run_sequencesMultipleFrames_monotonically() {
+        MpscArrayQueue<FrameEnvelope> queue = new MpscArrayQueue<>(16);
+        SequencerAdminCommandHandler adminHandler =
+                new SequencerAdminCommandHandler(new AlwaysHeldLeaseManager());
+        SequencerProcessor proc = processor(queue, adminHandler);
+
+        for (int i = 0; i < 5; i++) {
+            queue.offer(FrameEnvelope.matchingCommand(
+                    ByteBuffer.wrap(new byte[]{(byte) i})));
+        }
+        proc.stop();
+        proc.run();
+
+        assertThat(seqStore.read()).isEqualTo(5L);
+    }
+
+    @Test
+    void run_recoversStartingSequenceNumber_fromStore() {
+        // Pre-seed the store to simulate a restart scenario.
+        seqStore.write(50L);
+        MpscArrayQueue<FrameEnvelope> queue = new MpscArrayQueue<>(16);
+        SequencerAdminCommandHandler adminHandler =
+                new SequencerAdminCommandHandler(new AlwaysHeldLeaseManager());
+        SequencerProcessor proc = processor(queue, adminHandler);
+
+        queue.offer(FrameEnvelope.matchingCommand(ByteBuffer.wrap(new byte[]{7})));
+        proc.stop();
+        proc.run();
+
+        assertThat(seqStore.read()).isEqualTo(51L); // started at 51
+    }
+
+    @Test
+    void run_invokesAdminHandler_onAdminCommandFrame() {
+        MpscArrayQueue<FrameEnvelope> queue = new MpscArrayQueue<>(16);
+        List<AdminResponse> responses = new ArrayList<>();
+        AtomicLong sequencedAt = new AtomicLong();
+        SequencerAdminCommandHandler adminHandler =
+                new SequencerAdminCommandHandler(new AlwaysHeldLeaseManager());
+
+        SequencerProcessor proc = processor(queue, adminHandler);
+
+        AdminCommand cmd = command(20, 100L); // commandType=20 (read-only)
+        queue.offer(FrameEnvelope.adminCommand(
+                ByteBuffer.wrap(new byte[]{1, 2}), cmd, resp -> {
+                    responses.add(resp);
+                    sequencedAt.set(resp.sequenceNumber());
+                }));
+        proc.stop();
+        proc.run();
+
+        assertThat(responses).hasSize(1);
+        assertThat(sequencedAt.get()).isEqualTo(1L); // first frame gets seqNo 1
+    }
+
+    @Test
+    void stop_causesRunToTerminate() throws InterruptedException {
+        MpscArrayQueue<FrameEnvelope> queue = new MpscArrayQueue<>(16);
+        SequencerAdminCommandHandler adminHandler =
+                new SequencerAdminCommandHandler(new AlwaysHeldLeaseManager());
+        SequencerProcessor proc = processor(queue, adminHandler);
+
+        Thread t = new Thread(proc);
+        t.start();
+        proc.stop();
+        t.join(2_000);
+        assertThat(t.isAlive()).isFalse();
+    }
+}

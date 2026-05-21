@@ -1,0 +1,312 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MdFixSubscriptionRegistry.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.fixmd</a> &gt; <span class="el_source">MdFixSubscriptionRegistry.java</span></div><h1>MdFixSubscriptionRegistry.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata.fixmd;
+
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.agrona.collections.Int2ObjectHashMap;
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.Session;
+
+/// Subscription registry for the F-038 FIX market-data plugin subsystem.
+///
+/// **Concurrency model.**
+/// - **Writes** (subscribe / unsubscribe / removeSession / replacePluginLocalState)
+///   serialise on a monitor and perform a copy-on-write rebuild of an
+///   `Int2ObjectHashMap&lt;SubscriberSnapshot[]&gt;` snapshot, then volatile-publish the
+///   new reference.
+/// - **Reads** (matching dispatch thread) issue a single volatile read of
+///   [#snapshot()] and treat the returned map as immutable for the rest of the
+///   event handler. A single primitive index walk over the returned array is
+///   allocation-free per event.
+///
+/// The per-subscription `state` field (`PENDING_SNAPSHOT` → `ACTIVE`) lives on
+/// [SessionStateHolder] inside each [SubscriberSnapshot]; transitions are a single
+/// volatile write and do NOT rebuild the snapshot map.
+///
+/// **Empty-array convention.** A removed last subscription for an instrument
+/// produces a missing key in the map (not a zero-length array); the matching
+/// dispatch thread's `subscribersFor` returns a shared empty array so the hot path
+/// can skip without an extra null check.
+///
+/// This registry is independent of the F-026 [com.soliscode.market.marketdata.SubscriptionRegistry]
+/// that still backs the existing FIX 4.4 wire path. F-038's strangler-fig lifecycle
+/// (MIG-5) keeps both alive until the pre-migration registry is removed.
+<span class="fc" id="L35">public final class MdFixSubscriptionRegistry {</span>
+
+<span class="fc" id="L37">    private static final SubscriberSnapshot[] EMPTY = new SubscriberSnapshot[0];</span>
+
+<span class="fc" id="L39">    private final Object writerLock = new Object();</span>
+<span class="fc" id="L40">    private final AtomicLong epoch = new AtomicLong();</span>
+
+    /// Whole-map CoW under a volatile reference. The reader holds the returned
+    /// reference for the duration of one event; the writer publishes a new map on
+    /// every mutation.
+<span class="fc" id="L45">    private volatile Int2ObjectHashMap&lt;SubscriberSnapshot[]&gt; snapshot =</span>
+            new Int2ObjectHashMap&lt;&gt;();
+
+    /// T-0117: deduplicated per-session view — one [SubscriberSnapshot] per
+    /// unique `Session.targetCompId()` regardless of how many instruments
+    /// the session is subscribed to. Used by
+    /// `MdFixEventDispatcher.dispatchSystemEvent` to send exactly one
+    /// venue-wide `35=h` per logged-in session. CoW-maintained alongside
+    /// [#snapshot] on every subscribe / removeSession.
+<span class="fc" id="L54">    private volatile SubscriberSnapshot[] uniqueSessionSubscribers = EMPTY;</span>
+
+    /// Returns the next monotonically increasing subscription epoch. Callers use
+    /// this to populate [SubscriberSnapshot#subscriptionEpoch()] when constructing
+    /// records.
+    ///
+    /// @return the next epoch value
+    public long nextEpoch() {
+<span class="fc" id="L62">        return epoch.incrementAndGet();</span>
+    }
+
+    /// Returns the current CoW snapshot map. The matching dispatch thread reads
+    /// this once per event and treats the returned reference as immutable.
+    ///
+    /// @return the current snapshot map; never `null`
+    public Int2ObjectHashMap&lt;SubscriberSnapshot[]&gt; snapshot() {
+<span class="fc" id="L70">        return snapshot;</span>
+    }
+
+    /// Returns the array of subscribers for the given instrument, or an empty
+    /// array if there are none. Allocation-free.
+    ///
+    /// @param instrumentId the instrument identifier
+    /// @return the subscriber array; never `null`
+    public SubscriberSnapshot[] subscribersFor(final int instrumentId) {
+<span class="fc" id="L79">        final SubscriberSnapshot[] arr = snapshot.get(instrumentId);</span>
+<span class="fc bfc" id="L80" title="All 2 branches covered.">        return arr == null ? EMPTY : arr;</span>
+    }
+
+    /// T-0117: returns one [SubscriberSnapshot] per unique session
+    /// (`targetCompId`), regardless of how many instruments each session
+    /// has subscribed to. Used by `MdFixEventDispatcher.dispatchSystemEvent`
+    /// to fan venue-wide `35=h` exactly once per logged-in session.
+    /// Allocation-free; reader sees a coherent CoW-published snapshot.
+    ///
+    /// @return the per-session dedup array; never `null`
+    public SubscriberSnapshot[] uniqueSessionSubscribers() {
+<span class="fc" id="L91">        return uniqueSessionSubscribers;</span>
+    }
+
+    /// Adds a subscription. If a subscription already exists for
+    /// `(instrumentId, subscription.session().targetCompId())` it is replaced
+    /// in-place (CoW rebuild).
+    ///
+    /// @param instrumentId the instrument identifier
+    /// @param subscription the new subscriber snapshot
+    public void subscribe(final int instrumentId, final SubscriberSnapshot subscription) {
+<span class="fc" id="L101">        Objects.requireNonNull(subscription, &quot;subscription&quot;);</span>
+<span class="fc" id="L102">        synchronized (writerLock) {</span>
+<span class="fc" id="L103">            final SubscriberSnapshot[] existing = snapshot.get(instrumentId);</span>
+<span class="fc" id="L104">            final SubscriberSnapshot[] next = upsertSubscription(existing, subscription);</span>
+<span class="fc" id="L105">            final Int2ObjectHashMap&lt;SubscriberSnapshot[]&gt; copy = copySnapshot();</span>
+<span class="fc" id="L106">            copy.put(instrumentId, next);</span>
+<span class="fc" id="L107">            snapshot = copy;</span>
+            // T-0117: keep the unique-session view in sync. Add the
+            // subscription's session if not already present (no-op when
+            // the session already has another subscription).
+<span class="fc" id="L111">            uniqueSessionSubscribers = upsertUniqueSession(</span>
+                    uniqueSessionSubscribers, subscription);
+<span class="fc" id="L113">        }</span>
+<span class="fc" id="L114">    }</span>
+
+    /// Removes the subscription for `(instrumentId, session.targetCompId())`.
+    /// No-op if no such subscription exists.
+    ///
+    /// @param instrumentId the instrument identifier
+    /// @param session      the session whose subscription to remove
+    public void unsubscribe(final int instrumentId, final Session session) {
+<span class="fc" id="L122">        Objects.requireNonNull(session, &quot;session&quot;);</span>
+<span class="fc" id="L123">        synchronized (writerLock) {</span>
+<span class="fc" id="L124">            final SubscriberSnapshot[] existing = snapshot.get(instrumentId);</span>
+<span class="pc bpc" id="L125" title="2 of 4 branches missed.">            if (existing == null || existing.length == 0) {</span>
+<span class="nc" id="L126">                return;</span>
+            }
+<span class="fc" id="L128">            final SubscriberSnapshot[] next = removeBySession(existing, session);</span>
+<span class="pc bpc" id="L129" title="1 of 2 branches missed.">            if (next == existing) {</span>
+<span class="nc" id="L130">                return;</span>
+            }
+<span class="fc" id="L132">            final Int2ObjectHashMap&lt;SubscriberSnapshot[]&gt; copy = copySnapshot();</span>
+<span class="fc bfc" id="L133" title="All 2 branches covered.">            if (next.length == 0) {</span>
+<span class="fc" id="L134">                copy.remove(instrumentId);</span>
+            } else {
+<span class="fc" id="L136">                copy.put(instrumentId, next);</span>
+            }
+<span class="fc" id="L138">            snapshot = copy;</span>
+            // T-0117: drop the session from the unique-session view only
+            // if it has no remaining subscriptions on any instrument.
+<span class="pc bpc" id="L141" title="1 of 2 branches missed.">            if (!sessionHasAnySubscription(copy, session)) {</span>
+<span class="fc" id="L142">                uniqueSessionSubscribers = removeBySession(</span>
+                        uniqueSessionSubscribers, session);
+            }
+<span class="fc" id="L145">        }</span>
+<span class="fc" id="L146">    }</span>
+
+    /// Removes every subscription belonging to the given session across all
+    /// instruments. Called on FIX `Logout` or session disconnect.
+    ///
+    /// @param session the session being removed
+    public void removeSession(final Session session) {
+<span class="fc" id="L153">        Objects.requireNonNull(session, &quot;session&quot;);</span>
+<span class="fc" id="L154">        synchronized (writerLock) {</span>
+<span class="fc" id="L155">            final Int2ObjectHashMap&lt;SubscriberSnapshot[]&gt; copy = copySnapshot();</span>
+<span class="fc" id="L156">            final var iter = copy.entrySet().iterator();</span>
+<span class="fc" id="L157">            boolean changed = false;</span>
+<span class="fc bfc" id="L158" title="All 2 branches covered.">            while (iter.hasNext()) {</span>
+<span class="fc" id="L159">                final var entry = iter.next();</span>
+<span class="fc" id="L160">                final SubscriberSnapshot[] arr = entry.getValue();</span>
+<span class="fc" id="L161">                final SubscriberSnapshot[] next = removeBySession(arr, session);</span>
+<span class="pc bpc" id="L162" title="1 of 2 branches missed.">                if (next == arr) {</span>
+<span class="nc" id="L163">                    continue;</span>
+                }
+<span class="fc" id="L165">                changed = true;</span>
+<span class="fc bfc" id="L166" title="All 2 branches covered.">                if (next.length == 0) {</span>
+<span class="fc" id="L167">                    iter.remove();</span>
+                } else {
+<span class="fc" id="L169">                    entry.setValue(next);</span>
+                }
+<span class="fc" id="L171">            }</span>
+<span class="pc bpc" id="L172" title="1 of 2 branches missed.">            if (changed) {</span>
+<span class="fc" id="L173">                snapshot = copy;</span>
+                // T-0117: session is gone — drop from the unique-session view.
+<span class="fc" id="L175">                uniqueSessionSubscribers = removeBySession(</span>
+                        uniqueSessionSubscribers, session);
+            }
+<span class="fc" id="L178">        }</span>
+<span class="fc" id="L179">    }</span>
+
+    /// Replaces the [SubscriberSnapshot#pluginLocalState()] for the matching
+    /// subscription. Returns `true` if a replacement was made.
+    ///
+    /// @param instrumentId  the instrument identifier
+    /// @param session       the subscribing session
+    /// @param newState      the new opaque plugin-local state; may be `null`
+    /// @return `true` if a subscription was found and replaced
+    public boolean replacePluginLocalState(
+            final int instrumentId, final Session session, final @Nullable Object newState) {
+<span class="fc" id="L190">        Objects.requireNonNull(session, &quot;session&quot;);</span>
+<span class="fc" id="L191">        synchronized (writerLock) {</span>
+<span class="fc" id="L192">            final SubscriberSnapshot[] existing = snapshot.get(instrumentId);</span>
+<span class="fc bfc" id="L193" title="All 2 branches covered.">            if (existing == null) {</span>
+<span class="fc" id="L194">                return false;</span>
+            }
+<span class="fc" id="L196">            final int idx = indexOf(existing, session);</span>
+<span class="pc bpc" id="L197" title="1 of 2 branches missed.">            if (idx &lt; 0) {</span>
+<span class="nc" id="L198">                return false;</span>
+            }
+<span class="fc" id="L200">            final SubscriberSnapshot current = existing[idx];</span>
+<span class="fc" id="L201">            final SubscriberSnapshot replacement = new SubscriberSnapshot(</span>
+<span class="fc" id="L202">                    current.session(),</span>
+<span class="fc" id="L203">                    current.pluginIndex(),</span>
+<span class="fc" id="L204">                    current.stateHolder(),</span>
+                    newState,
+<span class="fc" id="L206">                    current.mdReqId(),</span>
+<span class="fc" id="L207">                    current.subscriptionEpoch());</span>
+<span class="fc" id="L208">            final SubscriberSnapshot[] next = existing.clone();</span>
+<span class="fc" id="L209">            next[idx] = replacement;</span>
+<span class="fc" id="L210">            final Int2ObjectHashMap&lt;SubscriberSnapshot[]&gt; copy = copySnapshot();</span>
+<span class="fc" id="L211">            copy.put(instrumentId, next);</span>
+<span class="fc" id="L212">            snapshot = copy;</span>
+<span class="fc" id="L213">            return true;</span>
+        }
+    }
+
+    /// Returns the total number of subscriptions across all instruments.
+    ///
+    /// @return the total subscriber count
+    public int totalSubscriptions() {
+<span class="fc" id="L221">        int total = 0;</span>
+<span class="fc bfc" id="L222" title="All 2 branches covered.">        for (final SubscriberSnapshot[] arr : snapshot.values()) {</span>
+<span class="fc" id="L223">            total += arr.length;</span>
+<span class="fc" id="L224">        }</span>
+<span class="fc" id="L225">        return total;</span>
+    }
+
+    private Int2ObjectHashMap&lt;SubscriberSnapshot[]&gt; copySnapshot() {
+<span class="fc" id="L229">        final Int2ObjectHashMap&lt;SubscriberSnapshot[]&gt; copy = new Int2ObjectHashMap&lt;&gt;();</span>
+<span class="fc" id="L230">        copy.putAll(snapshot);</span>
+<span class="fc" id="L231">        return copy;</span>
+    }
+
+    /// T-0117: add `subscription` to the per-session dedup array iff its
+    /// session is not already represented. Returns the existing array
+    /// unchanged when the session already has another subscription
+    /// (the snapshot in the dedup view is the first-seen one — we don't
+    /// chase the latest pluginIndex / mdReqId since the venue-wide
+    /// dispatch path uses only `session` and `pluginIndex`).
+    private static SubscriberSnapshot[] upsertUniqueSession(
+            final SubscriberSnapshot[] existing, final SubscriberSnapshot subscription) {
+<span class="fc" id="L242">        final int idx = indexOf(existing, subscription.session());</span>
+<span class="fc bfc" id="L243" title="All 2 branches covered.">        if (idx &gt;= 0) {</span>
+<span class="fc" id="L244">            return existing;</span>
+        }
+<span class="fc" id="L246">        final SubscriberSnapshot[] next = new SubscriberSnapshot[existing.length + 1];</span>
+<span class="fc" id="L247">        System.arraycopy(existing, 0, next, 0, existing.length);</span>
+<span class="fc" id="L248">        next[existing.length] = subscription;</span>
+<span class="fc" id="L249">        return next;</span>
+    }
+
+    /// T-0117: returns `true` if the given session still has at least one
+    /// subscription anywhere in the supplied snapshot. Used by
+    /// `unsubscribe` to decide whether to drop the session from the
+    /// unique-session view.
+    private static boolean sessionHasAnySubscription(
+            final Int2ObjectHashMap&lt;SubscriberSnapshot[]&gt; snap, final Session session) {
+<span class="fc" id="L258">        final String target = session.targetCompId();</span>
+<span class="fc bfc" id="L259" title="All 2 branches covered.">        for (final SubscriberSnapshot[] arr : snap.values()) {</span>
+<span class="fc bfc" id="L260" title="All 2 branches covered.">            for (final SubscriberSnapshot sub : arr) {</span>
+<span class="pc bpc" id="L261" title="1 of 2 branches missed.">                if (target.equals(sub.session().targetCompId())) {</span>
+<span class="nc" id="L262">                    return true;</span>
+                }
+            }
+<span class="fc" id="L265">        }</span>
+<span class="fc" id="L266">        return false;</span>
+    }
+
+    private static SubscriberSnapshot[] upsertSubscription(
+            final SubscriberSnapshot @Nullable [] existing,
+            final SubscriberSnapshot subscription) {
+<span class="pc bpc" id="L272" title="1 of 4 branches missed.">        if (existing == null || existing.length == 0) {</span>
+<span class="fc" id="L273">            return new SubscriberSnapshot[] { subscription };</span>
+        }
+<span class="fc" id="L275">        final int idx = indexOf(existing, subscription.session());</span>
+<span class="fc bfc" id="L276" title="All 2 branches covered.">        if (idx &gt;= 0) {</span>
+<span class="fc" id="L277">            final SubscriberSnapshot[] next = existing.clone();</span>
+<span class="fc" id="L278">            next[idx] = subscription;</span>
+<span class="fc" id="L279">            return next;</span>
+        }
+<span class="fc" id="L281">        final SubscriberSnapshot[] next = new SubscriberSnapshot[existing.length + 1];</span>
+<span class="fc" id="L282">        System.arraycopy(existing, 0, next, 0, existing.length);</span>
+<span class="fc" id="L283">        next[existing.length] = subscription;</span>
+<span class="fc" id="L284">        return next;</span>
+    }
+
+    private static SubscriberSnapshot[] removeBySession(
+            final SubscriberSnapshot[] existing, final Session session) {
+<span class="fc" id="L289">        final int idx = indexOf(existing, session);</span>
+<span class="pc bpc" id="L290" title="1 of 2 branches missed.">        if (idx &lt; 0) {</span>
+<span class="nc" id="L291">            return existing;</span>
+        }
+<span class="fc bfc" id="L293" title="All 2 branches covered.">        if (existing.length == 1) {</span>
+<span class="fc" id="L294">            return EMPTY;</span>
+        }
+<span class="fc" id="L296">        final SubscriberSnapshot[] next = new SubscriberSnapshot[existing.length - 1];</span>
+<span class="fc" id="L297">        System.arraycopy(existing, 0, next, 0, idx);</span>
+<span class="fc" id="L298">        System.arraycopy(existing, idx + 1, next, idx, existing.length - idx - 1);</span>
+<span class="fc" id="L299">        return next;</span>
+    }
+
+    private static int indexOf(final SubscriberSnapshot[] arr, final Session session) {
+<span class="fc" id="L303">        final String target = session.targetCompId();</span>
+<span class="fc bfc" id="L304" title="All 2 branches covered.">        for (int i = 0; i &lt; arr.length; i++) {</span>
+<span class="fc bfc" id="L305" title="All 2 branches covered.">            if (target.equals(arr[i].session().targetCompId())) {</span>
+<span class="fc" id="L306">                return i;</span>
+            }
+        }
+<span class="fc" id="L309">        return -1;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

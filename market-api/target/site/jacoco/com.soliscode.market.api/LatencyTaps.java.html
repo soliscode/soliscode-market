@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>LatencyTaps.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">LatencyTaps.java</span></div><h1>LatencyTaps.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.jspecify.annotations.Nullable;
+
+/// T-0037 — Per-stage latency instrumentation for `SustainedThroughputIT`.
+///
+/// Opt-in (gated by the `market.perf.latency-taps` system property). When
+/// disabled, every `record(...)` call is a single volatile-boolean read +
+/// short-circuit return; HotSpot inlines the no-op once warm. **Off in
+/// production.** Intended only for perf-tests and ad-hoc local profiling.
+///
+/// **Stages.** The six taps decompose round-trip latency into:
+///
+///   t0  FixTestClient.send                            (captured in test)
+///   ↓                                                   network → QFJ acceptor
+///   t1  MarketAcceptor.fromApp entry
+///   ↓                                                   FIXTranslator + dispatch
+///   t2  SessionDispatcher.dispatch (just before enqueue)
+///   ↓                                                   inbound SPSC queue
+///   t3  InstrumentProcessor.processCommand entry
+///   ↓                                                   orderManager.process
+///   t4  InstrumentProcessor.processCommand post-process
+///   ↓                                                   outbound SPSC queue
+///   t5  SessionHandler just before Session.sendToTarget
+///   ↓                                                   network → client
+///   t6  FixTestClient.fromApp arrival                  (captured in test)
+///
+/// Correlated by `ClOrdID`. The per-stage histograms reveal which segment
+/// dominates the p95/p99 tail.
+///
+/// Thread-safety: all stage maps are `ConcurrentHashMap`. Writes are
+/// `putIfAbsent` so a path that fires more than once for the same
+/// `clOrdId` keeps the first sample (the timing of the *first* event in
+/// each stage is what matters for round-trip).
+public final class LatencyTaps {
+
+    /// Stage indices. Public so callers can refer to them by name rather
+    /// than magic number.
+    public static final int T1_FROM_APP        = 1;
+    public static final int T2_DISPATCH        = 2;
+    public static final int T3_PROCESS_ENTRY   = 3;
+    public static final int T4_PROCESS_POST    = 4;
+    public static final int T5_SEND_TO_TARGET  = 5;
+
+    /// `true` when `-Dmarket.perf.latency-taps=true`. Read once at class
+    /// init; constant after that, so HotSpot can dead-code-eliminate the
+    /// recording branches once warm in non-perf builds.
+<span class="nc" id="L50">    private static final boolean ENABLED =</span>
+<span class="nc" id="L51">            Boolean.getBoolean(&quot;market.perf.latency-taps&quot;);</span>
+
+    /// Per-stage maps. Indexed by stage number (1..5); slot 0 unused.
+    @SuppressWarnings(&quot;unchecked&quot;)
+<span class="nc" id="L55">    private static final ConcurrentHashMap&lt;String, Long&gt;[] STAGES =</span>
+<span class="nc" id="L56">            (ConcurrentHashMap&lt;String, Long&gt;[]) new ConcurrentHashMap[6];</span>
+    static {
+<span class="nc bnc" id="L58" title="All 2 branches missed.">        for (int i = 1; i &lt; STAGES.length; i++) {</span>
+<span class="nc" id="L59">            STAGES[i] = new ConcurrentHashMap&lt;&gt;(1024, 0.6f);</span>
+        }
+    }
+
+    /// T-0097 — Per-`BookChanged`-event emission timestamps, keyed by the
+    /// matching-side `bookSeqNo`. Lets a market-data latency IT correlate
+    /// the matching-layer emit moment with the FIX `35=X` arrival on the
+    /// subscriber side (the `35=X` carries `RptSeq` = `bookSeqNo`).
+    /// Separate map from `STAGES` because the key is a `Long` seq number,
+    /// not a `ClOrdID` string.
+<span class="nc" id="L69">    private static final ConcurrentHashMap&lt;Long, Long&gt; BOOK_CHANGED =</span>
+<span class="nc" id="L70">            new ConcurrentHashMap&lt;&gt;(1024, 0.6f);</span>
+
+    private LatencyTaps() {}
+
+    /// Returns `true` when latency-tap instrumentation is enabled. Cheap
+    /// — single static-final boolean read.
+    public static boolean enabled() {
+<span class="nc" id="L77">        return ENABLED;</span>
+    }
+
+    /// Records `System.nanoTime()` for the given stage + clOrdId pair.
+    /// First write wins (subsequent writes for the same key are ignored).
+    /// No-op when disabled.
+    ///
+    /// @param stage one of `T1_FROM_APP`..`T5_SEND_TO_TARGET`
+    /// @param clOrdId the order's client identifier
+    public static void record(final int stage, final String clOrdId) {
+<span class="nc bnc" id="L87" title="All 6 branches missed.">        if (!ENABLED || clOrdId == null || clOrdId.isEmpty()) {</span>
+<span class="nc" id="L88">            return;</span>
+        }
+<span class="nc" id="L90">        STAGES[stage].putIfAbsent(clOrdId, System.nanoTime());</span>
+<span class="nc" id="L91">    }</span>
+
+    /// Returns the nanosecond timestamp recorded for `(stage, clOrdId)`,
+    /// or `null` if no sample was captured. Test-only.
+    public static @Nullable Long nanos(final int stage, final String clOrdId) {
+<span class="nc bnc" id="L96" title="All 2 branches missed.">        if (!ENABLED) {</span>
+<span class="nc" id="L97">            return null;</span>
+        }
+<span class="nc" id="L99">        return STAGES[stage].get(clOrdId);</span>
+    }
+
+    /// Records the matching-side `BookChanged` emit timestamp for the
+    /// given `(instrumentId, seqNo)` pair. First write wins. No-op when
+    /// disabled. T-0097 hook: called from
+    /// `InstrumentProcessor.emitBookChangedFallback` and the analogous
+    /// `BookDelta` emit site, immediately after the sequence number is
+    /// assigned.
+    ///
+    /// T-0073 — extended from a single-key `seqNo` to a composite key
+    /// `(instrumentId, seqNo)`. The matching side's `bookSeqNo` is
+    /// per-`InstrumentProcessor`-instance, so two instruments emitting
+    /// their respective seqNo=1 would otherwise collide. The composite
+    /// key packs `instrumentId` into the high 32 bits and `seqNo` into
+    /// the low 32 bits of a `long`.
+    ///
+    /// @param instrumentId the instrument ID emitting the event
+    /// @param bookSeqNo the per-instrument sequence number assigned to the event
+    public static void recordBookChanged(final int instrumentId, final long bookSeqNo) {
+<span class="nc bnc" id="L119" title="All 2 branches missed.">        if (!ENABLED) {</span>
+<span class="nc" id="L120">            return;</span>
+        }
+<span class="nc" id="L122">        BOOK_CHANGED.putIfAbsent(packKey(instrumentId, bookSeqNo), System.nanoTime());</span>
+<span class="nc" id="L123">    }</span>
+
+    /// Returns the nanosecond timestamp recorded for the given
+    /// `(instrumentId, seqNo)` pair, or `null` if no sample was
+    /// captured. Test-only.
+    ///
+    /// @param instrumentId the instrument ID
+    /// @param bookSeqNo the per-instrument sequence number
+    /// @return the recorded nanosecond timestamp, or `null` if absent
+    public static @Nullable Long bookChangedNanos(final int instrumentId, final long bookSeqNo) {
+<span class="nc bnc" id="L133" title="All 2 branches missed.">        if (!ENABLED) {</span>
+<span class="nc" id="L134">            return null;</span>
+        }
+<span class="nc" id="L136">        return BOOK_CHANGED.get(packKey(instrumentId, bookSeqNo));</span>
+    }
+
+    private static long packKey(final int instrumentId, final long bookSeqNo) {
+<span class="nc" id="L140">        return ((long) instrumentId &lt;&lt; 32) | (bookSeqNo &amp; 0xFFFFFFFFL);</span>
+    }
+
+    /// Clears all stage maps. Test-only — call between runs.
+    public static void clear() {
+<span class="nc bnc" id="L145" title="All 2 branches missed.">        if (!ENABLED) {</span>
+<span class="nc" id="L146">            return;</span>
+        }
+<span class="nc bnc" id="L148" title="All 2 branches missed.">        for (int i = 1; i &lt; STAGES.length; i++) {</span>
+<span class="nc" id="L149">            STAGES[i].clear();</span>
+        }
+<span class="nc" id="L151">        BOOK_CHANGED.clear();</span>
+<span class="nc" id="L152">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

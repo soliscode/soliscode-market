@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>FeatureCatalogConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">FeatureCatalogConfiguration.java</span></div><h1>FeatureCatalogConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.soliscode.market.api.features.AuxChannelFeature;
+import com.soliscode.market.api.features.CrossMultilegFeature;
+import com.soliscode.market.api.features.ExecInstFeature;
+import com.soliscode.market.api.features.FeatureCategory;
+import com.soliscode.market.api.features.MarketDataFeature;
+import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.api.features.MassOpFeature;
+import com.soliscode.market.api.features.OrderTypeFeature;
+import com.soliscode.market.api.features.PegTypeFeature;
+import com.soliscode.market.api.features.PostTradeFeature;
+import com.soliscode.market.api.features.PreTradeFeature;
+import com.soliscode.market.api.features.QuoteFeature;
+import com.soliscode.market.api.features.SessionLayerFeature;
+import com.soliscode.market.api.features.SideFeature;
+import com.soliscode.market.api.features.TifFeature;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.app.MarketProperties.FeaturesConfig;
+
+/// Wires the resolved [MarketFeatureSet] bean (Feature 034).
+///
+/// Reads `MarketProperties.FeaturesConfig` (`market.features.*`),
+/// converts each `List&lt;String&gt;` into a typed `EnumSet&lt;*Feature&gt;`,
+/// and publishes the immutable set as a Spring bean. Misspelt enum
+/// values produce an `IllegalStateException` at startup naming the
+/// misspelt value and listing the legal alternatives.
+///
+/// The dependency-rule validation lives in [FeatureSetValidator] and is
+/// invoked by `MarketConfigValidator`, not here.
+@Configuration
+public class FeatureCatalogConfiguration {
+
+    /// Creates the configuration class.
+<span class="fc" id="L44">    public FeatureCatalogConfiguration() {}</span>
+
+    /// The resolved venue feature catalog. Constructed once at
+    /// `ApplicationContext` refresh; immutable thereafter.
+    ///
+    /// @param props market properties (carries the `features` block)
+    /// @return the resolved feature set
+    @Bean
+    public MarketFeatureSet marketFeatureSet(final MarketProperties props) {
+<span class="fc bfc" id="L53" title="All 2 branches covered.">        FeaturesConfig f = props.features() != null</span>
+<span class="fc" id="L54">                ? props.features()</span>
+<span class="fc" id="L55">                : FeaturesConfig.empty();</span>
+<span class="fc" id="L56">        return new MarketFeatureSet(</span>
+<span class="fc" id="L57">                parseSet(f.orderTypes(),        OrderTypeFeature.class,     FeatureCategory.ORDER_TYPES),</span>
+<span class="fc" id="L58">                parseSet(f.timeInForce(),       TifFeature.class,           FeatureCategory.TIME_IN_FORCE),</span>
+<span class="fc" id="L59">                parseSet(f.sides(),             SideFeature.class,          FeatureCategory.SIDES),</span>
+<span class="fc" id="L60">                parseSet(f.pegTypes(),          PegTypeFeature.class,       FeatureCategory.PEG_TYPES),</span>
+<span class="fc" id="L61">                parseSet(f.execInst(),          ExecInstFeature.class,      FeatureCategory.EXEC_INST),</span>
+<span class="fc" id="L62">                parseSet(f.massOperations(),    MassOpFeature.class,        FeatureCategory.MASS_OPERATIONS),</span>
+<span class="fc" id="L63">                parseSet(f.quoteManagement(),   QuoteFeature.class,         FeatureCategory.QUOTE_MANAGEMENT),</span>
+<span class="fc" id="L64">                parseSet(f.crossAndMultileg(),  CrossMultilegFeature.class, FeatureCategory.CROSS_AND_MULTILEG),</span>
+<span class="fc" id="L65">                parseSet(f.postTrade(),         PostTradeFeature.class,     FeatureCategory.POST_TRADE),</span>
+<span class="fc" id="L66">                parseSet(f.marketData(),        MarketDataFeature.class,    FeatureCategory.MARKET_DATA),</span>
+<span class="fc" id="L67">                parseSet(f.preTrade(),          PreTradeFeature.class,      FeatureCategory.PRE_TRADE),</span>
+<span class="fc" id="L68">                parseSet(f.sessionLayer(),      SessionLayerFeature.class,  FeatureCategory.SESSION_LAYER),</span>
+<span class="fc" id="L69">                parseSet(f.auxiliaryChannels(), AuxChannelFeature.class,    FeatureCategory.AUXILIARY_CHANNELS));</span>
+    }
+
+    /// The shared [FeatureSetValidator] bean. Stateless; one shared
+    /// instance is sufficient.
+    ///
+    /// @return a feature-set validator
+    @Bean
+    public FeatureSetValidator featureSetValidator() {
+<span class="fc" id="L78">        return new FeatureSetValidator();</span>
+    }
+
+    /// Logs the resolved catalog at startup (Rule R-11). Eager
+    /// singleton; runs once at construction time.
+    ///
+    /// @param set the resolved feature set
+    /// @return a startup banner bean (effectively unused except for its
+    ///         constructor-time side effect)
+    @Bean
+    public FeatureCatalogStartupBanner featureCatalogStartupBanner(final MarketFeatureSet set) {
+<span class="nc" id="L89">        return new FeatureCatalogStartupBanner(set);</span>
+    }
+
+    /// Parses a list of YAML strings into an [EnumSet] of the given enum
+    /// type. Misspelt values throw `IllegalStateException` with a message
+    /// naming the bad value, the YAML key, and the legal values for that
+    /// category.
+    ///
+    /// @param raw  YAML list (may be `null`)
+    /// @param type enum class
+    /// @param cat  category for the error message
+    /// @param &lt;E&gt;  enum type
+    /// @return an `EnumSet` of the parsed values
+    static &lt;E extends Enum&lt;E&gt;&gt; EnumSet&lt;E&gt; parseSet(
+            final @Nullable List&lt;String&gt; raw,
+            final Class&lt;E&gt; type,
+            final FeatureCategory cat) {
+<span class="fc" id="L106">        EnumSet&lt;E&gt; out = EnumSet.noneOf(type);</span>
+<span class="pc bpc" id="L107" title="1 of 4 branches missed.">        if (raw == null || raw.isEmpty()) {</span>
+<span class="fc" id="L108">            return out;</span>
+        }
+<span class="fc bfc" id="L110" title="All 2 branches covered.">        for (String s : raw) {</span>
+<span class="pc bpc" id="L111" title="1 of 2 branches missed.">            String normalised = s == null ? &quot;&quot; : s.trim().toUpperCase(Locale.ROOT);</span>
+            try {
+<span class="fc" id="L113">                out.add(Enum.valueOf(type, normalised));</span>
+<span class="fc" id="L114">            } catch (IllegalArgumentException ex) {</span>
+<span class="fc" id="L115">                throw new IllegalStateException(</span>
+                        &quot;Unknown value '&quot; + s + &quot;' for market.features.&quot;
+<span class="fc" id="L117">                                + yamlKey(cat) + &quot;; legal values: &quot;</span>
+<span class="fc" id="L118">                                + Arrays.toString(type.getEnumConstants()));</span>
+<span class="fc" id="L119">            }</span>
+<span class="fc" id="L120">        }</span>
+<span class="fc" id="L121">        return out;</span>
+    }
+
+    /// Converts a category to its YAML kebab-case key.
+    private static String yamlKey(final FeatureCategory cat) {
+<span class="pc bpc" id="L126" title="12 of 13 branches missed.">        return switch (cat) {</span>
+<span class="fc" id="L127">            case ORDER_TYPES        -&gt; &quot;order-types&quot;;</span>
+<span class="nc" id="L128">            case TIME_IN_FORCE      -&gt; &quot;time-in-force&quot;;</span>
+<span class="nc" id="L129">            case SIDES              -&gt; &quot;sides&quot;;</span>
+<span class="nc" id="L130">            case PEG_TYPES          -&gt; &quot;peg-types&quot;;</span>
+<span class="nc" id="L131">            case EXEC_INST          -&gt; &quot;exec-inst&quot;;</span>
+<span class="nc" id="L132">            case MASS_OPERATIONS    -&gt; &quot;mass-operations&quot;;</span>
+<span class="nc" id="L133">            case QUOTE_MANAGEMENT   -&gt; &quot;quote-management&quot;;</span>
+<span class="nc" id="L134">            case CROSS_AND_MULTILEG -&gt; &quot;cross-and-multileg&quot;;</span>
+<span class="nc" id="L135">            case POST_TRADE         -&gt; &quot;post-trade&quot;;</span>
+<span class="nc" id="L136">            case MARKET_DATA        -&gt; &quot;market-data&quot;;</span>
+<span class="nc" id="L137">            case PRE_TRADE          -&gt; &quot;pre-trade&quot;;</span>
+<span class="nc" id="L138">            case SESSION_LAYER      -&gt; &quot;session-layer&quot;;</span>
+<span class="nc" id="L139">            case AUXILIARY_CHANNELS -&gt; &quot;auxiliary-channels&quot;;</span>
+        };
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminFIXTranslator.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-admin</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.admin.fix</a> &gt; <span class="el_source">AdminFIXTranslator.java</span></div><h1>AdminFIXTranslator.java</h1><pre class="source lang-java linenums">package com.soliscode.market.admin.fix;
+
+import com.soliscode.market.api.AdminCommandType;
+
+/// Static translation: SecurityTradingStatus / UserRequestType values → AdminCommandType.
+///
+/// Thread safety: stateless -- all methods may be called from any thread.
+public class AdminFIXTranslator {
+
+    /// Creates an AdminFIXTranslator.
+<span class="fc" id="L11">    public AdminFIXTranslator() {}</span>
+
+    /// Translates a SecurityTradingStatus integer value (from SecurityStatusRequest 35=e)
+    /// to the corresponding AdminCommandType.
+    ///
+    /// Standard values: 2=HALT_INSTRUMENT, 17=RESUME_INSTRUMENT, 3=SUSPEND_INSTRUMENT.
+    /// Vendor values: 21 (TriggerAuction or ResumeViaAuction resolved from SubscriptionRequestType).
+    ///
+    /// @param securityTradingStatus the raw integer field value from FIX message
+    /// @param subscriptionRequestType discriminates vendor value 21 when needed
+    ///
+    /// @return the AdminCommandType wire value
+    /// @throws UnknownAdminCommandException if the value is not mapped
+    public int fromSecurityTradingStatus(final int securityTradingStatus, final int subscriptionRequestType) {
+<span class="fc bfc" id="L25" title="All 6 branches covered.">        return switch (securityTradingStatus) {</span>
+<span class="fc" id="L26">            case 2  -&gt; AdminCommandType.HALT_INSTRUMENT.wireValue();</span>
+<span class="fc" id="L27">            case 3  -&gt; AdminCommandType.SUSPEND_INSTRUMENT.wireValue();</span>
+<span class="fc" id="L28">            case 17 -&gt; AdminCommandType.RESUME_INSTRUMENT.wireValue();</span>
+<span class="fc bfc" id="L29" title="All 2 branches covered.">            case 21 -&gt; subscriptionRequestType == 1</span>
+<span class="fc" id="L30">                        ? AdminCommandType.TRIGGER_INTRADAY_AUCTION.wireValue()</span>
+<span class="fc" id="L31">                        : AdminCommandType.RESUME_INSTRUMENT_AUCTION.wireValue();</span>
+<span class="fc" id="L32">            case 100 -&gt; AdminCommandType.UNSUSPEND_INSTRUMENT.wireValue();</span>
+<span class="fc" id="L33">            default -&gt; throw new UnknownAdminCommandException(</span>
+                    &quot;Unknown SecurityTradingStatus: &quot; + securityTradingStatus);
+        };
+    }
+
+    /// Translates a UserRequestType integer value (from UserRequest 35=BE) to AdminCommandType.
+    ///
+    /// Standard values: 4=KILL_SWITCH_SESSION.
+    /// Vendor values: 5=SUSPEND_PARTICIPANT, 6=UNSUSPEND_PARTICIPANT, 7=QUERY_SESSION_DETAIL,
+    ///                8=UNBLOCK_SESSION, 9=UNBLOCK_FIRM, 10=UNBLOCK_ACCOUNT, 11=QUERY_BLOCKED.
+    /// Phase 6 vendor values: 12=UPDATE_CONFIG_TYPED, 13=RESET_CONFIG_TYPED.
+    ///
+    /// @param userRequestType the raw integer field value from FIX message
+    ///
+    /// @return the AdminCommandType wire value
+    /// @throws UnknownAdminCommandException if the value is not mapped
+    public int fromUserRequestType(final int userRequestType) {
+<span class="fc bfc" id="L50" title="All 11 branches covered.">        return switch (userRequestType) {</span>
+<span class="fc" id="L51">            case 4  -&gt; AdminCommandType.KILL_SWITCH_SESSION.wireValue();</span>
+<span class="fc" id="L52">            case 5  -&gt; AdminCommandType.SUSPEND_PARTICIPANT.wireValue();</span>
+<span class="fc" id="L53">            case 6  -&gt; AdminCommandType.UNSUSPEND_PARTICIPANT.wireValue();</span>
+<span class="fc" id="L54">            case 7  -&gt; AdminCommandType.QUERY_SESSION_DETAIL.wireValue();</span>
+<span class="fc" id="L55">            case 8  -&gt; AdminCommandType.UNBLOCK_TARGET.wireValue();</span>
+<span class="fc" id="L56">            case 9  -&gt; AdminCommandType.UNBLOCK_TARGET.wireValue();   // UNBLOCK_FIRM</span>
+<span class="fc" id="L57">            case 10 -&gt; AdminCommandType.UNBLOCK_TARGET.wireValue();   // UNBLOCK_ACCOUNT</span>
+<span class="fc" id="L58">            case 11 -&gt; AdminCommandType.QUERY_BLOCKED.wireValue();</span>
+<span class="fc" id="L59">            case 12 -&gt; AdminCommandType.UPDATE_CONFIG_TYPED.wireValue();</span>
+<span class="fc" id="L60">            case 13 -&gt; AdminCommandType.RESET_CONFIG_TYPED.wireValue();</span>
+<span class="fc" id="L61">            default -&gt; throw new UnknownAdminCommandException(</span>
+                    &quot;Unknown UserRequestType: &quot; + userRequestType);
+        };
+    }
+
+    /// Returns true when the given AdminCommandType wire value identifies a
+    /// config mutation (SET or RESET) that must be routed to `SystemConfigService`
+    /// rather than `AdminCommandRouter`.
+    ///
+    /// @param commandTypeWireValue the AdminCommandType wire value
+    /// @return true for UPDATE_CONFIG_TYPED and RESET_CONFIG_TYPED
+    public boolean isConfigCommand(final int commandTypeWireValue) {
+<span class="fc bfc" id="L73" title="All 2 branches covered.">        return commandTypeWireValue == AdminCommandType.UPDATE_CONFIG_TYPED.wireValue()</span>
+<span class="fc bfc" id="L74" title="All 2 branches covered.">                || commandTypeWireValue == AdminCommandType.RESET_CONFIG_TYPED.wireValue();</span>
+    }
+
+    /// Translates a `MassActionType` (FIX tag 1373) char from
+    /// `OrderMassActionRequest (35=CA)` into the corresponding
+    /// [AdminCommandType] wire value.
+    ///
+    /// FIX 4.4 SP1+ standard values:
+    ///
+    /// - `'1'` SuspendOrders → [AdminCommandType#SUSPEND_PARTICIPANT]
+    /// - `'2'` ReleaseOrdersFromSuspension → [AdminCommandType#UNSUSPEND_PARTICIPANT]
+    /// - `'3'` CancelOrders — kill-switch route. The session/firm/account
+    ///   distinction comes from the `MassActionScope (1374)` companion
+    ///   tag, resolved separately by [#fromMassActionScope]. This
+    ///   method itself returns [AdminCommandType#KILL_SWITCH_SESSION]
+    ///   as the default; the handler invokes [#fromMassActionScope] to
+    ///   refine to FIRM or ACCOUNT when required.
+    ///
+    /// @param massActionType the raw integer field value from the
+    ///                       inbound 35=CA's tag 1373
+    /// @return the corresponding [AdminCommandType] wire value
+    /// @throws UnknownAdminCommandException when the action type is unmapped
+    public int fromMassActionType(final int massActionType) {
+<span class="fc bfc" id="L97" title="All 4 branches covered.">        return switch (massActionType) {</span>
+<span class="fc" id="L98">            case '1' -&gt; AdminCommandType.SUSPEND_PARTICIPANT.wireValue();</span>
+<span class="fc" id="L99">            case '2' -&gt; AdminCommandType.UNSUSPEND_PARTICIPANT.wireValue();</span>
+<span class="fc" id="L100">            case '3' -&gt; AdminCommandType.KILL_SWITCH_SESSION.wireValue();</span>
+<span class="fc" id="L101">            default -&gt; throw new UnknownAdminCommandException(</span>
+                    &quot;Unknown MassActionType: &quot; + massActionType);
+        };
+    }
+
+    /// Refines [AdminCommandType#KILL_SWITCH_SESSION] to FIRM or
+    /// ACCOUNT based on the `MassActionScope (1374)` value when the
+    /// action is `'3'` CancelOrders. For SuspendOrders / Release the
+    /// scope is informational and does not change the command type.
+    ///
+    /// FIX 4.4 SP1+ scope values supported:
+    ///
+    /// - `1` AllOrdersForASecurity — not yet supported; caller emits
+    ///   35=BZ reject with `MassActionRejectReason=0`.
+    /// - `7` AllOrders — broadcast across all instruments. Maps to
+    ///   `KILL_SWITCH_SESSION` when `TargetCompID` of the session is
+    ///   the scope, or `KILL_SWITCH_FIRM` / `KILL_SWITCH_ACCOUNT` when
+    ///   the request carries a target identifier (caller resolves).
+    ///
+    /// In v1 we accept scope=7 only and rely on the inbound request's
+    /// optional fields to disambiguate session-vs-firm-vs-account
+    /// targeting. This method returns the broadly-correct kill-switch
+    /// type for scope=7 by default; the handler may override based on
+    /// inbound-request fields.
+    ///
+    /// @param massActionScope `MassActionScope (1374)` value
+    /// @return the corresponding [AdminCommandType] wire value
+    /// @throws UnknownAdminCommandException for v1-unsupported scopes
+    public int fromMassActionScope(final int massActionScope) {
+<span class="fc bfc" id="L130" title="All 2 branches covered.">        return switch (massActionScope) {</span>
+<span class="fc" id="L131">            case 7 -&gt; AdminCommandType.KILL_SWITCH_SESSION.wireValue();</span>
+<span class="fc" id="L132">            default -&gt; throw new UnknownAdminCommandException(</span>
+                    &quot;Unsupported MassActionScope: &quot; + massActionScope);
+        };
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

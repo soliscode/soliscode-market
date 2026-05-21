@@ -1,0 +1,33 @@
+package com.soliscode.market.marketdata;
+
+import java.util.EnumSet;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@Tag("unit")
+class FieldGroupTest {
+
+    @Test
+    void should_haveFiveFieldGroups() {
+        assertThat(FieldGroup.values()).hasSize(5);
+    }
+
+    @Test
+    void should_containExpectedValues() {
+        assertThat(FieldGroup.valueOf("DEPTH")).isEqualTo(FieldGroup.DEPTH);
+        assertThat(FieldGroup.valueOf("ORDER_COUNT")).isEqualTo(FieldGroup.ORDER_COUNT);
+        assertThat(FieldGroup.valueOf("LAST_TRADE")).isEqualTo(FieldGroup.LAST_TRADE);
+        assertThat(FieldGroup.valueOf("TRADING_STATUS")).isEqualTo(FieldGroup.TRADING_STATUS);
+        assertThat(FieldGroup.valueOf("SESSION_STATS")).isEqualTo(FieldGroup.SESSION_STATS);
+    }
+
+    @Test
+    void should_supportEnumSet() {
+        EnumSet<FieldGroup> all = EnumSet.allOf(FieldGroup.class);
+        assertThat(all).hasSize(5);
+        assertThat(all).contains(FieldGroup.DEPTH);
+    }
+}

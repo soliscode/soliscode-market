@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ContinuousSettlementJob.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-eod</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.eod</a> &gt; <span class="el_source">ContinuousSettlementJob.java</span></div><h1>ContinuousSettlementJob.java</h1><pre class="source lang-java linenums">package com.soliscode.market.eod;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.BustEvent;
+import com.soliscode.market.api.EodCutEvent;
+import com.soliscode.market.api.EodEventSource;
+import com.soliscode.market.api.FillEvent;
+
+/// Independent scheduled job that runs at market.eod.continuous-settlement-time.
+///
+/// Scans fill records whose computed settlementDate (= executionDate + settlementLagDays,
+/// adjusted for business calendar) equals today, and produces a rolling settlement file
+/// using the same atomic-write and pluggable-format pipeline as EodProcessor. Does not
+/// depend on EOD_CUT trigger.
+///
+/// Thread safety: single-threaded; managed by market-app's EodConfiguration.
+public class ContinuousSettlementJob {
+
+<span class="fc" id="L30">    private static final Logger log = LoggerFactory.getLogger(ContinuousSettlementJob.class);</span>
+
+    private final EodEventSource eventSource;
+    private final SettlementPositionAccumulator accumulator;
+    private final SettlementFormat format;
+    private final BusinessCalendar calendar;
+    private final Path outputDir;
+    private final Map&lt;Integer, Integer&gt; instrumentSettlementLagDays;  // instrumentId → T+N
+    private final EodMetrics metrics;
+
+    /// Creates a new continuous settlement job.
+    ///
+    /// @param eventSourceArg source of fill, bust, and cut events
+    /// @param accumulatorArg position accumulator for building settlement records
+    /// @param formatArg output format for settlement files
+    /// @param calendarArg business calendar for settlement date computation
+    /// @param outputDirArg directory for settlement file output
+    /// @param instrumentSettlementLagDaysArg per-instrument T+N lag map
+    /// @param metricsArg EOD metrics counters
+    public ContinuousSettlementJob(
+            final EodEventSource eventSourceArg,
+            final SettlementPositionAccumulator accumulatorArg,
+            final SettlementFormat formatArg,
+            final BusinessCalendar calendarArg,
+            final Path outputDirArg,
+            final Map&lt;Integer, Integer&gt; instrumentSettlementLagDaysArg,
+<span class="fc" id="L56">            final EodMetrics metricsArg) {</span>
+<span class="fc" id="L57">        this.eventSource = eventSourceArg;</span>
+<span class="fc" id="L58">        this.accumulator = accumulatorArg;</span>
+<span class="fc" id="L59">        this.format = formatArg;</span>
+<span class="fc" id="L60">        this.calendar = calendarArg;</span>
+<span class="fc" id="L61">        this.outputDir = outputDirArg;</span>
+<span class="fc" id="L62">        this.instrumentSettlementLagDays = instrumentSettlementLagDaysArg;</span>
+<span class="fc" id="L63">        this.metrics = metricsArg;</span>
+<span class="fc" id="L64">    }</span>
+
+    /// Scans all fill records with unsettled status; computes settlementDate per fill;
+    /// includes fills maturing today; defers future fills; excludes busted fills;
+    /// writes settlement file atomically.
+    ///
+    /// @param today the current business date (settlement target)
+    public void run(final LocalDate today) {
+<span class="fc" id="L72">        log.info(&quot;CONTINUOUS_SETTLEMENT_STARTED: settlementDate={}&quot;, today);</span>
+<span class="fc" id="L73">        accumulator.reset();</span>
+
+<span class="fc" id="L75">        eventSource.seekTo(0);</span>
+<span class="fc bfc" id="L76" title="All 2 branches covered.">        while (eventSource.hasNext(Long.MAX_VALUE)) {</span>
+<span class="fc" id="L77">            Object event = eventSource.next();</span>
+<span class="fc bfc" id="L78" title="All 2 branches covered.">            if (event instanceof FillEvent fill) {</span>
+<span class="fc" id="L79">                int lagDays = instrumentSettlementLagDays.getOrDefault(fill.instrumentId(), 2);</span>
+<span class="fc" id="L80">                LocalDate executionDate = parseDate(fill.executionDateYYYYMMDD());</span>
+<span class="fc" id="L81">                LocalDate settlementDate = calendar.settlementDate(executionDate, lagDays);</span>
+<span class="fc bfc" id="L82" title="All 2 branches covered.">                if (!settlementDate.isAfter(today)) {</span>
+<span class="fc" id="L83">                    accumulator.accumulateFill(fill);</span>
+<span class="fc" id="L84">                    metrics.incrementFillsAccumulated();</span>
+                }
+<span class="fc bfc" id="L86" title="All 2 branches covered.">            } else if (event instanceof BustEvent bust) {</span>
+<span class="fc" id="L87">                accumulator.applyBust(bust);</span>
+<span class="fc" id="L88">                metrics.incrementBustsApplied();</span>
+<span class="pc bpc" id="L89" title="1 of 2 branches missed.">            } else if (event instanceof EodCutEvent) {</span>
+                // End of today's events — stop scanning
+<span class="fc" id="L91">                break;</span>
+            }
+<span class="fc" id="L93">        }</span>
+
+<span class="fc" id="L95">        List&lt;SettlementRecord&gt; records = accumulator.buildRecords(today, today);</span>
+<span class="fc" id="L96">        writeSettlementFileAtomic(today, records);</span>
+
+<span class="fc" id="L98">        log.info(&quot;CONTINUOUS_SETTLEMENT_COMPLETE: settlementDate={} records={}&quot;, today, records.size());</span>
+<span class="fc" id="L99">    }</span>
+
+    private void writeSettlementFileAtomic(final LocalDate settlementDate, final List&lt;SettlementRecord&gt; records) {
+<span class="fc" id="L102">        String baseName = &quot;continuous-settlement-&quot; + settlementDate;</span>
+<span class="fc" id="L103">        Path tempFile = outputDir.resolve(baseName + &quot;.tmp&quot;);</span>
+<span class="fc" id="L104">        Path finalFile = outputDir.resolve(baseName + &quot;.&quot; + format.fileExtension());</span>
+        try {
+<span class="fc" id="L106">            try (OutputStream out = Files.newOutputStream(tempFile)) {</span>
+<span class="fc" id="L107">                format.write(records, out);</span>
+            }
+<span class="fc" id="L109">            Files.move(tempFile, finalFile, StandardCopyOption.ATOMIC_MOVE,</span>
+                       StandardCopyOption.REPLACE_EXISTING);
+<span class="fc" id="L111">        } catch (IOException e) {</span>
+<span class="fc" id="L112">            log.error(&quot;Failed to write continuous settlement file for {}: {}&quot;,</span>
+<span class="fc" id="L113">                      settlementDate, e.getMessage());</span>
+<span class="fc" id="L114">        }</span>
+<span class="fc" id="L115">    }</span>
+
+    private LocalDate parseDate(final long yyyymmdd) {
+<span class="fc" id="L118">        int year  = (int)(yyyymmdd / 10000);</span>
+<span class="fc" id="L119">        int month = (int)((yyyymmdd / 100) % 100);</span>
+<span class="fc" id="L120">        int day   = (int)(yyyymmdd % 100);</span>
+<span class="fc" id="L121">        return LocalDate.of(year, month, day);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

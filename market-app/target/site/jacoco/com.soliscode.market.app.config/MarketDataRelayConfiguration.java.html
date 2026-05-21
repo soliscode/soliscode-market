@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketDataRelayConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">MarketDataRelayConfiguration.java</span></div><h1>MarketDataRelayConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+
+import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.marketdata.ChronicleRelayChannel;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.DepthCacheUpdater;
+import com.soliscode.market.marketdata.MatchingEventBroker;
+import com.soliscode.market.marketdata.MatchingEventCodec;
+import com.soliscode.market.marketdata.RelayChannel;
+import com.soliscode.market.marketdata.RelayMatchingEventConsumer;
+import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+import com.soliscode.market.matching.InMemoryLeaseManager;
+
+/// T-0110 relay-process wiring (Topology B/C — Chronicle transport).
+///
+/// The relay process tails the Chronicle Queue relay channel the primary
+/// writes to, decodes inbound `MATCHING_EVENT (0x07)` frames through
+/// `MatchingEventCodec`, and fans them out via a local
+/// `MatchingEventBroker`. Listener set on the relay:
+/// `DepthCacheUpdater` (always) + `MdFixAcceptorBridge` (when F-038
+/// plugins are enabled). Subscriber fan-out is owned by the relay-side
+/// `MarketDataFIXAcceptor` (wired by `MarketDataConfiguration` in this
+/// profile).
+@Configuration
+@Profile({&quot;topology-b-relay&quot;, &quot;topology-b-ha-relay&quot;, &quot;topology-b-marketdata-standby&quot;})
+public class MarketDataRelayConfiguration {
+
+<span class="nc" id="L44">    private static final Logger log =</span>
+<span class="nc" id="L45">            LoggerFactory.getLogger(MarketDataRelayConfiguration.class);</span>
+
+    /// Creates the relay-process market-data configuration.
+<span class="nc" id="L48">    public MarketDataRelayConfiguration() {}</span>
+
+    /// Provides an in-memory market-data lease manager for the relay
+    /// process. Production deployments swap this for an etcd-backed lease
+    /// when `market.lease.type=ETCD`.
+    ///
+    /// @return in-memory lease manager
+    @Bean
+    public LeaseManager marketDataLeaseManager() {
+<span class="nc" id="L57">        return new InMemoryLeaseManager();</span>
+    }
+
+    /// Opens the Chronicle Queue as the relay-side tailer. Tails from the
+    /// start of the queue so frames written by the primary before the
+    /// relay attaches are replayed on first poll.
+    ///
+    /// @param props market properties
+    /// @return the relay-side relay channel
+    @Bean(destroyMethod = &quot;close&quot;)
+    public RelayChannel relayChannel(final MarketProperties props) {
+<span class="nc" id="L68">        var channel = requireChronicleSettings(props);</span>
+<span class="nc" id="L69">        int maxBodyBytes = 4096;</span>
+<span class="nc" id="L70">        return new ChronicleRelayChannel(Path.of(channel.path()),</span>
+<span class="nc" id="L71">                LegacyRollCycles.valueOf(channel.rollCycle()),</span>
+<span class="nc" id="L72">                channel.sourceId(), maxBodyBytes,</span>
+                /*tailFromStart=*/true);
+    }
+
+    /// Reusable flyweight codec decoding inbound `MATCHING_EVENT` frames
+    /// into `BookDelta` / `BookChanged` views the broker fans out.
+    ///
+    /// @return matching-event codec
+    @Bean
+    public MatchingEventCodec matchingEventCodec() {
+<span class="nc" id="L82">        return new MatchingEventCodec();</span>
+    }
+
+    /// Readiness flag shared between `RelayMatchingEventConsumer` (writer)
+    /// and `RelayReadinessIndicator` (reader). Starts `false`; set to
+    /// `true` on first decoded `MATCHING_EVENT`.
+    ///
+    /// @return relay readiness flag
+    @Bean
+    public AtomicBoolean relayReady() {
+<span class="nc" id="L92">        return new AtomicBoolean(false);</span>
+    }
+
+    /// Archive-replay completion flag. Topology B has no Aeron Archive;
+    /// the flag starts `true` so `RelayReadinessIndicator` is not blocked
+    /// waiting for a replay that will never happen.
+    ///
+    /// @return flag pre-set to `true`
+    @Bean
+    public AtomicBoolean archiveReplayComplete() {
+<span class="nc" id="L102">        return new AtomicBoolean(true);</span>
+    }
+
+    /// T-0110 broker bean for the relay tier. Registers `DepthCacheUpdater`
+    /// first so the local cache reflects each decoded event before the
+    /// FIX bridge encodes its 35=W / 35=X output.
+    ///
+    /// @param depthCacheStore relay-owned depth cache
+    /// @param mdFixBridge     F-038 acceptor bridge (optional)
+    /// @return the broker wired with relay-side listeners
+    @Bean
+    public MatchingEventBroker matchingEventBroker(
+            final DepthCacheStore depthCacheStore,
+            final @Autowired(required = false) MdFixAcceptorBridge mdFixBridge) {
+<span class="nc" id="L116">        final MatchingEventBroker broker = new MatchingEventBroker();</span>
+<span class="nc" id="L117">        broker.register(new DepthCacheUpdater(depthCacheStore));</span>
+<span class="nc bnc" id="L118" title="All 2 branches missed.">        if (mdFixBridge != null) {</span>
+<span class="nc" id="L119">            broker.register(mdFixBridge);</span>
+        }
+<span class="nc" id="L121">        return broker;</span>
+    }
+
+    /// Wires the relay-side `RelayMatchingEventConsumer` to the broker.
+    ///
+    /// @param broker     local matching-event broker
+    /// @param codec      reusable matching-event codec
+    /// @param relayReady readiness flag set to true on first MATCHING_EVENT
+    /// @return matching-event consumer
+    @Bean
+    public RelayMatchingEventConsumer relayMatchingEventConsumer(
+            final MatchingEventBroker broker,
+            final MatchingEventCodec codec,
+            final @Qualifier(&quot;relayReady&quot;) AtomicBoolean relayReady) {
+<span class="nc" id="L135">        return new RelayMatchingEventConsumer(broker, codec, relayReady);</span>
+    }
+
+    /// Starts the relay's frame-poll loop on a dedicated daemon thread.
+    /// Spin-waits on empty poll results, routes every inbound frame
+    /// through `consumer::onFrame`. The loop terminates when the bean is
+    /// destroyed via the `DisposableBean` contract.
+    ///
+    /// @param channel  relay channel
+    /// @param consumer matching-event consumer
+    /// @return the running poll loop (retained so Spring holds the daemon thread reference)
+    @Bean(destroyMethod = &quot;stop&quot;)
+    public RelayFramePollLoop relayFramePollLoop(final RelayChannel channel,
+                                                 final RelayMatchingEventConsumer consumer) {
+<span class="nc" id="L149">        RelayFramePollLoop loop = new RelayFramePollLoop(channel, consumer);</span>
+<span class="nc" id="L150">        loop.start();</span>
+<span class="nc" id="L151">        return loop;</span>
+    }
+
+    // ------------------------------------------------------------------
+    // helpers
+    // ------------------------------------------------------------------
+
+    private static MarketProperties.MarketData.RelayChannel.Chronicle
+            requireChronicleSettings(final MarketProperties props) {
+<span class="nc" id="L160">        MarketProperties.MarketData md = props.marketData();</span>
+<span class="nc bnc" id="L161" title="All 4 branches missed.">        if (md == null || md.relayChannel() == null</span>
+<span class="nc bnc" id="L162" title="All 2 branches missed.">                || md.relayChannel().chronicle() == null) {</span>
+<span class="nc" id="L163">            throw new IllegalStateException(</span>
+                    &quot;topology-b-relay requires market.market-data.relay-channel.&quot;
+                            + &quot;chronicle.{path,rollCycle,sourceId}&quot;);
+        }
+<span class="nc bnc" id="L167" title="All 2 branches missed.">        if (md.relayChannel().mode()</span>
+                != MarketProperties.MarketData.RelayChannel.Mode.CHRONICLE) {
+<span class="nc" id="L169">            throw new IllegalStateException(</span>
+                    &quot;topology-b-relay requires relay-channel.mode=CHRONICLE; got &quot;
+<span class="nc" id="L171">                            + md.relayChannel().mode());</span>
+        }
+<span class="nc" id="L173">        return md.relayChannel().chronicle();</span>
+    }
+
+    /// Single-threaded relay frame-poll loop. Drives
+    /// `channel.pollFrame(consumer::onFrame)` in a spin-wait loop until
+    /// `stop()` is called.
+    public static final class RelayFramePollLoop implements DisposableBean {
+
+        private final RelayChannel channel;
+        private final RelayMatchingEventConsumer consumer;
+<span class="nc" id="L183">        private volatile boolean running = true;</span>
+        @Nullable
+        private Thread thread;
+
+        RelayFramePollLoop(final RelayChannel channelArg,
+<span class="nc" id="L188">                           final RelayMatchingEventConsumer consumerArg) {</span>
+<span class="nc" id="L189">            this.channel = channelArg;</span>
+<span class="nc" id="L190">            this.consumer = consumerArg;</span>
+<span class="nc" id="L191">        }</span>
+
+        void start() {
+<span class="nc" id="L194">            Thread t = new Thread(this::run, &quot;md-relay-poll&quot;);</span>
+<span class="nc" id="L195">            t.setDaemon(true);</span>
+<span class="nc" id="L196">            t.start();</span>
+<span class="nc" id="L197">            this.thread = t;</span>
+<span class="nc" id="L198">        }</span>
+
+        /// Signals the poll loop to exit. Called by Spring on context
+        /// shutdown via the `@Bean(destroyMethod = &quot;stop&quot;)` contract.
+        public void stop() {
+<span class="nc" id="L203">            running = false;</span>
+<span class="nc" id="L204">            Thread t = thread;</span>
+<span class="nc bnc" id="L205" title="All 2 branches missed.">            if (t != null) {</span>
+<span class="nc" id="L206">                t.interrupt();</span>
+            }
+<span class="nc" id="L208">        }</span>
+
+        @Override
+        public void destroy() {
+<span class="nc" id="L212">            stop();</span>
+<span class="nc" id="L213">        }</span>
+
+        private void run() {
+<span class="nc" id="L216">            log.info(&quot;RelayFramePollLoop started&quot;);</span>
+<span class="nc bnc" id="L217" title="All 2 branches missed.">            while (running) {</span>
+                try {
+<span class="nc" id="L219">                    boolean consumed = channel.pollFrame(consumer::onFrame);</span>
+<span class="nc bnc" id="L220" title="All 2 branches missed.">                    if (!consumed) {</span>
+<span class="nc" id="L221">                        Thread.onSpinWait();</span>
+                    }
+<span class="nc" id="L223">                } catch (Exception e) {</span>
+<span class="nc bnc" id="L224" title="All 2 branches missed.">                    if (running) {</span>
+<span class="nc" id="L225">                        log.warn(&quot;RelayFramePollLoop poll error&quot;, e);</span>
+                    }
+<span class="nc" id="L227">                }</span>
+            }
+<span class="nc" id="L229">            log.info(&quot;RelayFramePollLoop stopped&quot;);</span>
+<span class="nc" id="L230">        }</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

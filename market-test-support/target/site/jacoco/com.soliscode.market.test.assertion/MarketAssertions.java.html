@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketAssertions.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test.assertion</a> &gt; <span class="el_source">MarketAssertions.java</span></div><h1>MarketAssertions.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test.assertion;
+
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.test.driver.InProcessMatchingDriver;
+
+import quickfix.Message;
+
+/// Entry point for custom AssertJ assertions used in market system and integration tests.
+///
+/// Usage:
+/// ```
+/// import static com.soliscode.market.test.assertion.MarketAssertions.*;
+///
+/// assertThat(execReport).isNew().hasClOrdId(&quot;ORD-001&quot;);
+/// assertThatSnapshot(snapshot).hasBidLevels(1).hasAskLevels(0);
+/// assertThatEvent(event).isFill().hasFillPrice(10000L);
+/// ```
+public final class MarketAssertions {
+
+    private MarketAssertions() {}
+
+    /// Creates an assertion for an ExecutionReport FIX message.
+    ///
+    /// @param execReport the FIX ExecutionReport message to assert on
+    /// @return a new assertion instance
+    public static ExecutionReportAssert assertThat(final Message execReport) {
+<span class="nc" id="L27">        return new ExecutionReportAssert(execReport);</span>
+    }
+
+    /// Creates an assertion for a MarketDataSnapshotFullRefresh FIX message.
+    ///
+    /// @param snapshot the FIX MarketDataSnapshotFullRefresh message
+    /// @return a new assertion instance
+    public static MarketDataSnapshotAssert assertThatSnapshot(final Message snapshot) {
+<span class="nc" id="L35">        return new MarketDataSnapshotAssert(snapshot);</span>
+    }
+
+    /// Creates an assertion for a MatchingEvent domain object.
+    ///
+    /// @param event the matching event to assert on
+    /// @return a new assertion instance
+    public static MatchingEventAssert assertThatEvent(final MatchingEvent event) {
+<span class="nc" id="L43">        return new MatchingEventAssert(event);</span>
+    }
+
+    /// Creates an assertion for order book state via the matching driver.
+    ///
+    /// @param driver the in-process matching driver
+    /// @param instrumentId the instrument identifier
+    /// @return a new assertion instance
+    public static OrderBookStateAssert assertThatBook(final InProcessMatchingDriver driver,
+                                                       final int instrumentId) {
+<span class="nc" id="L53">        return new OrderBookStateAssert(driver, instrumentId);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

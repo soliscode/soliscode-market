@@ -1,0 +1,314 @@
+package com.soliscode.market.session;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.OrderContext;
+
+/// Mutable session-layer context for a live order. Wraps the immutable `OrderContext` from
+/// `market-api` and adds mutable fill-tracking fields managed by
+/// `ExecutionReportBuilder`.
+///
+/// Immutable fields (orderId, clOrdId, instrumentId, sessionId, side, etc.) are stored in the
+/// wrapped `OrderContext`. Mutable state (cumQty, cumNotional, leavesQty, pendingReplace) is
+/// held directly.
+///
+/// Thread safety: session thread (T1) only — no synchronization.
+public final class MutableOrderContext {
+
+    private final OrderContext immutable;
+
+    // Mutable fill tracking
+    private long cumQty;
+    // fixed-point x 10,000
+    private long cumNotional;
+    private long leavesQty;
+    private boolean pendingReplace;
+    // resolved from InstrumentService at order-entry time
+    private String symbol;
+    // FIX Account string (tag 1), may be null
+    private @Nullable String account;
+    /// Stable participant identity (FIX SenderCompID at the time of
+    /// order entry) for ownership lookups (T-0025 / Feature 035 T1-5).
+    /// Used by [OrderContextStore#findByCompIdAndClOrdId] so cancels /
+    /// replaces resolve to the correct context even after the
+    /// participant's session has been re-established with a different
+    /// `sessionId`.
+    private @Nullable String senderCompID;
+
+    // Mutable peg param overrides — populated on cancel/replace (Feature 025)
+    private boolean pegParamsOverridden;
+    private byte overridePegType;
+    private int overridePegOffset;
+    private long overridePegLimitPrice;
+
+    // Mutable ExecInst override — populated on cancel/replace under
+    // policy `ALLOW_CHANGE` (T-0043).
+    private boolean execInstOverridden;
+    private int overrideExecInst;
+
+    /// T-0046 — Session-originated cancel text (FIX tag 58) to stamp on
+    /// the outbound `ExecutionReport ExecType=4 (Cancelled)` when the
+    /// matching layer's ack arrives. Set by `CinbBestPriceMonitor` (and
+    /// reusable by future session-side cancel paths such as T-0045
+    /// suspended cancel). Cleared by `ExecutionReportBuilder` after
+    /// stamping. `null` means no custom text; the ER will not carry tag 58.
+    /// Also doubles as an idempotency marker: the monitor skips orders
+    /// whose `cancelText` is already set so a duplicate
+    /// `BestPriceCache.update` cannot dispatch a second Cancel.
+    private @Nullable String cancelText;
+
+    /// T-0045 — Suspended-order state machine flag. Set by
+    /// `FIXTranslator.translateNewOrder` when the inbound `35=D` carries
+    /// `ExecInst='S'`; cleared only when the order is cancelled (the
+    /// only v1 exit from the suspended state — there is no admin
+    /// "release" path). Suspended orders live in `OrderContextStore`
+    /// but never reach the matching engine; outbound ER lifecycle is
+    /// driven entirely by the session layer
+    /// (`ExecutionReportBuilder.buildSuspended` /
+    /// `buildSuspendedCancel`).
+    private boolean suspended;
+
+    private @Nullable String currentClOrdId;
+    // saved before each replace so EXEC_REPLACE can emit OrigClOrdID (tag 41)
+    private @Nullable String prevClOrdId;
+
+    /// Creates a mutable context wrapping the given immutable order
+    /// context. Equivalent to calling the senderCompID-aware
+    /// constructor with `null` for `senderCompID` — preserved for
+    /// callers that don't yet propagate the participant identity.
+    ///
+    /// @param immutableArg the immutable order context from market-api
+    /// @param symbolArg the resolved FIX Symbol
+    /// @param accountArg the FIX Account string (tag 1), may be `null`
+    public MutableOrderContext(final OrderContext immutableArg, final String symbolArg,
+                               final @Nullable String accountArg) {
+        this(immutableArg, symbolArg, accountArg, null);
+    }
+
+    /// Creates a mutable context wrapping the given immutable order
+    /// context and recording the participant's FIX `SenderCompID`
+    /// (T-0025 / Feature 035 T1-5).
+    ///
+    /// @param immutableArg the immutable order context from market-api
+    /// @param symbolArg the resolved FIX Symbol
+    /// @param accountArg the FIX Account string (tag 1), may be `null`
+    /// @param senderCompIDArg the participant's FIX SenderCompID at the
+    ///        time of order entry, may be `null` for legacy callers
+    public MutableOrderContext(final OrderContext immutableArg, final String symbolArg,
+                               final @Nullable String accountArg, final @Nullable String senderCompIDArg) {
+        this.immutable = immutableArg;
+        this.leavesQty = immutableArg.quantity();
+        this.cumQty = 0;
+        this.cumNotional = 0;
+        this.pendingReplace = false;
+        this.symbol = symbolArg;
+        this.account = accountArg;
+        this.senderCompID = senderCompIDArg;
+    }
+
+    // --- Accessors for immutable fields ---
+
+    /// Returns the server-assigned order identifier.
+    /// @return the order identifier
+    public long orderId()       { return immutable.orderId(); }
+
+    /// Returns the current client order identifier (may be updated on cancel/replace).
+    /// @return the client order identifier
+    public String clOrdId()     {
+        return currentClOrdId != null ? currentClOrdId : immutable.clOrdId();
+    }
+    /// Updates the client order identifier on cancel/replace, saving the pre-replace
+    /// value so `ExecutionReportBuilder` can emit `OrigClOrdID` (tag 41).
+    /// @param newClOrdId the replacement client order identifier
+    public void updateClOrdId(final @Nullable String newClOrdId) {
+        this.prevClOrdId = currentClOrdId != null ? currentClOrdId : immutable.clOrdId();
+        this.currentClOrdId = newClOrdId;
+    }
+    /// Returns the ClOrdID that was active immediately before the most recent replace, or
+    /// {@code null} if no replace has occurred.
+    /// @return the previous client order identifier
+    public @Nullable String prevClOrdId() { return prevClOrdId; }
+    /// Returns the instrument identifier.
+    /// @return the instrument identifier
+    public int instrumentId()   { return immutable.instrumentId(); }
+    /// Returns the session identifier.
+    /// @return the session identifier
+    public int sessionId()      { return immutable.sessionId(); }
+    /// Returns the order side (0=Buy, 1=Sell).
+    /// @return the side
+    public int side()           { return immutable.side(); }
+    /// Returns the domain order type.
+    /// @return the order type
+    public int orderType()      { return immutable.orderType(); }
+    /// Returns the FIX TimeInForce value.
+    /// @return the time-in-force
+    public int timeInForce()    { return immutable.timeInForce(); }
+    /// Returns the parsed `ExecInst` flag set (FIX tag 18) as a bitmask.
+    /// See [com.soliscode.market.api.features.ExecInstFlags] for bit
+    /// positions. If [#updateExecInst] has overridden the immutable
+    /// value (cancel/replace under `ALLOW_CHANGE`), the override is
+    /// returned.
+    /// @return the ExecInst bitmask
+    public int execInst() {
+        return execInstOverridden ? overrideExecInst : immutable.execInst();
+    }
+
+    /// Replaces the resting order's parsed `ExecInst` mask. Used by
+    /// `FIXTranslator.translateCancelReplace` under
+    /// `ExecInstCancelReplacePolicy.ALLOW_CHANGE` (T-0043) so subsequent
+    /// session-side gates and ER echoes see the new mask.
+    /// @param newMask the new bitmask
+    public void updateExecInst(final int newMask) {
+        this.execInstOverridden = true;
+        this.overrideExecInst = newMask;
+    }
+    /// Returns the limit price (fixed-point x 10,000).
+    /// @return the price
+    public long price()         { return immutable.price(); }
+    /// Returns the original order quantity.
+    /// @return the quantity
+    public long quantity()      { return immutable.quantity(); }
+    /// Returns the iceberg display quantity.
+    /// @return the display quantity
+    public long displayQuantity() { return immutable.displayQuantity(); }
+    /// Returns the minimum fill quantity.
+    /// @return the minimum quantity
+    public long minQuantity()   { return immutable.minQuantity(); }
+    /// Returns the account identifier.
+    /// @return the account identifier
+    public int accountId()      { return immutable.accountId(); }
+    /// Returns the firm identifier.
+    /// @return the firm identifier
+    public int firmId()         { return immutable.firmId(); }
+    /// Returns the GTD expiry time in epoch milliseconds.
+    /// @return the GTD expiry time
+    public long gtdExpireAt()   { return immutable.gtdExpireAt(); }
+    /// Returns the receipt timestamp in nanoseconds.
+    /// @return the receipt timestamp
+    public long receiptTimestampNs() { return immutable.receiptTimestampNs(); }
+    /// Returns the raw FIX ExpireDate string (tag 432, YYYYMMDD), or {@code null} if not GTD.
+    /// @return the expire date string
+    public @Nullable String expireDate() { return immutable.expireDate(); }
+    /// Returns the stop trigger price (fixed-point x 10,000); 0 if not a stop order.
+    /// @return the stop price
+    public long stopPx() { return immutable.stopPx(); }
+    /// Returns the peg type wire value (Feature 025); 0=NONE.
+    /// May be overridden by a subsequent cancel/replace.
+    /// @return the peg type
+    public byte pegType()         { return pegParamsOverridden ? overridePegType       : immutable.pegType(); }
+    /// Returns the signed tick offset for pegging (Feature 025); 0 if absent.
+    /// May be overridden by a subsequent cancel/replace.
+    /// @return the peg offset
+    public int pegOffset()        { return pegParamsOverridden ? overridePegOffset      : immutable.pegOffset(); }
+    /// Returns the peg price cap fixed-point x 10,000 (Feature 025); 0 if absent.
+    /// May be overridden by a subsequent cancel/replace.
+    /// @return the peg limit price
+    public long pegLimitPrice()   { return pegParamsOverridden ? overridePegLimitPrice  : immutable.pegLimitPrice(); }
+
+    /// Updates the peg parameters on a cancel/replace so execution report echo reflects
+    /// the new params.  Only called when at least one FIX peg tag (1094/211/1096) was
+    /// present in the OrderCancelReplaceRequest.
+    ///
+    /// @param pegType       new peg type wire value
+    /// @param pegOffset     new signed tick offset
+    /// @param pegLimitPrice new price cap (fixed-point x 10,000; 0 = no cap)
+    public void updatePegParams(final byte pegType, final int pegOffset, final long pegLimitPrice) {
+        this.overridePegType       = pegType;
+        this.overridePegOffset     = pegOffset;
+        this.overridePegLimitPrice = pegLimitPrice;
+        this.pegParamsOverridden   = true;
+    }
+
+    // --- Accessors for enriched session fields ---
+
+    /// Returns the resolved FIX Symbol.
+    /// @return the symbol
+    public String symbol()  { return symbol; }
+    /// Returns the FIX Account string (tag 1), or `null`.
+    /// @return the account string
+    public @Nullable String account() { return account; }
+    /// Returns the participant's FIX `SenderCompID` at the time of
+    /// order entry (T-0025 / Feature 035 T1-5), or `null` if the
+    /// context was created via a legacy constructor that did not
+    /// propagate it.
+    /// @return the SenderCompID
+    public @Nullable String senderCompID() { return senderCompID; }
+    /// Updates the recorded FIX `SenderCompID`. Used by recovery /
+    /// replay paths that populate the participant identity after
+    /// initial construction.
+    /// @param senderCompIDArg the participant's FIX SenderCompID
+    public void setSenderCompID(final @Nullable String senderCompIDArg) {
+        this.senderCompID = senderCompIDArg;
+    }
+
+    // --- Mutable fill-tracking accessors ---
+
+    /// Returns the cumulative filled quantity.
+    /// @return the cumulative quantity
+    public long cumQty()      { return cumQty; }
+    /// Returns the cumulative filled notional (fixed-point x 10,000).
+    /// @return the cumulative notional
+    public long cumNotional() { return cumNotional; }
+    /// Returns the remaining (leaves) quantity.
+    /// @return the leaves quantity
+    public long leavesQty()   { return leavesQty; }
+    /// Returns `true` if a cancel/replace is pending for this order.
+    /// @return the pending-replace flag
+    public boolean isPendingReplace() { return pendingReplace; }
+
+    /// Sets the pending-replace flag.
+    /// @param pendingReplaceArg `true` if a cancel/replace is pending
+    public void setPendingReplace(final boolean pendingReplaceArg) {
+        this.pendingReplace = pendingReplaceArg;
+    }
+
+    /// T-0046 — Returns the cancel reason text to stamp on the next
+    /// `ExecutionReport ExecType=4` for this order, or `null` if none.
+    /// @return the pending cancel text, or `null`
+    public @Nullable String cancelText() { return cancelText; }
+
+    /// Sets (or clears) the cancel reason text. Set by session-side
+    /// cancel paths (CINB monitor; future suspended-cancel) before
+    /// dispatching the matching-layer Cancel; cleared by
+    /// `ExecutionReportBuilder` once stamped on the outbound 35=8.
+    /// @param text the text to attach, or `null` to clear
+    public void setCancelText(final @Nullable String text) { this.cancelText = text; }
+
+    /// T-0045 — Returns `true` if this order is parked in the
+    /// session-side suspended state (never forwarded to matching).
+    /// @return `true` when the order was placed with `ExecInst='S'`
+    public boolean isSuspended() { return suspended; }
+
+    /// T-0045 — Marks this order as suspended. One-way transition:
+    /// the only v1 exit from suspended is a participant cancel that
+    /// removes the context from `OrderContextStore` entirely.
+    public void markSuspended() { this.suspended = true; }
+
+    /// Records a fill: increments cumQty and cumNotional, decrements leavesQty.
+    ///
+    /// @param fillQty quantity filled
+    /// @param fillPrice fixed-point price x 10,000
+    public void addFill(final long fillQty, final long fillPrice) {
+        cumQty += fillQty;
+        cumNotional += fillQty * fillPrice;
+        leavesQty = Math.max(0, leavesQty - fillQty);
+    }
+
+    /// Reverses a fill: decrements cumQty and cumNotional, increments leavesQty.
+    /// Used by `ExecutionReportBuilder` when processing `BUST_CANCEL` events.
+    ///
+    /// @param fillQty quantity to reverse
+    /// @param fillPrice fixed-point price x 10,000
+    public void reverseFill(final long fillQty, final long fillPrice) {
+        cumQty = Math.max(0, cumQty - fillQty);
+        cumNotional = Math.max(0, cumNotional - fillQty * fillPrice);
+        leavesQty = Math.min(immutable.quantity(), leavesQty + fillQty);
+    }
+
+    /// Returns the wrapped immutable `OrderContext`.
+    ///
+    /// @return the immutable order context
+    public OrderContext toImmutable() {
+        return immutable;
+    }
+}

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketDataFeature.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api.features</a> &gt; <span class="el_source">MarketDataFeature.java</span></div><h1>MarketDataFeature.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api.features;
+
+/// Market data variants. The MsgType-level rejection (`MarketDataRequest
+/// 35=V` itself) is handled separately; values in this enum gate
+/// sub-modes (e.g. `MDUpdateType=1 (Incremental)`) and outbound message
+/// emission (`SecurityStatus 35=f`, etc.).
+///
+/// See `docs/system-design/features/034-feature-catalog/requirements.md` §2.10.
+<span class="fc" id="L9">public enum MarketDataFeature implements CatalogValue {</span>
+<span class="fc" id="L10">    /// `MarketDataSnapshotFullRefresh (35=W)` snapshot path.</span>
+<span class="fc" id="L11">    SNAPSHOT(FeatureStatus.implemented()),</span>
+<span class="fc" id="L12">    /// `MarketDataIncrementalRefresh (35=X)` incremental delta path.</span>
+    /// Requires SNAPSHOT. The legacy `market.market-data.incremental.enabled`
+    /// is the deprecation alias.
+<span class="fc" id="L15">    INCREMENTAL(FeatureStatus.implemented()),</span>
+<span class="fc" id="L16">    /// `SecurityStatus (35=f)` halt/resume/auction signalling. T-0035.</span>
+<span class="fc" id="L17">    SECURITY_STATUS(FeatureStatus.implemented()),</span>
+<span class="fc" id="L18">    /// `TradingSessionStatus (35=h)` session-level status. T-0035.</span>
+<span class="fc" id="L19">    TRADING_SESSION_STATUS(FeatureStatus.implemented()),</span>
+<span class="fc" id="L20">    /// Limit-Up / Limit-Down signals carried via `SecurityStatus`.</span>
+    /// Requires SECURITY_STATUS. T-0035 lands the plumbing; the LULD
+    /// trigger logic itself depends on T-0026 (NBB reference data) so
+    /// emission stays gated by the broadcaster's silent-when-disabled
+    /// posture until T-0026 closes.
+<span class="fc" id="L25">    LULD_STATUS(FeatureStatus.implemented());</span>
+
+    private final FeatureStatus status;
+
+<span class="fc" id="L29">    MarketDataFeature(final FeatureStatus statusArg) {</span>
+<span class="fc" id="L30">        this.status = statusArg;</span>
+<span class="fc" id="L31">    }</span>
+
+    @Override
+    public FeatureStatus status() {
+<span class="fc" id="L35">        return status;</span>
+    }
+
+    @Override
+    public FeatureCategory category() {
+<span class="fc" id="L40">        return FeatureCategory.MARKET_DATA;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

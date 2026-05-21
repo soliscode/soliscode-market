@@ -1,0 +1,2425 @@
+# market-app Module Design
+
+> Java design for the `market-app` module -- the Spring Boot entry point, dependency injection wiring, configuration loading, and lifecycle management. Contains no business logic. All Spring annotations (`@Configuration`, `@Bean`, `@Component`, `@Scheduled`, `@ConditionalOnProperty`, `@Profile`) are confined to this module. Domain modules (`market-session`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`) remain annotation-free.
+
+**Package:** `com.soliscode.market.app`
+
+---
+
+## 1. Module Constraints
+
+| Constraint | Rationale |
+|-----------|-----------|
+| No business logic | `market-app` is pure wiring. Order matching, pre-trade validation, FIX translation, and RFQ lifecycle all live in their respective domain modules. |
+| Annotations confined here | No `@Component`, `@Service`, `@Repository`, `@Configuration`, or `@Bean` in any other module. This is the compile-time enforcement of layer isolation. |
+| Profile safety | Invalid profile combinations (e.g. `topology-a` + `persistence.enabled=true`) must fail fast at startup via `MarketConfigValidator`. |
+| Config-before-beans | All configuration is loaded and validated before any domain bean is instantiated. `MarketConfigValidator` runs during `ApplicationContext` refresh. |
+| No transport/codec selection in domain modules | Domain modules program against `Transport<C, E>` and `Codec<C, E>` interfaces. Concrete implementations are selected and injected here based on topology. |
+
+---
+
+## 2. Configuration Class Inventory
+
+| Class | Stereotype | Activation Condition | Responsibility |
+|-------|-----------|---------------------|---------------|
+| `MarketApplication` | `@SpringBootApplication` | Always | Entry point; sets active Spring profile from `market.topology`; bootstraps `SpringApplication` |
+| `MarketProperties` | `@ConfigurationProperties(prefix = "market")` | Always | Typed nested Java record binding all `market.*` config |
+| `MarketConfigLoaderConfiguration` | `@Configuration` | Always | Selects `YamlMarketConfigLoader` or `JdbcMarketConfigLoader` based on `market.config.source` |
+| `TopologyAConfiguration` | `@Configuration` `@Profile("topology-a")` | `market.topology = SINGLE_PROCESS` | Wires all layers with `InProcessTransport`; no codec; no sequencer thread; no persistence |
+| `TopologyBCConfiguration` | `@Configuration` `@Profile({"topology-b", "topology-c"})` | `market.topology = MULTI_PROCESS_LOCAL` or `MULTI_MACHINE` | Wires `SocketTransport`/`HighPerfTransport`, `SbeCodec`/`TextCodec`, `DurableTransport`, `SequencerLogTransport`; persistence beans |
+| `SessionConfiguration` | `@Configuration` | Always | Wires `MarketAcceptor`, `SessionHandler`, `FIXTranslator`, `OrderContextStore`, `SessionDispatcher`, `ExecutionReportBuilder`, `GtdExpiryMonitor`. Note: `PreTradeValidator` is provided by `PreTradeConfiguration`; `PasswordAuthenticator`, `CertificateCompIdValidator`, `AuthFailureThrottler` are provided by `SecurityConfiguration` — not duplicated here |
+| `MatchingConfiguration` | `@Configuration` | Always | Wires `MatchingThreadPool`, `MdSbeInstrumentRouter`, `InstrumentProcessor` instances (one per shard), `OrderManager`, `ClobMatchingEngine`, `AdminCommandProcessor` (handles sequenced admin commands and direct admin queries) |
+| `RfqConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")` | RFQ enabled | Wires `RfqEngine`, `RfqRegistry`, `RfqCommandConsumer`, `RfqEventPublisher`, `QuoteWindowManager`, `QuoteSelector`, `AnonymizationFilter`, `DealerRouter`, `RfqTradeReporter`, `PerQuoteExpiryMonitor`, `RfqTimerCommandPublisher` |
+| `MarketDataConfiguration` | `@Configuration` | Always | Wires `BookChangeConsumer`, `DepthCacheStore`, `MarketDataAcceptor`, `SubscriptionRegistry`, `SnapshotPublisher`, `SnapshotEncoder`, `MarketDataQueryHandler` (handles admin queries for market data process); creates `fillEventQueue` (`SpscArrayQueue<FillEvent>` or `MpscArrayQueue<FillEvent>`) when `LAST_TRADE` or `SESSION_STATS` field group is enabled |
+| `AuditConfiguration` | `@Configuration` | Always | Wires `AuditEventConsumer`, `TradeRecordWriter` |
+| `MetricsConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.metrics.enabled", havingValue = "true")` | Metrics enabled | Allocates Agrona `CountersManager`; creates `MetricsReporter` bridge bean |
+| `PersistenceConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")` | Persistence enabled (Topology B/C only) | Wires `SnapshotWriter`, `SnapshotLoader`, `SequencerLogReplayer`, `WatermarkStore`, `EventLogWriter`, `BookChangedLogWriter`, `AuditEventLogWatermark`, `SequenceNumberStore` |
+| ~~`LeaseConfiguration`~~ | ~~`@Configuration`~~ | — | **Removed** — lease beans are distributed: `LeaseManager` in `TopologyAConfiguration`/`TopologyBCConfiguration`; `LeaseHolder` in `MatchingConfiguration`; `RfqLeaseHolder` in `RfqConfiguration`; `MarketDataLeaseHolder` in `MarketDataConfiguration` |
+| `SchedulingConfiguration` | `@Configuration` `@EnableScheduling` | Always | Enables Spring `@Scheduled` support; gate for `MetricsReporter`, `SnapshotScheduler`, `TradingScheduler` |
+| `DatabaseConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.config.source", havingValue = "JDBC")` | JDBC config source | Creates `DataSource`, runs Flyway migrations, creates `JdbcTemplate`, `MarketConfigRepository` |
+| `ReferencePriceConfiguration` | `@Configuration` | Always | Wires `ReferencePriceStore` implementation based on `market.session.reference-price.store-type`: `NONE` (no-op), `FILE` (`FileReferencePriceStore`), `JDBC` (`JdbcReferencePriceStore`) |
+| `SecurityConfiguration` | `@Configuration` | Always | Wires `TlsKeystoreReloader` (SIGHUP handler for certificate rotation), `PasswordAuthenticator` (bcrypt verification against JDBC), `CertificateCompIdValidator` (CN-to-CompID binding when mTLS enabled, Rule S-08), `AuthFailureThrottler` (per-CompID lockout, Rule S-09), `AdminRestAuthFilter` (HTTP Basic Auth), `AdminRestAuthFailureThrottler` (per-IP lockout for admin REST) |
+| `AdminConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.admin.enabled", havingValue = "true", matchIfMissing = true)` | Admin enabled (default true) | Wires all `market-admin` beans: `AdminCommandRouter`, `AdminFIXAcceptor`, `AdminFIXHandler`, `AdminRestController`, `AdminHealthAggregator`, `AdminCommandLogger`, `AdminInstrumentResolver`, `AdminResponseConverter`, `AdminCompIdValidator`, `AdminFIXTranslator`, `AdminCommandRateLimiter` (Rule AD-17), `AdminStartupChecker` (partial kill switch detection, Rule KS-15); selects `InProcessAdminTransport` (Topology A) or `SocketAdminTransport` (Topology B/C) per target process |
+| `SessionRegistryConfiguration` | `@Configuration` | Always | Wires `InstrumentRegistry`, `AccountRegistry`, `ParticipantRegistry`, `FirmRegistry`, `FirmConfigLoader`; populates all registries from YAML or JDBC source at startup |
+| `PreTradeConfiguration` | `@Configuration` | Always | Wires all Feature 018 risk accumulators (`PositionStore`, `FirmPositionStore`, `DailyVolumeStore`, `FirmDailyVolumeStore`), `LimitResolver`, `AccountRiskConfigRegistry`, `RiskAccumulatorPersister` (JDBC only), `RiskConfigReloader`, `RiskAdminCommandHandler`, `OpenOrderTracker`, `FirmOpenOrderTracker`, `ShortSaleStateCache`, `ActiveRfqSet`, `PreTradeValidator` |
+| `RateLimitConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.rate-limit.enabled", havingValue = "true")` | Rate limiting enabled | Wires `FirmTokenBucketRegistry`, `MessageWeightTable`, `RateLimitChecker` |
+| `DropCopyConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.drop-copy.enabled", havingValue = "true")` | Drop copy enabled | Wires `DropCopyDispatcher`, `TradeCaptureReportBuilder`, `TradeReportIdGenerator` |
+| `EodConfiguration` | `@Configuration` `@ConditionalOnProperty(name = "market.eod.output-dir")` | EOD output directory configured | Wires `EodController`, `EodProcessor`, `ContinuousSettlementJob`, `SettlementPositionAccumulator`, `SettlementFormat`, `EodWatermark`, `EodEventSource`, `BusinessCalendar`, `EodMetrics`; includes `@Scheduled` cron for admin-cut and continuous settlement (Feature 029) |
+
+---
+
+## 3. Property Binding -- MarketProperties
+
+`MarketProperties` is a typed nested Java record bound via `@ConfigurationProperties(prefix = "market")`. It is the single source of truth for all `market.*` configuration in the application context.
+
+```java
+@ConfigurationProperties(prefix = "market")
+public record MarketProperties(
+    Topology topology,
+    ConfigSource config,
+    Matching matching,
+    OrderEntry orderEntry,
+    MarketData marketData,
+    PreTrade preTrade,
+    TransportConfig transport,
+    CodecConfig codec,
+    Metrics metrics,
+    Persistence persistence,
+    Sessions sessions,
+    SessionStore session,
+    Rfq rfq,
+    Lease lease,
+    Sequencer sequencer,
+    Admin admin,
+    RateLimit rateLimit,
+    Risk risk,
+    DropCopy dropCopy,
+    List<InstrumentConfig> instruments
+) {
+
+    // --- Enums ---
+
+    public enum Topology {
+        SINGLE_PROCESS, MULTI_PROCESS_LOCAL, MULTI_MACHINE
+    }
+
+    // --- Nested records ---
+
+    public record ConfigSource(
+        Source source,           // YAML (default) | JDBC
+        DatasourceConfig datasource
+    ) {
+        public enum Source { YAML, JDBC }
+    }
+
+    public record DatasourceConfig(
+        String url,
+        String username,
+        String password
+    ) {}
+
+    public record Matching(
+        int threadCount,                         // default 4
+        CancelReplacePriority cancelReplacePriority,
+        SelfMatchPrevention selfMatchPrevention,
+        MarketOrderNoLiquidity marketOrderNoLiquidity,
+        MarketOrderPriceProtection marketOrderPriceProtection,
+        MarketOrderCollar marketOrderCollar,
+        int orderStatePoolSize,                  // default = max-resting-orders
+        PoolExhaustionPolicy poolExhaustionPolicy, // REJECT | THROW
+        int maxPriceLevelsPerInstrument,         // default 500; caps ArrayDeque pool; Rule 12 rejects beyond cap
+        StopTriggerMode stopTriggerMode,         // DEFERRED (default) | INLINE
+        int stopTriggerBatchSize,                // default 10; DEFERRED mode only
+        int stopCascadeDepthLimit,               // default 8; INLINE mode only
+        int stopTriggerFanOutLimit,              // default 50; both modes
+        IcebergConfig iceberg
+    ) {
+        public enum CancelReplacePriority {
+            RESET_ON_ANY_CHANGE, PRESERVE_ON_DECREASE_ONLY
+        }
+        public enum SelfMatchPrevention {
+            NONE, CANCEL_AGGRESSIVE, CANCEL_RESTING, CANCEL_BOTH
+        }
+        public enum MarketOrderNoLiquidity {
+            CANCEL, HOLD, REJECT_IF_EMPTY
+        }
+        public enum MarketOrderPriceProtection { NONE, COLLAR }
+        public enum PoolExhaustionPolicy { REJECT, THROW }
+        public enum StopTriggerMode { DEFERRED, INLINE }
+
+        public record MarketOrderCollar(
+            CollarReference reference,  // LAST_TRADE | BEST_OPPOSITE
+            int widthBps
+        ) {
+            public enum CollarReference { LAST_TRADE, BEST_OPPOSITE }
+        }
+
+        public record IcebergConfig(
+            DisplayPriorityRule displayPriorityRule // SAME_PRIORITY | DISPLAY_FIRST
+        ) {
+            public enum DisplayPriorityRule { SAME_PRIORITY, DISPLAY_FIRST }
+        }
+    }
+
+    public record OrderEntry(int port) {}      // FIX order-entry acceptor port
+
+    public record MarketData(
+        int port,                              // FIX market-data acceptor port
+        int depth,                             // server-wide depth (e.g. 1, 5, 10)
+        int ioThreads,                         // I/O thread count (default 1)
+        int poolSize,                          // BookChanged buffer pool size per instrument (default 4)
+        int queueCapacity,                     // BookChanged SPSC queue capacity per instrument (default 16)
+        List<FieldGroup> fields,               // enabled field groups (DEPTH always implicit)
+        int rfqFillQueueCapacity,              // capacity of SpscArrayQueue<FillEvent> / MpscArrayQueue<FillEvent> (default 4096)
+        SinkConfig sink
+    ) {
+        public record SinkConfig(
+            boolean enabled,
+            String type,                       // questdb | timescaledb | influxdb
+            int batchSize,                     // default 1000
+            int flushIntervalMs,               // default 1000
+            int queueCapacity                  // SPSC queue capacity between market-data thread and sink thread (default 65536)
+        ) {}
+    }
+
+    public record PreTrade(
+        int maxRestingOrders,
+        PriceBand priceBand,
+        TradingHours tradingHours
+    ) {
+        public record PriceBand(
+            boolean enabled,
+            PriceBandReference reference,      // LAST_TRADE | BEST_OPPOSITE
+            int widthBps
+        ) {
+            public enum PriceBandReference { LAST_TRADE, BEST_OPPOSITE }
+        }
+
+        public record TradingHours(
+            String open,                       // cron expression
+            String close,                      // cron expression
+            String timezone                    // ZoneId string
+        ) {}
+    }
+
+    public record TransportConfig(
+        TransportType type,                    // IN_PROCESS | SOCKET | HIGH_PERF
+        String matchingHost,
+        int matchingPort,
+        String marketDataHost,
+        int marketDataPort,
+        int inboundQueueCapacity,              // default 4096
+        int outboundQueueCapacity              // default 4096
+    ) {
+        public enum TransportType { IN_PROCESS, SOCKET, HIGH_PERF }
+    }
+
+    public record CodecConfig(
+        CodecType type                         // SBE | TEXT
+    ) {
+        public enum CodecType { SBE, TEXT }
+    }
+
+    public record Metrics(
+        boolean enabled,
+        int reportingIntervalSeconds,          // default 10
+        int latencySampleRate,                 // every Nth command
+        MetricsExport export
+    ) {
+        public record MetricsExport(
+            List<String> types                 // [prometheus, statsd]
+        ) {}
+    }
+
+    public record Persistence(
+        boolean enabled,
+        int snapshotIntervalSeconds,           // default 300
+        String commandLogPath,
+        String eventLogPath,
+        String snapshotPath
+    ) {}
+
+    public record Tls(
+        String keystorePath,                   // PKCS12 keystore path
+        String keystorePassword,               // injected via MARKET_TLS_KEYSTORE_PASSWORD env var
+        String truststorePath,                 // required when requireClientCert=true
+        String truststorePassword,             // injected via MARKET_TLS_TRUSTSTORE_PASSWORD env var
+        boolean requireClientCert,             // default true (mTLS on ports A and C)
+        String minProtocol                     // default "TLSv1.2"
+    ) {}
+
+    public record Sessions(
+        HeartbeatPolicy heartbeatPolicy,
+        SeqNumResetPolicy seqNumResetPolicy,
+        DoubleLogonPolicy doubleLogonPolicy,
+        int minHeartbeatInterval,              // default 5
+        int maxAuthFailures,                   // default 5 (Rule S-09)
+        int authFailureWindowSeconds,          // default 60 (Rule S-09)
+        int authLockoutSeconds,                // default 300 (Rule S-09)
+        String acceptorCompId,                 // shared acceptor CompID (e.g. "MARKET")
+        List<SessionConfig> list               // infrastructure sessions only (firmId=0)
+    ) {
+        public enum HeartbeatPolicy { SERVER_WINS, CLIENT_WINS }
+        public enum SeqNumResetPolicy { CONTINUE, RESET_ON_LOGON, HONOR_RESET_FLAG }
+        public enum DoubleLogonPolicy { FORCE_LOGOUT_OLD, REJECT_NEW }
+    }
+
+    public record SessionConfig(
+        String senderCompId,                   // optional; inherits from acceptorCompId
+        String targetCompId,
+        int heartbeatInterval,                 // default 30
+        boolean cancelOnDisconnect,            // default true
+        String allowedInstruments,             // "*" or comma-separated ids
+        String sessionType                     // ORDER_ENTRY | DROP_COPY | MARKET_DATA | RFQ
+    ) {}
+
+    /**
+     * Firm definition with nested session list. Sessions inherit the firm's
+     * identity; drop-copy and order-entry sessions under the same firm share
+     * a firmId for TCR fan-out and risk aggregation.
+     */
+    public record Firm(
+        String name,                           // required, unique across all firms
+        Integer id,                            // optional; auto-assigned if absent
+        boolean smpEnabled,                    // self-match prevention for this firm
+        List<SessionConfig> sessions           // firm-affiliated sessions
+    ) {}
+
+    public record SessionStore(
+        StoreType storeType,                   // FILE | MEMORY
+        String storePath,
+        String logPath,
+        ReferencePrice referencePrice
+    ) {
+        public enum StoreType { FILE, MEMORY }
+
+        public record ReferencePrice(
+            ReferencePriceStoreType storeType,  // NONE | FILE | JDBC
+            String filePath
+        ) {
+            public enum ReferencePriceStoreType { NONE, FILE, JDBC }
+        }
+    }
+
+    public record Rfq(
+        boolean enabled,
+        int maxConcurrentRfqs,                 // default 1024
+        int maxDealers,                        // default 64
+        QuoteWindow quoteWindow,
+        QuoteType quoteType,
+        QuoteSelection quoteSelection,
+        Anonymization anonymization,
+        ExecutionMode executionMode,
+        int selectionTimeoutSeconds
+    ) {
+        public enum ExecutionMode { EXPLICIT, AUTO_BEST }
+
+        public record QuoteWindow(
+            WindowType defaultType,
+            int timerSeconds
+        ) {
+            public enum WindowType {
+                TIMER, MIN_DEALER, REQUESTER_CLOSE, FIRST_RESPONSE
+            }
+        }
+
+        public record QuoteType(
+            QuoteTypeDefault defaultValue       // INDICATIVE | TRADEABLE
+        ) {
+            public enum QuoteTypeDefault { INDICATIVE, TRADEABLE }
+        }
+
+        public record QuoteSelection(
+            SelectionStrategy strategy
+        ) {
+            public enum SelectionStrategy {
+                BEST_PRICE, BEST_PRICE_AND_SIZE, WEIGHTED
+            }
+        }
+
+        public record Anonymization(
+            AnonymizationStrategy strategy
+        ) {
+            public enum AnonymizationStrategy {
+                FULL_DISCLOSURE, ANONYMOUS, POST_TRADE
+            }
+        }
+    }
+
+    public record Lease(
+        LeaseType type,                        // IN_MEMORY | ETCD
+        int ttlSeconds,                        // default 10
+        int heartbeatIntervalSeconds,          // default 3
+        EtcdConfig etcd
+    ) {
+        public enum LeaseType { IN_MEMORY, ETCD }
+
+        public record EtcdConfig(
+            List<String> endpoints              // e.g. ["http://localhost:2379"]
+        ) {}
+    }
+
+    public record Sequencer(
+        int connectTimeoutMs,                  // default 5000
+        int backoffInitialMs,                  // default 1000
+        int backoffMaxMs,                      // default 30000
+        int startupMaxWaitSeconds,             // default 60
+        int drainTimeoutMs                     // default 10000
+    ) {}
+
+    public record Admin(
+        boolean enabled,                       // default true
+        AdminFix fix,
+        AdminRest rest,
+        AdminTransportConfig transport,
+        int commandRateLimit                   // default 20; per-connection state-changing cmd/s (Rule AD-17)
+    ) {
+        public record AdminFix(
+            int port,
+            List<String> authorizedCompIds
+        ) {}
+
+        public record AdminRest(
+            int port,
+            String bindAddress,                // default "127.0.0.1"
+            String credentialsPath,
+            int maxAuthFailures,               // default 5
+            int authLockoutSeconds             // default 900
+        ) {}
+
+        public record AdminTransportConfig(
+            String type,                       // IN_PROCESS | SOCKET
+            int timeoutMs,                     // default 5000
+            String sessionHost,                // default "localhost"
+            int sessionPort,                   // required in Topology B/C
+            String sequencerHost,              // default "localhost"
+            int sequencerPort,                 // required in Topology B/C
+            String matchingHost,               // default "localhost"
+            int matchingPort,                  // required in Topology B/C
+            String marketDataHost,             // default "localhost"
+            int marketDataPort,                // required in Topology B/C
+            AdminTransportTls tls
+        ) {
+            public record AdminTransportTls(
+                boolean enabled                // required true for Topology C
+            ) {}
+        }
+    }
+
+    public record RateLimit(
+        boolean enabled,            // default false; gates RateLimitConfiguration
+        Session session,
+        Firm firm,
+        Weights weights,
+        Double warningThresholdPct,    // null = disabled
+        Otr otr
+    ) {
+        public record Session(
+            Integer capacity,           // null = rate limiting disabled globally
+            Integer refillPerSecond     // null = rate limiting disabled globally
+        ) {}
+
+        public record Firm(
+            boolean enabled,
+            Integer capacity,           // required if enabled
+            Integer refillPerSecond     // required if enabled
+        ) {}
+
+        public record Weights(
+            double newOrder,            // default 1.0
+            double cancel,              // default 1.0
+            double cancelReplace,       // default 1.0
+            double quoteRequest,        // default 1.0
+            double quote,               // default 1.0
+            double quoteResponse,       // default 1.0
+            double quoteCancel          // default 1.0
+        ) {}
+
+        public record Otr(
+            int windowSeconds,          // default 300
+            Double maxRatio,            // null = disabled
+            OtrAction action            // default MONITOR
+        ) {}
+    }
+
+    public record Risk(
+        long maxNetLongPosition,        // -1 = not configured
+        long maxNetShortPosition,
+        long maxGrossPosition,
+        long maxDailyQty,
+        long maxDailyNotional,
+        long maxOpenExposure,
+        long maxFirmOpenExposure,
+        long maxOrderNotional,
+        Persist persist
+    ) {
+        public record Persist(
+            boolean enabled,            // persist accumulators to JDBC (requires config.source=JDBC)
+            int flushIntervalMs         // default 5000
+        ) {}
+    }
+
+    public record DropCopy(
+        boolean enabled             // default false; gates DropCopyConfiguration
+    ) {}
+
+    public record InstrumentConfig(
+        int id,
+        String symbol,
+        int tickSize,
+        Long minPrice,                         // nullable -- no constraint if absent
+        Long maxPrice,
+        Long minQty,
+        Long maxQty,
+        Integer lotSize,
+        PriceBandInstrument priceBand,
+        Integer minDisplayQty,                 // iceberg minimum display quantity
+        int shard                              // matching shard assignment (default 0)
+    ) {
+        public record PriceBandInstrument(
+            boolean enabled,
+            PriceBandReference reference,
+            int widthBps
+        ) {
+            public enum PriceBandReference { LAST_TRADE, BEST_OPPOSITE }
+        }
+    }
+}
+```
+
+---
+
+## 4. Bean Definitions per Configuration Class
+
+### 4.1 TopologyAConfiguration
+
+Activated by `@Profile("topology-a")`. Wires all layers into a single JVM with in-process transports.
+
+```java
+@Configuration
+@Profile("topology-a")
+public class TopologyAConfiguration {
+
+    /** Inbound: session threads -> matching thread (MPSC). No codec. */
+    @Bean
+    public Transport<MatchingCommand, MatchingEvent> matchingTransport(
+            MarketProperties props) {
+        return new InProcessTransport<>(
+            props.transport().inboundQueueCapacity(),
+            props.transport().outboundQueueCapacity());
+    }
+
+    /** Embedded sequencer counter -- no separate thread, no durable log. */
+    @Bean
+    public SequencerProcessor embeddedSequencer() {
+        return SequencerProcessor.embedded(); // trivial counter
+    }
+
+    /** Off-path queue: matching -> market data consumer (in-memory SPSC). */
+    @Bean
+    public SpscArrayQueue<BookChangedBuffer> bookChangedQueue(
+            MarketProperties props) {
+        return new SpscArrayQueue<>(props.transport().outboundQueueCapacity());
+    }
+
+    /** Off-path queue: matching -> audit consumer (in-memory SPSC). */
+    @Bean
+    public SpscArrayQueue<MatchingEvent> auditQueue(
+            MarketProperties props) {
+        return new SpscArrayQueue<>(props.transport().outboundQueueCapacity());
+    }
+
+    /** RFQ inbound transport (Topology A -- in-process, no RFQ sequencer). */
+    @Bean
+    @ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")
+    public Transport<RfqCommand, RfqEvent> rfqTransport(
+            MarketProperties props) {
+        return new InProcessTransport<>(
+            props.transport().inboundQueueCapacity(),
+            props.transport().outboundQueueCapacity());
+    }
+
+    /** Lease manager: in-memory (single process, always holds lease). */
+    @Bean
+    public LeaseManager matchingLeaseManager() {
+        return new InMemoryLeaseManager();
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")
+    public LeaseManager rfqLeaseManager() {
+        return new InMemoryLeaseManager();
+    }
+
+    @Bean
+    public LeaseManager marketDataLeaseManager() {
+        return new InMemoryLeaseManager();
+    }
+}
+```
+
+**Key characteristics:**
+- No `Codec` bean created -- `InProcessTransport` passes object references directly.
+- No `SequencerLogTransport`, `DurableTransport`, `SnapshotWriter`, `SnapshotLoader`, `WatermarkStore`, or `EventLogWriter` beans.
+- `LeaseManager` is `InMemoryLeaseManager` -- always held, no etcd dependency.
+- Audit and market data consume from in-memory SPSC queues.
+
+### 4.2 TopologyBCConfiguration
+
+Activated for multi-process topologies. Wires network transports, codecs, persistence, and etcd-based lease management.
+
+```java
+@Configuration
+@Profile({"topology-b", "topology-c"})
+public class TopologyBCConfiguration {
+
+    /** Network transport: session -> sequencer. */
+    @Bean
+    public Transport<MatchingCommand, MatchingEvent> matchingTransport(
+            MarketProperties props,
+            Codec<MatchingCommand, MatchingEvent> codec) {
+        return switch (props.transport().type()) {
+            case SOCKET -> new SocketTransport<>(
+                props.transport().matchingHost(),
+                props.transport().matchingPort(),
+                codec);
+            case HIGH_PERF -> new HighPerfTransport<>(
+                props.transport().matchingHost(),
+                props.transport().matchingPort(),
+                codec);
+            default -> throw new IllegalArgumentException(
+                "IN_PROCESS transport not valid in topology-b/c");
+        };
+    }
+
+    /** Codec: SBE (production) or TEXT (debugging). */
+    @Bean
+    public Codec<MatchingCommand, MatchingEvent> matchingCodec(
+            MarketProperties props) {
+        return switch (props.codec().type()) {
+            case SBE -> new SbeCodec<>();
+            case TEXT -> new TextCodec<>();
+        };
+    }
+
+    /** Sequencer log transport: matching layer tails the sequencer's
+     *  Chronicle Queue command log. */
+    @Bean
+    public SequencerLogTransport sequencerLogTransport(
+            MarketProperties props) {
+        return new SequencerLogTransport(
+            props.persistence().commandLogPath());
+    }
+
+    /** BookChanged log transport: market data layer tails the
+     *  matching layer's BookChanged Chronicle Queue (Topology B)
+     *  or Aeron multicast (Topology C). */
+    @Bean
+    public BookChangedLogTransport bookChangedLogTransport(
+            MarketProperties props) {
+        if (props.topology() == Topology.MULTI_MACHINE) {
+            return BookChangedLogTransport.aeron(
+                props.transport().marketDataHost(),
+                props.transport().marketDataPort());
+        }
+        return BookChangedLogTransport.chronicleQueue(
+            props.persistence().eventLogPath());
+    }
+
+    /** Lease manager: etcd-backed for primary/standby coordination. */
+    @Bean
+    public LeaseManager matchingLeaseManager(MarketProperties props) {
+        return new EtcdLeaseManager(
+            props.lease().etcd().endpoints(),
+            "market/matching/lease/shard-0",
+            props.lease().ttlSeconds(),
+            props.lease().heartbeatIntervalSeconds());
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")
+    public LeaseManager rfqLeaseManager(MarketProperties props) {
+        return new EtcdLeaseManager(
+            props.lease().etcd().endpoints(),
+            "market/rfq/lease/shard-0",
+            props.lease().ttlSeconds(),
+            props.lease().heartbeatIntervalSeconds());
+    }
+
+    @Bean
+    public LeaseManager marketDataLeaseManager(MarketProperties props) {
+        return new EtcdLeaseManager(
+            props.lease().etcd().endpoints(),
+            "market/market-data/lease",
+            props.lease().ttlSeconds(),
+            props.lease().heartbeatIntervalSeconds());
+    }
+}
+```
+
+### 4.3 SessionConfiguration
+
+```java
+@Configuration
+public class SessionConfiguration {
+
+    @Bean
+    public MarketAcceptor marketAcceptor(
+            MarketProperties props,
+            ParticipantRegistry participantRegistry,
+            InstrumentRegistry instrumentRegistry,
+            OrderContextStore orderContextStore,
+            SessionDispatcher sessionDispatcher,
+            @Autowired(required = false) Transport<RfqCommand, RfqEvent> rfqTransport,
+            MarketStateManager marketStateManager,
+            LastTradePriceCache lastTradePriceCache,
+            BestPriceCache bestPriceCache,
+            GtdExpiryMonitor gtdExpiryMonitor,
+            PendingCancelAllRegistry pendingCancelAllRegistry,
+            @Autowired(required = false) DropCopyDispatcher dropCopyDispatcher,
+            ExecIdGenerator execIdGenerator,
+            RecoveryHealthIndicator recoveryHealth) {
+        SessionSettings sessionSettings = buildQfjSessionSettings(props);
+        return new MarketAcceptor(
+            participantRegistry,
+            instrumentRegistry,
+            orderContextStore,
+            sessionDispatcher,
+            rfqTransport,
+            marketStateManager,
+            lastTradePriceCache,
+            bestPriceCache,
+            gtdExpiryMonitor,
+            pendingCancelAllRegistry,
+            dropCopyDispatcher,
+            execIdGenerator,
+            sessionSettings,
+            recoveryHealth::isUp);
+    }
+
+    /**
+     * Builds QFJ SessionSettings from MarketProperties.sessions config.
+     * Reads heartbeat interval, sequence number reset policy, session IDs.
+     */
+    private SessionSettings buildQfjSessionSettings(MarketProperties props) {
+        // Implementation reads props.sessions() and produces a QFJ SessionSettings
+        // object with one SessionID per configured session entry.
+        SessionSettings settings = new SessionSettings();
+        // ... field population from props.sessions() ...
+        return settings;
+    }
+
+    @Bean
+    public OrderContextStore orderContextStore(MarketProperties props) {
+        return new OrderContextStore();
+    }
+
+    @Bean
+    public FIXTranslator fixTranslator(
+            MarketProperties props,
+            PreTradeValidator preTradeValidator) {
+        return new FIXTranslator(props.instruments(), preTradeValidator);
+    }
+
+    // PreTradeValidator bean is provided by PreTradeConfiguration (§4.3b).
+    // Do NOT duplicate here — Spring would throw NoUniqueBeanDefinitionException.
+
+    @Bean
+    public LastTradePriceCache lastTradePriceCache(
+            ReferencePriceStore referencePriceStore) {
+        var cache = new LastTradePriceCache();
+        referencePriceStore.loadInto(cache);  // seed from persistent store
+        return cache;
+    }
+
+    @Bean
+    public BestPriceCache bestPriceCache() {
+        return new BestPriceCache();
+    }
+
+    @Bean
+    public MarketStateManager marketStateManager() {
+        return new MarketStateManager();
+    }
+
+    @Bean
+    public ExecutionReportBuilder executionReportBuilder(
+            OrderContextStore orderContextStore,
+            LastTradePriceCache lastTradePriceCache,
+            BestPriceCache bestPriceCache) {
+        return new ExecutionReportBuilder(
+            orderContextStore, lastTradePriceCache, bestPriceCache);
+    }
+
+    @Bean
+    public SessionDispatcher sessionDispatcher(
+            MarketProperties props,
+            Transport<MatchingCommand, MatchingEvent> matchingTransport) {
+        return new SessionDispatcher(props.instruments(), matchingTransport);
+    }
+
+    @Bean
+    public GtdExpiryMonitor gtdExpiryMonitor(
+            Transport<MatchingCommand, MatchingEvent> matchingTransport) {
+        return new GtdExpiryMonitor(matchingTransport);
+    }
+
+    @Bean
+    public KillSwitchRegistry killSwitchRegistry() {
+        // Always starts empty. KillSwitchRegistry constructor logs a WARN
+        // to alert operators that kill switch state is not persisted across restarts.
+        return new KillSwitchRegistry();
+    }
+
+    @Bean
+    public KillSwitchNotifier killSwitchNotifier() {
+        return new KillSwitchNotifier();
+    }
+
+    @Bean
+    public ParticipantSuspensionRegistry participantSuspensionRegistry() {
+        return new ParticipantSuspensionRegistry();
+    }
+
+    @Bean
+    public PendingCancelAllRegistry pendingCancelAllRegistry() {
+        return new PendingCancelAllRegistry();
+    }
+
+    @Bean
+    public ExecIdGenerator execIdGenerator(MarketProperties props) {
+        // Counter persisted to {event-log-path}/exec_id.dat across restarts (Topology B/C).
+        // In Topology A, persistence paths are null — ExecIdGenerator uses an in-memory
+        // counter starting at 1 (no persistence across restarts, acceptable for single-process).
+        String path = props.persistence() != null ? props.persistence().eventLogPath() : null;
+        return new ExecIdGenerator(path);
+    }
+
+    @Bean
+    public DuplicateEventFilter duplicateEventFilter(MarketProperties props) {
+        // One per-shard high-water mark slot. Primed by EventLogCatchUpReader (Topology B/C).
+        // Injected into SessionHandler via MarketAcceptor — SessionHandler calls
+        // duplicateEventFilter.accept(event) before processing each MatchingEvent from SPSC.
+        // In Topology A: never primed (no EventLogCatchUpReader), so all high-water marks
+        // remain at 0 and all events pass through (correct — no failover replay in Topology A).
+        int shardCount = props.matching().threadCount();
+        return new DuplicateEventFilter(shardCount);
+    }
+
+    @Bean
+    public SessionTradingStateCache sessionTradingStateCache(
+            MarketProperties props) {
+        var cache = new SessionTradingStateCache();
+        // Pre-populate all configured instruments in CONTINUOUS state (default).
+        // TradingScheduler and admin commands update state at runtime.
+        props.instruments().forEach(i ->
+            cache.setState(i.id(), TradingState.CONTINUOUS));
+        return cache;
+    }
+
+    @Bean
+    public QuiescenceMonitor quiescenceMonitor(
+            SessionDispatcher sessionDispatcher,
+            MarketProperties props) {
+        return new QuiescenceMonitor(sessionDispatcher, props.session());
+    }
+
+    @Bean
+    public SessionAdminCommandHandler sessionAdminCommandHandler(
+            ParticipantSuspensionRegistry participantSuspensionRegistry,
+            KillSwitchRegistry killSwitchRegistry,
+            OrderContextStore orderContextStore) {
+        return new SessionAdminCommandHandler(
+            participantSuspensionRegistry,
+            killSwitchRegistry,
+            orderContextStore);
+    }
+}
+```
+
+### 4.3a SessionRegistryConfiguration
+
+```java
+@Configuration
+public class SessionRegistryConfiguration {
+
+    /**
+     * Loads firm and participant configuration from YAML or JDBC source.
+     * Must be instantiated before FirmRegistry and ParticipantRegistry so
+     * that load() is called exactly once.
+     */
+    @Bean
+    public FirmConfigLoader firmConfigLoader(
+            MarketProperties props,
+            @Autowired(required = false) DataSource dataSource) {
+        return switch (props.config().source()) {
+            case JDBC -> new JdbcFirmConfigLoader(dataSource);
+            case YAML -> new YamlFirmConfigLoader(props);
+        };
+    }
+
+    @Bean
+    public FirmRegistry firmRegistry(FirmConfigLoader firmConfigLoader) {
+        return firmConfigLoader.loadFirmRegistry();
+    }
+
+    @Bean
+    public ParticipantRegistry participantRegistry(
+            MarketProperties props,
+            FirmConfigLoader firmConfigLoader) {
+        return firmConfigLoader.loadParticipantRegistry(props.sessions().list());
+    }
+
+    @Bean
+    public InstrumentRegistry instrumentRegistry(MarketProperties props) {
+        var registry = new InstrumentRegistry();
+        for (var cfg : props.instruments()) {
+            registry.register(
+                cfg.id(), cfg.symbol(), cfg.tickSize(),
+                cfg.minPrice(), cfg.maxPrice(),
+                cfg.minQty(), cfg.maxQty(),
+                cfg.lotSize(), cfg.priceBand(),
+                cfg.minDisplayQty(), cfg.shard());
+        }
+        return registry;
+    }
+
+    @Bean
+    public AccountRegistry accountRegistry() {
+        // Accounts assigned on first use; no startup seeding required.
+        return new AccountRegistry();
+    }
+}
+```
+
+---
+
+### 4.3b PreTradeConfiguration
+
+```java
+@Configuration
+public class PreTradeConfiguration {
+
+    // --- Feature 018: risk accumulators and limit resolution ---
+
+    @Bean
+    public OpenOrderTracker openOrderTracker() {
+        return new OpenOrderTracker();
+    }
+
+    @Bean
+    // Always created — firm-level accumulators are populated lazily from FirmConfigLoader
+    public FirmOpenOrderTracker firmOpenOrderTracker() {
+        return new FirmOpenOrderTracker();
+    }
+
+    @Bean
+    public PositionStore positionStore() {
+        return new PositionStore();
+    }
+
+    @Bean
+    // Always created — firm-level accumulators are populated lazily from FirmConfigLoader
+    public FirmPositionStore firmPositionStore() {
+        return new FirmPositionStore();
+    }
+
+    @Bean
+    public DailyVolumeStore dailyVolumeStore() {
+        return new DailyVolumeStore();
+    }
+
+    @Bean
+    // Always created — firm-level accumulators are populated lazily from FirmConfigLoader
+    public FirmDailyVolumeStore firmDailyVolumeStore() {
+        return new FirmDailyVolumeStore();
+    }
+
+    @Bean
+    public ShortSaleStateCache shortSaleStateCache() {
+        // Starts empty. Locate state is populated on first short-sell check.
+        return new ShortSaleStateCache();
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")
+    public ActiveRfqSet activeRfqSet() {
+        return new ActiveRfqSet();
+    }
+
+    @Bean
+    public AccountRiskConfigRegistry accountRiskConfigRegistry(
+            FirmConfigLoader firmConfigLoader) {
+        // Loaded from same YAML/JDBC source as firm and participant config.
+        return firmConfigLoader.loadAccountRiskConfig();
+    }
+
+    @Bean
+    public LimitResolver limitResolver(
+            MarketProperties props,
+            InstrumentRegistry instrumentRegistry,
+            ParticipantRegistry participantRegistry,
+            FirmRegistry firmRegistry,
+            AccountRiskConfigRegistry accountRiskConfigRegistry) {
+        return new LimitResolver(
+            props.risk(),
+            instrumentRegistry,
+            participantRegistry,
+            firmRegistry,
+            accountRiskConfigRegistry);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "market.config.source", havingValue = "JDBC")
+    public RiskAccumulatorPersister riskAccumulatorPersister(
+            MarketProperties props,
+            DataSource dataSource,
+            PositionStore positionStore,
+            @Autowired(required = false) FirmPositionStore firmPositionStore,
+            DailyVolumeStore dailyVolumeStore,
+            @Autowired(required = false) FirmDailyVolumeStore firmDailyVolumeStore) {
+        return new RiskAccumulatorPersister(
+            props.risk().persist(),
+            dataSource,
+            positionStore, firmPositionStore,
+            dailyVolumeStore, firmDailyVolumeStore);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "market.config.source", havingValue = "JDBC")
+    public PositionLoader positionLoader(DataSource dataSource) {
+        return new PositionLoader(dataSource);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "market.config.source", havingValue = "JDBC")
+    public DailyVolumeLoader dailyVolumeLoader(DataSource dataSource) {
+        return new DailyVolumeLoader(dataSource);
+    }
+
+    @Bean
+    public RiskConfigReloader riskConfigReloader(
+            FirmRegistry firmRegistry,
+            ParticipantRegistry participantRegistry,
+            @Autowired(required = false) DataSource dataSource,
+            MarketProperties props) {
+        return new RiskConfigReloader(
+            firmRegistry, participantRegistry, dataSource, props.config().source());
+    }
+
+    @Bean
+    public RiskAdminCommandHandler riskAdminCommandHandler(
+            PositionStore positionStore,
+            @Autowired(required = false) FirmPositionStore firmPositionStore,
+            DailyVolumeStore dailyVolumeStore,
+            @Autowired(required = false) FirmDailyVolumeStore firmDailyVolumeStore,
+            @Autowired(required = false) RiskAccumulatorPersister riskAccumulatorPersister) {
+        return new RiskAdminCommandHandler(
+            positionStore, firmPositionStore,
+            dailyVolumeStore, firmDailyVolumeStore,
+            riskAccumulatorPersister);
+    }
+
+    // --- PreTradeValidator ---
+
+    @Bean
+    public PreTradeValidator preTradeValidator(
+            MarketProperties props,
+            InstrumentRegistry instrumentRegistry,
+            LastTradePriceCache lastTradePriceCache,
+            BestPriceCache bestPriceCache,
+            MarketStateManager marketStateManager,
+            SessionTradingStateCache sessionTradingStateCache,
+            ParticipantRegistry participantRegistry,
+            FirmRegistry firmRegistry,
+            OpenOrderTracker openOrderTracker,
+            @Autowired(required = false) FirmOpenOrderTracker firmOpenOrderTracker,
+            PositionStore positionStore,
+            DailyVolumeStore dailyVolumeStore,
+            ShortSaleStateCache shortSaleStateCache,
+            @Autowired(required = false) ActiveRfqSet activeRfqSet,
+            KillSwitchRegistry killSwitchRegistry,
+            ParticipantSuspensionRegistry participantSuspensionRegistry,
+            @Autowired(required = false) RateLimitChecker rateLimitChecker,
+            LimitResolver limitResolver) {
+        return new PreTradeValidator(
+            instrumentRegistry,
+            lastTradePriceCache,
+            bestPriceCache,
+            marketStateManager,
+            sessionTradingStateCache,
+            participantRegistry,
+            firmRegistry,
+            openOrderTracker,
+            firmOpenOrderTracker,
+            positionStore,
+            dailyVolumeStore,
+            shortSaleStateCache,
+            activeRfqSet,
+            killSwitchRegistry,
+            participantSuspensionRegistry,
+            rateLimitChecker,
+            limitResolver,
+            props.preTrade());
+    }
+}
+```
+
+---
+
+### 4.3c RateLimitConfiguration
+
+Activated only when `market.rate-limit.enabled=true`.
+
+```java
+@Configuration
+@ConditionalOnProperty(name = "market.rate-limit.enabled", havingValue = "true")
+public class RateLimitConfiguration {
+
+    @Bean
+    public MessageWeightTable messageWeightTable(MarketProperties props) {
+        return MessageWeightTable.fromConfig(props.rateLimit().weights());
+    }
+
+    @Bean
+    public FirmTokenBucketRegistry firmTokenBucketRegistry(
+            FirmRegistry firmRegistry,
+            MarketProperties props) {
+        // Creates a FirmTokenBucket for each firm where firm-level bucketing is enabled.
+        // Returns a registry that returns null for firms with no rate limit configured.
+        if (!props.rateLimit().firm().enabled()) {
+            return FirmTokenBucketRegistry.disabled();
+        }
+        return FirmTokenBucketRegistry.fromFirmRegistry(
+            firmRegistry, props.rateLimit().firm());
+    }
+
+    @Bean
+    public RateLimitChecker rateLimitChecker(
+            MarketProperties props,
+            MessageWeightTable messageWeightTable,
+            FirmTokenBucketRegistry firmTokenBucketRegistry) {
+        return new RateLimitChecker(
+            messageWeightTable,
+            firmTokenBucketRegistry,
+            props.rateLimit().firm().enabled(),
+            props.rateLimit().warningThresholdPct(),
+            props.rateLimit().otr().maxRatio(),
+            props.rateLimit().otr().action());
+    }
+}
+```
+
+**When `market.rate-limit.enabled=false`:** The three beans are not created. `PreTradeConfiguration.preTradeValidator()` injects `RateLimitChecker` as `@Autowired(required = false)`, receiving `null`. `PreTradeValidator` step 11 skips the rate-limit check when `rateLimitChecker` is null.
+
+---
+
+### 4.3d DropCopyConfiguration
+
+Activated only when `market.drop-copy.enabled=true`.
+
+```java
+@Configuration
+@ConditionalOnProperty(name = "market.drop-copy.enabled", havingValue = "true")
+public class DropCopyConfiguration {
+
+    @Bean
+    public TradeReportIdGenerator tradeReportIdGenerator() {
+        return new TradeReportIdGenerator();
+    }
+
+    @Bean
+    public TradeCaptureReportBuilder tradeCaptureReportBuilder(
+            OrderContextStore orderContextStore,
+            TradeReportIdGenerator tradeReportIdGenerator) {
+        return new TradeCaptureReportBuilder(
+            orderContextStore, tradeReportIdGenerator);
+    }
+
+    @Bean
+    public DropCopyDispatcher dropCopyDispatcher(FirmRegistry firmRegistry) {
+        // firmIndex is a ConcurrentHashMap<Integer, CopyOnWriteArrayList<DropCopySessionState>>.
+        // DropCopyConsumerThread (T-DC) is started by MarketAcceptor on first DROP_COPY session Logon.
+        return new DropCopyDispatcher(firmRegistry);
+    }
+}
+```
+
+**When `market.drop-copy.enabled=false`:** `DropCopyDispatcher` and `TradeCaptureReportBuilder` are not created. `SessionConfiguration.marketAcceptor()` injects both as `@Autowired(required = false)`, receiving `null`. `MarketAcceptor` skips drop copy registration/fan-out when `dropCopyDispatcher` is null.
+
+---
+
+### 4.4 MatchingConfiguration
+
+```java
+@Configuration
+public class MatchingConfiguration {
+
+    @Bean
+    public MatchingThreadPool matchingThreadPool(
+            MarketProperties props,
+            MdSbeInstrumentRouter instrumentRouter) {
+        return new MatchingThreadPool(
+            props.matching().threadCount(), instrumentRouter);
+    }
+
+    @Bean
+    public MdSbeInstrumentRouter instrumentRouter(
+            MarketProperties props,
+            List<InstrumentProcessor> processors) {
+        return new MdSbeInstrumentRouter(props.matching().threadCount(), processors);
+    }
+
+    @Bean
+    public OrderManager orderManager(MarketProperties props) {
+        return new OrderManager(
+            props.matching().orderStatePoolSize(),
+            props.matching().poolExhaustionPolicy());
+    }
+
+    @Bean
+    public MatchingEngine matchingEngine(MarketProperties props) {
+        return new ClobMatchingEngine(
+            props.matching().cancelReplacePriority(),
+            props.matching().selfMatchPrevention(),
+            props.matching().marketOrderNoLiquidity(),
+            props.matching().marketOrderPriceProtection(),
+            props.matching().marketOrderCollar(),
+            props.matching().iceberg());
+    }
+
+    @Bean
+    public LeaseHolder matchingLeaseHolder(
+            @Qualifier("matchingLeaseManager") LeaseManager leaseManager) {
+        return new LeaseHolder(leaseManager);
+    }
+
+    /**
+     * One InstrumentProcessor per matching shard. Each owns its OrderBook, StopList,
+     * InstrumentStateStore, AuctionManager, CircuitBreakerMonitor for its assigned instruments.
+     * The list is injected into MdSbeInstrumentRouter for dispatch.
+     */
+    @Bean
+    public List<InstrumentProcessor> instrumentProcessors(
+            MarketProperties props,
+            OrderManager orderManager,
+            MatchingEngine matchingEngine,
+            LeaseHolder matchingLeaseHolder,
+            CountersManager countersManager) {
+        int shardCount = props.matching().threadCount();
+        List<InstrumentProcessor> processors = new ArrayList<>(shardCount);
+        for (int i = 0; i < shardCount; i++) {
+            processors.add(new InstrumentProcessor(
+                i, orderManager, matchingEngine,
+                new InstrumentStateStore(),
+                new AuctionManager(/* auctionStrategy from config */),
+                props.matching().stopTriggerMode() == StopTriggerMode.DEFERRED
+                    ? new StopList(/* DEFERRED params */) : new StopList(/* INLINE params */),
+                matchingLeaseHolder, countersManager));
+        }
+        return processors;
+    }
+
+    /**
+     * Handles sequenced admin commands from MdSbeInstrumentRouter (state transitions,
+     * kill switch) AND direct admin queries (instrument state, book depth) from
+     * AdminTransport in Topology A. Implements AdminCommandHandler interface.
+     */
+    @Bean
+    public AdminCommandProcessor adminCommandProcessor(
+            List<InstrumentProcessor> processors,
+            OrderManager orderManager) {
+        return new AdminCommandProcessor(processors, orderManager);
+    }
+}
+```
+
+### 4.5 RfqConfiguration
+
+```java
+@Configuration
+@ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")
+public class RfqConfiguration {
+
+    @Bean
+    public RfqEngine rfqEngine(
+            MarketProperties props,
+            Transport<RfqCommand, RfqEvent> rfqTransport,
+            Transport<MatchingCommand, MatchingEvent> matchingTransport,
+            RfqLeaseHolder rfqLeaseHolder) {
+        return new RfqEngine(
+            rfqTransport, matchingTransport, rfqLeaseHolder,
+            props.rfq().maxConcurrentRfqs(),
+            props.rfq().maxDealers());
+    }
+
+    @Bean
+    public QuoteWindowManager quoteWindowManager(MarketProperties props) {
+        QuoteWindowStrategy strategy = switch (props.rfq().quoteWindow().defaultType()) {
+            case TIMER -> new TimerWindowStrategy(
+                props.rfq().quoteWindow().timerSeconds());
+            case MIN_DEALER -> new MinDealerWindowStrategy();
+            case REQUESTER_CLOSE -> new RequesterControlledStrategy();
+            case FIRST_RESPONSE -> new FirstResponseStrategy();
+        };
+        return new QuoteWindowManager(strategy);
+    }
+
+    @Bean
+    public QuoteSelector quoteSelector(MarketProperties props) {
+        QuoteSelectionStrategy strategy = switch (
+                props.rfq().quoteSelection().strategy()) {
+            case BEST_PRICE -> new BestPriceStrategy();
+            case BEST_PRICE_AND_SIZE -> new BestPriceAndSizeStrategy();
+            case WEIGHTED -> new WeightedStrategy();
+        };
+        return new QuoteSelector(strategy);
+    }
+
+    @Bean
+    public AnonymizationFilter anonymizationFilter(MarketProperties props) {
+        AnonymizationStrategy strategy = switch (
+                props.rfq().anonymization().strategy()) {
+            case FULL_DISCLOSURE -> new FullDisclosureStrategy();
+            case ANONYMOUS -> new AnonymousStrategy();
+            case POST_TRADE -> new PostTradeDisclosureStrategy();
+        };
+        return new AnonymizationFilter(strategy);
+    }
+
+    /**
+     * Wires RfqTradeReporter as a fill-event producer.
+     *
+     * The fillEventQueue bean is created by MarketDataConfiguration when LAST_TRADE
+     * or SESSION_STATS field groups are enabled. If neither is enabled, the queue
+     * bean is absent and RfqTradeReporter receives null -- it skips the enqueue
+     * entirely (no overhead when the feature is disabled).
+     */
+    @Bean
+    public RfqTradeReporter rfqTradeReporter(
+            Transport<MatchingCommand, MatchingEvent> matchingTransport,
+            @Autowired(required = false) Queue<FillEvent> fillEventQueue) {
+        return new RfqTradeReporter(matchingTransport, fillEventQueue);
+    }
+
+    @Bean
+    public RfqLeaseHolder rfqLeaseHolder(
+            @Qualifier("rfqLeaseManager") LeaseManager leaseManager) {
+        return new RfqLeaseHolder(leaseManager);
+    }
+}
+```
+
+### 4.6 MarketDataConfiguration
+
+```java
+@Configuration
+public class MarketDataConfiguration {
+
+    /**
+     * Optional fill-event queue. Created only when LAST_TRADE or SESSION_STATS
+     * field groups are enabled (market.market-data.fields contains either value).
+     *
+     * Queue type selection:
+     *   - If market.rfq.enabled=false: SpscArrayQueue (single producer -- matching only).
+     *   - If market.rfq.enabled=true: MpscArrayQueue (two producers -- matching + RFQ).
+     *
+     * Capacity governed by market.market-data.rfq-fill-queue-capacity (default 4096).
+     * Injected into BookChangeConsumer (consumer) and, when RFQ is enabled,
+     * into RfqTradeReporter (producer) via RfqConfiguration.
+     */
+    /**
+     * Created only when LAST_TRADE or SESSION_STATS field groups are enabled.
+     * Uses typed MarketProperties.marketData().fields() list — not raw string match.
+     */
+    @Bean
+    @Conditional(FillEventQueueCondition.class)  // checks props.marketData().fields() for LAST_TRADE or SESSION_STATS
+    public Queue<FillEvent> fillEventQueue(
+            MarketProperties props) {
+        int capacity = props.marketData().rfqFillQueueCapacity(); // default 4096
+        if (props.rfq() != null && props.rfq().enabled()) {
+            // Both matching layer and RFQ thread may produce -- use MPSC
+            return new MpscArrayQueue<>(capacity);
+        }
+        // Only matching layer produces -- SPSC sufficient
+        return new SpscArrayQueue<>(capacity);
+    }
+
+    @Bean
+    public BookChangeConsumer bookChangeConsumer(
+            DepthCacheStore depthCacheStore,
+            SnapshotEncoder snapshotEncoder,
+            IoDispatcher ioDispatcher,
+            SnapshotPublisher snapshotPublisher,
+            MarketDataLeaseHolder marketDataLeaseHolder,
+            @Autowired(required = false) Queue<FillEvent> fillEventQueue) {
+        return new BookChangeConsumer(
+            depthCacheStore, snapshotEncoder, ioDispatcher,
+            snapshotPublisher, marketDataLeaseHolder, fillEventQueue);
+    }
+
+    @Bean
+    public DepthCacheStore depthCacheStore(MarketProperties props) {
+        int instrumentCount = props.instruments().size();
+        var store = new DepthCacheStore(instrumentCount);
+        Set<FieldGroup> enabledGroups = resolveFieldGroups(props);
+        for (var instrument : props.instruments()) {
+            store.register(
+                instrument.id(),
+                new DepthCacheEntry(props.marketData().depth(),
+                    instrument.symbol(), enabledGroups));
+        }
+        return store;
+    }
+
+    @Bean
+    public MarketDataAcceptor marketDataAcceptor(
+            MarketProperties props,
+            DepthCacheStore depthCacheStore,
+            SubscriptionRegistry subscriptionRegistry,
+            SnapshotPublisher snapshotPublisher,
+            MarketDataLeaseHolder marketDataLeaseHolder) {
+        return new MarketDataAcceptor(
+            props.marketData().port(),
+            depthCacheStore,
+            subscriptionRegistry,
+            snapshotPublisher,
+            marketDataLeaseHolder);
+    }
+
+    @Bean
+    public SubscriptionRegistry subscriptionRegistry() {
+        return new SubscriptionRegistry();
+    }
+
+    @Bean
+    public SnapshotPublisher snapshotPublisher(
+            SnapshotEncoder snapshotEncoder,
+            MarketDataLeaseHolder marketDataLeaseHolder) {
+        return new SnapshotPublisher(snapshotEncoder, marketDataLeaseHolder);
+    }
+
+    @Bean
+    public SnapshotEncoder snapshotEncoder(MarketProperties props) {
+        Set<FieldGroup> enabledGroups = resolveFieldGroups(props);
+        int maxBufferSize = 4096; // sufficient for depth-10 with all field groups
+        return new SnapshotEncoder(enabledGroups, maxBufferSize);
+    }
+
+    @Bean
+    public IoDispatcher ioDispatcher(
+            MarketProperties props,
+            SubscriptionRegistry subscriptionRegistry) {
+        IoThread[] ioThreads = new IoThread[props.marketData().ioThreads()];
+        for (int i = 0; i < ioThreads.length; i++) {
+            ioThreads[i] = new IoThread(i);
+        }
+        return new IoDispatcher(ioThreads, subscriptionRegistry);
+    }
+
+    @Bean
+    public MarketDataLeaseHolder marketDataLeaseHolder(
+            @Qualifier("marketDataLeaseManager") LeaseManager leaseManager) {
+        return new MarketDataLeaseHolder(leaseManager);
+    }
+
+    /**
+     * Topology B/C only: monitors standby lag (distance behind primary's BookChanged stream).
+     * Logs WARN when lag exceeds threshold. Read by AdminHealthAggregator for health queries.
+     */
+    @Bean
+    @Profile({"topology-b", "topology-c"})
+    public MarketDataStandbyLagMonitor marketDataStandbyLagMonitor(
+            BookChangeConsumer bookChangeConsumer,
+            MarketDataLeaseHolder marketDataLeaseHolder,
+            MarketProperties props) {
+        return new MarketDataStandbyLagMonitor(
+            bookChangeConsumer, marketDataLeaseHolder,
+            props.marketData().haLagWarnThreshold());
+    }
+
+    /**
+     * Topology B/C only: gates acceptor startup and snapshot publishing until the
+     * standby has caught up to within the lag threshold. On lease acquisition,
+     * coordinates dump request → catch-up → acceptor start sequence.
+     */
+    @Bean
+    @Profile({"topology-b", "topology-c"})
+    public MarketDataHandoffGate marketDataHandoffGate(
+            MarketDataStandbyLagMonitor lagMonitor,
+            SnapshotPublisher snapshotPublisher,
+            MarketDataAcceptor marketDataAcceptor,
+            MarketDataLeaseHolder marketDataLeaseHolder) {
+        return new MarketDataHandoffGate(
+            lagMonitor, snapshotPublisher, marketDataAcceptor, marketDataLeaseHolder);
+    }
+
+    /** Resolves enabled FieldGroup set from market.market-data.fields config. */
+    private Set<FieldGroup> resolveFieldGroups(MarketProperties props) {
+        // DEPTH is always implicitly enabled. Additional groups come from config.
+        // Implementation reads props.marketData().fields() list.
+        return props.marketData().fields();
+    }
+}
+```
+
+### 4.7 AuditConfiguration
+
+```java
+@Configuration
+public class AuditConfiguration {
+
+    @Bean
+    public AuditEventConsumer auditEventConsumer(
+            TradeRecordWriter tradeRecordWriter) {
+        return new AuditEventConsumer(tradeRecordWriter);
+    }
+
+    /**
+     * Topology A: FileTradeRecordWriter (append-only rolling log file).
+     * Topology B/C: JdbcTradeRecordWriter (INSERT...ON CONFLICT idempotency).
+     * Selection based on persistence.enabled — Topology A has persistence=false.
+     */
+    @Bean
+    @ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "false", matchIfMissing = true)
+    public TradeRecordWriter fileTradeRecordWriter() {
+        return new FileTradeRecordWriter();
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")
+    public TradeRecordWriter jdbcTradeRecordWriter(DataSource dataSource) {
+        return new JdbcTradeRecordWriter(dataSource);
+    }
+}
+```
+
+### 4.8 PersistenceConfiguration
+
+Only instantiated in Topology B/C when `market.persistence.enabled = true`.
+
+```java
+@Configuration
+@ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")
+public class PersistenceConfiguration {
+
+    @Bean
+    public SnapshotWriter snapshotWriter(
+            MarketProperties props,
+            MatchingThreadPool matchingThreadPool) {
+        return new SnapshotWriter(
+            props.persistence().snapshotPath(),
+            matchingThreadPool);
+    }
+
+    @Bean
+    public SnapshotLoader snapshotLoader(MarketProperties props) {
+        return new SnapshotLoader(props.persistence().snapshotPath());
+    }
+
+    @Bean
+    public SequencerLogReplayer sequencerLogReplayer(
+            SequencerLogTransport sequencerLogTransport,
+            WatermarkStore watermarkStore) {
+        return new SequencerLogReplayer(
+            sequencerLogTransport, watermarkStore);
+    }
+
+    @Bean
+    public WatermarkStore watermarkStore(MarketProperties props) {
+        return new WatermarkStore(props.persistence().eventLogPath());
+    }
+
+    @Bean
+    public EventLogWriter eventLogWriter(MarketProperties props) {
+        return new EventLogWriter(props.persistence().eventLogPath());
+    }
+
+    @Bean
+    public BookChangedLogWriter bookChangedLogWriter(
+            MarketProperties props) {
+        return new BookChangedLogWriter(
+            props.persistence().eventLogPath());
+    }
+
+    @Bean
+    public AuditEventLogWatermark auditEventLogWatermark(
+            MarketProperties props) {
+        return new AuditEventLogWatermark(
+            props.persistence().eventLogPath());
+    }
+
+    @Bean
+    public SequenceNumberStore sequenceNumberStore(
+            MarketProperties props) {
+        return new SequenceNumberStore(
+            props.persistence().commandLogPath());
+    }
+
+    @Bean
+    public SessionEventLogWatermark sessionEventLogWatermark(
+            MarketProperties props) {
+        return new SessionEventLogWatermark(
+            props.persistence().eventLogPath());
+    }
+
+    @Bean
+    public EventLogCatchUpReader eventLogCatchUpReader(
+            SessionEventLogWatermark watermark,
+            ExecutionReportBuilder executionReportBuilder) {
+        return new EventLogCatchUpReader(watermark, executionReportBuilder);
+    }
+}
+```
+
+### 4.9 MetricsConfiguration
+
+```java
+@Configuration
+@ConditionalOnProperty(name = "market.metrics.enabled", havingValue = "true")
+public class MetricsConfiguration {
+
+    private static final int METADATA_LENGTH = 16 * 1024;
+    private static final int VALUES_LENGTH = 16 * 1024;
+
+    @Bean
+    public CountersManager countersManager() {
+        return new CountersManager(
+            new UnsafeBuffer(new byte[METADATA_LENGTH]),
+            new UnsafeBuffer(new byte[VALUES_LENGTH]));
+    }
+
+    // No registry beans -- those are provided by market-metrics-* modules
+    // (PrometheusMetricsAutoConfiguration, StatsdMetricsAutoConfiguration)
+}
+```
+
+### 4.10 Scheduled Components
+
+```java
+@Component
+@ConditionalOnProperty(name = "market.metrics.enabled", havingValue = "true")
+public class MetricsReporter {
+
+    private final CountersManager countersManager;
+    private final MeterRegistry meterRegistry;
+
+    @Scheduled(fixedRateString =
+        "${market.metrics.reporting-interval-seconds:10}000")
+    public void report() {
+        // reads off-heap counter slots via volatile-safe reads
+        // computes rates, sliding-window latency min/max/mean
+        // updates Micrometer registry gauges and counters
+    }
+}
+
+@Component
+@ConditionalOnProperty(name = "market.persistence.enabled",
+    havingValue = "true")
+public class SnapshotScheduler {
+
+    private final SnapshotWriter snapshotWriter;
+
+    @Scheduled(fixedRateString =
+        "${market.persistence.snapshot-interval-seconds:300}000")
+    public void snapshot() {
+        snapshotWriter.takeSnapshot();
+    }
+}
+
+@Component
+// created only when trading-hours open/close crons are configured
+public class TradingScheduler {
+
+    private final MarketStateManager marketStateManager;
+
+    @Scheduled(cron = "${market.pre-trade.trading-hours.open}",
+        zone = "${market.pre-trade.trading-hours.timezone:UTC}")
+    public void marketOpen() {
+        marketStateManager.setOpen(true);
+    }
+
+    @Scheduled(cron = "${market.pre-trade.trading-hours.close}",
+        zone = "${market.pre-trade.trading-hours.timezone:UTC}")
+    public void marketClose() {
+        marketStateManager.setOpen(false);
+        // triggers cancel-all for all sessions
+    }
+}
+```
+
+### 4.11 Health Indicators
+
+```java
+@Component
+public class RecoveryHealthIndicator implements HealthIndicator {
+
+    private volatile boolean recoveryComplete = false;
+
+    public void markRecoveryComplete() {
+        this.recoveryComplete = true;
+    }
+
+    public boolean isUp() {
+        return recoveryComplete;
+    }
+
+    @Override
+    public Health health() {
+        if (recoveryComplete) {
+            return Health.up()
+                .withDetail("state", "recovery-complete")
+                .build();
+        }
+        return Health.down()
+            .withDetail("state", "recovering")
+            .build();
+    }
+}
+```
+
+Surfaces on `/actuator/health`. The session layer gates FIX Logon requests until `RecoveryHealthIndicator.isUp()` returns `true`. In Topology A, recovery completes immediately after context refresh. In Topology B/C, recovery completes after snapshot load + sequencer log replay + event log catch-up.
+
+### 4.12 AdminConfiguration
+
+```java
+@Configuration
+@ConditionalOnProperty(
+    name = "market.admin.enabled",
+    havingValue = "true",
+    matchIfMissing = true)
+public class AdminConfiguration {
+
+    /**
+     * Typed property record for all market.admin.* keys.
+     * Bound by Spring's @ConfigurationProperties mechanism.
+     */
+    @Bean
+    @ConfigurationProperties(prefix = "market.admin")
+    public AdminProperties adminProperties() {
+        return new AdminProperties();
+    }
+
+    /**
+     * Resolves symbol <-> instrumentId for admin command validation.
+     * Loaded from MarketProperties.instruments at startup; immutable thereafter.
+     */
+    @Bean
+    public AdminInstrumentResolver adminInstrumentResolver(
+            MarketProperties props) {
+        return new AdminInstrumentResolver(props.instruments());
+    }
+
+    /**
+     * Structured audit logger for every admin command and its response.
+     */
+    @Bean
+    public AdminCommandLogger adminCommandLogger() {
+        return new AdminCommandLogger();
+    }
+
+    /**
+     * Static translator: FIX field values -> AdminCommandType.
+     */
+    @Bean
+    public AdminFIXTranslator adminFIXTranslator() {
+        return new AdminFIXTranslator();
+    }
+
+    /**
+     * Converts AdminResponse to Spring ResponseEntity with correct HTTP status.
+     */
+    @Bean
+    public AdminResponseConverter adminResponseConverter() {
+        return new AdminResponseConverter();
+    }
+
+    /**
+     * Validates FIX Logon CompIDs against the authorized list.
+     */
+    @Bean
+    public AdminCompIdValidator adminCompIdValidator(
+            AdminProperties adminProperties) {
+        return new AdminCompIdValidator(
+            adminProperties.fix().authorizedCompIds());
+    }
+
+    /**
+     * Fan-out QUERY_SYSTEM_HEALTH to all four target transports in parallel.
+     */
+    @Bean
+    public AdminHealthAggregator adminHealthAggregator(
+            @Qualifier("adminSequencerTransport") AdminTransport sequencerTransport,
+            @Qualifier("adminSessionTransport") AdminTransport sessionTransport,
+            @Qualifier("adminMatchingTransport") AdminTransport matchingTransport,
+            @Qualifier("adminMarketDataTransport") AdminTransport marketDataTransport,
+            AdminProperties adminProperties) {
+        return new AdminHealthAggregator(
+            sequencerTransport,
+            sessionTransport,
+            matchingTransport,
+            marketDataTransport,
+            adminProperties.transport().timeoutMs());
+    }
+
+    /**
+     * Routes each AdminCommand to the correct AdminTransport target.
+     */
+    @Bean
+    public AdminCommandRouter adminCommandRouter(
+            @Qualifier("adminSequencerTransport") AdminTransport sequencerTransport,
+            @Qualifier("adminSessionTransport") AdminTransport sessionTransport,
+            @Qualifier("adminMatchingTransport") AdminTransport matchingTransport,
+            @Qualifier("adminMarketDataTransport") AdminTransport marketDataTransport,
+            AdminCommandLogger adminCommandLogger,
+            AdminHealthAggregator adminHealthAggregator) {
+        return new AdminCommandRouter(
+            sequencerTransport,
+            sessionTransport,
+            matchingTransport,
+            marketDataTransport,
+            adminCommandLogger,
+            adminHealthAggregator);
+    }
+
+    /**
+     * QFJ MessageCracker that translates FIX admin messages -> AdminCommand.
+     */
+    @Bean
+    public AdminFIXHandler adminFIXHandler(
+            AdminCommandRouter adminCommandRouter,
+            AdminInstrumentResolver adminInstrumentResolver,
+            AdminFIXTranslator adminFIXTranslator) {
+        return new AdminFIXHandler(
+            adminCommandRouter,
+            adminInstrumentResolver,
+            adminFIXTranslator);
+    }
+
+    /**
+     * Spring @RestController for /admin/** REST endpoints.
+     * Carries Spring annotations as permitted for market-admin controllers.
+     */
+    @Bean
+    public AdminRestController adminRestController(
+            AdminCommandRouter adminCommandRouter,
+            AdminInstrumentResolver adminInstrumentResolver,
+            AdminResponseConverter adminResponseConverter) {
+        return new AdminRestController(
+            adminCommandRouter,
+            adminInstrumentResolver,
+            adminResponseConverter);
+    }
+
+    /**
+     * QFJ ThreadedSocketAcceptor lifecycle wrapper for the admin FIX port.
+     * initMethod/destroyMethod bound to start()/stop().
+     */
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    public AdminFIXAcceptor adminFIXAcceptor(
+            AdminFIXHandler adminFIXHandler,
+            AdminCompIdValidator adminCompIdValidator,
+            AdminProperties adminProperties) {
+        return new AdminFIXAcceptor(
+            adminFIXHandler,
+            adminCompIdValidator,
+            adminProperties);
+    }
+
+    /**
+     * Per-connection token-bucket rate limiter for admin commands (Rule AD-17).
+     * Limits state-changing commands (types 1-13) to market.admin.command-rate-limit/s.
+     * Kill switch commands (types 7-9) and read-only queries (types 14+) are exempt.
+     */
+    @Bean
+    public AdminCommandRateLimiter adminCommandRateLimiter(
+            AdminProperties adminProperties) {
+        return new AdminCommandRateLimiter(adminProperties.commandRateLimit());
+    }
+
+    /**
+     * Monotonic AtomicLong counter for AdminCommand correlationId generation.
+     * Ensures uniqueness across concurrent FIX and REST sessions (Rule AD-9).
+     */
+    @Bean
+    public AdminCorrelationIdGenerator adminCorrelationIdGenerator() {
+        return new AdminCorrelationIdGenerator();
+    }
+
+    /**
+     * On startup, queries blocked-targets list and emits WARN for each
+     * blocked target (partial kill switch detection, Rule KS-15).
+     */
+    @Bean
+    public AdminStartupChecker adminStartupChecker(
+            @Qualifier("adminSessionTransport") AdminTransport sessionTransport) {
+        return new AdminStartupChecker(sessionTransport);
+    }
+
+    // --- Transport beans: Topology A (InProcess) ---
+
+    @Bean
+    @Qualifier("adminSequencerTransport")
+    @Profile("topology-a")
+    public AdminTransport adminSequencerTransportInProcess(
+            SequencerAdminCommandHandler sequencerAdminHandler) {
+        return new InProcessAdminTransport(sequencerAdminHandler, "sequencer");
+    }
+
+    @Bean
+    @Qualifier("adminSessionTransport")
+    @Profile("topology-a")
+    public AdminTransport adminSessionTransportInProcess(
+            SessionAdminCommandHandler sessionAdminHandler) {
+        return new InProcessAdminTransport(sessionAdminHandler, "session");
+    }
+
+    @Bean
+    @Qualifier("adminMatchingTransport")
+    @Profile("topology-a")
+    public AdminTransport adminMatchingTransportInProcess(
+            AdminCommandProcessor adminCommandProcessor) {
+        // AdminCommandProcessor handles both sequenced commands (from MdSbeInstrumentRouter)
+        // and direct admin queries (types 20-22) in Topology A.
+        // It implements AdminCommandHandler for direct query dispatch.
+        return new InProcessAdminTransport(adminCommandProcessor, "matching");
+    }
+
+    @Bean
+    @Qualifier("adminMarketDataTransport")
+    @Profile("topology-a")
+    public AdminTransport adminMarketDataTransportInProcess(
+            MarketDataQueryHandler marketDataQueryHandler) {
+        // MarketDataQueryHandler handles read-only admin queries (QUERY_INSTRUMENT_STATE
+        // routed to market-data for depth/subscription info). Implements AdminCommandHandler.
+        // Defined in market-marketdata module; wired here.
+        return new InProcessAdminTransport(marketDataQueryHandler, "marketdata");
+    }
+
+    // --- Transport beans: Topology B/C (Socket) ---
+
+    @Bean
+    @Qualifier("adminSequencerTransport")
+    @Profile({"topology-b", "topology-c"})
+    public AdminTransport adminSequencerTransportSocket(
+            AdminProperties adminProperties) {
+        return new SocketAdminTransport(
+            adminProperties.transport().sequencerHost(),
+            adminProperties.transport().sequencerPort(),
+            adminProperties.transport().timeoutMs(),
+            "sequencer");
+    }
+
+    @Bean
+    @Qualifier("adminSessionTransport")
+    @Profile({"topology-b", "topology-c"})
+    public AdminTransport adminSessionTransportSocket(
+            AdminProperties adminProperties) {
+        return new SocketAdminTransport(
+            adminProperties.transport().sessionHost(),
+            adminProperties.transport().sessionPort(),
+            adminProperties.transport().timeoutMs(),
+            "session");
+    }
+
+    @Bean
+    @Qualifier("adminMatchingTransport")
+    @Profile({"topology-b", "topology-c"})
+    public AdminTransport adminMatchingTransportSocket(
+            AdminProperties adminProperties) {
+        return new SocketAdminTransport(
+            adminProperties.transport().matchingHost(),
+            adminProperties.transport().matchingPort(),
+            adminProperties.transport().timeoutMs(),
+            "matching");
+    }
+
+    @Bean
+    @Qualifier("adminMarketDataTransport")
+    @Profile({"topology-b", "topology-c"})
+    public AdminTransport adminMarketDataTransportSocket(
+            AdminProperties adminProperties) {
+        return new SocketAdminTransport(
+            adminProperties.transport().marketDataHost(),
+            adminProperties.transport().marketDataPort(),
+            adminProperties.transport().timeoutMs(),
+            "marketdata");
+    }
+}
+```
+
+**Bean summary:**
+
+| Bean | Class | Topology |
+|------|-------|---------|
+| `adminProperties` | `AdminProperties` | Always |
+| `adminInstrumentResolver` | `AdminInstrumentResolver` | Always |
+| `adminCommandLogger` | `AdminCommandLogger` | Always |
+| `adminFIXTranslator` | `AdminFIXTranslator` | Always |
+| `adminResponseConverter` | `AdminResponseConverter` | Always |
+| `adminCompIdValidator` | `AdminCompIdValidator` | Always |
+| `adminHealthAggregator` | `AdminHealthAggregator` | Always |
+| `adminCommandRouter` | `AdminCommandRouter` | Always |
+| `adminFIXHandler` | `AdminFIXHandler` | Always |
+| `adminRestController` | `AdminRestController` | Always |
+| `adminFIXAcceptor` | `AdminFIXAcceptor` | Always |
+| `adminSequencerTransport` | `InProcessAdminTransport` | Topology A |
+| `adminSessionTransport` | `InProcessAdminTransport` | Topology A |
+| `adminMatchingTransport` | `InProcessAdminTransport` | Topology A |
+| `adminMarketDataTransport` | `InProcessAdminTransport` | Topology A |
+| `adminSequencerTransport` | `SocketAdminTransport` | Topology B/C |
+| `adminSessionTransport` | `SocketAdminTransport` | Topology B/C |
+| `adminMatchingTransport` | `SocketAdminTransport` | Topology B/C |
+| `adminMarketDataTransport` | `SocketAdminTransport` | Topology B/C |
+
+---
+
+## 5. Startup Sequence
+
+### 5.1 Topology A (Single Process)
+
+```
+1.  SpringApplication.run()
+2.  Set active profile: topology-a
+3.  Load MarketProperties (YAML or JDBC)
+4.  MarketConfigValidator runs (fail-fast on invalid config)
+5.  Create InProcessTransport beans (matching, rfq, bookChanged, audit queues)
+6.  Create InMemoryLeaseManager beans (matching, rfq, market-data)
+7.  Create OrderContextStore, LastTradePriceCache (seeded from ReferencePriceStore),
+    BestPriceCache, MarketStateManager
+8.  Create PreTradeValidator, FIXTranslator
+9.  Create OrderManager, ClobMatchingEngine, InstrumentProcessor(s),
+    MdSbeInstrumentRouter, MatchingThreadPool
+10. Create DepthCacheStore (pre-populated with one DepthCacheEntry per instrument), SubscriptionRegistry, SnapshotEncoder, IoDispatcher, SnapshotPublisher, BookChangeConsumer; create fillEventQueue (SpscArrayQueue or MpscArrayQueue) if LAST_TRADE or SESSION_STATS field group enabled
+11. Create AuditEventConsumer, TradeRecordWriter
+12. Create RfqEngine, QuoteWindowManager, QuoteSelector (if rfq.enabled)
+13. Create MetricsReporter (if metrics.enabled), allocate Agrona CountersManager
+14. Create TradingScheduler (if trading-hours configured)
+15. Mark RecoveryHealthIndicator UP (immediate -- no replay needed)
+16. Start MatchingThreadPool (begin draining inbound queue)
+17. Start BookChangeConsumer thread
+18. Start AuditEventConsumer thread
+19. Start RFQ consumer thread (if rfq.enabled)
+20. Start MarketDataAcceptor (FIX port B)
+21. Start MarketAcceptor (FIX port A) -- now accepting Logon
+22. Start GtdExpiryMonitor thread
+23. Application ready
+```
+
+### 5.2 Topology B/C (Multi-Process)
+
+```
+1.  SpringApplication.run()
+2.  Set active profile: topology-b or topology-c
+3.  Load MarketProperties (YAML or JDBC; Flyway migrations if JDBC)
+4.  MarketConfigValidator runs (fail-fast on invalid config)
+5.  Create network transport beans (SocketTransport / HighPerfTransport)
+    with @Retryable connection establishment
+6.  Create SbeCodec / TextCodec
+7.  Create SequencerLogTransport (Chronicle Queue tailer)
+8.  Create EtcdLeaseManager beans (matching, rfq, market-data)
+9.  --- PERSISTENCE RECOVERY ---
+    a. SnapshotLoader: load latest valid snapshot per instrument
+    b. WatermarkStore: read last confirmed sequencer-log position
+    c. SequencerLogReplayer: replay sequencer log from snapshot position;
+       skip seqNo <= last-applied; rebuild OrderBook + StopList
+    d. OrderContextStore: rebuild from Chronicle Queue log (full replay)
+    e. SessionEventLogWatermark: read last event-log position
+    f. EventLogCatchUpReader: read matching-layer event log from watermark;
+       process MatchingEvents into QFJ message store
+    g. ReferencePriceStore.loadInto(LastTradePriceCache)
+10. Mark RecoveryHealthIndicator UP
+11. Start MatchingThreadPool (begin tailing sequencer log)
+12. Start SequencerProcessor thread (begin draining inbound MPSC)
+13. Start BookChangeConsumer thread (tailing BookChanged log/Aeron)
+14. Start AuditEventConsumer thread (tailing event log from watermark)
+15. Start RFQ consumer thread (if rfq.enabled)
+16. Start MarketDataAcceptor (gated by market-data lease)
+17. Start MarketAcceptor (FIX port A) -- now accepting Logon
+18. Start GtdExpiryMonitor thread
+19. LeaseHolder(s) begin tryAcquire loop / heartbeat
+20. Application ready
+```
+
+---
+
+## 6. Shutdown Sequence
+
+Graceful shutdown follows a strict drain order. Triggered by `SIGTERM`, `ApplicationContext.close()`, or operator command. The sequence ensures no in-flight commands or events are lost.
+
+```
+1.  Close FIX acceptor port (no new Logons)
+2.  Send FIX Logout to all connected sessions
+3.  Trigger cancel-on-disconnect for each session
+4.  Stop GtdExpiryMonitor (no new Cancel commands injected)
+5.  Wait for all session threads to finish encoding final commands
+    (MPSC inbound queue drained)
+6.  Sequencer drains and flushes Chronicle Queue log (Topology B/C)
+7.  Matching threads process all remaining sequenced commands to exhaustion
+8.  Wait for all outbound SPSC queues to drain
+    (all ExecutionReports delivered to session threads)
+9.  ReferencePriceStore.persist(LastTradePriceCache)
+    (writes current reference prices; runs after all fills processed)
+10. Market Data Consumer drains BookChanged queue and fillEventQueue; flushes DepthCacheStore;
+    closes Chronicle Queue tailer
+11. Audit Consumer drains audit event queue; writes remaining fill records;
+    advances and persists AuditEventLogWatermark
+12. SnapshotScheduler takes a final snapshot (Topology B/C)
+    (records clean checkpoint; log-trim candidate emitted)
+13. LeaseHolder(s) release leases
+14. Async Log Appender drains internal ring buffer; flushes all pending
+    structured log entries
+15. Process exits cleanly
+```
+
+**Key ordering rules:**
+- GtdExpiryMonitor stops before session threads finish (step 4 before 5), preventing new Cancel commands after the MPSC queue is declared drained.
+- Matching threads drain before Market Data Consumer and Audit Consumer (step 7 before 10-11); off-path queues may still contain events when matching threads signal done.
+- Final snapshot runs after matching threads drain (step 12 after 7), guaranteeing the snapshot reflects a fully settled book.
+- Async Log Appender drains last (step 14) -- structured log entries from every prior step are flushed before exit.
+- In Topology A, steps 6 and 12 are no-ops (no sequencer thread; snapshot optional).
+
+---
+
+## 7. Profile Matrix
+
+The `market.topology` property determines the active Spring profile. `MarketApplication` maps the enum value to a profile name at startup.
+
+| `market.topology` | Profile | Transport | Codec | Sequencer | Persistence | Lease | Standby |
+|-------------------|---------|-----------|-------|-----------|-------------|-------|---------|
+| `SINGLE_PROCESS` | `topology-a` | `InProcessTransport` | None (object reference) | Embedded counter (no thread) | Disabled | `InMemoryLeaseManager` | N/A |
+| `MULTI_PROCESS_LOCAL` | `topology-b` | `SocketTransport` or `HighPerfTransport` | `SbeCodec` or `TextCodec` | Dedicated `SequencerProcessor` thread | Enabled (Chronicle Queue) | `EtcdLeaseManager` (single-node etcd) | Active-passive |
+| `MULTI_MACHINE` | `topology-c` | `SocketTransport` or `HighPerfTransport` | `SbeCodec` or `TextCodec` | Dedicated `SequencerProcessor` thread | Enabled (Chronicle Queue) | `EtcdLeaseManager` (3-node etcd cluster) | Active-passive |
+
+### Profile-to-Bean Mapping
+
+| Bean | `topology-a` | `topology-b` | `topology-c` |
+|------|:---:|:---:|:---:|
+| `InProcessTransport` | Yes | -- | -- |
+| `SocketTransport` | -- | Yes | Yes |
+| `HighPerfTransport` | -- | Optional | Optional |
+| `SbeCodec` | -- | Yes | Yes |
+| `TextCodec` | -- | Optional | Optional |
+| `SequencerLogTransport` | -- | Yes | Yes |
+| `BookChangedLogTransport` (Chronicle) | -- | Yes | -- |
+| `BookChangedLogTransport` (Aeron) | -- | -- | Yes |
+| `InMemoryLeaseManager` | Yes | -- | -- |
+| `EtcdLeaseManager` | -- | Yes | Yes |
+| `SnapshotWriter` | -- | Yes | Yes |
+| `SnapshotLoader` | -- | Yes | Yes |
+| `WatermarkStore` | -- | Yes | Yes |
+| `EventLogWriter` | -- | Yes | Yes |
+| `SequenceNumberStore` | -- | Yes | Yes |
+| `AuditEventLogWatermark` | -- | Yes | Yes |
+
+---
+
+## 8. Feature Flag Matrix
+
+| Property | Default | Effect When False/Absent |
+|---------|---------|--------------------------|
+| `market.rfq.enabled` | `false` | `RfqConfiguration` not loaded; no RFQ consumer thread, timer thread, or RFQ sequencer; RFQ transport beans not created |
+| `market.metrics.enabled` | `false` | `MetricsConfiguration` not loaded; no `CountersManager`, no `MetricsReporter` thread; off-heap counters not allocated; overhead exactly zero |
+| `market.persistence.enabled` | `false` | `PersistenceConfiguration` not loaded; no snapshot, no event log, no watermark, no crash recovery; valid only in Topology A |
+| `market.pre-trade.price-band.enabled` | `false` | Price band pre-trade check skipped in `PreTradeValidator`; no reference-price lookup |
+| `market.market-data.sink.enabled` | `false` | No `TimeSeriesSink` bean created; no `SinkThread`; `BookChangeConsumer` does not write to any external database |
+| `market.admin.enabled` | `true` | When `false`, no admin interface beans created |
+| `market.rate-limit.enabled` | `false` | `RateLimitConfiguration` not loaded; `RateLimitChecker` bean absent; `PreTradeValidator` receives `null` and skips step 11 entirely |
+| `market.drop-copy.enabled` | `false` | `DropCopyConfiguration` not loaded; `DropCopyDispatcher` and `TradeCaptureReportBuilder` absent; `MarketAcceptor` skips drop copy fan-out |
+| `market.pre-trade.trading-hours` | absent | `TradingScheduler` not created; market is always open (`MarketStateManager` defaults to open) |
+| `market.session.reference-price.store-type` | `NONE` | No reference price persistence; `LastTradePriceCache` starts empty; cold start has no price band protection until first trade |
+
+---
+
+## 9. Config Validation Rules
+
+`MarketConfigValidator` runs as a `SmartInitializingSingleton` during `ApplicationContext` refresh, before any domain bean starts processing. All validations execute as a batch; all failures are reported together in a single exception message.
+
+| Rule | Condition | Error Message |
+|------|-----------|---------------|
+| Topology-transport compatibility | `topology=SINGLE_PROCESS` and `transport.type != IN_PROCESS` | `"Topology A requires transport.type=IN_PROCESS"` |
+| Topology-transport compatibility | `topology != SINGLE_PROCESS` and `transport.type = IN_PROCESS` | `"Topology B/C requires transport.type=SOCKET or HIGH_PERF"` |
+| Topology-persistence compatibility | `topology=SINGLE_PROCESS` and `persistence.enabled=true` | `"Persistence is not supported in Topology A (single-process)"` |
+| Topology-persistence requirement | `topology != SINGLE_PROCESS` and `persistence.enabled=false` | `"Persistence must be enabled in Topology B/C"` |
+| HIGH_PERF codec restriction | `transport.type=HIGH_PERF` and `codec.type=TEXT` | `"TEXT codec is not compatible with HIGH_PERF transport (requires fixed-size binary frames)"` |
+| Collar width-bps range | `market-order-price-protection=COLLAR` and `collar.width-bps < 1` | `"Collar width-bps must be >= 1; zero-width collar is not permitted (use market-order-price-protection=NONE to disable)"` |
+| Price band width-bps range | `price-band.enabled=true` and `price-band.width-bps < 1` | `"Price band width-bps must be >= 1; zero-width band is not permitted (disable price-band instead)"` |
+| Pool size vs max resting | `order-state-pool-size < max-resting-orders` | `"order-state-pool-size must be >= max-resting-orders"` |
+| Reference price file path | `reference-price.store-type=FILE` and `file-path` absent | `"reference-price.file-path is required when store-type=FILE"` |
+| Persistence paths | `persistence.enabled=true` and any path (`commandLogPath`, `eventLogPath`, `snapshotPath`) absent | `"persistence paths (commandLogPath, eventLogPath, snapshotPath) are required when persistence is enabled"` |
+| JDBC datasource | `config.source=JDBC` and datasource URL absent | `"datasource.url is required when config.source=JDBC"` |
+| etcd endpoints | `topology != SINGLE_PROCESS` and `lease.etcd.endpoints` empty | `"lease.etcd.endpoints required for Topology B/C"` |
+| Instrument uniqueness | Duplicate `instrumentId` or `symbol` in instruments list | `"Duplicate instrument id/symbol: ..."` |
+| Session uniqueness | Duplicate `(senderCompId, targetCompId)` pair | `"Duplicate session: ..."` |
+| Market data depth | `market-data.depth < 1` | `"market-data.depth must be >= 1"` |
+| Matching thread count | `matching.thread-count < 1` | `"matching.thread-count must be >= 1"` |
+| Lease TTL range | `lease.ttl-seconds < 2` or `heartbeat-interval-seconds >= ttl-seconds / 2` | `"lease heartbeat-interval must be < ttl / 2"` |
+| RFQ pool size | `rfq.enabled=true` and `rfq.max-concurrent-rfqs < 1` | `"rfq.max-concurrent-rfqs must be >= 1"` |
+| Price-level cap range | `market.matching.max-price-levels-per-instrument < 1` | `"max-price-levels-per-instrument must be >= 1"` |
+| Stop trigger batch size | `market.matching.stop-trigger-mode=DEFERRED` and `stop-trigger-batch-size < 1` | `"stop-trigger-batch-size must be >= 1"` |
+| Admin REST bind-address wildcard | `topology` is `MULTI_PROCESS_LOCAL` or `MULTI_MACHINE` and `admin.rest.bind-address` resolves to `0.0.0.0` or `::` | `"Admin REST bind-address must not be a wildcard (0.0.0.0 or ::) in Topology B/C — bind to a management network interface"` |
+| mTLS truststore required | `tls.require-client-cert=true` and `tls.truststore-path` absent | `"tls.truststore-path is required when require-client-cert is true"` |
+| Admin transport TLS in Topology C | `topology=MULTI_MACHINE` and `admin.transport.tls.enabled=false` | WARN (not fatal): `"Admin transport TLS is disabled in Topology C — admin commands will traverse the network unencrypted"` |
+
+```java
+@Component
+public class MarketConfigValidator implements SmartInitializingSingleton {
+
+    private final MarketProperties props;
+
+    @Override
+    public void afterSingletonsInstantiated() {
+        List<String> errors = new ArrayList<>();
+
+        // Topology-transport compatibility
+        if (props.topology() == Topology.SINGLE_PROCESS
+                && props.transport().type() != TransportType.IN_PROCESS) {
+            errors.add("Topology A requires transport.type=IN_PROCESS");
+        }
+        if (props.topology() != Topology.SINGLE_PROCESS
+                && props.transport().type() == TransportType.IN_PROCESS) {
+            errors.add(
+                "Topology B/C requires transport.type=SOCKET or HIGH_PERF");
+        }
+
+        // ... all other validations (batch all errors) ...
+
+        if (!errors.isEmpty()) {
+            throw new IllegalStateException(
+                "Configuration validation failed:\n  - "
+                + String.join("\n  - ", errors));
+        }
+    }
+}
+```
+
+---
+
+## 10. Topology Wiring Differences
+
+This section summarizes the concrete wiring differences across the three topologies.
+
+### 10.1 Session-to-Sequencer Path
+
+| Topology | Mechanism | Bean(s) |
+|----------|-----------|---------|
+| A | `InProcessTransport` wrapping `MpscArrayQueue`; embedded sequence counter; no separate thread | `matchingTransport` (InProcessTransport), `embeddedSequencer` |
+| B | `SocketTransport` or `HighPerfTransport` to dedicated `SequencerProcessor` process; `SbeCodec` or `TextCodec` | `matchingTransport`, `matchingCodec`, `SequencerProcessor` (separate process) |
+| C | Same as B; may cross machine boundary | Same as B |
+
+### 10.2 Sequencer-to-Matching Path
+
+| Topology | Mechanism | Bean(s) |
+|----------|-----------|---------|
+| A | Direct method call from embedded sequencer counter to `MdSbeInstrumentRouter`; no log | `embeddedSequencer`, `instrumentRouter` |
+| B/C | `SequencerLogTransport` tailing Chronicle Queue command log | `sequencerLogTransport`, `instrumentRouter` |
+
+### 10.3 Matching-to-Session (Event Return) Path
+
+| Topology | Mechanism | Bean(s) |
+|----------|-----------|---------|
+| A | Per-session `SpscArrayQueue` within `InProcessTransport` | `matchingTransport` (shared bean) |
+| B/C | Per-session `SpscArrayQueue` or `SocketTransport` (depending on process boundary); standby pre-establishes all connections at startup | `matchingTransport` |
+
+### 10.4 Matching-to-Market-Data Path
+
+| Topology | Mechanism | Bean(s) |
+|----------|-----------|---------|
+| A | In-memory `SpscArrayQueue` (`bookChangedQueue` bean) | `bookChangedQueue` |
+| B | Chronicle Queue tailer (`BookChangedLogTransport`) on same filesystem | `bookChangedLogTransport`, `bookChangedLogWriter` |
+| C | Aeron multicast (`BookChangedLogTransport`) across network | `bookChangedLogTransport` (Aeron variant) |
+
+### 10.5 Matching-to-Audit Path
+
+| Topology | Mechanism | Bean(s) |
+|----------|-----------|---------|
+| A | In-memory `SpscArrayQueue` (`auditQueue` bean) | `auditQueue` |
+| B/C | Chronicle Queue event log tailer per shard; watermark-based catch-up | `auditEventLogWatermark`, `eventLogWriter` |
+
+### 10.6 Lease Management
+
+| Topology | Matching Lease | RFQ Lease | Market Data Lease |
+|----------|---------------|-----------|-------------------|
+| A | `InMemoryLeaseManager` (always held) | `InMemoryLeaseManager` | `InMemoryLeaseManager` |
+| B | `EtcdLeaseManager` (single-node etcd, key `market/matching/lease/shard-N`) | `EtcdLeaseManager` (key `market/rfq/lease/shard-N`) | `EtcdLeaseManager` (key `market/market-data/lease`) |
+| C | `EtcdLeaseManager` (3-node etcd cluster) | Same as B | Same as B |
+
+### 10.7 Persistence
+
+| Topology | Command Log | Event Log | Snapshots | Watermarks |
+|----------|-------------|-----------|-----------|------------|
+| A | None | None | None | None |
+| B/C | Chronicle Queue (sequencer-owned) | Chronicle Queue (matching-owned) | Periodic disk snapshots per instrument | `WatermarkStore`, `AuditEventLogWatermark`, `SessionEventLogWatermark` |
+
+---
+
+## 11. Transport Reconnection
+
+Network transports (`SocketTransport`, `HighPerfTransport`) use Spring Retry for connection establishment:
+
+```java
+@Configuration
+@Profile({"topology-b", "topology-c"})
+public class TransportRetryConfiguration {
+
+    @Bean
+    @Retryable(
+        maxAttempts = 10,
+        backoff = @Backoff(delay = 1000, multiplier = 2, maxDelay = 30000))
+    public Transport<MatchingCommand, MatchingEvent> matchingTransport(...) {
+        // connection logic that may throw on transient failure
+    }
+}
+```
+
+This eliminates hand-rolled retry loops. The exponential backoff prevents thundering-herd reconnection after a sequencer restart.
+
+---
+
+## 12. Configuration Loading
+
+### 12.1 YAML Source (default)
+
+```java
+@Configuration
+@ConditionalOnProperty(name = "market.config.source",
+    havingValue = "YAML", matchIfMissing = true)
+public class YamlMarketConfigLoader implements MarketConfigLoader {
+
+    @Override
+    public MarketProperties load() {
+        // Spring Boot's standard @ConfigurationProperties binding
+        // from application.yml / application-{profile}.yml
+    }
+}
+```
+
+### 12.2 JDBC Source
+
+```java
+@Configuration
+@ConditionalOnProperty(name = "market.config.source", havingValue = "JDBC")
+public class JdbcMarketConfigLoader implements MarketConfigLoader {
+
+    private final MarketConfigRepository repository;
+
+    @Override
+    public MarketProperties load() {
+        // Reads scalar properties from market_config_properties table
+        // Reads instruments from market_instruments table
+        // Reads sessions from market_sessions + market_session_instruments
+        // Returns fully populated MarketProperties record
+    }
+}
+```
+
+The JDBC path activates Flyway migrations at startup to create/update the four config tables (`market_config_properties`, `market_instruments`, `market_sessions`, `market_session_instruments`). The `market.config.source` and `market.config.datasource.*` properties are always read from YAML (bootstrap section) since the JDBC source cannot bootstrap itself.
+
+### 12.3 MarketConfigRepository
+
+```java
+// Not instantiated when source is YAML
+public class MarketConfigRepository {
+
+    private final JdbcTemplate jdbc;
+
+    public Map<String, String> loadProperties() { ... }
+    public List<InstrumentConfig> loadInstruments() { ... }
+    public List<SessionConfig> loadSessions() { ... }
+    public List<SessionInstrumentMapping> loadSessionInstruments() { ... }
+}
+```
+
+---
+
+## 13. MarketApplication Entry Point
+
+```java
+@SpringBootApplication
+public class MarketApplication {
+
+    public static void main(String[] args) {
+        SpringApplication app = new SpringApplication(MarketApplication.class);
+
+        // Read topology from system property or environment
+        String topology = System.getProperty("market.topology",
+            System.getenv().getOrDefault("MARKET_TOPOLOGY", "SINGLE_PROCESS"));
+
+        // Map topology enum to Spring profile
+        String profile = switch (topology) {
+            case "SINGLE_PROCESS"       -> "topology-a";
+            case "MULTI_PROCESS_LOCAL"  -> "topology-b";
+            case "MULTI_MACHINE"        -> "topology-c";
+            default -> throw new IllegalArgumentException(
+                "Unknown topology: " + topology);
+        };
+
+        app.setAdditionalProfiles(profile);
+        app.run(args);
+    }
+}
+```
+
+The topology value flows through three stages:
+1. `market.topology` property selects the Spring profile (`topology-a`, `topology-b`, `topology-c`).
+2. The profile activates the correct `@Configuration` class (`TopologyAConfiguration` or `TopologyBCConfiguration`).
+3. Within each configuration class, `@ConditionalOnProperty` further selects transport type, codec type, and optional features.
+
+---
+
+## 14. Bean Lifecycle and Ordering
+
+Spring bean initialization order is critical for correctness. The following `@DependsOn` and `SmartLifecycle` orderings are enforced:
+
+| Phase | Components | Prerequisite |
+|-------|-----------|-------------|
+| 0 (earliest) | `MarketConfigValidator` | None -- must run before all other beans start |
+| 1 | `MarketProperties`, config loaders | Config validator passed |
+| 2 | Transport and codec beans | Properties available |
+| 3 | Persistence recovery (Topology B/C) | Transport beans ready |
+| 4 | Domain beans (session, matching, rfq, market-data, audit) | Recovery complete |
+| 5 | `RecoveryHealthIndicator.markRecoveryComplete()` | All recovery steps finished |
+| 6 | FIX acceptors (order-entry, market-data, RFQ) | Health indicator UP |
+| 7 | Background threads (metrics, snapshots, GTD monitor) | Acceptors running |
+
+`MarketAcceptor`, `MarketDataAcceptor`, and the RFQ FIX acceptor implement `SmartLifecycle` with a high phase value (e.g. `Integer.MAX_VALUE - 10`) to ensure they start last and stop first during shutdown.
+
+---
+
+## 15. Auto-Configuration Modules
+
+The following modules provide Spring Boot auto-configuration classes that activate when the module JAR is on the classpath:
+
+| Module | Auto-Configuration Class | Activation |
+|--------|------------------------|------------|
+| `market-metrics-prometheus` | `PrometheusMetricsAutoConfiguration` | `@ConditionalOnClass(PrometheusMeterRegistry.class)` |
+| `market-metrics-statsd` | `StatsdMetricsAutoConfiguration` | `@ConditionalOnClass(StatsdMeterRegistry.class)` |
+| `market-sink-questdb` | `QuestDbSinkAutoConfiguration` | `@ConditionalOnProperty(name = "market.market-data.sink.type", havingValue = "questdb")` |
+| `market-sink-timescaledb` | `TimescaleDbSinkAutoConfiguration` | `@ConditionalOnProperty(name = "market.market-data.sink.type", havingValue = "timescaledb")` |
+| `market-sink-influxdb` | `InfluxDbSinkAutoConfiguration` | `@ConditionalOnProperty(name = "market.market-data.sink.type", havingValue = "influxdb")` |
+
+These auto-configuration classes live in their respective modules (not in `market-app`). They are discovered via `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`. Adding or removing a backend requires only a Maven dependency change in `market-app/pom.xml` -- no code changes in `market-app`.
+
+---
+
+## 16. Dependencies
+
+| Dependency | Type | Notes |
+|-----------|------|-------|
+| Spring Boot (`spring-boot-starter`, `spring-boot-starter-actuator`, `spring-boot-starter-webflux`) | Compile | Application lifecycle, DI, config binding, Actuator, management endpoints |
+| Spring Retry (`spring-retry`) | Compile | `@Retryable` on transport connection |
+| Spring JDBC (`spring-boot-starter-data-jdbc`) | Compile (optional) | Active only when `config.source=JDBC` |
+| Flyway (`flyway-core`) | Compile (optional) | Active only when `config.source=JDBC` |
+| PostgreSQL driver | Runtime (optional) | Production JDBC; H2 used in tests |
+| `market-api` | Compile | Domain types and interfaces |
+| `market-transport` | Compile | Transport and codec implementations |
+| `market-session` | Compile | Session layer beans |
+| `market-sequencer` | Compile | Sequencer beans |
+| `market-matching` | Compile | Matching layer beans |
+| `market-rfq` | Compile | RFQ layer beans |
+| `market-marketdata` | Compile | Market data layer beans |
+| `market-audit` | Compile | Audit layer beans |
+| `market-metrics-prometheus` | Optional | Prometheus metrics export |
+| `market-metrics-statsd` | Optional | StatsD metrics export |
+| `market-sink-questdb` | Optional | QuestDB time-series sink |
+| `market-sink-timescaledb` | Optional | TimescaleDB time-series sink |
+| `market-sink-influxdb` | Optional | InfluxDB time-series sink |
+| `market-admin` | Compile | Admin interface |
+| Agrona | Runtime (transitive) | `CountersManager` for metrics, `UnsafeBuffer` |
+| Micrometer | Runtime (transitive via Actuator) | `CompositeMeterRegistry` |
+| Log4j2 | Runtime | Async logging appender |
+
+---
+
+## Change Log
+
+| Date | Issue | Change | Reason |
+|------|-------|--------|--------|
+| 2026-03-18 | AL-08 | In `§2` configuration class inventory and `§4.6 MarketDataConfiguration`, replaced all `DepthCache` bean references with `DepthCacheStore`. Updated `bookChangeConsumer`, `marketDataAcceptor`, and `snapshotPublisher` bean method signatures to use `DepthCacheStore` as the correct container class exposed by `market-marketdata`. | `market-marketdata` module exposes `DepthCacheStore` as the top-level container (backed by `Int2ObjectHashMap<DepthCacheEntry>`); `DepthCache` is not a class in that module. |
+| 2026-03-18 | AL-05 | Added `fillEventQueue` bean definition to `§4.6 MarketDataConfiguration`. Queue is `SpscArrayQueue<FillEvent>` when only the matching layer produces (RFQ disabled) or `MpscArrayQueue<FillEvent>` when both matching and RFQ produce. Capacity governed by `market.market-data.rfq-fill-queue-capacity` (default 4096). Added `rfqTradeReporter` bean to `§4.5 RfqConfiguration` that injects the queue as a constructor parameter. `BookChangeConsumer` receives the queue as a constructor parameter (nullable -- absent when neither `LAST_TRADE` nor `SESSION_STATS` is enabled). Added `rfqFillQueueCapacity` field to `MarketData` property record. | Synthesis identified that `RfqTradeReporter` (market-rfq) publishes to a `SpscArrayQueue<FillEvent>` wired by market-app; the queue and its wiring were absent from the previous design. |
+| 2026-03-18 | AL-05 | Expanded `§4.6 MarketDataConfiguration` bean method signatures to align with `BookChangeConsumer` constructor documented in `market-marketdata.md` §5.1: added `SnapshotEncoder`, `IoDispatcher`, and `MarketDataLeaseHolder` as explicit dependencies. Added `ioDispatcher` bean definition that constructs the `IoThread` array and `IoDispatcher`. | Existing bean method signatures were incomplete relative to the `BookChangeConsumer` class detail in the updated `market-marketdata` module design. |
+| 2026-03-18 | AL-05 | Expanded `MarketData` property record with `ioThreads`, `poolSize`, `queueCapacity`, `fields`, and `rfqFillQueueCapacity` fields; expanded `SinkConfig` sub-record with `batchSize`, `flushIntervalMs`, `queueCapacity` fields to match `market-marketdata` §6 configuration table. | Property record was missing fields documented in `market-marketdata` §6. |
+| 2026-03-18 | CM-06 | Added `§4.12 AdminConfiguration` section with a prominent design-pending note. Updated `§2` class inventory row for `AdminConfiguration` with a CM-06 note. | `market-admin` module design (Feature 021 prerequisite) is not yet available; acknowledgement prevents inconsistency between the wiring design and the undesigned module. |
+| 2026-03-19 | AL-11 | Replaced the incomplete `PreTradeValidator` bean definition in `§4.3 SessionConfiguration` with the full 17-parameter constructor signature extracted from `market-session.md §5.4`: `InstrumentRegistry`, `LastTradePriceCache`, `BestPriceCache`, `MarketStateManager`, `SessionTradingStateCache`, `ParticipantRegistry`, `FirmRegistry`, `OpenOrderTracker`, `FirmOpenOrderTracker`, `PositionStore`, `DailyVolumeStore`, `ShortSaleStateCache`, `ActiveRfqSet`, `KillSwitchRegistry`, `ParticipantSuspensionRegistry`, `RateLimitChecker`, `MarketProperties.PreTrade`. | Previous definition supplied only 4 of the 17 required constructor parameters; the incomplete signature would fail to compile. |
+| 2026-03-19 | AL-18 | Replaced the CM-06 "pending" placeholder in `§2` (AdminConfiguration inventory row) and `§4.12 AdminConfiguration` with full bean definitions derived from `market-admin.md`. All 11 always-on beans plus 8 topology-conditional transport beans are now fully specified. Removed the design-pending note. | `market-admin` module design is complete; the stale placeholder was misleading and the incomplete wiring would prevent the application from compiling. |
+| 2026-03-20 | AL-11 | Completed the full resolution of AL-11. Added §4.3a `SessionRegistryConfiguration` (FirmConfigLoader, FirmRegistry, ParticipantRegistry, InstrumentRegistry, AccountRegistry), §4.3b `PreTradeConfiguration` (all Feature 018 risk accumulators, LimitResolver, RiskAccumulatorPersister, PositionLoader, DailyVolumeLoader, RiskConfigReloader, RiskAdminCommandHandler, and a properly-wired PreTradeValidator with all optional dependencies), §4.3c `RateLimitConfiguration` (MessageWeightTable, FirmTokenBucketRegistry, RateLimitChecker; conditional on market.rate-limit.enabled), §4.3d `DropCopyConfiguration` (TradeReportIdGenerator, TradeCaptureReportBuilder, DropCopyDispatcher; conditional on market.drop-copy.enabled). Expanded §4.3 SessionConfiguration: rewrote marketAcceptor() with full 14-parameter signature; added buildQfjSessionSettings() helper; added KillSwitchRegistry, KillSwitchNotifier, ParticipantSuspensionRegistry, PendingCancelAllRegistry, ExecIdGenerator, DuplicateEventFilter, SessionTradingStateCache, QuiescenceMonitor, SessionAdminCommandHandler beans. Removed the now-superseded PreTradeValidator bean from SessionConfiguration. Added RateLimit, Risk, DropCopy nested records and fields to MarketProperties. Added SessionRegistryConfiguration, PreTradeConfiguration, RateLimitConfiguration, DropCopyConfiguration rows to §2 class inventory. Added rate-limit and drop-copy rows to §8 feature flag matrix. Also added Rule DC-13 (Feature Enable Flag) to docs/system-design/features/017-drop-copy/requirements.md. | AL-11 was identified in the second synthesis pass as a critical implementation gap: market-app.md lacked factory methods for dozens of beans required by market-session and market-matching modules. This change adds all missing @Bean factories, introduces four new @Configuration classes, and aligns the property model with the expanded configuration surface. |

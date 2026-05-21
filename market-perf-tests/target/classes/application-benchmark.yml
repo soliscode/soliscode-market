@@ -1,0 +1,162 @@
+market:
+  config:
+    source: YAML
+  topology: SINGLE_PROCESS
+  transport:
+    type: IN_PROCESS
+    inbound-queue-capacity: 1024
+    outbound-queue-capacity: 512
+  persistence:
+    enabled: false
+  metrics:
+    enabled: false
+  matching:
+    thread-count: 1
+    order-state-pool-size: 4096
+    cancel-replace-priority: RESET_ON_ANY_CHANGE
+    self-match-prevention: NONE
+    market-order-no-liquidity: CANCEL
+    market-order-price-protection: NONE
+    max-price-levels-per-instrument: 500
+    stop-trigger-mode: DEFERRED
+    stop-trigger-batch-size: 10
+    stop-cascade-depth-limit: 8
+    iceberg:
+      display-priority-rule: SAME_PRIORITY
+  pre-trade:
+    max-resting-orders: 4096
+  market-data:
+    port: 0
+    depth: 5
+    io-threads: 1
+  order-entry:
+    port: 0
+  lease:
+    type: IN_MEMORY
+    ttl-seconds: 10
+    heartbeat-interval-seconds: 3
+  testing:
+    reset-enabled: true
+  admin:
+    enabled: true
+    command-rate-limit: 10000
+  rate-limit:
+    enabled: false
+  risk:
+    max-net-long-position: 1000000000
+    max-net-short-position: 1000000000
+    max-gross-position: 2000000000
+    max-daily-qty: 1000000000
+    max-daily-notional: 10000000000000
+    max-open-exposure: 10000000000000
+    max-firm-open-exposure: 10000000000000
+    max-order-notional: 10000000000000
+  drop-copy:
+    enabled: false
+  rfq:
+    enabled: false
+  eod:
+    output-dir: /tmp/market-benchmark-eod
+    admin-cut-time: "23:59"
+    timezone: UTC
+
+  # 5 instruments — harness uses the first instrumentCount of these
+  instruments:
+    - id: 1
+      symbol: AAPL
+      tick-size: 10000
+      min-price: 1
+      max-price: 10000000
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+    - id: 2
+      symbol: MSFT
+      tick-size: 10000
+      min-price: 1
+      max-price: 10000000
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+    - id: 3
+      symbol: GOOG
+      tick-size: 10000
+      min-price: 1
+      max-price: 10000000
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+    - id: 4
+      symbol: AMZN
+      tick-size: 10000
+      min-price: 1
+      max-price: 10000000
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+    - id: 5
+      symbol: TSLA
+      tick-size: 10000
+      min-price: 1
+      max-price: 10000000
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+
+  # 4 order-entry sessions — harness uses the first sessionCount of these
+  firms:
+    - name: "Benchmark Firm"
+      id: 1
+      sessions:
+        - target-comp-id: BMCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+        - target-comp-id: BMCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+        - target-comp-id: BMCLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+        - target-comp-id: BMCLIENT4
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+
+  sessions:
+    acceptor-comp-id: BMMARKET
+    heartbeat-policy: SERVER_WINS
+    seq-num-reset-policy: CONTINUE
+    double-logon-policy: FORCE_LOGOUT_OLD
+    min-heartbeat-interval: 5
+    max-auth-failures: 5
+    auth-failure-window-seconds: 60
+    auth-lockout-seconds: 300
+    list:
+      - target-comp-id: BMMDCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+
+  session:
+    store-type: MEMORY
+    reference-price:
+      store-type: NONE
+
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+      - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
+  main:
+    allow-bean-definition-overriding: false
+    banner-mode: off
+  config:
+    import: classpath:application-features-full.yml

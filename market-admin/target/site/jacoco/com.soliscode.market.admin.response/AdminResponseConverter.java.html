@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminResponseConverter.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-admin</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.admin.response</a> &gt; <span class="el_source">AdminResponseConverter.java</span></div><h1>AdminResponseConverter.java</h1><pre class="source lang-java linenums">package com.soliscode.market.admin.response;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+
+import com.soliscode.market.api.AdminResponse;
+import com.soliscode.market.api.AdminResponseStatus;
+
+/// Converts AdminResponse to `ResponseEntity&lt;AdminResponseBody&gt;` (success) or
+/// `ResponseEntity&lt;AdminErrorBody&gt;` (error).
+///
+/// HTTP status mapping:
+///
+///   - OK (0) → 200 OK
+///   - ERROR (1) → 500 Internal Server Error
+///   - INVALID_STATE (2) → 409 Conflict
+///   - NOT_FOUND (3) → 404 Not Found
+///   - TIMEOUT (4) → 504 Gateway Timeout
+///   - NOT_LEADER (5) → 503 Service Unavailable
+///   - UNAUTHORIZED (6) → 401 Unauthorized
+///   - BAD_REQUEST (7) → 400 Bad Request
+///   - RATE_LIMITED (8) → 429 Too Many Requests
+///
+///
+/// Thread safety: stateless.
+public class AdminResponseConverter {
+
+    /// Creates an AdminResponseConverter.
+<span class="fc" id="L30">    public AdminResponseConverter() {}</span>
+
+    /// Converts an AdminResponse to a Spring ResponseEntity.
+    ///
+    /// @param response the AdminResponse from the target process
+    /// @param commandName the human-readable command name for the success body
+    /// @param instrumentSymbol nullable; included in success body when applicable
+    ///
+    /// @return ResponseEntity with appropriate status code and body
+    public ResponseEntity&lt;?&gt; toResponseEntity(
+            final AdminResponse response,
+            final String commandName,
+            final @Nullable String instrumentSymbol) {
+
+<span class="fc" id="L44">        int status = response.status();</span>
+
+<span class="fc bfc" id="L46" title="All 2 branches covered.">        if (status == AdminResponseStatus.OK.wireValue()) {</span>
+<span class="fc" id="L47">            AdminResponseBody body = new AdminResponseBody(</span>
+                &quot;OK&quot;,
+                commandName,
+                instrumentSymbol,
+<span class="fc" id="L51">                response.sequenceNumber(),</span>
+<span class="fc" id="L52">                System.currentTimeMillis()</span>
+            );
+<span class="fc" id="L54">            return ResponseEntity.ok(body);</span>
+        }
+
+<span class="fc" id="L57">        HttpStatus httpStatus = mapToHttpStatus(status);</span>
+<span class="fc" id="L58">        String statusName = resolveStatusName(status);</span>
+<span class="fc" id="L59">        AdminErrorBody body = new AdminErrorBody(</span>
+            statusName,
+<span class="fc" id="L61">            String.valueOf(status),</span>
+<span class="fc bfc" id="L62" title="All 2 branches covered.">            response.payload().isBlank() ? statusName : response.payload()</span>
+        );
+<span class="fc" id="L64">        return ResponseEntity.status(httpStatus).body(body);</span>
+    }
+
+    private HttpStatus mapToHttpStatus(final int status) {
+<span class="fc bfc" id="L68" title="All 9 branches covered.">        return switch (status) {</span>
+<span class="fc" id="L69">            case 1 -&gt; HttpStatus.INTERNAL_SERVER_ERROR;   // ERROR</span>
+<span class="fc" id="L70">            case 2 -&gt; HttpStatus.CONFLICT;                 // INVALID_STATE</span>
+<span class="fc" id="L71">            case 3 -&gt; HttpStatus.NOT_FOUND;                // NOT_FOUND</span>
+<span class="fc" id="L72">            case 4 -&gt; HttpStatus.GATEWAY_TIMEOUT;          // TIMEOUT</span>
+<span class="fc" id="L73">            case 5 -&gt; HttpStatus.SERVICE_UNAVAILABLE;      // NOT_LEADER</span>
+<span class="fc" id="L74">            case 6 -&gt; HttpStatus.UNAUTHORIZED;             // UNAUTHORIZED</span>
+<span class="fc" id="L75">            case 7 -&gt; HttpStatus.BAD_REQUEST;              // BAD_REQUEST</span>
+<span class="fc" id="L76">            case 8 -&gt; HttpStatus.TOO_MANY_REQUESTS;        // RATE_LIMITED</span>
+<span class="fc" id="L77">            default -&gt; HttpStatus.INTERNAL_SERVER_ERROR;</span>
+        };
+    }
+
+    private String resolveStatusName(final int status) {
+<span class="fc bfc" id="L82" title="All 2 branches covered.">        for (AdminResponseStatus s : AdminResponseStatus.values()) {</span>
+<span class="fc bfc" id="L83" title="All 2 branches covered.">            if (s.wireValue()</span>
+                == status) {
+<span class="fc" id="L85">                return s.name();</span>
+            }
+        }
+<span class="fc" id="L88">        return &quot;UNKNOWN&quot;;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

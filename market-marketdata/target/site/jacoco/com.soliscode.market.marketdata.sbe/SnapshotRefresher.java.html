@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SnapshotRefresher.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.sbe</a> &gt; <span class="el_source">SnapshotRefresher.java</span></div><h1>SnapshotRefresher.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata.sbe;
+
+import java.time.Duration;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.marketdata.spi.MdSbeFormatPlugin;
+import com.soliscode.market.marketdata.spi.MdSbeSnapshotProvider;
+
+/// T-0099 N5 — periodic snapshot refresh service for the F-037 SBE feed.
+///
+/// Runs on its own dedicated thread. Every {@code refreshInterval},
+/// iterates the configured instrument set and asks the
+/// {@link MdSbeSnapshotProvider} for each instrument's current book; if the
+/// provider returns a non-null `BookChanged`, invokes
+/// {@link MdSbeFormatPlugin#onSnapshotRefresh(BookChanged)} which encodes
+/// + publishes to the plugin's snapshot channel.
+///
+/// **Burst-then-sleep pacing.** Each cycle iterates all instruments as
+/// fast as possible, then parks until the next interval. For N≈100
+/// instruments and a typical encoder cost of ~10µs, the burst is ~1ms —
+/// negligible against the 30s default interval.
+///
+/// **Skip semantics.** Instruments for which `MdSbeSnapshotProvider` returns
+/// null (no data yet / seq-lock retry cap exhausted) are silently
+/// skipped within the cycle — the next cycle will retry. The
+/// {@code DepthCacheSnapshotProvider} already logs cap-exhaustion at
+/// WARN, so this layer stays quiet.
+///
+/// **Lifecycle.** Spring-managed: `@PostConstruct` calls {@link #start},
+/// `@PreDestroy` calls {@link #stop}. {@link #stop} interrupts the
+/// running thread and waits up to a small grace period for it to exit.
+public final class SnapshotRefresher {
+
+    /// Grace period (ms) that {@link #stop} waits for the refresh thread
+    /// to exit after being interrupted.
+    public static final long STOP_GRACE_MILLIS = 2_000L;
+
+<span class="fc" id="L46">    private static final Logger LOG = LoggerFactory.getLogger(SnapshotRefresher.class);</span>
+
+    private final MdSbeFormatPlugin plugin;
+    private final MdSbeSnapshotProvider snapshotProvider;
+    private final int[] instrumentIds;
+    private final Duration refreshInterval;
+    private final String threadName;
+
+<span class="fc" id="L54">    private final AtomicBoolean running = new AtomicBoolean(false);</span>
+<span class="fc" id="L55">    private final AtomicLong cyclesCompleted = new AtomicLong();</span>
+<span class="fc" id="L56">    private final AtomicLong snapshotsPublished = new AtomicLong();</span>
+<span class="fc" id="L57">    private final AtomicLong snapshotsSkipped = new AtomicLong();</span>
+    private @Nullable Thread thread;
+
+    /// Creates a refresher with the default thread name &quot;md-snapshot-refresher&quot;.
+    ///
+    /// @param pluginArg the plugin whose `onSnapshotRefresh` is invoked
+    /// @param snapshotProviderArg source of current per-instrument book state
+    /// @param instrumentIdsArg snapshot of registered instrument ids (taken
+    ///                         once at construction; static for the
+    ///                         lifetime of the refresher)
+    /// @param refreshIntervalArg time between cycle starts; must be
+    ///                           strictly positive
+    public SnapshotRefresher(final MdSbeFormatPlugin pluginArg,
+                              final MdSbeSnapshotProvider snapshotProviderArg,
+                              final int[] instrumentIdsArg,
+                              final Duration refreshIntervalArg) {
+<span class="fc" id="L73">        this(pluginArg, snapshotProviderArg, instrumentIdsArg, refreshIntervalArg,</span>
+                &quot;md-snapshot-refresher&quot;);
+<span class="fc" id="L75">    }</span>
+
+    /// Creates a refresher with an explicit thread name (useful for tests).
+    ///
+    /// @param pluginArg the plugin
+    /// @param snapshotProviderArg snapshot source
+    /// @param instrumentIdsArg instrument ids to iterate (defensive copy taken)
+    /// @param refreshIntervalArg cycle interval; must be strictly positive
+    /// @param threadNameArg refresh-thread name
+    public SnapshotRefresher(final MdSbeFormatPlugin pluginArg,
+                              final MdSbeSnapshotProvider snapshotProviderArg,
+                              final int[] instrumentIdsArg,
+                              final Duration refreshIntervalArg,
+<span class="fc" id="L88">                              final String threadNameArg) {</span>
+<span class="fc" id="L89">        this.plugin = Objects.requireNonNull(pluginArg, &quot;plugin&quot;);</span>
+<span class="fc" id="L90">        this.snapshotProvider = Objects.requireNonNull(snapshotProviderArg, &quot;snapshotProvider&quot;);</span>
+<span class="fc" id="L91">        Objects.requireNonNull(instrumentIdsArg, &quot;instrumentIds&quot;);</span>
+<span class="fc" id="L92">        Objects.requireNonNull(refreshIntervalArg, &quot;refreshInterval&quot;);</span>
+<span class="fc bfc" id="L93" title="All 4 branches covered.">        if (refreshIntervalArg.isZero() || refreshIntervalArg.isNegative()) {</span>
+<span class="fc" id="L94">            throw new IllegalArgumentException(</span>
+                    &quot;refreshInterval must be strictly positive: &quot; + refreshIntervalArg);
+        }
+<span class="fc" id="L97">        this.instrumentIds = instrumentIdsArg.clone();</span>
+<span class="fc" id="L98">        this.refreshInterval = refreshIntervalArg;</span>
+<span class="fc" id="L99">        this.threadName = Objects.requireNonNull(threadNameArg, &quot;threadName&quot;);</span>
+<span class="fc" id="L100">    }</span>
+
+    /// Starts the refresh thread. Idempotent — a second call is a no-op.
+    public void start() {
+<span class="fc bfc" id="L104" title="All 2 branches covered.">        if (!running.compareAndSet(false, true)) {</span>
+<span class="fc" id="L105">            return;</span>
+        }
+<span class="fc" id="L107">        Thread t = new Thread(this::run, threadName);</span>
+<span class="fc" id="L108">        t.setDaemon(true);</span>
+<span class="fc" id="L109">        this.thread = t;</span>
+<span class="fc" id="L110">        t.start();</span>
+<span class="fc" id="L111">        LOG.info(&quot;SnapshotRefresher started: instruments={} interval={}&quot;,</span>
+<span class="fc" id="L112">                instrumentIds.length, refreshInterval);</span>
+<span class="fc" id="L113">    }</span>
+
+    /// Signals the refresh thread to exit and waits up to
+    /// {@link #STOP_GRACE_MILLIS} for it. Idempotent.
+    public void stop() {
+<span class="fc bfc" id="L118" title="All 2 branches covered.">        if (!running.compareAndSet(true, false)) {</span>
+<span class="fc" id="L119">            return;</span>
+        }
+<span class="fc" id="L121">        Thread t = this.thread;</span>
+<span class="pc bpc" id="L122" title="1 of 2 branches missed.">        if (t != null) {</span>
+<span class="fc" id="L123">            t.interrupt();</span>
+            try {
+<span class="fc" id="L125">                t.join(STOP_GRACE_MILLIS);</span>
+<span class="nc" id="L126">            } catch (InterruptedException ignored) {</span>
+<span class="nc" id="L127">                Thread.currentThread().interrupt();</span>
+<span class="fc" id="L128">            }</span>
+<span class="pc bpc" id="L129" title="1 of 2 branches missed.">            if (t.isAlive()) {</span>
+<span class="nc" id="L130">                LOG.warn(&quot;SnapshotRefresher thread did not exit within {} ms&quot;,</span>
+<span class="nc" id="L131">                        STOP_GRACE_MILLIS);</span>
+            }
+        }
+<span class="fc" id="L134">        LOG.info(&quot;SnapshotRefresher stopped: cycles={} published={} skipped={}&quot;,</span>
+<span class="fc" id="L135">                cyclesCompleted.get(), snapshotsPublished.get(), snapshotsSkipped.get());</span>
+<span class="fc" id="L136">    }</span>
+
+    /// Whether the refresh thread is currently running.
+    public boolean isRunning() {
+<span class="fc" id="L140">        return running.get();</span>
+    }
+
+    /// Number of full refresh cycles completed since start. Test +
+    /// metric visibility.
+    public long cyclesCompleted() {
+<span class="fc" id="L146">        return cyclesCompleted.get();</span>
+    }
+
+    /// Number of successful snapshot publishes since start (sum across
+    /// all cycles, all instruments).
+    public long snapshotsPublished() {
+<span class="fc" id="L152">        return snapshotsPublished.get();</span>
+    }
+
+    /// Number of skipped instruments since start (provider returned
+    /// null — typically &quot;no data yet&quot; or seq-lock cap exhaustion).
+    public long snapshotsSkipped() {
+<span class="fc" id="L158">        return snapshotsSkipped.get();</span>
+    }
+
+    private void run() {
+<span class="fc" id="L162">        long intervalNanos = refreshInterval.toNanos();</span>
+<span class="fc" id="L163">        long nextDeadline = System.nanoTime() + intervalNanos;</span>
+<span class="pc bpc" id="L164" title="1 of 4 branches missed.">        while (running.get() &amp;&amp; !Thread.currentThread().isInterrupted()) {</span>
+<span class="fc" id="L165">            refreshCycle();</span>
+<span class="fc" id="L166">            cyclesCompleted.incrementAndGet();</span>
+
+<span class="fc" id="L168">            long now = System.nanoTime();</span>
+<span class="fc" id="L169">            long sleepNanos = nextDeadline - now;</span>
+<span class="fc bfc" id="L170" title="All 2 branches covered.">            if (sleepNanos &gt; 0) {</span>
+<span class="fc" id="L171">                LockSupport.parkNanos(sleepNanos);</span>
+            }
+            // Re-anchor the next deadline even if the cycle ran long, so
+            // we don't accumulate drift. If we're already past the next
+            // deadline, fire immediately.
+<span class="fc" id="L176">            nextDeadline = Math.max(nextDeadline + intervalNanos, System.nanoTime());</span>
+<span class="fc" id="L177">        }</span>
+<span class="fc" id="L178">    }</span>
+
+    private void refreshCycle() {
+<span class="fc bfc" id="L181" title="All 2 branches covered.">        for (int i = 0; i &lt; instrumentIds.length; i++) {</span>
+<span class="fc" id="L182">            int instrumentId = instrumentIds[i];</span>
+<span class="fc" id="L183">            BookChanged snapshot = snapshotProvider.bookChangedFor(instrumentId);</span>
+<span class="fc bfc" id="L184" title="All 2 branches covered.">            if (snapshot == null) {</span>
+<span class="fc" id="L185">                snapshotsSkipped.incrementAndGet();</span>
+<span class="fc" id="L186">                continue;</span>
+            }
+            try {
+<span class="fc" id="L189">                plugin.onSnapshotRefresh(snapshot);</span>
+<span class="fc" id="L190">                snapshotsPublished.incrementAndGet();</span>
+<span class="fc" id="L191">            } catch (RuntimeException e) {</span>
+<span class="fc" id="L192">                LOG.warn(&quot;SnapshotRefresher: plugin {} v{} threw on instrumentId={}; &quot;</span>
+                        + &quot;continuing with next instrument&quot;,
+<span class="fc" id="L194">                        plugin.formatId(), plugin.schemaVersion(), instrumentId, e);</span>
+<span class="fc" id="L195">            }</span>
+        }
+<span class="fc" id="L197">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

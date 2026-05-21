@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>InstrumentEffectiveConfig.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">InstrumentEffectiveConfig.java</span></div><h1>InstrumentEffectiveConfig.java</h1><pre class="source lang-java linenums"><span class="fc" id="L1">package com.soliscode.market.api;</span>
+
+import java.time.Duration;
+import java.util.Map;
+import java.util.Set;
+
+import org.jspecify.annotations.Nullable;
+
+/// Pre-computed resolved configuration for one instrument across the
+/// closed `GroupableField` set.
+///
+/// Cached per-instrument by `InstrumentEffectiveConfigResolver`; replaced
+/// atomically when (a) the instrument's group assignment changes,
+/// (b) the assigned group's config changes, or (c) a venue default flips.
+/// Hot-path consumers read this record via
+/// `InstrumentEffectiveConfigResolver.effectiveValue(int, GroupableField&lt;T&gt;)`
+/// — lock-free, allocation-free, and safe under concurrent rebuild
+/// because `ConcurrentHashMap.put` provides the necessary
+/// release/acquire semantics.
+///
+/// `sourceTier` records, per field, which of `INSTRUMENT` / `GROUP` /
+/// `VENUE` produced the value. Used by admin tooling and tests for
+/// introspection; not on any consumer hot path.
+///
+/// @param instrumentId             the instrument this snapshot describes
+/// @param groupId                  the group the instrument is assigned to
+/// @param tradingScheduleJson      resolved schedule (opaque JSON), or null
+///                                 when no override at any tier
+/// @param rfqQuoteWindow           resolved RFQ quote-window duration
+/// @param rfqDealers               resolved RFQ dealer allow-list
+/// @param priceBandJson            resolved price-band config (opaque JSON)
+/// @param riskLimits               resolved risk-limit overrides
+/// @param sessionTypeEligibility   resolved session-type eligibility
+/// @param sourceTier               per-field origin metadata for
+///                                 introspection
+public record InstrumentEffectiveConfig(
+        int instrumentId,
+        String groupId,
+        @Nullable String tradingScheduleJson,
+        Duration rfqQuoteWindow,
+        Set&lt;String&gt; rfqDealers,
+        @Nullable String priceBandJson,
+        RiskLimitsConfig riskLimits,
+        Set&lt;TradingMode&gt; sessionTypeEligibility,
+        Map&lt;GroupableField&lt;?&gt;, ResolutionTier&gt; sourceTier
+) {
+
+    /// Returns the resolved value for the given typed field.
+    ///
+    /// The cast to `T` is unchecked at runtime; it is safe because
+    /// `GroupableField&lt;T&gt;` constants are the only producers and each
+    /// is bound to exactly one record component above.
+    ///
+    /// @param field the typed field constant
+    /// @param &lt;T&gt;   the field's value type
+    /// @return the resolved value (may be null only for nullable fields
+    ///         such as `TRADING_SCHEDULE_JSON` / `PRICE_BAND_JSON`)
+    @SuppressWarnings(&quot;unchecked&quot;)
+    public &lt;T&gt; @Nullable T value(final GroupableField&lt;T&gt; field) {
+<span class="pc bpc" id="L60" title="1 of 2 branches missed.">        if (field == GroupableField.TRADING_SCHEDULE_JSON) {</span>
+<span class="nc" id="L61">            return (T) tradingScheduleJson;</span>
+        }
+<span class="fc bfc" id="L63" title="All 2 branches covered.">        if (field == GroupableField.RFQ_QUOTE_WINDOW) {</span>
+<span class="fc" id="L64">            return (T) rfqQuoteWindow;</span>
+        }
+<span class="fc bfc" id="L66" title="All 2 branches covered.">        if (field == GroupableField.RFQ_DEALERS) {</span>
+<span class="fc" id="L67">            return (T) rfqDealers;</span>
+        }
+<span class="pc bpc" id="L69" title="1 of 2 branches missed.">        if (field == GroupableField.PRICE_BAND_JSON) {</span>
+<span class="nc" id="L70">            return (T) priceBandJson;</span>
+        }
+<span class="pc bpc" id="L72" title="1 of 2 branches missed.">        if (field == GroupableField.RISK_LIMITS) {</span>
+<span class="fc" id="L73">            return (T) riskLimits;</span>
+        }
+<span class="nc bnc" id="L75" title="All 2 branches missed.">        if (field == GroupableField.SESSION_TYPE_ELIGIBILITY) {</span>
+<span class="nc" id="L76">            return (T) sessionTypeEligibility;</span>
+        }
+<span class="nc" id="L78">        throw new IllegalArgumentException(&quot;unknown GroupableField: &quot; + field);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MutableAuctionResult.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-matching</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.matching</a> &gt; <span class="el_source">MutableAuctionResult.java</span></div><h1>MutableAuctionResult.java</h1><pre class="source lang-java linenums">package com.soliscode.market.matching;
+
+import com.soliscode.market.api.AuctionResult;
+
+/// Mutable implementation of `AuctionResult` for matching-layer auction uncrossing.
+///
+/// Pre-allocated per instrument; reset before each uncross to keep the auction path
+/// allocation-free.
+<span class="fc" id="L9">final class MutableAuctionResult implements AuctionResult {</span>
+
+    private static final int MAX_FILLS = 512;
+
+    private boolean hasCrossing;
+    private long executionPrice;
+    private long matchedQuantity;
+    private int fillCount;
+
+<span class="fc" id="L18">    private final long[] buyOrderIds  = new long[MAX_FILLS];</span>
+<span class="fc" id="L19">    private final long[] sellOrderIds = new long[MAX_FILLS];</span>
+<span class="fc" id="L20">    private final long[] fillQtys     = new long[MAX_FILLS];</span>
+
+    void reset() {
+<span class="nc" id="L23">        hasCrossing = false;</span>
+<span class="nc" id="L24">        executionPrice = 0;</span>
+<span class="nc" id="L25">        matchedQuantity = 0;</span>
+<span class="nc" id="L26">        fillCount = 0;</span>
+<span class="nc" id="L27">    }</span>
+
+    void setExecution(final long price, final long qty) {
+<span class="fc" id="L30">        this.executionPrice = price;</span>
+<span class="fc" id="L31">        this.matchedQuantity = qty;</span>
+<span class="fc" id="L32">        this.hasCrossing = true;</span>
+<span class="fc" id="L33">    }</span>
+
+    void addFill(final long buyOrderId, final long sellOrderId, final long qty) {
+<span class="pc bpc" id="L36" title="1 of 2 branches missed.">        if (fillCount &lt; MAX_FILLS) {</span>
+<span class="fc" id="L37">            buyOrderIds[fillCount]  = buyOrderId;</span>
+<span class="fc" id="L38">            sellOrderIds[fillCount] = sellOrderId;</span>
+<span class="fc" id="L39">            fillQtys[fillCount]     = qty;</span>
+<span class="fc" id="L40">            fillCount++;</span>
+        }
+<span class="fc" id="L42">    }</span>
+
+<span class="fc" id="L44">    @Override public boolean hasCrossing()              { return hasCrossing; }</span>
+<span class="fc" id="L45">    @Override public long executionPrice()              { return executionPrice; }</span>
+<span class="fc" id="L46">    @Override public long matchedQuantity()             { return matchedQuantity; }</span>
+<span class="fc" id="L47">    @Override public int fillCount()                    { return fillCount; }</span>
+<span class="nc" id="L48">    @Override public long buyOrderId(final int index)         { return buyOrderIds[index]; }</span>
+<span class="nc" id="L49">    @Override public long sellOrderId(final int index)        { return sellOrderIds[index]; }</span>
+<span class="fc" id="L50">    @Override public long fillQuantity(final int index)       { return fillQtys[index]; }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SessionContextRecoveryHook.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">SessionContextRecoveryHook.java</span></div><h1>SessionContextRecoveryHook.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.session.EventLogCatchUpReader;
+import com.soliscode.market.session.MarketAcceptor;
+import com.soliscode.market.session.OrderContextLogWriter;
+import com.soliscode.market.session.OrderContextStore;
+
+/// Drives the cross-process restart recovery sequence: replays
+/// the durable `OrderContextStore` log to rebuild session-side
+/// state, then runs `EventLogCatchUpReader.catchUp()` to bring
+/// fill tracking forward from the watermark. Beans depending on
+/// the session-side recovery being complete declare
+/// `@DependsOn(&quot;sessionContextRecoveryHook&quot;)` so Spring
+/// constructs this hook (and runs the replay sequence in its
+/// constructor) before they are instantiated.
+///
+/// When `market.persistence.enabled=false` the writer and
+/// catch-up reader beans do not exist; the hook is constructed
+/// with both null and is a no-op so `@DependsOn` callers do not
+/// need to know whether persistence is enabled.
+///
+/// Ordering rationale (persistence-enabled case):
+///   1. `OrderContextStore.replay()` — rebuild full session-side
+///      context state (including senderCompID per F-035 / T1-5)
+///      from the durable PUT/REMOVE/UPDATE_CLORDID log. The
+///      writer itself is attached upstream by
+///      `PersistenceConfiguration.orderContextLogWriter` so the
+///      `OrderContextLogWriter` parameter on this hook is used
+///      only as a presence signal indicating persistence is
+///      enabled.
+///   2. `EventLogCatchUpReader.catchUp()` — scan the matching
+///      event log from the watermark forward and apply fills
+///      against the now-populated contexts.
+///
+/// See ADR 020 (`docs/system-design/system/decisions/020-ownership-identity-across-restart.md`).
+public final class SessionContextRecoveryHook {
+
+<span class="fc" id="L42">    private static final Logger log = LoggerFactory.getLogger(SessionContextRecoveryHook.class);</span>
+
+    private final boolean persistenceEnabled;
+
+    /// Runs the session-side recovery sequence when both writer
+    /// (presence signal — actual `setLogWriter` is upstream) and
+    /// reader are present, otherwise no-ops.
+    ///
+    /// @param store           the session-layer order context store
+    /// @param writer          durable Chronicle-Queue-backed writer (null when persistence disabled)
+    /// @param eventLogCatchUp matching event-log catch-up reader (null when persistence disabled)
+    public SessionContextRecoveryHook(
+            final OrderContextStore store,
+            final @Nullable OrderContextLogWriter writer,
+            final @Nullable EventLogCatchUpReader eventLogCatchUp,
+<span class="fc" id="L57">            final @Nullable MarketAcceptor marketAcceptor) {</span>
+<span class="pc bpc" id="L58" title="1 of 4 branches missed.">        this.persistenceEnabled = (writer != null &amp;&amp; eventLogCatchUp != null);</span>
+<span class="pc bpc" id="L59" title="1 of 4 branches missed.">        if (writer != null &amp;&amp; eventLogCatchUp != null) {</span>
+<span class="fc" id="L60">            store.replay();</span>
+<span class="fc" id="L61">            log.info(&quot;OrderContextStore replay complete: size={}&quot;, store.size());</span>
+<span class="fc" id="L62">            EventLogCatchUpReader.CatchUpResult result = eventLogCatchUp.catchUp();</span>
+<span class="fc" id="L63">            log.info(&quot;EventLog catch-up complete: events={}, highWatermark={}&quot;,</span>
+<span class="fc" id="L64">                    result.eventCount(), result.highWatermark());</span>
+<span class="fc" id="L65">        } else {</span>
+<span class="fc" id="L66">            log.info(&quot;Session context recovery hook: persistence disabled, skipping replay&quot;);</span>
+        }
+        // Recovery is complete once replay+catch-up finish (persistence
+        // enabled) or trivially when there is nothing to replay (disabled).
+        // In Topology A the acceptor initialises this flag to true at
+        // construction; here we flip it for B/C deployments where the
+        // session JVM otherwise rejects FIX logons with
+        // &quot;Recovery in progress&quot;. `marketAcceptor` is null on the
+        // matching-only profile narrowing — in that case there is no
+        // FIX listener to unblock.
+<span class="fc bfc" id="L76" title="All 2 branches covered.">        if (marketAcceptor != null) {</span>
+<span class="fc" id="L77">            marketAcceptor.setRecoveryComplete();</span>
+<span class="fc" id="L78">            log.info(&quot;MarketAcceptor recovery flag set; FIX logons now accepted&quot;);</span>
+        }
+<span class="fc" id="L80">    }</span>
+
+    /// Whether the recovery sequence ran (true iff both writer and reader were present).
+    /// Visible for the wiring smoke test.
+    ///
+    /// @return `true` when persistence was enabled at construction time
+    public boolean persistenceEnabled() {
+<span class="fc" id="L87">        return persistenceEnabled;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

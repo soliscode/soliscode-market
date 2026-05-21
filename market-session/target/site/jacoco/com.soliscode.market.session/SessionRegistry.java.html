@@ -1,0 +1,280 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SessionRegistry.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">SessionRegistry.java</span></div><h1>SessionRegistry.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+
+import org.agrona.collections.Int2ObjectHashMap;
+import org.jspecify.annotations.Nullable;
+
+/// Maps session SenderCompID/TargetCompID to firmId and session
+/// metadata.
+///
+/// Immutable after startup. Used by `MarketAcceptor` on Logon and by
+/// `PreTradeValidator` for session authorization.
+///
+/// Thread safety: immutable after initialization; safe for concurrent
+/// reads.
+///
+/// **CompID convention.** `SessionInfo.senderCompId()` stores
+/// the value returned by `sessionId.getSenderCompID()` on the
+/// acceptor side -- i.e. the **server's** CompID (e.g. `&quot;MARKET&quot;`).
+/// The `SessionInfo.targetCompId()` field stores the value
+/// returned by `sessionId.getTargetCompID()` on the acceptor side
+/// -- i.e. the **connecting client's** CompID (e.g. `&quot;CLIENT1&quot;`).
+/// This matches the YAML wiring in `SessionRegistryConfiguration`
+/// where `market.sessions[].sender-comp-id` is the acceptor's
+/// CompID and `market.sessions[].target-comp-id` is the
+/// connecting client's CompID.
+///
+/// Code that needs the client's identity (e.g. for firm-level
+/// suspension or per-firm rate limiting) must read
+/// `targetCompId()`, not `senderCompId()`. Code that needs the
+/// lookup pair must use both. The accessor names match QFJ's
+/// acceptor-side convention; do not conflate them with the
+/// wire-protocol perspective where a message
+/// `FROM CLIENT1 TO MARKET` carries `SenderCompID=CLIENT1`.
+public final class SessionRegistry {
+
+<span class="fc" id="L39">    private final Map&lt;String, SessionInfo&gt; byCompId = new HashMap&lt;&gt;();</span>
+    // Secondary index: integer sessionId -&gt; SessionInfo
+<span class="fc" id="L41">    private final Int2ObjectHashMap&lt;SessionInfo&gt; bySessionId =</span>
+            new Int2ObjectHashMap&lt;&gt;();
+    // Feature 035 T1-5 bidirectional participant-CompID ↔ sessionId
+    // mappings. The participant CompID is the value carried in the
+    // FIX `SenderCompID` (tag 49) on inbound messages — i.e. the
+    // connecting client's CompID, which is stored as `targetCompId`
+    // on the acceptor side. The most-recent `sessionId` registered
+    // for a given participant supersedes any older mapping so
+    // ownership lookups by participant identity always resolve to
+    // the live session.
+<span class="fc" id="L51">    private final Map&lt;String, Integer&gt; sessionIdByParticipantCompId = new HashMap&lt;&gt;();</span>
+<span class="fc" id="L52">    private final Int2ObjectHashMap&lt;String&gt; participantCompIdBySessionId =</span>
+            new Int2ObjectHashMap&lt;&gt;();
+
+    /// Creates an empty session registry.
+<span class="fc" id="L56">    public SessionRegistry() {}</span>
+
+    /// Registers a session. The map key is
+    /// &quot;{senderCompId}/{targetCompId}&quot;.
+    ///
+    /// @param info the session metadata to register
+    public void register(final SessionInfo info) {
+<span class="fc" id="L63">        byCompId.put(key(info.senderCompId(), info.targetCompId()), info);</span>
+<span class="fc" id="L64">    }</span>
+
+    /// Removes a session from the by-compId index. Feature 031 Phase 4.1 —
+    /// wired by `MembershipBootstrap` as the `onSessionRemoved` listener
+    /// path so runtime session deletions drop out of the registry.
+    ///
+    /// @param senderCompId the acceptor CompID
+    /// @param targetCompId the client CompID
+    public void unregister(final String senderCompId, final String targetCompId) {
+<span class="fc" id="L73">        byCompId.remove(key(senderCompId, targetCompId));</span>
+<span class="fc" id="L74">    }</span>
+
+    /// Returns session info for the given compId pair, or `null`
+    /// if unknown.
+    ///
+    /// @param senderCompId the acceptor (server) CompID
+    /// @param targetCompId the client CompID
+    /// @return the session info, or `null`
+    public @Nullable SessionInfo get(
+            final String senderCompId, final String targetCompId) {
+<span class="fc" id="L84">        return byCompId.get(key(senderCompId, targetCompId));</span>
+    }
+
+    /// Returns the firmId for the given compId pair, or `0` if
+    /// unknown.
+    ///
+    /// @param senderCompId the acceptor (server) CompID
+    /// @param targetCompId the client CompID
+    /// @return the firm identifier, or `0`
+    public int firmId(
+            final String senderCompId, final String targetCompId) {
+<span class="fc" id="L95">        SessionInfo info = get(senderCompId, targetCompId);</span>
+<span class="fc bfc" id="L96" title="All 2 branches covered.">        return info != null ? info.firmId() : 0;</span>
+    }
+
+    /// Returns `true` if a session is registered for the given
+    /// compId pair.
+    ///
+    /// @param senderCompId the acceptor (server) CompID
+    /// @param targetCompId the client CompID
+    /// @return `true` if registered
+    public boolean contains(
+            final String senderCompId, final String targetCompId) {
+<span class="fc" id="L107">        return byCompId.containsKey(key(senderCompId, targetCompId));</span>
+    }
+
+    /// Returns the session info for the given TargetCompID
+    /// regardless of which acceptor (SenderCompID) it is registered
+    /// under. Useful for lookups that know only the client's CompID.
+    /// Returns the first match; if the same TargetCompID is
+    /// registered under multiple acceptors, callers should not rely
+    /// on ordering.
+    ///
+    /// @param targetCompId the client CompID
+    /// @return the session info, or `null`
+    public @Nullable SessionInfo findByTargetCompId(
+            final String targetCompId) {
+<span class="fc bfc" id="L121" title="All 2 branches covered.">        for (SessionInfo info : byCompId.values()) {</span>
+<span class="fc bfc" id="L122" title="All 2 branches covered.">            if (targetCompId.equals(info.targetCompId())) {</span>
+<span class="fc" id="L123">                return info;</span>
+            }
+<span class="fc" id="L125">        }</span>
+<span class="fc" id="L126">        return null;</span>
+    }
+
+    /// Associates the given integer sessionId (allocated at Logon)
+    /// with session info. Called by `MarketAcceptor` after
+    /// allocating the session id.
+    ///
+    /// Updates the bidirectional `participantCompId ↔ sessionId`
+    /// mapping (Feature 035 T1-5): the new `sessionId` becomes the
+    /// live mapping for `info.targetCompId()`; any previous
+    /// `(participantCompId → sessionId)` for the same participant is
+    /// superseded.
+    ///
+    /// @param sessionId the integer session identifier
+    /// @param info the session metadata
+    public void bindSessionId(final int sessionId, final SessionInfo info) {
+<span class="fc" id="L142">        bySessionId.put(sessionId, info);</span>
+<span class="fc" id="L143">        String participantCompId = info.targetCompId();</span>
+<span class="pc bpc" id="L144" title="1 of 2 branches missed.">        if (participantCompId != null) {</span>
+            // Drop any prior participant→sessionId binding so the
+            // newest sessionId wins.
+<span class="fc" id="L147">            Integer priorSessionId = sessionIdByParticipantCompId.put(</span>
+<span class="fc" id="L148">                    participantCompId, sessionId);</span>
+<span class="pc bpc" id="L149" title="3 of 4 branches missed.">            if (priorSessionId != null &amp;&amp; priorSessionId.intValue() != sessionId) {</span>
+<span class="nc" id="L150">                participantCompIdBySessionId.remove(priorSessionId.intValue());</span>
+            }
+<span class="fc" id="L152">            participantCompIdBySessionId.put(sessionId, participantCompId);</span>
+        }
+<span class="fc" id="L154">    }</span>
+
+    /// Removes the sessionId binding when the session disconnects.
+    /// Also removes the bidirectional participant-CompID mapping
+    /// for the disconnected session (Feature 035 T1-5).
+    ///
+    /// @param sessionId the integer session identifier
+    public void unbindSessionId(final int sessionId) {
+<span class="fc" id="L162">        bySessionId.remove(sessionId);</span>
+<span class="fc" id="L163">        String participantCompId = participantCompIdBySessionId.remove(sessionId);</span>
+<span class="pc bpc" id="L164" title="1 of 2 branches missed.">        if (participantCompId != null) {</span>
+            // Only drop the participant→sessionId binding if it
+            // still points to the disconnecting sessionId; a more
+            // recent logon with the same participant CompID may
+            // have already superseded it.
+<span class="fc" id="L169">            Integer current = sessionIdByParticipantCompId.get(participantCompId);</span>
+<span class="pc bpc" id="L170" title="2 of 4 branches missed.">            if (current != null &amp;&amp; current.intValue() == sessionId) {</span>
+<span class="fc" id="L171">                sessionIdByParticipantCompId.remove(participantCompId);</span>
+            }
+        }
+<span class="fc" id="L174">    }</span>
+
+    /// Returns the participant `SenderCompID` (i.e. the connecting
+    /// client's CompID, stored as `targetCompId` on the acceptor
+    /// side) currently mapped to the given integer `sessionId`, or
+    /// `null` if no mapping exists (Feature 035 T1-5).
+    ///
+    /// @param sessionId the integer session identifier
+    /// @return the participant CompID, or `null`
+    public @Nullable String compIdForSession(final int sessionId) {
+<span class="nc" id="L184">        return participantCompIdBySessionId.get(sessionId);</span>
+    }
+
+    /// Returns the most-recent integer `sessionId` registered for
+    /// the given participant `SenderCompID`, or `-1` if no mapping
+    /// exists (Feature 035 T1-5). Older sessions for the same
+    /// participant are superseded by the live one on each
+    /// subsequent [#bindSessionId(int, SessionInfo)] call.
+    ///
+    /// @param senderCompID the participant CompID (i.e. the FIX
+    ///        `SenderCompID` carried on inbound messages)
+    /// @return the live sessionId, or `-1` if not registered
+    public int sessionIdForCompId(final String senderCompID) {
+<span class="fc" id="L197">        Integer sid = sessionIdByParticipantCompId.get(senderCompID);</span>
+<span class="fc bfc" id="L198" title="All 2 branches covered.">        return sid != null ? sid.intValue() : -1;</span>
+    }
+
+    /// Returns session info by integer sessionId, or `null` if
+    /// not bound.
+    ///
+    /// @param sessionId the integer session identifier
+    /// @return the session info, or `null`
+    public SessionInfo getBySessionId(final int sessionId) {
+<span class="fc" id="L207">        return bySessionId.get(sessionId);</span>
+    }
+
+    /// Returns `true` if the session identified by `sessionId` is
+    /// authorized to trade the given instrument. If the
+    /// allowed-instruments set is empty, all instruments are allowed.
+    ///
+    /// @param sessionId the integer session identifier
+    /// @param instrumentId the instrument to check
+    /// @return `true` if authorized
+    public boolean isAuthorizedForInstrument(
+            final int sessionId, final int instrumentId) {
+<span class="fc" id="L219">        SessionInfo info = bySessionId.get(sessionId);</span>
+<span class="fc bfc" id="L220" title="All 2 branches covered.">        if (info == null) {</span>
+<span class="fc" id="L221">            return false;</span>
+        }
+<span class="fc" id="L223">        Set&lt;Integer&gt; allowed = info.allowedInstrumentIds();</span>
+<span class="pc bpc" id="L224" title="1 of 4 branches missed.">        return allowed == null || allowed.isEmpty()</span>
+<span class="fc bfc" id="L225" title="All 2 branches covered.">                || allowed.contains(instrumentId);</span>
+    }
+
+    /// Returns the firmId for the given integer sessionId, or 0 if
+    /// not bound.
+    ///
+    /// @param sessionId the integer session identifier
+    /// @return the firm identifier, or `0`
+    public int firmIdForSession(final int sessionId) {
+<span class="fc" id="L234">        SessionInfo info = bySessionId.get(sessionId);</span>
+<span class="fc bfc" id="L235" title="All 2 branches covered.">        return info != null ? info.firmId() : 0;</span>
+    }
+
+    /// Returns the number of registered sessions.
+    /// @return the registry size
+    public int size() {
+<span class="fc" id="L241">        return byCompId.size();</span>
+    }
+
+    private static String key(final String sender, final String target) {
+<span class="fc" id="L245">        return sender + &quot;/&quot; + target;</span>
+    }
+
+    /// Metadata for a registered FIX session.
+    ///
+    /// @param senderCompId the acceptor (server) CompID
+    /// @param targetCompId the client CompID
+    /// @param firmId the firm identifier for the session
+    /// @param sessionType the classification of the FIX session
+    /// @param allowedInstrumentIds set of instrument IDs the session
+    ///        may trade; empty means all allowed
+    /// @param cancelOnDisconnect `true` if open orders should be
+    ///        cancelled on disconnect
+<span class="fc" id="L258">    public record SessionInfo(</span>
+            String senderCompId,
+            String targetCompId,
+            int firmId,
+            SessionType sessionType,
+            // empty = all instruments allowed
+            Set&lt;Integer&gt; allowedInstrumentIds,
+            boolean cancelOnDisconnect
+    ) {}
+
+    /// Classification of FIX session function.
+<span class="fc" id="L269">    public enum SessionType {</span>
+        /// Order entry session.
+<span class="fc" id="L271">        ORDER_ENTRY,</span>
+        /// Market data session.
+<span class="fc" id="L273">        MARKET_DATA,</span>
+        /// Drop copy session.
+<span class="fc" id="L275">        DROP_COPY,</span>
+        /// RFQ session.
+<span class="fc" id="L277">        RFQ</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

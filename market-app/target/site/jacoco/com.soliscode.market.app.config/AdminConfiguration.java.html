@@ -1,0 +1,450 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">AdminConfiguration.java</span></div><h1>AdminConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.stream.Collectors;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.EnableMBeanExport;
+import org.springframework.context.annotation.Profile;
+import org.springframework.jmx.support.RegistrationPolicy;
+
+import com.soliscode.market.admin.AdminApiKeyFilter;
+import com.soliscode.market.admin.AdminCommandLogger;
+import com.soliscode.market.admin.AdminCommandRateLimiter;
+import com.soliscode.market.admin.AdminCommandRouter;
+import com.soliscode.market.admin.AdminCorrelationIdGenerator;
+import com.soliscode.market.admin.AdminHealthAggregator;
+import com.soliscode.market.admin.AdminIdempotencyEnforcer;
+import com.soliscode.market.admin.AdminInstrumentResolver;
+import com.soliscode.market.admin.AdminRestController;
+import com.soliscode.market.admin.AdminStartupChecker;
+import com.soliscode.market.admin.SimpleAdminResponse;
+import com.soliscode.market.admin.auth.AdminCredentialsStore;
+import com.soliscode.market.admin.config.AdminConfigRestController;
+import com.soliscode.market.admin.instrument.AdminInstrumentRestController;
+import com.soliscode.market.admin.jmx.InstrumentMBean;
+import com.soliscode.market.admin.jmx.MembershipMBean;
+import com.soliscode.market.admin.jmx.SystemConfigMBean;
+import com.soliscode.market.admin.membership.AdminMembershipRestController;
+import com.soliscode.market.admin.response.AdminResponseConverter;
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.MembershipService;
+import com.soliscode.market.api.SystemConfigService;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.matching.AdminCommandProcessor;
+import com.soliscode.market.session.AdminCommandHandler;
+import com.soliscode.market.session.KillSwitchNotifier;
+import com.soliscode.market.session.KillSwitchRegistry;
+import com.soliscode.market.session.SessionAdminCommandHandler;
+import com.soliscode.market.session.SessionRegistry;
+import com.soliscode.market.session.SessionTradingStateCache;
+import com.soliscode.market.transport.admin.AdminTransport;
+import com.soliscode.market.transport.admin.InProcessAdminTransport;
+
+import io.micrometer.core.instrument.MeterRegistry;
+
+/// Wires all market-admin beans.
+///
+/// In Topology A, all four transport slots (sequencer, session, matching, marketData)
+/// use `InProcessAdminTransport` backed by the appropriate in-process handler.
+/// In Topology B/C the transports would be `SocketAdminTransport` (not yet implemented).
+@Configuration
+@Profile({&quot;admin-active&quot;, &quot;admin-standby&quot;})
+@ConditionalOnProperty(
+        name = &quot;market.admin.enabled&quot;,
+        havingValue = &quot;true&quot;,
+        matchIfMissing = true)
+@EnableMBeanExport(registration = RegistrationPolicy.REPLACE_EXISTING)
+public class AdminConfiguration {
+
+    /// Creates admin configuration.
+<span class="nc" id="L70">    public AdminConfiguration() {}</span>
+
+    /// Creates the correlation ID generator for admin commands.
+    ///
+    /// @return correlation ID generator
+    @Bean
+    public AdminCorrelationIdGenerator adminCorrelationIdGenerator() {
+<span class="nc" id="L77">        return new AdminCorrelationIdGenerator();</span>
+    }
+
+    /// Creates the admin command audit logger.
+    ///
+    /// @return command logger
+    @Bean
+    public AdminCommandLogger adminCommandLogger() {
+<span class="nc" id="L85">        return new AdminCommandLogger();</span>
+    }
+
+    /// Creates the rate limiter for admin commands.
+    ///
+    /// @param props market properties
+    /// @return rate limiter
+    @Bean
+    public AdminCommandRateLimiter adminCommandRateLimiter(final MarketProperties props) {
+<span class="nc bnc" id="L94" title="All 2 branches missed.">        int rateLimit = (props.admin() != null) ? props.admin().commandRateLimit() : 20;</span>
+<span class="nc" id="L95">        return new AdminCommandRateLimiter(rateLimit);</span>
+    }
+
+    /// Creates the idempotency enforcer for admin commands.
+    ///
+    /// @return idempotency enforcer
+    @Bean
+    public AdminIdempotencyEnforcer adminIdempotencyEnforcer() {
+<span class="nc" id="L103">        return new AdminIdempotencyEnforcer();</span>
+    }
+
+    /// Creates the admin response converter.
+    ///
+    /// @return response converter
+    @Bean
+    public AdminResponseConverter adminResponseConverter() {
+<span class="nc" id="L111">        return new AdminResponseConverter();</span>
+    }
+
+    /// Creates the instrument resolver for admin symbol-to-ID lookups.
+    ///
+    /// Reads from `InstrumentService` so that instruments added at runtime
+    /// (via REST or JDBC bootstrap) are visible to admin command handlers.
+    ///
+    /// @param instrumentService live instrument service
+    /// @return instrument resolver
+    @Bean
+    public AdminInstrumentResolver adminInstrumentResolver(
+            final InstrumentService instrumentService) {
+<span class="nc" id="L124">        List&lt;AdminInstrumentResolver.InstrumentEntry&gt; entries = instrumentService.allInstruments()</span>
+<span class="nc" id="L125">                .stream()</span>
+<span class="nc" id="L126">                .map(i -&gt; new AdminInstrumentResolver.InstrumentEntry(i.symbol(), i.id()))</span>
+<span class="nc" id="L127">                .collect(Collectors.toList());</span>
+<span class="nc" id="L128">        return new AdminInstrumentResolver(entries);</span>
+    }
+
+    /// Session-layer admin command handler -- handles BLOCK_TARGET, kill-switch, etc.
+    ///
+    /// @param killSwitchRegistry kill switch registry
+    /// @param killSwitchNotifier kill switch notifier
+    /// @param sessionAdminCommandHandler session admin command handler
+    /// @param sessionRegistry participant registry
+    /// @return admin command handler
+    @Bean
+    public AdminCommandHandler sessionLayerAdminCommandHandler(
+            final KillSwitchRegistry killSwitchRegistry,
+            final KillSwitchNotifier killSwitchNotifier,
+            final SessionAdminCommandHandler sessionAdminCommandHandler,
+            final SessionRegistry sessionRegistry) {
+<span class="nc" id="L144">        return new AdminCommandHandler(</span>
+                killSwitchRegistry,
+                killSwitchNotifier,
+                sessionAdminCommandHandler,
+                sessionRegistry);
+    }
+
+    /// Topology A: in-process admin transport backed directly by the session handler.
+    ///
+    /// @param sessionLayerAdminCommandHandler session-layer command handler
+    /// @return session admin transport
+    @Bean
+    public AdminTransport sessionAdminTransport(final AdminCommandHandler sessionLayerAdminCommandHandler) {
+<span class="nc" id="L157">        return new InProcessAdminTransport(&quot;session&quot;, sessionLayerAdminCommandHandler);</span>
+    }
+
+    /// Topology A: sequencer admin transport — forwards instrument state-transition
+    /// commands (HALT, RESUME, SUSPEND, etc.) to the matching-layer
+    /// [com.soliscode.market.matching.AdminCommandProcessor] and mirrors
+    /// the state change to the session-layer
+    /// [com.soliscode.market.session.SessionTradingStateCache].
+    ///
+    /// In Topology B/C this would be a SocketAdminTransport that writes to the
+    /// sequencer command log. In Topology A the sequencer is embedded and the
+    /// command is applied directly.
+    ///
+    /// Phase C.1 of `docs/implementation-gap-plan.md` replaced the
+    /// previous no-op lambda that discarded every command.
+    ///
+    /// @param adminCommandProcessor matching-layer admin command processor
+    /// @param sessionTradingStateCache session trading state cache
+    /// @param props market properties
+    /// @return sequencer admin transport
+    @Bean
+    public static AdminTransport sequencerAdminTransport(
+            final AdminCommandProcessor adminCommandProcessor,
+            final SessionTradingStateCache sessionTradingStateCache,
+            final MarketProperties props) {
+<span class="nc" id="L182">        return new InProcessAdminTransport(&quot;sequencer&quot;, command -&gt; {</span>
+            // Dispatch to the matching-layer admin processor.
+<span class="nc" id="L184">            adminCommandProcessor.onCommand(0L, command);</span>
+
+            /// Mirror the state change to the session-layer cache so
+            /// PreTradeValidator sees it on the next order.
+<span class="nc" id="L188">            int instrumentId = command.instrumentId();</span>
+<span class="nc" id="L189">            TradingState targetState =</span>
+<span class="nc" id="L190">                    resolveAdminTargetState(command.commandType());</span>
+<span class="nc bnc" id="L191" title="All 2 branches missed.">            if (targetState != null) {</span>
+<span class="nc bnc" id="L192" title="All 2 branches missed.">                if (instrumentId == -1) {</span>
+<span class="nc bnc" id="L193" title="All 2 branches missed.">                    if (props.instruments() != null) {</span>
+<span class="nc" id="L194">                        props.instruments().forEach(cfg -&gt;</span>
+<span class="nc" id="L195">                                sessionTradingStateCache.setState(cfg.id(), targetState));</span>
+                    }
+                } else {
+<span class="nc" id="L198">                    sessionTradingStateCache.setState(instrumentId, targetState);</span>
+                }
+            }
+
+<span class="nc" id="L202">            return SimpleAdminResponse.ok(</span>
+<span class="nc" id="L203">                    command.correlationId(), 0L);</span>
+        });
+    }
+
+    /// Topology A: matching admin transport — handles read-only matching queries
+    /// (commandTypes 20–22: QUERY_INSTRUMENT_STATE, QUERY_INSTRUMENT_BOOK,
+    /// QUERY_ALL_INSTRUMENTS). State-mutation commands (HALT, RESUME, etc.)
+    /// route through the sequencer transport above, not this one.
+    ///
+    /// Still a no-op for queries -- returning empty STATUS_OK payloads.
+    /// Wiring real query responses is deferred until the matching-layer admin
+    /// query handler is implemented.
+    ///
+    /// @return matching admin transport
+    @Bean
+    public AdminTransport matchingAdminTransport() {
+<span class="nc" id="L219">        return new InProcessAdminTransport(&quot;matching&quot;, command -&gt; {</span>
+<span class="nc" id="L220">            return SimpleAdminResponse.ok(</span>
+<span class="nc" id="L221">                    command.correlationId(), 0L);</span>
+        });
+    }
+
+    private static @Nullable TradingState resolveAdminTargetState(final int wireValue) {
+        // Mirror of AdminCommandProcessor.resolveTargetState — maps wire values
+        // to TradingState for the six instrument state-mutation command types.
+<span class="nc bnc" id="L228" title="All 7 branches missed.">        return switch (wireValue) {</span>
+<span class="nc" id="L229">            case 1  -&gt; TradingState.HALTED;          // HALT_INSTRUMENT</span>
+<span class="nc" id="L230">            case 2  -&gt; TradingState.CONTINUOUS;      // RESUME_INSTRUMENT</span>
+<span class="nc" id="L231">            case 3  -&gt; TradingState.OPENING_AUCTION; // RESUME_INSTRUMENT_AUCTION</span>
+<span class="nc" id="L232">            case 4  -&gt; TradingState.SUSPENDED;       // SUSPEND_INSTRUMENT</span>
+<span class="nc" id="L233">            case 5  -&gt; TradingState.CONTINUOUS;      // UNSUSPEND_INSTRUMENT</span>
+<span class="nc" id="L234">            case 6  -&gt; TradingState.INTRADAY_AUCTION; // TRIGGER_INTRADAY_AUCTION</span>
+<span class="nc" id="L235">            default -&gt; null; // kill-switch, bust/correction, query — no state change</span>
+        };
+    }
+
+    /// Topology A: market-data admin transport -- no-op.
+    ///
+    /// @return market data admin transport
+    @Bean
+    public AdminTransport marketDataAdminTransport() {
+<span class="nc" id="L244">        return new InProcessAdminTransport(&quot;marketData&quot;, command -&gt; {</span>
+<span class="nc" id="L245">            return SimpleAdminResponse.ok(0L, 0L);</span>
+        });
+    }
+
+    /// Creates the health aggregator that polls all admin transports.
+    ///
+    /// @param sequencerAdminTransport sequencer transport
+    /// @param sessionAdminTransport session transport
+    /// @param matchingAdminTransport matching transport
+    /// @param marketDataAdminTransport market data transport
+    /// @param props market properties
+    /// @return health aggregator
+    @Bean
+    public AdminHealthAggregator adminHealthAggregator(
+            final @Qualifier(&quot;sequencerAdminTransport&quot;) AdminTransport sequencerAdminTransport,
+            final @Qualifier(&quot;sessionAdminTransport&quot;) AdminTransport sessionAdminTransport,
+            final @Qualifier(&quot;matchingAdminTransport&quot;) AdminTransport matchingAdminTransport,
+            final @Qualifier(&quot;marketDataAdminTransport&quot;) AdminTransport marketDataAdminTransport,
+            final MarketProperties props) {
+<span class="nc bnc" id="L264" title="All 4 branches missed.">        long timeoutMs = (props.admin() != null &amp;&amp; props.admin().transport() != null)</span>
+<span class="nc" id="L265">                ? props.admin().transport().timeoutMs()</span>
+<span class="nc" id="L266">                : 5000L;</span>
+<span class="nc" id="L267">        return new AdminHealthAggregator(</span>
+                sequencerAdminTransport,
+                sessionAdminTransport,
+                matchingAdminTransport,
+                marketDataAdminTransport,
+                timeoutMs);
+    }
+
+    /// Creates the command router that dispatches admin commands to transports.
+    ///
+    /// @param sequencerAdminTransport sequencer transport
+    /// @param sessionAdminTransport session transport
+    /// @param matchingAdminTransport matching transport
+    /// @param marketDataAdminTransport market data transport
+    /// @param adminCommandLogger command logger
+    /// @param adminHealthAggregator health aggregator
+    /// @param adminCorrelationIdGenerator correlation ID generator
+    /// @return command router
+    @Bean
+    public AdminCommandRouter adminCommandRouter(
+            final @Qualifier(&quot;sequencerAdminTransport&quot;) AdminTransport sequencerAdminTransport,
+            final @Qualifier(&quot;sessionAdminTransport&quot;) AdminTransport sessionAdminTransport,
+            final @Qualifier(&quot;matchingAdminTransport&quot;) AdminTransport matchingAdminTransport,
+            final @Qualifier(&quot;marketDataAdminTransport&quot;) AdminTransport marketDataAdminTransport,
+            final AdminCommandLogger adminCommandLogger,
+            final AdminHealthAggregator adminHealthAggregator,
+            final AdminCorrelationIdGenerator adminCorrelationIdGenerator) {
+<span class="nc" id="L294">        return new AdminCommandRouter(</span>
+                sequencerAdminTransport,
+                sessionAdminTransport,
+                matchingAdminTransport,
+                marketDataAdminTransport,
+                adminCommandLogger,
+                adminHealthAggregator,
+                adminCorrelationIdGenerator);
+    }
+
+    /// Creates the REST controller for admin endpoints.
+    ///
+    /// @param adminCommandRouter command router
+    /// @param adminInstrumentResolver instrument resolver
+    /// @param adminResponseConverter response converter
+    /// @param adminCorrelationIdGenerator correlation ID generator
+    /// @return REST controller
+    @Bean
+    public AdminRestController adminRestController(
+            final AdminCommandRouter adminCommandRouter,
+            final AdminInstrumentResolver adminInstrumentResolver,
+            final AdminResponseConverter adminResponseConverter,
+            final AdminCorrelationIdGenerator adminCorrelationIdGenerator) {
+<span class="nc" id="L317">        return new AdminRestController(</span>
+                adminCommandRouter,
+                adminInstrumentResolver,
+                adminResponseConverter,
+                adminCorrelationIdGenerator);
+    }
+
+    /// Typed-key admin REST controller (Feature 031 Phase 2). Wires
+    /// `GET/PUT/DELETE /admin/config/{key}` onto the `SystemConfigService` bean.
+    /// Explicit `@Bean` registration is required because `market-admin` is not
+    /// component-scanned from the primary Spring context (`@SpringBootApplication`
+    /// on `MarketApplication` only scans `com.soliscode.market.app.*`).
+    ///
+    /// Phase 6: injects `MeterRegistry` so the controller can record
+    /// `admin.config.mutations` counters tagged by key and outcome.
+    ///
+    /// @param systemConfigService the typed-key service
+    /// @param meterRegistry       Micrometer registry for mutation counters
+    /// @return Spring-registered REST controller
+    @Bean
+    public AdminConfigRestController adminConfigRestController(
+            final SystemConfigService systemConfigService,
+            final MeterRegistry meterRegistry) {
+<span class="nc" id="L340">        return new AdminConfigRestController(systemConfigService, meterRegistry);</span>
+    }
+
+    /// Admin REST controller for firm + account CRUD (Feature 031 Phase 3b.2).
+    /// Wires `POST/PATCH/DELETE` endpoints under `/admin/firms/*` and
+    /// `/admin/accounts/*`.
+    ///
+    /// @param membershipService the firm/account entity service
+    /// @return Spring-registered REST controller
+    @Bean
+    public AdminMembershipRestController adminMembershipRestController(
+            final MembershipService membershipService) {
+<span class="nc" id="L352">        return new AdminMembershipRestController(membershipService);</span>
+    }
+
+    /// Admin REST controller for instrument CRUD + halt/resume/suspend (Feature 031 Phase 5).
+    /// Wires `POST/PATCH` endpoints under `/admin/instruments/*`.
+    ///
+    /// @param instrumentService the instrument entity service
+    /// @return Spring-registered REST controller
+    @Bean
+    public AdminInstrumentRestController adminInstrumentRestController(
+            final InstrumentService instrumentService) {
+<span class="nc" id="L363">        return new AdminInstrumentRestController(instrumentService);</span>
+    }
+
+    /// Creates the startup checker that verifies admin transport connectivity.
+    ///
+    /// @param sessionAdminTransport session transport
+    /// @param adminCorrelationIdGenerator correlation ID generator
+    /// @return startup checker
+    @Bean(initMethod = &quot;check&quot;)
+    public AdminStartupChecker adminStartupChecker(
+            final @Qualifier(&quot;sessionAdminTransport&quot;) AdminTransport sessionAdminTransport,
+            final AdminCorrelationIdGenerator adminCorrelationIdGenerator) {
+<span class="nc" id="L375">        return new AdminStartupChecker(sessionAdminTransport, adminCorrelationIdGenerator);</span>
+    }
+
+    /// API key filter for the admin REST endpoints. Only created when
+    /// either an `api-key` or `credentials-path` is configured; absent
+    /// both, the filter is not registered and all admin REST requests
+    /// pass through unauthenticated.
+    ///
+    /// Feature 031 Phase 3: prefers `market.admin.rest.credentials-path`
+    /// when set (multi-user YAML file); falls back to the single-user
+    /// Phase 2 `api-key` + `principal-name` + `roles` fields otherwise.
+    ///
+    /// @param props market properties
+    /// @return filter registration bean
+    @Bean
+    @ConditionalOnExpression(
+            &quot;!'${market.admin.rest.api-key:}'.isEmpty()&quot;
+            + &quot; or !'${market.admin.rest.credentials-path:}'.isEmpty()&quot;)
+    public FilterRegistrationBean&lt;AdminApiKeyFilter&gt; adminApiKeyFilter(final MarketProperties props) {
+<span class="nc" id="L394">        AdminCredentialsStore store = buildCredentialsStore(props);</span>
+<span class="nc" id="L395">        var registration = new FilterRegistrationBean&lt;&gt;(new AdminApiKeyFilter(store));</span>
+<span class="nc" id="L396">        registration.addUrlPatterns(&quot;/admin/*&quot;);</span>
+<span class="nc" id="L397">        registration.setOrder(1);</span>
+<span class="nc" id="L398">        return registration;</span>
+    }
+
+    private static AdminCredentialsStore buildCredentialsStore(final MarketProperties props) {
+<span class="nc" id="L402">        MarketProperties.Admin admin = props.admin();</span>
+        MarketProperties.Admin.AdminRest rest =
+<span class="nc bnc" id="L404" title="All 2 branches missed.">                admin != null ? admin.rest() : null;</span>
+<span class="nc bnc" id="L405" title="All 2 branches missed.">        if (rest == null) {</span>
+<span class="nc" id="L406">            return AdminCredentialsStore.singleUser(&quot;&quot;, &quot;&quot;, List.of());</span>
+        }
+<span class="nc" id="L408">        String path = rest.credentialsPath();</span>
+<span class="nc bnc" id="L409" title="All 4 branches missed.">        if (path != null &amp;&amp; !path.isBlank()) {</span>
+            try {
+<span class="nc" id="L411">                return AdminCredentialsStore.loadFromFile(Path.of(path));</span>
+<span class="nc" id="L412">            } catch (IOException ex) {</span>
+<span class="nc" id="L413">                throw new IllegalStateException(</span>
+                        &quot;failed to load admin credentials file: &quot; + path, ex);
+            }
+        }
+<span class="nc" id="L417">        return AdminCredentialsStore.singleUser(</span>
+<span class="nc" id="L418">                rest.principalName(),</span>
+<span class="nc" id="L419">                rest.apiKey(),</span>
+<span class="nc" id="L420">                rest.roles());</span>
+    }
+
+    /// JMX MBean for runtime config inspection and mutation.
+    ///
+    /// @param systemConfigService the config service to expose
+    /// @return config MBean
+    @Bean
+    public SystemConfigMBean systemConfigMBean(final SystemConfigService systemConfigService) {
+<span class="nc" id="L429">        return new SystemConfigMBean(systemConfigService);</span>
+    }
+
+    /// JMX MBean for membership (firms, accounts, sessions) inspection and firm suspension.
+    ///
+    /// @param membershipService the membership service to expose
+    /// @return membership MBean
+    @Bean
+    public MembershipMBean membershipMBean(final MembershipService membershipService) {
+<span class="nc" id="L438">        return new MembershipMBean(membershipService);</span>
+    }
+
+    /// JMX MBean for instrument inspection and halt/resume/suspend.
+    ///
+    /// @param instrumentService the instrument service to expose
+    /// @return instrument MBean
+    @Bean
+    public InstrumentMBean instrumentMBean(final InstrumentService instrumentService) {
+<span class="nc" id="L447">        return new InstrumentMBean(instrumentService);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

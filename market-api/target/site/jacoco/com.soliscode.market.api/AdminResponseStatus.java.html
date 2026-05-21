@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminResponseStatus.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">AdminResponseStatus.java</span></div><h1>AdminResponseStatus.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+/// Status code returned in AdminResponse. Feature 021.
+<span class="fc" id="L4">public enum AdminResponseStatus {</span>
+<span class="fc" id="L5">    /// Command executed successfully. Mapped to HTTP 200.</span>
+<span class="fc" id="L6">    OK(0),</span>
+
+<span class="fc" id="L8">    /// Unexpected internal error during command processing. Mapped to HTTP 500.</span>
+<span class="fc" id="L9">    ERROR(1),</span>
+
+<span class="fc" id="L11">    /// The target is already in the requested state (e.g. halting an already-halted instrument)</span>
+    /// or a precondition is not met (e.g. busting an already-busted fill). Mapped to HTTP 409.
+<span class="fc" id="L13">    INVALID_STATE(2),</span>
+
+<span class="fc" id="L15">    /// The target entity (instrument, session, participant, fill) does not exist.</span>
+    /// Mapped to HTTP 404.
+<span class="fc" id="L17">    NOT_FOUND(3),</span>
+
+<span class="fc" id="L19">    /// The downstream process (session layer, sequencer, or matching layer) did not respond</span>
+    /// within the configured timeout. Mapped to HTTP 504.
+<span class="fc" id="L21">    TIMEOUT(4),</span>
+
+<span class="fc" id="L23">    /// The receiving sequencer is not the active leader in an HA topology.</span>
+    /// The caller should retry against the current leader. Mapped to HTTP 503.
+<span class="fc" id="L25">    NOT_LEADER(5),</span>
+
+<span class="fc" id="L27">    /// The operator's credentials are missing or invalid. Returned by the admin auth filter</span>
+    /// before the command reaches routing. Mapped to HTTP 401.
+<span class="fc" id="L29">    UNAUTHORIZED(6),</span>
+
+<span class="fc" id="L31">    /// The command payload is malformed or contains invalid parameters (e.g. missing required</span>
+    /// fields, out-of-range values, unknown command type). Mapped to HTTP 400.
+<span class="fc" id="L33">    BAD_REQUEST(7),</span>
+
+<span class="fc" id="L35">    /// The per-connection admin command rate limit has been exceeded for state-mutating commands.</span>
+    /// The caller should back off and retry. Mapped to HTTP 429.
+<span class="fc" id="L37">    RATE_LIMITED(8);</span>
+
+    private final int wireValue;
+
+<span class="fc" id="L41">    AdminResponseStatus(final int wireValueArg) {</span>
+<span class="fc" id="L42">        this.wireValue = wireValueArg;</span>
+<span class="fc" id="L43">    }</span>
+
+    /// Returns the SBE wire value for this status.
+    ///
+    /// @return the wire value
+    public int wireValue() {
+<span class="fc" id="L49">        return wireValue;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

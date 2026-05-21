@@ -1,0 +1,112 @@
+package com.soliscode.market.admin.instrument;
+
+import java.util.Collection;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+
+import com.soliscode.market.api.InMemoryInstrumentService;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.TradingMode;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@Tag("unit")
+class AdminInstrumentRestControllerGetTest {
+
+    private static final Principal SYSTEM = new Principal("system", Set.of("VENUE_OPERATOR"), null);
+
+    private InMemoryInstrumentService instrumentService;
+    private AdminInstrumentRestController controller;
+
+    @BeforeEach
+    void setUp() {
+        instrumentService = new InMemoryInstrumentService();
+        controller = new AdminInstrumentRestController(instrumentService, 100L);
+    }
+
+    // ------------------------------------------------------------------
+    // GET /admin/instruments
+    // ------------------------------------------------------------------
+
+    @Test
+    void listInstruments_empty_returnsEmptyList() {
+        ResponseEntity<?> response = controller.listInstruments();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) response.getBody();
+        assertThat(((Collection<?>) body.get("instruments"))).isEmpty();
+    }
+
+    @Test
+    void listInstruments_withInstruments_returnsAll() {
+        instrumentService.applyInstrumentCreated(instrument(1, "AAPL"), SYSTEM);
+        instrumentService.applyInstrumentCreated(instrument(2, "MSFT"), SYSTEM);
+
+        ResponseEntity<?> response = controller.listInstruments();
+
+        @SuppressWarnings("unchecked")
+        Collection<?> instruments = (Collection<?>) ((Map<?, ?>) response.getBody()).get("instruments");
+        assertThat(instruments).hasSize(2);
+    }
+
+    // ------------------------------------------------------------------
+    // GET /admin/instruments/{id}
+    // ------------------------------------------------------------------
+
+    @Test
+    void getInstrument_existingId_returns200() {
+        instrumentService.applyInstrumentCreated(instrument(1, "AAPL"), SYSTEM);
+
+        ResponseEntity<?> response = controller.getInstrument(1);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) response.getBody();
+        assertThat(body).containsKey("instrument");
+    }
+
+    @Test
+    void getInstrument_unknownId_returns404() {
+        ResponseEntity<?> response = controller.getInstrument(99);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(404);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) response.getBody();
+        assertThat(body.get("code")).isEqualTo("NOT_FOUND");
+    }
+
+    @Test
+    @SuppressWarnings("NullAway")
+    void getInstrument_returnsCorrectSymbol() {
+        instrumentService.applyInstrumentCreated(instrument(1, "AAPL"), SYSTEM);
+
+        ResponseEntity<?> response = controller.getInstrument(1);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) response.getBody();
+        Instrument instr = (Instrument) body.get("instrument");
+        assertThat(instr.symbol()).isEqualTo("AAPL");
+    }
+
+    // ------------------------------------------------------------------
+    // helpers
+    // ------------------------------------------------------------------
+
+    @SuppressWarnings("NullAway")
+    private static Instrument instrument(final int id, final String symbol) {
+        return new Instrument(id, symbol,
+                100L, 0L, 0L, 1L, 0L,
+                TradingMode.ORDER,
+                0L, 0L,
+                false, null, 0,
+                0L, false, false, "DEFAULT", 0L, 0L);
+    }
+}

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>OrderType.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">OrderType.java</span></div><h1>OrderType.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+/// Order type discriminator. SBE wire values 0-9.
+<span class="fc" id="L4">public enum OrderType {</span>
+<span class="fc" id="L5">    /// Limit order (FIX OrdType '2').</span>
+<span class="fc" id="L6">    LIMIT(0),</span>
+<span class="fc" id="L7">    /// Market order (FIX OrdType '1').</span>
+<span class="fc" id="L8">    MARKET(1),</span>
+<span class="fc" id="L9">    /// Immediate-or-cancel (FIX OrdType '2' with TimeInForce IOC).</span>
+<span class="fc" id="L10">    IOC(2),</span>
+<span class="fc" id="L11">    /// Fill-or-kill (FIX OrdType '2' with TimeInForce FOK).</span>
+<span class="fc" id="L12">    FOK(3),</span>
+<span class="fc" id="L13">    /// Stop order (FIX OrdType '3').</span>
+<span class="fc" id="L14">    STOP(4),</span>
+<span class="fc" id="L15">    /// Stop-limit order (FIX OrdType '4').</span>
+<span class="fc" id="L16">    STOP_LIMIT(5),</span>
+<span class="fc" id="L17">    /// Market-On-Open auction order. Participates only in the opening</span>
+    /// auction uncross at the determined opening price; carries no
+    /// participant-supplied limit. Pairs with `TimeInForce.OPG`.
+<span class="fc" id="L20">    MOO(6),</span>
+<span class="fc" id="L21">    /// Limit-On-Open auction order. Participates only in the opening</span>
+    /// auction uncross subject to its limit price. Pairs with
+    /// `TimeInForce.OPG`.
+<span class="fc" id="L24">    LOO(7),</span>
+<span class="fc" id="L25">    /// Market-On-Close auction order. Participates only in the closing</span>
+    /// auction uncross at the determined closing price; carries no
+    /// participant-supplied limit. Pairs with `TimeInForce.CLO`.
+<span class="fc" id="L28">    MOC(8),</span>
+<span class="fc" id="L29">    /// Limit-On-Close auction order. Participates only in the closing</span>
+    /// auction uncross subject to its limit price. Pairs with
+    /// `TimeInForce.CLO`.
+<span class="fc" id="L32">    LOC(9);</span>
+
+    private final int wireValue;
+
+<span class="fc" id="L36">    OrderType(final int wireValueArg) {</span>
+<span class="fc" id="L37">        this.wireValue = wireValueArg;</span>
+<span class="fc" id="L38">    }</span>
+
+    /// Returns the SBE wire value for this order type.
+    ///
+    /// @return the wire value
+    public int wireValue() {
+<span class="fc" id="L44">        return wireValue;</span>
+    }
+
+    /// Whether this order type requires a participant-supplied limit price.
+    ///
+    /// Centralises the price-required predicate so the F-035 OrdType/TIF
+    /// coherence check, the F-016 auction strategy effective-price helper,
+    /// and the F-004 pre-trade validation rules P-1/P-2/P-3 all consult the
+    /// same source. Returns `false` for order types whose execution price
+    /// is determined by the market or by an auction uncross
+    /// (`MARKET`, `STOP`, `MOO`, `MOC`); returns `true` for order types that
+    /// must carry an explicit limit price (`LIMIT`, `IOC`, `FOK`,
+    /// `STOP_LIMIT`, `LOO`, `LOC`).
+    ///
+    /// @return `true` if a participant limit price is required, `false` otherwise
+    public boolean requiresParticipantPrice() {
+<span class="fc bfc" id="L60" title="All 2 branches covered.">        return switch (this) {</span>
+<span class="fc" id="L61">            case MARKET, STOP, MOO, MOC -&gt; false;</span>
+<span class="fc" id="L62">            case LIMIT, IOC, FOK, STOP_LIMIT, LOO, LOC -&gt; true;</span>
+        };
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

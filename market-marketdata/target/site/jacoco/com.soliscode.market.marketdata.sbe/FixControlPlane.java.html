@@ -1,0 +1,292 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>FixControlPlane.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.sbe</a> &gt; <span class="el_source">FixControlPlane.java</span></div><h1>FixControlPlane.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata.sbe;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.marketdata.spi.MdSbeChannelAccess;
+import com.soliscode.market.marketdata.spi.MdSbeChannelBinding;
+import com.soliscode.market.marketdata.spi.MdSbeControlPlane;
+import com.soliscode.market.marketdata.spi.MdSbeFormatPlugin;
+import com.soliscode.market.marketdata.spi.MdSbePluginRegistry;
+import com.soliscode.market.marketdata.spi.MdSbeSnapshotProvider;
+
+/// In-tree default {@link MdSbeControlPlane} for the F-037 SBE MD
+/// subsystem. Handles subscriber authentication + entitlement +
+/// subscription state + initial-snapshot delivery for the SBE feed.
+///
+/// **M6 scope.** This class lands the *core logic*: subscribe / unsubscribe
+/// state, entitlement check (via an injected {@link Entitlements}
+/// adapter), initial-snapshot delivery (via {@link MdSbeSnapshotProvider}
+/// + the format-plugin's {@code onBookChanged}), and a
+/// channel-access query API. The actual QFJ-FIX-acceptor wiring (a
+/// `quickfix.Application` impl that parses inbound `35=V`, calls into
+/// `requestSubscribe`, and emits `35=Y` / subscribe-accept reply with
+/// the F-037 custom tags 10000+) is a thin adapter the M6 follow-up
+/// will land. The split lets unit tests verify the contract without
+/// standing up a QFJ acceptor.
+///
+/// **Entitlement semantics.** Mirrors Feature 026 — a subscribe for
+/// an instrument the firm is not authorised for is rejected. The
+/// {@link Entitlements} interface is supplied by production wiring
+/// (typically backed by `MembershipService` from `market-session`).
+///
+/// **Threading.** Subscribe / unsubscribe calls may arrive from the
+/// QFJ session thread(s). State is a `ConcurrentHashMap`; snapshot
+/// delivery invokes the plugin callback on the calling thread.
+public final class FixControlPlane implements MdSbeControlPlane {
+
+    /// Stable name used by the registry + control-plane lookups.
+    public static final String NAME = &quot;fix&quot;;
+
+    /// FIX `MDReqRejReason` value used when a subscribe is denied
+    /// because the subscriber's firm is not authorised for the
+    /// instrument. Matches Feature 026's `MDReqRejReason.UNKNOWN_SYMBOL`
+    /// (value 0); the reason text disambiguates &quot;unknown&quot; from
+    /// &quot;not entitled&quot;.
+    public static final int MDREQ_REJ_REASON_UNAUTHORISED = 0;
+
+    /// FIX `MDReqRejReason` value used when the configured plugin set
+    /// does not include any channel for the instrument (e.g., a
+    /// sharded plugin that does not own this id). Matches Feature 026's
+    /// reason code 99 &quot;Other&quot;.
+    public static final int MDREQ_REJ_REASON_NO_CHANNEL = 99;
+
+<span class="fc" id="L64">    private static final Logger log = LoggerFactory.getLogger(FixControlPlane.class);</span>
+
+    private final MdSbePluginRegistry registry;
+    private final Entitlements entitlements;
+    private final MdSbeSnapshotProvider snapshotProvider;
+<span class="fc" id="L69">    private final Map&lt;String, Set&lt;Integer&gt;&gt; subscriptionsBySession =</span>
+            new ConcurrentHashMap&lt;&gt;();
+<span class="fc" id="L71">    private final AtomicBoolean started = new AtomicBoolean(false);</span>
+
+    /// Constructs the control plane.
+    ///
+    /// @param registryArg plugin registry — used to resolve plugins +
+    ///                    channels at subscribe time
+    /// @param entitlementsArg authorisation check; production wiring
+    ///                        delegates to `MembershipService`. Tests
+    ///                        pass a permissive stub.
+    /// @param snapshotProviderArg adapter to fetch a current-state
+    ///                            snapshot at subscribe time
+    public FixControlPlane(final MdSbePluginRegistry registryArg,
+                            final Entitlements entitlementsArg,
+<span class="fc" id="L84">                            final MdSbeSnapshotProvider snapshotProviderArg) {</span>
+<span class="fc" id="L85">        this.registry = registryArg;</span>
+<span class="fc" id="L86">        this.entitlements = entitlementsArg;</span>
+<span class="fc" id="L87">        this.snapshotProvider = snapshotProviderArg;</span>
+<span class="fc" id="L88">    }</span>
+
+    @Override
+    public String name() {
+<span class="nc" id="L92">        return NAME;</span>
+    }
+
+    @Override
+    public void start() {
+<span class="fc bfc" id="L97" title="All 2 branches covered.">        if (!started.compareAndSet(false, true)) {</span>
+<span class="fc" id="L98">            return;</span>
+        }
+<span class="fc" id="L100">        log.info(&quot;FixControlPlane started: registered-plugins={}&quot;,</span>
+<span class="fc" id="L101">                registry.formatPlugins().size());</span>
+<span class="fc" id="L102">    }</span>
+
+    @Override
+    public void stop() {
+<span class="fc bfc" id="L106" title="All 2 branches covered.">        if (!started.compareAndSet(true, false)) {</span>
+<span class="fc" id="L107">            return;</span>
+        }
+<span class="fc" id="L109">        subscriptionsBySession.clear();</span>
+<span class="fc" id="L110">        log.info(&quot;FixControlPlane stopped&quot;);</span>
+<span class="fc" id="L111">    }</span>
+
+    /// Handles a subscribe request from a FIX session.
+    ///
+    /// Flow:
+    /// 1. Check entitlement — if the firm/session is not authorised
+    ///    for the instrument, return a {@link SubscribeRejection} with
+    ///    {@link #MDREQ_REJ_REASON_UNAUTHORISED}.
+    /// 2. Resolve the channel via the plugin's router — if no plugin
+    ///    has a channel for this instrument, return a rejection with
+    ///    {@link #MDREQ_REJ_REASON_NO_CHANNEL}.
+    /// 3. Record the subscription.
+    /// 4. Invoke {@link #deliverSnapshot} — the plugin emits an
+    ///    immediate `SnapshotFullRefresh` for the subscriber.
+    /// 5. Return a {@link SubscribeAcceptance} carrying the channel
+    ///    access info the subscriber needs (multicast endpoint, etc.)
+    ///    so the FIX adapter can stamp the F-037 custom tags 10000+
+    ///    on the reply.
+    ///
+    /// @param sessionId the FIX session identifier
+    /// @param instrumentId the instrument being subscribed to
+    /// @return either a {@link SubscribeAcceptance} or a
+    ///         {@link SubscribeRejection}
+    public SubscribeOutcome requestSubscribe(final String sessionId,
+                                              final int instrumentId) {
+<span class="fc bfc" id="L136" title="All 2 branches covered.">        if (!entitlements.isAuthorised(sessionId, instrumentId)) {</span>
+<span class="fc" id="L137">            log.info(&quot;FIX control plane reject (unauthorised): session={} instrumentId={}&quot;,</span>
+<span class="fc" id="L138">                    sessionId, instrumentId);</span>
+<span class="fc" id="L139">            return new SubscribeRejection(MDREQ_REJ_REASON_UNAUTHORISED,</span>
+                    &quot;session not authorised for instrument &quot; + instrumentId);
+        }
+<span class="fc" id="L142">        List&lt;MdSbeChannelAccess&gt; channels = channelsForInstrument(instrumentId);</span>
+<span class="fc bfc" id="L143" title="All 2 branches covered.">        if (channels.isEmpty()) {</span>
+<span class="fc" id="L144">            log.info(&quot;FIX control plane reject (no channel): session={} instrumentId={}&quot;,</span>
+<span class="fc" id="L145">                    sessionId, instrumentId);</span>
+<span class="fc" id="L146">            return new SubscribeRejection(MDREQ_REJ_REASON_NO_CHANNEL,</span>
+                    &quot;no plugin channel for instrument &quot; + instrumentId);
+        }
+<span class="fc" id="L149">        subscriptionsBySession</span>
+<span class="fc" id="L150">                .computeIfAbsent(sessionId, k -&gt; ConcurrentHashMap.newKeySet())</span>
+<span class="fc" id="L151">                .add(instrumentId);</span>
+<span class="fc" id="L152">        log.info(&quot;FIX control plane accept: session={} instrumentId={} channels={}&quot;,</span>
+<span class="fc" id="L153">                sessionId, instrumentId, channels.size());</span>
+        // Initial snapshot is delivered out-of-band on the multicast
+        // channel; the subscribe-accept reply just tells the subscriber
+        // where to listen.
+<span class="fc" id="L157">        deliverSnapshot(sessionId, instrumentId);</span>
+<span class="fc" id="L158">        return new SubscribeAcceptance(channels);</span>
+    }
+
+    /// Handles an unsubscribe request. Idempotent — repeated calls for
+    /// the same `(session, instrument)` are no-ops.
+    ///
+    /// @param sessionId the FIX session identifier
+    /// @param instrumentId the instrument being unsubscribed
+    public void requestUnsubscribe(final String sessionId, final int instrumentId) {
+<span class="fc" id="L167">        Set&lt;Integer&gt; subscribed = subscriptionsBySession.get(sessionId);</span>
+<span class="fc bfc" id="L168" title="All 2 branches covered.">        if (subscribed != null) {</span>
+<span class="fc" id="L169">            subscribed.remove(instrumentId);</span>
+<span class="pc bpc" id="L170" title="1 of 2 branches missed.">            if (subscribed.isEmpty()) {</span>
+<span class="fc" id="L171">                subscriptionsBySession.remove(sessionId);</span>
+            }
+        }
+<span class="fc" id="L174">        log.info(&quot;FIX control plane unsubscribe: session={} instrumentId={}&quot;,</span>
+<span class="fc" id="L175">                sessionId, instrumentId);</span>
+<span class="fc" id="L176">    }</span>
+
+    @Override
+    public List&lt;MdSbeChannelAccess&gt; channelsFor(final String sessionId) {
+        // Phase 1: every authorised subscriber sees the same set of
+        // channels (every plugin's channels). Sharded plugins (Phase 3)
+        // produce a per-session-filtered view here.
+<span class="fc" id="L183">        List&lt;MdSbeChannelAccess&gt; out = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L184" title="All 2 branches covered.">        for (MdSbeFormatPlugin plugin : registry.formatPlugins()) {</span>
+<span class="fc bfc" id="L185" title="All 2 branches covered.">            for (MdSbeChannelBinding binding : plugin.channels()) {</span>
+<span class="fc" id="L186">                out.add(new MdSbeChannelAccess(plugin.formatId(), plugin.schemaVersion(),</span>
+<span class="fc" id="L187">                        binding.channelName(), binding.kind(),</span>
+<span class="fc" id="L188">                        Collections.emptyList()));</span>
+<span class="fc" id="L189">            }</span>
+<span class="fc" id="L190">        }</span>
+<span class="fc" id="L191">        return Collections.unmodifiableList(out);</span>
+    }
+
+    @Override
+    public void deliverSnapshot(final String sessionId, final int instrumentId) {
+        // Find the snapshot for this instrument and fan it out to every
+        // plugin that has a channel for the instrument.
+<span class="fc" id="L198">        BookChanged snapshot = snapshotProvider.bookChangedFor(instrumentId);</span>
+<span class="fc bfc" id="L199" title="All 2 branches covered.">        if (snapshot == null) {</span>
+<span class="fc" id="L200">            log.debug(&quot;FIX control plane: no snapshot available for instrumentId={}&quot;,</span>
+<span class="fc" id="L201">                    instrumentId);</span>
+<span class="fc" id="L202">            return;</span>
+        }
+<span class="fc bfc" id="L204" title="All 2 branches covered.">        for (MdSbeFormatPlugin plugin : registry.formatPlugins()) {</span>
+<span class="fc" id="L205">            String channelName = plugin.router().channelFor(instrumentId);</span>
+<span class="pc bpc" id="L206" title="1 of 2 branches missed.">            if (channelName == null) {</span>
+<span class="nc" id="L207">                continue;</span>
+            }
+            try {
+<span class="fc" id="L210">                plugin.onBookChanged(snapshot);</span>
+<span class="fc" id="L211">            } catch (RuntimeException e) {</span>
+<span class="fc" id="L212">                log.warn(&quot;Plugin {} v{} threw during initial snapshot delivery&quot;,</span>
+<span class="fc" id="L213">                        plugin.formatId(), plugin.schemaVersion(), e);</span>
+<span class="fc" id="L214">            }</span>
+<span class="fc" id="L215">        }</span>
+<span class="fc" id="L216">    }</span>
+
+    /// Returns a snapshot of the current subscriptions for the given
+    /// session. Test + diagnostic visibility.
+    ///
+    /// @param sessionId the session
+    /// @return unmodifiable set of subscribed instrument ids
+    public Set&lt;Integer&gt; subscribedInstruments(final String sessionId) {
+<span class="fc" id="L224">        Set&lt;Integer&gt; subscribed = subscriptionsBySession.get(sessionId);</span>
+<span class="fc bfc" id="L225" title="All 2 branches covered.">        return subscribed == null</span>
+<span class="fc" id="L226">                ? Collections.emptySet()</span>
+<span class="fc" id="L227">                : Collections.unmodifiableSet(subscribed);</span>
+    }
+
+    private List&lt;MdSbeChannelAccess&gt; channelsForInstrument(final int instrumentId) {
+        // T-0101: a subscriber for `instrumentId` needs every channel the
+        // owning plugin publishes on (live + snapshot in the F-037 default
+        // plugin), not just the router-selected live channel. The router
+        // acts as a &quot;does this plugin own this instrument?&quot; filter; once
+        // a plugin claims the instrument, all of its channels are
+        // advertised in the subscribe-accept reply so the subscriber can
+        // tune in to each one (live multicast for incremental updates,
+        // snapshot multicast for the periodic refresh, etc.).
+<span class="fc" id="L239">        List&lt;MdSbeChannelAccess&gt; out = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L240" title="All 2 branches covered.">        for (MdSbeFormatPlugin plugin : registry.formatPlugins()) {</span>
+<span class="fc" id="L241">            String routerSelected = plugin.router().channelFor(instrumentId);</span>
+<span class="fc bfc" id="L242" title="All 2 branches covered.">            if (routerSelected == null) {</span>
+                // Plugin does not own this instrument; skip.
+<span class="fc" id="L244">                continue;</span>
+            }
+<span class="fc bfc" id="L246" title="All 2 branches covered.">            for (MdSbeChannelBinding binding : plugin.channels()) {</span>
+<span class="fc" id="L247">                out.add(new MdSbeChannelAccess(</span>
+<span class="fc" id="L248">                        plugin.formatId(), plugin.schemaVersion(),</span>
+<span class="fc" id="L249">                        binding.channelName(), binding.kind(),</span>
+<span class="fc" id="L250">                        Collections.emptyList()));</span>
+<span class="fc" id="L251">            }</span>
+<span class="fc" id="L252">        }</span>
+<span class="fc" id="L253">        return out;</span>
+    }
+
+    // ---- nested types ---------------------------------------------------
+
+    /// Authorisation adapter — production wiring delegates to
+    /// `MembershipService` from the session layer.
+    public interface Entitlements {
+        /// Permissive entitlements — accepts every subscribe. Used by
+        /// tests + by deployments running without a firm/session
+        /// configuration (the venue's `market.md-sbe.control-plane.type=NONE`
+        /// case in the design).
+<span class="fc" id="L265">        Entitlements ALLOW_ALL = (s, i) -&gt; true;</span>
+
+        /// Returns true if the session is authorised to subscribe to
+        /// the given instrument.
+        ///
+        /// @param sessionId the session
+        /// @param instrumentId the instrument
+        /// @return true if authorised, false to reject the subscribe
+        boolean isAuthorised(String sessionId, int instrumentId);
+    }
+
+    /// Sealed outcome of a {@link #requestSubscribe} call.
+    public sealed interface SubscribeOutcome
+            permits SubscribeAcceptance, SubscribeRejection { }
+
+    /// Successful subscribe outcome. Carries the channel-access list
+    /// the FIX adapter stamps into the subscribe-accept reply via the
+    /// F-037 custom tags 10000+.
+<span class="fc" id="L283">    public record SubscribeAcceptance(List&lt;MdSbeChannelAccess&gt; channels)</span>
+            implements SubscribeOutcome { }
+
+    /// Rejected subscribe outcome. The FIX adapter sends a `35=Y`
+    /// MarketDataRequestReject with the reason code + text.
+<span class="fc" id="L288">    public record SubscribeRejection(int mdReqRejReason,</span>
+                                       @Nullable String reasonText)
+            implements SubscribeOutcome { }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

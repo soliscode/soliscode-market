@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>FlyweightMatchingCommand.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-transport</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.transport.codec.sbe</a> &gt; <span class="el_source">FlyweightMatchingCommand.java</span></div><h1>FlyweightMatchingCommand.java</h1><pre class="source lang-java linenums">package com.soliscode.market.transport.codec.sbe;
+
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.transport.codec.sbe.generated.MatchingCommandDecoder;
+
+/// Zero-allocation flyweight implementation of `MatchingCommand` backed by
+/// the SBE-generated `MatchingCommandDecoder`.
+///
+/// Valid only until the next `decode` / `decodeCommand` call on the
+/// owning `SbeCodec` instance. Callers that need to retain data must copy
+/// fields into a `MutableMatchingCommand`.
+///
+/// Thread safety: NOT thread-safe.
+public class FlyweightMatchingCommand implements MatchingCommand {
+
+    @SuppressWarnings(&quot;NullAway.Init&quot;) // set by wrap() before first access; flyweight contract enforced by SbeCodec
+    private MatchingCommandDecoder decoder;
+
+    /// Creates a new flyweight. Must be initialized via `wrap()` before use.
+<span class="fc" id="L20">    public FlyweightMatchingCommand() {}</span>
+
+    /// Wraps this flyweight around the given decoder. Called by SbeCodec only.
+    void wrap(final MatchingCommandDecoder decoderArg) {
+<span class="fc" id="L24">        this.decoder = decoderArg;</span>
+<span class="fc" id="L25">    }</span>
+
+<span class="fc" id="L27">    @Override public int commandType()         { return decoder.commandType(); }</span>
+<span class="fc" id="L28">    @Override public int sessionId()           { return decoder.sessionId(); }</span>
+<span class="fc" id="L29">    @Override public int instrumentId()        { return decoder.instrumentId(); }</span>
+<span class="fc" id="L30">    @Override public long orderId()            { return decoder.orderId(); }</span>
+<span class="fc" id="L31">    @Override public int side()                { return decoder.side(); }</span>
+<span class="fc" id="L32">    @Override public int orderType()           { return decoder.orderType(); }</span>
+<span class="fc" id="L33">    @Override public int accountId()           { return decoder.accountId(); }</span>
+<span class="fc" id="L34">    @Override public int firmId()              { return decoder.firmId(); }</span>
+<span class="fc" id="L35">    @Override public int execInstFlags()       { return decoder.execInstFlags(); }</span>
+<span class="fc" id="L36">    @Override public int participantId()       { return decoder.participantId(); }</span>
+<span class="fc" id="L37">    @Override public long price()              { return decoder.price(); }</span>
+<span class="fc" id="L38">    @Override public long stopPrice()          { return decoder.stopPrice(); }</span>
+<span class="fc" id="L39">    @Override public long quantity()           { return decoder.quantity(); }</span>
+<span class="fc" id="L40">    @Override public long displayQuantity()    { return decoder.displayQuantity(); }</span>
+<span class="fc" id="L41">    @Override public long minQuantity()        { return decoder.minQuantity(); }</span>
+<span class="fc" id="L42">    @Override public long receiptTimestampNs() { return decoder.receiptTimestampNs(); }</span>
+<span class="nc" id="L43">    @Override public byte pegType()            { return (byte) decoder.pegType(); }</span>
+<span class="nc" id="L44">    @Override public int pegOffset()           { return decoder.pegOffset(); }</span>
+<span class="nc" id="L45">    @Override public long pegLimitPrice()      { return decoder.pegLimitPrice(); }</span>
+
+    @Override
+    public String clOrdId() {
+        // SBE char array: trim null padding to get the actual string
+<span class="fc" id="L50">        StringBuilder sb = new StringBuilder(64);</span>
+<span class="pc bpc" id="L51" title="1 of 2 branches missed.">        for (int i = 0; i &lt; MatchingCommandDecoder.clOrdIdLength(); i++) {</span>
+<span class="fc" id="L52">            char c = (char) decoder.clOrdId(i);</span>
+<span class="fc bfc" id="L53" title="All 2 branches covered.">            if (c == '\0') {</span>
+<span class="fc" id="L54">                break;</span>
+            }
+<span class="fc" id="L56">            sb.append(c);</span>
+        }
+<span class="fc" id="L58">        return sb.toString();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

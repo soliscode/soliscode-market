@@ -1,0 +1,967 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SnapshotFullRefreshEncoder.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.sbe.v1.generated</a> &gt; <span class="el_source">SnapshotFullRefreshEncoder.java</span></div><h1>SnapshotFullRefreshEncoder.java</h1><pre class="source lang-java linenums">/* Generated SBE (Simple Binary Encoding) message codec. */
+package com.soliscode.market.marketdata.sbe.v1.generated;
+
+import org.agrona.MutableDirectBuffer;
+
+
+/**
+ * Full book snapshot for one instrument
+ */
+@SuppressWarnings(&quot;all&quot;)
+<span class="fc" id="L11">public final class SnapshotFullRefreshEncoder</span>
+{
+    public static final int BLOCK_LENGTH = 29;
+    public static final int TEMPLATE_ID = 1;
+    public static final int SCHEMA_ID = 200;
+    public static final int SCHEMA_VERSION = 1;
+    public static final String SEMANTIC_VERSION = &quot;1.0&quot;;
+<span class="fc" id="L18">    public static final java.nio.ByteOrder BYTE_ORDER = java.nio.ByteOrder.LITTLE_ENDIAN;</span>
+
+<span class="fc" id="L20">    private final SnapshotFullRefreshEncoder parentMessage = this;</span>
+    private MutableDirectBuffer buffer;
+    private int offset;
+    private int limit;
+
+    public int sbeBlockLength()
+    {
+<span class="nc" id="L27">        return BLOCK_LENGTH;</span>
+    }
+
+    public int sbeTemplateId()
+    {
+<span class="nc" id="L32">        return TEMPLATE_ID;</span>
+    }
+
+    public int sbeSchemaId()
+    {
+<span class="nc" id="L37">        return SCHEMA_ID;</span>
+    }
+
+    public int sbeSchemaVersion()
+    {
+<span class="nc" id="L42">        return SCHEMA_VERSION;</span>
+    }
+
+    public String sbeSemanticType()
+    {
+<span class="nc" id="L47">        return &quot;W&quot;;</span>
+    }
+
+    public MutableDirectBuffer buffer()
+    {
+<span class="nc" id="L52">        return buffer;</span>
+    }
+
+    public int offset()
+    {
+<span class="nc" id="L57">        return offset;</span>
+    }
+
+    public SnapshotFullRefreshEncoder wrap(final MutableDirectBuffer buffer, final int offset)
+    {
+<span class="fc bfc" id="L62" title="All 2 branches covered.">        if (buffer != this.buffer)</span>
+        {
+<span class="fc" id="L64">            this.buffer = buffer;</span>
+        }
+<span class="fc" id="L66">        this.offset = offset;</span>
+<span class="fc" id="L67">        limit(offset + BLOCK_LENGTH);</span>
+
+<span class="fc" id="L69">        return this;</span>
+    }
+
+    public SnapshotFullRefreshEncoder wrapAndApplyHeader(
+        final MutableDirectBuffer buffer, final int offset, final MessageHeaderEncoder headerEncoder)
+    {
+<span class="fc" id="L75">        headerEncoder</span>
+<span class="fc" id="L76">            .wrap(buffer, offset)</span>
+<span class="fc" id="L77">            .blockLength(BLOCK_LENGTH)</span>
+<span class="fc" id="L78">            .templateId(TEMPLATE_ID)</span>
+<span class="fc" id="L79">            .schemaId(SCHEMA_ID)</span>
+<span class="fc" id="L80">            .version(SCHEMA_VERSION);</span>
+
+<span class="fc" id="L82">        return wrap(buffer, offset + MessageHeaderEncoder.ENCODED_LENGTH);</span>
+    }
+
+    public int encodedLength()
+    {
+<span class="fc" id="L87">        return limit - offset;</span>
+    }
+
+    public int limit()
+    {
+<span class="fc" id="L92">        return limit;</span>
+    }
+
+    public void limit(final int limit)
+    {
+<span class="fc" id="L97">        this.limit = limit;</span>
+<span class="fc" id="L98">    }</span>
+
+    public static int seqNumId()
+    {
+<span class="nc" id="L102">        return 1;</span>
+    }
+
+    public static int seqNumSinceVersion()
+    {
+<span class="nc" id="L107">        return 0;</span>
+    }
+
+    public static int seqNumEncodingOffset()
+    {
+<span class="nc" id="L112">        return 0;</span>
+    }
+
+    public static int seqNumEncodingLength()
+    {
+<span class="nc" id="L117">        return 8;</span>
+    }
+
+    public static String seqNumMetaAttribute(final MetaAttribute metaAttribute)
+    {
+<span class="nc bnc" id="L122" title="All 2 branches missed.">        if (MetaAttribute.PRESENCE == metaAttribute)</span>
+        {
+<span class="nc" id="L124">            return &quot;required&quot;;</span>
+        }
+
+<span class="nc" id="L127">        return &quot;&quot;;</span>
+    }
+
+    public static long seqNumNullValue()
+    {
+<span class="nc" id="L132">        return 0xffffffffffffffffL;</span>
+    }
+
+    public static long seqNumMinValue()
+    {
+<span class="nc" id="L137">        return 0x0L;</span>
+    }
+
+    public static long seqNumMaxValue()
+    {
+<span class="nc" id="L142">        return 0xfffffffffffffffeL;</span>
+    }
+
+    public SnapshotFullRefreshEncoder seqNum(final long value)
+    {
+<span class="fc" id="L147">        buffer.putLong(offset + 0, value, BYTE_ORDER);</span>
+<span class="fc" id="L148">        return this;</span>
+    }
+
+
+    public static int sendTimeId()
+    {
+<span class="nc" id="L154">        return 2;</span>
+    }
+
+    public static int sendTimeSinceVersion()
+    {
+<span class="nc" id="L159">        return 0;</span>
+    }
+
+    public static int sendTimeEncodingOffset()
+    {
+<span class="nc" id="L164">        return 8;</span>
+    }
+
+    public static int sendTimeEncodingLength()
+    {
+<span class="nc" id="L169">        return 8;</span>
+    }
+
+    public static String sendTimeMetaAttribute(final MetaAttribute metaAttribute)
+    {
+<span class="nc bnc" id="L174" title="All 2 branches missed.">        if (MetaAttribute.PRESENCE == metaAttribute)</span>
+        {
+<span class="nc" id="L176">            return &quot;required&quot;;</span>
+        }
+
+<span class="nc" id="L179">        return &quot;&quot;;</span>
+    }
+
+    public static long sendTimeNullValue()
+    {
+<span class="nc" id="L184">        return 0xffffffffffffffffL;</span>
+    }
+
+    public static long sendTimeMinValue()
+    {
+<span class="nc" id="L189">        return 0x0L;</span>
+    }
+
+    public static long sendTimeMaxValue()
+    {
+<span class="nc" id="L194">        return 0xfffffffffffffffeL;</span>
+    }
+
+    public SnapshotFullRefreshEncoder sendTime(final long value)
+    {
+<span class="fc" id="L199">        buffer.putLong(offset + 8, value, BYTE_ORDER);</span>
+<span class="fc" id="L200">        return this;</span>
+    }
+
+
+    public static int instrumentIdId()
+    {
+<span class="nc" id="L206">        return 3;</span>
+    }
+
+    public static int instrumentIdSinceVersion()
+    {
+<span class="nc" id="L211">        return 0;</span>
+    }
+
+    public static int instrumentIdEncodingOffset()
+    {
+<span class="nc" id="L216">        return 16;</span>
+    }
+
+    public static int instrumentIdEncodingLength()
+    {
+<span class="nc" id="L221">        return 4;</span>
+    }
+
+    public static String instrumentIdMetaAttribute(final MetaAttribute metaAttribute)
+    {
+<span class="nc bnc" id="L226" title="All 2 branches missed.">        if (MetaAttribute.PRESENCE == metaAttribute)</span>
+        {
+<span class="nc" id="L228">            return &quot;required&quot;;</span>
+        }
+
+<span class="nc" id="L231">        return &quot;&quot;;</span>
+    }
+
+    public static int instrumentIdNullValue()
+    {
+<span class="nc" id="L236">        return -2147483648;</span>
+    }
+
+    public static int instrumentIdMinValue()
+    {
+<span class="nc" id="L241">        return -2147483647;</span>
+    }
+
+    public static int instrumentIdMaxValue()
+    {
+<span class="nc" id="L246">        return 2147483647;</span>
+    }
+
+    public SnapshotFullRefreshEncoder instrumentId(final int value)
+    {
+<span class="fc" id="L251">        buffer.putInt(offset + 16, value, BYTE_ORDER);</span>
+<span class="fc" id="L252">        return this;</span>
+    }
+
+
+    public static int lastBookSeqNoId()
+    {
+<span class="nc" id="L258">        return 4;</span>
+    }
+
+    public static int lastBookSeqNoSinceVersion()
+    {
+<span class="nc" id="L263">        return 0;</span>
+    }
+
+    public static int lastBookSeqNoEncodingOffset()
+    {
+<span class="nc" id="L268">        return 20;</span>
+    }
+
+    public static int lastBookSeqNoEncodingLength()
+    {
+<span class="nc" id="L273">        return 8;</span>
+    }
+
+    public static String lastBookSeqNoMetaAttribute(final MetaAttribute metaAttribute)
+    {
+<span class="nc bnc" id="L278" title="All 2 branches missed.">        if (MetaAttribute.PRESENCE == metaAttribute)</span>
+        {
+<span class="nc" id="L280">            return &quot;required&quot;;</span>
+        }
+
+<span class="nc" id="L283">        return &quot;&quot;;</span>
+    }
+
+    public static long lastBookSeqNoNullValue()
+    {
+<span class="nc" id="L288">        return 0xffffffffffffffffL;</span>
+    }
+
+    public static long lastBookSeqNoMinValue()
+    {
+<span class="nc" id="L293">        return 0x0L;</span>
+    }
+
+    public static long lastBookSeqNoMaxValue()
+    {
+<span class="nc" id="L298">        return 0xfffffffffffffffeL;</span>
+    }
+
+    public SnapshotFullRefreshEncoder lastBookSeqNo(final long value)
+    {
+<span class="fc" id="L303">        buffer.putLong(offset + 20, value, BYTE_ORDER);</span>
+<span class="fc" id="L304">        return this;</span>
+    }
+
+
+    public static int stateId()
+    {
+<span class="nc" id="L310">        return 5;</span>
+    }
+
+    public static int stateSinceVersion()
+    {
+<span class="nc" id="L315">        return 0;</span>
+    }
+
+    public static int stateEncodingOffset()
+    {
+<span class="nc" id="L320">        return 28;</span>
+    }
+
+    public static int stateEncodingLength()
+    {
+<span class="nc" id="L325">        return 1;</span>
+    }
+
+    public static String stateMetaAttribute(final MetaAttribute metaAttribute)
+    {
+<span class="nc bnc" id="L330" title="All 2 branches missed.">        if (MetaAttribute.PRESENCE == metaAttribute)</span>
+        {
+<span class="nc" id="L332">            return &quot;required&quot;;</span>
+        }
+
+<span class="nc" id="L335">        return &quot;&quot;;</span>
+    }
+
+    public SnapshotFullRefreshEncoder state(final SecurityState value)
+    {
+<span class="fc" id="L340">        buffer.putByte(offset + 28, (byte)value.value());</span>
+<span class="fc" id="L341">        return this;</span>
+    }
+
+<span class="fc" id="L344">    private final BidsEncoder bids = new BidsEncoder(this);</span>
+
+    public static long bidsId()
+    {
+<span class="nc" id="L348">        return 10;</span>
+    }
+
+    public BidsEncoder bidsCount(final int count)
+    {
+<span class="fc" id="L353">        bids.wrap(buffer, count);</span>
+<span class="fc" id="L354">        return bids;</span>
+    }
+
+    public static final class BidsEncoder
+    {
+        public static final int HEADER_SIZE = 4;
+        private final SnapshotFullRefreshEncoder parentMessage;
+        private MutableDirectBuffer buffer;
+        private int count;
+        private int index;
+        private int offset;
+        private int initialLimit;
+
+        BidsEncoder(final SnapshotFullRefreshEncoder parentMessage)
+<span class="fc" id="L368">        {</span>
+<span class="fc" id="L369">            this.parentMessage = parentMessage;</span>
+<span class="fc" id="L370">        }</span>
+
+        public void wrap(final MutableDirectBuffer buffer, final int count)
+        {
+<span class="pc bpc" id="L374" title="2 of 4 branches missed.">            if (count &lt; 0 || count &gt; 65534)</span>
+            {
+<span class="nc" id="L376">                throw new IllegalArgumentException(&quot;count outside allowed range: count=&quot; + count);</span>
+            }
+
+<span class="fc bfc" id="L379" title="All 2 branches covered.">            if (buffer != this.buffer)</span>
+            {
+<span class="fc" id="L381">                this.buffer = buffer;</span>
+            }
+
+<span class="fc" id="L384">            index = 0;</span>
+<span class="fc" id="L385">            this.count = count;</span>
+<span class="fc" id="L386">            final int limit = parentMessage.limit();</span>
+<span class="fc" id="L387">            initialLimit = limit;</span>
+<span class="fc" id="L388">            parentMessage.limit(limit + HEADER_SIZE);</span>
+<span class="fc" id="L389">            buffer.putShort(limit + 0, (short)19, BYTE_ORDER);</span>
+<span class="fc" id="L390">            buffer.putShort(limit + 2, (short)count, BYTE_ORDER);</span>
+<span class="fc" id="L391">        }</span>
+
+        public BidsEncoder next()
+        {
+<span class="pc bpc" id="L395" title="1 of 2 branches missed.">            if (index &gt;= count)</span>
+            {
+<span class="nc" id="L397">                throw new java.util.NoSuchElementException();</span>
+            }
+
+<span class="fc" id="L400">            offset = parentMessage.limit();</span>
+<span class="fc" id="L401">            parentMessage.limit(offset + sbeBlockLength());</span>
+<span class="fc" id="L402">            ++index;</span>
+
+<span class="fc" id="L404">            return this;</span>
+        }
+
+        public int resetCountToIndex()
+        {
+<span class="nc" id="L409">            count = index;</span>
+<span class="nc" id="L410">            buffer.putShort(initialLimit + 2, (short)count, BYTE_ORDER);</span>
+
+<span class="nc" id="L412">            return count;</span>
+        }
+
+        public static int countMinValue()
+        {
+<span class="nc" id="L417">            return 0;</span>
+        }
+
+        public static int countMaxValue()
+        {
+<span class="nc" id="L422">            return 65534;</span>
+        }
+
+        public static int sbeHeaderSize()
+        {
+<span class="nc" id="L427">            return HEADER_SIZE;</span>
+        }
+
+        public static int sbeBlockLength()
+        {
+<span class="fc" id="L432">            return 19;</span>
+        }
+
+        public static int levelId()
+        {
+<span class="nc" id="L437">            return 11;</span>
+        }
+
+        public static int levelSinceVersion()
+        {
+<span class="nc" id="L442">            return 0;</span>
+        }
+
+        public static int levelEncodingOffset()
+        {
+<span class="nc" id="L447">            return 0;</span>
+        }
+
+        public static int levelEncodingLength()
+        {
+<span class="nc" id="L452">            return 1;</span>
+        }
+
+        public static String levelMetaAttribute(final MetaAttribute metaAttribute)
+        {
+<span class="nc bnc" id="L457" title="All 2 branches missed.">            if (MetaAttribute.PRESENCE == metaAttribute)</span>
+            {
+<span class="nc" id="L459">                return &quot;required&quot;;</span>
+            }
+
+<span class="nc" id="L462">            return &quot;&quot;;</span>
+        }
+
+        public static short levelNullValue()
+        {
+<span class="nc" id="L467">            return (short)255;</span>
+        }
+
+        public static short levelMinValue()
+        {
+<span class="nc" id="L472">            return (short)0;</span>
+        }
+
+        public static short levelMaxValue()
+        {
+<span class="nc" id="L477">            return (short)254;</span>
+        }
+
+        public BidsEncoder level(final short value)
+        {
+<span class="fc" id="L482">            buffer.putByte(offset + 0, (byte)value);</span>
+<span class="fc" id="L483">            return this;</span>
+        }
+
+
+        public static int priceId()
+        {
+<span class="nc" id="L489">            return 12;</span>
+        }
+
+        public static int priceSinceVersion()
+        {
+<span class="nc" id="L494">            return 0;</span>
+        }
+
+        public static int priceEncodingOffset()
+        {
+<span class="nc" id="L499">            return 1;</span>
+        }
+
+        public static int priceEncodingLength()
+        {
+<span class="nc" id="L504">            return 8;</span>
+        }
+
+        public static String priceMetaAttribute(final MetaAttribute metaAttribute)
+        {
+<span class="nc bnc" id="L509" title="All 2 branches missed.">            if (MetaAttribute.PRESENCE == metaAttribute)</span>
+            {
+<span class="nc" id="L511">                return &quot;required&quot;;</span>
+            }
+
+<span class="nc" id="L514">            return &quot;&quot;;</span>
+        }
+
+        public static long priceNullValue()
+        {
+<span class="nc" id="L519">            return -9223372036854775808L;</span>
+        }
+
+        public static long priceMinValue()
+        {
+<span class="nc" id="L524">            return -9223372036854775807L;</span>
+        }
+
+        public static long priceMaxValue()
+        {
+<span class="nc" id="L529">            return 9223372036854775807L;</span>
+        }
+
+        public BidsEncoder price(final long value)
+        {
+<span class="fc" id="L534">            buffer.putLong(offset + 1, value, BYTE_ORDER);</span>
+<span class="fc" id="L535">            return this;</span>
+        }
+
+
+        public static int quantityId()
+        {
+<span class="nc" id="L541">            return 13;</span>
+        }
+
+        public static int quantitySinceVersion()
+        {
+<span class="nc" id="L546">            return 0;</span>
+        }
+
+        public static int quantityEncodingOffset()
+        {
+<span class="nc" id="L551">            return 9;</span>
+        }
+
+        public static int quantityEncodingLength()
+        {
+<span class="nc" id="L556">            return 8;</span>
+        }
+
+        public static String quantityMetaAttribute(final MetaAttribute metaAttribute)
+        {
+<span class="nc bnc" id="L561" title="All 2 branches missed.">            if (MetaAttribute.PRESENCE == metaAttribute)</span>
+            {
+<span class="nc" id="L563">                return &quot;required&quot;;</span>
+            }
+
+<span class="nc" id="L566">            return &quot;&quot;;</span>
+        }
+
+        public static long quantityNullValue()
+        {
+<span class="nc" id="L571">            return -9223372036854775808L;</span>
+        }
+
+        public static long quantityMinValue()
+        {
+<span class="nc" id="L576">            return -9223372036854775807L;</span>
+        }
+
+        public static long quantityMaxValue()
+        {
+<span class="nc" id="L581">            return 9223372036854775807L;</span>
+        }
+
+        public BidsEncoder quantity(final long value)
+        {
+<span class="fc" id="L586">            buffer.putLong(offset + 9, value, BYTE_ORDER);</span>
+<span class="fc" id="L587">            return this;</span>
+        }
+
+
+        public static int orderCountId()
+        {
+<span class="nc" id="L593">            return 14;</span>
+        }
+
+        public static int orderCountSinceVersion()
+        {
+<span class="nc" id="L598">            return 0;</span>
+        }
+
+        public static int orderCountEncodingOffset()
+        {
+<span class="nc" id="L603">            return 17;</span>
+        }
+
+        public static int orderCountEncodingLength()
+        {
+<span class="nc" id="L608">            return 2;</span>
+        }
+
+        public static String orderCountMetaAttribute(final MetaAttribute metaAttribute)
+        {
+<span class="nc bnc" id="L613" title="All 2 branches missed.">            if (MetaAttribute.PRESENCE == metaAttribute)</span>
+            {
+<span class="nc" id="L615">                return &quot;required&quot;;</span>
+            }
+
+<span class="nc" id="L618">            return &quot;&quot;;</span>
+        }
+
+        public static int orderCountNullValue()
+        {
+<span class="nc" id="L623">            return 65535;</span>
+        }
+
+        public static int orderCountMinValue()
+        {
+<span class="nc" id="L628">            return 0;</span>
+        }
+
+        public static int orderCountMaxValue()
+        {
+<span class="nc" id="L633">            return 65534;</span>
+        }
+
+        public BidsEncoder orderCount(final int value)
+        {
+<span class="fc" id="L638">            buffer.putShort(offset + 17, (short)value, BYTE_ORDER);</span>
+<span class="fc" id="L639">            return this;</span>
+        }
+
+    }
+
+<span class="fc" id="L644">    private final AsksEncoder asks = new AsksEncoder(this);</span>
+
+    public static long asksId()
+    {
+<span class="nc" id="L648">        return 20;</span>
+    }
+
+    public AsksEncoder asksCount(final int count)
+    {
+<span class="fc" id="L653">        asks.wrap(buffer, count);</span>
+<span class="fc" id="L654">        return asks;</span>
+    }
+
+    public static final class AsksEncoder
+    {
+        public static final int HEADER_SIZE = 4;
+        private final SnapshotFullRefreshEncoder parentMessage;
+        private MutableDirectBuffer buffer;
+        private int count;
+        private int index;
+        private int offset;
+        private int initialLimit;
+
+        AsksEncoder(final SnapshotFullRefreshEncoder parentMessage)
+<span class="fc" id="L668">        {</span>
+<span class="fc" id="L669">            this.parentMessage = parentMessage;</span>
+<span class="fc" id="L670">        }</span>
+
+        public void wrap(final MutableDirectBuffer buffer, final int count)
+        {
+<span class="pc bpc" id="L674" title="2 of 4 branches missed.">            if (count &lt; 0 || count &gt; 65534)</span>
+            {
+<span class="nc" id="L676">                throw new IllegalArgumentException(&quot;count outside allowed range: count=&quot; + count);</span>
+            }
+
+<span class="fc bfc" id="L679" title="All 2 branches covered.">            if (buffer != this.buffer)</span>
+            {
+<span class="fc" id="L681">                this.buffer = buffer;</span>
+            }
+
+<span class="fc" id="L684">            index = 0;</span>
+<span class="fc" id="L685">            this.count = count;</span>
+<span class="fc" id="L686">            final int limit = parentMessage.limit();</span>
+<span class="fc" id="L687">            initialLimit = limit;</span>
+<span class="fc" id="L688">            parentMessage.limit(limit + HEADER_SIZE);</span>
+<span class="fc" id="L689">            buffer.putShort(limit + 0, (short)19, BYTE_ORDER);</span>
+<span class="fc" id="L690">            buffer.putShort(limit + 2, (short)count, BYTE_ORDER);</span>
+<span class="fc" id="L691">        }</span>
+
+        public AsksEncoder next()
+        {
+<span class="pc bpc" id="L695" title="1 of 2 branches missed.">            if (index &gt;= count)</span>
+            {
+<span class="nc" id="L697">                throw new java.util.NoSuchElementException();</span>
+            }
+
+<span class="fc" id="L700">            offset = parentMessage.limit();</span>
+<span class="fc" id="L701">            parentMessage.limit(offset + sbeBlockLength());</span>
+<span class="fc" id="L702">            ++index;</span>
+
+<span class="fc" id="L704">            return this;</span>
+        }
+
+        public int resetCountToIndex()
+        {
+<span class="nc" id="L709">            count = index;</span>
+<span class="nc" id="L710">            buffer.putShort(initialLimit + 2, (short)count, BYTE_ORDER);</span>
+
+<span class="nc" id="L712">            return count;</span>
+        }
+
+        public static int countMinValue()
+        {
+<span class="nc" id="L717">            return 0;</span>
+        }
+
+        public static int countMaxValue()
+        {
+<span class="nc" id="L722">            return 65534;</span>
+        }
+
+        public static int sbeHeaderSize()
+        {
+<span class="nc" id="L727">            return HEADER_SIZE;</span>
+        }
+
+        public static int sbeBlockLength()
+        {
+<span class="fc" id="L732">            return 19;</span>
+        }
+
+        public static int levelId()
+        {
+<span class="nc" id="L737">            return 21;</span>
+        }
+
+        public static int levelSinceVersion()
+        {
+<span class="nc" id="L742">            return 0;</span>
+        }
+
+        public static int levelEncodingOffset()
+        {
+<span class="nc" id="L747">            return 0;</span>
+        }
+
+        public static int levelEncodingLength()
+        {
+<span class="nc" id="L752">            return 1;</span>
+        }
+
+        public static String levelMetaAttribute(final MetaAttribute metaAttribute)
+        {
+<span class="nc bnc" id="L757" title="All 2 branches missed.">            if (MetaAttribute.PRESENCE == metaAttribute)</span>
+            {
+<span class="nc" id="L759">                return &quot;required&quot;;</span>
+            }
+
+<span class="nc" id="L762">            return &quot;&quot;;</span>
+        }
+
+        public static short levelNullValue()
+        {
+<span class="nc" id="L767">            return (short)255;</span>
+        }
+
+        public static short levelMinValue()
+        {
+<span class="nc" id="L772">            return (short)0;</span>
+        }
+
+        public static short levelMaxValue()
+        {
+<span class="nc" id="L777">            return (short)254;</span>
+        }
+
+        public AsksEncoder level(final short value)
+        {
+<span class="fc" id="L782">            buffer.putByte(offset + 0, (byte)value);</span>
+<span class="fc" id="L783">            return this;</span>
+        }
+
+
+        public static int priceId()
+        {
+<span class="nc" id="L789">            return 22;</span>
+        }
+
+        public static int priceSinceVersion()
+        {
+<span class="nc" id="L794">            return 0;</span>
+        }
+
+        public static int priceEncodingOffset()
+        {
+<span class="nc" id="L799">            return 1;</span>
+        }
+
+        public static int priceEncodingLength()
+        {
+<span class="nc" id="L804">            return 8;</span>
+        }
+
+        public static String priceMetaAttribute(final MetaAttribute metaAttribute)
+        {
+<span class="nc bnc" id="L809" title="All 2 branches missed.">            if (MetaAttribute.PRESENCE == metaAttribute)</span>
+            {
+<span class="nc" id="L811">                return &quot;required&quot;;</span>
+            }
+
+<span class="nc" id="L814">            return &quot;&quot;;</span>
+        }
+
+        public static long priceNullValue()
+        {
+<span class="nc" id="L819">            return -9223372036854775808L;</span>
+        }
+
+        public static long priceMinValue()
+        {
+<span class="nc" id="L824">            return -9223372036854775807L;</span>
+        }
+
+        public static long priceMaxValue()
+        {
+<span class="nc" id="L829">            return 9223372036854775807L;</span>
+        }
+
+        public AsksEncoder price(final long value)
+        {
+<span class="fc" id="L834">            buffer.putLong(offset + 1, value, BYTE_ORDER);</span>
+<span class="fc" id="L835">            return this;</span>
+        }
+
+
+        public static int quantityId()
+        {
+<span class="nc" id="L841">            return 23;</span>
+        }
+
+        public static int quantitySinceVersion()
+        {
+<span class="nc" id="L846">            return 0;</span>
+        }
+
+        public static int quantityEncodingOffset()
+        {
+<span class="nc" id="L851">            return 9;</span>
+        }
+
+        public static int quantityEncodingLength()
+        {
+<span class="nc" id="L856">            return 8;</span>
+        }
+
+        public static String quantityMetaAttribute(final MetaAttribute metaAttribute)
+        {
+<span class="nc bnc" id="L861" title="All 2 branches missed.">            if (MetaAttribute.PRESENCE == metaAttribute)</span>
+            {
+<span class="nc" id="L863">                return &quot;required&quot;;</span>
+            }
+
+<span class="nc" id="L866">            return &quot;&quot;;</span>
+        }
+
+        public static long quantityNullValue()
+        {
+<span class="nc" id="L871">            return -9223372036854775808L;</span>
+        }
+
+        public static long quantityMinValue()
+        {
+<span class="nc" id="L876">            return -9223372036854775807L;</span>
+        }
+
+        public static long quantityMaxValue()
+        {
+<span class="nc" id="L881">            return 9223372036854775807L;</span>
+        }
+
+        public AsksEncoder quantity(final long value)
+        {
+<span class="fc" id="L886">            buffer.putLong(offset + 9, value, BYTE_ORDER);</span>
+<span class="fc" id="L887">            return this;</span>
+        }
+
+
+        public static int orderCountId()
+        {
+<span class="nc" id="L893">            return 24;</span>
+        }
+
+        public static int orderCountSinceVersion()
+        {
+<span class="nc" id="L898">            return 0;</span>
+        }
+
+        public static int orderCountEncodingOffset()
+        {
+<span class="nc" id="L903">            return 17;</span>
+        }
+
+        public static int orderCountEncodingLength()
+        {
+<span class="nc" id="L908">            return 2;</span>
+        }
+
+        public static String orderCountMetaAttribute(final MetaAttribute metaAttribute)
+        {
+<span class="nc bnc" id="L913" title="All 2 branches missed.">            if (MetaAttribute.PRESENCE == metaAttribute)</span>
+            {
+<span class="nc" id="L915">                return &quot;required&quot;;</span>
+            }
+
+<span class="nc" id="L918">            return &quot;&quot;;</span>
+        }
+
+        public static int orderCountNullValue()
+        {
+<span class="nc" id="L923">            return 65535;</span>
+        }
+
+        public static int orderCountMinValue()
+        {
+<span class="nc" id="L928">            return 0;</span>
+        }
+
+        public static int orderCountMaxValue()
+        {
+<span class="nc" id="L933">            return 65534;</span>
+        }
+
+        public AsksEncoder orderCount(final int value)
+        {
+<span class="fc" id="L938">            buffer.putShort(offset + 17, (short)value, BYTE_ORDER);</span>
+<span class="fc" id="L939">            return this;</span>
+        }
+
+    }
+
+    public String toString()
+    {
+<span class="nc bnc" id="L946" title="All 2 branches missed.">        if (null == buffer)</span>
+        {
+<span class="nc" id="L948">            return &quot;&quot;;</span>
+        }
+
+<span class="nc" id="L951">        return appendTo(new StringBuilder()).toString();</span>
+    }
+
+    public StringBuilder appendTo(final StringBuilder builder)
+    {
+<span class="nc bnc" id="L956" title="All 2 branches missed.">        if (null == buffer)</span>
+        {
+<span class="nc" id="L958">            return builder;</span>
+        }
+
+<span class="nc" id="L961">        final SnapshotFullRefreshDecoder decoder = new SnapshotFullRefreshDecoder();</span>
+<span class="nc" id="L962">        decoder.wrap(buffer, offset, BLOCK_LENGTH, SCHEMA_VERSION);</span>
+
+<span class="nc" id="L964">        return decoder.appendTo(builder);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

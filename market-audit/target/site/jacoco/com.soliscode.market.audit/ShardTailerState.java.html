@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ShardTailerState.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-audit</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.audit</a> &gt; <span class="el_source">ShardTailerState.java</span></div><h1>ShardTailerState.java</h1><pre class="source lang-java linenums">package com.soliscode.market.audit;
+
+/// Per-shard value holder for the round-robin loop in AuditEventConsumer.
+///
+/// `consecutiveCorrupt` is an `int[]` of length 1 rather
+/// than a plain `int` to allow mutation inside the record context
+/// without replacing the record reference.
+///
+/// Thread safety: all fields read/written by the `audit-consumer`
+/// thread only. The tailer is not thread-safe and must not be shared
+/// across threads.
+///
+/// In Topology A there are no shard tailers; this record is only used
+/// in Topology B/C. The `tailer` field holds an opaque Object
+/// reference to avoid a compile-time dependency on Chronicle Queue in this
+/// module — market-app casts it to ExcerptTailer when constructing the
+/// AuditEventConsumer.
+///
+/// @param shardId zero-based shard index
+/// @param tailer `ExcerptTailer` at runtime (opaque to avoid compile dep)
+/// @param watermark JDBC-backed watermark for this shard
+/// @param consecutiveCorrupt single-element mutable counter for corrupt frames
+@SuppressWarnings(&quot;ArrayRecordComponent&quot;) // consecutiveCorrupt is a single-element mutable counter
+<span class="fc" id="L24">public record ShardTailerState(</span>
+    int shardId,
+    Object tailer,
+    JdbcAuditEventLogWatermark watermark,
+    int[] consecutiveCorrupt
+) {}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketDataLeaseHolder.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">MarketDataLeaseHolder.java</span></div><h1>MarketDataLeaseHolder.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import com.soliscode.market.api.LeaseManager;
+
+/// Wraps LeaseManager with lease key 'market/market-data/lease'.
+///
+/// Heartbeats on a background thread. Exposes isHeld() and
+/// currentFencingToken() to gate acceptor startup and snapshot publishing.
+/// In Topology A, uses an InMemoryLeaseManager (always held).
+public class MarketDataLeaseHolder {
+
+    private final LeaseManager leaseManager;
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // lease key, used once typed-key API lands on LeaseManager
+    private final String leaseKey;
+
+    /// Creates a lease holder wrapping the given lease manager.
+    ///
+    /// @param leaseManagerArg the underlying lease manager
+<span class="fc" id="L19">    public MarketDataLeaseHolder(final LeaseManager leaseManagerArg) {</span>
+<span class="fc" id="L20">        this.leaseManager = leaseManagerArg;</span>
+<span class="fc" id="L21">        this.leaseKey = &quot;market/market-data/lease&quot;;</span>
+<span class="fc" id="L22">    }</span>
+
+    /// Returns true if this instance currently holds the market data lease.
+    ///
+    /// @return true if the lease is held
+    public boolean isHeld() {
+<span class="fc" id="L28">        return leaseManager.isHeld();</span>
+    }
+
+    /// Returns the current fencing token for lease-gated operations.
+    ///
+    /// @return the fencing token
+    public long currentFencingToken() {
+<span class="nc" id="L35">        return leaseManager.currentFencingToken();</span>
+    }
+
+    /// Releases the lease. Called during planned handoff.
+    public void release() {
+<span class="nc" id="L40">        leaseManager.release(leaseManager.currentFencingToken());</span>
+<span class="nc" id="L41">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

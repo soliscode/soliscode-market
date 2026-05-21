@@ -1,0 +1,200 @@
+market:
+  config:
+    source: YAML
+  topology: MULTI_PROCESS_LOCAL
+  transport:
+    type: SOCKET
+    inbound-queue-capacity: 128
+    outbound-queue-capacity: 64
+  persistence:
+    enabled: true
+    command-log-path: ${COMMAND_LOG_DIR:/tmp/market-test-commands}
+    event-log-path: ${EVENT_LOG_DIR:/tmp/market-test-events}
+    snapshot-path: ${SNAPSHOT_DIR:/tmp/market-test-snapshots}
+    snapshot-interval-seconds: 300
+  metrics:
+    enabled: false
+  matching:
+    thread-count: 1
+    order-state-pool-size: 1024
+    cancel-replace-priority: RESET_ON_ANY_CHANGE
+    self-match-prevention: CANCEL_BOTH
+    market-order-no-liquidity: CANCEL
+    market-order-price-protection: NONE
+    max-price-levels-per-instrument: 500
+    stop-trigger-mode: DEFERRED
+    stop-trigger-batch-size: 10
+    stop-cascade-depth-limit: 8
+    iceberg:
+      display-priority-rule: SAME_PRIORITY
+  pre-trade:
+    max-resting-orders: 512
+  market-data:
+    port: 0
+    depth: 5
+    io-threads: 1
+  order-entry:
+    port: 0
+  lease:
+    type: IN_MEMORY
+    ttl-seconds: 10
+    heartbeat-interval-seconds: 3
+  testing:
+    reset-enabled: true
+  admin:
+    enabled: true
+    command-rate-limit: 100
+  rate-limit:
+    enabled: false
+  risk:
+    max-net-long-position: 1000000
+    max-net-short-position: 1000000
+    max-gross-position: 2000000
+    max-daily-qty: 1000000
+    max-daily-notional: 10000000000000
+    max-open-exposure: 10000000000000
+    max-firm-open-exposure: 10000000000000
+    max-order-notional: 10000000000000
+  drop-copy:
+    enabled: true
+    port: 0
+    store-path: ${java.io.tmpdir}/market-test-dc-store
+  rfq:
+    enabled: true
+    max-concurrent-rfqs: 64
+    max-dealers: 16
+    quote-window:
+      timer-seconds: 2
+    quote-selection:
+      strategy: BEST_PRICE
+    anonymization:
+      strategy: ANONYMOUS
+    execution-mode: EXPLICIT
+    selection-timeout-seconds: 0
+    quote-type:
+      default: TRADEABLE
+    done-away-notification: true
+  eod:
+    output-dir: /tmp/market-eod-test
+    admin-cut-time: "23:59"
+    timezone: UTC
+  instruments:
+    - id: 1
+      symbol: AAPL
+      tick-size: 10000
+      min-price: 1
+      max-price: 10000000
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+    - id: 2
+      symbol: MSFT
+      tick-size: 10000
+      min-price: 1
+      max-price: 10000000
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: BOTH
+      rfq:
+        dealers:
+          - CLIENT2
+          - CLIENT3
+
+  # -----------------------------------------------------------------------
+  # Firm-nested session model
+  # -----------------------------------------------------------------------
+  firms:
+    - name: "Firm Alpha"
+      id: 1
+      smp-enabled: true
+      sessions:
+        - target-comp-id: TBCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: TBDCCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          session-type: DROP_COPY
+        - target-comp-id: TBDCCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          session-type: DROP_COPY
+    - name: "Firm Beta"
+      id: 2
+      sessions:
+        - target-comp-id: TBCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+    - name: "Firm Epsilon"
+      id: 5
+      sessions:
+        - target-comp-id: TBCLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+    - name: "CoD Test Firm"
+      id: 3
+      sessions:
+        - target-comp-id: TBCODCLIENT
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: TBCODCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: TBCODCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+    - name: "Firm Delta"
+      id: 4
+      sessions:
+        - target-comp-id: TBDUPCLIENT
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: TBDCCLIENT3
+          heartbeat-interval: 30
+          session-type: DROP_COPY
+
+  # Infrastructure sessions (no firm affiliation)
+  sessions:
+    acceptor-comp-id: TBMARKET
+    heartbeat-policy: SERVER_WINS
+    seq-num-reset-policy: CONTINUE
+    double-logon-policy: FORCE_LOGOUT_OLD
+    min-heartbeat-interval: 5
+    max-auth-failures: 5
+    auth-failure-window-seconds: 60
+    auth-lockout-seconds: 300
+    list:
+      - target-comp-id: TBMDCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+
+  quiescence:
+    min-quiet-seconds: 1
+    matching-recovery-timeout-seconds: 10
+    session-recovery-timeout-seconds: 10
+
+  session:
+    store-type: MEMORY
+    reference-price:
+      store-type: NONE
+
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+      - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
+  main:
+    allow-bean-definition-overriding: false
+  config:
+    import: classpath:application-features-full.yml

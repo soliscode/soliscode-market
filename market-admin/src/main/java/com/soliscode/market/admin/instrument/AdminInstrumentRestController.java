@@ -1,0 +1,396 @@
+package com.soliscode.market.admin.instrument;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import jakarta.servlet.http.HttpServletRequest;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.soliscode.market.admin.AdminApiKeyFilter;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.InstrumentUpdate;
+import com.soliscode.market.api.NewInstrumentRequest;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.TradingMode;
+
+/// REST endpoints for `InstrumentService` instrument CRUD. Feature 031 Phase 5.
+///
+/// Endpoints:
+/// - `POST   /admin/instruments`              — create instrument
+/// - `PATCH  /admin/instruments/{id}`         — partial update
+/// - `POST   /admin/instruments/{id}/halt`    — halt instrument
+/// - `POST   /admin/instruments/{id}/resume`  — resume halted instrument
+/// - `POST   /admin/instruments/{id}/suspend` — suspend instrument
+/// - `POST   /admin/instruments/{id}/unsuspend` — unsuspend instrument
+///
+/// Response codes:
+/// - 200 OK — applied
+/// - 400 BAD_REQUEST — malformed body, missing required field, validation failure
+/// - 403 FORBIDDEN — principal lacks the required role
+/// - 404 NOT_FOUND — unknown instrument id
+/// - 409 CONFLICT — duplicate id / symbol collision
+/// - 504 GATEWAY_TIMEOUT — broadcast publish did not complete
+@RestController
+@RequestMapping("/admin")
+public class AdminInstrumentRestController {
+
+    private static final Logger log = LoggerFactory.getLogger(
+            AdminInstrumentRestController.class);
+
+    private static final long DEFAULT_TIMEOUT_MS = 5_000L;
+
+    private final InstrumentService instrumentService;
+    private final long timeoutMs;
+
+    /// Creates the controller with default timeout.
+    ///
+    /// @param instrumentServiceArg the instrument entity service
+    public AdminInstrumentRestController(final InstrumentService instrumentServiceArg) {
+        this(instrumentServiceArg, DEFAULT_TIMEOUT_MS);
+    }
+
+    /// Creates the controller with an overridden timeout (tests).
+    ///
+    /// @param instrumentServiceArg the service
+    /// @param timeoutMsArg         completion timeout for each mutation
+    public AdminInstrumentRestController(final InstrumentService instrumentServiceArg, final long timeoutMsArg) {
+        this.instrumentService = instrumentServiceArg;
+        this.timeoutMs = timeoutMsArg;
+    }
+
+    // ------------------------------------------------------------------
+    // Instrument GET endpoints
+    // ------------------------------------------------------------------
+
+    /// Returns all instruments.
+    ///
+    /// @return 200 with `{"instruments": [...]}`
+    @GetMapping(value = "/instruments", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> listInstruments() {
+        return ResponseEntity.ok(Map.of("instruments", instrumentService.allInstruments()));
+    }
+
+    /// Returns a single instrument by id.
+    ///
+    /// @param id instrument id
+    /// @return 200 with the instrument, or 404 if unknown
+    @GetMapping(value = "/instruments/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> getInstrument(final @PathVariable("id") int id) {
+        return instrumentService.findInstrument(id)
+                .<ResponseEntity<?>>map(instr -> ResponseEntity.ok(Map.of("instrument", instr)))
+                .orElseGet(() -> ResponseEntity.status(404).body(
+                        Map.of("code", "NOT_FOUND", "reason", "unknown instrument " + id)));
+    }
+
+    // ------------------------------------------------------------------
+    // Instrument mutation endpoints
+    // ------------------------------------------------------------------
+
+    /// Create an instrument. Required body fields: `id`, `symbol`, `tickSize`, `lotSize`,
+    /// `tradingMode`. Optional fields default to 0 / false / null.
+    ///
+    /// @param body    JSON body
+    /// @param request HTTP request (for principal)
+    /// @return structured response
+    @PostMapping(value = "/instruments", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> createInstrument(final @RequestBody JsonNode body,
+                                              final HttpServletRequest request) {
+        Principal principal = resolvePrincipal(request);
+        if (body == null) {
+            return badRequest("MISSING_BODY", "request body is required");
+        }
+        String reason = extractReason(body);
+        if (reason == null) {
+            return badRequest("MISSING_REASON", "reason is mandatory for instrument mutations");
+        }
+        Integer id = body.hasNonNull("id") ? body.get("id").asInt() : null;
+        String symbol = body.hasNonNull("symbol") ? body.get("symbol").asText() : null;
+        if (id == null || symbol == null) {
+            return badRequest("MISSING_FIELD", "id and symbol are required");
+        }
+        Long tickSize = optLong(body, "tickSize");
+        Long lotSize  = optLong(body, "lotSize");
+        if (tickSize == null || lotSize == null) {
+            return badRequest("MISSING_FIELD", "tickSize and lotSize are required");
+        }
+        String tradingModeStr = optString(body, "tradingMode");
+        if (tradingModeStr == null) {
+            return badRequest("MISSING_FIELD", "tradingMode is required");
+        }
+        TradingMode tradingMode;
+        try {
+            tradingMode = TradingMode.valueOf(tradingModeStr);
+        } catch (IllegalArgumentException ex) {
+            return badRequest("INVALID", "unknown tradingMode: " + tradingModeStr);
+        }
+        long minPrice        = readLong(body, "minPrice");
+        long maxPrice        = readLong(body, "maxPrice");
+        long maxOrderSize    = readLong(body, "maxOrderSize");
+        long minQty          = readLong(body, "minQty");
+        long maxQty          = readLong(body, "maxQty");
+        boolean priceBandEnabled = body.hasNonNull("priceBandEnabled")
+                && body.get("priceBandEnabled").asBoolean();
+        String priceBandReference = optString(body, "priceBandReference");
+        int priceBandWidthBps = body.hasNonNull("priceBandWidthBps")
+                ? body.get("priceBandWidthBps").asInt() : 0;
+        long minDisplayQty   = readLong(body, "minDisplayQty");
+        String groupId       = optString(body, "groupId");
+        NewInstrumentRequest req;
+        try {
+            req = new NewInstrumentRequest(id, symbol, tickSize, minPrice, maxPrice, lotSize,
+                    maxOrderSize, tradingMode, minQty, maxQty,
+                    priceBandEnabled, priceBandReference, priceBandWidthBps, minDisplayQty,
+                    groupId);
+        } catch (IllegalArgumentException e) {
+            return badRequest("INVALID", e.getMessage() != null ? e.getMessage() : "invalid request");
+        }
+        CompletableFuture<Instrument> future =
+                instrumentService.createInstrument(req, principal, reason);
+        return awaitEntity(future, "instrument " + id);
+    }
+
+    /// Partial-update an instrument. All fields optional except `reason`.
+    ///
+    /// @param id      instrument id
+    /// @param body    JSON body
+    /// @param request HTTP request
+    /// @return structured response
+    @PatchMapping(value = "/instruments/{id}", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> updateInstrument(final @PathVariable("id") int id,
+                                              final @RequestBody JsonNode body,
+                                              final HttpServletRequest request) {
+        Principal principal = resolvePrincipal(request);
+        String reason = extractReason(body);
+        if (reason == null) {
+            return badRequest("MISSING_REASON", "reason is mandatory for instrument mutations");
+        }
+        Long tickSize        = optLong(body, "tickSize");
+        Long minPrice        = optLong(body, "minPrice");
+        Long maxPrice        = optLong(body, "maxPrice");
+        Long lotSize         = optLong(body, "lotSize");
+        Long maxOrderSize    = optLong(body, "maxOrderSize");
+        Long minQty          = optLong(body, "minQty");
+        Long maxQty          = optLong(body, "maxQty");
+        Long minDisplayQty   = optLong(body, "minDisplayQty");
+        Boolean priceBandEnabled = (body != null && body.hasNonNull("priceBandEnabled"))
+                ? body.get("priceBandEnabled").asBoolean() : null;
+        String priceBandReference = optString(body, "priceBandReference");
+        Integer priceBandWidthBps = body != null && body.hasNonNull("priceBandWidthBps")
+                ? body.get("priceBandWidthBps").asInt() : null;
+        TradingMode tradingMode = null;
+        String tradingModeStr = optString(body, "tradingMode");
+        if (tradingModeStr != null) {
+            try {
+                tradingMode = TradingMode.valueOf(tradingModeStr);
+            } catch (IllegalArgumentException ex) {
+                return badRequest("INVALID", "unknown tradingMode: " + tradingModeStr);
+            }
+        }
+        String groupId = optString(body, "groupId");
+        InstrumentUpdate update = new InstrumentUpdate(
+                tickSize, minPrice, maxPrice, lotSize, maxOrderSize, tradingMode,
+                minQty, maxQty, priceBandEnabled, priceBandReference, priceBandWidthBps,
+                minDisplayQty, groupId);
+        if (update.isEmpty()) {
+            return badRequest("EMPTY_UPDATE",
+                    "update body must include at least one field to change");
+        }
+        CompletableFuture<Instrument> future =
+                instrumentService.updateInstrument(id, update, principal, reason);
+        return awaitEntity(future, "instrument " + id);
+    }
+
+    /// Halt an instrument. Body: `{"reason": string}`.
+    ///
+    /// @param id      instrument id
+    /// @param body    JSON body
+    /// @param request HTTP request
+    /// @return structured response
+    @PostMapping(value = "/instruments/{id}/halt", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> haltInstrument(final @PathVariable("id") int id,
+                                            final @RequestBody JsonNode body,
+                                            final HttpServletRequest request) {
+        Principal principal = resolvePrincipal(request);
+        String reason = extractReason(body);
+        if (reason == null) {
+            return badRequest("MISSING_REASON", "reason is mandatory for instrument mutations");
+        }
+        return awaitVoid(instrumentService.haltInstrument(id, principal, reason),
+                "instrument " + id + " halted");
+    }
+
+    /// Resume a halted instrument. Body: `{"reason": string}`.
+    ///
+    /// @param id      instrument id
+    /// @param body    JSON body
+    /// @param request HTTP request
+    /// @return structured response
+    @PostMapping(value = "/instruments/{id}/resume", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> resumeInstrument(final @PathVariable("id") int id,
+                                              final @RequestBody JsonNode body,
+                                              final HttpServletRequest request) {
+        Principal principal = resolvePrincipal(request);
+        String reason = extractReason(body);
+        if (reason == null) {
+            return badRequest("MISSING_REASON", "reason is mandatory for instrument mutations");
+        }
+        return awaitVoid(instrumentService.resumeInstrument(id, principal, reason),
+                "instrument " + id + " resumed");
+    }
+
+    /// Suspend an instrument. Body: `{"reason": string}`.
+    ///
+    /// @param id      instrument id
+    /// @param body    JSON body
+    /// @param request HTTP request
+    /// @return structured response
+    @PostMapping(value = "/instruments/{id}/suspend", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> suspendInstrument(final @PathVariable("id") int id,
+                                               final @RequestBody JsonNode body,
+                                               final HttpServletRequest request) {
+        Principal principal = resolvePrincipal(request);
+        String reason = extractReason(body);
+        if (reason == null) {
+            return badRequest("MISSING_REASON", "reason is mandatory for instrument mutations");
+        }
+        return awaitVoid(instrumentService.suspendInstrument(id, principal, reason),
+                "instrument " + id + " suspended");
+    }
+
+    /// Unsuspend an instrument. Body: `{"reason": string}`.
+    ///
+    /// @param id      instrument id
+    /// @param body    JSON body
+    /// @param request HTTP request
+    /// @return structured response
+    @PostMapping(value = "/instruments/{id}/unsuspend",
+            consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> unsuspendInstrument(final @PathVariable("id") int id,
+                                                 final @RequestBody JsonNode body,
+                                                 final HttpServletRequest request) {
+        Principal principal = resolvePrincipal(request);
+        String reason = extractReason(body);
+        if (reason == null) {
+            return badRequest("MISSING_REASON", "reason is mandatory for instrument mutations");
+        }
+        return awaitVoid(instrumentService.unsuspendInstrument(id, principal, reason),
+                "instrument " + id + " unsuspended");
+    }
+
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+
+    private static Principal resolvePrincipal(final HttpServletRequest request) {
+        Object attr = request.getAttribute(AdminApiKeyFilter.REQUEST_ATTRIBUTE);
+        if (attr instanceof Principal p) {
+            return p;
+        }
+        return new Principal("anonymous", Set.of(), "rest:unauthenticated");
+    }
+
+    private static @Nullable String extractReason(final @Nullable JsonNode body) {
+        if (body == null || !body.hasNonNull("reason")) {
+            return null;
+        }
+        String reason = body.get("reason").asText();
+        return reason.isBlank() ? null : reason;
+    }
+
+    private static @Nullable String optString(final @Nullable JsonNode body, final String field) {
+        return body != null && body.hasNonNull(field) ? body.get(field).asText() : null;
+    }
+
+    private static @Nullable Long optLong(final @Nullable JsonNode body, final String field) {
+        return body != null && body.hasNonNull(field) ? body.get(field).asLong() : null;
+    }
+
+    private static long readLong(final JsonNode body, final String field) {
+        return body.hasNonNull(field) ? body.get(field).asLong() : 0L;
+    }
+
+    private static ResponseEntity<?> badRequest(final String code, final String reason) {
+        return ResponseEntity.badRequest().body(Map.of("code", code, "reason", reason));
+    }
+
+    private <T> ResponseEntity<?> awaitEntity(final CompletableFuture<T> future, final String label) {
+        try {
+            T entity = future.get(timeoutMs, TimeUnit.MILLISECONDS);
+            return ResponseEntity.ok(Map.of("code", "OK", "entity", entity));
+        } catch (ExecutionException ex) {
+            return translateFailure(ex.getCause(), label);
+        } catch (TimeoutException te) {
+            log.warn("admin.instrument.timeout label={}", label);
+            return ResponseEntity.status(504).body(Map.of(
+                    "code", "TIMEOUT",
+                    "reason", "mutation did not complete within " + timeoutMs + "ms"));
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return ResponseEntity.status(503).body(Map.of(
+                    "code", "INTERRUPTED",
+                    "reason", "request interrupted"));
+        }
+    }
+
+    private ResponseEntity<?> awaitVoid(final CompletableFuture<Void> future, final String message) {
+        try {
+            future.get(timeoutMs, TimeUnit.MILLISECONDS);
+            return ResponseEntity.ok(Map.of("code", "OK", "message", message));
+        } catch (ExecutionException ex) {
+            return translateFailure(ex.getCause(), message);
+        } catch (TimeoutException te) {
+            log.warn("admin.instrument.timeout message={}", message);
+            return ResponseEntity.status(504).body(Map.of(
+                    "code", "TIMEOUT",
+                    "reason", "mutation did not complete within " + timeoutMs + "ms"));
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return ResponseEntity.status(503).body(Map.of(
+                    "code", "INTERRUPTED",
+                    "reason", "request interrupted"));
+        }
+    }
+
+    private ResponseEntity<?> translateFailure(final @Nullable Throwable cause, final String label) {
+        if (cause instanceof IllegalStateException ise) {
+            String message = ise.getMessage() != null ? ise.getMessage() : "forbidden";
+            if (message.contains("lacks required role")) {
+                return ResponseEntity.status(403).body(
+                        Map.of("code", "FORBIDDEN", "reason", message));
+            }
+            return ResponseEntity.status(409).body(
+                    Map.of("code", "CONFLICT", "reason", message));
+        }
+        if (cause instanceof IllegalArgumentException iae) {
+            String message = iae.getMessage() != null ? iae.getMessage() : "invalid request";
+            if (message.startsWith("unknown instrument")) {
+                return ResponseEntity.status(404).body(
+                        Map.of("code", "NOT_FOUND", "reason", message));
+            }
+            return ResponseEntity.badRequest().body(
+                    Map.of("code", "INVALID", "reason", message));
+        }
+        log.error("admin.instrument.mutation-failed label={}", label, cause);
+        return ResponseEntity.status(500).body(Map.of(
+                "code", "INTERNAL",
+                "reason", cause != null ? cause.getMessage() : "unknown error"));
+    }
+}

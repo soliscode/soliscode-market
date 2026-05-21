@@ -1,0 +1,51 @@
+package com.soliscode.market.marketdata;
+
+import org.jctools.queues.SpscArrayQueue;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/// Dedicated thread draining the SPSC queue between the market-data thread and BatchingTimeSeriesSink.
+///
+/// Delegates batch writes to the wrapped sink.
+public class SinkThread implements Runnable {
+
+    @SuppressWarnings("UnusedVariable") // logger reserved for sink-error reporting
+    private static final Logger log = LoggerFactory.getLogger(SinkThread.class);
+
+    private final SpscArrayQueue<MarketDataPoint> queue;
+    private final BatchingTimeSeriesSink sink;
+    private volatile boolean running = true;
+
+    /// Creates a sink thread draining the given queue into the sink.
+    ///
+    /// @param queueArg the SPSC queue to drain
+    /// @param sinkArg the batching sink to write to
+    public SinkThread(final SpscArrayQueue<MarketDataPoint> queueArg, final BatchingTimeSeriesSink sinkArg) {
+        this.queue = queueArg;
+        this.sink = sinkArg;
+    }
+
+    @Override
+    public void run() {
+        while (running) {
+            MarketDataPoint point = queue.poll();
+            if (point != null) {
+                sink.accept(point);
+            } else {
+                Thread.onSpinWait();
+            }
+        }
+        // Drain remaining on shutdown
+        MarketDataPoint point;
+        while ((point = queue.poll())
+            != null) {
+            sink.accept(point);
+        }
+        sink.close();
+    }
+
+    /// Signals this thread to stop after draining remaining items.
+    public void stop() {
+        running = false;
+    }
+}

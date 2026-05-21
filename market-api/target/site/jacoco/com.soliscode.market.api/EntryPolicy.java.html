@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>EntryPolicy.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">EntryPolicy.java</span></div><h1>EntryPolicy.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+/// Venue-wide policy controlling whether auction-only order types
+/// (MOO, LOO, MOC, LOC) can be submitted outside their auction window.
+///
+/// Configured via `market.matching.auction.entry-policy`.
+/// See Feature 035 design and ADR 018.
+<span class="fc" id="L8">public enum EntryPolicy {</span>
+<span class="fc" id="L9">    /// Equities-style. Auction-only orders are accepted only during the</span>
+    /// permitted phase (PRE_OPEN/OPENING_AUCTION-COLLECTING for opening,
+    /// PRE_CLOSE/CLOSING_AUCTION-COLLECTING for closing). Submissions
+    /// outside the window are rejected with OrdRejReason=4.
+<span class="fc" id="L13">    STRICT,</span>
+<span class="fc" id="L14">    /// Futures-style. Auction-only orders are accepted at any time during</span>
+    /// the trading day and held in AuctionPendingQueue until the relevant
+    /// cross. Unfilled residuals after the cross expire with ExecType=Expired.
+<span class="fc" id="L17">    STAGED</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,87 @@
+package com.soliscode.market.orchestrator.audit;
+
+import java.util.Map;
+
+import org.jspecify.annotations.Nullable;
+
+/// Orchestrator audit record per Rule AUD-1/2/3.
+///
+/// Persisted to (a) the matching command log via the `AUDIT_EVENT` admin
+/// command type and (b) the orchestrator's local Chronicle Queue at
+/// `/var/lib/market/orchestrator/audit/`. The etcd mirror at
+/// `/market/orchestrator/audit-mirror/<timestamp-uuid>` provides
+/// cross-process visibility but is **not** the source of truth — that's
+/// the matching command log + local CQ pair.
+///
+/// @param recordId stable id (typically `epochMillis-uuid`)
+/// @param eventType operational event category
+/// @param operatorOrPolicy identity of the actor — operator name when
+///   originating from CLI/REST, policy-component identifier when from a
+///   failure detector / load balancer / engine pool manager
+/// @param preconditionSnapshot key→value snapshot of preconditions the
+///   orchestrator checked before acting (Rule AUD-3)
+/// @param actionDescription human-readable description of what was
+///   attempted
+/// @param outcome final outcome (`OK`, `FAILED`, `ABORTED`)
+/// @param errorMessage failure detail when outcome != OK
+/// @param atEpochMillis wall-clock timestamp
+public record AuditRecord(
+    String recordId,
+    EventType eventType,
+    String operatorOrPolicy,
+    Map<String, String> preconditionSnapshot,
+    String actionDescription,
+    Outcome outcome,
+    @Nullable String errorMessage,
+    long atEpochMillis
+) {
+    public AuditRecord {
+        if (recordId == null || recordId.isBlank()) {
+            throw new IllegalArgumentException("recordId required");
+        }
+        if (eventType == null) {
+            throw new IllegalArgumentException("eventType required");
+        }
+        if (operatorOrPolicy == null || operatorOrPolicy.isBlank()) {
+            throw new IllegalArgumentException("operatorOrPolicy required");
+        }
+        if (actionDescription == null || actionDescription.isBlank()) {
+            throw new IllegalArgumentException("actionDescription required");
+        }
+        if (outcome == null) {
+            throw new IllegalArgumentException("outcome required");
+        }
+        preconditionSnapshot = preconditionSnapshot == null
+            ? Map.of() : Map.copyOf(preconditionSnapshot);
+    }
+
+    public enum EventType {
+        DEPLOY_STARTED,
+        DEPLOY_ADVANCED,
+        DEPLOY_COMPLETED,
+        DEPLOY_ABORTED,
+        DEPLOY_ROLLED_BACK,
+        FAILOVER_INITIATED,
+        FAILOVER_COMPLETED,
+        MIGRATION_INITIATED,
+        MIGRATION_COMPLETED,
+        MIGRATION_ABORTED,
+        KILL_SWITCH_INVOKED,
+        HALT_INVOKED,
+        PHASE_TRANSITION,
+        EOD_RESET_STARTED,
+        EOD_RESET_COMPLETED,
+        COORDINATOR_LEASE_ACQUIRED,
+        COORDINATOR_LEASE_LOST,
+        QUORUM_LOST,
+        QUORUM_RESTORED,
+        CIRCUIT_OPEN,
+        AUDIT_BACKPRESSURE
+    }
+
+    public enum Outcome {
+        OK,
+        FAILED,
+        ABORTED
+    }
+}

@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MembershipServiceEntitlements.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.sbe</a> &gt; <span class="el_source">MembershipServiceEntitlements.java</span></div><h1>MembershipServiceEntitlements.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata.sbe;
+
+import java.util.Optional;
+import java.util.Set;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.MembershipService;
+import com.soliscode.market.api.Session;
+
+/// Production wiring for {@link FixControlPlane.Entitlements} that delegates
+/// to {@link MembershipService}. Replaces the permissive
+/// {@link FixControlPlane.Entitlements#ALLOW_ALL} default in deployments where
+/// firm/session entitlements are configured (T-0103, F-037 Phase 1 follow-up).
+///
+/// **Deny rules** — `isAuthorised` returns `false` when:
+/// 1. The `sessionId` string cannot be parsed (malformed FIX session id).
+/// 2. No `Session` is registered under the parsed `(sender, target)` pair.
+/// 3. The session is soft-removed (`Session.removed() == true`).
+/// 4. The owning firm is unknown or suspended.
+/// 5. The session has a non-empty `allowedInstrumentIds` set that does not
+///    contain the requested instrument.
+///
+/// An empty `allowedInstrumentIds` set means &quot;all instruments allowed&quot;
+/// (matches the existing `Session` contract and Feature 026 semantics).
+///
+/// **Session id format.** Parses QuickFIX/J's
+/// `SessionID.toString()` shape — `BeginString:SenderCompID-&gt;TargetCompID`,
+/// with optional `/SubID/LocationID` suffixes on either side. SubID and
+/// LocationID are stripped before the lookup because
+/// {@link MembershipService#findSession(String, String)} keys on the bare
+/// CompID pair.
+///
+/// **Threading.** All reads delegate to `MembershipService`, which guarantees
+/// lock-free thread-safe reads. This adapter holds no mutable state.
+public final class MembershipServiceEntitlements
+        implements FixControlPlane.Entitlements {
+
+<span class="fc" id="L42">    private static final Logger log =</span>
+<span class="fc" id="L43">            LoggerFactory.getLogger(MembershipServiceEntitlements.class);</span>
+
+    private final MembershipService membership;
+
+    /// Constructs the adapter.
+    ///
+    /// @param membershipArg the membership service to delegate to
+<span class="fc" id="L50">    public MembershipServiceEntitlements(final MembershipService membershipArg) {</span>
+<span class="fc" id="L51">        this.membership = membershipArg;</span>
+<span class="fc" id="L52">    }</span>
+
+    @Override
+    public boolean isAuthorised(final String sessionId, final int instrumentId) {
+<span class="fc" id="L56">        SessionKey key = parseSessionId(sessionId);</span>
+<span class="fc bfc" id="L57" title="All 2 branches covered.">        if (key == null) {</span>
+<span class="fc" id="L58">            log.debug(&quot;entitlements deny (unparseable sessionId): {}&quot;, sessionId);</span>
+<span class="fc" id="L59">            return false;</span>
+        }
+<span class="fc" id="L61">        Optional&lt;Session&gt; sessionOpt =</span>
+<span class="fc" id="L62">                membership.findSession(key.senderCompId(), key.targetCompId());</span>
+<span class="fc bfc" id="L63" title="All 2 branches covered.">        if (sessionOpt.isEmpty()) {</span>
+<span class="fc" id="L64">            log.debug(&quot;entitlements deny (unknown session): sender={} target={}&quot;,</span>
+<span class="fc" id="L65">                    key.senderCompId(), key.targetCompId());</span>
+<span class="fc" id="L66">            return false;</span>
+        }
+<span class="fc" id="L68">        Session session = sessionOpt.get();</span>
+<span class="fc bfc" id="L69" title="All 2 branches covered.">        if (session.removed()) {</span>
+<span class="fc" id="L70">            log.debug(&quot;entitlements deny (removed session): {}&quot;, sessionId);</span>
+<span class="fc" id="L71">            return false;</span>
+        }
+<span class="fc" id="L73">        Optional&lt;Firm&gt; firmOpt = membership.findFirm(session.firmId());</span>
+<span class="fc bfc" id="L74" title="All 2 branches covered.">        if (firmOpt.isEmpty()) {</span>
+<span class="fc" id="L75">            log.debug(&quot;entitlements deny (unknown firm): sessionId={} firmId={}&quot;,</span>
+<span class="fc" id="L76">                    sessionId, session.firmId());</span>
+<span class="fc" id="L77">            return false;</span>
+        }
+<span class="fc bfc" id="L79" title="All 2 branches covered.">        if (firmOpt.get().suspended()) {</span>
+<span class="fc" id="L80">            log.debug(&quot;entitlements deny (firm suspended): sessionId={} firmId={}&quot;,</span>
+<span class="fc" id="L81">                    sessionId, session.firmId());</span>
+<span class="fc" id="L82">            return false;</span>
+        }
+<span class="fc" id="L84">        Set&lt;Integer&gt; allowed = session.allowedInstrumentIds();</span>
+<span class="fc bfc" id="L85" title="All 4 branches covered.">        if (!allowed.isEmpty() &amp;&amp; !allowed.contains(instrumentId)) {</span>
+<span class="fc" id="L86">            log.debug(&quot;entitlements deny (instrument not in allow-list): &quot;</span>
+                            + &quot;sessionId={} instrumentId={}&quot;,
+<span class="fc" id="L88">                    sessionId, instrumentId);</span>
+<span class="fc" id="L89">            return false;</span>
+        }
+<span class="fc" id="L91">        return true;</span>
+    }
+
+    /// Parses a FIX SessionID string in QuickFIX/J's
+    /// `BeginString:Sender[/SubID][/Loc]-&gt;Target[/SubID][/Loc]` format.
+    /// Returns `null` if the string is not in the expected shape, or if
+    /// either CompID is empty after stripping. The `BeginString` is ignored
+    /// — `MembershipService.findSession` keys on `(senderCompId, targetCompId)`.
+    ///
+    /// Package-private for direct unit-test coverage of the parser.
+    ///
+    /// @param sessionId the session id string
+    /// @return the parsed key, or null if unparseable
+    static @Nullable SessionKey parseSessionId(final String sessionId) {
+<span class="pc bpc" id="L105" title="1 of 4 branches missed.">        if (sessionId == null || sessionId.isEmpty()) {</span>
+<span class="fc" id="L106">            return null;</span>
+        }
+<span class="fc" id="L108">        int arrow = sessionId.indexOf(&quot;-&gt;&quot;);</span>
+<span class="fc bfc" id="L109" title="All 2 branches covered.">        if (arrow &lt; 0) {</span>
+<span class="fc" id="L110">            return null;</span>
+        }
+<span class="fc" id="L112">        int colon = sessionId.lastIndexOf(':', arrow);</span>
+<span class="fc bfc" id="L113" title="All 2 branches covered.">        String senderSide = colon &lt; 0</span>
+<span class="fc" id="L114">                ? sessionId.substring(0, arrow)</span>
+<span class="fc" id="L115">                : sessionId.substring(colon + 1, arrow);</span>
+<span class="fc" id="L116">        String targetSide = sessionId.substring(arrow + 2);</span>
+<span class="fc" id="L117">        String sender = stripQualifiers(senderSide);</span>
+<span class="fc" id="L118">        String target = stripQualifiers(targetSide);</span>
+<span class="fc bfc" id="L119" title="All 4 branches covered.">        if (sender.isEmpty() || target.isEmpty()) {</span>
+<span class="fc" id="L120">            return null;</span>
+        }
+<span class="fc" id="L122">        return new SessionKey(sender, target);</span>
+    }
+
+    private static String stripQualifiers(final String compIdAndQualifiers) {
+<span class="fc" id="L126">        int slash = compIdAndQualifiers.indexOf('/');</span>
+<span class="fc bfc" id="L127" title="All 2 branches covered.">        return slash &lt; 0 ? compIdAndQualifiers : compIdAndQualifiers.substring(0, slash);</span>
+    }
+
+    /// Parsed `(senderCompId, targetCompId)` key used to look up a
+    /// `Session` in `MembershipService`.
+<span class="fc" id="L132">    record SessionKey(String senderCompId, String targetCompId) { }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

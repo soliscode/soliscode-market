@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SinkThread.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">SinkThread.java</span></div><h1>SinkThread.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import org.jctools.queues.SpscArrayQueue;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/// Dedicated thread draining the SPSC queue between the market-data thread and BatchingTimeSeriesSink.
+///
+/// Delegates batch writes to the wrapped sink.
+public class SinkThread implements Runnable {
+
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // logger reserved for sink-error reporting
+<span class="nc" id="L13">    private static final Logger log = LoggerFactory.getLogger(SinkThread.class);</span>
+
+    private final SpscArrayQueue&lt;MarketDataPoint&gt; queue;
+    private final BatchingTimeSeriesSink sink;
+<span class="nc" id="L17">    private volatile boolean running = true;</span>
+
+    /// Creates a sink thread draining the given queue into the sink.
+    ///
+    /// @param queueArg the SPSC queue to drain
+    /// @param sinkArg the batching sink to write to
+<span class="nc" id="L23">    public SinkThread(final SpscArrayQueue&lt;MarketDataPoint&gt; queueArg, final BatchingTimeSeriesSink sinkArg) {</span>
+<span class="nc" id="L24">        this.queue = queueArg;</span>
+<span class="nc" id="L25">        this.sink = sinkArg;</span>
+<span class="nc" id="L26">    }</span>
+
+    @Override
+    public void run() {
+<span class="nc bnc" id="L30" title="All 2 branches missed.">        while (running) {</span>
+<span class="nc" id="L31">            MarketDataPoint point = queue.poll();</span>
+<span class="nc bnc" id="L32" title="All 2 branches missed.">            if (point != null) {</span>
+<span class="nc" id="L33">                sink.accept(point);</span>
+            } else {
+<span class="nc" id="L35">                Thread.onSpinWait();</span>
+            }
+<span class="nc" id="L37">        }</span>
+        // Drain remaining on shutdown
+        MarketDataPoint point;
+<span class="nc bnc" id="L40" title="All 2 branches missed.">        while ((point = queue.poll())</span>
+            != null) {
+<span class="nc" id="L42">            sink.accept(point);</span>
+        }
+<span class="nc" id="L44">        sink.close();</span>
+<span class="nc" id="L45">    }</span>
+
+    /// Signals this thread to stop after draining remaining items.
+    public void stop() {
+<span class="nc" id="L49">        running = false;</span>
+<span class="nc" id="L50">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

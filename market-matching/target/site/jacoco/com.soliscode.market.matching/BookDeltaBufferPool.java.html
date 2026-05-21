@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>BookDeltaBufferPool.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-matching</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.matching</a> &gt; <span class="el_source">BookDeltaBufferPool.java</span></div><h1>BookDeltaBufferPool.java</h1><pre class="source lang-java linenums">package com.soliscode.market.matching;
+
+import org.jctools.queues.SpscArrayQueue;
+
+/// Per-instrument pool of pre-allocated `MutableBookDelta` instances.
+///
+/// Independent of `BookChangedBufferPool` so that pool exhaustion on one event
+/// type cannot starve the other. Mirrors the `BookChangedBufferPool` protocol:
+/// the matching thread claims a buffer via `claim()`, populates it, enqueues it
+/// through the matching → market-data transport, and the consumer returns it
+/// via `release()`.
+///
+/// Thread safety: `SpscArrayQueue` — single producer (market-data consumer
+/// returning buffers), single consumer (matching thread claiming buffers).
+public final class BookDeltaBufferPool {
+
+    private final SpscArrayQueue&lt;MutableBookDelta&gt; freeQueue;
+
+    /// Creates a pool of `MutableBookDelta` instances.
+    ///
+    /// @param poolSize number of buffers to pre-allocate
+    /// @param maxDeltaEntries maximum level-change entries per buffer
+    /// @param orderCountEnabled whether to reserve space for `NumberOfOrders` per entry
+    public BookDeltaBufferPool(final int poolSize, final int maxDeltaEntries,
+<span class="fc" id="L25">                               final boolean orderCountEnabled) {</span>
+<span class="fc bfc" id="L26" title="All 2 branches covered.">        if (poolSize &lt;= 0) {</span>
+<span class="fc" id="L27">            throw new IllegalArgumentException(&quot;poolSize must be positive: &quot; + poolSize);</span>
+        }
+<span class="fc" id="L29">        this.freeQueue = new SpscArrayQueue&lt;&gt;(poolSize + 1);</span>
+<span class="fc bfc" id="L30" title="All 2 branches covered.">        for (int i = 0; i &lt; poolSize; i++) {</span>
+<span class="fc" id="L31">            freeQueue.offer(new MutableBookDelta(maxDeltaEntries, orderCountEnabled));</span>
+        }
+<span class="fc" id="L33">    }</span>
+
+    /// Claims a `MutableBookDelta` from the pool.
+    ///
+    /// @return a buffer, or `null` if none are available
+    public MutableBookDelta claim() {
+<span class="fc" id="L39">        MutableBookDelta delta = freeQueue.poll();</span>
+<span class="fc bfc" id="L40" title="All 2 branches covered.">        if (delta != null) {</span>
+<span class="fc" id="L41">            delta.reset();</span>
+        }
+<span class="fc" id="L43">        return delta;</span>
+    }
+
+    /// Returns a buffer to the pool after the consumer has finished reading it.
+    ///
+    /// @param delta the buffer to return
+    public void release(final MutableBookDelta delta) {
+<span class="fc" id="L50">        freeQueue.offer(delta);</span>
+<span class="fc" id="L51">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

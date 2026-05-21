@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>JdbcAuditEventLogWatermark.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-audit</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.audit</a> &gt; <span class="el_source">JdbcAuditEventLogWatermark.java</span></div><h1>JdbcAuditEventLogWatermark.java</h1><pre class="source lang-java linenums">package com.soliscode.market.audit;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+
+import javax.sql.DataSource;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/// JDBC-backed watermark persistence for Topology B/C.
+///
+/// Stores the watermark position in the `audit_watermarks` PostgreSQL
+/// table transactionally alongside the trade record INSERT. This guarantees
+/// that a crash between the trade record write and the watermark update cannot
+/// occur — both succeed or both roll back together (AC-AU-03).
+///
+/// On construction, reads the current watermark from the database. Returns
+/// -1 if no row exists (new shard or first start — catch-up begins from
+/// position 0).
+///
+/// Thread safety: accessed from the single `audit-consumer` thread
+/// only. No synchronisation is required.
+///
+/// `.advance(long)` updates in-memory state only. The physical write
+/// is performed by `.persistInTransaction(Connection)` which must be
+/// called within the open JDBC connection used for the trade record INSERT.
+/// `.flush()` is a no-op because the watermark is always written
+/// transactionally.
+public class JdbcAuditEventLogWatermark implements AuditEventLogWatermark {
+
+<span class="fc" id="L34">    private static final Logger log = LoggerFactory.getLogger(JdbcAuditEventLogWatermark.class);</span>
+
+    private final DataSource dataSource;
+    private final int shardId;
+    private long currentPosition;
+
+    /// Creates a JDBC-backed watermark for the given shard.
+    ///
+    /// @param dataSourceArg connection pool for watermark reads/writes
+    /// @param shardIdArg zero-based shard index
+<span class="fc" id="L44">    public JdbcAuditEventLogWatermark(final DataSource dataSourceArg, final int shardIdArg) {</span>
+<span class="fc" id="L45">        this.dataSource = dataSourceArg;</span>
+<span class="fc" id="L46">        this.shardId = shardIdArg;</span>
+<span class="fc" id="L47">        this.currentPosition = loadFromDb();</span>
+<span class="fc" id="L48">    }</span>
+
+    @Override
+    public long lastCommittedPosition() {
+<span class="fc" id="L52">        return currentPosition;</span>
+    }
+
+    @Override
+    public void advance(final long position) {
+<span class="fc bfc" id="L57" title="All 2 branches covered.">        if (position &lt;= currentPosition) {</span>
+<span class="fc" id="L58">            throw new IllegalArgumentException(</span>
+                &quot;Watermark must advance: current=&quot; + currentPosition + &quot;, requested=&quot; + position);
+        }
+<span class="fc" id="L61">        currentPosition = position;</span>
+        // Physical write happens in persistInTransaction(conn) — called from within
+        // the open JDBC transaction in AuditEventConsumer.processEventTransactionally.
+<span class="fc" id="L64">    }</span>
+
+    /// Writes the watermark update into an already-open JDBC connection.
+    ///
+    /// Must be called from within an active JDBC transaction (autoCommit=false)
+    /// by `AuditEventConsumer.processEventTransactionally`. The connection
+    /// is owned and committed by the caller.
+    ///
+    /// @param conn an open JDBC connection with autoCommit=false
+    /// @throws SQLException on JDBC error
+    public void persistInTransaction(final Connection conn) throws SQLException {
+<span class="nc" id="L75">        try (PreparedStatement ps = conn.prepareStatement(</span>
+                &quot;INSERT INTO audit_watermarks (shard_id, position, updated_at) VALUES (?, ?, now()) &quot; +
+                &quot;ON CONFLICT (shard_id) DO UPDATE SET position = ?, updated_at = now()&quot;)) {
+<span class="nc" id="L78">            ps.setInt(1, shardId);</span>
+<span class="nc" id="L79">            ps.setLong(2, currentPosition);</span>
+<span class="nc" id="L80">            ps.setLong(3, currentPosition);</span>
+<span class="nc" id="L81">            ps.executeUpdate();</span>
+        }
+<span class="nc" id="L83">    }</span>
+
+    /// No-op: watermark is written transactionally with the trade record.
+    @Override
+<span class="nc" id="L87">    public void flush() { /* no-op */ }</span>
+
+    private long loadFromDb() {
+<span class="fc" id="L90">        try (Connection conn = dataSource.getConnection();</span>
+<span class="fc" id="L91">             PreparedStatement ps = conn.prepareStatement(</span>
+                     &quot;SELECT position FROM audit_watermarks WHERE shard_id = ?&quot;)) {
+<span class="fc" id="L93">            ps.setInt(1, shardId);</span>
+<span class="fc" id="L94">            try (ResultSet rs = ps.executeQuery()) {</span>
+<span class="fc bfc" id="L95" title="All 2 branches covered.">                if (rs.next()) {</span>
+<span class="fc" id="L96">                    return rs.getLong(1);</span>
+                }
+<span class="pc bpc" id="L98" title="1 of 2 branches missed.">            }</span>
+<span class="pc bpc" id="L99" title="2 of 4 branches missed.">        } catch (SQLException e) {</span>
+<span class="nc" id="L100">            log.warn(&quot;Failed to load watermark from DB for shard {}: {}&quot;, shardId, e.getMessage());</span>
+<span class="fc" id="L101">        }</span>
+<span class="fc" id="L102">        return -1L;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

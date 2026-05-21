@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AuctionSubPhase.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">AuctionSubPhase.java</span></div><h1>AuctionSubPhase.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+import org.jspecify.annotations.Nullable;
+
+/// Discriminates phases within OPENING_AUCTION, INTRADAY_AUCTION, and CLOSING_AUCTION states.
+/// Feature 016.
+<span class="nc" id="L7">public enum AuctionSubPhase {</span>
+<span class="nc" id="L8">    /// Order collection phase: the book is open for order submission.</span>
+<span class="nc" id="L9">    COLLECTING,</span>
+<span class="nc" id="L10">    /// Uncrossing phase: the auction price is being computed and fills applied.</span>
+<span class="nc" id="L11">    UNCROSSING,</span>
+<span class="nc" id="L12">    /// Not in an auction state; sub-phase is irrelevant.</span>
+<span class="nc" id="L13">    NONE;</span>
+
+    /// Stable wire encoding of this sub-phase. Used by the scheduler signal
+    /// that carries an `AuctionSubPhase` payload via the `STATE_TRANSITION`
+    /// command (encoded as `wireValue() + 1` so `0` reserves &quot;not set&quot;).
+    ///
+    /// @return wire value in `[0, 2]`
+    public int wireValue() {
+<span class="nc bnc" id="L21" title="All 3 branches missed.">        return switch (this) {</span>
+<span class="nc" id="L22">            case COLLECTING -&gt; 0;</span>
+<span class="nc" id="L23">            case UNCROSSING -&gt; 1;</span>
+<span class="nc" id="L24">            case NONE       -&gt; 2;</span>
+        };
+    }
+
+    /// Inverse of [#wireValue]. Returns `null` when the wire value does
+    /// not correspond to any sub-phase.
+    ///
+    /// @param wire wire value previously produced by [#wireValue]
+    /// @return matching sub-phase, or `null` if unrecognised
+    public static @Nullable AuctionSubPhase fromWireValue(final int wire) {
+<span class="nc bnc" id="L34" title="All 4 branches missed.">        return switch (wire) {</span>
+<span class="nc" id="L35">            case 0 -&gt; COLLECTING;</span>
+<span class="nc" id="L36">            case 1 -&gt; UNCROSSING;</span>
+<span class="nc" id="L37">            case 2 -&gt; NONE;</span>
+<span class="nc" id="L38">            default -&gt; null;</span>
+        };
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

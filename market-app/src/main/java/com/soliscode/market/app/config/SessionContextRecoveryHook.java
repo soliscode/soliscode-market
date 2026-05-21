@@ -1,0 +1,89 @@
+package com.soliscode.market.app.config;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.session.EventLogCatchUpReader;
+import com.soliscode.market.session.MarketAcceptor;
+import com.soliscode.market.session.OrderContextLogWriter;
+import com.soliscode.market.session.OrderContextStore;
+
+/// Drives the cross-process restart recovery sequence: replays
+/// the durable `OrderContextStore` log to rebuild session-side
+/// state, then runs `EventLogCatchUpReader.catchUp()` to bring
+/// fill tracking forward from the watermark. Beans depending on
+/// the session-side recovery being complete declare
+/// `@DependsOn("sessionContextRecoveryHook")` so Spring
+/// constructs this hook (and runs the replay sequence in its
+/// constructor) before they are instantiated.
+///
+/// When `market.persistence.enabled=false` the writer and
+/// catch-up reader beans do not exist; the hook is constructed
+/// with both null and is a no-op so `@DependsOn` callers do not
+/// need to know whether persistence is enabled.
+///
+/// Ordering rationale (persistence-enabled case):
+///   1. `OrderContextStore.replay()` — rebuild full session-side
+///      context state (including senderCompID per F-035 / T1-5)
+///      from the durable PUT/REMOVE/UPDATE_CLORDID log. The
+///      writer itself is attached upstream by
+///      `PersistenceConfiguration.orderContextLogWriter` so the
+///      `OrderContextLogWriter` parameter on this hook is used
+///      only as a presence signal indicating persistence is
+///      enabled.
+///   2. `EventLogCatchUpReader.catchUp()` — scan the matching
+///      event log from the watermark forward and apply fills
+///      against the now-populated contexts.
+///
+/// See ADR 020 (`docs/system-design/system/decisions/020-ownership-identity-across-restart.md`).
+public final class SessionContextRecoveryHook {
+
+    private static final Logger log = LoggerFactory.getLogger(SessionContextRecoveryHook.class);
+
+    private final boolean persistenceEnabled;
+
+    /// Runs the session-side recovery sequence when both writer
+    /// (presence signal — actual `setLogWriter` is upstream) and
+    /// reader are present, otherwise no-ops.
+    ///
+    /// @param store           the session-layer order context store
+    /// @param writer          durable Chronicle-Queue-backed writer (null when persistence disabled)
+    /// @param eventLogCatchUp matching event-log catch-up reader (null when persistence disabled)
+    public SessionContextRecoveryHook(
+            final OrderContextStore store,
+            final @Nullable OrderContextLogWriter writer,
+            final @Nullable EventLogCatchUpReader eventLogCatchUp,
+            final @Nullable MarketAcceptor marketAcceptor) {
+        this.persistenceEnabled = (writer != null && eventLogCatchUp != null);
+        if (writer != null && eventLogCatchUp != null) {
+            store.replay();
+            log.info("OrderContextStore replay complete: size={}", store.size());
+            EventLogCatchUpReader.CatchUpResult result = eventLogCatchUp.catchUp();
+            log.info("EventLog catch-up complete: events={}, highWatermark={}",
+                    result.eventCount(), result.highWatermark());
+        } else {
+            log.info("Session context recovery hook: persistence disabled, skipping replay");
+        }
+        // Recovery is complete once replay+catch-up finish (persistence
+        // enabled) or trivially when there is nothing to replay (disabled).
+        // In Topology A the acceptor initialises this flag to true at
+        // construction; here we flip it for B/C deployments where the
+        // session JVM otherwise rejects FIX logons with
+        // "Recovery in progress". `marketAcceptor` is null on the
+        // matching-only profile narrowing — in that case there is no
+        // FIX listener to unblock.
+        if (marketAcceptor != null) {
+            marketAcceptor.setRecoveryComplete();
+            log.info("MarketAcceptor recovery flag set; FIX logons now accepted");
+        }
+    }
+
+    /// Whether the recovery sequence ran (true iff both writer and reader were present).
+    /// Visible for the wiring smoke test.
+    ///
+    /// @return `true` when persistence was enabled at construction time
+    public boolean persistenceEnabled() {
+        return persistenceEnabled;
+    }
+}

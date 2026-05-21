@@ -1,0 +1,225 @@
+package com.soliscode.market.rfq;
+
+import java.util.Map;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.QuoteWindowStrategy;
+import com.soliscode.market.api.RfqSessionState;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+@Tag("unit")
+class RfqProcessorTest {
+
+    private static final long RFQ_ID = 10L;
+    private static final int REQUESTER = 1;
+    private static final int DEALER_A = 2;
+    private static final int DEALER_B = 3;
+    private static final int INSTRUMENT_ID = 42;
+    private static final long QUANTITY = 1000L;
+    private static final long QUOTE_ID_A = 100L;
+    private static final long QUOTE_ID_B = 101L;
+
+    private RfqProcessor processor;
+    private RfqEngineTestSupport.CapturingRfqEventPublisher publisher;
+    private DealerRouter dealerRouter;
+    private QuoteWindowManager windowManager;
+
+    @BeforeEach
+    void setUp() {
+        publisher = new RfqEngineTestSupport.CapturingRfqEventPublisher();
+        processor = new RfqProcessor(8, new QuoteTypeEnforcer(false, 1));
+        dealerRouter = new DealerRouter(Map.of(), new int[]{DEALER_A, DEALER_B});
+
+        QuoteWindowStrategy neverCloseStrategy = mock(QuoteWindowStrategy.class);
+        when(neverCloseStrategy.onRfqOpened(RFQ_ID, INSTRUMENT_ID, 0)).thenReturn(Long.MAX_VALUE);
+        when(neverCloseStrategy.onQuoteReceived(RFQ_ID, 1)).thenReturn(false);
+        when(neverCloseStrategy.onQuoteReceived(RFQ_ID, 2)).thenReturn(false);
+
+        RfqTimerCommandPublisher timerPub = mock(RfqTimerCommandPublisher.class);
+        windowManager = new QuoteWindowManager(neverCloseStrategy, timerPub, 300);
+
+    }
+
+    private void openRfq() {
+        RfqEngineTestSupport.TestRfqCommand req =
+            RfqEngineTestSupport.TestRfqCommand.quoteRequest(RFQ_ID, REQUESTER, INSTRUMENT_ID, 0, QUANTITY);
+        processor.open(req, dealerRouter, windowManager, publisher);
+        publisher.events().clear();
+    }
+
+    private void addQuote(final int dealerSession, final long quoteId, final long bidPrice, final long askPrice) {
+        RfqEngineTestSupport.TestRfqCommand q =
+            RfqEngineTestSupport.TestRfqCommand.quote(RFQ_ID, dealerSession, quoteId, bidPrice, askPrice, QUANTITY, 1);
+        processor.onQuote(q, windowManager, publisher, false, 1);
+    }
+
+    @Test
+    void should_rejectQuote_whenRfqNotOpen() {
+        openRfq();
+        processor.closeWindow(publisher);
+        publisher.events().clear();
+
+        RfqEngineTestSupport.TestRfqCommand lateQuote =
+            RfqEngineTestSupport.TestRfqCommand.quote(RFQ_ID, DEALER_A, QUOTE_ID_A, 9900L, 10100L, QUANTITY, 1);
+        processor.onQuote(lateQuote, windowManager, publisher, false, 1);
+
+        assertThat(publisher.eventsByMethod("QuoteReject")).hasSize(1);
+        assertThat(publisher.eventsByMethod("QuoteReject").get(0).targetSessionId()).isEqualTo(DEALER_A);
+    }
+
+    @Test
+    void should_rejectQuote_whenQuoteTypeInvalid() {
+        // Rebuild processor with strict QuoteType enforcement, then open the RFQ
+        processor = new RfqProcessor(8, new QuoteTypeEnforcer(true, 1));
+        RfqEngineTestSupport.TestRfqCommand req =
+            RfqEngineTestSupport.TestRfqCommand.quoteRequest(RFQ_ID, REQUESTER, INSTRUMENT_ID, 0, QUANTITY);
+        processor.open(req, dealerRouter, windowManager, publisher);
+        publisher.events().clear();
+
+        // quoteType 0xFF = absent → rejected when requireSpecification=true
+        RfqEngineTestSupport.TestRfqCommand q = new RfqEngineTestSupport.TestRfqCommand();
+        q.commandType = 2;
+        q.sessionId = DEALER_A;
+        q.rfqId = RFQ_ID;
+        q.quoteId = QUOTE_ID_A;
+        q.bidPrice = 9900L;
+        q.askPrice = 10100L;
+        q.quantity = QUANTITY;
+        q.quoteType = 0xFF;
+
+        processor.onQuote(q, windowManager, publisher, false, 1);
+
+        assertThat(publisher.eventsByMethod("QuoteStatusUpdate"))
+            .anyMatch(e -> e.status() == 5);
+    }
+
+    @Test
+    void should_rejectQuote_whenQuantityPolicyMismatch() {
+        openRfq();
+        publisher.events().clear();
+
+        // EXACT policy (0): quote qty differs from requested qty
+        RfqEngineTestSupport.TestRfqCommand q =
+            RfqEngineTestSupport.TestRfqCommand.quote(RFQ_ID, DEALER_A, QUOTE_ID_A, 9900L, 10100L, QUANTITY + 100, 1);
+        processor.onQuote(q, windowManager, publisher, false, 0);
+
+        assertThat(publisher.eventsByMethod("QuoteStatusUpdate"))
+            .anyMatch(e -> e.status() == 5);
+    }
+
+    @Test
+    void should_transitionToExpired_whenWindowClosesWithNoQuotes() {
+        openRfq();
+        publisher.events().clear();
+
+        processor.closeWindow(publisher);
+
+        assertThat(processor.state()).isEqualTo(RfqSessionState.EXPIRED);
+        assertThat(publisher.eventsByMethod("RfqExpired"))
+            .anyMatch(e -> e.targetSessionId() == REQUESTER && e.rfqId() == RFQ_ID);
+    }
+
+    @Test
+    void should_transitionToQuotesPresented_whenWindowClosesWithQuotes() {
+        openRfq();
+        addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
+        publisher.events().clear();
+
+        processor.closeWindow(publisher);
+
+        assertThat(processor.state()).isEqualTo(RfqSessionState.QUOTES_PRESENTED);
+    }
+
+    @Test
+    void should_notifyAllDealers_onRequesterCancel() {
+        openRfq();
+        addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
+        addQuote(DEALER_B, QUOTE_ID_B, 9800L, 10200L);
+        publisher.events().clear();
+
+        processor.onRequesterCancel(publisher);
+
+        assertThat(processor.state()).isEqualTo(RfqSessionState.CANCELLED);
+        assertThat(publisher.eventsByMethod("QuoteStatusExpired"))
+            .extracting(RfqEngineTestSupport.CapturedEvent::targetSessionId)
+            .containsExactlyInAnyOrder(DEALER_A, DEALER_B);
+    }
+
+    @Test
+    void should_expireEntireRfq_whenLastQuoteExpires() {
+        openRfq();
+        addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
+        processor.closeWindow(publisher);
+        publisher.events().clear();
+
+        processor.onQuoteExpired(QUOTE_ID_A, publisher);
+
+        assertThat(processor.state()).isEqualTo(RfqSessionState.EXPIRED);
+        assertThat(publisher.eventsByMethod("RfqExpired"))
+            .anyMatch(e -> e.targetSessionId() == REQUESTER);
+    }
+
+    @Test
+    void should_noOp_onWindowExpired_whenNotOpen() {
+        openRfq();
+        addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
+        processor.closeWindow(publisher);
+        publisher.events().clear();
+
+        // State is now QUOTES_PRESENTED — onWindowExpired should be a no-op
+        processor.onWindowExpired(publisher);
+
+        assertThat(processor.state()).isEqualTo(RfqSessionState.QUOTES_PRESENTED);
+        assertThat(publisher.events()).isEmpty();
+    }
+
+    @Test
+    void should_expireViaSelectionTimeout() {
+        openRfq();
+        addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
+        processor.closeWindow(publisher);
+        publisher.events().clear();
+
+        processor.onSelectionTimeout(publisher);
+
+        assertThat(processor.state()).isEqualTo(RfqSessionState.EXPIRED);
+        assertThat(publisher.eventsByMethod("RfqExpired"))
+            .anyMatch(e -> e.targetSessionId() == REQUESTER);
+        assertThat(publisher.eventsByMethod("QuoteStatusExpired"))
+            .anyMatch(e -> e.targetSessionId() == DEALER_A);
+    }
+
+    @Test
+    void should_expireViaNegotiationTimeout() {
+        openRfq();
+        addQuote(DEALER_A, QUOTE_ID_A, 9900L, 10100L);
+        processor.closeWindow(publisher);
+        publisher.events().clear();
+
+        // Enter NEGOTIATING via onCounter
+        RfqEngineTestSupport.TestRfqCommand counter = new RfqEngineTestSupport.TestRfqCommand();
+        counter.commandType = 4;
+        counter.sessionId = REQUESTER;
+        counter.rfqId = RFQ_ID;
+        counter.quoteId = QUOTE_ID_A;
+        counter.bidPrice = 9950L;
+        counter.askPrice = 10050L;
+        counter.quantity = QUANTITY;
+        processor.onCounter(counter, publisher, true);
+        publisher.events().clear();
+
+        processor.onNegotiationTimeout(publisher);
+
+        assertThat(processor.state()).isEqualTo(RfqSessionState.EXPIRED);
+        assertThat(publisher.eventsByMethod("RfqExpired"))
+            .anyMatch(e -> e.targetSessionId() == REQUESTER);
+        assertThat(publisher.eventsByMethod("RfqExpired"))
+            .anyMatch(e -> e.targetSessionId() == DEALER_A);
+    }
+}

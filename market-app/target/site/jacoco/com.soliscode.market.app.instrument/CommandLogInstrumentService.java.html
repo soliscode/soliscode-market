@@ -1,0 +1,255 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CommandLogInstrumentService.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.instrument</a> &gt; <span class="el_source">CommandLogInstrumentService.java</span></div><h1>CommandLogInstrumentService.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.instrument;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.InMemoryInstrumentService;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.InstrumentUpdate;
+import com.soliscode.market.api.NewInstrumentRequest;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+/// Topology B/C primary-side `InstrumentService`. Wraps an
+/// `InMemoryInstrumentService` for reads + apply + listeners, and layers on
+/// Jackson-based entity serialization plus `AdminBroadcastChannel` publish.
+///
+/// Mirrors the `CommandLogMembershipService` shape: each write method
+/// validates at ingress, serializes the post-state entity to JSON, publishes
+/// an `AdminBroadcastFrame` with a single `ENTITY_JSON` entry, and then calls
+/// the inner's bypass-validation `apply*` hook to apply locally and fire
+/// listeners. Relay processes run an `InstrumentBroadcastTailer` that decodes
+/// the same record and calls the same apply hooks on their own local
+/// `InMemoryInstrumentService`.
+///
+/// Thread safety: mutations serialize on the inner's write lock so the
+/// broadcast order matches the apply order. Reads delegate directly and
+/// are lock-free.
+public final class CommandLogInstrumentService implements InstrumentService {
+
+<span class="nc" id="L42">    private static final Logger log = LoggerFactory.getLogger(CommandLogInstrumentService.class);</span>
+
+    private final InMemoryInstrumentService inner;
+    private final AdminBroadcastChannel broadcast;
+    private final ObjectMapper mapper;
+<span class="nc" id="L47">    private final AtomicLong correlationIdCounter = new AtomicLong();</span>
+
+    /// Creates a primary-side service backed by the given inner overlay and
+    /// broadcast channel.
+    ///
+    /// @param innerArg     the local `InMemoryInstrumentService`
+    /// @param broadcastArg the channel that propagates mutations to other processes
+    /// @param mapperArg    Jackson mapper for entity serialization
+    public CommandLogInstrumentService(final InMemoryInstrumentService innerArg,
+                                       final AdminBroadcastChannel broadcastArg,
+<span class="nc" id="L57">                                       final ObjectMapper mapperArg) {</span>
+<span class="nc bnc" id="L58" title="All 2 branches missed.">        if (innerArg == null) {</span>
+<span class="nc" id="L59">            throw new IllegalArgumentException(&quot;inner is required&quot;);</span>
+        }
+<span class="nc bnc" id="L61" title="All 2 branches missed.">        if (broadcastArg == null) {</span>
+<span class="nc" id="L62">            throw new IllegalArgumentException(&quot;broadcast channel is required&quot;);</span>
+        }
+<span class="nc bnc" id="L64" title="All 2 branches missed.">        if (mapperArg == null) {</span>
+<span class="nc" id="L65">            throw new IllegalArgumentException(&quot;mapper is required&quot;);</span>
+        }
+<span class="nc" id="L67">        this.inner = innerArg;</span>
+<span class="nc" id="L68">        this.broadcast = broadcastArg;</span>
+<span class="nc" id="L69">        this.mapper = mapperArg;</span>
+<span class="nc" id="L70">    }</span>
+
+    // ------------------------------------------------------------------
+    // Reads — pass through
+    // ------------------------------------------------------------------
+
+<span class="nc" id="L76">    @Override public Optional&lt;Instrument&gt;   findInstrument(final int id)           { return inner.findInstrument(id); }</span>
+    @Override public Optional&lt;Instrument&gt;   findInstrumentBySymbol(final String s) {
+<span class="nc" id="L78">        return inner.findInstrumentBySymbol(s);</span>
+    }
+<span class="nc" id="L80">    @Override public Collection&lt;Instrument&gt; allInstruments()                 { return inner.allInstruments(); }</span>
+    @Override public int                    resolveInstrumentId(final String s) {
+<span class="nc" id="L82">        return inner.resolveInstrumentId(s);</span>
+    }
+
+    // ------------------------------------------------------------------
+    // Writes
+    // ------------------------------------------------------------------
+
+    @Override
+    public CompletableFuture&lt;Instrument&gt; createInstrument(final NewInstrumentRequest request,
+                                                          final Principal who, final String reason) {
+<span class="nc" id="L92">        Throwable ingress = inner.validateCreateInstrument(request, who, reason);</span>
+<span class="nc bnc" id="L93" title="All 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L94">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="nc" id="L96">        synchronized (inner.writeLock()) {</span>
+<span class="nc" id="L97">            Instrument instrument = InMemoryInstrumentService.buildInstrument(request, now());</span>
+<span class="nc" id="L98">            publishEntity(AdminCommandType.CREATE_INSTRUMENT, instrument.id(), instrument, who, reason);</span>
+<span class="nc" id="L99">            inner.applyInstrumentCreated(instrument, who);</span>
+<span class="nc" id="L100">            return CompletableFuture.completedFuture(instrument);</span>
+        }
+    }
+
+    @Override
+    public CompletableFuture&lt;Instrument&gt; updateInstrument(final int instrumentId, final InstrumentUpdate update,
+                                                          final Principal who, final String reason) {
+<span class="nc" id="L107">        Throwable ingress = inner.validateUpdateInstrument(instrumentId, update, who, reason);</span>
+<span class="nc bnc" id="L108" title="All 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L109">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="nc" id="L111">        synchronized (inner.writeLock()) {</span>
+<span class="nc" id="L112">            Instrument existing = inner.findInstrument(instrumentId).orElseThrow(</span>
+<span class="nc" id="L113">                    () -&gt; new IllegalStateException(&quot;instrument vanished: &quot; + instrumentId));</span>
+<span class="nc" id="L114">            Instrument post = InMemoryInstrumentService.applyUpdate(existing, update, now());</span>
+<span class="nc" id="L115">            publishEntity(AdminCommandType.UPDATE_INSTRUMENT, post.id(), post, who, reason);</span>
+<span class="nc" id="L116">            inner.applyInstrumentUpdated(existing, post, who);</span>
+<span class="nc" id="L117">            return CompletableFuture.completedFuture(post);</span>
+        }
+    }
+
+    @Override
+    public CompletableFuture&lt;Void&gt; haltInstrument(final int instrumentId,
+                                                   final Principal who, final String reason) {
+<span class="nc" id="L124">        Throwable ingress = inner.validateHaltInstrument(instrumentId, who, reason);</span>
+<span class="nc bnc" id="L125" title="All 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L126">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="nc" id="L128">        synchronized (inner.writeLock()) {</span>
+<span class="nc" id="L129">            Instrument existing = inner.findInstrument(instrumentId).orElseThrow(</span>
+<span class="nc" id="L130">                    () -&gt; new IllegalStateException(&quot;instrument vanished: &quot; + instrumentId));</span>
+<span class="nc bnc" id="L131" title="All 2 branches missed.">            if (existing.halted()) {</span>
+<span class="nc" id="L132">                return CompletableFuture.completedFuture(null);</span>
+            }
+<span class="nc" id="L134">            Instrument post = existing.withHalted(now());</span>
+<span class="nc" id="L135">            publishEntity(AdminCommandType.HALT_INSTRUMENT_SERVICE, post.id(), post, who, reason);</span>
+<span class="nc" id="L136">            inner.applyInstrumentHalted(post, who, reason);</span>
+<span class="nc" id="L137">            return CompletableFuture.completedFuture(null);</span>
+        }
+    }
+
+    @Override
+    public CompletableFuture&lt;Void&gt; resumeInstrument(final int instrumentId,
+                                                     final Principal who, final String reason) {
+<span class="nc" id="L144">        Throwable ingress = inner.validateResumeInstrument(instrumentId, who, reason);</span>
+<span class="nc bnc" id="L145" title="All 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L146">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="nc" id="L148">        synchronized (inner.writeLock()) {</span>
+<span class="nc" id="L149">            Instrument existing = inner.findInstrument(instrumentId).orElseThrow(</span>
+<span class="nc" id="L150">                    () -&gt; new IllegalStateException(&quot;instrument vanished: &quot; + instrumentId));</span>
+<span class="nc bnc" id="L151" title="All 2 branches missed.">            if (!existing.halted()) {</span>
+<span class="nc" id="L152">                return CompletableFuture.completedFuture(null);</span>
+            }
+<span class="nc" id="L154">            Instrument post = existing.withResumed(now());</span>
+<span class="nc" id="L155">            publishEntity(AdminCommandType.RESUME_INSTRUMENT_SERVICE, post.id(), post, who, reason);</span>
+<span class="nc" id="L156">            inner.applyInstrumentResumed(post, who, reason);</span>
+<span class="nc" id="L157">            return CompletableFuture.completedFuture(null);</span>
+        }
+    }
+
+    @Override
+    public CompletableFuture&lt;Void&gt; suspendInstrument(final int instrumentId,
+                                                      final Principal who, final String reason) {
+<span class="nc" id="L164">        Throwable ingress = inner.validateSuspendInstrument(instrumentId, who, reason);</span>
+<span class="nc bnc" id="L165" title="All 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L166">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="nc" id="L168">        synchronized (inner.writeLock()) {</span>
+<span class="nc" id="L169">            Instrument existing = inner.findInstrument(instrumentId).orElseThrow(</span>
+<span class="nc" id="L170">                    () -&gt; new IllegalStateException(&quot;instrument vanished: &quot; + instrumentId));</span>
+<span class="nc bnc" id="L171" title="All 2 branches missed.">            if (existing.suspended()) {</span>
+<span class="nc" id="L172">                return CompletableFuture.completedFuture(null);</span>
+            }
+<span class="nc" id="L174">            Instrument post = existing.withSuspended(now());</span>
+<span class="nc" id="L175">            publishEntity(AdminCommandType.SUSPEND_INSTRUMENT_SERVICE, post.id(), post, who, reason);</span>
+<span class="nc" id="L176">            inner.applyInstrumentSuspended(post, who, reason);</span>
+<span class="nc" id="L177">            return CompletableFuture.completedFuture(null);</span>
+        }
+    }
+
+    @Override
+    public CompletableFuture&lt;Void&gt; unsuspendInstrument(final int instrumentId,
+                                                        final Principal who, final String reason) {
+<span class="nc" id="L184">        Throwable ingress = inner.validateUnsuspendInstrument(instrumentId, who, reason);</span>
+<span class="nc bnc" id="L185" title="All 2 branches missed.">        if (ingress != null) {</span>
+<span class="nc" id="L186">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="nc" id="L188">        synchronized (inner.writeLock()) {</span>
+<span class="nc" id="L189">            Instrument existing = inner.findInstrument(instrumentId).orElseThrow(</span>
+<span class="nc" id="L190">                    () -&gt; new IllegalStateException(&quot;instrument vanished: &quot; + instrumentId));</span>
+<span class="nc bnc" id="L191" title="All 2 branches missed.">            if (!existing.suspended()) {</span>
+<span class="nc" id="L192">                return CompletableFuture.completedFuture(null);</span>
+            }
+<span class="nc" id="L194">            Instrument post = existing.withUnsuspended(now());</span>
+<span class="nc" id="L195">            publishEntity(AdminCommandType.UNSUSPEND_INSTRUMENT_SERVICE, post.id(), post, who, reason);</span>
+<span class="nc" id="L196">            inner.applyInstrumentUnsuspended(post, who, reason);</span>
+<span class="nc" id="L197">            return CompletableFuture.completedFuture(null);</span>
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Listeners — pass through
+    // ------------------------------------------------------------------
+
+<span class="nc" id="L205">    @Override public void onInstrumentCreated(final InstrumentCreatedListener l)       { inner.onInstrumentCreated(l); }</span>
+<span class="nc" id="L206">    @Override public void onInstrumentUpdated(final InstrumentUpdatedListener l)       { inner.onInstrumentUpdated(l); }</span>
+<span class="nc" id="L207">    @Override public void onInstrumentHalted(final InstrumentHaltedListener l)         { inner.onInstrumentHalted(l); }</span>
+<span class="nc" id="L208">    @Override public void onInstrumentResumed(final InstrumentResumedListener l)       { inner.onInstrumentResumed(l); }</span>
+    @Override public void onInstrumentSuspended(final InstrumentSuspendedListener l) {
+<span class="nc" id="L210">        inner.onInstrumentSuspended(l);</span>
+<span class="nc" id="L211">    }</span>
+    @Override public void onInstrumentUnsuspended(final InstrumentUnsuspendedListener l) {
+<span class="nc" id="L213">        inner.onInstrumentUnsuspended(l);</span>
+<span class="nc" id="L214">    }</span>
+
+    // ------------------------------------------------------------------
+    // Internals
+    // ------------------------------------------------------------------
+
+    private void publishEntity(final AdminCommandType commandType, final int entityId,
+                               final Object entity, final Principal principal, final String reason) {
+        String json;
+        try {
+<span class="nc" id="L224">            json = mapper.writeValueAsString(entity);</span>
+<span class="nc" id="L225">        } catch (JsonProcessingException ex) {</span>
+<span class="nc" id="L226">            throw new IllegalStateException(&quot;failed to serialize entity for broadcast&quot;, ex);</span>
+<span class="nc" id="L227">        }</span>
+<span class="nc" id="L228">        AdminBroadcastFrame.Entry entry = new AdminBroadcastFrame.Entry(</span>
+<span class="nc" id="L229">                Integer.toString(entityId),</span>
+                AdminBroadcastFrame.TypeTag.ENTITY_JSON,
+<span class="nc" id="L231">                AdminBroadcastFrame.encodeEntityJson(json));</span>
+<span class="nc" id="L232">        long correlationId = correlationIdCounter.incrementAndGet();</span>
+<span class="nc" id="L233">        long wallClockNanos = System.currentTimeMillis() * 1_000_000L;</span>
+<span class="nc" id="L234">        byte[] scratch = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];</span>
+<span class="nc" id="L235">        int len = AdminBroadcastFrame.encode(</span>
+                scratch,
+<span class="nc" id="L237">                (byte) commandType.wireValue(),</span>
+                correlationId,
+                wallClockNanos,
+<span class="nc" id="L240">                principal.name(),</span>
+<span class="nc" id="L241">                new ArrayList&lt;&gt;(principal.roles()),</span>
+                reason,
+<span class="nc" id="L243">                List.of(entry));</span>
+<span class="nc" id="L244">        broadcast.publish(scratch, 0, len);</span>
+<span class="nc bnc" id="L245" title="All 2 branches missed.">        if (log.isDebugEnabled()) {</span>
+<span class="nc" id="L246">            log.debug(&quot;instrument.broadcast.publish commandType={} corr={} id={}&quot;,</span>
+<span class="nc" id="L247">                    commandType, correlationId, entityId);</span>
+        }
+<span class="nc" id="L249">    }</span>
+
+    private static long now() {
+<span class="nc" id="L252">        return System.currentTimeMillis() * 1_000_000L;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

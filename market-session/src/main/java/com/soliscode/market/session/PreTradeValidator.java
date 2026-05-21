@@ -1,0 +1,966 @@
+package com.soliscode.market.session;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.EntryPolicy;
+import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.MembershipService;
+import com.soliscode.market.api.NonContPhaseAction;
+import com.soliscode.market.api.OffsetMode;
+import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.PegConfig;
+import com.soliscode.market.api.PegType;
+import com.soliscode.market.api.TimeInForce;
+import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.UnavailableRefAction;
+import com.soliscode.market.api.features.ExecInstFlags;
+
+/// Applies business-rule pre-trade checks in the defined order (step 0 + 29 steps).
+///
+/// The first failure produces a rejection reason string (for FIX tag 58). Returning `null`
+/// means all checks passed.
+///
+/// Thread safety: session thread (T1) only — no shared mutable state. Dependencies that are
+/// cross-thread (e.g. `KillSwitchRegistry`, `SessionTradingStateCache`) are
+/// thread-safe by their own contract.
+public final class PreTradeValidator {
+
+    // FIX MsgType constants
+    private static final String MSG_TYPE_CANCEL = "F";
+
+    private final LastTradePriceCache lastTradePriceCache;
+    private final BestPriceCache bestPriceCache;
+    private final MarketStateManager marketStateManager;
+    private final SessionTradingStateCache sessionTradingStateCache;
+    private final SessionRegistry sessionRegistry;
+    private final KillSwitchRegistry killSwitchRegistry;
+    private final MembershipService membershipService;
+    private final InstrumentService instrumentService;
+    private final RateLimitChecker rateLimitChecker;
+
+    // Risk stores (nullable — null means the check is disabled)
+    private final @Nullable PositionStore positionStore;
+    private final @Nullable DailyVolumeStore dailyVolumeStore;
+    private final @Nullable OpenOrderTracker openOrderTracker;
+    private final @Nullable FirmOpenOrderTracker firmOpenOrderTracker;
+    private final @Nullable LimitResolver limitResolver;
+
+    // Pre-trade time configuration
+    private final long transactTimeStalenessMs;
+    private final long transactTimeFutureSkewMs;
+    private final int maxRestingOrders;
+
+    // Feature 035 entry policy for auction-only order types (MOO/LOO/MOC/LOC).
+    // Defaults to STRICT in legacy constructors so existing tests / wiring
+    // get the conservative equities-style behaviour.
+    private final EntryPolicy entryPolicy;
+
+    // Peg order configuration (Feature 025) — set after construction; DISABLED until wired
+    private PegConfig pegConfig = PegConfig.DISABLED;
+
+    /// Creates a validator with risk stores disabled.
+    ///
+    /// @param instrumentServiceArg instrument service
+    /// @param lastTradePriceCacheArg last-trade price cache
+    /// @param bestPriceCacheArg best bid/ask cache
+    /// @param marketStateManagerArg market open/close state
+    /// @param sessionTradingStateCacheArg per-instrument state
+    /// @param sessionRegistryArg session metadata
+    /// @param killSwitchRegistryArg kill-switch state
+    /// @param membershipServiceArg firm / account entity registry (firm suspension read here)
+    /// @param rateLimitCheckerArg rate limit checker
+    /// @param transactTimeStalenessMsArg max age in ms
+    /// @param transactTimeFutureSkewMsArg max future skew in ms
+    /// @param maxRestingOrdersArg max resting order count
+    public PreTradeValidator(
+            final InstrumentService instrumentServiceArg,
+            final LastTradePriceCache lastTradePriceCacheArg,
+            final BestPriceCache bestPriceCacheArg,
+            final MarketStateManager marketStateManagerArg,
+            final SessionTradingStateCache sessionTradingStateCacheArg,
+            final SessionRegistry sessionRegistryArg,
+            final KillSwitchRegistry killSwitchRegistryArg,
+            final MembershipService membershipServiceArg,
+            final RateLimitChecker rateLimitCheckerArg,
+            final long transactTimeStalenessMsArg,
+            final long transactTimeFutureSkewMsArg,
+            final int maxRestingOrdersArg) {
+        this(instrumentServiceArg, lastTradePriceCacheArg, bestPriceCacheArg, marketStateManagerArg,
+                sessionTradingStateCacheArg, sessionRegistryArg, killSwitchRegistryArg,
+                membershipServiceArg, rateLimitCheckerArg,
+                null, null, null, null, null,
+                transactTimeStalenessMsArg, transactTimeFutureSkewMsArg, maxRestingOrdersArg,
+                EntryPolicy.STRICT);
+    }
+
+    /// Creates a validator with all dependencies including risk
+    /// stores.
+    ///
+    /// @param instrumentServiceArg instrument service
+    /// @param lastTradePriceCacheArg last-trade price cache
+    /// @param bestPriceCacheArg best bid/ask cache
+    /// @param marketStateManagerArg market open/close state
+    /// @param sessionTradingStateCacheArg per-instrument state
+    /// @param sessionRegistryArg session metadata
+    /// @param killSwitchRegistryArg kill-switch state
+    /// @param membershipServiceArg firm / account entity registry
+    /// @param rateLimitCheckerArg rate limit checker
+    /// @param positionStoreArg position store; `null` = disabled
+    /// @param dailyVolumeStoreArg daily volume store; `null` = disabled
+    /// @param openOrderTrackerArg open order tracker; `null` = disabled
+    /// @param firmOpenOrderTrackerArg firm tracker; `null` = disabled
+    /// @param limitResolverArg limit resolver; `null` = disabled
+    /// @param transactTimeStalenessMsArg max age in ms
+    /// @param transactTimeFutureSkewMsArg max future skew in ms
+    /// @param maxRestingOrdersArg max resting order count
+    public PreTradeValidator(
+            final InstrumentService instrumentServiceArg,
+            final LastTradePriceCache lastTradePriceCacheArg,
+            final BestPriceCache bestPriceCacheArg,
+            final MarketStateManager marketStateManagerArg,
+            final SessionTradingStateCache sessionTradingStateCacheArg,
+            final SessionRegistry sessionRegistryArg,
+            final KillSwitchRegistry killSwitchRegistryArg,
+            final MembershipService membershipServiceArg,
+            final RateLimitChecker rateLimitCheckerArg,
+            final @Nullable PositionStore positionStoreArg,
+            final @Nullable DailyVolumeStore dailyVolumeStoreArg,
+            final @Nullable OpenOrderTracker openOrderTrackerArg,
+            final @Nullable FirmOpenOrderTracker firmOpenOrderTrackerArg,
+            final @Nullable LimitResolver limitResolverArg,
+            final long transactTimeStalenessMsArg,
+            final long transactTimeFutureSkewMsArg,
+            final int maxRestingOrdersArg) {
+        this(instrumentServiceArg, lastTradePriceCacheArg, bestPriceCacheArg, marketStateManagerArg,
+                sessionTradingStateCacheArg, sessionRegistryArg, killSwitchRegistryArg,
+                membershipServiceArg, rateLimitCheckerArg,
+                positionStoreArg, dailyVolumeStoreArg, openOrderTrackerArg, firmOpenOrderTrackerArg,
+                limitResolverArg,
+                transactTimeStalenessMsArg, transactTimeFutureSkewMsArg, maxRestingOrdersArg,
+                EntryPolicy.STRICT);
+    }
+
+    /// Creates a validator with all dependencies including risk
+    /// stores and the Feature 035 [EntryPolicy] for auction-only
+    /// order types (MOO/LOO/MOC/LOC). The other constructors
+    /// delegate here with [EntryPolicy#STRICT] for backward
+    /// compatibility with pre-Feature-035 wiring.
+    ///
+    /// @param instrumentServiceArg instrument service
+    /// @param lastTradePriceCacheArg last-trade price cache
+    /// @param bestPriceCacheArg best bid/ask cache
+    /// @param marketStateManagerArg market open/close state
+    /// @param sessionTradingStateCacheArg per-instrument state
+    /// @param sessionRegistryArg session metadata
+    /// @param killSwitchRegistryArg kill-switch state
+    /// @param membershipServiceArg firm / account entity registry
+    /// @param rateLimitCheckerArg rate limit checker
+    /// @param positionStoreArg position store; `null` = disabled
+    /// @param dailyVolumeStoreArg daily volume store; `null` = disabled
+    /// @param openOrderTrackerArg open order tracker; `null` = disabled
+    /// @param firmOpenOrderTrackerArg firm tracker; `null` = disabled
+    /// @param limitResolverArg limit resolver; `null` = disabled
+    /// @param transactTimeStalenessMsArg max age in ms
+    /// @param transactTimeFutureSkewMsArg max future skew in ms
+    /// @param maxRestingOrdersArg max resting order count
+    /// @param entryPolicyArg venue auction-entry policy
+    ///        ([EntryPolicy#STRICT] or [EntryPolicy#STAGED])
+    public PreTradeValidator(
+            final InstrumentService instrumentServiceArg,
+            final LastTradePriceCache lastTradePriceCacheArg,
+            final BestPriceCache bestPriceCacheArg,
+            final MarketStateManager marketStateManagerArg,
+            final SessionTradingStateCache sessionTradingStateCacheArg,
+            final SessionRegistry sessionRegistryArg,
+            final KillSwitchRegistry killSwitchRegistryArg,
+            final MembershipService membershipServiceArg,
+            final RateLimitChecker rateLimitCheckerArg,
+            final @Nullable PositionStore positionStoreArg,
+            final @Nullable DailyVolumeStore dailyVolumeStoreArg,
+            final @Nullable OpenOrderTracker openOrderTrackerArg,
+            final @Nullable FirmOpenOrderTracker firmOpenOrderTrackerArg,
+            final @Nullable LimitResolver limitResolverArg,
+            final long transactTimeStalenessMsArg,
+            final long transactTimeFutureSkewMsArg,
+            final int maxRestingOrdersArg,
+            final EntryPolicy entryPolicyArg) {
+        this.instrumentService = instrumentServiceArg;
+        this.lastTradePriceCache = lastTradePriceCacheArg;
+        this.bestPriceCache = bestPriceCacheArg;
+        this.marketStateManager = marketStateManagerArg;
+        this.sessionTradingStateCache = sessionTradingStateCacheArg;
+        this.sessionRegistry = sessionRegistryArg;
+        this.killSwitchRegistry = killSwitchRegistryArg;
+        this.membershipService = membershipServiceArg;
+        this.rateLimitChecker = rateLimitCheckerArg;
+        this.positionStore = positionStoreArg;
+        this.dailyVolumeStore = dailyVolumeStoreArg;
+        this.openOrderTracker = openOrderTrackerArg;
+        this.firmOpenOrderTracker = firmOpenOrderTrackerArg;
+        this.limitResolver = limitResolverArg;
+        this.transactTimeStalenessMs = transactTimeStalenessMsArg;
+        this.transactTimeFutureSkewMs = transactTimeFutureSkewMsArg;
+        this.maxRestingOrders = maxRestingOrdersArg;
+        this.entryPolicy = entryPolicyArg;
+    }
+
+    /// Sets the peg order configuration. Called by Spring wiring after construction.
+    ///
+    /// @param config the peg configuration; use `PegConfig.DISABLED` to disable peg support
+    public void setPegConfig(final PegConfig config) {
+        this.pegConfig = config;
+    }
+
+    /// Validates an order against all pre-trade rules.
+    ///
+    /// @param ctx the order context with session-level fields
+    /// @param instrumentId the target instrument
+    /// @param rateLimitCtx per-session rate-limit state; `null` = rate limiting disabled
+    /// @param msgType FIX MsgType string; used at step 11
+    /// @param firmId integer firmId from SessionRegistry; 0 = none
+    /// @param senderCompId the FIX SenderCompID for this session
+    /// @param restingOrderCount current count of resting (non-terminal) orders for this session
+    /// @param transactTimeMs TransactTime from the FIX message in epoch milliseconds
+    ///
+    /// @return `null` if valid; rejection reason string (for FIX tag 58) if invalid
+    public @Nullable String validate(
+            final OrderContext ctx,
+            final int instrumentId,
+            final @Nullable SessionRateLimitContext rateLimitCtx,
+            final String msgType,
+            final int firmId,
+            final String senderCompId,
+            final int restingOrderCount,
+            final long transactTimeMs) {
+
+        boolean isCancel = MSG_TYPE_CANCEL.equals(msgType);
+
+        // Step 0: Kill switch block
+        // Cancel requests pass through regardless of kill switch state
+        if (!isCancel) {
+            if (killSwitchRegistry.isBlocked(ctx.sessionId(), firmId, ctx.accountId())) {
+                return "Kill switch active: order entry blocked";
+            }
+        }
+
+        // Step 1a: peg orders rejected when peg is globally disabled
+        if (!isCancel && ctx.pegType() != PegType.NONE.wireValue()) {
+            if (!pegConfig.enabled()) {
+                return "Peg orders not enabled";
+            }
+        }
+
+        // Feature 035: auction TIF / OrdType coherence (post-translation
+        // internal coherence — the FIXTranslator already handled the
+        // legacy wire-form coherence). Runs before the catalog TIF
+        // gate so the OrdRejReason=11 reject is precise.
+        if (!isCancel) {
+            String coherence = validateAuctionTifOrdTypeCoherence(
+                    ctx.orderType(), ctx.timeInForce(), ctx.price());
+            if (coherence != null) {
+                return coherence;
+            }
+        }
+
+        // Step 1: TimeInForce supported
+        if (!isCancel && !isTifSupported(ctx.timeInForce())) {
+            return "Unsupported TimeInForce";
+        }
+
+        // Feature 035: auction phase-acceptance gate. Under STRICT,
+        // MOO/LOO are accepted only during PRE_OPEN or
+        // OPENING_AUCTION-COLLECTING; MOC/LOC analogously for closing.
+        // Under STAGED, the matching layer performs routing/holding so
+        // this gate is a no-op.
+        if (!isCancel) {
+            String phaseReject = validateAuctionPhaseAcceptance(
+                    ctx.orderType(), instrumentId, entryPolicy);
+            if (phaseReject != null) {
+                return phaseReject;
+            }
+        }
+
+        // Step 5a: peg orders do not support IOC or FOK
+        if (!isCancel && ctx.pegType() != PegType.NONE.wireValue()) {
+            int tif = ctx.timeInForce();
+            if (tif == 3 || tif == 4) {
+                return "Peg orders do not support IOC or FOK";
+            }
+        }
+
+        // Step 6a: peg not supported for market, stop, or stop-limit orders
+        if (!isCancel && ctx.pegType() != PegType.NONE.wireValue()) {
+            int orderType = ctx.orderType();
+            if (orderType == 1 || orderType == 4 || orderType == 5) {
+                return "Peg not supported for this order type";
+            }
+        }
+
+        // Step 2: Instrument trading mode
+        if (!isCancel) {
+            Instrument instCfg = instrumentService.findInstrument(instrumentId).orElse(null);
+            if (instCfg == null) {
+                return "Unknown instrument";
+            }
+            if (!isModeAllowingOrderEntry(instCfg)) {
+                return "Instrument does not allow order entry in current trading mode";
+            }
+        }
+
+        // Step 3: Instrument trading state
+        if (!isCancel) {
+            TradingState state = sessionTradingStateCache.getState(instrumentId);
+            if (state == TradingState.HALTED || state == TradingState.SUSPENDED
+                    || state == TradingState.CLOSED) {
+                return "Instrument not available for trading: " + state;
+            }
+
+            // Step 9a: peg order rejected in non-continuous phase when REJECT action is configured
+            if (ctx.pegType() != PegType.NONE.wireValue()
+                    && state != TradingState.CONTINUOUS
+                    && pegConfig.nonContPhaseAction() == NonContPhaseAction.REJECT) {
+                return "Peg orders not permitted in current market phase";
+            }
+
+            // Step 9b: peg reference price unavailable when REJECT action is configured.
+            // T-0065: LAST_PEG reads from `LastTradePriceCache` rather
+            // than the BBO. The other peg types fall through to
+            // `BestPriceCache.isPriceAvailable`.
+            if (ctx.pegType() != PegType.NONE.wireValue()
+                    && pegConfig.unavailableRefAction() == UnavailableRefAction.REJECT) {
+                boolean refAvailable;
+                if (ctx.pegType() == PegType.LAST_PEG.wireValue()) {
+                    refAvailable = lastTradePriceCache.getLastPrice(instrumentId) > 0;
+                } else {
+                    refAvailable = bestPriceCache.isPriceAvailable(
+                            ctx.pegType(), ctx.side(), instrumentId);
+                }
+                if (!refAvailable) {
+                    return "Reference price unavailable for peg order";
+                }
+            }
+        }
+
+        // Step 3.5: Service-layer instrument halt / suspend check via InstrumentService.
+        // Distinct from step 3 (matching-engine TradingState in SessionTradingStateCache).
+        // Only active when instrumentService is wired (null = disabled, e.g. tests).
+        if (!isCancel && instrumentService != null) {
+            Instrument inst = instrumentService.findInstrument(instrumentId).orElse(null);
+            if (inst != null) {
+                if (inst.halted()) {
+                    return "Instrument halted";
+                }
+                if (inst.suspended()) {
+                    return "Instrument suspended";
+                }
+            }
+        }
+
+        // Step 4: Firm suspended — looked up via MembershipService. Suspension
+        // is keyed on firmId rather than SenderCompID per ADR 015 §ParticipantService;
+        // a firm with multiple sessions is suspended at the firm level.
+        if (!isCancel && firmId != 0) {
+            Firm firm = membershipService.findFirm(firmId).orElse(null);
+            if (firm != null && firm.suspended()) {
+                return "Firm suspended";
+            }
+        }
+
+        // Step 5: Participant authorized for symbol
+        if (!isCancel) {
+            if (!sessionRegistry.isAuthorizedForInstrument(ctx.sessionId(), instrumentId)) {
+                return "Participant not authorized for instrument";
+            }
+        }
+
+        // Step 6: TransactTime staleness / future
+        if (!isCancel) {
+            long nowMs = System.currentTimeMillis();
+            long age = nowMs - transactTimeMs;
+            if (age > transactTimeStalenessMs) {
+                return "TransactTime too old";
+            }
+            if (transactTimeMs - nowMs > transactTimeFutureSkewMs) {
+                return "TransactTime too far in the future";
+            }
+        }
+
+        // Step 7: Trading hours (market open check)
+        if (!isCancel && !marketStateManager.isOpen()) {
+            return "Market not open for trading";
+        }
+
+        // Step 8: GTD expiry in the future and within bounds
+        if (!isCancel && ctx.gtdExpireAt()
+                > 0) {
+            long nowMs = System.currentTimeMillis();
+            if (ctx.gtdExpireAt()
+                    <= nowMs) {
+                return "GTD expiry is in the past";
+            }
+        }
+
+        // Step 9: Market phase / order type compatibility
+        if (!isCancel) {
+            TradingState phaseState = sessionTradingStateCache.getState(instrumentId);
+            // PRE_OPEN, *_AUCTION, PRE_CLOSE: only LIMIT orders may rest in the book.
+            // Auction-only order types (MOO/LOO/MOC/LOC, Feature 035) also
+            // rest in the book during their collecting window — the
+            // dedicated phase-acceptance gate above has already vetted
+            // them, so they pass through this gate.
+            // Market/IOC/FOK/STOP/STOP_LIMIT require active matching and are always rejected
+            // in collecting phases. CONTINUOUS and POST_CLOSE permit all order types.
+            int ot = ctx.orderType();
+            boolean isAuctionOnly = ot == OrderType.MOO.wireValue()
+                    || ot == OrderType.LOO.wireValue()
+                    || ot == OrderType.MOC.wireValue()
+                    || ot == OrderType.LOC.wireValue();
+            if (!phaseState.matchingActive() && phaseState.acceptsLimitOrders()
+                    && ot != OrderType.LIMIT.wireValue() && !isAuctionOnly) {
+                return "Order type not permitted in current market phase: " + phaseState;
+            }
+        }
+
+        // Step 9c: PDI (Participate Don't Initiate, ExecInst='6') — order must
+        // not aggress into a resting opposite. Market/IOC/FOK/STOP cross by
+        // construction so PDI is incompatible. Limit orders are checked
+        // against the cached best bid/ask: a buy must be strictly below the
+        // best ask, a sell must be strictly above the best bid.
+        if (!isCancel && (ctx.execInst() & ExecInstFlags.PDI) != 0) {
+            int orderType = ctx.orderType();
+            boolean nonRestingType = orderType == OrderType.MARKET.wireValue()
+                    || orderType == OrderType.IOC.wireValue()
+                    || orderType == OrderType.FOK.wireValue()
+                    || orderType == OrderType.STOP.wireValue();
+            if (nonRestingType) {
+                return "PDI ExecInst incompatible with order type";
+            }
+            long limitPx = ctx.price();
+            if (limitPx > 0) {
+                if (ctx.side() == 0) {
+                    long bestAsk = bestPriceCache.getBestAsk(instrumentId);
+                    if (bestAsk > 0 && limitPx >= bestAsk) {
+                        return "PDI buy would aggress into resting ask";
+                    }
+                } else {
+                    long bestBid = bestPriceCache.getBestBid(instrumentId);
+                    if (bestBid > 0 && limitPx <= bestBid) {
+                        return "PDI sell would aggress into resting bid";
+                    }
+                }
+            }
+        }
+
+        // Step 10: Duplicate ClOrdID checked by FIXTranslator before calling validator
+
+        // Step 11: Message rate limit
+        if (!isCancel && rateLimitChecker != null) {
+            String rateLimitRejection = rateLimitChecker.check(msgType, rateLimitCtx, firmId);
+            if (rateLimitRejection != null) {
+                return rateLimitRejection;
+            }
+        }
+
+        // Step 12: Max concurrent resting orders
+        if (!isCancel && restingOrderCount >= maxRestingOrders) {
+            return "Maximum resting order count exceeded";
+        }
+
+        // Steps 13–29: Price and quantity checks for new orders and cancel/replace
+        if (!isCancel) {
+            Instrument instCfg = instrumentService.findInstrument(instrumentId).orElse(null);
+            if (instCfg == null) {
+                return "Unknown instrument";
+            }
+
+            // Step 8a: peg type must be in the instrument's enabled-types set
+            if (ctx.pegType() != PegType.NONE.wireValue()
+                    && !pegConfig.enabledTypes().contains(ctx.pegType())) {
+                return "Peg type not supported on this instrument";
+            }
+
+            long price = ctx.price();
+            long qty = ctx.quantity();
+            int orderType = ctx.orderType();
+            // Feature 035 cross-feature edit (F-004 P-1/P-2/P-3
+            // applicability gate): consult OrderType.requiresParticipantPrice
+            // so LOO/LOC pick up the price-band / price-bound checks and
+            // MOO/MOC stay exempt. Resolves OrderType from the wire value
+            // — unknown wire values fall back to the conservative
+            // requires-price stance preserved from the legacy hard-coded
+            // check below for parity.
+            boolean requiresPrice = requiresParticipantPriceForWire(orderType);
+            boolean carriesPrice = price > 0;
+
+            // Step 13: Positive price guard / required-price guard
+            if (price < 0) {
+                return "Price must not be negative";
+            }
+            if (requiresPrice && !carriesPrice) {
+                return "Price required for this order type";
+            }
+
+            // Step 14: Tick-size conformance (only when a price is present)
+            if (carriesPrice && instCfg.tickSize() > 0 && price % instCfg.tickSize()
+                    != 0) {
+                return "Price not a multiple of tick size";
+            }
+
+            // Step 15: Absolute price bounds (only when a price is present)
+            if (carriesPrice && instCfg.minPrice()
+                    > 0 && price < instCfg.minPrice()) {
+                return "Price below minimum";
+            }
+            if (carriesPrice && instCfg.maxPrice()
+                    > 0 && price > instCfg.maxPrice()) {
+                return "Price above maximum";
+            }
+
+            // Step 16: Price band check
+            if (instCfg.priceBandEnabled()
+                    && price > 0) {
+                String bandReject = checkPriceBand(instCfg, ctx.side(), price);
+                if (bandReject != null) {
+                    return bandReject;
+                }
+            }
+
+            // Step 10a: peg offset mode validation
+            if (ctx.pegType() != PegType.NONE.wireValue()) {
+                OffsetMode offsetMode = pegConfig.offsetMode();
+                if (offsetMode == OffsetMode.NO_OFFSET && ctx.pegOffset() != 0) {
+                    return "Peg offset not permitted in NO_OFFSET mode";
+                }
+                if (offsetMode == OffsetMode.POSITIVE_ONLY && ctx.pegOffset() < 0) {
+                    return "Negative peg offset not permitted in POSITIVE_ONLY mode";
+                }
+            }
+
+            // Step 11a: peg limit price (cap) validation
+            if (ctx.pegType() != PegType.NONE.wireValue() && ctx.pegLimitPrice() != 0L) {
+                long capPrice = ctx.pegLimitPrice();
+                if (instCfg.tickSize() > 0 && capPrice % instCfg.tickSize() != 0) {
+                    return "Peg limit price not a multiple of tick size";
+                }
+                if (instCfg.minPrice() > 0 && capPrice < instCfg.minPrice()) {
+                    return "Peg limit price below minimum";
+                }
+                if (instCfg.maxPrice() > 0 && capPrice > instCfg.maxPrice()) {
+                    return "Peg limit price above maximum";
+                }
+            }
+
+            // Step 17: Stop price sanity (handled in matching layer for stop orders)
+
+            // Step 18: Minimum quantity
+            if (instCfg.minQty()
+                    > 0 && qty < instCfg.minQty()) {
+                return "Quantity below minimum";
+            }
+
+            // Step 19: Maximum quantity
+            if (instCfg.maxQty()
+                    > 0 && qty > instCfg.maxQty()) {
+                return "Quantity above maximum";
+            }
+
+            // Step 20: Lot-size conformance
+            if (instCfg.lotSize() > 0 && qty % instCfg.lotSize()
+                    != 0) {
+                return "Quantity not a multiple of lot size";
+            }
+
+            // Step 21: MinQty validation
+            if (ctx.minQuantity() > 0) {
+                if (ctx.minQuantity() > qty) {
+                    return "MinQty exceeds order quantity";
+                }
+                /// MinQty is incompatible with order types that cannot rest:
+                /// Market (1) and FOK (3). IOC (2) is also incompatible — FOK
+                /// is full-or-nothing so MinQty is redundant; Market orders
+                /// execute against available qty regardless.
+                int otype = ctx.orderType();
+                if (otype == 1) {
+                    return "MinQty not permitted for market orders";
+                }
+                if (otype == 3) {
+                    return "MinQty not permitted for FOK orders";
+                }
+            }
+
+            // Step 22: Iceberg DisplayQty
+            if (ctx.displayQuantity()
+                    > 0) {
+                /// Iceberg (MaxFloor) is incompatible with order types that cannot rest:
+                /// Market (1), IOC (2), FOK (3). Reject before reaching the matching layer.
+                int orderTypeWire = ctx.orderType();
+                if (orderTypeWire == 1) {
+                    return "MaxFloor not permitted for market orders";
+                }
+                if (orderTypeWire == 2) {
+                    return "MaxFloor not permitted for IOC orders";
+                }
+                if (orderTypeWire == 3) {
+                    return "MaxFloor not permitted for FOK orders";
+                }
+                if (instCfg.minDisplayQty() > 0 && ctx.displayQuantity()
+                        < instCfg.minDisplayQty()) {
+                    return "DisplayQty below minimum";
+                }
+            }
+
+            // Steps 23–29: Notional, position, exposure, daily volume checks
+
+            int accountId = ctx.accountId();
+            int side = ctx.side();
+
+            // Step 23: Notional value cap (N-1)
+            if (limitResolver != null) {
+                long maxOrderNotional = limitResolver.resolve(
+                        LimitType.MAX_ORDER_NOTIONAL, accountId, 0, firmId, instrumentId);
+                if (maxOrderNotional > 0) {
+                    long orderNotional = price * qty;
+                    if (orderNotional > maxOrderNotional) {
+                        return "Order notional exceeds maximum";
+                    }
+                }
+            }
+
+            // Step 24: Open exposure (N-2) — per-session
+            // Phase B.1: tryAddOrder records the order's notional in the
+            // tracker. If the projected exposure exceeds the limit, tryAddOrder
+            // returns false and the order is rejected. The exposure is released
+            // by ExposureReleaseHandler on the response-poller thread when a
+            // terminal event (fill, cancel, reject) arrives.
+            if (openOrderTracker != null && limitResolver != null) {
+                long maxExposure = limitResolver.resolve(
+                        LimitType.MAX_OPEN_EXPOSURE, accountId, 0, firmId, instrumentId);
+                if (maxExposure > 0) {
+                    long orderNotional = price * qty;
+                    if (!openOrderTracker.tryAddOrder(ctx.orderId(), orderNotional)) {
+                        return "Open exposure limit exceeded";
+                    }
+                }
+            }
+
+            // Step 24a: Firm open exposure (N-2F)
+            if (firmOpenOrderTracker != null && firmId > 0 && limitResolver != null) {
+                long maxFirmExposure = limitResolver.resolve(
+                        LimitType.MAX_FIRM_OPEN_EXPOSURE, accountId, 0, firmId, instrumentId);
+                if (maxFirmExposure > 0) {
+                    long orderNotional = price * qty;
+                    if (!firmOpenOrderTracker.tryAddOrder(firmId, orderNotional)) {
+                        // Roll back the per-session tracker addition from step 24
+                        if (openOrderTracker != null) {
+                            openOrderTracker.removeOrder(ctx.orderId());
+                        }
+                        return "Firm open exposure limit exceeded";
+                    }
+                }
+            }
+
+            // Step 25: Position limit (N-3)
+            if (positionStore != null && limitResolver != null) {
+                long maxNetLong = limitResolver.resolve(
+                        LimitType.MAX_NET_LONG_POSITION, accountId, 0, firmId, instrumentId);
+                long maxNetShort = limitResolver.resolve(
+                        LimitType.MAX_NET_SHORT_POSITION, accountId, 0, firmId, instrumentId);
+                long maxGross = limitResolver.resolve(
+                        LimitType.MAX_GROSS_POSITION, accountId, 0, firmId, instrumentId);
+                if (maxNetLong > 0 || maxNetShort > 0 || maxGross > 0) {
+                    if (!positionStore.checkLimits(accountId, instrumentId,
+                            side, qty, maxNetLong, maxNetShort, maxGross)) {
+                        return "Position limit exceeded";
+                    }
+                }
+            }
+
+            // Step 26: Daily volume (N-4)
+            if (dailyVolumeStore != null && limitResolver != null) {
+                long maxDailyQty = limitResolver.resolve(
+                        LimitType.MAX_DAILY_QTY, accountId, 0, firmId, instrumentId);
+                long maxDailyNotional = limitResolver.resolve(
+                        LimitType.MAX_DAILY_NOTIONAL, accountId, 0, firmId, instrumentId);
+                if (maxDailyQty > 0 || maxDailyNotional > 0) {
+                    long orderNotional = price * qty;
+                    if (!dailyVolumeStore.checkLimits(accountId, instrumentId,
+                            qty, orderNotional, maxDailyQty, maxDailyNotional)) {
+                        return "Daily volume limit exceeded";
+                    }
+                }
+            }
+
+            // Steps 27-28: Short sell marking (SS-1) and short sale price test (SS-2)
+            // Deferred to v2 (requires external price feed integration)
+
+            // Step 29: Wash trade prevention (WT-1)
+            // Deferred to v2 (requires cross-session firm order book lookup)
+        }
+
+        // all checks passed
+        return null;
+    }
+
+    // -------------------------------------------------------------------------
+    // RFQ pre-trade validation (Phase F — rules RF-1 through RF-6)
+    // -------------------------------------------------------------------------
+
+    /// Validates an inbound QuoteRequest against RFQ-specific pre-trade rules.
+    ///
+    /// @param instrumentId the target instrument
+    /// @param sessionId integer session id of the requester
+    /// @param firmId firm id of the requester
+    /// @param senderCompId participant CompID
+    ///
+    /// @return null if all checks pass, or a rejection reason string
+    public @Nullable String validateRfqQuoteRequest(final int instrumentId, final int sessionId,
+            final int firmId, final String senderCompId) {
+        // RF-1: Trading mode must be RFQ or BOTH
+        Instrument instCfg = instrumentService.findInstrument(instrumentId).orElse(null);
+        if (instCfg != null) {
+            TradingMode mode = instCfg.tradingMode();
+            if (mode != TradingMode.RFQ && mode != TradingMode.BOTH) {
+                return "Instrument does not support RFQ trading mode";
+            }
+        }
+
+        // RF-2: Firm not suspended — looked up via MembershipService.
+        if (firmId != 0) {
+            Firm firm = membershipService.findFirm(firmId).orElse(null);
+            if (firm != null && firm.suspended()) {
+                return "Firm suspended";
+            }
+        }
+
+        // RF-3: Kill switch not active
+        if (killSwitchRegistry.isBlocked(sessionId, firmId, 0)) {
+            return "Kill switch active";
+        }
+
+        // RF-4: Instrument not halted/suspended/closed
+        TradingState state = sessionTradingStateCache.getState(instrumentId);
+        if (state == TradingState.HALTED || state == TradingState.SUSPENDED
+                || state == TradingState.CLOSED) {
+            return "Instrument not available for RFQ: " + state;
+        }
+
+        // RF-5: Market state must be open
+        if (!marketStateManager.isOpen()) {
+            return "Market is not open";
+        }
+
+        // RF-6: Rate limit check (if configured)
+        // Deferred — RFQ rate limiting uses the same session bucket as order
+        // entry; the check is performed in PreTradeValidator.validate step 11.
+        // For QuoteRequests we skip the per-message rate check since the RFQ
+        // engine itself enforces the concurrent-RFQ limit (AC-RFQ-87).
+
+        // all checks passed
+        return null;
+    }
+
+    // --- private helpers ---
+
+    /// Feature 035: post-translation OrdType/TIF coherence check
+    /// (rules T1-3a, T1-3b). Returns the rejection text on failure, or
+    /// `null` if the order is coherent. The implicit FIX rejection
+    /// reason for every failure is `OrdRejReason=11
+    /// (UnsupportedOrderCharacteristic)`.
+    ///
+    /// Rules:
+    ///
+    /// - Internal `OrderType.MOO` requires `TimeInForce.OPG`
+    /// - Internal `OrderType.LOO` requires `TimeInForce.OPG`
+    /// - Internal `OrderType.MOC` requires `TimeInForce.CLO`
+    /// - Internal `OrderType.LOC` requires `TimeInForce.CLO`
+    /// - `MOO`/`MOC` reject when `price != 0` ("must carry no price")
+    /// - `LOO`/`LOC` reject when `price == 0` ("must carry a price")
+    ///
+    /// The FIXTranslator already handles the wire-form coherence
+    /// (legacy `OrdType=M/C` paired against unsupported TIFs); this
+    /// method handles the post-translation internal coherence so
+    /// that fabricated OrderContexts (e.g. via
+    /// `OrderCancelReplaceRequest` field substitution) cannot bypass
+    /// the rule.
+    ///
+    /// @param orderType the internal `OrderType` wire value
+    /// @param timeInForce the FIX `TimeInForce` wire value
+    /// @param price the limit price (fixed-point x 10,000); 0 if absent
+    /// @return rejection text, or `null` if coherent
+    @Nullable
+    String validateAuctionTifOrdTypeCoherence(final int orderType, final int timeInForce, final long price) {
+        if (orderType == OrderType.MOO.wireValue()) {
+            if (timeInForce != TimeInForce.OPG.wireValue()) {
+                return "Incoherent OrdType/TIF combination";
+            }
+            if (price != 0L) {
+                return "MOO requires no Price";
+            }
+            return null;
+        }
+        if (orderType == OrderType.LOO.wireValue()) {
+            if (timeInForce != TimeInForce.OPG.wireValue()) {
+                return "Incoherent OrdType/TIF combination";
+            }
+            if (price == 0L) {
+                return "LOO requires Price";
+            }
+            return null;
+        }
+        if (orderType == OrderType.MOC.wireValue()) {
+            if (timeInForce != TimeInForce.CLO.wireValue()) {
+                return "Incoherent OrdType/TIF combination";
+            }
+            if (price != 0L) {
+                return "MOC requires no Price";
+            }
+            return null;
+        }
+        if (orderType == OrderType.LOC.wireValue()) {
+            if (timeInForce != TimeInForce.CLO.wireValue()) {
+                return "Incoherent OrdType/TIF combination";
+            }
+            if (price == 0L) {
+                return "LOC requires Price";
+            }
+            return null;
+        }
+        // Inverse coherence: by this point, orderType is not MOO/LOO/MOC/LOC
+        // (those each returned above), so an OPG / CLO TIF here is always
+        // paired with a non-auction OrderType.
+        if (timeInForce == TimeInForce.OPG.wireValue()
+                || timeInForce == TimeInForce.CLO.wireValue()) {
+            return "Incoherent OrdType/TIF combination";
+        }
+        return null;
+    }
+
+    /// Feature 035: phase-acceptance gate for auction-only order types
+    /// (MOO/LOO/MOC/LOC). Under [EntryPolicy#STAGED] this method is a
+    /// no-op (matching layer performs routing/holding via
+    /// `AuctionPendingQueue`). Under [EntryPolicy#STRICT]:
+    ///
+    /// - `MOO`/`LOO` are accepted only when state is
+    ///   `TradingState.PRE_OPEN`, OR state is
+    ///   `TradingState.OPENING_AUCTION` AND sub-phase is
+    ///   `AuctionSubPhase.COLLECTING`
+    /// - `MOC`/`LOC` are accepted only when state is
+    ///   `TradingState.PRE_CLOSE`, OR state is
+    ///   `TradingState.CLOSING_AUCTION` AND sub-phase is
+    ///   `AuctionSubPhase.COLLECTING`
+    ///
+    /// Other order types pass through this gate unchanged.
+    ///
+    /// The implicit FIX rejection reason on failure is
+    /// `OrdRejReason=4 (TooLateToEnter)`.
+    ///
+    /// @param orderType the internal `OrderType` wire value
+    /// @param instrumentId the instrument identifier
+    /// @param policy the venue auction-entry policy
+    /// @return rejection text, or `null` if accepted
+    @Nullable
+    String validateAuctionPhaseAcceptance(final int orderType, final int instrumentId, final EntryPolicy policy) {
+        if (policy == EntryPolicy.STAGED) {
+            return null;
+        }
+        boolean isOpening = orderType == OrderType.MOO.wireValue()
+                || orderType == OrderType.LOO.wireValue();
+        boolean isClosing = orderType == OrderType.MOC.wireValue()
+                || orderType == OrderType.LOC.wireValue();
+        if (!isOpening && !isClosing) {
+            return null;
+        }
+        SessionTradingStateCache.PhaseSnapshot snapshot =
+                sessionTradingStateCache.snapshot(instrumentId);
+        TradingState state = snapshot.state();
+        AuctionSubPhase subPhase = snapshot.subPhase();
+        boolean accept;
+        if (isOpening) {
+            accept = state == TradingState.PRE_OPEN
+                    || (state == TradingState.OPENING_AUCTION
+                            && subPhase == AuctionSubPhase.COLLECTING);
+        } else {
+            accept = state == TradingState.PRE_CLOSE
+                    || (state == TradingState.CLOSING_AUCTION
+                            && subPhase == AuctionSubPhase.COLLECTING);
+        }
+        if (!accept) {
+            // FIX 4.4 OrdRejReason=4 (TooLateToEnter)
+            return "Auction TIF not valid in current trading phase";
+        }
+        return null;
+    }
+
+    /// Wire-value helper for [OrderType#requiresParticipantPrice]:
+    /// converts the int wire value to the enum, or returns the legacy
+    /// `requires-price` stance (Limit/IOC/FOK/StopLimit) for unknown
+    /// wire values to preserve existing behaviour. Used by F-004
+    /// rules P-1/P-2/P-3 applicability after the Feature 035
+    /// extension.
+    private static boolean requiresParticipantPriceForWire(final int wireValue) {
+        for (OrderType ot : OrderType.values()) {
+            if (ot.wireValue() == wireValue) {
+                return ot.requiresParticipantPrice();
+            }
+        }
+        // Unknown wire value — fall back to the legacy hard-coded
+        // requires-price stance for parity (Limit/IOC/FOK/StopLimit).
+        return wireValue == 0 || wireValue == 2 || wireValue == 3 || wireValue == 5;
+    }
+
+    private boolean isTifSupported(final int tif) {
+        // 0=Day, 1=GTC, 2=OPG (Feature 035), 3=IOC, 4=FOK,
+        // 5=CLO (Feature 035), 6=GTD are supported
+        return tif == TimeInForce.DAY.wireValue()
+                || tif == TimeInForce.GTC.wireValue()
+                || tif == TimeInForce.OPG.wireValue()
+                || tif == TimeInForce.IOC.wireValue()
+                || tif == TimeInForce.FOK.wireValue()
+                || tif == TimeInForce.CLO.wireValue()
+                || tif == TimeInForce.GTD.wireValue();
+    }
+
+    private boolean isModeAllowingOrderEntry(final Instrument cfg) {
+        // ORDER and BOTH modes allow order entry; RFQ-only mode does not
+        TradingMode mode = cfg.tradingMode();
+        return mode == TradingMode.ORDER
+                || mode == TradingMode.BOTH;
+    }
+
+    private @Nullable String checkPriceBand(
+            final Instrument instCfg, final int side, final long price) {
+        int instrumentId = instCfg.id();
+        long referencePrice;
+
+        if ("BEST_OPPOSITE".equals(instCfg.priceBandReference())) {
+            // side 0=Buy uses bestAsk; side 1=Sell uses bestBid
+            if (side == 0) {
+                referencePrice = bestPriceCache.getBestAsk(instrumentId);
+            } else {
+                referencePrice = bestPriceCache.getBestBid(instrumentId);
+            }
+        } else {
+            // LAST_TRADE
+            referencePrice = lastTradePriceCache.getForPriceBand(instrumentId);
+        }
+
+        if (referencePrice <= 0) {
+            // No reference price available — skip band check
+            return null;
+        }
+
+        long bandWidth = referencePrice * instCfg.priceBandWidthBps() / 10_000L;
+        long lower = referencePrice - bandWidth;
+        long upper = referencePrice + bandWidth;
+
+        if (price < lower || price > upper) {
+            return "Price outside allowed price band";
+        }
+        return null;
+    }
+}

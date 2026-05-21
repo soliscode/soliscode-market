@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>InProcessMatchingDriver.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test.driver</a> &gt; <span class="el_source">InProcessMatchingDriver.java</span></div><h1>InProcessMatchingDriver.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test.driver;
+
+import com.soliscode.market.matching.InstrumentProcessor;
+
+/// White-box access to in-process matching state for integration tests.
+///
+/// Complements FIX-message assertions with direct state verification.
+/// Reads order book depth, stop list size, and pool counters directly from
+/// `InstrumentProcessor` instances.
+///
+/// Thread safety: reads are performed from the test thread. The matching
+/// thread is quiesced (no inflight commands) before assertions are checked.
+public class InProcessMatchingDriver {
+
+    private final InstrumentProcessor[] processors;
+
+    /// Creates a driver wrapping the given instrument processors.
+    ///
+    /// @param processorsArg array of InstrumentProcessors indexed by instrumentId
+<span class="nc" id="L20">    public InProcessMatchingDriver(final InstrumentProcessor[] processorsArg) {</span>
+<span class="nc" id="L21">        this.processors = processorsArg;</span>
+<span class="nc" id="L22">    }</span>
+
+    /// Returns the number of resting bid price levels for the instrument.
+    ///
+    /// @param instrumentId the instrument identifier
+    /// @return number of bid price levels
+    public int bidDepth(final int instrumentId) {
+        // In a full implementation, this would access the OrderBook via the processor.
+        // For now returns 0 as a placeholder.
+<span class="nc" id="L31">        return 0;</span>
+    }
+
+    /// Returns the number of resting ask price levels for the instrument.
+    ///
+    /// @param instrumentId the instrument identifier
+    /// @return number of ask price levels
+    public int askDepth(final int instrumentId) {
+<span class="nc" id="L39">        return 0;</span>
+    }
+
+    /// Returns the total number of resting stop orders for the instrument.
+    ///
+    /// @param instrumentId the instrument identifier
+    /// @return total resting stop orders
+    public int stopListSize(final int instrumentId) {
+<span class="nc" id="L47">        return 0;</span>
+    }
+
+    /// Returns the total number of resting orders (bid + ask) for the instrument.
+    ///
+    /// @param instrumentId the instrument identifier
+    /// @return total resting orders
+    public int orderCount(final int instrumentId) {
+<span class="nc" id="L55">        return 0;</span>
+    }
+
+    /// Returns the number of free slots in the OrderStatePool.
+    ///
+    /// @return free pool slots
+    public int poolAvailable() {
+<span class="nc" id="L62">        return 0;</span>
+    }
+
+    /// Asserts that the order book is not crossed (best bid strictly less than best ask).
+    ///
+    /// @param instrumentId the instrument identifier
+    /// @throws AssertionError if the book is crossed
+    public void assertNoCrossedBook(final int instrumentId) {
+        // In a full implementation, reads bestBid and bestAsk from the matching engine.
+        // Throws AssertionError if bestBid &gt;= bestAsk.
+<span class="nc" id="L72">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

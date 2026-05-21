@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RelayFrameType.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">RelayFrameType.java</span></div><h1>RelayFrameType.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import org.jspecify.annotations.Nullable;
+
+/// Relay channel frame type constants.
+///
+/// One byte prefixes each frame on the relay channel. Feature 006 still
+/// uses `DUMP_BEGIN` / `DUMP_ENTRY` / `DUMP_END` for the depth-cache
+/// dump hand-off; T-0110 adds `MATCHING_EVENT (0x07)` carrying a
+/// `MatchingEventCodec`-encoded body.
+///
+/// The legacy F-026 frame types (`SNAPSHOT` 0x01, `DELTA` 0x05,
+/// `EMPTY_SNAPSHOT` 0x06) were removed alongside the F-026 substrate;
+/// `MATCHING_EVENT` is the only payload-bearing frame the standby
+/// consumes.
+<span class="fc" id="L16">public enum RelayFrameType {</span>
+
+    /// Marks the start of a depth-cache dump (consumer hand-off, Feature 006).
+<span class="fc" id="L19">    DUMP_BEGIN((byte) 0x02),</span>
+    /// One depth-cache entry within a dump (Feature 006).
+<span class="fc" id="L21">    DUMP_ENTRY((byte) 0x03),</span>
+    /// Marks the end of a depth-cache dump (Feature 006).
+<span class="fc" id="L23">    DUMP_END((byte) 0x04),</span>
+    /// T-0110 wire frame: `MatchingEventCodec`-encoded body carrying one
+    /// matching event (BookDelta, BookChanged, Trade, SecurityState, or
+    /// SystemEvent). The body's first byte is the event sub-type; see
+    /// `MatchingEventCodec` for the layout.
+<span class="fc" id="L28">    MATCHING_EVENT((byte) 0x07);</span>
+
+    private final byte value;
+
+<span class="fc" id="L32">    RelayFrameType(final byte valueArg) {</span>
+<span class="fc" id="L33">        this.value = valueArg;</span>
+<span class="fc" id="L34">    }</span>
+
+    /// Returns the wire byte value for this frame type.
+    ///
+    /// @return the byte prefix used on the relay channel
+    public byte value() {
+<span class="fc" id="L40">        return value;</span>
+    }
+
+    /// Resolves a wire byte to its enum constant.
+    ///
+    /// @param value the byte read from the relay channel
+    /// @return the matching frame type, or null if the byte is unknown
+    public static @Nullable RelayFrameType fromByte(final byte value) {
+<span class="fc bfc" id="L48" title="All 2 branches covered.">        for (RelayFrameType t : values()) {</span>
+<span class="fc bfc" id="L49" title="All 2 branches covered.">            if (t.value == value) {</span>
+<span class="fc" id="L50">                return t;</span>
+            }
+        }
+<span class="fc" id="L53">        return null;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

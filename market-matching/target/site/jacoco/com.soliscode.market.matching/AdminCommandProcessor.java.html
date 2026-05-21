@@ -1,0 +1,357 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminCommandProcessor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-matching</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.matching</a> &gt; <span class="el_source">AdminCommandProcessor.java</span></div><h1>AdminCommandProcessor.java</h1><pre class="source lang-java linenums">package com.soliscode.market.matching;
+
+import org.agrona.collections.Long2ObjectHashMap;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.AdminCommand;
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.BustEventListener;
+import com.soliscode.market.api.ConfigProvider;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.TradingState;
+
+/// Applies sequenced admin commands arriving via `InstrumentRouter`.
+///
+/// Handles instrument state transitions (`InstrumentStateStore.transition()`) and
+/// kill-switch commands (`OrderManager.cancelAllForSession/Firm/Account()`).
+/// Runs on thread 0 by convention (the admin-routing matching thread).
+///
+/// Thread safety: NOT thread-safe. Called exclusively from the matching thread (thread 0).
+public final class AdminCommandProcessor {
+
+<span class="fc" id="L24">    private static final Logger log = LoggerFactory.getLogger(AdminCommandProcessor.class);</span>
+
+    // indexed by instrumentId
+    private final InstrumentStateStore[] stateStores;
+    // all processors for kill-switch fan-out
+    private final InstrumentProcessor[]  processors;
+
+    // Feature 022: fill index and pool for bust/correction
+    private final Long2ObjectHashMap&lt;FillEntry&gt; fillIndex;
+    private final @Nullable FillEntryPool fillEntryPool;
+
+    // Runtime config provider for UPDATE_CONFIG commands
+    private final @Nullable ConfigProvider configProvider;
+
+    // Feature 022 × 029: listener fired after post-settlement busts (set by market-app)
+    private @Nullable BustEventListener bustEventListener;
+
+    // Pre-allocated event for bust/correction emission
+    private final ClobMatchingEngine.MutableMatchingEventImpl bustEvent;
+
+    /// Creates an admin command processor with all dependencies.
+    ///
+    /// @param stateStoresArg per-instrument state stores; index == instrumentId
+    /// @param processorsArg all instrument processors (for kill-switch fan-out)
+    /// @param fillEntryPoolArg pool for fill entries; null if disabled
+    /// @param fillIndexCapacity capacity for the fill index; 0 to disable
+    /// @param configProviderArg runtime config provider; null if config updates disabled
+    public AdminCommandProcessor(final InstrumentStateStore[] stateStoresArg,
+                                  final InstrumentProcessor[] processorsArg,
+                                  final @Nullable FillEntryPool fillEntryPoolArg,
+                                  final int fillIndexCapacity,
+<span class="fc" id="L55">                                  final @Nullable ConfigProvider configProviderArg) {</span>
+<span class="fc" id="L56">        this.stateStores    = stateStoresArg;</span>
+<span class="fc" id="L57">        this.processors     = processorsArg;</span>
+<span class="fc" id="L58">        this.fillEntryPool  = fillEntryPoolArg;</span>
+<span class="fc" id="L59">        this.fillIndex      = new Long2ObjectHashMap&lt;&gt;(Math.max(fillIndexCapacity, 16), 0.6f);</span>
+<span class="fc" id="L60">        this.configProvider = configProviderArg;</span>
+<span class="fc" id="L61">        this.bustEvent      = new ClobMatchingEngine.MutableMatchingEventImpl();</span>
+<span class="fc" id="L62">    }</span>
+
+    /// Backward-compatible constructor for bust/correction without config updates.
+    ///
+    /// @param stateStoresArg per-instrument state stores; index == instrumentId
+    /// @param processorsArg all instrument processors (for kill-switch fan-out)
+    /// @param fillEntryPoolArg pool for fill entries; null if disabled
+    /// @param fillIndexCapacity capacity for the fill index; 0 to disable
+    public AdminCommandProcessor(final InstrumentStateStore[] stateStoresArg,
+                                  final InstrumentProcessor[] processorsArg,
+                                  final @Nullable FillEntryPool fillEntryPoolArg,
+                                  final int fillIndexCapacity) {
+<span class="fc" id="L74">        this(stateStoresArg, processorsArg, fillEntryPoolArg, fillIndexCapacity, null);</span>
+<span class="fc" id="L75">    }</span>
+
+    /// Backward-compatible constructor for code that does not use
+    /// bust/correction or config updates.
+    ///
+    /// @param stateStoresArg per-instrument state stores; index == instrumentId
+    /// @param processorsArg all instrument processors (for kill-switch fan-out)
+    public AdminCommandProcessor(final InstrumentStateStore[] stateStoresArg,
+                                  final InstrumentProcessor[] processorsArg) {
+<span class="fc" id="L84">        this(stateStoresArg, processorsArg, null, 0, null);</span>
+<span class="fc" id="L85">    }</span>
+
+    /// Processes a sequenced admin command. Called by `InstrumentRouter` after the
+    /// command has been read from the sequencer log.
+    ///
+    /// @param seqNo the sequence number assigned to this command
+    /// @param command the decoded admin command
+    public void onCommand(final long seqNo, final AdminCommand command) {
+<span class="fc" id="L93">        int type = command.commandType();</span>
+        AdminCommandType cmdType;
+        try {
+<span class="fc" id="L96">            cmdType = resolveType(type);</span>
+<span class="fc" id="L97">        } catch (IllegalArgumentException e) {</span>
+<span class="fc" id="L98">            log.warn(&quot;AdminCommandProcessor: unknown command type {}&quot;, type);</span>
+<span class="fc" id="L99">            return;</span>
+<span class="fc" id="L100">        }</span>
+
+<span class="pc bpc" id="L102" title="1 of 2 branches missed.">        if (cmdType.isKillSwitch()) {</span>
+<span class="nc" id="L103">            handleKillSwitch(command, cmdType);</span>
+<span class="nc" id="L104">            return;</span>
+        }
+
+        // Runtime config update
+<span class="pc bpc" id="L108" title="1 of 2 branches missed.">        if (cmdType == AdminCommandType.UPDATE_CONFIG) {</span>
+<span class="nc" id="L109">            handleUpdateConfig(command);</span>
+<span class="nc" id="L110">            return;</span>
+        }
+
+        // Feature 022: bust/correction
+<span class="fc bfc" id="L114" title="All 2 branches covered.">        if (cmdType == AdminCommandType.BUST_TRADE) {</span>
+<span class="fc" id="L115">            handleBust(command, seqNo);</span>
+<span class="fc" id="L116">            return;</span>
+        }
+<span class="fc bfc" id="L118" title="All 2 branches covered.">        if (cmdType == AdminCommandType.CORRECT_TRADE) {</span>
+<span class="fc" id="L119">            handleCorrect(command, seqNo);</span>
+<span class="fc" id="L120">            return;</span>
+        }
+
+        // Instrument state transitions (types 1–6)
+<span class="fc" id="L124">        int instrumentId = command.instrumentId();</span>
+<span class="fc" id="L125">        TradingState targetState = resolveTargetState(command, cmdType);</span>
+<span class="pc bpc" id="L126" title="1 of 2 branches missed.">        if (targetState == null) {</span>
+<span class="nc" id="L127">            log.warn(&quot;AdminCommandProcessor: cannot resolve target state for type {}&quot;, type);</span>
+<span class="nc" id="L128">            return;</span>
+        }
+
+<span class="fc bfc" id="L131" title="All 2 branches covered.">        if (instrumentId == -1) {</span>
+            // Apply to all instruments
+<span class="fc bfc" id="L133" title="All 2 branches covered.">            for (int i = 0; i &lt; stateStores.length; i++) {</span>
+<span class="fc" id="L134">                InstrumentStateStore store = stateStores[i];</span>
+<span class="pc bpc" id="L135" title="1 of 2 branches missed.">                if (store != null) {</span>
+<span class="fc" id="L136">                    store.transition(i, targetState);</span>
+                }
+            }
+<span class="pc bpc" id="L139" title="2 of 6 branches missed.">        } else if (instrumentId &gt;= 0 &amp;&amp; instrumentId &lt; stateStores.length</span>
+                   &amp;&amp; stateStores[instrumentId] != null) {
+<span class="fc" id="L141">            stateStores[instrumentId].transition(instrumentId, targetState);</span>
+        } else {
+<span class="fc" id="L143">            log.warn(&quot;AdminCommandProcessor: instrumentId {} out of range&quot;, instrumentId);</span>
+        }
+<span class="fc" id="L145">    }</span>
+
+    /// -------------------------------------------------------------------------
+    /// Internal helpers
+    /// -------------------------------------------------------------------------
+
+    private void handleUpdateConfig(final AdminCommand command) {
+<span class="nc bnc" id="L152" title="All 2 branches missed.">        if (configProvider == null) {</span>
+<span class="nc" id="L153">            log.warn(&quot;UPDATE_CONFIG received but no ConfigProvider is configured&quot;);</span>
+<span class="nc" id="L154">            return;</span>
+        }
+<span class="nc" id="L156">        String key = command.configKey();</span>
+<span class="nc bnc" id="L157" title="All 4 branches missed.">        if (key == null || key.isEmpty()) {</span>
+<span class="nc" id="L158">            log.warn(&quot;UPDATE_CONFIG received with empty config key&quot;);</span>
+<span class="nc" id="L159">            return;</span>
+        }
+<span class="nc" id="L161">        long value = command.parameter();</span>
+<span class="nc" id="L162">        configProvider.set(key, value);</span>
+<span class="nc" id="L163">        log.info(&quot;Config updated via admin command: {} = {}&quot;, key, value);</span>
+<span class="nc" id="L164">    }</span>
+
+    private void handleKillSwitch(final AdminCommand command, final AdminCommandType cmdType) {
+<span class="nc bnc" id="L167" title="All 2 branches missed.">        for (InstrumentProcessor processor : processors) {</span>
+<span class="nc bnc" id="L168" title="All 2 branches missed.">            if (processor == null) {</span>
+<span class="nc" id="L169">                continue;</span>
+            }
+<span class="nc bnc" id="L171" title="All 2 branches missed.">            if (cmdType == AdminCommandType.KILL_SWITCH_SESSION) {</span>
+<span class="nc" id="L172">                processor.onKillSwitchSession(command.sessionId());</span>
+<span class="nc bnc" id="L173" title="All 2 branches missed.">            } else if (cmdType == AdminCommandType.KILL_SWITCH_FIRM) {</span>
+<span class="nc" id="L174">                processor.onKillSwitchFirm(command.firmId());</span>
+<span class="nc bnc" id="L175" title="All 2 branches missed.">            } else if (cmdType == AdminCommandType.KILL_SWITCH_ACCOUNT) {</span>
+<span class="nc" id="L176">                processor.onKillSwitchAccount(command.accountId());</span>
+            }
+        }
+<span class="nc" id="L179">    }</span>
+
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // command kept for future per-command state lookup
+    private @Nullable TradingState resolveTargetState(final AdminCommand command, final AdminCommandType cmdType) {
+<span class="pc bpc" id="L183" title="1 of 7 branches missed.">        return switch (cmdType) {</span>
+<span class="fc" id="L184">            case HALT_INSTRUMENT          -&gt; TradingState.HALTED;</span>
+<span class="fc" id="L185">            case RESUME_INSTRUMENT        -&gt; TradingState.CONTINUOUS;</span>
+<span class="fc" id="L186">            case RESUME_INSTRUMENT_AUCTION -&gt; TradingState.OPENING_AUCTION;</span>
+<span class="fc" id="L187">            case SUSPEND_INSTRUMENT       -&gt; TradingState.SUSPENDED;</span>
+<span class="fc" id="L188">            case UNSUSPEND_INSTRUMENT     -&gt; TradingState.CONTINUOUS;</span>
+<span class="fc" id="L189">            case TRIGGER_INTRADAY_AUCTION -&gt; TradingState.INTRADAY_AUCTION;</span>
+<span class="nc" id="L190">            default                       -&gt; null;</span>
+        };
+    }
+
+    private static AdminCommandType resolveType(final int wireValue) {
+<span class="fc bfc" id="L195" title="All 2 branches covered.">        for (AdminCommandType t : AdminCommandType.values()) {</span>
+<span class="fc bfc" id="L196" title="All 2 branches covered.">            if (t.wireValue()</span>
+                    == wireValue) {
+<span class="fc" id="L198">                return t;</span>
+            }
+        }
+<span class="fc" id="L201">        throw new IllegalArgumentException(&quot;Unknown AdminCommandType wire value: &quot; + wireValue);</span>
+    }
+
+    // -------------------------------------------------------------------------
+    // Feature 022: Fill index management
+    // -------------------------------------------------------------------------
+
+    /// Records a fill in the fill index. Called by InstrumentProcessor after each fill.
+    ///
+    /// @param fillId unique fill identity
+    /// @param buyOrderId buy-side order ID
+    /// @param sellOrderId sell-side order ID
+    /// @param fillPrice fill price (fixed-point x 10,000)
+    /// @param fillQty fill quantity
+    public void recordFill(final long fillId, final long buyOrderId, final long sellOrderId,
+                           final long fillPrice, final long fillQty) {
+<span class="fc bfc" id="L217" title="All 2 branches covered.">        if (fillEntryPool == null) {</span>
+            // bust/correction not enabled
+<span class="fc" id="L219">            return;</span>
+        }
+<span class="fc" id="L221">        FillEntry entry = fillEntryPool.claim();</span>
+<span class="fc bfc" id="L222" title="All 2 branches covered.">        if (entry != null) {</span>
+<span class="fc" id="L223">            entry.fillId(fillId);</span>
+<span class="fc" id="L224">            entry.buyOrderId(buyOrderId);</span>
+<span class="fc" id="L225">            entry.sellOrderId(sellOrderId);</span>
+<span class="fc" id="L226">            entry.fillPrice(fillPrice);</span>
+<span class="fc" id="L227">            entry.fillQty(fillQty);</span>
+<span class="fc" id="L228">            entry.busted(false);</span>
+<span class="fc" id="L229">            fillIndex.put(fillId, entry);</span>
+        } else {
+<span class="fc" id="L231">            log.warn(&quot;FillEntryPool exhausted; fill {} will not be bustable&quot;, fillId);</span>
+        }
+<span class="fc" id="L233">    }</span>
+
+    /// Returns the fill index for read access (used by InstrumentProcessor).
+    ///
+    /// @return the fill index map keyed by fill ID
+    public Long2ObjectHashMap&lt;FillEntry&gt; fillIndex() {
+<span class="fc" id="L239">        return fillIndex;</span>
+    }
+
+    /// Sets the post-settlement bust listener. Called by market-app wiring after EOD beans load.
+    ///
+    /// @param listener listener to fire when a fill is busted post-settlement; null disables
+    public void setBustEventListener(final @Nullable BustEventListener listener) {
+<span class="nc" id="L246">        this.bustEventListener = listener;</span>
+<span class="nc" id="L247">    }</span>
+
+    /// -------------------------------------------------------------------------
+    /// Feature 022: Bust handling
+    /// -------------------------------------------------------------------------
+
+    private void handleBust(final AdminCommand command, final long seqNo) {
+<span class="fc" id="L254">        long fillId = command.fillId();</span>
+<span class="fc" id="L255">        FillEntry entry = fillIndex.get(fillId);</span>
+<span class="pc bpc" id="L256" title="1 of 4 branches missed.">        if (entry == null || entry.busted()) {</span>
+<span class="fc" id="L257">            log.warn(&quot;bust-correction.late-failure fillId={} commandType=BUST_TRADE seqNo={}&quot;,</span>
+<span class="fc" id="L258">                     fillId, seqNo);</span>
+<span class="fc" id="L259">            return;</span>
+        }
+
+        // Mark as busted and emit events for both sides
+<span class="fc" id="L263">        entry.busted(true);</span>
+<span class="fc" id="L264">        long buyOrderId = entry.buyOrderId();</span>
+<span class="fc" id="L265">        long sellOrderId = entry.sellOrderId();</span>
+<span class="fc" id="L266">        long originalFillPrice = entry.fillPrice();</span>
+<span class="fc" id="L267">        long originalFillQty = entry.fillQty();</span>
+
+        // Remove from index and release to pool
+<span class="fc" id="L270">        fillIndex.remove(fillId);</span>
+<span class="pc bpc" id="L271" title="1 of 2 branches missed.">        if (fillEntryPool != null) {</span>
+<span class="fc" id="L272">            fillEntryPool.release(entry);</span>
+        }
+
+        // Emit BustCancel event for buy-side order
+<span class="fc" id="L276">        emitBustCorrectionEvent(buyOrderId, originalFillPrice, originalFillQty,</span>
+<span class="fc" id="L277">                                fillId, ExecType.BUST_CANCEL.wireValue());</span>
+
+        // Emit BustCancel event for sell-side order
+<span class="fc" id="L280">        emitBustCorrectionEvent(sellOrderId, originalFillPrice, originalFillQty,</span>
+<span class="fc" id="L281">                                fillId, ExecType.BUST_CANCEL.wireValue());</span>
+
+<span class="pc bpc" id="L283" title="1 of 2 branches missed.">        if (bustEventListener != null) {</span>
+<span class="nc" id="L284">            bustEventListener.onBustedFill(fillId, originalFillPrice, originalFillQty);</span>
+        }
+<span class="fc" id="L286">    }</span>
+
+    /// -------------------------------------------------------------------------
+    /// Feature 022: Correction handling
+    /// -------------------------------------------------------------------------
+
+    private void handleCorrect(final AdminCommand command, final long seqNo) {
+<span class="fc" id="L293">        long fillId = command.fillId();</span>
+<span class="fc" id="L294">        FillEntry entry = fillIndex.get(fillId);</span>
+<span class="pc bpc" id="L295" title="1 of 4 branches missed.">        if (entry == null || entry.busted()) {</span>
+<span class="fc" id="L296">            log.warn(&quot;bust-correction.late-failure fillId={} commandType=CORRECT_TRADE seqNo={}&quot;,</span>
+<span class="fc" id="L297">                     fillId, seqNo);</span>
+<span class="fc" id="L298">            return;</span>
+        }
+
+<span class="fc bfc" id="L301" title="All 2 branches covered.">        long correctedPrice = command.correctedPrice() &gt; 0 ? command.correctedPrice() : entry.fillPrice();</span>
+<span class="fc bfc" id="L302" title="All 2 branches covered.">        long correctedQty = command.correctedQty() &gt; 0 ? command.correctedQty() : entry.fillQty();</span>
+
+<span class="fc" id="L304">        long buyOrderId = entry.buyOrderId();</span>
+<span class="fc" id="L305">        long sellOrderId = entry.sellOrderId();</span>
+
+        // Mark original as busted
+<span class="fc" id="L308">        entry.busted(true);</span>
+<span class="fc" id="L309">        fillIndex.remove(fillId);</span>
+
+        // Record corrected fill with a derived fillId
+<span class="fc" id="L312">        long correctedFillId = fillId ^ 0x8000_0000_0000_0000L;</span>
+<span class="pc bpc" id="L313" title="1 of 2 branches missed.">        if (fillEntryPool != null) {</span>
+            // Reuse the entry for the corrected fill
+<span class="fc" id="L315">            entry.fillId(correctedFillId);</span>
+<span class="fc" id="L316">            entry.fillPrice(correctedPrice);</span>
+<span class="fc" id="L317">            entry.fillQty(correctedQty);</span>
+<span class="fc" id="L318">            entry.busted(false);</span>
+<span class="fc" id="L319">            fillIndex.put(correctedFillId, entry);</span>
+        }
+
+        // Emit BustCorrect event for buy-side order
+<span class="fc" id="L323">        emitBustCorrectionEvent(buyOrderId, correctedPrice, correctedQty,</span>
+<span class="fc" id="L324">                                fillId, ExecType.BUST_CORRECT.wireValue());</span>
+
+        // Emit BustCorrect event for sell-side order
+<span class="fc" id="L327">        emitBustCorrectionEvent(sellOrderId, correctedPrice, correctedQty,</span>
+<span class="fc" id="L328">                                fillId, ExecType.BUST_CORRECT.wireValue());</span>
+<span class="fc" id="L329">    }</span>
+
+    private void emitBustCorrectionEvent(final long orderId, final long fillPrice, final long fillQty,
+                                          final long fillId, final int execType) {
+<span class="fc" id="L333">        bustEvent.reset();</span>
+<span class="fc" id="L334">        bustEvent.eventType(1)</span>
+<span class="fc" id="L335">                 .orderId(orderId)</span>
+<span class="fc" id="L336">                 .execType(execType)</span>
+<span class="fc" id="L337">                 .fillPrice(fillPrice)</span>
+<span class="fc" id="L338">                 .fillQuantity(fillQty)</span>
+<span class="fc" id="L339">                 .leavesQuantity(0)</span>
+<span class="fc" id="L340">                 .cumulativeQuantity(0)</span>
+<span class="fc" id="L341">                 .eventSeqNo(0)</span>
+                 // fillId carried via fillId() so DuplicateEventFilter is not triggered
+<span class="fc" id="L343">                 .fillId(fillId)</span>
+<span class="fc" id="L344">                 .receiptTimestampNs(0)</span>
+<span class="fc" id="L345">                 .executionTimestampNs(System.nanoTime())</span>
+<span class="fc" id="L346">                 .clOrdId(&quot;&quot;);</span>
+
+        // Route event via all processors (the session layer will determine
+        // the correct session from the orderId's upper 16 bits)
+<span class="pc bpc" id="L350" title="1 of 2 branches missed.">        for (InstrumentProcessor processor : processors) {</span>
+<span class="nc bnc" id="L351" title="All 2 branches missed.">            if (processor != null) {</span>
+<span class="nc" id="L352">                processor.routeBustCorrectionEvent(bustEvent);</span>
+            }
+        }
+<span class="fc" id="L355">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

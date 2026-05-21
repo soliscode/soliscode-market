@@ -1,0 +1,485 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MdSbeFixControlPlaneAcceptor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.sbe</a> &gt; <span class="el_source">MdSbeFixControlPlaneAcceptor.java</span></div><h1>MdSbeFixControlPlaneAcceptor.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata.sbe;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.marketdata.DepthCacheEntry;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.spi.MdSbeChannelAccess;
+
+import quickfix.Application;
+import quickfix.ConfigError;
+import quickfix.DefaultMessageFactory;
+import quickfix.Dictionary;
+import quickfix.DoNotSend;
+import quickfix.FieldNotFound;
+import quickfix.IncorrectDataFormat;
+import quickfix.IncorrectTagValue;
+import quickfix.MemoryStoreFactory;
+import quickfix.Message;
+import quickfix.RejectLogon;
+import quickfix.Session;
+import quickfix.SessionID;
+import quickfix.SessionNotFound;
+import quickfix.SessionSettings;
+import quickfix.ThreadedSocketAcceptor;
+import quickfix.UnsupportedMessageType;
+import quickfix.field.MDReqID;
+import quickfix.field.MDReqRejReason;
+import quickfix.field.MsgType;
+import quickfix.field.SubscriptionRequestType;
+import quickfix.field.Symbol;
+import quickfix.field.Text;
+import quickfix.fix44.MarketDataRequestReject;
+
+/// QuickFIX/J acceptor for the F-037 SBE market-data control plane (T-0101).
+///
+/// Listens on a dedicated FIX port and routes inbound `35=V`
+/// MarketDataRequest messages into {@link FixControlPlane}. Replies to
+/// every request with a `35=Y` MarketDataRequestReject — accept and
+/// reject share the same message type per `design.md §6`. Subscribers
+/// distinguish accept from reject by the presence of the F-037 custom
+/// tag 10000.
+///
+/// **Reply format.**
+///
+/// On acceptance, the reply carries:
+/// * `MDReqID` (262) — echoed from the request.
+/// * Custom tag `10000` — common transport kind (e.g.,
+///   `AERON_MULTICAST`).
+/// * Custom tags `10001/10002/10003` — channel names of `live-a`,
+///   `live-b`, `snapshot` channels respectively. (Phase 1: emits the
+///   channel name; full endpoint strings land when
+///   {@code MdSbeChannelBinding} gains an `endpoint()` accessor.)
+/// * Custom tag `10004` — venue-wide retransmission port from
+///   properties.
+///
+/// On rejection, the reply carries:
+/// * `MDReqID` (262) — echoed from the request.
+/// * `MDReqRejReason` (281) — value from
+///   {@link FixControlPlane.SubscribeRejection#mdReqRejReason()}.
+/// * `Text` (58) — human-readable reason from `SubscribeRejection`.
+///
+/// **Symbol resolution.** Inbound requests carry `Symbol` (tag 55);
+/// `FixControlPlane.requestSubscribe` takes `int instrumentId`. The
+/// acceptor reuses F-026's pattern: scan `DepthCacheStore` for an entry
+/// whose `symbol()` matches.
+///
+/// **Threading.** QFJ acceptor is multi-threaded
+/// ({@link ThreadedSocketAcceptor}); each session has its own callback
+/// thread. The handler delegates to `FixControlPlane`, whose internal
+/// state is `ConcurrentHashMap`-backed and safe under concurrent
+/// access. The Session.sendToTarget reply goes back on the same QFJ
+/// session thread.
+public class MdSbeFixControlPlaneAcceptor implements Application {
+
+    /// Custom FIX tag carrying the common transport kind (one of
+    /// {@code MdSbeTransportKind}'s enum names).
+    public static final int TAG_TRANSPORT_KIND = 10000;
+    /// Custom FIX tag carrying the `live-a` channel descriptor.
+    public static final int TAG_LIVE_A = 10001;
+    /// Custom FIX tag carrying the `live-b` channel descriptor.
+    public static final int TAG_LIVE_B = 10002;
+    /// Custom FIX tag carrying the `snapshot` channel descriptor.
+    public static final int TAG_SNAPSHOT = 10003;
+    /// Custom FIX tag carrying the venue-wide retransmission port.
+    public static final int TAG_RETRANSMISSION_PORT = 10004;
+
+    /// Channel name the F-037 default plugin uses for the primary live
+    /// channel. Mapped to {@link #TAG_LIVE_A}.
+    public static final String CHANNEL_LIVE_A = &quot;live-a&quot;;
+    /// Channel name for the redundant `B` live feed. Mapped to
+    /// {@link #TAG_LIVE_B}.
+    public static final String CHANNEL_LIVE_B = &quot;live-b&quot;;
+    /// Channel name for the snapshot channel. Mapped to
+    /// {@link #TAG_SNAPSHOT}.
+    public static final String CHANNEL_SNAPSHOT = &quot;snapshot&quot;;
+
+<span class="fc" id="L102">    private static final Logger log =</span>
+<span class="fc" id="L103">            LoggerFactory.getLogger(MdSbeFixControlPlaneAcceptor.class);</span>
+
+    /// Identifies a configured FIX session pair.
+    ///
+    /// @param senderCompId acceptor (venue) SenderCompID
+    /// @param targetCompId client TargetCompID
+<span class="fc" id="L109">    public record SessionEntry(String senderCompId, String targetCompId) { }</span>
+
+    private final FixControlPlane controlPlane;
+    private final DepthCacheStore depthCacheStore;
+    private final int port;
+    private final int retransmissionPort;
+    private final List&lt;SessionEntry&gt; sessions;
+
+<span class="fc" id="L117">    private final AtomicReference&lt;@Nullable ThreadedSocketAcceptor&gt; acceptor =</span>
+            new AtomicReference&lt;&gt;(null);
+
+    /// Constructs the acceptor.
+    ///
+    /// @param controlPlaneArg the F-037 control plane
+    /// @param depthCacheStoreArg symbol resolution backing store
+    /// @param portArg TCP listen port
+    /// @param retransmissionPortArg venue-wide retransmission port advertised
+    ///                               in accept replies (tag 10004)
+    /// @param sessionsArg configured FIX session identities
+    public MdSbeFixControlPlaneAcceptor(
+            final FixControlPlane controlPlaneArg,
+            final DepthCacheStore depthCacheStoreArg,
+            final int portArg,
+            final int retransmissionPortArg,
+<span class="fc" id="L133">            final List&lt;SessionEntry&gt; sessionsArg) {</span>
+<span class="fc" id="L134">        this.controlPlane = controlPlaneArg;</span>
+<span class="fc" id="L135">        this.depthCacheStore = depthCacheStoreArg;</span>
+<span class="fc" id="L136">        this.port = portArg;</span>
+<span class="fc" id="L137">        this.retransmissionPort = retransmissionPortArg;</span>
+<span class="fc" id="L138">        this.sessions = List.copyOf(sessionsArg);</span>
+<span class="fc" id="L139">    }</span>
+
+    /// Starts the QFJ acceptor. Idempotent — a subsequent call before
+    /// {@link #stop()} is a no-op.
+    public void start() {
+<span class="nc bnc" id="L144" title="All 2 branches missed.">        if (acceptor.get() != null) {</span>
+<span class="nc" id="L145">            return;</span>
+        }
+        try {
+<span class="nc" id="L148">            SessionSettings settings = buildSessionSettings();</span>
+<span class="nc" id="L149">            ThreadedSocketAcceptor a = new ThreadedSocketAcceptor(</span>
+                    this, new MemoryStoreFactory(),
+                    settings, new DefaultMessageFactory());
+<span class="nc" id="L152">            a.start();</span>
+<span class="nc" id="L153">            acceptor.set(a);</span>
+<span class="nc" id="L154">            log.info(&quot;MdSbeFixControlPlaneAcceptor started on port {}&quot;, port);</span>
+<span class="nc" id="L155">        } catch (ConfigError | RuntimeException e) {</span>
+<span class="nc" id="L156">            log.error(&quot;Failed to start MdSbeFixControlPlaneAcceptor: {}&quot;,</span>
+<span class="nc" id="L157">                    e.getMessage(), e);</span>
+<span class="nc" id="L158">            throw new IllegalStateException(</span>
+                    &quot;MdSbeFixControlPlaneAcceptor startup failed&quot;, e);
+<span class="nc" id="L160">        }</span>
+<span class="nc" id="L161">    }</span>
+
+    /// Stops the QFJ acceptor. Idempotent.
+    public void stop() {
+<span class="fc" id="L165">        ThreadedSocketAcceptor a = acceptor.getAndSet(null);</span>
+<span class="pc bpc" id="L166" title="1 of 2 branches missed.">        if (a != null) {</span>
+<span class="nc" id="L167">            a.stop();</span>
+<span class="nc" id="L168">            log.info(&quot;MdSbeFixControlPlaneAcceptor stopped&quot;);</span>
+        }
+<span class="fc" id="L170">    }</span>
+
+    // ------------------------------------------------------------------
+    // QFJ Application callbacks
+    // ------------------------------------------------------------------
+
+    @Override
+    public void onCreate(final SessionID sessionId) {
+<span class="nc" id="L178">        log.info(&quot;SBE control-plane FIX session created: {}&quot;, sessionId);</span>
+<span class="nc" id="L179">    }</span>
+
+    @Override
+    public void onLogon(final SessionID sessionId) {
+<span class="nc" id="L183">        log.info(&quot;SBE control-plane FIX session logon: {}&quot;, sessionId);</span>
+<span class="nc" id="L184">    }</span>
+
+    @Override
+    public void onLogout(final SessionID sessionId) {
+<span class="nc" id="L188">        log.info(&quot;SBE control-plane FIX session logout: {}&quot;, sessionId);</span>
+        // FixControlPlane retains the subscription map keyed by sessionId
+        // string; logout doesn't tear it down explicitly. Re-logon with the
+        // same SessionID re-uses the existing entries. A follow-up task can
+        // add an explicit reaper if subscription state needs to be bounded.
+<span class="nc" id="L193">    }</span>
+
+    @Override
+<span class="nc" id="L196">    public void toAdmin(final Message message, final SessionID sessionId) { }</span>
+
+    @Override
+    public void fromAdmin(final Message message, final SessionID sessionId)
+            throws FieldNotFound, IncorrectDataFormat,
+<span class="nc" id="L201">                   IncorrectTagValue, RejectLogon { }</span>
+
+    @Override
+    public void toApp(final Message message, final SessionID sessionId)
+<span class="nc" id="L205">            throws DoNotSend { }</span>
+
+    @Override
+    public void fromApp(final Message message, final SessionID sessionId)
+            throws FieldNotFound, IncorrectDataFormat,
+                   IncorrectTagValue, UnsupportedMessageType {
+<span class="nc" id="L211">        String msgType = message.getHeader().getString(MsgType.FIELD);</span>
+<span class="nc bnc" id="L212" title="All 2 branches missed.">        if (MsgType.MARKET_DATA_REQUEST.equals(msgType)) {</span>
+            try {
+<span class="nc" id="L214">                handleMarketDataRequest(message, sessionId);</span>
+<span class="nc" id="L215">            } catch (RuntimeException e) {</span>
+<span class="nc" id="L216">                log.error(&quot;Error handling SBE MD control-plane request: {}&quot;,</span>
+<span class="nc" id="L217">                        e.getMessage(), e);</span>
+<span class="nc" id="L218">            }</span>
+        } else {
+<span class="nc" id="L220">            throw new UnsupportedMessageType();</span>
+        }
+<span class="nc" id="L222">    }</span>
+
+    /// Handles a `35=V` MarketDataRequest. Package-private so unit tests
+    /// can drive the handler directly without standing up a QFJ acceptor.
+    ///
+    /// @param message the inbound `35=V`
+    /// @param sessionId the originating FIX session
+    /// @throws FieldNotFound if `SubscriptionRequestType` (263) is absent
+    void handleMarketDataRequest(final Message message, final SessionID sessionId)
+            throws FieldNotFound {
+<span class="fc" id="L232">        char subType = message.getChar(SubscriptionRequestType.FIELD);</span>
+<span class="fc" id="L233">        String mdReqId = readStringOrDefault(message, MDReqID.FIELD, &quot;UNKNOWN&quot;);</span>
+<span class="fc" id="L234">        String symbol = readSymbol(message);</span>
+
+<span class="fc bfc" id="L236" title="All 2 branches covered.">        if (subType == SubscriptionRequestType.SNAPSHOT_UPDATES) {</span>
+<span class="fc" id="L237">            handleSubscribe(sessionId, mdReqId, symbol);</span>
+<span class="pc bpc" id="L238" title="1 of 2 branches missed.">        } else if (subType == SubscriptionRequestType</span>
+                .DISABLE_PREVIOUS_SNAPSHOT_UPDATE_REQUEST) {
+<span class="fc" id="L240">            handleUnsubscribe(sessionId, mdReqId, symbol);</span>
+        } else {
+<span class="nc" id="L242">            log.info(&quot;SBE control plane: ignoring SubscriptionRequestType={} &quot;</span>
+<span class="nc" id="L243">                            + &quot;(only 1/2 supported)&quot;, subType);</span>
+<span class="nc" id="L244">            sendReject(sessionId, mdReqId, MDReqRejReason.UNSUPPORTED_SUBSCRIPTIONREQUESTTYPE,</span>
+                    &quot;Unsupported SubscriptionRequestType&quot;);
+        }
+<span class="fc" id="L247">    }</span>
+
+    private void handleSubscribe(final SessionID sessionId, final String mdReqId,
+                                  final @Nullable String symbol) {
+<span class="pc bpc" id="L251" title="1 of 4 branches missed.">        if (symbol == null || symbol.isEmpty()) {</span>
+<span class="fc" id="L252">            log.info(&quot;SBE control plane reject (missing symbol): {}&quot;, sessionId);</span>
+<span class="fc" id="L253">            sendReject(sessionId, mdReqId, MDReqRejReason.UNKNOWN_SYMBOL,</span>
+                    &quot;Symbol (tag 55) absent&quot;);
+<span class="fc" id="L255">            return;</span>
+        }
+<span class="fc" id="L257">        int instrumentId = resolveInstrumentId(symbol);</span>
+<span class="fc bfc" id="L258" title="All 2 branches covered.">        if (instrumentId &lt; 0) {</span>
+<span class="fc" id="L259">            log.info(&quot;SBE control plane reject (unknown symbol): {} symbol={}&quot;,</span>
+                    sessionId, symbol);
+<span class="fc" id="L261">            sendReject(sessionId, mdReqId, MDReqRejReason.UNKNOWN_SYMBOL,</span>
+                    &quot;Unknown symbol: &quot; + symbol);
+<span class="fc" id="L263">            return;</span>
+        }
+<span class="fc" id="L265">        FixControlPlane.SubscribeOutcome outcome =</span>
+<span class="fc" id="L266">                controlPlane.requestSubscribe(sessionId.toString(), instrumentId);</span>
+<span class="fc bfc" id="L267" title="All 2 branches covered.">        if (outcome instanceof FixControlPlane.SubscribeRejection rejection) {</span>
+<span class="fc" id="L268">            int reasonCode = rejection.mdReqRejReason();</span>
+<span class="pc bpc" id="L269" title="1 of 2 branches missed.">            String reasonText = rejection.reasonText() != null</span>
+<span class="pc" id="L270">                    ? rejection.reasonText() : &quot;Subscribe rejected&quot;;</span>
+<span class="fc" id="L271">            log.info(&quot;SBE control plane reject: {} symbol={} reason={} text={}&quot;,</span>
+<span class="fc" id="L272">                    sessionId, symbol, reasonCode, reasonText);</span>
+<span class="fc" id="L273">            sendRejectInt(sessionId, mdReqId, reasonCode, reasonText);</span>
+<span class="fc" id="L274">            return;</span>
+        }
+<span class="fc" id="L276">        FixControlPlane.SubscribeAcceptance accept =</span>
+                (FixControlPlane.SubscribeAcceptance) outcome;
+<span class="fc" id="L278">        log.info(&quot;SBE control plane accept: {} symbol={} channels={}&quot;,</span>
+<span class="fc" id="L279">                sessionId, symbol, accept.channels().size());</span>
+<span class="fc" id="L280">        sendAccept(sessionId, mdReqId, accept.channels());</span>
+<span class="fc" id="L281">    }</span>
+
+    private void handleUnsubscribe(final SessionID sessionId, final String mdReqId,
+                                    final @Nullable String symbol) {
+<span class="pc bpc" id="L285" title="2 of 4 branches missed.">        if (symbol == null || symbol.isEmpty()) {</span>
+<span class="nc" id="L286">            sendReject(sessionId, mdReqId, MDReqRejReason.UNKNOWN_SYMBOL,</span>
+                    &quot;Symbol (tag 55) absent&quot;);
+<span class="nc" id="L288">            return;</span>
+        }
+<span class="fc" id="L290">        int instrumentId = resolveInstrumentId(symbol);</span>
+<span class="pc bpc" id="L291" title="1 of 2 branches missed.">        if (instrumentId &lt; 0) {</span>
+<span class="nc" id="L292">            sendReject(sessionId, mdReqId, MDReqRejReason.UNKNOWN_SYMBOL,</span>
+                    &quot;Unknown symbol: &quot; + symbol);
+<span class="nc" id="L294">            return;</span>
+        }
+<span class="fc" id="L296">        controlPlane.requestUnsubscribe(sessionId.toString(), instrumentId);</span>
+<span class="fc" id="L297">        log.info(&quot;SBE control plane unsubscribe: {} symbol={}&quot;,</span>
+                sessionId, symbol);
+        // Echo a minimal `35=Y` acknowledgement carrying just the MDReqID
+        // so subscribers can match the unsubscribe request with its reply.
+        // No reject reason; presence of the message + matching MDReqID is
+        // the acknowledgement.
+<span class="fc" id="L303">        sendUnsubscribeAck(sessionId, mdReqId);</span>
+<span class="fc" id="L304">    }</span>
+
+    /// Phase 1 reply: emits the channel names as the values for the
+    /// `live-a` / `live-b` / `snapshot` tags. When
+    /// `MdSbeChannelBinding` gains an `endpoint()` accessor and the
+    /// control plane threads it through `MdSbeChannelAccess.transportDetails`,
+    /// the acceptor will emit endpoint strings here instead.
+    private void sendAccept(final SessionID sessionId, final String mdReqId,
+                             final List&lt;MdSbeChannelAccess&gt; channels) {
+        try {
+<span class="fc" id="L314">            MarketDataRequestReject reply = new MarketDataRequestReject();</span>
+<span class="fc" id="L315">            reply.set(new MDReqID(mdReqId));</span>
+<span class="fc" id="L316">            String transportKind = pickTransportKind(channels);</span>
+<span class="pc bpc" id="L317" title="1 of 2 branches missed.">            if (transportKind != null) {</span>
+<span class="fc" id="L318">                reply.setString(TAG_TRANSPORT_KIND, transportKind);</span>
+            }
+<span class="fc" id="L320">            String liveA = endpointFor(channels, CHANNEL_LIVE_A);</span>
+<span class="fc" id="L321">            String liveB = endpointFor(channels, CHANNEL_LIVE_B);</span>
+<span class="fc" id="L322">            String snapshot = endpointFor(channels, CHANNEL_SNAPSHOT);</span>
+<span class="pc bpc" id="L323" title="1 of 2 branches missed.">            if (liveA != null) {</span>
+<span class="fc" id="L324">                reply.setString(TAG_LIVE_A, liveA);</span>
+            }
+<span class="pc bpc" id="L326" title="1 of 2 branches missed.">            if (liveB != null) {</span>
+<span class="fc" id="L327">                reply.setString(TAG_LIVE_B, liveB);</span>
+            }
+<span class="pc bpc" id="L329" title="1 of 2 branches missed.">            if (snapshot != null) {</span>
+<span class="fc" id="L330">                reply.setString(TAG_SNAPSHOT, snapshot);</span>
+            }
+<span class="pc bpc" id="L332" title="1 of 2 branches missed.">            if (retransmissionPort &gt; 0) {</span>
+<span class="fc" id="L333">                reply.setInt(TAG_RETRANSMISSION_PORT, retransmissionPort);</span>
+            }
+<span class="fc" id="L335">            send(reply, sessionId);</span>
+<span class="nc" id="L336">        } catch (RuntimeException e) {</span>
+<span class="nc" id="L337">            log.warn(&quot;Failed to send SBE control-plane accept to {}&quot;,</span>
+                    sessionId, e);
+<span class="fc" id="L339">        }</span>
+<span class="fc" id="L340">    }</span>
+
+    private void sendReject(final SessionID sessionId, final String mdReqId,
+                             final char reasonCode, final String reasonText) {
+        try {
+<span class="fc" id="L345">            MarketDataRequestReject rej = new MarketDataRequestReject();</span>
+<span class="fc" id="L346">            rej.set(new MDReqID(mdReqId));</span>
+<span class="fc" id="L347">            rej.set(new MDReqRejReason(reasonCode));</span>
+<span class="fc" id="L348">            rej.set(new Text(reasonText));</span>
+<span class="fc" id="L349">            send(rej, sessionId);</span>
+<span class="nc" id="L350">        } catch (RuntimeException e) {</span>
+<span class="nc" id="L351">            log.warn(&quot;Failed to send SBE control-plane reject to {}&quot;,</span>
+                    sessionId, e);
+<span class="fc" id="L353">        }</span>
+<span class="fc" id="L354">    }</span>
+
+    /// Reject with a non-char numeric reason code (e.g.,
+    /// {@link FixControlPlane#MDREQ_REJ_REASON_NO_CHANNEL} = 99, which
+    /// is outside the FIX 4.4 single-char dictionary).
+    private void sendRejectInt(final SessionID sessionId, final String mdReqId,
+                                final int reasonCode, final String reasonText) {
+        try {
+<span class="fc" id="L362">            MarketDataRequestReject rej = new MarketDataRequestReject();</span>
+<span class="fc" id="L363">            rej.set(new MDReqID(mdReqId));</span>
+<span class="fc" id="L364">            rej.setInt(MDReqRejReason.FIELD, reasonCode);</span>
+<span class="fc" id="L365">            rej.set(new Text(reasonText));</span>
+<span class="fc" id="L366">            send(rej, sessionId);</span>
+<span class="nc" id="L367">        } catch (RuntimeException e) {</span>
+<span class="nc" id="L368">            log.warn(&quot;Failed to send SBE control-plane reject to {}&quot;,</span>
+                    sessionId, e);
+<span class="fc" id="L370">        }</span>
+<span class="fc" id="L371">    }</span>
+
+    private void sendUnsubscribeAck(final SessionID sessionId, final String mdReqId) {
+        try {
+<span class="fc" id="L375">            MarketDataRequestReject reply = new MarketDataRequestReject();</span>
+<span class="fc" id="L376">            reply.set(new MDReqID(mdReqId));</span>
+<span class="fc" id="L377">            send(reply, sessionId);</span>
+<span class="nc" id="L378">        } catch (RuntimeException e) {</span>
+<span class="nc" id="L379">            log.warn(&quot;Failed to send SBE control-plane unsubscribe ack to {}&quot;,</span>
+                    sessionId, e);
+<span class="fc" id="L381">        }</span>
+<span class="fc" id="L382">    }</span>
+
+    /// Hook for sending a built FIX message. Default implementation routes
+    /// through the QFJ global session table. Tests override this to
+    /// capture outgoing messages without standing up a real acceptor.
+    ///
+    /// @param message the FIX message to send
+    /// @param sessionId the destination session
+    protected void send(final Message message, final SessionID sessionId) {
+        try {
+<span class="nc" id="L392">            Session.sendToTarget(message, sessionId);</span>
+<span class="nc" id="L393">        } catch (SessionNotFound e) {</span>
+<span class="nc" id="L394">            log.warn(&quot;SBE control-plane send to {}: session not found&quot;, sessionId);</span>
+<span class="nc" id="L395">        }</span>
+<span class="nc" id="L396">    }</span>
+
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+
+    private int resolveInstrumentId(final String symbol) {
+        // Reuses F-026's MarketDataFIXAcceptor pattern (DepthCacheStore scan).
+        // Operators get identical symbol resolution behavior on both ports.
+<span class="fc bfc" id="L405" title="All 2 branches covered.">        for (int id : depthCacheStore.instrumentIds()) {</span>
+<span class="fc" id="L406">            DepthCacheEntry entry = depthCacheStore.get(id);</span>
+<span class="pc bpc" id="L407" title="1 of 4 branches missed.">            if (entry != null &amp;&amp; symbol.equals(entry.symbol())) {</span>
+<span class="fc" id="L408">                return id;</span>
+            }
+        }
+<span class="fc" id="L411">        return -1;</span>
+    }
+
+    private static @Nullable String readSymbol(final Message message) {
+        try {
+<span class="fc" id="L416">            return message.getString(Symbol.FIELD);</span>
+<span class="fc" id="L417">        } catch (FieldNotFound e) {</span>
+            // Fall through — parse raw message for tag 55. The F-026
+            // acceptor uses the same trick when UseDataDictionary=N
+            // skips repeating-group decoding.
+        }
+<span class="fc" id="L422">        String raw = message.toString();</span>
+<span class="fc" id="L423">        int idx = raw.indexOf(&quot;55=&quot;);</span>
+<span class="pc bpc" id="L424" title="1 of 2 branches missed.">        if (idx &lt; 0) {</span>
+<span class="fc" id="L425">            return null;</span>
+        }
+<span class="nc" id="L427">        int end = raw.indexOf('\001', idx);</span>
+<span class="nc bnc" id="L428" title="All 2 branches missed.">        return raw.substring(idx + 3, end &gt; idx ? end : raw.length());</span>
+    }
+
+    private static String readStringOrDefault(final Message message, final int tag,
+                                                final String fallback) {
+        try {
+<span class="fc" id="L434">            return message.getString(tag);</span>
+<span class="nc" id="L435">        } catch (FieldNotFound e) {</span>
+<span class="nc" id="L436">            return fallback;</span>
+        }
+    }
+
+    private static @Nullable String pickTransportKind(final List&lt;MdSbeChannelAccess&gt; channels) {
+<span class="pc bpc" id="L441" title="1 of 2 branches missed.">        for (MdSbeChannelAccess c : channels) {</span>
+<span class="pc bpc" id="L442" title="1 of 2 branches missed.">            if (c.transportKind() != null) {</span>
+<span class="fc" id="L443">                return c.transportKind().name();</span>
+            }
+<span class="nc" id="L445">        }</span>
+<span class="nc" id="L446">        return null;</span>
+    }
+
+    private static @Nullable String endpointFor(final List&lt;MdSbeChannelAccess&gt; channels,
+                                                  final String channelName) {
+<span class="pc bpc" id="L451" title="1 of 2 branches missed.">        for (MdSbeChannelAccess c : channels) {</span>
+<span class="fc bfc" id="L452" title="All 2 branches covered.">            if (channelName.equals(c.channelName())) {</span>
+<span class="pc bpc" id="L453" title="1 of 2 branches missed.">                if (!c.transportDetails().isEmpty()) {</span>
+<span class="nc" id="L454">                    return c.transportDetails().get(0);</span>
+                }
+                // Phase 1: emit the channel name itself when no endpoint
+                // details have been populated by the plugin.
+<span class="fc" id="L458">                return c.channelName();</span>
+            }
+<span class="fc" id="L460">        }</span>
+<span class="nc" id="L461">        return null;</span>
+    }
+
+    private SessionSettings buildSessionSettings() throws ConfigError {
+<span class="nc" id="L465">        SessionSettings settings = new SessionSettings();</span>
+<span class="nc" id="L466">        Dictionary defaults = new Dictionary();</span>
+<span class="nc" id="L467">        defaults.setString(&quot;ConnectionType&quot;, &quot;acceptor&quot;);</span>
+<span class="nc" id="L468">        defaults.setString(&quot;SocketAcceptPort&quot;, String.valueOf(port));</span>
+<span class="nc" id="L469">        defaults.setString(&quot;StartTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L470">        defaults.setString(&quot;EndTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L471">        defaults.setString(&quot;HeartBtInt&quot;, &quot;30&quot;);</span>
+<span class="nc" id="L472">        defaults.setString(&quot;BeginString&quot;, &quot;FIX.4.4&quot;);</span>
+<span class="nc" id="L473">        defaults.setString(&quot;UseDataDictionary&quot;, &quot;N&quot;);</span>
+<span class="nc" id="L474">        defaults.setString(&quot;ResetOnLogon&quot;, &quot;Y&quot;);</span>
+<span class="nc" id="L475">        defaults.setString(&quot;SocketReuseAddress&quot;, &quot;Y&quot;);</span>
+<span class="nc" id="L476">        settings.set(defaults);</span>
+<span class="nc bnc" id="L477" title="All 2 branches missed.">        for (SessionEntry entry : sessions) {</span>
+<span class="nc" id="L478">            SessionID sid = new SessionID(</span>
+<span class="nc" id="L479">                    &quot;FIX.4.4&quot;, entry.senderCompId(), entry.targetCompId());</span>
+<span class="nc" id="L480">            settings.set(sid, new Dictionary());</span>
+<span class="nc" id="L481">        }</span>
+<span class="nc" id="L482">        return settings;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,150 @@
+package com.soliscode.market.session;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.Transport;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// SessionDispatcher: instrument-to-shard routing, CancelAll broadcast, queue-full back-pressure.
+@Tag("unit")
+class SessionDispatcherTest {
+
+    private FakeTransport shard0;
+    private FakeTransport shard1;
+    private SessionDispatcher dispatcher;
+
+    @BeforeEach
+    void setUp() {
+        shard0 = new FakeTransport();
+        shard1 = new FakeTransport();
+        @SuppressWarnings("unchecked")
+        Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[]{shard0, shard1};
+        // instrumentId 1 -> shard 0, instrumentId 2 -> shard 1
+        int[] map = new int[]{0, 0, 1};
+        dispatcher = new SessionDispatcher(shards, map);
+    }
+
+    private MatchingCommand command(final int commandType, final int instrumentId) {
+        return new StubMatchingCommand(commandType, instrumentId, 0, 0);
+    }
+
+    @Test
+    void should_routeToCorrectShard_when_instrumentMapped_toShard0() {
+        dispatcher.dispatch(command(CommandType.NEW_ORDER.wireValue(), 1));
+        assertThat(shard0.sent).hasSize(1);
+        assertThat(shard1.sent).isEmpty();
+    }
+
+    @Test
+    void should_routeToDifferentShard_when_instrumentOnShard1() {
+        dispatcher.dispatch(command(CommandType.NEW_ORDER.wireValue(), 2));
+        assertThat(shard0.sent).isEmpty();
+        assertThat(shard1.sent).hasSize(1);
+    }
+
+    @Test
+    void should_broadcastCancelAll_to_all_shards() {
+        dispatcher.dispatch(command(CommandType.CANCEL_ALL.wireValue(), 0));
+        assertThat(shard0.sent).hasSize(1);
+        assertThat(shard1.sent).hasSize(1);
+    }
+
+    @Test
+    void should_broadcastKillSwitchSession_to_all_shards() {
+        dispatcher.dispatch(command(CommandType.KILL_SWITCH_SESSION.wireValue(), 0));
+        assertThat(shard0.sent).hasSize(1);
+        assertThat(shard1.sent).hasSize(1);
+    }
+
+    @Test
+    void should_broadcastKillSwitchFirm_to_all_shards() {
+        dispatcher.dispatch(command(CommandType.KILL_SWITCH_FIRM.wireValue(), 0));
+        assertThat(shard0.sent).hasSize(1);
+        assertThat(shard1.sent).hasSize(1);
+    }
+
+    @Test
+    void should_broadcastKillSwitchAccount_to_all_shards() {
+        dispatcher.dispatch(command(CommandType.KILL_SWITCH_ACCOUNT.wireValue(), 0));
+        assertThat(shard0.sent).hasSize(1);
+        assertThat(shard1.sent).hasSize(1);
+    }
+
+    @Test
+    void should_rejectOrder_when_inboundQueueFull() {
+        shard0.shouldReturnFull = true;
+        boolean result = dispatcher.dispatch(command(CommandType.NEW_ORDER.wireValue(), 1));
+        assertThat(result).isFalse();
+    }
+
+    @Test
+    void should_returnTrue_when_commandSentSuccessfully() {
+        boolean result = dispatcher.dispatch(command(CommandType.NEW_ORDER.wireValue(), 1));
+        assertThat(result).isTrue();
+    }
+
+    // --- Stub implementations ---
+
+    static class FakeTransport implements Transport<MatchingCommand, MatchingEvent> {
+        private final List<MatchingCommand> sent = new ArrayList<>();
+        private boolean shouldReturnFull = false;
+
+        List<MatchingCommand> sent() { return sent; }
+        void setShouldReturnFull(final boolean value) { this.shouldReturnFull = value; }
+
+        @Override
+        public boolean send(final MatchingCommand command) {
+            if (shouldReturnFull) {
+                return false;
+            }
+            sent.add(command);
+            return true;
+        }
+
+        @Override public @Nullable MatchingEvent poll() { return null; }
+        @Override public int drain(final Consumer<MatchingEvent> handler, final int limit) { return 0; }
+        @Override public void close() { }
+    }
+
+    static class StubMatchingCommand implements MatchingCommand {
+        private final int commandType;
+        private final int instrumentId;
+        private final int sessionId;
+        private final long orderId;
+
+        StubMatchingCommand(final int commandTypeArg, final int instrumentIdArg, final int sessionIdArg,
+                            final long orderIdArg) {
+            this.commandType = commandTypeArg;
+            this.instrumentId = instrumentIdArg;
+            this.sessionId = sessionIdArg;
+            this.orderId = orderIdArg;
+        }
+
+        @Override public int commandType() { return commandType; }
+        @Override public int sessionId() { return sessionId; }
+        @Override public int instrumentId() { return instrumentId; }
+        @Override public long orderId() { return orderId; }
+        @Override public int side() { return 0; }
+        @Override public int orderType() { return 0; }
+        @Override public int accountId() { return 0; }
+        @Override public int firmId() { return 0; }
+        @Override public long price() { return 0; }
+        @Override public long stopPrice() { return 0; }
+        @Override public long quantity() { return 0; }
+        @Override public long displayQuantity() { return 0; }
+        @Override public long minQuantity() { return 0; }
+        @Override public long receiptTimestampNs() { return 0; }
+        @Override public String clOrdId() { return ""; }
+    }
+}

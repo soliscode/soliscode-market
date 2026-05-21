@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminCommandRateLimiter.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-admin</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.admin</a> &gt; <span class="el_source">AdminCommandRateLimiter.java</span></div><h1>AdminCommandRateLimiter.java</h1><pre class="source lang-java linenums">package com.soliscode.market.admin;
+
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+
+import com.soliscode.market.api.AdminCommand;
+
+/// Per-connection token-bucket rate limiter.
+///
+/// Limits state-mutating commands (types 1-13) to `commandRateLimit` per second
+/// per connection. Kill switch commands (types 7–9) and read-only queries (types 14+)
+/// are exempt from rate limiting. Returns `RATE_LIMITED` (status 8 → HTTP 429)
+/// when exceeded (Rule AD-17).
+///
+/// Thread safety: per-connection state is maintained in a ConcurrentHashMap;
+/// token bucket state per connection is updated with atomic operations.
+public class AdminCommandRateLimiter {
+
+    private final int commandRateLimit;  // commands per second
+<span class="fc" id="L20">    private final ConcurrentHashMap&lt;String, TokenBucket&gt; buckets = new ConcurrentHashMap&lt;&gt;();</span>
+
+    /// Creates a rate limiter with the given per-second command limit.
+    ///
+    /// @param commandRateLimitArg maximum state-mutating commands per second per connection
+<span class="fc" id="L25">    public AdminCommandRateLimiter(final int commandRateLimitArg) {</span>
+<span class="fc" id="L26">        this.commandRateLimit = commandRateLimitArg;</span>
+<span class="fc" id="L27">    }</span>
+
+    /// Returns true if the command is allowed for the given connection.
+    /// Returns false if the rate limit is exceeded (caller should return RATE_LIMITED).
+    ///
+    /// @param connectionId identifies the connection (CompID for FIX, IP:port for REST)
+    /// @param command the command to check
+    /// @return true if the command is within the rate limit
+    public boolean isAllowed(final String connectionId, final AdminCommand command) {
+<span class="fc" id="L36">        int commandType = command.commandType();</span>
+
+        // Kill switch (7-9) and read-only queries (14+) are exempt
+<span class="fc bfc" id="L39" title="All 4 branches covered.">        if (commandType &gt;= 7 &amp;&amp; commandType &lt;= 9) {</span>
+<span class="fc" id="L40">            return true;</span>
+        }
+        // Apply rate limit only to state-mutating commands 1-6, 10-13
+        // commandType &gt;= 1 &amp;&amp; commandType &lt;= 13 (excluding kill switch 7-9 already exempted above)
+<span class="pc bpc" id="L44" title="1 of 4 branches missed.">        if (commandType &lt; 1 || commandType &gt; 13) {</span>
+<span class="fc" id="L45">            return true;</span>
+        }
+
+<span class="fc" id="L48">        TokenBucket bucket = buckets.computeIfAbsent(connectionId, (_) -&gt; new TokenBucket(commandRateLimit));</span>
+<span class="fc" id="L49">        return bucket.tryConsume();</span>
+    }
+
+    /// Simple token bucket for rate limiting.
+    private static class TokenBucket {
+
+        private final int maxTokens;
+<span class="fc" id="L56">        private final AtomicLong lastRefillNanos = new AtomicLong(System.nanoTime());</span>
+        private volatile double tokens;
+
+<span class="fc" id="L59">        TokenBucket(final int maxTokensArg) {</span>
+<span class="fc" id="L60">            this.maxTokens = maxTokensArg;</span>
+<span class="fc" id="L61">            this.tokens = maxTokensArg;</span>
+<span class="fc" id="L62">        }</span>
+
+        synchronized boolean tryConsume() {
+<span class="fc" id="L65">            refill();</span>
+<span class="fc bfc" id="L66" title="All 2 branches covered.">            if (tokens &gt;= 1.0) {</span>
+<span class="fc" id="L67">                tokens -= 1.0;</span>
+<span class="fc" id="L68">                return true;</span>
+            }
+<span class="fc" id="L70">            return false;</span>
+        }
+
+        private void refill() {
+<span class="fc" id="L74">            long now = System.nanoTime();</span>
+<span class="fc" id="L75">            long elapsed = now - lastRefillNanos.get();</span>
+<span class="fc" id="L76">            double tokensToAdd = elapsed * maxTokens / 1_000_000_000.0;</span>
+<span class="fc" id="L77">            tokens = Math.min(maxTokens, tokens + tokensToAdd);</span>
+<span class="fc" id="L78">            lastRefillNanos.set(now);</span>
+<span class="fc" id="L79">        }</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

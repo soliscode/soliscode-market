@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>FrameSlot.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.fixmd</a> &gt; <span class="el_source">FrameSlot.java</span></div><h1>FrameSlot.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata.fixmd;
+
+import org.jspecify.annotations.Nullable;
+
+/// Hot-path mutable slot handed off from [MdFixEventDispatcher] (matching dispatch
+/// thread) to an `MdFixWriter` via the per-writer `SpscArrayQueue&lt;FrameSlot&gt;`.
+///
+/// Allocation-free: instances are pooled per writer; each slot owns a single
+/// pre-allocated `byte[]` body buffer. Per `substrate-refactor-design.md §5.4`
+/// the slot stores a **copy** of the body bytes (`populate` invokes
+/// `System.arraycopy` from the caller-supplied source into the owned buffer) —
+/// **not** a reference to the dispatcher's per-plugin shared buffer. This is
+/// the load-bearing safety property under back-pressure: the dispatcher may
+/// reuse its per-plugin buffer for the next event while the writer is still
+/// draining this slot.
+///
+/// **Splice metadata** ([#spliceOffset], [#msgType], [#rptSeq]) is recorded per
+/// `substrate-refactor-design.md §5.1`. The writer reads [#msgType] to route
+/// between `PreEncodedRawIncrementalRefreshMessage` (`'X'`) and
+/// `PreEncodedRawSnapshotMessage` (`'W'`), and reads [#spliceOffset] to drive
+/// `PreEncodedRawBodyAssembler.buildBody`. [#rptSeq] is informational
+/// (telemetry / log correlation); it is not re-written into the body by the
+/// writer.
+public final class FrameSlot {
+
+    /// MsgType byte for `MarketDataIncrementalRefresh` (`35=X`).
+    public static final byte MSG_TYPE_INCREMENTAL_REFRESH = (byte) 'X';
+
+    /// MsgType byte for `MarketDataSnapshotFullRefresh` (`35=W`).
+    public static final byte MSG_TYPE_SNAPSHOT_FULL_REFRESH = (byte) 'W';
+
+    /// MsgType byte for `SecurityStatus` (`35=f`). T-0035 sub-scope A:
+    /// per-instrument trading-state change notification.
+    public static final byte MSG_TYPE_SECURITY_STATUS = (byte) 'f';
+
+    /// MsgType byte for `TradingSessionStatus` (`35=h`). T-0117:
+    /// venue-wide system events (session start/end, market open/close,
+    /// market-state change).
+    public static final byte MSG_TYPE_TRADING_SESSION_STATUS = (byte) 'h';
+
+    private final byte[] bodyBuf;
+    private @Nullable SubscriberSnapshot subscriber;
+    private int bodyLength;
+    private boolean initialSnapshot;
+    private long subscriptionEpoch;
+    private int pluginIndex;
+    private int spliceOffset;
+    private byte msgType;
+    private long rptSeq;
+
+    /// Creates a slot with a pre-allocated body buffer.
+    ///
+    /// @param bodyBufferCapacity buffer size in bytes; sized to the largest
+    ///                           expected FIX body (matches the plugin's
+    ///                           `PluginManifest.maxBodyBytes()` default of 8 KB)
+<span class="fc" id="L56">    public FrameSlot(final int bodyBufferCapacity) {</span>
+<span class="pc bpc" id="L57" title="1 of 2 branches missed.">        if (bodyBufferCapacity &lt;= 0) {</span>
+<span class="nc" id="L58">            throw new IllegalArgumentException(</span>
+                    &quot;bodyBufferCapacity must be positive: &quot; + bodyBufferCapacity);
+        }
+<span class="fc" id="L61">        this.bodyBuf = new byte[bodyBufferCapacity];</span>
+<span class="fc" id="L62">        reset();</span>
+<span class="fc" id="L63">    }</span>
+
+    /// Populates the slot for hand-off by **copying** the body bytes from
+    /// `srcBuf[srcOffset..srcOffset+bodyLength]` into the slot's owned buffer.
+    /// After this call, the caller is free to reuse `srcBuf` immediately — the
+    /// slot holds an independent copy.
+    ///
+    /// @param subscriberArg     the bound subscription
+    /// @param srcBuf            source body bytes (typically the dispatcher's
+    ///                           per-plugin shared buffer)
+    /// @param srcOffset         start offset within `srcBuf`
+    /// @param bodyLengthArg     number of bytes to copy
+    /// @param initialSnapshotArg `true` if this slot carries the initial snapshot
+    ///                           (writer transitions subscription to `ACTIVE`
+    ///                           after send)
+    /// @param pluginIndexArg    index of the bound plugin in the registry
+    /// @param spliceOffsetArg   body-relative splice offset for `262=&lt;mdReqId&gt;`,
+    ///                           or `-1` for the no-splice path
+    /// @param msgTypeArg        MsgType byte (`'X'` or `'W'`)
+    /// @param rptSeqArg         `RptSeq` (tag 83) for telemetry / log correlation
+    public void populate(
+            final SubscriberSnapshot subscriberArg,
+            final byte[] srcBuf,
+            final int srcOffset,
+            final int bodyLengthArg,
+            final boolean initialSnapshotArg,
+            final int pluginIndexArg,
+            final int spliceOffsetArg,
+            final byte msgTypeArg,
+            final long rptSeqArg) {
+<span class="pc bpc" id="L93" title="1 of 2 branches missed.">        if (bodyLengthArg &gt; bodyBuf.length) {</span>
+<span class="nc" id="L94">            throw new IllegalArgumentException(</span>
+                    &quot;body length &quot; + bodyLengthArg + &quot; exceeds slot capacity &quot; + bodyBuf.length);
+        }
+<span class="fc" id="L97">        System.arraycopy(srcBuf, srcOffset, bodyBuf, 0, bodyLengthArg);</span>
+<span class="fc" id="L98">        this.subscriber = subscriberArg;</span>
+<span class="fc" id="L99">        this.bodyLength = bodyLengthArg;</span>
+<span class="fc" id="L100">        this.initialSnapshot = initialSnapshotArg;</span>
+<span class="fc" id="L101">        this.subscriptionEpoch = subscriberArg.subscriptionEpoch();</span>
+<span class="fc" id="L102">        this.pluginIndex = pluginIndexArg;</span>
+<span class="fc" id="L103">        this.spliceOffset = spliceOffsetArg;</span>
+<span class="fc" id="L104">        this.msgType = msgTypeArg;</span>
+<span class="fc" id="L105">        this.rptSeq = rptSeqArg;</span>
+<span class="fc" id="L106">    }</span>
+
+    /// Clears the slot for return to the pool. The owned `bodyBuf` is retained
+    /// (only `bodyLength` is reset, marking the slot as empty).
+    public void reset() {
+<span class="fc" id="L111">        this.subscriber = null;</span>
+<span class="fc" id="L112">        this.bodyLength = 0;</span>
+<span class="fc" id="L113">        this.initialSnapshot = false;</span>
+<span class="fc" id="L114">        this.subscriptionEpoch = 0L;</span>
+<span class="fc" id="L115">        this.pluginIndex = -1;</span>
+<span class="fc" id="L116">        this.spliceOffset = -1;</span>
+<span class="fc" id="L117">        this.msgType = 0;</span>
+<span class="fc" id="L118">        this.rptSeq = 0L;</span>
+<span class="fc" id="L119">    }</span>
+
+<span class="fc" id="L121">    public @Nullable SubscriberSnapshot subscriber() { return subscriber; }</span>
+
+    /// Returns the slot's owned body buffer. Bytes `[0, bodyLength())` are valid.
+<span class="fc" id="L124">    public byte[] bodyBuf() { return bodyBuf; }</span>
+
+    /// Always `0` — the slot copies body bytes to position 0 of its owned buffer.
+<span class="fc" id="L127">    public int bodyOffset() { return 0; }</span>
+
+<span class="fc" id="L129">    public int bodyLength() { return bodyLength; }</span>
+
+<span class="fc" id="L131">    public boolean initialSnapshot() { return initialSnapshot; }</span>
+
+<span class="nc" id="L133">    public long subscriptionEpoch() { return subscriptionEpoch; }</span>
+
+<span class="fc" id="L135">    public int pluginIndex() { return pluginIndex; }</span>
+
+    /// Body-relative offset where `262=&lt;mdReqId&gt;&lt;SOH&gt;` is spliced by the writer,
+    /// or `-1` for the no-splice path. Mirrors `plugin.lastMdReqIdSpliceOffset()`
+    /// as captured by the dispatcher at encode time.
+<span class="fc" id="L140">    public int spliceOffset() { return spliceOffset; }</span>
+
+    /// MsgType byte (`'X'` or `'W'`). The writer routes to the matching
+    /// `PreEncodedRawBody*Message` based on this value.
+<span class="fc" id="L144">    public byte msgType() { return msgType; }</span>
+
+    /// `RptSeq` (FIX tag 83) for the event. Informational — used for telemetry
+    /// and log correlation; not re-written into the body by the writer (the
+    /// plugin already emitted it inline in the body bytes).
+<span class="nc" id="L149">    public long rptSeq() { return rptSeq; }</span>
+
+    /// Convenience accessor for the state holder associated with the bound
+    /// subscriber. Returns `null` if the slot is not currently populated.
+    ///
+    /// @return the subscriber's state holder, or `null`
+    public @Nullable SessionStateHolder stateHolder() {
+<span class="nc" id="L156">        final SubscriberSnapshot sub = subscriber;</span>
+<span class="nc bnc" id="L157" title="All 2 branches missed.">        return sub == null ? null : sub.stateHolder();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

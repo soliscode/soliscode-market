@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DormantPegList.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-matching</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.matching</a> &gt; <span class="el_source">DormantPegList.java</span></div><h1>DormantPegList.java</h1><pre class="source lang-java linenums">package com.soliscode.market.matching;
+
+import org.agrona.collections.Long2ObjectHashMap;
+import org.jspecify.annotations.Nullable;
+
+/// Tracks dormant peg orders waiting for price updates or phase changes.
+/// Owned by `InstrumentProcessor`. Mirrors the `StopList` pattern.
+///
+/// Orders are grouped into sub-arrays by peg type (and side for MARKET_PEG).
+/// Each sub-array is a compact `long[]` of orderIds for fast iteration.
+/// A `Long2ObjectHashMap` index provides O(1) cancel lookup.
+///
+/// Thread safety: NOT thread-safe. Single-threaded access on matching thread.
+public final class DormantPegList {
+
+    /// Sub-array index for bid-peg orders.
+    public static final int IDX_BID_PEG       = 0;
+    /// Sub-array index for ask-peg orders.
+    public static final int IDX_ASK_PEG       = 1;
+    /// Sub-array index for mid-peg orders.
+    public static final int IDX_MID_PEG       = 2;
+    /// Sub-array index for market-peg buy orders.
+    public static final int IDX_MARKET_BUY    = 3;
+    /// Sub-array index for market-peg sell orders.
+    public static final int IDX_MARKET_SELL   = 4;
+    /// Sub-array index for last-trade peg orders (T-0065). Repriced on
+    /// every print rather than on BBO change.
+    public static final int IDX_LAST_PEG      = 5;
+    /// Number of sub-arrays.
+    static final int SUB_ARRAY_COUNT          = 6;
+
+    // [subArrayIndex][slot] = orderId
+    private final long[][] dormantIds;
+    // current fill level per sub-array
+    private final int[]    sizes;
+    private final Long2ObjectHashMap&lt;DormantEntry&gt; index;
+    private final DormantEntryPool entryPool;
+
+    /// Creates a dormant peg list.
+    ///
+    /// @param capacity maximum dormant orders per sub-array
+    /// @param entryPoolArg pool of `DormantEntry` instances
+<span class="fc" id="L43">    public DormantPegList(final int capacity, final DormantEntryPool entryPoolArg) {</span>
+<span class="fc" id="L44">        dormantIds = new long[SUB_ARRAY_COUNT][capacity];</span>
+<span class="fc" id="L45">        sizes      = new int[SUB_ARRAY_COUNT];</span>
+<span class="fc" id="L46">        index      = new Long2ObjectHashMap&lt;&gt;(capacity * 2, 0.6f);</span>
+<span class="fc" id="L47">        this.entryPool = entryPoolArg;</span>
+<span class="fc" id="L48">    }</span>
+
+    /// Adds a dormant order.
+    ///
+    /// @param orderId the order ID
+    /// @param pegType the peg type wire value
+    /// @param side the side wire value
+    /// @param dormancyReason the dormancy reason code
+    /// @return `false` if the entry pool is exhausted
+    public boolean addDormant(final long orderId, final byte pegType, final byte side, final byte dormancyReason) {
+<span class="fc" id="L58">        DormantEntry entry = entryPool.claim();</span>
+<span class="fc bfc" id="L59" title="All 2 branches covered.">        if (entry == null) {</span>
+<span class="fc" id="L60">            return false;</span>
+        }
+<span class="fc" id="L62">        int subIdx = resolveSubIndex(pegType, side);</span>
+<span class="fc" id="L63">        int slot = sizes[subIdx];</span>
+<span class="fc" id="L64">        dormantIds[subIdx][slot] = orderId;</span>
+<span class="fc" id="L65">        sizes[subIdx] = slot + 1;</span>
+
+<span class="fc" id="L67">        entry.orderId(orderId);</span>
+<span class="fc" id="L68">        entry.pegType(pegType);</span>
+<span class="fc" id="L69">        entry.side(side);</span>
+<span class="fc" id="L70">        entry.dormancyReason(dormancyReason);</span>
+<span class="fc" id="L71">        entry.subArraySlot(slot);</span>
+
+<span class="fc" id="L73">        index.put(orderId, entry);</span>
+<span class="fc" id="L74">        return true;</span>
+    }
+
+    /// Removes a dormant order (cancel or activation).
+    ///
+    /// @param orderId the order ID to remove
+    /// @return the `DormantEntry`, or `null` if not found
+    public @Nullable DormantEntry remove(final long orderId) {
+<span class="fc" id="L82">        DormantEntry entry = index.remove(orderId);</span>
+<span class="fc bfc" id="L83" title="All 2 branches covered.">        if (entry == null) {</span>
+<span class="fc" id="L84">            return null;</span>
+        }
+
+<span class="fc" id="L87">        int subIdx = resolveSubIndex(entry.pegType(), entry.side());</span>
+<span class="fc" id="L88">        int slot = entry.subArraySlot();</span>
+<span class="fc" id="L89">        int lastSlot = sizes[subIdx] - 1;</span>
+
+<span class="fc bfc" id="L91" title="All 2 branches covered.">        if (slot &lt; lastSlot) {</span>
+            // Swap-remove: move last element into the vacated slot
+<span class="fc" id="L93">            long movedOrderId = dormantIds[subIdx][lastSlot];</span>
+<span class="fc" id="L94">            dormantIds[subIdx][slot] = movedOrderId;</span>
+<span class="fc" id="L95">            DormantEntry movedEntry = index.get(movedOrderId);</span>
+<span class="pc bpc" id="L96" title="1 of 2 branches missed.">            if (movedEntry != null) {</span>
+<span class="fc" id="L97">                movedEntry.subArraySlot(slot);</span>
+            }
+        }
+<span class="fc" id="L100">        sizes[subIdx] = lastSlot;</span>
+<span class="fc" id="L101">        return entry;</span>
+    }
+
+    /// Releases a previously removed entry back to the pool.
+    ///
+    /// @param entry the entry to release
+    public void releaseEntry(final DormantEntry entry) {
+<span class="fc" id="L108">        entryPool.release(entry);</span>
+<span class="fc" id="L109">    }</span>
+
+    /// Returns `true` if orderId is currently dormant.
+    ///
+    /// @param orderId the order ID to check
+    /// @return `true` if the order is dormant
+    public boolean contains(final long orderId) {
+<span class="fc" id="L116">        return index.containsKey(orderId);</span>
+    }
+
+    /// Returns the `DormantEntry` for an orderId, or `null`.
+    ///
+    /// @param orderId the order ID to look up
+    /// @return the entry, or `null` if not dormant
+    public DormantEntry get(final long orderId) {
+<span class="fc" id="L124">        return index.get(orderId);</span>
+    }
+
+    /// Returns the number of dormant orders in a sub-array.
+    ///
+    /// @param subArrayIndex the sub-array index
+    /// @return the count of dormant orders
+    public int sizeOf(final int subArrayIndex) {
+<span class="fc" id="L132">        return sizes[subArrayIndex];</span>
+    }
+
+    /// Returns the total number of dormant orders.
+    ///
+    /// @return total dormant order count
+    public int totalSize() {
+<span class="fc" id="L139">        int total = 0;</span>
+<span class="fc bfc" id="L140" title="All 2 branches covered.">        for (int s : sizes) {</span>
+<span class="fc" id="L141">            total += s;</span>
+        }
+<span class="fc" id="L143">        return total;</span>
+    }
+
+    /// Returns the raw orderId array for iteration.
+    ///
+    /// @param subArrayIndex the sub-array index
+    /// @return the raw `long[]` of order IDs
+    public long[] subArray(final int subArrayIndex) {
+<span class="fc" id="L151">        return dormantIds[subArrayIndex];</span>
+    }
+
+    /// Clear all dormant orders without releasing entries to pool.
+    public void clear() {
+<span class="fc bfc" id="L156" title="All 2 branches covered.">        for (int i = 0; i &lt; SUB_ARRAY_COUNT; i++) {</span>
+<span class="fc" id="L157">            sizes[i] = 0;</span>
+        }
+<span class="fc" id="L159">        index.clear();</span>
+<span class="fc" id="L160">    }</span>
+
+    /// Returns `true` if there are no dormant orders.
+    ///
+    /// @return `true` if empty
+    public boolean isEmpty() {
+<span class="fc bfc" id="L166" title="All 2 branches covered.">        return totalSize() == 0;</span>
+    }
+
+    /// Resolves the sub-array index for a given peg type and side.
+    static int resolveSubIndex(final byte pegType, final byte side) {
+<span class="pc bpc" id="L171" title="1 of 6 branches missed.">        return switch (pegType) {</span>
+            // BID_PEG
+<span class="fc" id="L173">            case 1 -&gt; IDX_BID_PEG;</span>
+            // ASK_PEG
+<span class="fc" id="L175">            case 2 -&gt; IDX_ASK_PEG;</span>
+            // MID_PEG
+<span class="fc" id="L177">            case 3 -&gt; IDX_MID_PEG;</span>
+            // MARKET_PEG
+<span class="fc bfc" id="L179" title="All 2 branches covered.">            case 4 -&gt; side == 0 ? IDX_MARKET_BUY : IDX_MARKET_SELL;</span>
+            // LAST_PEG (T-0065)
+<span class="fc" id="L181">            case 5 -&gt; IDX_LAST_PEG;</span>
+            // fallback (should not occur)
+<span class="nc" id="L183">            default -&gt; IDX_BID_PEG;</span>
+        };
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

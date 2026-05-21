@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.soliscode</groupId>
+        <artifactId>market</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>market-system-tests</artifactId>
+    <packaging>jar</packaging>
+
+    <description>End-to-end system tests exercising the full application via the
+        external FIX wire API. Excluded from mvn test by default; run via
+        mvn test -pl market-system-tests -Dskip.system.tests=false</description>
+
+    <properties>
+        <jacoco.check.skip>true</jacoco.check.skip>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-app</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-test-support</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.aeron</groupId>
+            <artifactId>aeron-archive</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.junit.vintage</groupId>
+                    <artifactId>junit-vintage-engine</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <skipTests>${skip.system.tests}</skipTests>
+                    <!-- T-0063: `-Dsurefire.forkNumber=${surefire.forkNumber}`
+                         in argLine triggers surefire's per-fork
+                         substitution at JVM-launch time so
+                         `SharedPortAllocator` can derive a per-fork
+                         port sub-range and avoid cross-fork
+                         `Address already in use` collisions. The
+                         `<systemPropertyVariables>` route was tried
+                         first and did not substitute reliably under
+                         surefire 3.5.0 + reuseForks=true. -->
+                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED -Dsurefire.forkNumber=${surefire.forkNumber} @{jacoco.surefireArgLine}</argLine>
+                    <!-- Run test classes across 2 parallel JVMs. `reuseForks=true`
+                         keeps each fork's JVM alive for its entire batch of classes
+                         so Spring's test-context cache stays warm within the fork —
+                         critical for TopologyA classes that share `topology-a` and
+                         would otherwise pay full Spring boot per class.
+                         `SharedPortAllocator` uses `ServerSocket(0)` per JVM, so
+                         port collisions across forks are not possible. -->
+                    <forkCount>2</forkCount>
+                    <reuseForks>true</reuseForks>
+                    <!-- T-0053: alphabetical runOrder clusters same-bucket
+                         TopologyC classes together so the shared-bundle in
+                         `TopologyCRelaySystemTest` is reused across the run
+                         (T-0047 reach ≥40%). Previously this configuration
+                         turned every bucket transition into a `MediaDriver
+                         .launchEmbedded(...)` failure: T-0053 had bumped
+                         `clientLivenessTimeoutNs` to 5min but left the
+                         driver's `publicationUnblockTimeoutNs` at its 15s
+                         default, which fails Aeron's `validateUnblockTimeout`
+                         (`publicationUnblockTimeoutNs` MUST be > liveness).
+                         48 of every 49 TopologyC classes errored at
+                         `bootContexts:216` and the surrounding suite reported
+                         it as the historical SIGSEGV cascade. The test
+                         harness now configures both timeouts coherently and
+                         the suite runs through cleanly under alphabetical
+                         order. -->
+                    <runOrder>alphabetical</runOrder>
+
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>

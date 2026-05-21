@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>PositionRecord.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">PositionRecord.java</span></div><h1>PositionRecord.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+/// Tracks cumulative filled quantity for a single
+/// (accountId/firmId, instrumentId) pair.
+///
+/// All reads and writes are protected by `synchronized (this)` to
+/// support cross-session access for firm-level aggregation.
+///
+/// Thread safety: all public methods are synchronized on the record
+/// instance.
+public final class PositionRecord {
+
+    private long longQty;
+    private long shortQty;
+
+    /// Creates a position record with zero long and short quantities.
+    public PositionRecord() {
+<span class="fc" id="L18">        this(0L, 0L);</span>
+<span class="fc" id="L19">    }</span>
+
+    /// Creates a position record with the given initial quantities.
+    ///
+    /// @param longQtyArg initial long (buy-side) quantity
+    /// @param shortQtyArg initial short (sell-side) quantity
+<span class="fc" id="L25">    public PositionRecord(final long longQtyArg, final long shortQtyArg) {</span>
+<span class="fc" id="L26">        this.longQty = longQtyArg;</span>
+<span class="fc" id="L27">        this.shortQty = shortQtyArg;</span>
+<span class="fc" id="L28">    }</span>
+
+    /// Adds a fill to the appropriate side.
+    ///
+    /// @param side 0=Buy, 1=Sell
+    /// @param fillQty the filled quantity
+    public synchronized void addFill(final int side, final long fillQty) {
+        // Buy
+<span class="fc bfc" id="L36" title="All 2 branches covered.">        if (side == 0) {</span>
+<span class="fc" id="L37">            longQty += fillQty;</span>
+        // Sell
+        } else {
+<span class="fc" id="L40">            shortQty += fillQty;</span>
+        }
+<span class="fc" id="L42">    }</span>
+
+    /// Resets to the given values (admin reset command).
+    ///
+    /// @param newLongQty the new long quantity
+    /// @param newShortQty the new short quantity
+    public synchronized void reset(final long newLongQty, final long newShortQty) {
+<span class="fc" id="L49">        this.longQty = newLongQty;</span>
+<span class="fc" id="L50">        this.shortQty = newShortQty;</span>
+<span class="fc" id="L51">    }</span>
+
+    /// Returns the cumulative long (buy-side) quantity.
+    /// @return the long quantity
+<span class="fc" id="L55">    public synchronized long longQty() { return longQty; }</span>
+    /// Returns the cumulative short (sell-side) quantity.
+    /// @return the short quantity
+<span class="fc" id="L58">    public synchronized long shortQty() { return shortQty; }</span>
+
+    /// Net position: longQty - shortQty. Positive = net long;
+    /// negative = net short.
+    ///
+    /// @return the net position
+<span class="fc" id="L64">    public synchronized long netQty() { return longQty - shortQty; }</span>
+
+    /// Gross position: longQty + shortQty.
+    ///
+    /// @return the gross position
+<span class="fc" id="L69">    public synchronized long grossQty() { return longQty + shortQty; }</span>
+
+    /// Checks whether adding the given order would breach position
+    /// limits.
+    ///
+    /// @param side 0=Buy, 1=Sell
+    /// @param orderQty quantity of the proposed order
+    /// @param maxNetLong maximum net long position; -1 = no limit
+    /// @param maxNetShort maximum net short position; -1 = no limit
+    /// @param maxGross maximum gross position; -1 = no limit
+    /// @return `true` if within limits; `false` if breached
+    public synchronized boolean checkLimits(final int side, final long orderQty,
+            final long maxNetLong, final long maxNetShort, final long maxGross) {
+<span class="fc" id="L82">        long projectedLong = longQty;</span>
+<span class="fc" id="L83">        long projectedShort = shortQty;</span>
+<span class="fc bfc" id="L84" title="All 2 branches covered.">        if (side == 0) {</span>
+<span class="fc" id="L85">            projectedLong += orderQty;</span>
+        } else {
+<span class="fc" id="L87">            projectedShort += orderQty;</span>
+        }
+
+<span class="fc" id="L90">        long projectedNet = projectedLong - projectedShort;</span>
+<span class="fc" id="L91">        long projectedGross = projectedLong + projectedShort;</span>
+
+<span class="fc bfc" id="L93" title="All 4 branches covered.">        if (maxNetLong &gt; 0 &amp;&amp; projectedNet &gt; maxNetLong) {</span>
+<span class="fc" id="L94">            return false;</span>
+        }
+<span class="fc bfc" id="L96" title="All 4 branches covered.">        if (maxNetShort &gt; 0 &amp;&amp; -projectedNet &gt; maxNetShort) {</span>
+<span class="fc" id="L97">            return false;</span>
+        }
+<span class="fc bfc" id="L99" title="All 4 branches covered.">        if (maxGross &gt; 0 &amp;&amp; projectedGross &gt; maxGross) {</span>
+<span class="fc" id="L100">            return false;</span>
+        }
+<span class="fc" id="L102">        return true;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

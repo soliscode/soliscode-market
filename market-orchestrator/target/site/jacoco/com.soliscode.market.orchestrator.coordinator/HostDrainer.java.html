@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>HostDrainer.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.coordinator</a> &gt; <span class="el_source">HostDrainer.java</span></div><h1>HostDrainer.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.coordinator;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.orchestrator.audit.AuditMirror;
+import com.soliscode.market.orchestrator.audit.AuditRecord;
+import com.soliscode.market.orchestrator.host.HostStateReport;
+import com.soliscode.market.orchestrator.host.HostStateStore;
+
+/// Operator-driven host drain (per ADR-027 §planned drain + F-036 §3.5).
+///
+/// Workflow:
+///
+///   1. Read the host's current `HostStateReport` from etcd.
+///   2. For each supervised process on that host, ask the agent to stop
+///      it via the existing agent REST API (SIGTERM-with-grace per Rule AGT-3).
+///   3. Emit a `PHASE_TRANSITION` audit record per stop and one summary
+///      record on completion.
+///
+/// **Ordering**: v1 stops processes in the order the agent reports them.
+/// A future revision can introduce dependency-aware ordering (e.g.
+/// market-data primary first, then matching, then session, then agent),
+/// but that requires a per-role topology graph that lives more naturally
+/// in the manifest than here.
+///
+/// **What this does NOT do**:
+///
+///   - Promote standbys to primaries before stopping their primaries.
+///     If the operator drains a host carrying a primary, the loss of
+///     the lease triggers the existing `FailoverPolicy`, which runs the
+///     T-0081 handoff. The drain just stops processes; the failover
+///     machinery handles continuity.
+///   - Refuse new deploys targeting the host. Phase 8b can add a
+///     &quot;host marked draining&quot; flag in etcd that `DeployDriver.advance`
+///     consults; v1 relies on operator discipline.
+///
+/// Returns a [DrainResult] summarising what was stopped + any failures.
+public final class HostDrainer {
+
+<span class="fc" id="L47">    private static final Logger log = LoggerFactory.getLogger(HostDrainer.class);</span>
+
+    private final HostStateStore hostStore;
+    private final AgentClient agent;
+    private final AuditMirror audit;
+
+<span class="fc" id="L53">    public HostDrainer(final HostStateStore hostStoreArg, final AgentClient agentArg, final AuditMirror auditArg) {</span>
+<span class="fc" id="L54">        this.hostStore = hostStoreArg;</span>
+<span class="fc" id="L55">        this.agent = agentArg;</span>
+<span class="fc" id="L56">        this.audit = auditArg;</span>
+<span class="fc" id="L57">    }</span>
+
+    public DrainResult drain(final String hostId, final String operator) {
+<span class="fc" id="L60">        Optional&lt;HostStateReport&gt; report = hostStore.read(hostId);</span>
+<span class="fc bfc" id="L61" title="All 2 branches covered.">        if (report.isEmpty()) {</span>
+<span class="fc" id="L62">            return new DrainResult(hostId, List.of(), List.of(</span>
+                &quot;no host-state report for &quot; + hostId + &quot; — host may already be down&quot;));
+        }
+<span class="fc" id="L65">        List&lt;String&gt; roles = report.get().supervisedProcesses().keySet().stream()</span>
+<span class="fc" id="L66">            .sorted()</span>
+<span class="fc" id="L67">            .collect(Collectors.toList());</span>
+
+<span class="fc" id="L69">        emitInitiated(hostId, roles, operator);</span>
+
+<span class="fc" id="L71">        List&lt;String&gt; stopped = new java.util.ArrayList&lt;&gt;();</span>
+<span class="fc" id="L72">        List&lt;String&gt; failures = new java.util.ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L73" title="All 2 branches covered.">        for (String role : roles) {</span>
+            try {
+<span class="fc" id="L75">                agent.stopProcess(hostId, role);</span>
+<span class="fc" id="L76">                stopped.add(role);</span>
+<span class="fc" id="L77">            } catch (RuntimeException e) {</span>
+<span class="fc" id="L78">                String msg = role + &quot;: &quot; + e.getMessage();</span>
+<span class="fc" id="L79">                failures.add(msg);</span>
+<span class="fc" id="L80">                log.warn(&quot;Drain of {} role {} failed: {}&quot;, hostId, role, e.getMessage());</span>
+<span class="fc" id="L81">            }</span>
+<span class="fc" id="L82">        }</span>
+<span class="fc" id="L83">        emitCompleted(hostId, stopped, failures, operator);</span>
+<span class="fc" id="L84">        return new DrainResult(hostId, stopped, failures);</span>
+    }
+
+    private void emitInitiated(final String hostId, final List&lt;String&gt; roles, final String operator) {
+<span class="fc" id="L88">        audit.append(new AuditRecord(</span>
+<span class="fc" id="L89">            recordId(),</span>
+            AuditRecord.EventType.PHASE_TRANSITION,
+            operator,
+<span class="fc" id="L92">            Map.of(</span>
+                &quot;kind&quot;, &quot;host-drain&quot;,
+                &quot;phase&quot;, &quot;INITIATED&quot;,
+                &quot;hostId&quot;, hostId,
+<span class="fc" id="L96">                &quot;roleCount&quot;, Integer.toString(roles.size())),</span>
+            &quot;host drain initiated for &quot; + hostId,
+            AuditRecord.Outcome.OK,
+            null,
+<span class="fc" id="L100">            System.currentTimeMillis()));</span>
+<span class="fc" id="L101">    }</span>
+
+    private void emitCompleted(final String hostId, final List&lt;String&gt; stopped,
+                                  final List&lt;String&gt; failures, final String operator) {
+<span class="fc bfc" id="L105" title="All 2 branches covered.">        AuditRecord.Outcome outcome = failures.isEmpty()</span>
+<span class="fc" id="L106">            ? AuditRecord.Outcome.OK</span>
+<span class="fc" id="L107">            : AuditRecord.Outcome.FAILED;</span>
+<span class="fc" id="L108">        audit.append(new AuditRecord(</span>
+<span class="fc" id="L109">            recordId(),</span>
+            AuditRecord.EventType.PHASE_TRANSITION,
+            operator,
+<span class="fc" id="L112">            Map.of(</span>
+                &quot;kind&quot;, &quot;host-drain&quot;,
+                &quot;phase&quot;, &quot;COMPLETED&quot;,
+                &quot;hostId&quot;, hostId,
+<span class="fc" id="L116">                &quot;stoppedCount&quot;, Integer.toString(stopped.size()),</span>
+<span class="fc" id="L117">                &quot;failureCount&quot;, Integer.toString(failures.size())),</span>
+            &quot;host drain completed for &quot; + hostId,
+            outcome,
+<span class="fc bfc" id="L120" title="All 2 branches covered.">            failures.isEmpty() ? null : String.join(&quot;; &quot;, failures),</span>
+<span class="fc" id="L121">            System.currentTimeMillis()));</span>
+<span class="fc" id="L122">    }</span>
+
+    private static String recordId() {
+<span class="fc" id="L125">        return System.currentTimeMillis() + &quot;-&quot; + UUID.randomUUID().toString().substring(0, 8);</span>
+    }
+
+    /// Summary of a drain operation.
+    public record DrainResult(String hostId, List&lt;String&gt; stoppedRoles,
+                                List&lt;String&gt; failures) {
+<span class="fc" id="L131">        public DrainResult {</span>
+<span class="fc" id="L132">            stoppedRoles = List.copyOf(stoppedRoles);</span>
+<span class="fc" id="L133">            failures = List.copyOf(failures);</span>
+<span class="fc" id="L134">        }</span>
+
+        public boolean fullySuccessful() {
+<span class="fc" id="L137">            return failures.isEmpty();</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

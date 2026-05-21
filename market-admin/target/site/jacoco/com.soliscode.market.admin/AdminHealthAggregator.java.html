@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdminHealthAggregator.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-admin</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.admin</a> &gt; <span class="el_source">AdminHealthAggregator.java</span></div><h1>AdminHealthAggregator.java</h1><pre class="source lang-java linenums">package com.soliscode.market.admin;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.AdminResponse;
+import com.soliscode.market.api.AdminResponseStatus;
+import com.soliscode.market.transport.admin.AdminTimeoutException;
+import com.soliscode.market.transport.admin.AdminTransport;
+
+/// Issues QUERY_SYSTEM_HEALTH to all four target transports in parallel using a fixed thread pool;
+/// joins responses into a single JSON payload.
+///
+/// Thread safety: shared-read — uses a pre-allocated ExecutorService for fan-out;
+/// responses are aggregated on the calling thread after all futures complete.
+///
+/// Lifecycle: ExecutorService created at construction (4 fixed threads named
+/// &quot;admin-health-{n}&quot;); shut down when close() is called (destroyMethod).
+public class AdminHealthAggregator {
+
+    @SuppressWarnings({&quot;UnusedVariable&quot;, &quot;unused&quot;}) // logger reserved for health-aggregation diagnostics
+<span class="fc" id="L29">    private static final Logger log = LoggerFactory.getLogger(AdminHealthAggregator.class);</span>
+
+    private final AdminTransport[] allTransports;
+    private final ExecutorService fanOutPool;
+    private final long timeoutMs;
+
+    /// Creates the health aggregator with all target transports.
+    ///
+    /// @param sequencerTransport transport for the sequencer process
+    /// @param sessionTransport transport for the session process
+    /// @param matchingTransport transport for the matching process
+    /// @param marketDataTransport transport for the market data process
+    /// @param timeoutMsArg maximum wait time in milliseconds for each health query
+    public AdminHealthAggregator(
+            final AdminTransport sequencerTransport,
+            final AdminTransport sessionTransport,
+            final AdminTransport matchingTransport,
+            final AdminTransport marketDataTransport,
+<span class="fc" id="L47">            final long timeoutMsArg) {</span>
+<span class="fc" id="L48">        this.allTransports = new AdminTransport[]{</span>
+            sequencerTransport, sessionTransport, matchingTransport, marketDataTransport
+        };
+<span class="fc" id="L51">        this.timeoutMs = timeoutMsArg;</span>
+<span class="fc" id="L52">        this.fanOutPool = Executors.newFixedThreadPool(4, r -&gt; {</span>
+<span class="fc" id="L53">            Thread t = new Thread(r);</span>
+<span class="fc" id="L54">            t.setName(&quot;admin-health-&quot; + t.threadId());</span>
+<span class="fc" id="L55">            t.setDaemon(true);</span>
+<span class="fc" id="L56">            return t;</span>
+        });
+<span class="fc" id="L58">    }</span>
+
+    /// Sends QUERY_SYSTEM_HEALTH to all target processes in parallel.
+    /// Waits up to market.admin.transport.timeout-ms for all responses.
+    /// Returns a single AdminResponse whose payload is JSON combining all process statuses.
+    ///
+    /// @param correlationId the correlationId to embed in the aggregated response
+    ///
+    /// @return aggregated AdminResponse
+    public AdminResponse queryHealth(final long correlationId) {
+<span class="fc" id="L68">        SimpleAdminCommand healthCommand = new SimpleAdminCommand(</span>
+<span class="fc" id="L69">            AdminCommandType.QUERY_SYSTEM_HEALTH.wireValue(), -1, correlationId);</span>
+
+        @SuppressWarnings(&quot;unchecked&quot;)
+<span class="fc" id="L72">        Future&lt;AdminResponse&gt;[] futures = new Future[allTransports.length];</span>
+
+<span class="fc bfc" id="L74" title="All 2 branches covered.">        for (int i = 0; i &lt; allTransports.length; i++) {</span>
+<span class="fc" id="L75">            final AdminTransport transport = allTransports[i];</span>
+<span class="fc" id="L76">            futures[i] = fanOutPool.submit(() -&gt; {</span>
+                try {
+<span class="fc" id="L78">                    return transport.send(healthCommand);</span>
+<span class="fc" id="L79">                } catch (AdminTimeoutException e) {</span>
+<span class="fc" id="L80">                    return SimpleAdminResponse.timeout(correlationId, transport.targetName());</span>
+<span class="fc" id="L81">                } catch (Exception e) {</span>
+<span class="fc" id="L82">                    return SimpleAdminResponse.error(correlationId, e.getMessage());</span>
+                }
+            });
+        }
+
+<span class="fc" id="L87">        StringBuilder json = new StringBuilder(&quot;{&quot;);</span>
+<span class="fc" id="L88">        String[] names = {&quot;sequencer&quot;, &quot;session&quot;, &quot;matching&quot;, &quot;marketdata&quot;};</span>
+<span class="fc bfc" id="L89" title="All 2 branches covered.">        for (int i = 0; i &lt; allTransports.length; i++) {</span>
+<span class="fc bfc" id="L90" title="All 2 branches covered.">            if (i &gt; 0) {</span>
+<span class="fc" id="L91">                json.append(',');</span>
+            }
+<span class="fc" id="L93">            json.append('&quot;').append(names[i]).append(&quot;\&quot;:&quot;);</span>
+            try {
+<span class="fc" id="L95">                AdminResponse resp = futures[i].get(timeoutMs, TimeUnit.MILLISECONDS);</span>
+<span class="fc" id="L96">                json.append(&quot;{\&quot;status\&quot;:&quot;).append(resp.status())</span>
+<span class="fc" id="L97">                    .append(&quot;,\&quot;seqNo\&quot;:&quot;).append(resp.sequenceNumber())</span>
+<span class="fc" id="L98">                    .append(&quot;,\&quot;payload\&quot;:\&quot;&quot;).append(escapeJson(resp.payload()))</span>
+<span class="fc" id="L99">                    .append(&quot;\&quot;}&quot;);</span>
+<span class="nc" id="L100">            } catch (Exception e) {</span>
+<span class="nc" id="L101">                json.append(&quot;{\&quot;status\&quot;:&quot;).append(AdminResponseStatus.TIMEOUT.wireValue())</span>
+<span class="nc" id="L102">                    .append(&quot;,\&quot;error\&quot;:\&quot;&quot;).append(escapeJson(e.getMessage())).append(&quot;\&quot;}&quot;);</span>
+<span class="fc" id="L103">            }</span>
+        }
+<span class="fc" id="L105">        json.append('}');</span>
+
+<span class="fc" id="L107">        return new SimpleAdminResponse(AdminResponseStatus.OK.wireValue(), correlationId, 0, json.toString());</span>
+    }
+
+    /// Shuts down the fan-out thread pool. Called as destroyMethod by AdminConfiguration.
+    public void close() {
+<span class="fc" id="L112">        fanOutPool.shutdown();</span>
+        try {
+<span class="pc bpc" id="L114" title="1 of 2 branches missed.">            if (!fanOutPool.awaitTermination(5, TimeUnit.SECONDS)) {</span>
+<span class="nc" id="L115">                fanOutPool.shutdownNow();</span>
+            }
+<span class="nc" id="L117">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L118">            fanOutPool.shutdownNow();</span>
+<span class="nc" id="L119">            Thread.currentThread().interrupt();</span>
+<span class="fc" id="L120">        }</span>
+<span class="fc" id="L121">    }</span>
+
+    private String escapeJson(final @Nullable String s) {
+<span class="pc bpc" id="L124" title="1 of 2 branches missed.">        if (s == null) {</span>
+<span class="nc" id="L125">            return &quot;&quot;;</span>
+        }
+<span class="fc" id="L127">        return s.replace(&quot;\\&quot;, &quot;\\\\&quot;).replace(&quot;\&quot;&quot;, &quot;\\\&quot;&quot;);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

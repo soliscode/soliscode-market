@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RfqLeaseHolder.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-rfq</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.rfq</a> &gt; <span class="el_source">RfqLeaseHolder.java</span></div><h1>RfqLeaseHolder.java</h1><pre class="source lang-java linenums">package com.soliscode.market.rfq;
+
+import com.soliscode.market.api.LeaseManager;
+
+/// Manages the RFQ-layer lease for primary/standby coordination.
+///
+/// In Topology A: wraps InMemoryLeaseManager (always held).
+/// In Topology B/C: wraps EtcdLeaseManager with lease key
+/// `market/rfq/lease/shard-N`.
+///
+/// Heartbeats on a dedicated background thread. Exposes `isHeld()`
+/// and `currentFencingToken()` for the RfqEngine consumer thread.
+///
+/// Thread safety: `isHeld()` and `currentFencingToken()` read
+/// volatile state from the underlying LeaseManager. `heartbeat()` and
+/// `tryAcquire()` are called from distinct threads but the LeaseManager
+/// contract guarantees thread-safety for all methods.
+public class RfqLeaseHolder {
+
+    private final LeaseManager leaseManager;
+<span class="fc" id="L21">    private volatile long fencingToken = -1;</span>
+
+    /// Creates a lease holder wrapping the given lease manager.
+    ///
+    /// @param leaseManagerArg the underlying lease manager
+<span class="fc" id="L26">    public RfqLeaseHolder(final LeaseManager leaseManagerArg) {</span>
+<span class="fc" id="L27">        this.leaseManager = leaseManagerArg;</span>
+<span class="fc" id="L28">    }</span>
+
+    /// Returns whether the lease is currently held.
+    ///
+    /// @return `true` if the lease is held
+    public boolean isHeld() {
+<span class="fc" id="L34">        return leaseManager.isHeld();</span>
+    }
+
+    /// Returns the current fencing token, or -1 if no lease is held.
+    ///
+    /// @return the fencing token
+    public long currentFencingToken() {
+<span class="fc" id="L41">        return leaseManager.currentFencingToken();</span>
+    }
+
+    /// Called on a background heartbeat thread.
+    public void heartbeat() {
+<span class="fc bfc" id="L46" title="All 2 branches covered.">        if (fencingToken &gt;= 0) {</span>
+<span class="fc" id="L47">            leaseManager.heartbeat(fencingToken);</span>
+        }
+<span class="fc" id="L49">    }</span>
+
+    /// Attempts to acquire the lease.
+    ///
+    /// @return the fencing token if acquired, or -1 on failure
+    public long tryAcquire() {
+<span class="fc" id="L55">        long token = leaseManager.tryAcquire();</span>
+<span class="fc bfc" id="L56" title="All 2 branches covered.">        if (token &gt;= 0) {</span>
+<span class="fc" id="L57">            this.fencingToken = token;</span>
+        }
+<span class="fc" id="L59">        return token;</span>
+    }
+
+    /// Releases the currently held lease, if any.
+    public void release() {
+<span class="fc bfc" id="L64" title="All 2 branches covered.">        if (fencingToken &gt;= 0) {</span>
+<span class="fc" id="L65">            leaseManager.release(fencingToken);</span>
+<span class="fc" id="L66">            fencingToken = -1;</span>
+        }
+<span class="fc" id="L68">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

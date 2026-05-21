@@ -1,0 +1,757 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketAcceptor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">MarketAcceptor.java</span></div><h1>MarketAcceptor.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.io.IOException;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.LatencyTaps;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.api.features.QuoteFeature;
+
+import quickfix.Application;
+import quickfix.DoNotSend;
+import quickfix.FieldNotFound;
+import quickfix.IncorrectDataFormat;
+import quickfix.IncorrectTagValue;
+import quickfix.Message;
+import quickfix.RejectLogon;
+import quickfix.Session;
+import quickfix.SessionID;
+import quickfix.UnsupportedMessageType;
+import quickfix.field.ClOrdID;
+import quickfix.field.MsgType;
+
+/// QuickFIX/J `Application` implementation. Entry point for the session layer.
+///
+/// Manages FIX session lifecycle: creates `SessionHandler` instances on Logon, enforces
+/// recovery-complete gate, handles cancel-on-disconnect, drop copy session registration.
+///
+/// Thread safety: QFJ acceptor thread calls lifecycle methods; session threads call
+/// `.fromApp`. The active sessions map is `ConcurrentHashMap` to allow safe
+/// concurrent reads from session threads while the acceptor thread writes.
+public final class MarketAcceptor implements Application {
+
+<span class="nc" id="L49">    private static final Logger log = LoggerFactory.getLogger(MarketAcceptor.class);</span>
+
+    private final SessionRegistry sessionRegistry;
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // wired for future symbol-based instrument lookup
+    private final InstrumentService instrumentService;
+    private final OrderContextStore orderContextStore;
+    private final SessionDispatcher sessionDispatcher;
+    private final Transport&lt;RfqCommand, RfqEvent&gt; rfqTransport;
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // wired for future trading-state guards on inbound orders
+    private final MarketStateManager marketStateManager;
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // wired for future last-price tagging on outbound reports
+    private final LastTradePriceCache lastTradePriceCache;
+    private final BestPriceCache bestPriceCache;
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // wired for future GTD/GTT expiry registration
+    private final GtdExpiryMonitor gtdExpiryMonitor;
+    private final PendingCancelAllRegistry pendingCancelAllRegistry;
+    private final DropCopyDispatcher dropCopyDispatcher;
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // wired for future ExecID generation on outbound reports
+    private final ExecIdGenerator execIdGenerator;
+    private final CancelOnDisconnectHandler cancelOnDisconnectHandler;
+    private final FIXTranslator fixTranslator;
+    private final ExecutionReportBuilder execReportBuilder;
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // wired for Feature 017 trade capture report dispatch
+    private final TradeCaptureReportBuilder tradeCaptureReportBuilder;
+    private final Map&lt;SessionID, Transport&lt;MatchingCommand, MatchingEvent&gt;&gt; perSessionTransports;
+    /// Shared transport used when no per-session transport is configured (Topology A).
+    private final Transport&lt;MatchingCommand, MatchingEvent&gt; defaultTransport;
+    /// Per-session rate-limit context factory; nullable when rate limiting is disabled.
+    private final SessionRateLimitContextFactory rateLimitContextFactory;
+
+    /// Set to true when event-log catch-up (Topology B/C) is complete. Always true in Topology A.
+    private final AtomicBoolean recoveryComplete;
+
+    /// When true, new FIX logons are refused with a Logout. Set by the planned-handoff
+    /// path (e.g. rolling update) to drain existing sessions before the primary releases
+    /// its lease. Does NOT disconnect sessions that are already logged on.
+    private volatile boolean quiescenceWaiting;
+
+    /// Wrapping counter for sessionId allocation (lower 16 bits).
+<span class="nc" id="L88">    private final AtomicInteger sessionIdCounter = new AtomicInteger(1);</span>
+
+    /// Active sessions: integer sessionId -&gt; SessionHandler.
+<span class="nc" id="L91">    private final ConcurrentHashMap&lt;Integer, SessionHandler&gt; activeSessions = new ConcurrentHashMap&lt;&gt;();</span>
+
+    /// Reverse lookup: QFJ SessionID -&gt; integer sessionId.
+<span class="nc" id="L94">    private final ConcurrentHashMap&lt;SessionID, Integer&gt; fixSessionToId = new ConcurrentHashMap&lt;&gt;();</span>
+
+    /// Forward lookup: integer sessionId -&gt; QFJ SessionID. For RFQ response delivery.
+<span class="nc" id="L97">    private final ConcurrentHashMap&lt;Integer, SessionID&gt; idToFixSession = new ConcurrentHashMap&lt;&gt;();</span>
+
+    /// Map maintained for SessionAdminCommandHandler.
+<span class="nc" id="L100">    private final ConcurrentHashMap&lt;Integer, SessionRateLimitContext&gt; sessionRateLimitContexts</span>
+            = new ConcurrentHashMap&lt;&gt;();
+
+    /// SessionIDs whose next `onLogout` should skip cancel-on-disconnect because
+    /// the session is being displaced by a new authenticated logon from the same CompID.
+    /// Written by `ForceLogoutIoFilter`, drained by `.onLogout`.
+<span class="nc" id="L106">    private final Set&lt;SessionID&gt; displacedSessions =</span>
+<span class="nc" id="L107">            ConcurrentHashMap.newKeySet();</span>
+
+    /// Maps dealer TargetCompID → stable dealer ID (from `DealerListLoader`).
+    /// Empty when RFQ is not enabled. Used to add/remove dealer entries in
+    /// `idToFixSession` at logon/logoff so `RfqResponsePoller` can route
+    /// RFQ broadcasts to the correct individual dealer session.
+    private final Map&lt;String, Integer&gt; dealerCompIdToId;
+
+    private final MarketFeatureSet featureSet;
+
+    /// T-0041: per-`SessionHandler` `TotalAffectedOrders` semantics on
+    /// the 35=r summary. Defaults to `DISPATCHED` when null.
+    private final @Nullable
+            MassCancelTotalAffectedSemantics massCancelSemantics;
+
+    /// T-0041: upper bound on how long the deferred 35=r summary
+    /// waits for per-order ER=4 confirmations under `CONFIRMED`
+    /// semantics. Ignored otherwise.
+    private final int massCancelConfirmationTimeoutSeconds;
+
+    /// T-0041: scheduler used by `SessionHandler` to fire timeout
+    /// fallbacks under `CONFIRMED` semantics. Required when
+    /// `massCancelSemantics == CONFIRMED`; nullable otherwise.
+    private final @Nullable ScheduledExecutorService massCancelTimeoutExecutor;
+
+    /// T-0035 — optional handler for inbound `SecurityStatusRequest (35=e)`.
+    /// Wired post-construction by Spring (`SessionConfiguration` /
+    /// `MarketAcceptorPostProcessor`) once `SecurityStatusBroadcaster` is
+    /// in the context. When `null`, 35=e falls through to `SessionHandler`
+    /// (which today throws `UnsupportedMessageType` → 35=j).
+    private volatile @Nullable SecurityStatusRequestHandler securityStatusRequestHandler;
+
+    /// ADR 022 / T-0057: venue-wide `OrderIdAllocator` shared across all
+    /// `SessionHandler` instances. Wired via [`setOrderIdAllocator`][void]
+    /// from `SessionConfiguration` when `market.persistence.enabled=true`.
+    /// Null in Topology A and in tests that do not exercise persistence;
+    /// `SessionHandler` then falls back to its per-handler counter.
+    private @Nullable OrderIdAllocator orderIdAllocator;
+
+    /// ADR 023 / T-0062: venue-wide `ParticipantIdAllocator` mapping
+    /// senderCompID → stable `participantId` (used by the matching
+    /// layer's `participantOrders` index). Wired via
+    /// [`setParticipantIdAllocator`][void] from `SessionConfiguration`
+    /// when `market.persistence.enabled=true`. Null in Topology A and
+    /// in tests that do not exercise persistence; new handlers then
+    /// receive `participantId=0` and the matching layer skips per-
+    /// participant indexing.
+    private @Nullable ParticipantIdAllocator participantIdAllocator;
+
+    /// Creates the market acceptor wired to all session-layer components.
+    ///
+    /// @param sessionRegistryArg participant registry for session lookup
+    /// @param instrumentServiceArg instrument registry for symbol resolution
+    /// @param orderContextStoreArg store for order context tracking
+    /// @param sessionDispatcherArg dispatcher for routing commands to matching shards
+    /// @param rfqTransportArg transport for RFQ commands and events
+    /// @param marketStateManagerArg shared market open/close state
+    /// @param lastTradePriceCacheArg cache for last trade prices
+    /// @param bestPriceCacheArg cache for best bid/ask prices
+    /// @param gtdExpiryMonitorArg monitor for GTD order expiry
+    /// @param pendingCancelAllRegistryArg registry for pending CancelAll operations
+    /// @param dropCopyDispatcherArg dispatcher for drop copy message routing
+    /// @param execIdGeneratorArg generator for ExecID values
+    /// @param cancelOnDisconnectHandlerArg handler for cancel-on-disconnect logic
+    /// @param fixTranslatorArg translator for FIX to domain command conversion
+    /// @param execReportBuilderArg builder for FIX execution reports
+    /// @param tradeCaptureReportBuilderArg builder for FIX trade capture reports
+    /// @param perSessionTransportsArg per-session transport overrides
+    /// @param defaultTransportArg default transport for sessions without overrides
+    /// @param rateLimitContextFactoryArg factory for per-session rate-limit contexts
+    /// @param topologyA `true` for Topology A (no event-log recovery needed)
+    /// @param dealerCompIdToIdArg dealer TargetCompID to dealer ID map from
+    ///     `DealerListLoader`; empty when RFQ is disabled
+    /// @param featureSetArg resolved venue feature catalog
+    /// @param massCancelSemanticsArg T-0041: tag-533 semantics on the
+    ///     35=r summary; defaults to `DISPATCHED` when null
+    /// @param massCancelConfirmationTimeoutSecondsArg T-0041: timeout
+    ///     bound for `CONFIRMED` semantics; defaults to 5 when `&lt;=0`
+    /// @param massCancelTimeoutExecutorArg T-0041: required scheduler
+    ///     when `massCancelSemantics == CONFIRMED`; nullable otherwise
+    public MarketAcceptor(
+            final SessionRegistry sessionRegistryArg,
+            final InstrumentService instrumentServiceArg,
+            final OrderContextStore orderContextStoreArg,
+            final SessionDispatcher sessionDispatcherArg,
+            final Transport&lt;RfqCommand, RfqEvent&gt; rfqTransportArg,
+            final MarketStateManager marketStateManagerArg,
+            final LastTradePriceCache lastTradePriceCacheArg,
+            final BestPriceCache bestPriceCacheArg,
+            final GtdExpiryMonitor gtdExpiryMonitorArg,
+            final PendingCancelAllRegistry pendingCancelAllRegistryArg,
+            final DropCopyDispatcher dropCopyDispatcherArg,
+            final ExecIdGenerator execIdGeneratorArg,
+            final CancelOnDisconnectHandler cancelOnDisconnectHandlerArg,
+            final FIXTranslator fixTranslatorArg,
+            final ExecutionReportBuilder execReportBuilderArg,
+            final TradeCaptureReportBuilder tradeCaptureReportBuilderArg,
+            final Map&lt;SessionID, Transport&lt;MatchingCommand, MatchingEvent&gt;&gt; perSessionTransportsArg,
+            final Transport&lt;MatchingCommand, MatchingEvent&gt; defaultTransportArg,
+            final SessionRateLimitContextFactory rateLimitContextFactoryArg,
+            final boolean topologyA,
+            final Map&lt;String, Integer&gt; dealerCompIdToIdArg,
+            final MarketFeatureSet featureSetArg,
+            final @Nullable
+                    MassCancelTotalAffectedSemantics massCancelSemanticsArg,
+            final int massCancelConfirmationTimeoutSecondsArg,
+<span class="nc" id="L213">            final @Nullable ScheduledExecutorService massCancelTimeoutExecutorArg) {</span>
+<span class="nc" id="L214">        this.sessionRegistry = sessionRegistryArg;</span>
+<span class="nc" id="L215">        this.instrumentService = instrumentServiceArg;</span>
+<span class="nc" id="L216">        this.orderContextStore = orderContextStoreArg;</span>
+<span class="nc" id="L217">        this.sessionDispatcher = sessionDispatcherArg;</span>
+<span class="nc" id="L218">        this.rfqTransport = rfqTransportArg;</span>
+<span class="nc" id="L219">        this.marketStateManager = marketStateManagerArg;</span>
+<span class="nc" id="L220">        this.lastTradePriceCache = lastTradePriceCacheArg;</span>
+<span class="nc" id="L221">        this.bestPriceCache = bestPriceCacheArg;</span>
+<span class="nc" id="L222">        this.gtdExpiryMonitor = gtdExpiryMonitorArg;</span>
+<span class="nc" id="L223">        this.pendingCancelAllRegistry = pendingCancelAllRegistryArg;</span>
+<span class="nc" id="L224">        this.dropCopyDispatcher = dropCopyDispatcherArg;</span>
+<span class="nc" id="L225">        this.execIdGenerator = execIdGeneratorArg;</span>
+<span class="nc" id="L226">        this.cancelOnDisconnectHandler = cancelOnDisconnectHandlerArg;</span>
+<span class="nc" id="L227">        this.fixTranslator = fixTranslatorArg;</span>
+<span class="nc" id="L228">        this.execReportBuilder = execReportBuilderArg;</span>
+<span class="nc" id="L229">        this.tradeCaptureReportBuilder = tradeCaptureReportBuilderArg;</span>
+<span class="nc" id="L230">        this.perSessionTransports = perSessionTransportsArg;</span>
+<span class="nc" id="L231">        this.defaultTransport = defaultTransportArg;</span>
+<span class="nc" id="L232">        this.rateLimitContextFactory = rateLimitContextFactoryArg;</span>
+<span class="nc" id="L233">        this.dealerCompIdToId = dealerCompIdToIdArg;</span>
+<span class="nc" id="L234">        this.featureSet = featureSetArg;</span>
+<span class="nc" id="L235">        this.massCancelSemantics = massCancelSemanticsArg;</span>
+<span class="nc" id="L236">        this.massCancelConfirmationTimeoutSeconds = massCancelConfirmationTimeoutSecondsArg;</span>
+<span class="nc" id="L237">        this.massCancelTimeoutExecutor = massCancelTimeoutExecutorArg;</span>
+        // Topology A: always true
+<span class="nc" id="L239">        this.recoveryComplete = new AtomicBoolean(topologyA);</span>
+<span class="nc" id="L240">    }</span>
+
+    /// Convenience constructor preserving the pre-T-0041 signature.
+    /// Defaults the mass-cancel semantics block to `null` (interpreted
+    /// as `DISPATCHED` by `SessionHandler`).
+    public MarketAcceptor(
+            final SessionRegistry sessionRegistryArg,
+            final InstrumentService instrumentServiceArg,
+            final OrderContextStore orderContextStoreArg,
+            final SessionDispatcher sessionDispatcherArg,
+            final Transport&lt;RfqCommand, RfqEvent&gt; rfqTransportArg,
+            final MarketStateManager marketStateManagerArg,
+            final LastTradePriceCache lastTradePriceCacheArg,
+            final BestPriceCache bestPriceCacheArg,
+            final GtdExpiryMonitor gtdExpiryMonitorArg,
+            final PendingCancelAllRegistry pendingCancelAllRegistryArg,
+            final DropCopyDispatcher dropCopyDispatcherArg,
+            final ExecIdGenerator execIdGeneratorArg,
+            final CancelOnDisconnectHandler cancelOnDisconnectHandlerArg,
+            final FIXTranslator fixTranslatorArg,
+            final ExecutionReportBuilder execReportBuilderArg,
+            final TradeCaptureReportBuilder tradeCaptureReportBuilderArg,
+            final Map&lt;SessionID, Transport&lt;MatchingCommand, MatchingEvent&gt;&gt; perSessionTransportsArg,
+            final Transport&lt;MatchingCommand, MatchingEvent&gt; defaultTransportArg,
+            final SessionRateLimitContextFactory rateLimitContextFactoryArg,
+            final boolean topologyA,
+            final Map&lt;String, Integer&gt; dealerCompIdToIdArg,
+            final MarketFeatureSet featureSetArg) {
+<span class="nc" id="L268">        this(sessionRegistryArg, instrumentServiceArg, orderContextStoreArg, sessionDispatcherArg,</span>
+                rfqTransportArg, marketStateManagerArg, lastTradePriceCacheArg, bestPriceCacheArg,
+                gtdExpiryMonitorArg, pendingCancelAllRegistryArg, dropCopyDispatcherArg,
+                execIdGeneratorArg, cancelOnDisconnectHandlerArg, fixTranslatorArg,
+                execReportBuilderArg, tradeCaptureReportBuilderArg, perSessionTransportsArg,
+                defaultTransportArg, rateLimitContextFactoryArg, topologyA,
+                dealerCompIdToIdArg, featureSetArg,
+                /* massCancelSemantics */ null,
+                /* massCancelConfirmationTimeoutSeconds */ 0,
+                /* massCancelTimeoutExecutor */ null);
+<span class="nc" id="L278">    }</span>
+
+    /// Marks the given session as about to be displaced by a new authenticated logon.
+    /// The next `.onLogout` for this session will skip cancel-on-disconnect so
+    /// resting orders survive the reconnect. Called by `ForceLogoutIoFilter`.
+    /// @param sessionId the QFJ session identity being displaced
+    public void markDisplacement(final SessionID sessionId) {
+<span class="nc" id="L285">        displacedSessions.add(sessionId);</span>
+<span class="nc" id="L286">    }</span>
+
+    /// T-0035 — returns a live view of the currently logged-in QFJ
+    /// `SessionID`s. `SecurityStatusBroadcaster` iterates this on each
+    /// `SessionTradingStateCache` transition to fan-out `35=f`. Returned
+    /// iterable is the underlying `ConcurrentHashMap.keySet()` view; safe
+    /// to iterate concurrently with logon/logout updates.
+    ///
+    /// @return iterable view of logged-in session IDs
+    public Iterable&lt;SessionID&gt; loggedInSessionIds() {
+<span class="nc" id="L296">        return fixSessionToId.keySet();</span>
+    }
+
+    /// T-0035 — wires the participant `SecurityStatusRequest (35=e)`
+    /// handler. Called once at Spring `ApplicationContext` refresh.
+    ///
+    /// @param handler the request handler, or `null` to disable
+    public void setSecurityStatusRequestHandler(final @Nullable SecurityStatusRequestHandler handler) {
+<span class="nc" id="L304">        this.securityStatusRequestHandler = handler;</span>
+<span class="nc" id="L305">    }</span>
+
+    /// Disconnects the active FIX session identified by the given CompID pair, if
+    /// one is currently logged in. Marks the session as displaced so
+    /// cancel-on-disconnect is suppressed — operator-initiated removal is an
+    /// administrative action, not an unexpected network disconnect.
+    ///
+    /// @param senderCompId acceptor CompID (server side)
+    /// @param targetCompId client CompID
+    /// @param reason human-readable reason written to the QFJ log
+    /// @return {@code true} if an active session was found and disconnected
+    public boolean disconnectSession(final String senderCompId, final String targetCompId, final String reason) {
+<span class="nc bnc" id="L317" title="All 2 branches missed.">        for (SessionID sid : fixSessionToId.keySet()) {</span>
+<span class="nc bnc" id="L318" title="All 2 branches missed.">            if (sid.getSenderCompID().equals(senderCompId)</span>
+<span class="nc bnc" id="L319" title="All 2 branches missed.">                    &amp;&amp; sid.getTargetCompID().equals(targetCompId)) {</span>
+<span class="nc" id="L320">                markDisplacement(sid);</span>
+<span class="nc" id="L321">                Session qfjSession = Session.lookupSession(sid);</span>
+<span class="nc bnc" id="L322" title="All 2 branches missed.">                if (qfjSession != null) {</span>
+                    try {
+<span class="nc" id="L324">                        qfjSession.disconnect(reason, false);</span>
+<span class="nc" id="L325">                        log.info(&quot;Disconnected removed session {} reason='{}'&quot;, sid, reason);</span>
+<span class="nc" id="L326">                    } catch (IOException e) {</span>
+<span class="nc" id="L327">                        log.warn(&quot;Error disconnecting removed session {}: {}&quot;, sid, e.getMessage());</span>
+<span class="nc" id="L328">                    }</span>
+                }
+<span class="nc" id="L330">                return true;</span>
+            }
+<span class="nc" id="L332">        }</span>
+<span class="nc" id="L333">        return false;</span>
+    }
+
+    // --- QFJ Application callbacks ---
+
+    @Override
+    public void onCreate(final SessionID sessionId) {
+<span class="nc" id="L340">        log.info(&quot;FIX session created: {}&quot;, sessionId);</span>
+<span class="nc" id="L341">    }</span>
+
+    @Override
+    public void onLogon(final SessionID sessionId) {
+<span class="nc" id="L345">        String senderCompId = sessionId.getSenderCompID();</span>
+<span class="nc" id="L346">        String targetCompId = sessionId.getTargetCompID();</span>
+
+        // Recovery gate
+<span class="nc bnc" id="L349" title="All 2 branches missed.">        if (!recoveryComplete.get()) {</span>
+<span class="nc" id="L350">            log.warn(&quot;Rejecting logon — recovery not complete: {}&quot;, sessionId);</span>
+            try {
+<span class="nc" id="L352">                Session.lookupSession(sessionId).logout(&quot;Recovery in progress — try again&quot;);</span>
+<span class="nc" id="L353">            } catch (Exception e) {</span>
+<span class="nc" id="L354">                log.error(&quot;Failed to send logout during recovery&quot;, e);</span>
+<span class="nc" id="L355">            }</span>
+<span class="nc" id="L356">            return;</span>
+        }
+
+        // Quiescence gate — new logons refused during planned handoff
+<span class="nc bnc" id="L360" title="All 2 branches missed.">        if (quiescenceWaiting) {</span>
+<span class="nc" id="L361">            log.warn(&quot;Rejecting logon — planned maintenance in progress: {}&quot;, sessionId);</span>
+            try {
+<span class="nc" id="L363">                Session.lookupSession(sessionId).logout(</span>
+                        &quot;Planned maintenance — new logons disabled&quot;);
+<span class="nc" id="L365">            } catch (Exception e) {</span>
+<span class="nc" id="L366">                log.error(&quot;Failed to send logout during quiescence&quot;, e);</span>
+<span class="nc" id="L367">            }</span>
+<span class="nc" id="L368">            return;</span>
+        }
+
+        // Pending CancelAll gate
+<span class="nc bnc" id="L372" title="All 2 branches missed.">        if (pendingCancelAllRegistry.contains(senderCompId, targetCompId)) {</span>
+<span class="nc" id="L373">            log.warn(&quot;Rejecting logon — pending CancelAll: {}&quot;, sessionId);</span>
+            try {
+<span class="nc" id="L375">                Session.lookupSession(sessionId).logout(&quot;Pending cancel-all from previous session&quot;);</span>
+<span class="nc" id="L376">            } catch (Exception e) {</span>
+<span class="nc" id="L377">                log.error(&quot;Failed to send logout for pending CancelAll&quot;, e);</span>
+<span class="nc" id="L378">            }</span>
+<span class="nc" id="L379">            return;</span>
+        }
+
+<span class="nc" id="L382">        SessionRegistry.SessionInfo info = sessionRegistry.get(senderCompId, targetCompId);</span>
+<span class="nc bnc" id="L383" title="All 2 branches missed.">        if (info == null) {</span>
+<span class="nc" id="L384">            log.warn(&quot;Unknown participant on logon: {}&quot;, sessionId);</span>
+<span class="nc" id="L385">            return;</span>
+        }
+
+<span class="nc bnc" id="L388" title="All 2 branches missed.">        if (info.sessionType()</span>
+                == SessionRegistry.SessionType.DROP_COPY) {
+<span class="nc" id="L390">            dropCopyDispatcher.register(sessionId, info.firmId());</span>
+<span class="nc" id="L391">            log.info(&quot;Drop copy session registered: {} firmId={}&quot;, sessionId, info.firmId());</span>
+<span class="nc" id="L392">            return;</span>
+        }
+
+        // Allocate integer session id
+<span class="nc" id="L396">        int intSessionId = allocateSessionId();</span>
+<span class="nc" id="L397">        sessionRegistry.bindSessionId(intSessionId, info);</span>
+
+        // ADR 023 / T-0062: resolve the stable participantId from the
+        // participant's CompID. Per `SessionRegistry`'s convention,
+        // `info.targetCompId()` is the client (participant) CompID;
+        // `info.senderCompId()` is the venue's acceptor CompID.
+        // Persistence-disabled deployments leave the allocator
+        // unwired and fall through to participantId=0.
+<span class="nc" id="L405">        ParticipantIdAllocator participantAllocator = participantIdAllocator;</span>
+<span class="nc bnc" id="L406" title="All 2 branches missed.">        int participantId = participantAllocator != null</span>
+<span class="nc" id="L407">                ? participantAllocator.allocateOrGet(info.targetCompId())</span>
+<span class="nc" id="L408">                : 0;</span>
+
+        /// Create rate-limit context from the factory if present; null when
+        /// rate limiting is disabled (market.rate-limit.enabled=false).
+<span class="nc bnc" id="L412" title="All 2 branches missed.">        SessionRateLimitContext rateLimitCtx = rateLimitContextFactory != null</span>
+<span class="nc" id="L413">                ? rateLimitContextFactory.create(intSessionId, info.firmId())</span>
+<span class="nc" id="L414">                : null;</span>
+
+        // Create SessionHandler
+<span class="nc" id="L417">        Transport&lt;MatchingCommand, MatchingEvent&gt; transport = perSessionTransports.get(sessionId);</span>
+<span class="nc bnc" id="L418" title="All 2 branches missed.">        if (transport == null) {</span>
+<span class="nc" id="L419">            transport = defaultTransport;</span>
+        }
+        // Share the CancelAll command factory with the per-session
+        // handler so 35=q MassCancelRequestType=7 builds identical
+        // commands to the CoD path.
+<span class="nc" id="L424">        SessionHandler handler = SessionHandler.builder()</span>
+<span class="nc" id="L425">                .sessionId(intSessionId)</span>
+<span class="nc" id="L426">                .participantId(participantId)</span>
+<span class="nc" id="L427">                .fixSessionId(sessionId)</span>
+<span class="nc" id="L428">                .translator(fixTranslator)</span>
+<span class="nc" id="L429">                .sessionDispatcher(sessionDispatcher)</span>
+<span class="nc" id="L430">                .orderContextStore(orderContextStore)</span>
+<span class="nc" id="L431">                .execReportBuilder(execReportBuilder)</span>
+<span class="nc" id="L432">                .bestPriceCache(bestPriceCache)</span>
+<span class="nc bnc" id="L433" title="All 2 branches missed.">                .sessionTransport(transport != null ? transport : nullTransport())</span>
+<span class="nc" id="L434">                .rateLimitCtx(rateLimitCtx)</span>
+<span class="nc" id="L435">                .featureSet(featureSet)</span>
+<span class="nc" id="L436">                .cancelAllCommandFactory(cancelOnDisconnectHandler.cancelAllCommandFactory())</span>
+<span class="nc" id="L437">                .massCancelSemantics(massCancelSemantics)</span>
+<span class="nc" id="L438">                .massCancelConfirmationTimeoutSeconds(massCancelConfirmationTimeoutSeconds)</span>
+<span class="nc" id="L439">                .massCancelTimeoutExecutor(massCancelTimeoutExecutor)</span>
+<span class="nc" id="L440">                .orderIdAllocator(orderIdAllocator)</span>
+<span class="nc" id="L441">                .build();</span>
+
+<span class="nc" id="L443">        activeSessions.put(intSessionId, handler);</span>
+<span class="nc" id="L444">        fixSessionToId.put(sessionId, intSessionId);</span>
+<span class="nc" id="L445">        idToFixSession.put(intSessionId, sessionId);</span>
+<span class="nc bnc" id="L446" title="All 2 branches missed.">        sessionRateLimitContexts.put(intSessionId, rateLimitCtx != null</span>
+<span class="nc" id="L447">                ? rateLimitCtx : new SessionRateLimitContext(null, null));</span>
+
+        // Publish dealer entry so RfqResponsePoller can route broadcasts to
+        // this specific session rather than any session of the same firm.
+<span class="nc" id="L451">        Integer dealerId = dealerCompIdToId.get(targetCompId);</span>
+<span class="nc bnc" id="L452" title="All 2 branches missed.">        if (dealerId != null) {</span>
+<span class="nc" id="L453">            idToFixSession.put(dealerId, sessionId);</span>
+        }
+
+<span class="nc" id="L456">        log.info(&quot;Session logged on: {} sessionId={}&quot;, sessionId, intSessionId);</span>
+<span class="nc" id="L457">    }</span>
+
+    @Override
+    public void onLogout(final SessionID sessionId) {
+<span class="nc" id="L461">        String senderCompId = sessionId.getSenderCompID();</span>
+<span class="nc" id="L462">        String targetCompId = sessionId.getTargetCompID();</span>
+
+<span class="nc" id="L464">        SessionRegistry.SessionInfo info = sessionRegistry.get(senderCompId, targetCompId);</span>
+<span class="nc bnc" id="L465" title="All 2 branches missed.">        if (info == null) {</span>
+<span class="nc" id="L466">            return;</span>
+        }
+
+<span class="nc bnc" id="L469" title="All 2 branches missed.">        if (info.sessionType()</span>
+                == SessionRegistry.SessionType.DROP_COPY) {
+            // Drop-copy subscriptions intentionally persist across FIX
+            // disconnect/reconnect so TCRs generated while the client is
+            // offline are still funneled to Session.sendToTarget and
+            // persisted by QFJ's FileStore — on reconnect they are replayed
+            // via standard ResendRequest / GapFill (AC-DC-06). Explicit
+            // subscription teardown (e.g. admin remove-firm) would need a
+            // separate dispatcher.unregister call.
+<span class="nc" id="L478">            return;</span>
+        }
+
+        // Find the integer sessionId from reverse map
+<span class="nc" id="L482">        Integer intSessionId = fixSessionToId.remove(sessionId);</span>
+<span class="nc bnc" id="L483" title="All 2 branches missed.">        if (intSessionId == null) {</span>
+<span class="nc" id="L484">            return;</span>
+        }
+<span class="nc" id="L486">        idToFixSession.remove(intSessionId);</span>
+
+        // Cancel-on-disconnect — skipped when the session is being displaced by a
+        // new authenticated logon. Industry convention: displacement preserves the
+        // trader's resting book; COD fires only on genuine disconnects.
+<span class="nc bnc" id="L491" title="All 2 branches missed.">        if (displacedSessions.remove(sessionId)) {</span>
+<span class="nc" id="L492">            log.info(&quot;Skipping cancel-on-disconnect for displaced session {}&quot;, sessionId);</span>
+        } else {
+<span class="nc" id="L494">            cancelOnDisconnectHandler.onDisconnect(intSessionId, sessionId);</span>
+        }
+
+<span class="nc" id="L497">        activeSessions.remove(intSessionId);</span>
+<span class="nc" id="L498">        sessionRateLimitContexts.remove(intSessionId);</span>
+<span class="nc" id="L499">        sessionRegistry.unbindSessionId(intSessionId);</span>
+
+        // Remove dealer entry from idToFixSession so stale dealer IDs don't
+        // route to a disconnected session.
+<span class="nc" id="L503">        Integer dealerId = dealerCompIdToId.get(targetCompId);</span>
+<span class="nc bnc" id="L504" title="All 2 branches missed.">        if (dealerId != null) {</span>
+<span class="nc" id="L505">            idToFixSession.remove(dealerId);</span>
+        }
+
+<span class="nc" id="L508">        log.info(&quot;Session logged out: {} sessionId={}&quot;, sessionId, intSessionId);</span>
+<span class="nc" id="L509">    }</span>
+
+    @Override
+    public void toAdmin(final Message message, final SessionID sessionId) {
+        // No-op; QFJ fills admin message fields
+<span class="nc" id="L514">    }</span>
+
+    @Override
+    public void fromAdmin(final Message message, final SessionID sessionId)
+            throws FieldNotFound, IncorrectDataFormat, IncorrectTagValue, RejectLogon {
+        // Admin messages (Logon, Heartbeat, etc.) handled by QFJ
+<span class="nc" id="L520">    }</span>
+
+    @Override
+    public void toApp(final Message message, final SessionID sessionId) throws DoNotSend {
+        // No-op
+<span class="nc" id="L525">    }</span>
+
+    @Override
+    public void fromApp(final Message message, final SessionID sessionId)
+            throws FieldNotFound, IncorrectDataFormat, IncorrectTagValue, UnsupportedMessageType {
+        // T-0037: t1 — inbound at the QFJ acceptor boundary. Cheap no-op
+        // unless `-Dmarket.perf.latency-taps=true` is set.
+<span class="nc bnc" id="L532" title="All 2 branches missed.">        if (LatencyTaps.enabled()</span>
+<span class="nc bnc" id="L533" title="All 2 branches missed.">                &amp;&amp; message.isSetField(ClOrdID.FIELD)) {</span>
+            try {
+<span class="nc" id="L535">                LatencyTaps.record(</span>
+                        LatencyTaps.T1_FROM_APP,
+<span class="nc" id="L537">                        message.getString(ClOrdID.FIELD));</span>
+<span class="nc" id="L538">            } catch (Exception ignored) {</span>
+                // never let instrumentation interfere with message flow
+<span class="nc" id="L540">            }</span>
+        }
+        /// CompID convention on the acceptor side: QFJ inverts sender/target relative to
+        /// the wire perspective, so sessionId.getSenderCompID() returns the SERVER's
+        /// CompID (e.g. &quot;MARKET&quot;) and sessionId.getTargetCompID() returns the CLIENT's
+        /// CompID (e.g. &quot;CLIENT1&quot;). The participant identifier the validator needs is
+        /// the client's CompID, which on the acceptor side is the *target*. Storing the
+        /// wrong value here previously made participant suspension match every session
+        /// in one shot — see Phase A.1 of docs/implementation-gap-plan.md.
+<span class="nc" id="L549">        String acceptorCompId    = sessionId.getSenderCompID();</span>
+<span class="nc" id="L550">        String participantCompId = sessionId.getTargetCompID();</span>
+
+        // Drop copy sessions reject all application messages
+<span class="nc" id="L553">        SessionRegistry.SessionInfo info =</span>
+<span class="nc" id="L554">                sessionRegistry.get(acceptorCompId, participantCompId);</span>
+<span class="nc bnc" id="L555" title="All 4 branches missed.">        if (info != null &amp;&amp; info.sessionType()</span>
+                == SessionRegistry.SessionType.DROP_COPY) {
+<span class="nc" id="L557">            throw new UnsupportedMessageType();</span>
+        }
+
+        /// Check if this is an RFQ message — route to RFQ transport if so.
+        String msgType;
+        try {
+<span class="nc" id="L563">            msgType = message.getHeader().getString(MsgType.FIELD);</span>
+<span class="nc" id="L564">        } catch (Exception e) {</span>
+<span class="nc" id="L565">            msgType = &quot;&quot;;</span>
+<span class="nc" id="L566">        }</span>
+        // T-0035 — participant SecurityStatusRequest (35=e) handled before
+        // SessionHandler so it doesn't generate BusinessMessageReject.
+<span class="nc bnc" id="L569" title="All 2 branches missed.">        if (&quot;e&quot;.equals(msgType)) {</span>
+<span class="nc" id="L570">            SecurityStatusRequestHandler handler = securityStatusRequestHandler;</span>
+<span class="nc bnc" id="L571" title="All 2 branches missed.">            if (handler != null) {</span>
+<span class="nc" id="L572">                handler.onSecurityStatusRequest(message, sessionId);</span>
+<span class="nc" id="L573">                return;</span>
+            }
+        }
+<span class="nc bnc" id="L576" title="All 2 branches missed.">        if (isRfqMessage(msgType)) {</span>
+            // Feature 034 catalog gate: if the venue has RFQ disabled
+            // in `market.features.quote-management`, route the message
+            // through SessionHandler so the catalog gate can emit
+            // BusinessRejectReason=3 with the canonical
+            // FeatureRejectText vocabulary. RFQ-enabled venues route
+            // straight to the RFQ transport.
+<span class="nc bnc" id="L583" title="All 2 branches missed.">            if (!featureSet.supports(QuoteFeature.RFQ)) {</span>
+<span class="nc" id="L584">                Integer routeSid = fixSessionToId.get(sessionId);</span>
+<span class="nc bnc" id="L585" title="All 2 branches missed.">                if (routeSid != null) {</span>
+<span class="nc" id="L586">                    SessionHandler handler = activeSessions.get(routeSid);</span>
+<span class="nc bnc" id="L587" title="All 2 branches missed.">                    if (handler != null) {</span>
+                        try {
+<span class="nc" id="L589">                            handler.onMessage(message,</span>
+<span class="nc bnc" id="L590" title="All 2 branches missed.">                                    info != null ? info.firmId() : 0,</span>
+                                    participantCompId);
+<span class="nc" id="L592">                        } catch (UnsupportedMessageType e) {</span>
+<span class="nc" id="L593">                            throw e;</span>
+<span class="nc" id="L594">                        }</span>
+                    }
+                }
+<span class="nc" id="L597">                return;</span>
+            }
+<span class="nc" id="L599">            routeRfqMessage(message, msgType, sessionId, info);</span>
+<span class="nc" id="L600">            return;</span>
+        }
+
+        // Route to session handler by QFJ SessionID
+<span class="nc" id="L604">        Integer intSessionId = fixSessionToId.get(sessionId);</span>
+<span class="nc bnc" id="L605" title="All 2 branches missed.">        if (intSessionId != null) {</span>
+<span class="nc" id="L606">            SessionHandler handler = activeSessions.get(intSessionId);</span>
+<span class="nc bnc" id="L607" title="All 2 branches missed.">            if (handler != null) {</span>
+                try {
+<span class="nc" id="L609">                    handler.onMessage(message,</span>
+<span class="nc bnc" id="L610" title="All 2 branches missed.">                            info != null ? info.firmId() : 0,</span>
+                            participantCompId);
+<span class="nc" id="L612">                } catch (UnsupportedMessageType e) {</span>
+                    // Re-throw so QFJ generates a BusinessMessageReject (35=j)
+<span class="nc" id="L614">                    throw e;</span>
+<span class="nc" id="L615">                }</span>
+            }
+        }
+<span class="nc" id="L618">    }</span>
+
+    private static boolean isRfqMessage(final String msgType) {
+<span class="nc bnc" id="L621" title="All 4 branches missed.">        return &quot;R&quot;.equals(msgType) || &quot;S&quot;.equals(msgType)</span>
+<span class="nc bnc" id="L622" title="All 4 branches missed.">                || &quot;Z&quot;.equals(msgType) || &quot;AJ&quot;.equals(msgType);</span>
+    }
+
+    private void routeRfqMessage(final Message message, final String msgType, final SessionID sessionId,
+            final SessionRegistry.@Nullable SessionInfo info) {
+<span class="nc bnc" id="L627" title="All 2 branches missed.">        if (rfqTransport == null) {</span>
+<span class="nc" id="L628">            log.warn(&quot;RFQ message {} received but RFQ transport is not configured&quot;, msgType);</span>
+<span class="nc" id="L629">            return;</span>
+        }
+<span class="nc" id="L631">        Integer intSessionId = fixSessionToId.get(sessionId);</span>
+<span class="nc bnc" id="L632" title="All 2 branches missed.">        if (intSessionId == null) {</span>
+<span class="nc" id="L633">            log.warn(&quot;RFQ message from unknown session: {}&quot;, sessionId);</span>
+<span class="nc" id="L634">            return;</span>
+        }
+
+<span class="nc" id="L637">        FIXTranslator.RejectionCallback rejectCallback = new FIXTranslator.RejectionCallback() {</span>
+            @Override
+            public void rejectOrder(final Message original, final long orderId, final String reason) {
+<span class="nc" id="L640">                log.warn(&quot;RFQ reject: {}&quot;, reason);</span>
+<span class="nc" id="L641">            }</span>
+            @Override
+            public void rejectCancel(final Message original, final String reason) {
+<span class="nc" id="L644">                log.warn(&quot;RFQ cancel reject: {}&quot;, reason);</span>
+<span class="nc" id="L645">            }</span>
+        };
+
+<span class="nc bnc" id="L648" title="All 2 branches missed.">        int firmId = info != null ? info.firmId() : 0;</span>
+<span class="nc bnc" id="L649" title="All 2 branches missed.">        String participantCompId = info != null ? info.targetCompId() : &quot;&quot;;</span>
+
+<span class="nc bnc" id="L651" title="All 5 branches missed.">        RfqCommand rfqCommand = switch (msgType) {</span>
+<span class="nc" id="L652">            case &quot;R&quot;  -&gt; fixTranslator.translateQuoteRequest(message, intSessionId,</span>
+                    firmId, participantCompId, rejectCallback);
+<span class="nc" id="L654">            case &quot;S&quot;  -&gt; fixTranslator.translateQuote(message, intSessionId, rejectCallback);</span>
+<span class="nc" id="L655">            case &quot;Z&quot;  -&gt; fixTranslator.translateQuoteCancel(message, intSessionId, rejectCallback);</span>
+<span class="nc" id="L656">            case &quot;AJ&quot; -&gt; fixTranslator.translateQuoteResponse(message, intSessionId, rejectCallback);</span>
+<span class="nc" id="L657">            default   -&gt; null;</span>
+        };
+
+<span class="nc bnc" id="L660" title="All 2 branches missed.">        if (rfqCommand != null) {</span>
+<span class="nc bnc" id="L661" title="All 2 branches missed.">            if (!rfqTransport.send(rfqCommand)) {</span>
+<span class="nc" id="L662">                log.warn(&quot;RFQ command dropped (queue full) for sessionId={}&quot;, intSessionId);</span>
+            }
+        }
+<span class="nc" id="L665">    }</span>
+
+    /// Sets the recovery-complete flag. Called by `EventLogCatchUpReader` after catch-up
+    /// is complete (Topology B/C).
+    public void setRecoveryComplete() {
+<span class="nc" id="L670">        recoveryComplete.set(true);</span>
+<span class="nc" id="L671">        log.info(&quot;Recovery complete — accepting new logons&quot;);</span>
+<span class="nc" id="L672">    }</span>
+
+    /// Enables or disables the quiescence gate. When enabled, new FIX logon
+    /// attempts are refused. Existing sessions are unaffected.
+    ///
+    /// Set to `true` during a planned primary handoff to block new connections
+    /// while in-flight orders drain. Set back to `false` if the handoff is
+    /// aborted before lease release.
+    ///
+    /// @param waiting `true` to refuse new logons, `false` to allow them
+    public void setQuiescenceWaiting(final boolean waiting) {
+<span class="nc" id="L683">        this.quiescenceWaiting = waiting;</span>
+<span class="nc bnc" id="L684" title="All 2 branches missed.">        log.info(&quot;Quiescence gate {}&quot;, waiting ? &quot;enabled — new logons refused&quot; : &quot;disabled&quot;);</span>
+<span class="nc" id="L685">    }</span>
+
+    /// Returns the active sessions map (for admin queries).
+    ///
+    /// @return map of integer sessionId to session handler
+    public Map&lt;Integer, SessionHandler&gt; activeSessions() {
+<span class="nc" id="L691">        return activeSessions;</span>
+    }
+
+    /// Returns the session rate-limit contexts map.
+    ///
+    /// @return map of integer sessionId to rate-limit context
+    public Map&lt;Integer, SessionRateLimitContext&gt; sessionRateLimitContexts() {
+<span class="nc" id="L698">        return sessionRateLimitContexts;</span>
+    }
+
+    /// Returns the integer sessionId to QFJ SessionID map (for RFQ response delivery).
+    ///
+    /// @return map of integer sessionId to QFJ SessionID
+    public Map&lt;Integer, SessionID&gt; idToFixSessionMap() {
+<span class="nc" id="L705">        return idToFixSession;</span>
+    }
+
+    /// ADR 022 / T-0057: install the venue-wide `OrderIdAllocator`.
+    /// Called once at Spring context refresh from `SessionConfiguration`
+    /// when `market.persistence.enabled=true`. Must be called before any
+    /// FIX session can log on; ordering is enforced via the bean
+    /// dependency graph (`OrderEntryFIXAcceptor.start()` runs after the
+    /// wiring bean that calls this setter).
+    ///
+    /// @param allocator the venue-wide allocator (may be `null` to clear)
+    public void setOrderIdAllocator(final @Nullable OrderIdAllocator allocator) {
+<span class="nc" id="L717">        this.orderIdAllocator = allocator;</span>
+<span class="nc" id="L718">    }</span>
+
+    /// ADR 023 / T-0062: install the venue-wide `ParticipantIdAllocator`.
+    /// Same lifecycle constraints as `setOrderIdAllocator`.
+    ///
+    /// @param allocator the venue-wide allocator (may be `null` to clear)
+    public void setParticipantIdAllocator(
+            final @Nullable ParticipantIdAllocator allocator) {
+<span class="nc" id="L726">        this.participantIdAllocator = allocator;</span>
+<span class="nc" id="L727">    }</span>
+
+    // --- private helpers ---
+
+    int allocateSessionId() {
+        while (true) {
+<span class="nc" id="L733">            int candidate = sessionIdCounter.getAndIncrement() &amp; 0xFFFF;</span>
+<span class="nc bnc" id="L734" title="All 2 branches missed.">            if (candidate == 0) {</span>
+<span class="nc" id="L735">                continue;</span>
+            }
+<span class="nc bnc" id="L737" title="All 2 branches missed.">            if (activeSessions.containsKey(candidate)) {</span>
+<span class="nc" id="L738">                continue;</span>
+            }
+<span class="nc bnc" id="L740" title="All 2 branches missed.">            if (pendingCancelAllRegistry.containsSessionId(candidate)) {</span>
+<span class="nc" id="L741">                continue;</span>
+            }
+<span class="nc" id="L743">            return candidate;</span>
+        }
+    }
+
+    @SuppressWarnings(&quot;unchecked&quot;)
+    private static Transport&lt;MatchingCommand, MatchingEvent&gt; nullTransport() {
+<span class="nc" id="L749">        return new Transport&lt;&gt;() {</span>
+<span class="nc" id="L750">            @Override public boolean send(final MatchingCommand c) { return false; }</span>
+<span class="nc" id="L751">            @Override public @Nullable MatchingEvent poll() { return null; }</span>
+<span class="nc" id="L752">            @Override public int drain(final Consumer&lt;MatchingEvent&gt; h, final int limit) { return 0; }</span>
+<span class="nc" id="L753">            @Override public void close() {}</span>
+        };
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

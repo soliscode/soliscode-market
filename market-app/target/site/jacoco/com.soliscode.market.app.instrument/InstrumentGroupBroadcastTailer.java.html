@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>InstrumentGroupBroadcastTailer.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.instrument</a> &gt; <span class="el_source">InstrumentGroupBroadcastTailer.java</span></div><h1>InstrumentGroupBroadcastTailer.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.instrument;
+
+import java.util.Set;
+import java.util.function.Consumer;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.ChangeSource;
+import com.soliscode.market.api.InMemoryInstrumentGroupService;
+import com.soliscode.market.api.InstrumentGroup;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+/// Per-record handler that decodes instrument-group `ENTITY_JSON` broadcast
+/// records (commandTypes 66/67/68 — Feature 033) and applies them to a local
+/// `InMemoryInstrumentGroupService` via the bypass-validation `applyGroup*`
+/// hooks.
+///
+/// **No owned daemon thread.** `dispatch(AdminBroadcastFrame.Decoded)` is
+/// invoked by whichever component owns the broadcast-channel poll loop —
+/// on relay processes that's `ConfigBroadcastTailer` (see its `extraHandlers`
+/// list). Sharing a single tailer thread + channel-poll avoids Chronicle
+/// Queue `StoreTailer` contention.
+///
+/// Implements `Consumer&lt;AdminBroadcastFrame.Decoded&gt;` so it can be dropped
+/// directly into `ConfigBroadcastTailer`'s extra-handler list.
+public final class InstrumentGroupBroadcastTailer
+        implements Consumer&lt;AdminBroadcastFrame.Decoded&gt; {
+
+<span class="fc" id="L34">    private static final Logger log =</span>
+<span class="fc" id="L35">            LoggerFactory.getLogger(InstrumentGroupBroadcastTailer.class);</span>
+
+<span class="fc" id="L37">    private static final Set&lt;Byte&gt; HANDLED_COMMAND_TYPES = Set.of(</span>
+<span class="fc" id="L38">            (byte) AdminCommandType.CREATE_INSTRUMENT_GROUP.wireValue(),</span>
+<span class="fc" id="L39">            (byte) AdminCommandType.UPDATE_INSTRUMENT_GROUP.wireValue(),</span>
+<span class="fc" id="L40">            (byte) AdminCommandType.DELETE_INSTRUMENT_GROUP.wireValue());</span>
+
+    private final InMemoryInstrumentGroupService overlay;
+    private final ObjectMapper mapper;
+
+    /// Creates a dispatcher wired to the given overlay and mapper.
+    ///
+    /// @param overlayArg the local in-memory group service to apply records to
+    /// @param mapperArg  Jackson mapper for entity deserialization
+    public InstrumentGroupBroadcastTailer(final InMemoryInstrumentGroupService overlayArg,
+<span class="fc" id="L50">                                           final ObjectMapper mapperArg) {</span>
+<span class="pc bpc" id="L51" title="1 of 2 branches missed.">        if (overlayArg == null) {</span>
+<span class="nc" id="L52">            throw new IllegalArgumentException(&quot;overlay is required&quot;);</span>
+        }
+<span class="pc bpc" id="L54" title="1 of 2 branches missed.">        if (mapperArg == null) {</span>
+<span class="nc" id="L55">            throw new IllegalArgumentException(&quot;mapper is required&quot;);</span>
+        }
+<span class="fc" id="L57">        this.overlay = overlayArg;</span>
+<span class="fc" id="L58">        this.mapper = mapperArg;</span>
+<span class="fc" id="L59">    }</span>
+
+    /// Dispatches a single admin-broadcast record. No-op for command types
+    /// outside the instrument-group range. Exceptions during entity decoding
+    /// are logged but do not propagate — the caller's loop continues.
+    ///
+    /// @param record a decoded admin-broadcast record
+    @Override
+    public void accept(final AdminBroadcastFrame.Decoded record) {
+<span class="fc" id="L68">        dispatch(record);</span>
+<span class="fc" id="L69">    }</span>
+
+    /// Same as `accept` but with an intention-revealing name.
+    ///
+    /// @param record decoded admin-broadcast record
+    public void dispatch(final AdminBroadcastFrame.Decoded record) {
+<span class="fc" id="L75">        byte commandType = record.commandType();</span>
+<span class="fc bfc" id="L76" title="All 2 branches covered.">        if (!HANDLED_COMMAND_TYPES.contains(commandType)) {</span>
+<span class="fc" id="L77">            return;</span>
+        }
+<span class="pc bpc" id="L79" title="1 of 2 branches missed.">        if (record.entries().size() != 1) {</span>
+<span class="nc" id="L80">            log.warn(&quot;instrument-group.broadcast.bad-entry-count commandType={} count={}&quot;,</span>
+<span class="nc" id="L81">                    commandType, record.entries().size());</span>
+<span class="nc" id="L82">            return;</span>
+        }
+<span class="fc" id="L84">        AdminBroadcastFrame.Entry entry = record.entries().get(0);</span>
+<span class="pc bpc" id="L85" title="1 of 2 branches missed.">        if (entry.typeTag() != AdminBroadcastFrame.TypeTag.ENTITY_JSON) {</span>
+<span class="nc" id="L86">            log.warn(&quot;instrument-group.broadcast.bad-type-tag commandType={} tag={}&quot;,</span>
+<span class="nc" id="L87">                    commandType, entry.typeTag());</span>
+<span class="nc" id="L88">            return;</span>
+        }
+<span class="fc" id="L90">        Principal by = new Principal(</span>
+<span class="fc" id="L91">                record.principalName(),</span>
+<span class="fc" id="L92">                Set.copyOf(record.principalRoles()),</span>
+                &quot;replay:instrument-group&quot;);
+<span class="fc" id="L94">        String json = entry.asEntityJson();</span>
+
+        try {
+<span class="fc" id="L97">            applyRecord(commandType, json, by);</span>
+<span class="nc" id="L98">        } catch (Exception ex) {</span>
+<span class="nc" id="L99">            log.error(&quot;instrument-group.broadcast.apply-failed commandType={} keyName={}&quot;,</span>
+<span class="nc" id="L100">                    commandType, entry.keyName(), ex);</span>
+<span class="fc" id="L101">        }</span>
+<span class="fc" id="L102">    }</span>
+
+    private void applyRecord(final byte commandType, final String json, final Principal by)
+            throws JsonProcessingException {
+<span class="fc" id="L106">        int wire = commandType &amp; 0xFF;</span>
+<span class="fc bfc" id="L107" title="All 2 branches covered.">        if (wire == AdminCommandType.CREATE_INSTRUMENT_GROUP.wireValue()) {</span>
+<span class="fc" id="L108">            InstrumentGroup group = mapper.readValue(json, InstrumentGroup.class);</span>
+<span class="fc" id="L109">            overlay.applyGroupCreated(group, by, ChangeSource.REPLAY);</span>
+<span class="fc bfc" id="L110" title="All 2 branches covered.">        } else if (wire == AdminCommandType.UPDATE_INSTRUMENT_GROUP.wireValue()) {</span>
+<span class="fc" id="L111">            InstrumentGroup current = mapper.readValue(json, InstrumentGroup.class);</span>
+<span class="fc" id="L112">            InstrumentGroup previous = overlay.findGroup(current.groupId()).orElse(current);</span>
+<span class="fc" id="L113">            overlay.applyGroupUpdated(previous, current, by, ChangeSource.REPLAY);</span>
+<span class="pc bpc" id="L114" title="1 of 2 branches missed.">        } else if (wire == AdminCommandType.DELETE_INSTRUMENT_GROUP.wireValue()) {</span>
+<span class="fc" id="L115">            InstrumentGroup group = mapper.readValue(json, InstrumentGroup.class);</span>
+<span class="fc" id="L116">            overlay.applyGroupDeleted(group, by, ChangeSource.REPLAY);</span>
+        }
+<span class="fc" id="L118">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

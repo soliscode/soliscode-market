@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>EtcdDeployStateStore.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.etcd</a> &gt; <span class="el_source">EtcdDeployStateStore.java</span></div><h1>EtcdDeployStateStore.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.etcd;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.market.orchestrator.deploy.DeployStateStore;
+import com.soliscode.market.orchestrator.deploy.DeployStepRecord;
+
+import io.etcd.jetcd.ByteSequence;
+import io.etcd.jetcd.Client;
+import io.etcd.jetcd.KeyValue;
+import io.etcd.jetcd.Txn;
+import io.etcd.jetcd.kv.GetResponse;
+import io.etcd.jetcd.kv.TxnResponse;
+import io.etcd.jetcd.op.Cmp;
+import io.etcd.jetcd.op.CmpTarget;
+import io.etcd.jetcd.op.Op;
+import io.etcd.jetcd.options.GetOption;
+import io.etcd.jetcd.options.PutOption;
+
+/// Etcd-backed store for per-process deploy state during a rolling deploy.
+///
+/// Keys live under
+/// `/market/orchestrator/deploys/&lt;deployId&gt;/state/&lt;processId&gt;`. Per-record
+/// updates use CAS on `modRevision`; the coordinator drives the state
+/// machine one transition at a time, ensuring two coordinators racing the
+/// same deploy cannot both advance.
+///
+/// Per F-036 design §2 and §3.2.
+public final class EtcdDeployStateStore implements DeployStateStore {
+
+<span class="nc" id="L42">    private static final Logger log = LoggerFactory.getLogger(EtcdDeployStateStore.class);</span>
+
+    private final Client client;
+    private final String keyPrefix;
+    private final ObjectMapper mapper;
+
+    /// @param keyPrefixArg the etcd key prefix, e.g.
+    ///   `/market/orchestrator/deploys/`. The store appends
+    ///   `&lt;deployId&gt;/state/&lt;processId&gt;` per record.
+<span class="nc" id="L51">    public EtcdDeployStateStore(final Client clientArg, final String keyPrefixArg) {</span>
+<span class="nc bnc" id="L52" title="All 2 branches missed.">        if (!keyPrefixArg.endsWith(&quot;/&quot;)) {</span>
+<span class="nc" id="L53">            throw new IllegalArgumentException(&quot;keyPrefix must end with '/' — got &quot; + keyPrefixArg);</span>
+        }
+<span class="nc" id="L55">        this.client = clientArg;</span>
+<span class="nc" id="L56">        this.keyPrefix = keyPrefixArg;</span>
+<span class="nc" id="L57">        this.mapper = new ObjectMapper();</span>
+<span class="nc" id="L58">    }</span>
+
+    /// Reads one step record by `deployId` + `processId`.
+    @Override
+    public Optional&lt;StepWithRevision&gt; read(final String deployId, final String processId) {
+<span class="nc" id="L63">        ByteSequence key = keyFor(deployId, processId);</span>
+        try {
+<span class="nc" id="L65">            GetResponse resp = client.getKVClient().get(key).get(5, TimeUnit.SECONDS);</span>
+<span class="nc bnc" id="L66" title="All 2 branches missed.">            if (resp.getKvs().isEmpty()) {</span>
+<span class="nc" id="L67">                return Optional.empty();</span>
+            }
+<span class="nc" id="L69">            KeyValue kv = resp.getKvs().get(0);</span>
+<span class="nc" id="L70">            DeployStepRecord record = mapper.readValue(</span>
+<span class="nc" id="L71">                kv.getValue().getBytes(), DeployStepRecord.class);</span>
+<span class="nc" id="L72">            return Optional.of(new StepWithRevision(record, kv.getModRevision()));</span>
+<span class="nc" id="L73">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L74">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L75">            throw new RuntimeException(&quot;interrupted reading deploy step&quot;, e);</span>
+<span class="nc" id="L76">        } catch (ExecutionException | TimeoutException | java.io.IOException e) {</span>
+<span class="nc" id="L77">            throw new RuntimeException(&quot;failed reading deploy step&quot;, e);</span>
+        }
+    }
+
+    /// Reads every step record belonging to a deploy. Used by the
+    /// coordinator on startup to resume an in-flight deploy.
+    @Override
+    public List&lt;DeployStepRecord&gt; readAll(final String deployId) {
+<span class="nc" id="L85">        String prefix = keyPrefix + deployId + &quot;/state/&quot;;</span>
+<span class="nc" id="L86">        ByteSequence start = ByteSequence.from(prefix, StandardCharsets.UTF_8);</span>
+<span class="nc" id="L87">        GetOption opt = GetOption.builder().isPrefix(true).build();</span>
+        try {
+<span class="nc" id="L89">            GetResponse resp = client.getKVClient().get(start, opt).get(5, TimeUnit.SECONDS);</span>
+<span class="nc" id="L90">            List&lt;DeployStepRecord&gt; out = new ArrayList&lt;&gt;(resp.getKvs().size());</span>
+<span class="nc bnc" id="L91" title="All 2 branches missed.">            for (KeyValue kv : resp.getKvs()) {</span>
+<span class="nc" id="L92">                out.add(mapper.readValue(kv.getValue().getBytes(), DeployStepRecord.class));</span>
+<span class="nc" id="L93">            }</span>
+<span class="nc" id="L94">            return out;</span>
+<span class="nc" id="L95">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L96">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L97">            throw new RuntimeException(&quot;interrupted reading deploy steps&quot;, e);</span>
+<span class="nc" id="L98">        } catch (ExecutionException | TimeoutException | java.io.IOException e) {</span>
+<span class="nc" id="L99">            throw new RuntimeException(&quot;failed reading deploy steps&quot;, e);</span>
+        }
+    }
+
+    /// CAS-write a step record. `expectedModRevision == 0` creates the
+    /// record; otherwise updates only if the current revision matches.
+    @Override
+    public Optional&lt;Long&gt; compareAndWrite(final DeployStepRecord next, final long expectedModRevision) {
+<span class="nc" id="L107">        ByteSequence key = keyFor(next.deployId(), next.processId());</span>
+        try {
+<span class="nc" id="L109">            byte[] body = mapper.writeValueAsBytes(next);</span>
+<span class="nc" id="L110">            ByteSequence value = ByteSequence.from(body);</span>
+<span class="nc" id="L111">            Txn txn = client.getKVClient().txn()</span>
+<span class="nc" id="L112">                .If(new Cmp(key, Cmp.Op.EQUAL, CmpTarget.modRevision(expectedModRevision)))</span>
+<span class="nc" id="L113">                .Then(Op.put(key, value, PutOption.DEFAULT));</span>
+<span class="nc" id="L114">            TxnResponse resp = txn.commit().get(5, TimeUnit.SECONDS);</span>
+<span class="nc bnc" id="L115" title="All 2 branches missed.">            if (!resp.isSucceeded()) {</span>
+<span class="nc" id="L116">                return Optional.empty();</span>
+            }
+<span class="nc" id="L118">            long newRev = resp.getHeader().getRevision();</span>
+<span class="nc" id="L119">            log.debug(&quot;Deploy step CAS write: deploy={} process={} state={} rev={}&quot;,</span>
+<span class="nc" id="L120">                next.deployId(), next.processId(), next.state(), newRev);</span>
+<span class="nc" id="L121">            return Optional.of(newRev);</span>
+<span class="nc" id="L122">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L123">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L124">            throw new RuntimeException(&quot;interrupted writing deploy step&quot;, e);</span>
+<span class="nc" id="L125">        } catch (ExecutionException | TimeoutException | JsonProcessingException e) {</span>
+<span class="nc" id="L126">            throw new RuntimeException(&quot;failed writing deploy step&quot;, e);</span>
+        }
+    }
+
+    /// Lists every deploy id currently present in the store. Implemented
+    /// by scanning keys under `keyPrefix` and parsing out the deploy-id
+    /// segment of each key.
+    @Override
+    public List&lt;String&gt; listDeployIds() {
+<span class="nc" id="L135">        ByteSequence start = ByteSequence.from(keyPrefix, StandardCharsets.UTF_8);</span>
+<span class="nc" id="L136">        GetOption opt = GetOption.builder().isPrefix(true).build();</span>
+        try {
+<span class="nc" id="L138">            GetResponse resp = client.getKVClient().get(start, opt).get(5, TimeUnit.SECONDS);</span>
+<span class="nc" id="L139">            java.util.LinkedHashSet&lt;String&gt; ids = new java.util.LinkedHashSet&lt;&gt;();</span>
+<span class="nc bnc" id="L140" title="All 2 branches missed.">            for (KeyValue kv : resp.getKvs()) {</span>
+<span class="nc" id="L141">                String key = kv.getKey().toString(StandardCharsets.UTF_8);</span>
+<span class="nc bnc" id="L142" title="All 2 branches missed.">                if (!key.startsWith(keyPrefix)) {</span>
+<span class="nc" id="L143">                    continue;</span>
+                }
+<span class="nc" id="L145">                String suffix = key.substring(keyPrefix.length());</span>
+<span class="nc" id="L146">                int slash = suffix.indexOf('/');</span>
+<span class="nc bnc" id="L147" title="All 2 branches missed.">                if (slash &gt; 0) {</span>
+<span class="nc" id="L148">                    ids.add(suffix.substring(0, slash));</span>
+                }
+<span class="nc" id="L150">            }</span>
+<span class="nc" id="L151">            return new ArrayList&lt;&gt;(ids);</span>
+<span class="nc" id="L152">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L153">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L154">            throw new RuntimeException(&quot;interrupted listing deploy ids&quot;, e);</span>
+<span class="nc" id="L155">        } catch (ExecutionException | TimeoutException e) {</span>
+<span class="nc" id="L156">            throw new RuntimeException(&quot;failed listing deploy ids&quot;, e);</span>
+        }
+    }
+
+    /// Test-only: removes every key for a deploy.
+    @Override
+    public void deleteForTest(final String deployId) {
+<span class="nc" id="L163">        String prefix = keyPrefix + deployId + &quot;/&quot;;</span>
+        try {
+<span class="nc" id="L165">            client.getKVClient().delete(</span>
+<span class="nc" id="L166">                ByteSequence.from(prefix, StandardCharsets.UTF_8),</span>
+<span class="nc" id="L167">                io.etcd.jetcd.options.DeleteOption.builder().isPrefix(true).build())</span>
+<span class="nc" id="L168">                .get(5, TimeUnit.SECONDS);</span>
+<span class="nc" id="L169">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L170">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L171">        } catch (ExecutionException | TimeoutException e) {</span>
+<span class="nc" id="L172">            log.warn(&quot;delete for test failed: {}&quot;, e.getMessage());</span>
+<span class="nc" id="L173">        }</span>
+<span class="nc" id="L174">    }</span>
+
+    private ByteSequence keyFor(final String deployId, final String processId) {
+<span class="nc" id="L177">        return ByteSequence.from(</span>
+            keyPrefix + deployId + &quot;/state/&quot; + processId,
+            StandardCharsets.UTF_8);
+    }
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

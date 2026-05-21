@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MigrationRecord.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.migration</a> &gt; <span class="el_source">MigrationRecord.java</span></div><h1>MigrationRecord.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.migration;
+
+import org.jspecify.annotations.Nullable;
+
+/// In-flight instrument-migration record persisted at
+/// `/market/orchestrator/migrations/&lt;instrumentId&gt;` per ADR-028.
+///
+/// @param instrumentId the instrument being migrated
+/// @param sourceShardId origin matching shard
+/// @param targetShardId destination matching shard
+/// @param reason which policy initiated the migration
+/// @param phase current phase per the ADR-028 state machine
+/// @param fenceSeqNum cut-over fence value; 0 until SYNC completes
+/// @param operatorOrPolicy identity of the initiator — operator name when
+///   reason is `OPERATOR`, otherwise the policy-component identifier
+/// @param startedAtEpochMillis when the migration began
+/// @param updatedAtEpochMillis when the record was last updated
+/// @param errorMessage non-null only when the migration has aborted
+public record MigrationRecord(
+    int instrumentId,
+    int sourceShardId,
+    int targetShardId,
+    MigrationReason reason,
+    Phase phase,
+    long fenceSeqNum,
+    String operatorOrPolicy,
+    long startedAtEpochMillis,
+    long updatedAtEpochMillis,
+    @Nullable String errorMessage
+) {
+<span class="fc" id="L31">    public MigrationRecord {</span>
+<span class="pc bpc" id="L32" title="1 of 2 branches missed.">        if (instrumentId &lt;= 0) {</span>
+<span class="nc" id="L33">            throw new IllegalArgumentException(&quot;instrumentId must be positive&quot;);</span>
+        }
+<span class="pc bpc" id="L35" title="1 of 2 branches missed.">        if (reason == null) {</span>
+<span class="nc" id="L36">            throw new IllegalArgumentException(&quot;reason required&quot;);</span>
+        }
+<span class="pc bpc" id="L38" title="1 of 2 branches missed.">        if (phase == null) {</span>
+<span class="nc" id="L39">            throw new IllegalArgumentException(&quot;phase required&quot;);</span>
+        }
+<span class="pc bpc" id="L41" title="2 of 4 branches missed.">        if (operatorOrPolicy == null || operatorOrPolicy.isBlank()) {</span>
+<span class="nc" id="L42">            throw new IllegalArgumentException(&quot;operatorOrPolicy required&quot;);</span>
+        }
+<span class="fc" id="L44">    }</span>
+
+    /// Per ADR-028's five-phase live-migration protocol.
+<span class="fc" id="L47">    public enum Phase {</span>
+<span class="fc" id="L48">        SUBSCRIBE,</span>
+<span class="fc" id="L49">        INITIAL_SNAPSHOT,</span>
+<span class="fc" id="L50">        CATCH_UP,</span>
+<span class="fc" id="L51">        SYNC,</span>
+<span class="fc" id="L52">        CUT_OVER,</span>
+<span class="fc" id="L53">        DONE,</span>
+<span class="fc" id="L54">        ABORTED</span>
+    }
+
+    /// Why a migration was triggered. Used in the audit record and for
+    /// per-reason metric labelling.
+<span class="fc" id="L59">    public enum MigrationReason {</span>
+<span class="fc" id="L60">        FAILOVER,</span>
+<span class="fc" id="L61">        LOAD_BALANCING,</span>
+<span class="fc" id="L62">        ACTIVATION,</span>
+<span class="fc" id="L63">        EVICTION,</span>
+<span class="fc" id="L64">        OPERATOR</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

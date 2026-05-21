@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>TradingStatusWriter.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">TradingStatusWriter.java</span></div><h1>TradingStatusWriter.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import java.nio.charset.StandardCharsets;
+
+/// FieldWriter implementation. Writes SecurityTradingStatus (326) as a top-level field.
+///
+/// Active when TRADING_STATUS is in market.market-data.fields.
+public class TradingStatusWriter implements FieldWriter {
+
+    private static final byte SOH = 1;
+
+    /// Creates a new trading-status writer.
+<span class="nc" id="L13">    public TradingStatusWriter() {}</span>
+
+    @Override
+    public int write(final byte[] buffer, final int offset, final DepthCacheEntry entry) {
+<span class="nc" id="L17">        byte[] tagBytes = &quot;326=&quot;.getBytes(StandardCharsets.US_ASCII);</span>
+<span class="nc" id="L18">        int pos = offset;</span>
+<span class="nc" id="L19">        System.arraycopy(tagBytes, 0, buffer, pos, tagBytes.length);</span>
+<span class="nc" id="L20">        pos += tagBytes.length;</span>
+<span class="nc" id="L21">        byte[] valBytes = Integer.toString(entry.tradingStatus()).getBytes(StandardCharsets.US_ASCII);</span>
+<span class="nc" id="L22">        System.arraycopy(valBytes, 0, buffer, pos, valBytes.length);</span>
+<span class="nc" id="L23">        pos += valBytes.length;</span>
+<span class="nc" id="L24">        buffer[pos++] = SOH;</span>
+<span class="nc" id="L25">        return pos;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,48 @@
+# Topology B deployment manifest — single-host, multi-process IPC.
+#
+# Per ADR-027 §Topology B and ManifestValidator rules:
+#   - exactly 1 host
+#   - exactly 1 each of session-active, sequencer-active, matching-primary,
+#     market-data-primary, orchestrator-coordinator-active, etcd
+#   - at least 1 each of sequencer-standby, matching-standby, market-data-standby
+#   - 0 session-cold-spare, 0 orchestrator-coordinator-standby
+#
+# Two template tokens are substituted by the test harness at load time:
+#   ${marketAppJar}   — absolute path to market-app-*-boot.jar
+#   ${configOverlay}  — absolute path to test-generated overlay YAML
+#                       (contains port allocations, persistence paths)
+#
+# Region "us-east-test" mirrors the topology-b Spring profile used by
+# the existing in-JVM Topology B integration tests.
+
+version: 1
+topology: B
+region: us-east-test
+
+artifact:
+  jar: "${marketAppJar}"
+  configOverlay: "${configOverlay}"
+
+hosts:
+  - id: host-1
+    address: 127.0.0.1
+    roles:
+      - SESSION_ACTIVE
+      - SEQUENCER_ACTIVE
+      - SEQUENCER_STANDBY
+      - MATCHING_PRIMARY
+      - MATCHING_STANDBY
+      - MARKET_DATA_PRIMARY
+      - MARKET_DATA_STANDBY
+      - AUDIT
+      - ORCHESTRATOR_AGENT
+      - ORCHESTRATOR_COORDINATOR_ACTIVE
+      - ETCD
+
+secrets:
+  source: FILE
+  path: /tmp/market-test-secrets
+
+observability:
+  prometheusScrapeIntervalSeconds: 15
+  lokiEndpoint: null

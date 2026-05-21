@@ -1,0 +1,1671 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>InstrumentProcessor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-matching</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.matching</a> &gt; <span class="el_source">InstrumentProcessor.java</span></div><h1>InstrumentProcessor.java</h1><pre class="source lang-java linenums">package com.soliscode.market.matching;
+
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.function.Consumer;
+
+import org.agrona.collections.Long2ObjectHashMap;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.AuctionResult;
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.EntryPolicy;
+import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.LatencyTaps;
+import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingCommandLogger;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.MatchingEventListener;
+import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.PegConfig;
+import com.soliscode.market.api.PostCloseMode;
+import com.soliscode.market.api.TimeInForce;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.UpdateAction;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+
+/// Single-threaded owner of all mutable state for one or more instruments.
+///
+/// Central orchestration point on the matching thread. Receives sequenced commands
+/// from `InstrumentRouter`, dispatches through `OrderManager` and
+/// `ClobMatchingEngine`, and routes resulting events to per-session transports.
+///
+/// Thread safety: NOT thread-safe. All access must come from the owning matching thread.
+public final class InstrumentProcessor implements Runnable {
+
+    static final int PEG_IDX_BID        = 0;
+    static final int PEG_IDX_ASK        = 1;
+    static final int PEG_IDX_MID        = 2;
+    static final int PEG_IDX_MARKET_BUY = 3;
+    static final int PEG_IDX_MARKET_SEL = 4;
+    /// T-0065 — pegged-to-last orders. Repriced on `lastTradePx`
+    /// changes rather than on BBO changes.
+    static final int PEG_IDX_LAST       = 5;
+
+<span class="fc" id="L56">    private static final Logger log = LoggerFactory.getLogger(InstrumentProcessor.class);</span>
+
+    private static final int MAX_DEPTH = 10;
+
+    private static final int EVENT_COPY_RING_SIZE = 64;
+
+    /// Maximum consecutive snapshot skips before logging a warning.
+    private static final int MAX_CONSECUTIVE_SKIPS = 10;
+
+    // Core per-instrument state. Package-private so `PegSupport` (the lifted
+    // Feature-025 helper) can access them without indirection.
+    final int instrumentId;
+    final OrderManager orderManager;
+    final ClobMatchingEngine matchingEngine;
+
+    /// Peg-order state, accessed by both `processCommand` and the
+    /// `PegSupport` helper. Package-private for cross-file access within
+    /// `com.soliscode.market.matching`.
+    /// `[subIdx][slot] = orderId`; resting pegs in book.
+    long[][] pegIndex;
+    int[]    pegIndexSizes;
+    DormantPegList dormantPegList;
+<span class="fc" id="L78">    PegConfig pegConfig = PegConfig.DISABLED;</span>
+    /// tick size used to round midpoint prices; set via initPegSupport
+<span class="fc" id="L80">    long pegTickSize = 1L;</span>
+    /// Holds the OrderEntry for each dormant peg order (keyed by orderId).
+    /// Entries are stored here when moved to dormant so they can be re-inserted
+    /// on activation without losing minQty or other fields not held in OrderState.
+    Long2ObjectHashMap&lt;OrderEntry&gt; dormantEntries;
+
+    private final StopList stopList;
+    private final BookChangedBufferPool bookChangedPool;
+
+    // Feature 016 state
+    private final InstrumentStateStore stateStore;
+    private final AuctionManager auctionManager;
+    /// null if CB disabled
+    private final @Nullable CircuitBreakerMonitor cbMonitor;
+    /// null if POST_CLOSE disabled
+    private final @Nullable PostCloseManager postCloseManager;
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // Feature 016 state, not yet consumed
+    private final ClosingPriceStore closingPriceStore;
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // Feature 016 state, not yet consumed
+    private final PostCloseMode postCloseMode;
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // Feature 016 state, not yet consumed
+    private boolean circuitBreakerPendingTransition;
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // Feature 016 state, not yet consumed
+    private long collectionTimerDeadlineNanos;
+
+    // Outbound transports (injected by market-app)
+    private final Transport&lt;MatchingCommand, MatchingEvent&gt;[] sessionTransports;
+    private final Transport&lt;?, BookChanged&gt; marketDataTransport;
+    /// Feature 026: optional delta-emission config; null disables delta emission.
+    private final @Nullable BookDeltaEmission deltaEmission;
+
+    /// T-0111: matching-event listener invoked synchronously on the
+    /// matching-dispatch thread for every event the matching layer
+    /// produces (`BookDelta`, `BookChanged`, `Trade`, `SecurityState`).
+    /// Spring's `MatchingConfiguration` injects the `MatchingEventBroker`
+    /// (as `broker.asListener()`) so the matching thread fans out
+    /// directly to every registered listener (`DepthCacheUpdater`,
+    /// `MdFixAcceptorBridge`, `MdSbeEventDispatcher`,
+    /// `RelayMatchingEventPublisher` in primaries). Set-once at Spring
+    /// init; subsequent reads on the matching thread see the published
+    /// value via the `volatile` keyword. Never null.
+<span class="fc" id="L121">    private volatile MatchingEventListener matchingEventListener =</span>
+<span class="fc" id="L122">            new MatchingEventListener() { };</span>
+
+    // Lease holder (Topology B/C; null in Topology A)
+    private final LeaseManager leaseManager;
+
+    // Persistence hooks (Topology B/C; null in Topology A)
+    private final @Nullable EventLogWriter eventLogWriter;
+    private final @Nullable BookChangedLogWriter bookChangedLogWriter;
+    private final @Nullable SnapshotWriter snapshotWriter;
+    private final @Nullable WatermarkStore watermarkStore;
+    private @Nullable MatchingCommandLogger commandLogger;
+
+    // Pre-allocated event instances (reused per command — no allocation per order)
+    private final ClobMatchingEngine.MutableMatchingEventImpl syntheticEvent;
+
+    /// Pre-allocated event sink for AON facility re-evaluation (T-0044).
+    /// Reused across `processCommand` invocations; cleared before each scan.
+<span class="fc" id="L139">    private final ArrayList&lt;MatchingEvent&gt; aonResults =</span>
+            new ArrayList&lt;&gt;(8);
+<span class="fc" id="L141">    private final long[] bidPrices    = new long[MAX_DEPTH];</span>
+<span class="fc" id="L142">    private final long[] bidQtys      = new long[MAX_DEPTH];</span>
+<span class="fc" id="L143">    private final long[] askPrices    = new long[MAX_DEPTH];</span>
+<span class="fc" id="L144">    private final long[] askQtys      = new long[MAX_DEPTH];</span>
+
+    /// Sequence tracking
+    /// volatile for StandbyLagMonitor reads
+    private volatile long lastAppliedSeqNo;
+<span class="fc" id="L149">    private long previousBestBid = Long.MIN_VALUE;</span>
+<span class="fc" id="L150">    private long previousBestAsk = Long.MIN_VALUE;</span>
+<span class="fc" id="L151">    private int previousBidDepth = -1;</span>
+<span class="fc" id="L152">    private int previousAskDepth = -1;</span>
+    private long previousBidDepthHash;
+    private long previousAskDepthHash;
+
+    /// Per-instrument market-data sequence counter (Feature 026, Rule IMD-01).
+    /// Shared by `BookChanged` and `BookDelta` events — incremented exactly once
+    /// per emitted event. Not reset within a session. Starts at 1.
+    private long bookSeqNo;
+
+    /// Previous-state snapshot used to compute the per-level delta.
+<span class="fc" id="L162">    private final long[] previousBidPrices = new long[MAX_DEPTH];</span>
+<span class="fc" id="L163">    private final long[] previousBidQtys   = new long[MAX_DEPTH];</span>
+<span class="fc" id="L164">    private final long[] previousAskPrices = new long[MAX_DEPTH];</span>
+<span class="fc" id="L165">    private final long[] previousAskQtys   = new long[MAX_DEPTH];</span>
+
+    // for BookChanged event
+    private int lastCommandInstrumentId;
+
+    // Deferred state transition during book-frozen phases
+    private @Nullable TradingState pendingStateTransition;
+
+    // Snapshot trigger (written by SnapshotScheduler; read and cleared by matching thread)
+    private volatile boolean snapshotRequested;
+
+    // Set true during recovery replay so routeEvent() skips event-log writes and
+    // session delivery. Commands replayed on the main thread must not stamp the
+    // Chronicle Queue StoreAppender to the main thread (it belongs to matching-0).
+    private volatile boolean recoveryMode;
+
+    // Running flag
+<span class="fc" id="L182">    private volatile boolean running = true;</span>
+
+    // Promotion flag — set by LeaseHolder thread, consumed by matching thread
+    private volatile boolean promotionPending;
+
+    // --- Auction-only TIF support (Feature 035) ---
+    private final AuctionPendingQueue auctionPendingQueue;
+    private final EntryPolicy entryPolicy;
+    private final AuctionTifSupport tifSupport;
+    private final Consumer&lt;OrderEntry&gt; insertOpeningIntoBookSink;
+    private final Consumer&lt;OrderEntry&gt; insertClosingIntoBookSink;
+    private final Consumer&lt;OrderEntry&gt; expireStagedOrderSink;
+
+    /// F-035 T1-6b — defence-in-depth observability. When non-null,
+    /// matching-layer phase rejections (STAGED-policy rejections from
+    /// `AuctionPendingQueue.route()` and STRICT defence-in-depth phase
+    /// rejections) increment a `market.matching.auction.stale_cache_rejections`
+    /// counter tagged with `instrumentId`, `orderType`, and `entryPolicy`.
+    /// Wired by `market-app` after construction; null in unit tests
+    /// (counter increments become no-ops).
+    private @Nullable MeterRegistry meterRegistry;
+
+    /// Pre-allocated PHASE_CHANGE event flyweight (Feature 035 / TD-20,
+    /// reuses the existing `MutableMatchingEventImpl` envelope).
+    /// Always allocated; `phaseChangeEvent` is reset and refilled per
+    /// transition so PHASE_CHANGE emission is allocation-free.
+    private final ClobMatchingEngine.MutableMatchingEventImpl phaseChangeEvent;
+
+    // Inbound command queue (in Topology A: InProcessTransport's internal queue drain)
+    private final Transport&lt;MatchingCommand, MatchingEvent&gt; inboundTransport;
+
+    // Stop trigger — pre-allocated synthetic command for stop conversion (injected by market-app)
+    private final SyntheticMatchingCommand syntheticCommand;
+
+    // Pre-allocated ring buffer of event copies for outbound
+    // queuing. The matching engine's result list contains flyweight
+    // MutableMatchingEventImpl objects that are reused across
+    // commands. Sending flyweight references through the SPSC
+    // queue is unsafe — the producer overwrites the flyweight
+    // before the consumer reads it under burst conditions (e.g.,
+    // stop trigger cascades). This ring buffer provides stable
+    // copies that the consumer can read at its own pace.
+<span class="fc" id="L224">    private final ClobMatchingEngine.MutableMatchingEventImpl[]</span>
+            eventCopyRing =
+            new ClobMatchingEngine.MutableMatchingEventImpl[
+                    EVENT_COPY_RING_SIZE];
+    private int eventCopyIndex;
+
+    {
+<span class="fc bfc" id="L231" title="All 2 branches covered.">        for (int i = 0; i &lt; EVENT_COPY_RING_SIZE; i++) {</span>
+<span class="fc" id="L232">            eventCopyRing[i] =</span>
+                new ClobMatchingEngine.MutableMatchingEventImpl();
+        }
+    }
+
+    /// Creates an `InstrumentProcessor` for the given instrument.
+    ///
+    /// @param instrumentIdArg the instrument shard ID
+    /// @param orderManagerArg manages order lifecycle state
+    /// @param matchingEngineArg the CLOB matching engine
+    /// @param stopListArg stop/stop-limit order list
+    /// @param bookChangedPoolArg pool for market data buffers
+    /// @param stateStoreArg per-instrument trading state
+    /// @param auctionManagerArg auction lifecycle orchestrator
+    /// @param cbMonitorArg circuit breaker monitor (null if disabled)
+    /// @param postCloseManagerArg post-close validator (null if disabled)
+    /// @param closingPriceStoreArg closing price store
+    /// @param postCloseModeArg post-close order acceptance policy
+    /// @param inboundTransportArg inbound command transport
+    /// @param sessionTransportsArg per-session outbound transports
+    /// @param marketDataTransportArg market data broadcast transport
+    /// @param leaseManagerArg lease manager for HA
+    /// @param syntheticCommandArg pre-allocated synthetic command
+    /// @param eventLogWriterArg event log writer (null in Topology A)
+    /// @param bookChangedLogWriterArg book-changed log writer
+    ///     (null in Topology A)
+    /// @param snapshotWriterArg snapshot writer (null in Topology A)
+    /// @param watermarkStoreArg watermark store (null in Topology A)
+    public InstrumentProcessor(
+            final int instrumentIdArg,
+            final OrderManager orderManagerArg,
+            final ClobMatchingEngine matchingEngineArg,
+            final StopList stopListArg,
+            final BookChangedBufferPool bookChangedPoolArg,
+            final InstrumentStateStore stateStoreArg,
+            final AuctionManager auctionManagerArg,
+            final @Nullable CircuitBreakerMonitor cbMonitorArg,
+            final @Nullable PostCloseManager postCloseManagerArg,
+            final ClosingPriceStore closingPriceStoreArg,
+            final PostCloseMode postCloseModeArg,
+            final Transport&lt;MatchingCommand, MatchingEvent&gt; inboundTransportArg,
+            final Transport&lt;MatchingCommand, MatchingEvent&gt;[] sessionTransportsArg,
+            final Transport&lt;?, BookChanged&gt; marketDataTransportArg,
+            final LeaseManager leaseManagerArg,
+            final SyntheticMatchingCommand syntheticCommandArg,
+            final @Nullable EventLogWriter eventLogWriterArg,
+            final @Nullable BookChangedLogWriter bookChangedLogWriterArg,
+            final @Nullable SnapshotWriter snapshotWriterArg,
+            final @Nullable WatermarkStore watermarkStoreArg) {
+<span class="fc" id="L281">        this(instrumentIdArg, orderManagerArg, matchingEngineArg, stopListArg, bookChangedPoolArg,</span>
+             stateStoreArg, auctionManagerArg, cbMonitorArg, postCloseManagerArg, closingPriceStoreArg,
+             postCloseModeArg, inboundTransportArg, sessionTransportsArg, marketDataTransportArg,
+             leaseManagerArg, syntheticCommandArg, eventLogWriterArg, bookChangedLogWriterArg,
+             snapshotWriterArg, watermarkStoreArg, null, EntryPolicy.STRICT, 4096);
+<span class="fc" id="L286">    }</span>
+
+    /// Feature 026 constructor variant accepting a `BookDeltaEmission` configuration.
+    /// Pass `null` for `deltaEmission` to disable delta emission (behavior matches the
+    /// legacy constructor — all book changes emit `BookChanged`).
+    ///
+    /// @param instrumentIdArg the instrument shard ID
+    /// @param orderManagerArg manages order lifecycle state
+    /// @param matchingEngineArg the CLOB matching engine
+    /// @param stopListArg stop/stop-limit order list
+    /// @param bookChangedPoolArg pool for market data buffers
+    /// @param stateStoreArg per-instrument trading state
+    /// @param auctionManagerArg auction lifecycle orchestrator
+    /// @param cbMonitorArg circuit breaker monitor (null if disabled)
+    /// @param postCloseManagerArg post-close validator (null if disabled)
+    /// @param closingPriceStoreArg closing price store
+    /// @param postCloseModeArg post-close order acceptance policy
+    /// @param inboundTransportArg inbound command transport
+    /// @param sessionTransportsArg per-session outbound transports
+    /// @param marketDataTransportArg market data broadcast transport
+    /// @param leaseManagerArg lease manager for HA
+    /// @param syntheticCommandArg pre-allocated synthetic command
+    /// @param eventLogWriterArg event log writer (null in Topology A)
+    /// @param bookChangedLogWriterArg book-changed log writer
+    /// @param snapshotWriterArg snapshot writer (null in Topology A)
+    /// @param watermarkStoreArg watermark store (null in Topology A)
+    /// @param deltaEmissionArg delta emission config (null to disable deltas)
+    public InstrumentProcessor(
+            final int instrumentIdArg,
+            final OrderManager orderManagerArg,
+            final ClobMatchingEngine matchingEngineArg,
+            final StopList stopListArg,
+            final BookChangedBufferPool bookChangedPoolArg,
+            final InstrumentStateStore stateStoreArg,
+            final AuctionManager auctionManagerArg,
+            final @Nullable CircuitBreakerMonitor cbMonitorArg,
+            final @Nullable PostCloseManager postCloseManagerArg,
+            final ClosingPriceStore closingPriceStoreArg,
+            final PostCloseMode postCloseModeArg,
+            final Transport&lt;MatchingCommand, MatchingEvent&gt; inboundTransportArg,
+            final Transport&lt;MatchingCommand, MatchingEvent&gt;[] sessionTransportsArg,
+            final Transport&lt;?, BookChanged&gt; marketDataTransportArg,
+            final LeaseManager leaseManagerArg,
+            final SyntheticMatchingCommand syntheticCommandArg,
+            final @Nullable EventLogWriter eventLogWriterArg,
+            final @Nullable BookChangedLogWriter bookChangedLogWriterArg,
+            final @Nullable SnapshotWriter snapshotWriterArg,
+            final @Nullable WatermarkStore watermarkStoreArg,
+            final @Nullable BookDeltaEmission deltaEmissionArg) {
+<span class="fc" id="L335">        this(instrumentIdArg, orderManagerArg, matchingEngineArg, stopListArg, bookChangedPoolArg,</span>
+             stateStoreArg, auctionManagerArg, cbMonitorArg, postCloseManagerArg, closingPriceStoreArg,
+             postCloseModeArg, inboundTransportArg, sessionTransportsArg, marketDataTransportArg,
+             leaseManagerArg, syntheticCommandArg, eventLogWriterArg, bookChangedLogWriterArg,
+             snapshotWriterArg, watermarkStoreArg, deltaEmissionArg, EntryPolicy.STRICT, 4096);
+<span class="fc" id="L340">    }</span>
+
+    /// F-035 constructor variant adding `entryPolicy` and `pendingQueueCapacity`.
+    /// Pre-existing constructors delegate here with `EntryPolicy.STRICT`
+    /// and capacity `4096` so existing call sites stay source-compatible.
+    public InstrumentProcessor(
+            final int instrumentIdArg,
+            final OrderManager orderManagerArg,
+            final ClobMatchingEngine matchingEngineArg,
+            final StopList stopListArg,
+            final BookChangedBufferPool bookChangedPoolArg,
+            final InstrumentStateStore stateStoreArg,
+            final AuctionManager auctionManagerArg,
+            final @Nullable CircuitBreakerMonitor cbMonitorArg,
+            final @Nullable PostCloseManager postCloseManagerArg,
+            final ClosingPriceStore closingPriceStoreArg,
+            final PostCloseMode postCloseModeArg,
+            final Transport&lt;MatchingCommand, MatchingEvent&gt; inboundTransportArg,
+            final Transport&lt;MatchingCommand, MatchingEvent&gt;[] sessionTransportsArg,
+            final Transport&lt;?, BookChanged&gt; marketDataTransportArg,
+            final LeaseManager leaseManagerArg,
+            final SyntheticMatchingCommand syntheticCommandArg,
+            final @Nullable EventLogWriter eventLogWriterArg,
+            final @Nullable BookChangedLogWriter bookChangedLogWriterArg,
+            final @Nullable SnapshotWriter snapshotWriterArg,
+            final @Nullable WatermarkStore watermarkStoreArg,
+            final @Nullable BookDeltaEmission deltaEmissionArg,
+            final EntryPolicy entryPolicyArg,
+<span class="fc" id="L368">            final int pendingQueueCapacity) {</span>
+
+<span class="fc" id="L370">        this.instrumentId = instrumentIdArg;</span>
+<span class="fc" id="L371">        this.orderManager = orderManagerArg;</span>
+<span class="fc" id="L372">        this.matchingEngine = matchingEngineArg;</span>
+<span class="fc" id="L373">        this.stopList = stopListArg;</span>
+<span class="fc" id="L374">        this.bookChangedPool = bookChangedPoolArg;</span>
+<span class="fc" id="L375">        this.stateStore = stateStoreArg;</span>
+<span class="fc" id="L376">        this.auctionManager = auctionManagerArg;</span>
+<span class="fc" id="L377">        this.cbMonitor = cbMonitorArg;</span>
+<span class="fc" id="L378">        this.postCloseManager = postCloseManagerArg;</span>
+<span class="fc" id="L379">        this.closingPriceStore = closingPriceStoreArg;</span>
+<span class="fc" id="L380">        this.postCloseMode = postCloseModeArg;</span>
+<span class="fc" id="L381">        this.inboundTransport = inboundTransportArg;</span>
+<span class="fc" id="L382">        this.sessionTransports = sessionTransportsArg;</span>
+<span class="fc" id="L383">        this.marketDataTransport = marketDataTransportArg;</span>
+<span class="fc" id="L384">        this.leaseManager = leaseManagerArg;</span>
+<span class="fc" id="L385">        this.syntheticEvent = new ClobMatchingEngine.MutableMatchingEventImpl();</span>
+<span class="fc" id="L386">        this.syntheticCommand = syntheticCommandArg;</span>
+<span class="fc" id="L387">        this.eventLogWriter = eventLogWriterArg;</span>
+<span class="fc" id="L388">        this.bookChangedLogWriter = bookChangedLogWriterArg;</span>
+<span class="fc" id="L389">        this.snapshotWriter = snapshotWriterArg;</span>
+<span class="fc" id="L390">        this.watermarkStore = watermarkStoreArg;</span>
+<span class="fc" id="L391">        this.deltaEmission = deltaEmissionArg;</span>
+
+        // Wire circular dependency: engine needs OrderManager for iceberg refill
+<span class="fc" id="L394">        matchingEngineArg.setOrderManager(orderManagerArg);</span>
+
+        // Peg fields default to disabled / empty until initPegSupport() is called
+<span class="fc" id="L397">        this.pegIndex       = new long[PegSupport.PEG_INDEX_COUNT][0];</span>
+<span class="fc" id="L398">        this.pegIndexSizes  = new int[PegSupport.PEG_INDEX_COUNT];</span>
+<span class="fc" id="L399">        this.dormantPegList  = new DormantPegList(0, new DormantEntryPool(1));</span>
+<span class="fc" id="L400">        this.dormantEntries  = new Long2ObjectHashMap&lt;&gt;(16, 0.6f);</span>
+
+        // Feature 035 — auction-only TIF support
+<span class="fc" id="L403">        this.entryPolicy = entryPolicyArg;</span>
+<span class="fc" id="L404">        this.auctionPendingQueue = new AuctionPendingQueue(pendingQueueCapacity);</span>
+<span class="fc" id="L405">        this.tifSupport = new AuctionTifSupport(auctionPendingQueue, matchingEngineArg,</span>
+                orderManagerArg, stateStoreArg, entryPolicyArg, this::routeEvent,
+                this::recordStaleCacheRejection);
+<span class="fc" id="L408">        this.insertOpeningIntoBookSink = tifSupport::insertOpeningIntoBook;</span>
+<span class="fc" id="L409">        this.insertClosingIntoBookSink = tifSupport::insertClosingIntoBook;</span>
+<span class="fc" id="L410">        this.expireStagedOrderSink     = tifSupport::expireStagedOrder;</span>
+<span class="fc" id="L411">        this.phaseChangeEvent          = new ClobMatchingEngine.MutableMatchingEventImpl();</span>
+<span class="fc" id="L412">    }</span>
+    /// Returns the last applied sequence number (volatile read).
+    ///
+    /// @return the last applied sequence number
+<span class="nc" id="L416">    public long lastAppliedSeqNo() { return lastAppliedSeqNo; }</span>
+
+    /// Sets the last applied sequence number (package-private for test support).
+<span class="nc" id="L419">    void lastAppliedSeqNo(final long v) { this.lastAppliedSeqNo = v; }</span>
+
+    /// Sets the snapshot-requested flag (called by SnapshotScheduler from a different thread).
+<span class="nc" id="L422">    public void requestSnapshot() { this.snapshotRequested = true; }</span>
+
+    /// Wires the fill-pair listener so that each continuous-trading fill is recorded
+    /// in the admin command processor's fill index (Feature 022). Called from
+    /// `MatchingConfiguration.instrumentRouter()` after both beans are created.
+    ///
+    /// @param adminProc the admin command processor; must not be null
+    public void setAdminCommandProcessor(final AdminCommandProcessor adminProc) {
+<span class="nc" id="L430">        matchingEngine.setFillPairListener(</span>
+<span class="nc" id="L431">                (fillId, buyId, sellId, px, qty) -&gt; adminProc.recordFill(fillId, buyId, sellId, px, qty));</span>
+<span class="nc" id="L432">    }</span>
+
+    /// Enables or disables recovery mode. While `true`, `routeEvent()` skips
+    /// event-log writes and session delivery so that recovery replay on the main
+    /// thread does not stamp the event-log appender to the wrong thread.
+    ///
+    /// @param enabled `true` before recovery replay; `false` after
+    public void setRecoveryMode(final boolean enabled) {
+<span class="nc" id="L440">        this.recoveryMode = enabled;</span>
+<span class="nc" id="L441">    }</span>
+
+    /// Wires the command logger for Topology B/C persistence.
+    /// Called from `MatchingConfiguration` after construction when
+    /// `market.persistence.enabled=true`. The logger writes each command
+    /// to the sequencer log before `processCommand` executes it, enabling
+    /// `MatchingRecoveryCoordinator` to replay the log on restart.
+    ///
+    /// @param logger command logger; `null` disables logging (Topology A)
+    public void setCommandLogger(final @Nullable MatchingCommandLogger logger) {
+<span class="nc" id="L451">        this.commandLogger = logger;</span>
+<span class="nc" id="L452">    }</span>
+
+    /// T-0111 wiring hook: inject the unified `MatchingEventListener`
+    /// fired synchronously on the matching-dispatch thread alongside the
+    /// Feature 026 `marketDataTransport.send(...)` path. Default is a
+    /// no-op listener; Spring's `MatchingConfiguration` sets this to
+    /// `MatchingEventBroker.asListener()` so the matching thread fans
+    /// out to every registered listener (`DepthCacheUpdater`,
+    /// `MdFixAcceptorBridge`, `MdSbeEventDispatcher`,
+    /// `RelayMatchingEventPublisher` in primaries). Passing `null`
+    /// resets to a no-op listener. Volatile write; safe to call once at
+    /// Spring init before the matching thread starts.
+    ///
+    /// Also registers a `TradePrintListener` on the matching engine and
+    /// a `TransitionListener` on the instrument-state store so
+    /// continuous-trading fills become `onTrade` callbacks and state
+    /// transitions (admin- and scheduler-driven) become
+    /// `onSecurityState` callbacks. Both bridges read the volatile
+    /// `matchingEventListener` field freshly on each fire, so a re-wire
+    /// propagates without re-registration.
+    ///
+    /// @param listener the listener; null resets to a no-op listener
+    public void setMatchingEventListener(final @Nullable MatchingEventListener listener) {
+<span class="nc bnc" id="L475" title="All 2 branches missed.">        this.matchingEventListener = listener != null ? listener : new MatchingEventListener() { };</span>
+<span class="nc" id="L476">        matchingEngine.setTradePrintListener(</span>
+                (tradeId, price, qty, aggressorIsBuy) -&gt;
+<span class="nc" id="L478">                        matchingEventListener.onTrade(instrumentId, tradeId,</span>
+<span class="nc" id="L479">                                price, qty, aggressorIsBuy, System.nanoTime()));</span>
+<span class="nc" id="L480">        this.stateStore.setTransitionListener(</span>
+<span class="nc" id="L481">                (newState) -&gt; matchingEventListener.onSecurityState(</span>
+                        instrumentId, newState, /*reasonCode=*/0,
+<span class="nc" id="L483">                        System.nanoTime()));</span>
+<span class="nc" id="L484">    }</span>
+
+    /// Called by `LeaseHolder` when lease is acquired.
+    /// Sets the promotion-pending flag; the matching thread
+    /// will handle the actual promotion on its next command
+    /// processing cycle or idle poll.
+    public void setPromotionPending() {
+<span class="fc" id="L491">        this.promotionPending = true;</span>
+<span class="fc" id="L492">    }</span>
+
+    /// Returns true if promotion is pending (for test polling).
+    ///
+    /// @return true if promotion pending
+    public boolean isPromotionPending() {
+<span class="nc" id="L498">        return promotionPending;</span>
+    }
+
+
+    /// Wires the Micrometer `MeterRegistry` for defence-in-depth
+    /// observability (Feature 035 T1-6b). Called by `market-app` after
+    /// construction; null disables the counter (counter increments
+    /// become no-ops).
+    ///
+    /// @param registry the meter registry; may be null
+    public void setMeterRegistry(final @Nullable MeterRegistry registry) {
+<span class="fc" id="L509">        this.meterRegistry = registry;</span>
+<span class="fc" id="L510">    }</span>
+
+    /// Package-private accessor for the auction-only TIF pending queue,
+    /// for unit-test introspection (TT-5, TT-6, TT-7).
+    AuctionPendingQueue auctionPendingQueueForTest() {
+<span class="fc" id="L515">        return auctionPendingQueue;</span>
+    }
+
+    /// Records a defence-in-depth matching-layer phase rejection.
+    /// Increments `market.matching.auction.stale_cache_rejections` and
+    /// emits a WARN log with session/matching state and (when
+    /// available) the inbound-command lag in nanoseconds. Called from
+    /// `AuctionTifSupport`-facing rejection paths via the package-private
+    /// hook below.
+    void recordStaleCacheRejection(final MatchingCommand command, final String reason) {
+<span class="fc bfc" id="L525" title="All 2 branches covered.">        if (meterRegistry != null) {</span>
+<span class="fc" id="L526">            Counter counter = Counter.builder(&quot;market.matching.auction.stale_cache_rejections&quot;)</span>
+<span class="fc" id="L527">                    .description(&quot;Matching-layer phase rejections (session-cache lag)&quot;)</span>
+<span class="fc" id="L528">                    .tag(&quot;instrumentId&quot;, Integer.toString(command.instrumentId()))</span>
+<span class="fc" id="L529">                    .tag(&quot;orderType&quot;, Integer.toString(command.orderType()))</span>
+<span class="fc" id="L530">                    .tag(&quot;entryPolicy&quot;, entryPolicy.name())</span>
+<span class="fc" id="L531">                    .register(meterRegistry);</span>
+<span class="fc" id="L532">            counter.increment();</span>
+        }
+<span class="fc" id="L534">        long receiptNs = command.receiptTimestampNs();</span>
+<span class="pc bpc" id="L535" title="1 of 2 branches missed.">        long lagNs = receiptNs &gt; 0 ? (System.nanoTime() - receiptNs) : -1L;</span>
+<span class="fc" id="L536">        log.warn(&quot;matching-layer phase rejection (session cache lag): orderId={}, &quot;</span>
+                + &quot;instrumentId={}, sessionState=unknown, matchingState={}, &quot;
+                + &quot;lagNanos={}, reason={}&quot;,
+<span class="fc" id="L539">                command.orderId(), command.instrumentId(),</span>
+<span class="fc" id="L540">                stateStore.getState(),</span>
+<span class="pc bpc" id="L541" title="1 of 2 branches missed.">                lagNs &gt;= 0 ? Long.toString(lagNs) : &quot;unknown&quot;,</span>
+                reason);
+<span class="fc" id="L543">    }</span>
+
+    /// Injects peg support dependencies (Feature 025). Call once after construction
+    /// before any peg orders are submitted. Thread safety: must be called on the
+    /// matching thread or before the matching thread starts.
+    ///
+    /// @param config peg configuration
+    /// @param dormantList dormant peg order list
+    /// @param orderCapacity maximum concurrent live orders (sizes pegIndex arrays)
+    /// @param tickSize instrument tick size for midpoint rounding
+    public void initPegSupport(final PegConfig config, final DormantPegList dormantList,
+                               final int orderCapacity, final long tickSize) {
+<span class="fc" id="L555">        this.pegConfig       = config;</span>
+<span class="fc" id="L556">        this.dormantPegList  = dormantList;</span>
+<span class="fc" id="L557">        this.pegIndex        = new long[PegSupport.PEG_INDEX_COUNT][orderCapacity];</span>
+<span class="fc" id="L558">        this.pegIndexSizes   = new int[PegSupport.PEG_INDEX_COUNT];</span>
+<span class="fc" id="L559">        this.dormantEntries  = new Long2ObjectHashMap&lt;&gt;(orderCapacity * 2, 0.6f);</span>
+<span class="pc bpc" id="L560" title="1 of 2 branches missed.">        this.pegTickSize     = tickSize &gt; 0 ? tickSize : 1L;</span>
+<span class="fc" id="L561">    }</span>
+
+    /// -------------------------------------------------------------------------
+    /// Runnable: main event loop (called by MatchingThreadPool)
+    /// -------------------------------------------------------------------------
+
+    @Override
+    @SuppressWarnings(&quot;unchecked&quot;)
+    public void run() {
+        // The inbound transport may be an adapter (InProcessTransportMatchingSide)
+        // where drain() returns MatchingCommand objects despite being typed as
+        // Consumer&lt;MatchingEvent&gt;. Use a raw consumer to avoid CCE from the
+        // lambda bootstrap checkcast.
+<span class="nc" id="L574">        Consumer rawHandler = cmd -&gt; {</span>
+            try {
+<span class="nc" id="L576">                onCommand((MatchingCommand) cmd);</span>
+<span class="nc" id="L577">            } catch (Exception e) {</span>
+<span class="nc" id="L578">                log.error(&quot;Error processing command on shard {}&quot;, instrumentId, e);</span>
+<span class="nc" id="L579">            }</span>
+<span class="nc" id="L580">        };</span>
+<span class="nc bnc" id="L581" title="All 2 branches missed.">        while (running) {</span>
+<span class="nc bnc" id="L582" title="All 2 branches missed.">            if (promotionPending) {</span>
+<span class="nc" id="L583">                onLeaseAcquired();</span>
+<span class="nc" id="L584">                promotionPending = false;</span>
+            }
+<span class="nc" id="L586">            int drained = inboundTransport.drain(rawHandler, 256);</span>
+<span class="nc bnc" id="L587" title="All 2 branches missed.">            if (drained == 0) {</span>
+<span class="nc" id="L588">                Thread.onSpinWait();</span>
+            }
+<span class="nc" id="L590">        }</span>
+<span class="nc" id="L591">        inboundTransport.drain(rawHandler, Integer.MAX_VALUE);</span>
+<span class="nc" id="L592">    }</span>
+
+    /// Signals the event loop to stop after draining remaining commands.
+    public void stop() {
+<span class="nc" id="L596">        running = false;</span>
+<span class="nc" id="L597">    }</span>
+
+    /// -------------------------------------------------------------------------
+    /// Kill-switch callbacks (called from AdminCommandProcessor on thread 0)
+    /// -------------------------------------------------------------------------
+
+    /// Cancels all orders for the given session (kill-switch).
+    ///
+    /// @param sessionId the session to cancel
+    public void onKillSwitchSession(final int sessionId) {
+<span class="nc" id="L607">        orderManager.cancelAllForSession(sessionId, this::routeEvent, matchingEngine);</span>
+<span class="nc" id="L608">    }</span>
+
+    /// Cancels all orders for the given firm (kill-switch).
+    ///
+    /// @param firmId the firm to cancel
+    public void onKillSwitchFirm(final int firmId) {
+<span class="nc" id="L614">        orderManager.cancelAllForFirm(firmId, this::routeEvent, matchingEngine);</span>
+<span class="nc" id="L615">    }</span>
+
+    /// Cancels all orders for the given account (kill-switch).
+    ///
+    /// @param accountId the account to cancel
+    public void onKillSwitchAccount(final int accountId) {
+<span class="nc" id="L621">        orderManager.cancelAllForAccount(accountId, this::routeEvent, matchingEngine);</span>
+<span class="nc" id="L622">    }</span>
+
+    // -------------------------------------------------------------------------
+    // Command processing
+    // -------------------------------------------------------------------------
+
+    /// Processes a single sequenced command. Called from the event loop
+    /// and from `InstrumentRouter` for fan-out commands.
+    ///
+    /// @param seqNo the assigned sequence number
+    /// @param command the decoded matching command
+    public void processCommand(final long seqNo, final MatchingCommand command) {
+        // 1. Idempotency guard
+<span class="pc bpc" id="L635" title="1 of 2 branches missed.">        if (seqNo &lt;= lastAppliedSeqNo) {</span>
+<span class="nc" id="L636">            return;</span>
+        }
+
+        // 1b. Promotion check (set by LeaseHolder from background thread)
+<span class="fc bfc" id="L640" title="All 2 branches covered.">        if (promotionPending) {</span>
+<span class="fc" id="L641">            onLeaseAcquired();</span>
+<span class="fc" id="L642">            promotionPending = false;</span>
+        }
+
+        // Only track real per-instrument commands. Broadcast commands (CancelAll,
+        // KillSwitch*) carry instrumentId=0 and should not overwrite the last
+        // known instrumentId used for BookChanged emission.
+<span class="pc bpc" id="L648" title="1 of 2 branches missed.">        if (command.instrumentId() &gt; 0) {</span>
+<span class="fc" id="L649">            lastCommandInstrumentId = command.instrumentId();</span>
+        }
+
+<span class="fc" id="L652">        int commandType = command.commandType();</span>
+
+        // 2. State transition
+<span class="fc bfc" id="L655" title="All 2 branches covered.">        if (commandType == CommandType.STATE_TRANSITION.wireValue()) {</span>
+            /// quantity encodes target TradingState ordinal;
+            /// displayQuantity encodes AuctionSubPhase ordinal + 1 (sentinel
+            /// encoding so that 0 = &quot;not set / NONE&quot; regardless of the
+            /// underlying enum order). Wire mapping: 0 = NONE (default /
+            /// not-set), 1 = COLLECTING (ordinal 0 + 1),
+            /// 2 = UNCROSSING (ordinal 1 + 1), 3 = NONE (ordinal 2 + 1,
+            /// also lands as NONE).
+            /// price encodes the auction-uncross deadline in nanoseconds
+            /// (Feature 035 / TD-22). Zero when not entering an auction
+            /// COLLECTING sub-phase.
+<span class="fc" id="L666">            TradingState target = TradingState.fromWireValue((int) command.quantity());</span>
+<span class="pc bpc" id="L667" title="1 of 2 branches missed.">            if (target == null) {</span>
+<span class="nc" id="L668">                return;</span>
+            }
+<span class="fc" id="L670">            int subPhaseWire = (int) command.displayQuantity();</span>
+<span class="fc bfc" id="L671" title="All 2 branches covered.">            AuctionSubPhase subPhase = subPhaseWire &lt;= 0</span>
+<span class="fc" id="L672">                    ? AuctionSubPhase.NONE</span>
+<span class="fc" id="L673">                    : AuctionSubPhase.fromWireValue(subPhaseWire - 1);</span>
+<span class="pc bpc" id="L674" title="1 of 2 branches missed.">            if (subPhase == null) {</span>
+<span class="nc" id="L675">                subPhase = AuctionSubPhase.NONE;</span>
+            }
+<span class="fc" id="L677">            long deadlineNanos = command.price();</span>
+<span class="fc" id="L678">            handleStateTransition(target, subPhase, deadlineNanos);</span>
+<span class="fc" id="L679">            lastAppliedSeqNo = seqNo;</span>
+<span class="fc" id="L680">            return;</span>
+        }
+
+        // 3a. Test-only RESET command — clears all matching state.
+        //     Set lastAppliedSeqNo to the RESET's own seqNo so that
+        //     stale commands queued before the RESET are rejected
+        //     (their seqNo &lt; RESET seqNo) while new commands after
+        //     RESET pass (seqNo &gt; RESET seqNo).
+<span class="pc bpc" id="L688" title="1 of 2 branches missed.">        if (commandType == CommandType.RESET.wireValue()) {</span>
+<span class="nc" id="L689">            orderManager.reset(matchingEngine);</span>
+<span class="nc" id="L690">            stateStore.resetToDefault();</span>
+<span class="nc" id="L691">            lastAppliedSeqNo = seqNo;</span>
+<span class="nc" id="L692">            previousBestBid = Long.MIN_VALUE;</span>
+<span class="nc" id="L693">            previousBestAsk = Long.MIN_VALUE;</span>
+<span class="nc" id="L694">            previousBidDepth = -1;</span>
+<span class="nc" id="L695">            previousAskDepth = -1;</span>
+<span class="nc" id="L696">            previousBidDepthHash = 0L;</span>
+<span class="nc" id="L697">            previousAskDepthHash = 0L;</span>
+<span class="nc" id="L698">            log.info(&quot;Matching engine reset for shard {}&quot;, instrumentId);</span>
+<span class="nc" id="L699">            return;</span>
+        }
+
+        // 3b. CANCEL_ALL_DAY — cancel all DAY orders, preserve GTC/GTD (Feature 029)
+<span class="pc bpc" id="L703" title="1 of 2 branches missed.">        if (commandType == CommandType.CANCEL_ALL_DAY.wireValue()) {</span>
+<span class="nc" id="L704">            orderManager.cancelAllByTimeInForce(</span>
+<span class="nc" id="L705">                    TimeInForce.DAY.wireValue(),</span>
+                    this::routeEvent, matchingEngine);
+            // Feature 026 Rule IMD-09: EOD / CANCEL_ALL_DAY publishes a
+            // snapshot of the post-cancel book state (typically empty depth
+            // if only DAY orders were resting) to every subscriber, skipping
+            // the delta path. A series of DELETE deltas is functionally
+            // equivalent but Rule IMD-09 specifies a single empty/full 35=W
+            // as the canonical clearing signal. Skipped when the book
+            // didn't actually change (no resting DAY orders).
+<span class="nc" id="L714">            emitBookSnapshot(/*onlyIfChanged=*/true);</span>
+<span class="nc" id="L715">            lastAppliedSeqNo = seqNo;</span>
+<span class="nc" id="L716">            return;</span>
+        }
+
+        // 3c. Kill-switch commands — handled by InstrumentRouter fan-out, not here
+
+        // 4. Pre-order state guard
+<span class="fc bfc" id="L722" title="All 2 branches covered.">        if (commandType == CommandType.NEW_ORDER.wireValue()) {</span>
+            // F-035 Rule FRZ-1 — new-order freeze gate (allocation-free).
+<span class="fc bfc" id="L724" title="All 2 branches covered.">            if (stateStore.isNewOrderFrozen(System.nanoTime())) {</span>
+<span class="fc" id="L725">                emitRejectedEvent(command);</span>
+<span class="fc" id="L726">                lastAppliedSeqNo = seqNo;</span>
+<span class="fc" id="L727">                return;</span>
+            }
+<span class="fc bfc" id="L729" title="All 2 branches covered.">            if (stateStore.isBookFrozen()) {</span>
+<span class="fc" id="L730">                emitRejectedEvent(command);</span>
+<span class="fc" id="L731">                lastAppliedSeqNo = seqNo;</span>
+<span class="fc" id="L732">                return;</span>
+            }
+<span class="pc bpc" id="L734" title="3 of 4 branches missed.">            if (stateStore.getState()</span>
+                    == TradingState.POST_CLOSE &amp;&amp; postCloseManager != null) {
+<span class="nc bnc" id="L736" title="All 2 branches missed.">                if (!postCloseManager.validateOrder(command, instrumentId)) {</span>
+<span class="nc" id="L737">                    emitRejectedEvent(command);</span>
+<span class="nc" id="L738">                    lastAppliedSeqNo = seqNo;</span>
+<span class="nc" id="L739">                    return;</span>
+                }
+            }
+            // F-035 Rules POL-1 / POL-2: route auction-only orderTypes
+            // (MOO/LOO/MOC/LOC) through the EntryPolicy table before the
+            // generic non-matching guard below.
+<span class="fc" id="L745">            int auctionTifResult = tifSupport.tryNewOrder(command);</span>
+<span class="fc bfc" id="L746" title="All 2 branches covered.">            if (auctionTifResult == AuctionTifSupport.HANDLED) {</span>
+<span class="fc" id="L747">                lastAppliedSeqNo = seqNo;</span>
+<span class="fc" id="L748">                return;</span>
+            }
+            // Feature 016: during non-matching phases (auction COLLECTING, PRE_OPEN, etc.)
+            // only LIMIT orders (and the auction-only TIFs handled above) may rest.
+            // Market/IOC/FOK are meaningless without matching; STOP/STOP_LIMIT must
+            // not enter the stop list — block them all here before OrderManager can
+            // add stops to the stop list.
+<span class="pc bpc" id="L755" title="1 of 2 branches missed.">            if (!matchingEngine.isMatchingEnabled()</span>
+<span class="nc bnc" id="L756" title="All 4 branches missed.">                    &amp;&amp; command.orderType() != OrderType.LIMIT.wireValue()</span>
+                    &amp;&amp; auctionTifResult != AuctionTifSupport.BOOK) {
+<span class="nc" id="L758">                emitRejectedEvent(command);</span>
+<span class="nc" id="L759">                lastAppliedSeqNo = seqNo;</span>
+<span class="nc" id="L760">                return;</span>
+            }
+        }
+
+        // F-035 Rule FRZ-2 — cancel freeze gate + queued-cancel short-circuit.
+<span class="fc bfc" id="L765" title="All 2 branches covered.">        if (commandType == CommandType.CANCEL.wireValue()) {</span>
+<span class="fc bfc" id="L766" title="All 2 branches covered.">            if (stateStore.isCancelFrozen(System.nanoTime())) {</span>
+<span class="fc" id="L767">                emitRejectedEvent(command);</span>
+<span class="fc" id="L768">                lastAppliedSeqNo = seqNo;</span>
+<span class="fc" id="L769">                return;</span>
+            }
+<span class="pc bpc" id="L771" title="1 of 2 branches missed.">            if (tifSupport.tryCancelFromQueue(command)) {</span>
+<span class="nc" id="L772">                lastAppliedSeqNo = seqNo;</span>
+<span class="nc" id="L773">                return;</span>
+            }
+        }
+
+        // 4b. Peg pre-cancel hook: capture peg state before OrderManager removes it
+<span class="fc" id="L778">        int  preCancelSubIdx  = -1;</span>
+<span class="fc" id="L779">        boolean preCancelDormant = false;</span>
+<span class="fc" id="L780">        long preCancelOrderId = 0;</span>
+<span class="fc bfc" id="L781" title="All 4 branches covered.">        if (pegConfig.enabled() &amp;&amp; commandType == CommandType.CANCEL.wireValue()) {</span>
+<span class="fc" id="L782">            OrderState cancelState = orderManager.getState(command.orderId());</span>
+<span class="fc bfc" id="L783" title="All 4 branches covered.">            if (cancelState != null &amp;&amp; cancelState.pegType() != 0) {</span>
+<span class="fc" id="L784">                preCancelOrderId  = command.orderId();</span>
+<span class="fc" id="L785">                preCancelDormant  = cancelState.isDormant();</span>
+<span class="fc" id="L786">                preCancelSubIdx   = PegSupport.resolveSubArrayIndex(cancelState.pegType(),</span>
+<span class="fc" id="L787">                                        (byte) cancelState.side());</span>
+<span class="fc bfc" id="L788" title="All 2 branches covered.">                if (preCancelDormant) {</span>
+                    // Remove from dormant list before OrderManager tries to remove from book
+<span class="fc" id="L790">                    DormantEntry dormantEntry = dormantPegList.remove(preCancelOrderId);</span>
+<span class="pc bpc" id="L791" title="1 of 2 branches missed.">                    if (dormantEntry != null) {</span>
+<span class="fc" id="L792">                        dormantPegList.releaseEntry(dormantEntry);</span>
+                    }
+                    // Also release the stored OrderEntry for this dormant order
+<span class="fc" id="L795">                    OrderEntry dormantOe = dormantEntries.remove(preCancelOrderId);</span>
+<span class="pc bpc" id="L796" title="1 of 2 branches missed.">                    if (dormantOe != null) {</span>
+<span class="fc" id="L797">                        matchingEngine.orderEntryPool().release(dormantOe);</span>
+                    }
+<span class="fc" id="L799">                    cancelState.isDormant(false);</span>
+                }
+            }
+        }
+
+        // 4c. Peg pre-CANCEL_REPLACE hook: capture existing peg state; de-dormant if needed
+<span class="fc" id="L805">        int     preCrSubIdx   = -1;</span>
+<span class="fc" id="L806">        byte    preCrPegType  = 0;</span>
+<span class="fc" id="L807">        boolean preCrDormant  = false;</span>
+<span class="fc bfc" id="L808" title="All 4 branches covered.">        if (pegConfig.enabled() &amp;&amp; commandType == CommandType.CANCEL_REPLACE.wireValue()) {</span>
+<span class="fc" id="L809">            OrderState crState = orderManager.getState(command.orderId());</span>
+<span class="pc bpc" id="L810" title="2 of 4 branches missed.">            if (crState != null &amp;&amp; crState.pegType() != 0) {</span>
+<span class="fc" id="L811">                preCrPegType = crState.pegType();</span>
+<span class="fc" id="L812">                preCrSubIdx  = PegSupport.resolveSubArrayIndex(crState.pegType(), (byte) crState.side());</span>
+<span class="fc" id="L813">                preCrDormant = crState.isDormant();</span>
+<span class="fc bfc" id="L814" title="All 2 branches covered.">                if (preCrDormant) {</span>
+                    // Release dormant tracking; OrderManager will re-submit to book via engine.submit()
+<span class="fc" id="L816">                    DormantEntry dormantCrEntry = dormantPegList.remove(command.orderId());</span>
+<span class="pc bpc" id="L817" title="1 of 2 branches missed.">                    if (dormantCrEntry != null) {</span>
+<span class="fc" id="L818">                        dormantPegList.releaseEntry(dormantCrEntry);</span>
+                    }
+<span class="fc" id="L820">                    OrderEntry dormantCrOe = dormantEntries.remove(command.orderId());</span>
+<span class="pc bpc" id="L821" title="1 of 2 branches missed.">                    if (dormantCrOe != null) {</span>
+<span class="fc" id="L822">                        matchingEngine.orderEntryPool().release(dormantCrOe);</span>
+                    }
+<span class="fc" id="L824">                    crState.isDormant(false);</span>
+                }
+            }
+        }
+
+        // 4d. Capture pre-command best prices for peg reprice
+<span class="fc" id="L830">        long preBestBid = matchingEngine.bids().bestPrice();</span>
+<span class="fc" id="L831">        long preBestAsk = matchingEngine.asks().bestPrice();</span>
+        // T-0065: capture the engine's last trade price so we can fire a
+        // LAST-peg reprice pass whenever a fill prints during this command.
+<span class="fc" id="L834">        long preLastTradePx = matchingEngine.lastTradePx();</span>
+
+        // T-0037: t3 — matching-thread consumption of the command, just
+        // before order-manager dispatch.
+<span class="fc" id="L838">        LatencyTaps.record(</span>
+<span class="fc" id="L839">                LatencyTaps.T3_PROCESS_ENTRY, command.clOrdId());</span>
+
+        // 5. Dispatch to OrderManager
+<span class="fc" id="L842">        List&lt;MatchingEvent&gt; events =</span>
+<span class="fc" id="L843">                orderManager.process(command, matchingEngine);</span>
+
+        // T-0037: t4 — order-manager has produced its events; routing
+        // back to the session layer is about to begin.
+<span class="fc" id="L847">        LatencyTaps.record(</span>
+<span class="fc" id="L848">                LatencyTaps.T4_PROCESS_POST, command.clOrdId());</span>
+
+        // 5b. Peg post-cancel cleanup: remove from pegIndex after cancel
+<span class="pc bpc" id="L851" title="1 of 8 branches missed.">        if (pegConfig.enabled() &amp;&amp; preCancelOrderId != 0 &amp;&amp; preCancelSubIdx &gt;= 0</span>
+                &amp;&amp; !preCancelDormant) {
+            // The order was resting in the book — remove from pegIndex.
+            // OrderState is already freed by OrderManager, so we drive the swap-remove
+            // via the slot stored in pegIndex. We do a linear search here because
+            // the order was just cancelled (rare, non-hot path).
+<span class="fc" id="L857">            PegSupport.pegIndexRemoveById(this, preCancelSubIdx, preCancelOrderId);</span>
+        }
+
+        // 5b-cr. Peg CANCEL_REPLACE hook: propagate new peg params and reprice
+<span class="fc bfc" id="L861" title="All 4 branches covered.">        if (pegConfig.enabled() &amp;&amp; preCrSubIdx &gt;= 0) {</span>
+<span class="fc" id="L862">            PegSupport.onCancelReplacePegOrder(this, command, preCrPegType, preCrSubIdx, preCrDormant);</span>
+        }
+
+        // 5c. Peg new-order hook: register new peg orders in index or dormant list
+<span class="fc bfc" id="L866" title="All 4 branches covered.">        if (pegConfig.enabled() &amp;&amp; commandType == CommandType.NEW_ORDER.wireValue()</span>
+<span class="fc bfc" id="L867" title="All 2 branches covered.">                &amp;&amp; command.pegType() != 0) {</span>
+<span class="fc" id="L868">            PegSupport.onNewPegOrder(this, command, preBestBid, preBestAsk);</span>
+        }
+
+        // 5d. Passive peg fill cleanup: remove fully-filled passive peg orders from pegIndex
+<span class="fc bfc" id="L872" title="All 2 branches covered.">        if (pegConfig.enabled()) {</span>
+<span class="fc" id="L873">            PegSupport.removeFilledPegOrders(this, events, command.orderId());</span>
+        }
+
+        // 6. Route events
+<span class="fc bfc" id="L877" title="All 2 branches covered.">        for (MatchingEvent event : events) {</span>
+<span class="fc" id="L878">            routeEvent(event);</span>
+<span class="fc" id="L879">        }</span>
+
+        // 7. Stop trigger check after fills
+<span class="fc" id="L882">        long sweepHigh = matchingEngine.sweepHighPx();</span>
+<span class="fc" id="L883">        long sweepLow  = matchingEngine.sweepLowPx();</span>
+<span class="pc bpc" id="L884" title="1 of 4 branches missed.">        if (sweepHigh &gt; 0 &amp;&amp; !stopList.isEmpty()) {</span>
+<span class="nc" id="L885">            processTriggers(sweepHigh, sweepLow, 0);</span>
+        }
+
+        // 7a. T-0044 — All-Or-None facility re-evaluation. Resting AONs may now
+        // be fully fillable against the post-command book. Stop triggers fire
+        // first so any prints they generate are visible to the AON predicate
+        // via the standard `computeFillableQty` path. AON fills emit prints
+        // that can in turn trigger stops on the next inbound command — out
+        // of scope for this pass to avoid unbounded cycles within a single
+        // matching cycle.
+<span class="pc bpc" id="L895" title="1 of 2 branches missed.">        if (orderManager.aonRestingCount() &gt; 0) {</span>
+<span class="nc" id="L896">            aonResults.clear();</span>
+<span class="nc" id="L897">            orderManager.reEvaluateAonFacility(syntheticCommand, matchingEngine, aonResults);</span>
+<span class="nc bnc" id="L898" title="All 2 branches missed.">            for (MatchingEvent event : aonResults) {</span>
+<span class="nc" id="L899">                routeEvent(event);</span>
+<span class="nc" id="L900">            }</span>
+        }
+
+        // 7b. Peg reprice passes after book mutation
+<span class="fc bfc" id="L904" title="All 2 branches covered.">        if (pegConfig.enabled()) {</span>
+<span class="fc" id="L905">            long postBestBid = matchingEngine.bids().bestPrice();</span>
+<span class="fc" id="L906">            long postBestAsk = matchingEngine.asks().bestPrice();</span>
+<span class="fc bfc" id="L907" title="All 4 branches covered.">            if (preBestBid != postBestBid || preBestAsk != postBestAsk) {</span>
+<span class="fc" id="L908">                PegSupport.runRepricePasses(this, preBestBid, preBestAsk, postBestBid, postBestAsk, 0);</span>
+            }
+            // T-0065: LAST-peg reprice fires on print events (lastTradePx
+            // change), independently of BBO movement. A fill that doesn't
+            // shift the top of book (e.g., consuming the full level)
+            // still moves the LAST reference; without this branch LAST
+            // pegs would stay stale until the next BBO change.
+<span class="fc" id="L915">            long postLastTradePx = matchingEngine.lastTradePx();</span>
+<span class="fc bfc" id="L916" title="All 4 branches covered.">            if (preLastTradePx != postLastTradePx</span>
+                    &amp;&amp; pegIndexSizes[PEG_IDX_LAST] &gt; 0) {
+<span class="fc" id="L918">                PegSupport.runLastPegPass(this, postBestBid, postBestAsk);</span>
+            }
+        }
+
+        // 8. Circuit breaker check
+<span class="pc bpc" id="L923" title="3 of 4 branches missed.">        if (cbMonitor != null &amp;&amp; sweepHigh &gt; 0</span>
+<span class="nc bnc" id="L924" title="All 2 branches missed.">                &amp;&amp; stateStore.getState() == TradingState.CONTINUOUS) {</span>
+<span class="nc" id="L925">            cbMonitor.checkFill(matchingEngine.lastTradePx(),</span>
+<span class="nc" id="L926">                    matchingEngine.lastTradePx(), System.nanoTime());</span>
+        }
+
+        // 9. Emit BookChanged if book changed
+<span class="fc" id="L930">        emitBookChangedIfNeeded();</span>
+
+        // 10. Snapshot poll
+<span class="fc" id="L933">        pollSnapshotRequest();</span>
+
+        // 11. Update sequence
+<span class="fc" id="L936">        lastAppliedSeqNo = seqNo;</span>
+
+        // 12. Periodic watermark flush (every 100 commands)
+<span class="pc bpc" id="L939" title="3 of 4 branches missed.">        if (watermarkStore != null &amp;&amp; (seqNo &amp; 0x3F) == 0) {</span>
+<span class="nc" id="L940">            watermarkStore.write(seqNo);</span>
+        }
+<span class="fc" id="L942">    }</span>
+
+    private void onCommand(final MatchingCommand command) {
+        /// In Topology A (in-process), commands arrive without sequencer-assigned
+        /// sequence numbers. Use a local counter that stays ahead of lastAppliedSeqNo
+        /// so the idempotency guard in processCommand does not reject the command.
+<span class="nc" id="L948">        long nextSeqNo = lastAppliedSeqNo + 1;</span>
+<span class="nc bnc" id="L949" title="All 2 branches missed.">        if (commandLogger != null) {</span>
+<span class="nc" id="L950">            commandLogger.log(nextSeqNo, command);</span>
+        }
+<span class="nc" id="L952">        processCommand(nextSeqNo, command);</span>
+<span class="nc" id="L953">    }</span>
+
+    /// -------------------------------------------------------------------------
+    /// Internal helpers
+    /// -------------------------------------------------------------------------
+
+    /// Handles promotion from standby to primary after lease acquisition.
+    ///
+    /// Collects any stops in `TRIGGERED_PENDING` state (triggered while
+    /// this instance was standby) and submits synthetic `NEW_ORDER`
+    /// commands so they enter the book. Runs on the matching thread
+    /// only — no synchronization needed.
+    private void onLeaseAcquired() {
+<span class="fc" id="L966">        log.info(&quot;Lease acquired — promoting to primary for &quot;</span>
+<span class="fc" id="L967">                + &quot;shard {}&quot;, instrumentId);</span>
+
+        // 1. Collect any TRIGGERED_PENDING stops
+<span class="fc" id="L970">        List&lt;StopEntry&gt; pending = new ArrayList&lt;&gt;();</span>
+<span class="fc" id="L971">        stopList.collectTriggeredPending(pending);</span>
+
+        // 2. Submit synthetic commands for each
+<span class="fc bfc" id="L974" title="All 2 branches covered.">        for (StopEntry entry : pending) {</span>
+<span class="fc" id="L975">            syntheticCommand.reset();</span>
+<span class="fc" id="L976">            syntheticCommand</span>
+<span class="fc" id="L977">                .commandType(CommandType.NEW_ORDER.wireValue())</span>
+<span class="fc" id="L978">                .sessionId(entry.sessionId())</span>
+<span class="fc" id="L979">                .instrumentId(instrumentId)</span>
+<span class="fc" id="L980">                .orderId(entry.orderId())</span>
+<span class="fc" id="L981">                .side(entry.side())</span>
+<span class="fc" id="L982">                .quantity(entry.quantity())</span>
+<span class="fc" id="L983">                .accountId(entry.accountId())</span>
+<span class="fc" id="L984">                .firmId(entry.firmId())</span>
+<span class="fc" id="L985">                .displayQuantity(entry.displayQty())</span>
+<span class="fc" id="L986">                .minQuantity(entry.minQty());</span>
+
+<span class="fc" id="L988">            if (entry.orderType()</span>
+<span class="fc bfc" id="L989" title="All 2 branches covered.">                    == OrderType.STOP.wireValue()) {</span>
+<span class="fc" id="L990">                syntheticCommand</span>
+<span class="fc" id="L991">                    .orderType(OrderType.MARKET.wireValue())</span>
+<span class="fc" id="L992">                    .price(0)</span>
+<span class="fc" id="L993">                    .stopPrice(0);</span>
+            } else {
+                // STOP_LIMIT → LIMIT with the stored limit price
+<span class="fc" id="L996">                syntheticCommand</span>
+<span class="fc" id="L997">                    .orderType(OrderType.LIMIT.wireValue())</span>
+<span class="fc" id="L998">                    .price(entry.limitPrice())</span>
+<span class="fc" id="L999">                    .stopPrice(0);</span>
+            }
+
+            // Process through OrderManager (idempotent — if the
+            // stop was already converted, the re-submission is a
+            // no-op because OrderState already exists for this
+            // orderId)
+<span class="fc" id="L1006">            List&lt;MatchingEvent&gt; events =</span>
+<span class="fc" id="L1007">                    orderManager.process(</span>
+                            syntheticCommand, matchingEngine);
+<span class="fc bfc" id="L1009" title="All 2 branches covered.">            for (MatchingEvent event : events) {</span>
+<span class="fc" id="L1010">                routeEvent(event);</span>
+<span class="fc" id="L1011">            }</span>
+<span class="fc" id="L1012">        }</span>
+
+<span class="fc" id="L1014">        log.info(&quot;Promotion complete: {} triggered-pending &quot;</span>
+<span class="fc" id="L1015">                + &quot;stops submitted&quot;, pending.size());</span>
+<span class="fc" id="L1016">    }</span>
+
+    private void handleStateTransition(final TradingState target, final AuctionSubPhase subPhase) {
+<span class="nc" id="L1019">        handleStateTransition(target, subPhase, 0L);</span>
+<span class="nc" id="L1020">    }</span>
+
+    private void handleStateTransition(final TradingState target, final AuctionSubPhase subPhase,
+                                       final long auctionUncrossDeadlineNanos) {
+        /// Defer non-emergency transitions only while an auction is uncrossing.
+        /// HALTED/SUSPENDED also &quot;freeze&quot; the book but resuming from them is an
+        /// operator action that must take effect immediately — it must not be
+        /// deferred behind an auction barrier that does not exist.
+<span class="fc bfc" id="L1028" title="All 2 branches covered.">        boolean inAuctionUncrossing = stateStore.isAuctionState()</span>
+<span class="fc bfc" id="L1029" title="All 2 branches covered.">                &amp;&amp; stateStore.getSubPhase() == AuctionSubPhase.UNCROSSING;</span>
+<span class="pc bpc" id="L1030" title="1 of 6 branches missed.">        if (inAuctionUncrossing</span>
+                &amp;&amp; target != TradingState.HALTED
+                &amp;&amp; target != TradingState.SUSPENDED) {
+<span class="fc" id="L1033">            pendingStateTransition = target;</span>
+<span class="fc" id="L1034">            return;</span>
+        }
+
+        // F-035 TD-9 — drain queue partitions BEFORE the transition flips
+        // matchingEnabled. STAGED policy only; STRICT keeps queue empty.
+<span class="fc" id="L1039">        TradingState fromState = stateStore.getState();</span>
+<span class="fc bfc" id="L1040" title="All 2 branches covered.">        if (entryPolicy == EntryPolicy.STAGED) {</span>
+<span class="pc bpc" id="L1041" title="1 of 4 branches missed.">            if (fromState == TradingState.CLOSED &amp;&amp; target == TradingState.PRE_OPEN</span>
+<span class="pc bpc" id="L1042" title="1 of 2 branches missed.">                    &amp;&amp; auctionPendingQueue.sizeOpening() &gt; 0) {</span>
+<span class="nc" id="L1043">                auctionPendingQueue.drainOpening(insertOpeningIntoBookSink);</span>
+<span class="fc bfc" id="L1044" title="All 4 branches covered.">            } else if (fromState == TradingState.CONTINUOUS &amp;&amp; target == TradingState.PRE_CLOSE</span>
+<span class="fc bfc" id="L1045" title="All 2 branches covered.">                    &amp;&amp; auctionPendingQueue.sizeClosing() &gt; 0) {</span>
+<span class="fc" id="L1046">                auctionPendingQueue.drainClosing(insertClosingIntoBookSink);</span>
+            }
+        }
+
+        // F-035 TD-11 — flush residual staged orders at CLOSED transition.
+<span class="fc bfc" id="L1051" title="All 2 branches covered.">        if (target == TradingState.CLOSED) {</span>
+<span class="pc bpc" id="L1052" title="1 of 2 branches missed.">            if (auctionPendingQueue.sizeOpening() &gt; 0) {</span>
+<span class="nc" id="L1053">                auctionPendingQueue.drainOpening(expireStagedOrderSink);</span>
+            }
+<span class="pc bpc" id="L1055" title="1 of 2 branches missed.">            if (auctionPendingQueue.sizeClosing() &gt; 0) {</span>
+<span class="nc" id="L1056">                auctionPendingQueue.drainClosing(expireStagedOrderSink);</span>
+            }
+        }
+
+<span class="fc" id="L1060">        stateStore.transition(target, subPhase);</span>
+<span class="fc" id="L1061">        updateMatchingGate(target);</span>
+
+        // F-035 — clear deadline on exit from auction COLLECTING (chunk 3
+        // wires deadline injection from the scheduler). When entering an
+        // auction COLLECTING sub-phase the scheduler supplies the
+        // pre-computed deadline via the third constructor arg.
+<span class="pc bpc" id="L1067" title="1 of 4 branches missed.">        if (subPhase == AuctionSubPhase.NONE &amp;&amp; fromState != target) {</span>
+<span class="fc" id="L1068">            stateStore.setAuctionUncrossDeadlineNanos(0L);</span>
+<span class="pc bpc" id="L1069" title="1 of 4 branches missed.">        } else if (subPhase == AuctionSubPhase.COLLECTING</span>
+                &amp;&amp; auctionUncrossDeadlineNanos &gt; 0L) {
+<span class="nc" id="L1071">            stateStore.setAuctionUncrossDeadlineNanos(auctionUncrossDeadlineNanos);</span>
+        }
+
+        // Feature 025: move resting peg orders to dormant (or re-activate) on phase change
+<span class="fc bfc" id="L1075" title="All 2 branches covered.">        if (pegConfig.enabled()) {</span>
+<span class="fc" id="L1076">            PegSupport.applyPhaseToDormant(this, target);</span>
+        }
+
+        // Feature 026 Rule IMD-10: entering HALTED or SUSPENDED broadcasts
+        // the current (frozen) book state as a `BookChanged` event so the
+        // market-data layer delivers a `35=W` to every subscriber (both
+        // snapshot and incremental — the `MarketDataFIXAcceptor` snapshot
+        // path has no incremental filter, so incremental subscribers receive
+        // the 35=W as a re-baseline per Rule IMD-09). Always emits as
+        // `BookChanged` regardless of `BookDeltaEmission` wiring — the rule
+        // is explicit about broadcasting a snapshot, not a delta.
+<span class="fc bfc" id="L1087" title="All 4 branches covered.">        if (target == TradingState.HALTED || target == TradingState.SUSPENDED) {</span>
+<span class="fc" id="L1088">            emitBookSnapshot(/*onlyIfChanged=*/false);</span>
+        }
+
+<span class="fc bfc" id="L1091" title="All 6 branches covered.">        boolean isAuctionTarget = target == TradingState.OPENING_AUCTION</span>
+                || target == TradingState.INTRADAY_AUCTION
+                || target == TradingState.CLOSING_AUCTION;
+<span class="fc bfc" id="L1094" title="All 4 branches covered.">        if (isAuctionTarget &amp;&amp; subPhase == AuctionSubPhase.UNCROSSING) {</span>
+<span class="fc" id="L1095">            AuctionResult result = auctionManager.runAuction(</span>
+<span class="fc" id="L1096">                    matchingEngine.bids(), matchingEngine.asks(),</span>
+<span class="fc bfc" id="L1097" title="All 2 branches covered.">                    matchingEngine.lastTradePx(),</span>
+                    target == TradingState.CLOSING_AUCTION);
+
+<span class="pc bpc" id="L1100" title="1 of 2 branches missed.">            if (result.hasCrossing()) {</span>
+<span class="nc" id="L1101">                applyAuctionFills(result);</span>
+                // Feature 026 Rule IMD-10 (auction uncross clause): emit
+                // one BookDelta reflecting all affected level changes
+                // after the uncross completes. The STATE_TRANSITION path
+                // returns early without calling the normal step-9 emit,
+                // so without this call the post-uncross book-state
+                // changes would be silent to the market-data layer.
+                //
+                // Today this path is defensive — the matching engine
+                // matches contra-side orders immediately on submission
+                // regardless of trading state, so by the time the uncross
+                // branch runs the book has typically already cleared and
+                // `hasCrossing=false`. The call stays in place for a
+                // future auction-aware refactor that queues orders during
+                // COLLECTING and only matches them at UNCROSSING.
+<span class="nc" id="L1116">                emitBookChangedIfNeeded();</span>
+            }
+
+            // F-035 TD-11 — expire residual auction-only orders post-uncross.
+<span class="fc bfc" id="L1120" title="All 2 branches covered.">            if (target == TradingState.OPENING_AUCTION) {</span>
+<span class="fc" id="L1121">                tifSupport.expireResidualAuctionOrders(EnumSet.of(OrderType.MOO, OrderType.LOO));</span>
+<span class="fc bfc" id="L1122" title="All 2 branches covered.">            } else if (target == TradingState.CLOSING_AUCTION) {</span>
+<span class="fc" id="L1123">                tifSupport.expireResidualAuctionOrders(EnumSet.of(OrderType.MOC, OrderType.LOC));</span>
+            }
+
+            // Auto-transition after uncrossing completes:
+            // OPENING_AUCTION/INTRADAY_AUCTION → CONTINUOUS
+            // CLOSING_AUCTION → CLOSED
+            TradingState autoNext;
+<span class="pc bpc" id="L1130" title="1 of 2 branches missed.">            if (pendingStateTransition != null) {</span>
+<span class="nc" id="L1131">                autoNext = pendingStateTransition;</span>
+<span class="nc" id="L1132">                pendingStateTransition = null;</span>
+<span class="fc bfc" id="L1133" title="All 2 branches covered.">            } else if (target == TradingState.CLOSING_AUCTION) {</span>
+<span class="fc" id="L1134">                autoNext = TradingState.CLOSED;</span>
+            } else {
+<span class="fc" id="L1136">                autoNext = TradingState.CONTINUOUS;</span>
+            }
+<span class="fc" id="L1138">            stateStore.transition(autoNext, AuctionSubPhase.NONE);</span>
+<span class="fc" id="L1139">            updateMatchingGate(autoNext);</span>
+<span class="fc" id="L1140">            stateStore.setAuctionUncrossDeadlineNanos(0L);</span>
+
+            // F-035 / TD-20: emit a PHASE_CHANGE event for the
+            // auto-transition so the session-side cache observes the
+            // exit from UNCROSSING.
+<span class="fc" id="L1145">            emitPhaseChange(autoNext, AuctionSubPhase.NONE, 0L);</span>
+        }
+
+        // F-035 / TD-20: emit PHASE_CHANGE for the primary transition.
+        // The session layer (`SessionResponsePoller` → SessionTradingStateCache)
+        // consumes this to keep `PhaseSnapshot` aligned with the
+        // matching layer's authoritative state.
+<span class="fc" id="L1152">        emitPhaseChange(target, subPhase,</span>
+<span class="fc bfc" id="L1153" title="All 2 branches covered.">                subPhase == AuctionSubPhase.COLLECTING ? auctionUncrossDeadlineNanos : 0L);</span>
+<span class="fc" id="L1154">    }</span>
+
+    /// Emits a [EventType#PHASE_CHANGE] event via the existing per-session
+    /// SPSC pipeline. Encoded into the reused `MatchingEvent` envelope:
+    ///
+    ///   - `eventType` = `PHASE_CHANGE.wireValue()` (5)
+    ///   - `orderId` = `instrumentId` (low bits; sessionId upper bits = 0,
+    ///                 routed via the broadcast slot `sessionTransports[0]`)
+    ///   - `execType` = `TradingState` ordinal
+    ///   - `fillPrice` = `AuctionSubPhase` ordinal
+    ///   - `fillQuantity` = `auctionUncrossDeadlineNanos`
+    ///   - `executionTimestampNs` = `System.nanoTime()` transition moment
+    ///
+    /// Allocation discipline: reuses pre-allocated `phaseChangeEvent`.
+    private void emitPhaseChange(final TradingState state, final AuctionSubPhase subPhase,
+                                  final long auctionUncrossDeadlineNanos) {
+<span class="fc" id="L1170">        phaseChangeEvent.reset();</span>
+<span class="fc" id="L1171">        phaseChangeEvent</span>
+<span class="fc" id="L1172">                .eventType(EventType.PHASE_CHANGE.wireValue())</span>
+<span class="fc" id="L1173">                .orderId(instrumentId &amp; 0xFFFF_FFFFL)</span>
+<span class="fc" id="L1174">                .execType(state.wireValue())</span>
+<span class="fc" id="L1175">                .fillPrice(subPhase.wireValue())</span>
+<span class="fc" id="L1176">                .fillQuantity(auctionUncrossDeadlineNanos)</span>
+<span class="fc" id="L1177">                .leavesQuantity(0)</span>
+<span class="fc" id="L1178">                .cumulativeQuantity(0)</span>
+<span class="fc" id="L1179">                .eventSeqNo(0)</span>
+<span class="fc" id="L1180">                .receiptTimestampNs(0)</span>
+<span class="fc" id="L1181">                .executionTimestampNs(System.nanoTime())</span>
+<span class="fc" id="L1182">                .clOrdId(&quot;&quot;);</span>
+<span class="fc" id="L1183">        routeEvent(phaseChangeEvent);</span>
+<span class="fc" id="L1184">    }</span>
+
+    /// Enables or disables the matching engine sweep gate based on trading state.
+    /// Matching is only active in CONTINUOUS and POST_CLOSE; all other states
+    /// (including auction COLLECTING, PRE_OPEN, HALTED, SUSPENDED, CLOSED) hold
+    /// incoming limit orders without sweeping the opposite book.
+    private void updateMatchingGate(final TradingState state) {
+<span class="pc bpc" id="L1191" title="1 of 4 branches missed.">        matchingEngine.setMatchingEnabled(</span>
+                state == TradingState.CONTINUOUS || state == TradingState.POST_CLOSE);
+<span class="fc" id="L1193">    }</span>
+
+    private void applyAuctionFills(final AuctionResult result) {
+<span class="nc" id="L1196">        long execPx = result.executionPrice();</span>
+<span class="nc bnc" id="L1197" title="All 2 branches missed.">        for (int i = 0; i &lt; result.fillCount(); i++) {</span>
+<span class="nc" id="L1198">            long fillQty = result.fillQuantity(i);</span>
+<span class="nc" id="L1199">            routeEvent(buildFillEvent(result.buyOrderId(i),  fillQty, execPx));</span>
+<span class="nc" id="L1200">            routeEvent(buildFillEvent(result.sellOrderId(i), fillQty, execPx));</span>
+<span class="nc" id="L1201">            adjustBookAfterFill(matchingEngine.bids(), result.buyOrderId(i),  fillQty);</span>
+<span class="nc" id="L1202">            adjustBookAfterFill(matchingEngine.asks(), result.sellOrderId(i), fillQty);</span>
+        }
+<span class="nc" id="L1204">    }</span>
+
+    private void adjustBookAfterFill(final OrderBook book, final long orderId, final long fillQty) {
+<span class="nc" id="L1207">        OrderEntry entry = book.removeById(orderId);</span>
+<span class="nc bnc" id="L1208" title="All 2 branches missed.">        if (entry == null) {</span>
+<span class="nc" id="L1209">            return;</span>
+        }
+<span class="nc" id="L1211">        long remaining = entry.quantity() - fillQty;</span>
+<span class="nc bnc" id="L1212" title="All 2 branches missed.">        if (remaining &gt; 0) {</span>
+<span class="nc" id="L1213">            entry.quantity(remaining);</span>
+<span class="nc" id="L1214">            book.insert(entry);</span>
+        }
+<span class="nc" id="L1216">    }</span>
+
+    private MatchingEvent buildFillEvent(final long orderId, final long fillQty, final long fillPx) {
+<span class="nc" id="L1219">        syntheticEvent.reset();</span>
+<span class="nc" id="L1220">        syntheticEvent.eventType(1)</span>
+<span class="nc" id="L1221">                      .orderId(orderId)</span>
+<span class="nc" id="L1222">                      .execType(ExecType.FILL.wireValue())</span>
+<span class="nc" id="L1223">                      .fillPrice(fillPx)</span>
+<span class="nc" id="L1224">                      .fillQuantity(fillQty)</span>
+<span class="nc" id="L1225">                      .leavesQuantity(0)</span>
+<span class="nc" id="L1226">                      .cumulativeQuantity(fillQty)</span>
+<span class="nc" id="L1227">                      .eventSeqNo(0)</span>
+<span class="nc" id="L1228">                      .receiptTimestampNs(0)</span>
+<span class="nc" id="L1229">                      .executionTimestampNs(System.nanoTime())</span>
+<span class="nc" id="L1230">                      .clOrdId(&quot;&quot;);</span>
+<span class="nc" id="L1231">        return syntheticEvent;</span>
+    }
+
+    private void processTriggers(final long highPx, final long lowPx, final int depth) {
+<span class="nc bnc" id="L1235" title="All 2 branches missed.">        if (depth &gt;= 8) {</span>
+            // cascade depth limit
+<span class="nc" id="L1237">            return;</span>
+        }
+
+<span class="nc" id="L1240">        List&lt;StopEntry&gt; triggered =</span>
+<span class="nc" id="L1241">                stopList.checkTriggers(highPx, lowPx);</span>
+<span class="nc bnc" id="L1242" title="All 2 branches missed.">        if (triggered.isEmpty()) {</span>
+<span class="nc" id="L1243">            return;</span>
+        }
+
+<span class="nc" id="L1246">        stopList.removeTriggered(triggered);</span>
+
+<span class="nc bnc" id="L1248" title="All 2 branches missed.">        for (StopEntry stop : triggered) {</span>
+            // Build synthetic command from stop entry
+<span class="nc" id="L1250">            syntheticCommand.reset();</span>
+<span class="nc" id="L1251">            syntheticCommand</span>
+<span class="nc" id="L1252">                .commandType(CommandType.NEW_ORDER.wireValue())</span>
+<span class="nc" id="L1253">                .orderId(stop.orderId())</span>
+<span class="nc" id="L1254">                .sessionId(stop.sessionId())</span>
+<span class="nc" id="L1255">                .instrumentId(instrumentId)</span>
+<span class="nc" id="L1256">                .side(stop.side())</span>
+<span class="nc" id="L1257">                .accountId(stop.accountId())</span>
+<span class="nc" id="L1258">                .firmId(stop.firmId())</span>
+<span class="nc" id="L1259">                .quantity(stop.quantity())</span>
+<span class="nc" id="L1260">                .displayQuantity(stop.displayQty())</span>
+<span class="nc" id="L1261">                .receiptTimestampNs(0)</span>
+<span class="nc" id="L1262">                .clOrdId(&quot;&quot;);</span>
+
+<span class="nc" id="L1264">            if (stop.orderType()</span>
+<span class="nc bnc" id="L1265" title="All 2 branches missed.">                    == OrderType.STOP.wireValue()) {</span>
+<span class="nc" id="L1266">                syntheticCommand.orderType(OrderType.MARKET.wireValue()).price(0).stopPrice(0);</span>
+                // Rule MQ-9: MinQty not applicable for market
+<span class="nc" id="L1268">                syntheticCommand.minQuantity(0);</span>
+            } else {
+                // STOP_LIMIT
+<span class="nc" id="L1271">                syntheticCommand.orderType(OrderType.LIMIT.wireValue())</span>
+<span class="nc" id="L1272">                        .price(stop.limitPrice()).stopPrice(0);</span>
+                // preserve MinQty for limit
+<span class="nc" id="L1274">                syntheticCommand.minQuantity(stop.minQty());</span>
+            }
+
+<span class="nc" id="L1277">            List&lt;MatchingEvent&gt; stopEvents = orderManager.process(syntheticCommand, matchingEngine);</span>
+<span class="nc bnc" id="L1278" title="All 2 branches missed.">            for (MatchingEvent event : stopEvents) {</span>
+<span class="nc" id="L1279">                routeEvent(event);</span>
+<span class="nc" id="L1280">            }</span>
+
+<span class="nc" id="L1282">            long newHigh = matchingEngine.sweepHighPx();</span>
+<span class="nc" id="L1283">            long newLow  = matchingEngine.sweepLowPx();</span>
+<span class="nc bnc" id="L1284" title="All 4 branches missed.">            if (newHigh &gt; 0 &amp;&amp; !stopList.isEmpty()) {</span>
+<span class="nc" id="L1285">                processTriggers(newHigh, newLow, depth + 1);</span>
+            }
+<span class="nc" id="L1287">        }</span>
+<span class="nc" id="L1288">    }</span>
+
+    @SuppressWarnings(&quot;unchecked&quot;)
+    private void emitBookChangedIfNeeded() {
+<span class="fc bfc" id="L1292" title="All 2 branches covered.">        if (marketDataTransport == null) {</span>
+<span class="fc" id="L1293">            return;</span>
+        }
+
+<span class="fc" id="L1296">        int bidCount = matchingEngine.bids().depthSnapshot(MAX_DEPTH, bidPrices, bidQtys);</span>
+<span class="fc" id="L1297">        int askCount = matchingEngine.asks().depthSnapshot(MAX_DEPTH, askPrices, askQtys);</span>
+
+<span class="fc" id="L1299">        long bidHash = depthHash(bidPrices, bidQtys, bidCount);</span>
+<span class="fc" id="L1300">        long askHash = depthHash(askPrices, askQtys, askCount);</span>
+<span class="fc bfc" id="L1301" title="All 2 branches covered.">        long bestBid = bidCount &gt; 0 ? bidPrices[0] : Long.MIN_VALUE;</span>
+<span class="pc bpc" id="L1302" title="1 of 2 branches missed.">        long bestAsk = askCount &gt; 0 ? askPrices[0] : Long.MIN_VALUE;</span>
+
+<span class="pc bpc" id="L1304" title="8 of 12 branches missed.">        if (bestBid == previousBestBid &amp;&amp; bestAsk == previousBestAsk</span>
+                &amp;&amp; bidCount == previousBidDepth &amp;&amp; askCount == previousAskDepth
+                &amp;&amp; bidHash == previousBidDepthHash &amp;&amp; askHash == previousAskDepthHash) {
+<span class="nc" id="L1307">            return;</span>
+        }
+
+        // Feature 026: attempt BookDelta emission when enabled and the change fits.
+<span class="fc" id="L1311">        boolean deltaEmitted = false;</span>
+<span class="pc bpc" id="L1312" title="1 of 2 branches missed.">        if (deltaEmission != null) {</span>
+<span class="fc" id="L1313">            deltaEmitted = tryEmitBookDelta(bidCount, askCount);</span>
+        }
+<span class="pc bpc" id="L1315" title="1 of 2 branches missed.">        if (!deltaEmitted) {</span>
+<span class="nc" id="L1316">            emitBookChangedFallback(bidCount, askCount);</span>
+        }
+
+        // Update previous-state snapshot AFTER emission so the delta diff sees
+        // the prior state. Always refresh (whether delta or snapshot was emitted).
+<span class="fc" id="L1321">        previousBestBid = bestBid;</span>
+<span class="fc" id="L1322">        previousBestAsk = bestAsk;</span>
+<span class="fc" id="L1323">        previousBidDepth = bidCount;</span>
+<span class="fc" id="L1324">        previousAskDepth = askCount;</span>
+<span class="fc" id="L1325">        previousBidDepthHash = bidHash;</span>
+<span class="fc" id="L1326">        previousAskDepthHash = askHash;</span>
+<span class="fc" id="L1327">        System.arraycopy(bidPrices, 0, previousBidPrices, 0, bidCount);</span>
+<span class="fc" id="L1328">        System.arraycopy(bidQtys,   0, previousBidQtys,   0, bidCount);</span>
+<span class="fc" id="L1329">        System.arraycopy(askPrices, 0, previousAskPrices, 0, askCount);</span>
+<span class="fc" id="L1330">        System.arraycopy(askQtys,   0, previousAskQtys,   0, askCount);</span>
+<span class="fc" id="L1331">    }</span>
+
+    /// Emits a `BookChanged` full snapshot reflecting the current book state,
+    /// bypassing the delta-emission path (Feature 026 Rules IMD-09 / IMD-10).
+    /// Used for book-clearing events and HALTED/SUSPENDED transitions where
+    /// Rule IMD-09 explicitly prescribes a snapshot rather than a delta.
+    ///
+    /// When `onlyIfChanged` is true, the emit is skipped if the current depth
+    /// matches the previous-emit state (avoids seq-number inflation on no-op
+    /// EOD cancels — e.g., when no DAY orders were resting). HALTED callers
+    /// pass false because Rule IMD-10 requires an unconditional broadcast on
+    /// entry to the frozen state.
+    ///
+    /// Refreshes previous-state tracking so any delta emitted after resume
+    /// diffs from this baseline.
+    ///
+    /// @param onlyIfChanged skip emission if the book has not changed vs. the
+    ///        previously-emitted state
+    private void emitBookSnapshot(final boolean onlyIfChanged) {
+<span class="pc bpc" id="L1350" title="1 of 2 branches missed.">        if (marketDataTransport == null) {</span>
+<span class="fc" id="L1351">            return;</span>
+        }
+<span class="nc" id="L1353">        int bidCount = matchingEngine.bids().depthSnapshot(MAX_DEPTH, bidPrices, bidQtys);</span>
+<span class="nc" id="L1354">        int askCount = matchingEngine.asks().depthSnapshot(MAX_DEPTH, askPrices, askQtys);</span>
+<span class="nc" id="L1355">        long bidHash = depthHash(bidPrices, bidQtys, bidCount);</span>
+<span class="nc" id="L1356">        long askHash = depthHash(askPrices, askQtys, askCount);</span>
+
+<span class="nc bnc" id="L1358" title="All 10 branches missed.">        if (onlyIfChanged</span>
+                &amp;&amp; bidCount == previousBidDepth
+                &amp;&amp; askCount == previousAskDepth
+                &amp;&amp; bidHash == previousBidDepthHash
+                &amp;&amp; askHash == previousAskDepthHash) {
+<span class="nc" id="L1363">            return;</span>
+        }
+
+<span class="nc" id="L1366">        emitBookChangedFallback(bidCount, askCount);</span>
+
+        // Refresh previous-state tracking so any delta emitted after the
+        // next book-changing operation diffs from this baseline.
+<span class="nc bnc" id="L1370" title="All 2 branches missed.">        previousBestBid = bidCount &gt; 0 ? bidPrices[0] : Long.MIN_VALUE;</span>
+<span class="nc bnc" id="L1371" title="All 2 branches missed.">        previousBestAsk = askCount &gt; 0 ? askPrices[0] : Long.MIN_VALUE;</span>
+<span class="nc" id="L1372">        previousBidDepth = bidCount;</span>
+<span class="nc" id="L1373">        previousAskDepth = askCount;</span>
+<span class="nc" id="L1374">        previousBidDepthHash = bidHash;</span>
+<span class="nc" id="L1375">        previousAskDepthHash = askHash;</span>
+<span class="nc" id="L1376">        System.arraycopy(bidPrices, 0, previousBidPrices, 0, bidCount);</span>
+<span class="nc" id="L1377">        System.arraycopy(bidQtys,   0, previousBidQtys,   0, bidCount);</span>
+<span class="nc" id="L1378">        System.arraycopy(askPrices, 0, previousAskPrices, 0, askCount);</span>
+<span class="nc" id="L1379">        System.arraycopy(askQtys,   0, previousAskQtys,   0, askCount);</span>
+<span class="nc" id="L1380">    }</span>
+
+    /// Emits a `BookChanged` full snapshot via `marketDataTransport`. Used either
+    /// as the default path (no delta emission configured) or as a Feature 026
+    /// fallback when more than `maxDeltaEntries` levels changed.
+    @SuppressWarnings(&quot;unchecked&quot;)
+    private void emitBookChangedFallback(final int bidCount, final int askCount) {
+<span class="nc" id="L1387">        BookChangedBuffer buf = bookChangedPool.claim();</span>
+<span class="nc bnc" id="L1388" title="All 2 branches missed.">        if (buf == null) {</span>
+            // pool exhausted — skip this update
+<span class="nc" id="L1390">            return;</span>
+        }
+<span class="nc" id="L1392">        buf.populate(lastCommandInstrumentId,</span>
+                bidPrices, bidQtys, bidCount,
+                askPrices, askQtys, askCount);
+<span class="nc" id="L1395">        buf.sequenceNumber(++bookSeqNo);</span>
+<span class="nc" id="L1396">        LatencyTaps.recordBookChanged(lastCommandInstrumentId, bookSeqNo);</span>
+
+<span class="nc bnc" id="L1398" title="All 2 branches missed.">        if (bookChangedLogWriter != null) {</span>
+<span class="nc" id="L1399">            bookChangedLogWriter.append(buf);</span>
+        }
+
+<span class="nc" id="L1402">        Transport&lt;BookChangedBuffer, BookChanged&gt; mdTransport =</span>
+                (Transport&lt;BookChangedBuffer, BookChanged&gt;) marketDataTransport;
+<span class="nc bnc" id="L1404" title="All 2 branches missed.">        if (!mdTransport.send(buf)) {</span>
+            // Queue full — return buffer to pool and roll back the seq counter
+            // so the next successful emission does not skip a number.
+<span class="nc" id="L1407">            bookChangedPool.release(buf);</span>
+<span class="nc" id="L1408">            bookSeqNo--;</span>
+<span class="nc" id="L1409">            return;</span>
+        }
+        // F-037 fan-out — fire any registered plugin pipeline AFTER the
+        // existing Feature 026 path has accepted the buffer. The
+        // listener defaults to NOOP when F-037 is not configured; the
+        // matching thread MUST NOT block here per Rule PLG-5.
+        try {
+<span class="nc" id="L1416">            matchingEventListener.onBookChanged(buf.instrumentId(), buf);</span>
+<span class="nc" id="L1417">        } catch (RuntimeException e) {</span>
+            // Per Rule PLG-6 — listener failures must not affect the
+            // matching thread or the Feature 026 path. The broker's
+            // exception-isolation already catches per-listener failures;
+            // this guard exists for any unexpected error in the broker
+            // itself.
+<span class="nc" id="L1423">        }</span>
+<span class="nc" id="L1424">    }</span>
+
+    /// Attempts to emit a `BookDelta` describing per-level changes between the
+    /// previous and current depth state. Returns `false` if the change exceeds
+    /// `maxDeltaEntries` or the pool is exhausted; callers should fall back to a
+    /// full `BookChanged` snapshot.
+    @SuppressWarnings(&quot;unchecked&quot;)
+    private boolean tryEmitBookDelta(final int bidCount, final int askCount) {
+<span class="fc" id="L1432">        BookDeltaEmission emission = this.deltaEmission;</span>
+<span class="pc bpc" id="L1433" title="1 of 2 branches missed.">        if (emission == null) {</span>
+<span class="nc" id="L1434">            return false;</span>
+        }
+
+        // First pass: count levels changed to decide fallback vs delta.
+<span class="fc" id="L1438">        int changed = countChangedLevels(</span>
+<span class="fc bfc" id="L1439" title="All 2 branches covered.">                previousBidPrices, previousBidQtys, previousBidDepth &lt; 0 ? 0 : previousBidDepth,</span>
+                bidPrices, bidQtys, bidCount, /*side=*/0)
+<span class="fc" id="L1441">              + countChangedLevels(</span>
+<span class="fc bfc" id="L1442" title="All 2 branches covered.">                previousAskPrices, previousAskQtys, previousAskDepth &lt; 0 ? 0 : previousAskDepth,</span>
+                askPrices, askQtys, askCount, /*side=*/1);
+
+<span class="pc bpc" id="L1445" title="1 of 2 branches missed.">        if (changed == 0) {</span>
+            // No per-level diff (best-bid/ask or depth changed but no level ops).
+            // Fall through to snapshot emission.
+<span class="nc" id="L1448">            return false;</span>
+        }
+<span class="pc bpc" id="L1450" title="1 of 2 branches missed.">        if (changed &gt; emission.maxDeltaEntries()) {</span>
+<span class="nc" id="L1451">            return false;</span>
+        }
+
+<span class="fc" id="L1454">        MutableBookDelta delta = emission.pool().claim();</span>
+<span class="pc bpc" id="L1455" title="1 of 2 branches missed.">        if (delta == null) {</span>
+            // pool exhausted — fall back to snapshot
+<span class="nc" id="L1457">            return false;</span>
+        }
+
+<span class="fc" id="L1460">        delta.setInstrumentId(lastCommandInstrumentId);</span>
+<span class="fc" id="L1461">        delta.setSequenceNumber(++bookSeqNo);</span>
+<span class="fc" id="L1462">        LatencyTaps.recordBookChanged(lastCommandInstrumentId, bookSeqNo);</span>
+
+<span class="fc" id="L1464">        appendDeltaEntries(delta, /*side=*/0,</span>
+<span class="fc bfc" id="L1465" title="All 2 branches covered.">                previousBidPrices, previousBidQtys, previousBidDepth &lt; 0 ? 0 : previousBidDepth,</span>
+                bidPrices, bidQtys, bidCount);
+<span class="fc" id="L1467">        appendDeltaEntries(delta, /*side=*/1,</span>
+<span class="fc bfc" id="L1468" title="All 2 branches covered.">                previousAskPrices, previousAskQtys, previousAskDepth &lt; 0 ? 0 : previousAskDepth,</span>
+                askPrices, askQtys, askCount);
+
+<span class="fc" id="L1471">        Transport&lt;MutableBookDelta, BookDelta&gt; dTransport =</span>
+<span class="fc" id="L1472">                (Transport&lt;MutableBookDelta, BookDelta&gt;) emission.transport();</span>
+<span class="pc bpc" id="L1473" title="1 of 2 branches missed.">        if (!dTransport.send(delta)) {</span>
+<span class="nc" id="L1474">            emission.pool().release(delta);</span>
+<span class="nc" id="L1475">            bookSeqNo--;</span>
+<span class="nc" id="L1476">            return false;</span>
+        }
+        // T-0111 fan-out: matching thread invokes the broker via the
+        // listener slot. The broker fans out to all registered listeners.
+        try {
+<span class="fc" id="L1481">            matchingEventListener.onBookDelta(delta.instrumentId(), delta);</span>
+<span class="nc" id="L1482">        } catch (RuntimeException e) {</span>
+            // Broker exception-isolation already catches per-listener failures.
+<span class="fc" id="L1484">        }</span>
+<span class="fc" id="L1485">        return true;</span>
+    }
+
+    /// Counts per-level changes between two sorted depth arrays. `side` 0 = bid
+    /// (descending price), 1 = ask (ascending price).
+    private static int countChangedLevels(final long[] prevPrices, final long[] prevQtys, final int prevCount,
+                                          final long[] currPrices, final long[] currQtys, final int currCount,
+                                          final int side) {
+<span class="fc" id="L1493">        int i = 0;</span>
+<span class="fc" id="L1494">        int j = 0;</span>
+<span class="fc" id="L1495">        int changes = 0;</span>
+<span class="fc bfc" id="L1496" title="All 4 branches covered.">        while (i &lt; prevCount &amp;&amp; j &lt; currCount) {</span>
+<span class="fc" id="L1497">            long pp = prevPrices[i];</span>
+<span class="fc" id="L1498">            long cp = currPrices[j];</span>
+<span class="pc bpc" id="L1499" title="1 of 2 branches missed.">            if (pp == cp) {</span>
+<span class="pc bpc" id="L1500" title="1 of 2 branches missed.">                if (prevQtys[i] != currQtys[j]) {</span>
+<span class="nc" id="L1501">                    changes++;</span>
+                }
+<span class="fc" id="L1503">                i++;</span>
+<span class="fc" id="L1504">                j++;</span>
+<span class="nc bnc" id="L1505" title="All 2 branches missed.">            } else if (priceIsBefore(pp, cp, side)) {</span>
+                // prev level not present in curr → DELETE
+<span class="nc" id="L1507">                changes++;</span>
+<span class="nc" id="L1508">                i++;</span>
+            } else {
+                // curr level not present in prev → ADD
+<span class="nc" id="L1511">                changes++;</span>
+<span class="nc" id="L1512">                j++;</span>
+            }
+<span class="fc" id="L1514">        }</span>
+<span class="fc" id="L1515">        changes += (prevCount - i) + (currCount - j);</span>
+<span class="fc" id="L1516">        return changes;</span>
+    }
+
+    /// Appends per-level delta entries for one side to `delta`.
+    private static void appendDeltaEntries(final MutableBookDelta delta, final int side,
+                                           final long[] prevPrices, final long[] prevQtys, final int prevCount,
+                                           final long[] currPrices, final long[] currQtys, final int currCount) {
+<span class="fc" id="L1523">        int i = 0;</span>
+<span class="fc" id="L1524">        int j = 0;</span>
+<span class="fc bfc" id="L1525" title="All 4 branches covered.">        while (i &lt; prevCount &amp;&amp; j &lt; currCount) {</span>
+<span class="fc" id="L1526">            long pp = prevPrices[i];</span>
+<span class="fc" id="L1527">            long cp = currPrices[j];</span>
+<span class="pc bpc" id="L1528" title="1 of 2 branches missed.">            if (pp == cp) {</span>
+<span class="pc bpc" id="L1529" title="1 of 2 branches missed.">                if (prevQtys[i] != currQtys[j]) {</span>
+<span class="nc" id="L1530">                    delta.appendEntry(side, UpdateAction.MODIFY, cp, currQtys[j], 0);</span>
+                }
+<span class="fc" id="L1532">                i++;</span>
+<span class="fc" id="L1533">                j++;</span>
+<span class="nc bnc" id="L1534" title="All 2 branches missed.">            } else if (priceIsBefore(pp, cp, side)) {</span>
+<span class="nc" id="L1535">                delta.appendEntry(side, UpdateAction.DELETE, pp, 0L, 0);</span>
+<span class="nc" id="L1536">                i++;</span>
+            } else {
+<span class="nc" id="L1538">                delta.appendEntry(side, UpdateAction.ADD, cp, currQtys[j], 0);</span>
+<span class="nc" id="L1539">                j++;</span>
+            }
+<span class="fc" id="L1541">        }</span>
+<span class="fc bfc" id="L1542" title="All 2 branches covered.">        while (i &lt; prevCount) {</span>
+<span class="fc" id="L1543">            delta.appendEntry(side, UpdateAction.DELETE, prevPrices[i], 0L, 0);</span>
+<span class="fc" id="L1544">            i++;</span>
+        }
+<span class="fc bfc" id="L1546" title="All 2 branches covered.">        while (j &lt; currCount) {</span>
+<span class="fc" id="L1547">            delta.appendEntry(side, UpdateAction.ADD, currPrices[j], currQtys[j], 0);</span>
+<span class="fc" id="L1548">            j++;</span>
+        }
+<span class="fc" id="L1550">    }</span>
+
+    /// Returns true when `a` sorts earlier than `b` given a side's ordering
+    /// (bid descending, ask ascending).
+    private static boolean priceIsBefore(final long a, final long b, final int side) {
+<span class="nc bnc" id="L1555" title="All 6 branches missed.">        return side == 0 ? a &gt; b : a &lt; b;</span>
+    }
+
+    private static long depthHash(final long[] prices, final long[] qtys, final int count) {
+<span class="fc" id="L1559">        long h = 1L;</span>
+<span class="fc bfc" id="L1560" title="All 2 branches covered.">        for (int i = 0; i &lt; count; i++) {</span>
+<span class="fc" id="L1561">            h = h * 31 + prices[i];</span>
+<span class="fc" id="L1562">            h = h * 31 + qtys[i];</span>
+        }
+<span class="fc" id="L1564">        return h;</span>
+    }
+
+    private ClobMatchingEngine.MutableMatchingEventImpl
+            claimEventCopy(final MatchingEvent src) {
+<span class="fc" id="L1569">        ClobMatchingEngine.MutableMatchingEventImpl copy =</span>
+                eventCopyRing[eventCopyIndex];
+<span class="fc" id="L1571">        eventCopyIndex =</span>
+                (eventCopyIndex + 1) &amp; (EVENT_COPY_RING_SIZE - 1);
+<span class="fc" id="L1573">        copy.eventType(src.eventType())</span>
+<span class="fc" id="L1574">            .orderId(src.orderId())</span>
+<span class="fc" id="L1575">            .execType(src.execType())</span>
+<span class="fc" id="L1576">            .fillPrice(src.fillPrice())</span>
+<span class="fc" id="L1577">            .fillQuantity(src.fillQuantity())</span>
+<span class="fc" id="L1578">            .leavesQuantity(src.leavesQuantity())</span>
+<span class="fc" id="L1579">            .cumulativeQuantity(src.cumulativeQuantity())</span>
+<span class="fc" id="L1580">            .eventSeqNo(src.eventSeqNo())</span>
+<span class="fc" id="L1581">            .fillId(src.fillId())</span>
+<span class="fc" id="L1582">            .receiptTimestampNs(src.receiptTimestampNs())</span>
+<span class="fc" id="L1583">            .executionTimestampNs(src.executionTimestampNs())</span>
+<span class="fc" id="L1584">            .clOrdId(src.clOrdId());</span>
+<span class="fc" id="L1585">        return copy;</span>
+    }
+
+    void routeEvent(final MatchingEvent event) {
+<span class="fc bfc" id="L1589" title="All 4 branches covered.">        if (leaseManager != null &amp;&amp; !leaseManager.isHeld()) {</span>
+            // standby — discard
+<span class="fc" id="L1591">            return;</span>
+        }
+
+        // During recovery replay on the main thread, skip event-log writes and
+        // session delivery. The appender must be first used on the matching thread.
+<span class="pc bpc" id="L1596" title="1 of 2 branches missed.">        if (recoveryMode) {</span>
+<span class="nc" id="L1597">            return;</span>
+        }
+
+        // Persist to event log before routing (Rule P-04)
+<span class="pc bpc" id="L1601" title="1 of 2 branches missed.">        if (eventLogWriter != null) {</span>
+<span class="nc" id="L1602">            eventLogWriter.append(event);</span>
+        }
+
+        // Copy flyweight data into a stable ring-buffer entry
+        // before queuing. The engine's flyweight is reused on
+        // the next command — the copy survives until the
+        // consumer (SessionResponsePoller) reads it.
+<span class="fc" id="L1609">        ClobMatchingEngine.MutableMatchingEventImpl copy =</span>
+<span class="fc" id="L1610">                claimEventCopy(event);</span>
+
+        // Derive sessionId from upper 16 bits of orderId
+<span class="fc" id="L1613">        int sessionId = (int) (copy.orderId() &gt;&gt;&gt; 48);</span>
+<span class="pc bpc" id="L1614" title="3 of 6 branches missed.">        if (sessionId &gt;= 0 &amp;&amp; sessionId &lt; sessionTransports.length</span>
+                &amp;&amp; sessionTransports[sessionId] != null) {
+            @SuppressWarnings(&quot;unchecked&quot;)
+            Transport&lt;MatchingEvent, MatchingCommand&gt;
+<span class="fc" id="L1618">                    sessionTransport =</span>
+                    (Transport&lt;MatchingEvent, MatchingCommand&gt;)
+                            (Transport&lt;?, ?&gt;)
+                            sessionTransports[sessionId];
+<span class="fc" id="L1622">            sessionTransport.send(copy);</span>
+        }
+<span class="fc" id="L1624">    }</span>
+
+    private void emitRejectedEvent(final MatchingCommand command) {
+<span class="fc" id="L1627">        syntheticEvent.reset();</span>
+<span class="fc" id="L1628">        syntheticEvent.eventType(1)</span>
+<span class="fc" id="L1629">                      .orderId(command.orderId())</span>
+<span class="fc" id="L1630">                      .execType(ExecType.REJECTED.wireValue())</span>
+<span class="fc" id="L1631">                      .fillPrice(0).fillQuantity(0)</span>
+<span class="fc" id="L1632">                      .leavesQuantity(command.quantity()).cumulativeQuantity(0)</span>
+<span class="fc" id="L1633">                      .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0)</span>
+<span class="fc" id="L1634">                      .clOrdId(command.clOrdId());</span>
+<span class="fc" id="L1635">        routeEvent(syntheticEvent);</span>
+<span class="fc" id="L1636">    }</span>
+
+    /// Routes a bust/correction event to the appropriate session transport.
+    /// Called by `AdminCommandProcessor` after processing a bust or correction command.
+    void routeBustCorrectionEvent(final MatchingEvent event) {
+<span class="nc" id="L1641">        routeEvent(event);</span>
+<span class="nc" id="L1642">    }</span>
+
+    void pollSnapshotRequest() {
+<span class="pc bpc" id="L1645" title="1 of 2 branches missed.">        if (snapshotRequested) {</span>
+<span class="nc" id="L1646">            snapshotRequested = false;</span>
+<span class="nc bnc" id="L1647" title="All 2 branches missed.">            if (snapshotWriter != null) {</span>
+<span class="nc" id="L1648">                snapshotWriter.serialize(</span>
+                        instrumentId,
+                        lastAppliedSeqNo,
+<span class="nc" id="L1651">                        matchingEngine.bids(),</span>
+<span class="nc" id="L1652">                        matchingEngine.asks(),</span>
+                        stopList,
+<span class="nc" id="L1654">                        stateStore.getState(),</span>
+<span class="nc" id="L1655">                        matchingEngine.lastTradePx(),</span>
+                        MAX_CONSECUTIVE_SKIPS);
+            }
+        }
+<span class="fc" id="L1659">    }</span>
+
+    /// Test-facing delegate for `PegSupport.computeEffectivePrice`. Kept on
+    /// `InstrumentProcessor` so existing peg unit tests (`PegEffectivePriceTest`,
+    /// `PegCancelReplaceTest`, `PegRepricePassTest`) continue to call
+    /// `processor.computeEffectivePrice(...)`. Package-private — production
+    /// callers go through `PegSupport` directly.
+    long computeEffectivePrice(final OrderState state, final long bestBid, final long bestAsk) {
+<span class="fc" id="L1667">        return PegSupport.computeEffectivePrice(this, state, bestBid, bestAsk);</span>
+    }
+}
+
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

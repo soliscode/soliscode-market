@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CircuitBreaker.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.agent</a> &gt; <span class="el_source">CircuitBreaker.java</span></div><h1>CircuitBreaker.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.agent;
+
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.Deque;
+
+/// Sliding-window circuit-breaker per Rule AGT-2.
+///
+/// Each role gets its own breaker. The breaker tracks recent failure
+/// timestamps; when `&gt;= failureThreshold` failures land within
+/// `windowDuration`, the breaker opens. Opened breakers reject further
+/// auto-restart attempts until [#reset()] is called (typically by
+/// operator action via the orchestrator CLI's `restart --force`).
+///
+/// Thread safety: all methods are synchronized — failure recording and
+/// open/closed checks may be invoked from the supervisor thread and the
+/// status-report thread concurrently.
+public final class CircuitBreaker {
+
+    private final int failureThreshold;
+    private final Duration windowDuration;
+<span class="fc" id="L22">    private final Deque&lt;Long&gt; failureTimestampsNs = new ArrayDeque&lt;&gt;();</span>
+<span class="fc" id="L23">    private boolean open = false;</span>
+
+<span class="fc" id="L25">    public CircuitBreaker(final int failureThresholdArg, final Duration windowDurationArg) {</span>
+<span class="pc bpc" id="L26" title="1 of 2 branches missed.">        if (failureThresholdArg &lt; 1) {</span>
+<span class="nc" id="L27">            throw new IllegalArgumentException(&quot;failureThreshold must be &gt;= 1&quot;);</span>
+        }
+<span class="pc bpc" id="L29" title="3 of 6 branches missed.">        if (windowDurationArg == null || windowDurationArg.isNegative() || windowDurationArg.isZero()) {</span>
+<span class="nc" id="L30">            throw new IllegalArgumentException(&quot;windowDuration must be positive&quot;);</span>
+        }
+<span class="fc" id="L32">        this.failureThreshold = failureThresholdArg;</span>
+<span class="fc" id="L33">        this.windowDuration = windowDurationArg;</span>
+<span class="fc" id="L34">    }</span>
+
+    /// Records a failure at the current `System.nanoTime()`. Returns
+    /// `true` if the breaker is now open as a result.
+    public synchronized boolean recordFailure() {
+<span class="nc" id="L39">        return recordFailureAt(System.nanoTime());</span>
+    }
+
+    /// Test-visible variant accepting an explicit timestamp.
+    synchronized boolean recordFailureAt(final long nowNs) {
+<span class="fc" id="L44">        evictExpired(nowNs);</span>
+<span class="fc" id="L45">        failureTimestampsNs.addLast(nowNs);</span>
+<span class="fc bfc" id="L46" title="All 2 branches covered.">        if (failureTimestampsNs.size() &gt;= failureThreshold) {</span>
+<span class="fc" id="L47">            open = true;</span>
+        }
+<span class="fc" id="L49">        return open;</span>
+    }
+
+    /// Returns true if the breaker is currently open. Open breakers stay
+    /// open until [#reset()] is called.
+    public synchronized boolean isOpen() {
+<span class="fc" id="L55">        return open;</span>
+    }
+
+    /// Resets the breaker to closed and clears the failure history.
+    /// Called by the operator via `restart --force` per Rule AGT-2.
+    public synchronized void reset() {
+<span class="fc" id="L61">        failureTimestampsNs.clear();</span>
+<span class="fc" id="L62">        open = false;</span>
+<span class="fc" id="L63">    }</span>
+
+    /// Returns the current count of failures still within the window.
+    /// Exposed for the agent's status report and for tests.
+    public synchronized int currentFailureCount() {
+<span class="fc" id="L68">        evictExpired(System.nanoTime());</span>
+<span class="fc" id="L69">        return failureTimestampsNs.size();</span>
+    }
+
+    private void evictExpired(final long nowNs) {
+<span class="fc" id="L73">        long cutoff = nowNs - windowDuration.toNanos();</span>
+<span class="fc bfc" id="L74" title="All 4 branches covered.">        while (!failureTimestampsNs.isEmpty() &amp;&amp; failureTimestampsNs.peekFirst() &lt; cutoff) {</span>
+<span class="fc" id="L75">            failureTimestampsNs.removeFirst();</span>
+        }
+<span class="fc" id="L77">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

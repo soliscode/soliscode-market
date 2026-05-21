@@ -1,0 +1,47 @@
+spring:
+  config:
+    import: classpath:application-features-full.yml
+
+# Topology A overlay for the Feature 026 Rule IMD-08 back-pressure tests
+# (carry-over AC-IMD-14 / AC-IMD-15 integration — Option B design).
+# Enables the incremental feed, sets distinct CompIDs so the QuickFIX/J
+# global session registry does not collide with the `topology-a` or
+# `topology-a-incremental` contexts running in the same JVM, and declares
+# two market-data sessions (fast + slow) so the isolation assertion for
+# AC-IMD-14 has something to compare against.
+market:
+  market-data:
+    incremental:
+      enabled: true
+      max-delta-entries: 32
+      delta-buffer-size: 0
+      relay-delta-queue-capacity: 64
+  firms:
+    - name: "Back-Pressure Firm Alpha"
+      id: 1
+      sessions:
+        - target-comp-id: BPCLIENT1
+          sender-comp-id: BPMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+  sessions:
+    acceptor-comp-id: BPMARKET
+    heartbeat-policy: SERVER_WINS
+    seq-num-reset-policy: CONTINUE
+    double-logon-policy: FORCE_LOGOUT_OLD
+    min-heartbeat-interval: 5
+    max-auth-failures: 5
+    auth-failure-window-seconds: 60
+    auth-lockout-seconds: 300
+    list:
+      - target-comp-id: MDBPFAST
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      - target-comp-id: MDBPSLOW
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+  drop-copy:
+    enabled: false

@@ -1,0 +1,756 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>FixTestClient.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test.fix</a> &gt; <span class="el_source">FixTestClient.java</span></div><h1>FixTestClient.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test.fix;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import quickfix.Application;
+import quickfix.ConfigError;
+import quickfix.DefaultMessageFactory;
+import quickfix.DoNotSend;
+import quickfix.FieldNotFound;
+import quickfix.IncorrectDataFormat;
+import quickfix.IncorrectTagValue;
+import quickfix.MemoryStoreFactory;
+import quickfix.Message;
+import quickfix.RejectLogon;
+import quickfix.Session;
+import quickfix.SessionID;
+import quickfix.SessionSettings;
+import quickfix.SocketInitiator;
+import quickfix.UnsupportedMessageType;
+import quickfix.field.ClOrdID;
+import quickfix.field.ExecType;
+import quickfix.field.MsgType;
+import quickfix.field.OrigClOrdID;
+
+/// QuickFIX/J Initiator wrapper for order entry system tests.
+///
+/// Maintains a `ConcurrentHashMap&lt;String, CompletableFuture&lt;Message&gt;&gt;`
+/// keyed on `ClOrdID` (tag 11). When `.send(Message)` is called, the client
+/// extracts the ClOrdID and registers a new CompletableFuture before writing the message
+/// to the QuickFIX/J session. The QFJ callback thread completes the future when an
+/// ExecutionReport (35=8) or OrderCancelReject (35=9) with a matching ClOrdID arrives.
+///
+/// Thread safety: send/await methods are safe to call from the test thread.
+/// The QFJ callback thread completes futures.
+public class FixTestClient implements Application {
+
+<span class="fc" id="L49">    private static final Logger log = LoggerFactory.getLogger(FixTestClient.class);</span>
+
+    private static final int HEARTBEAT_ARRIVAL_RING_SIZE = 32;
+
+    private final SessionSettings settings;
+    private final String senderCompId;
+    private final String targetCompId;
+
+<span class="fc" id="L57">    private final ConcurrentHashMap&lt;String, java.util.concurrent.LinkedBlockingQueue&lt;Message&gt;&gt;</span>
+        messageQueues = new ConcurrentHashMap&lt;&gt;();
+<span class="fc" id="L59">    private final ConcurrentHashMap&lt;String, MultiReportCollector&gt; multiRequests =</span>
+        new ConcurrentHashMap&lt;&gt;();
+<span class="fc" id="L61">    private final CopyOnWriteArrayList&lt;Message&gt; capturedMessages = new CopyOnWriteArrayList&lt;&gt;();</span>
+<span class="fc" id="L62">    private final ConcurrentHashMap&lt;String, Long&gt; arrivalTimesNs = new ConcurrentHashMap&lt;&gt;();</span>
+    /// T-0071: first-fill arrival time per `clOrdId`. Records the moment
+    /// the first `35=8 ExecutionReport` with `ExecType='F' (Trade)`
+    /// arrives for the given clOrdId. The general `arrivalTimesNs` map
+    /// records the *first* ER regardless of type, which for a crossing
+    /// order is the `NEW` ack — not the FILL — so it doesn't measure
+    /// &quot;send → first fill&quot;. This map fills that gap.
+<span class="fc" id="L69">    private final ConcurrentHashMap&lt;String, Long&gt; firstFillArrivalTimesNs = new ConcurrentHashMap&lt;&gt;();</span>
+
+    /// T-0072: session-lifecycle taps. Each `*SendTimeNs` field records
+    /// the wall-clock nanos at which the client emitted the corresponding
+    /// admin message (in `toAdmin`); each `*ArrivalTimeNs` field records
+    /// the moment its counterpart from the venue arrived (in `fromAdmin`).
+    /// All fields are 0 until a message of the given type is observed,
+    /// and are reset by {@link #clearLifecycleTaps()}.
+    private volatile long logonSendTimeNs;
+    private volatile long logonArrivalTimeNs;
+    private volatile long logoutSendTimeNs;
+    private volatile long logoutArrivalTimeNs;
+    /// Per-`TestReqID` send and arrival times for `35=1 TestRequest` →
+    /// `35=0 Heartbeat (with TestReqID)` round-trip measurements.
+<span class="fc" id="L83">    private final ConcurrentHashMap&lt;String, Long&gt; testRequestSendTimesNs = new ConcurrentHashMap&lt;&gt;();</span>
+<span class="fc" id="L84">    private final ConcurrentHashMap&lt;String, Long&gt; testRequestArrivalTimesNs = new ConcurrentHashMap&lt;&gt;();</span>
+    /// All observed `35=0 Heartbeat` arrival nanos (most recent first).
+    /// Used to derive heartbeat inter-arrival and to assert keepalive is
+    /// flowing. Bounded to the last 32 arrivals so it does not grow
+    /// without bound during long-running tests.
+<span class="fc" id="L89">    private final java.util.concurrent.ConcurrentLinkedDeque&lt;Long&gt; heartbeatArrivalsNs =</span>
+        new java.util.concurrent.ConcurrentLinkedDeque&lt;&gt;();
+
+    private volatile @Nullable SessionID sessionId;
+    private volatile @Nullable SocketInitiator initiator;
+<span class="fc" id="L94">    private volatile CountDownLatch logonLatch = new CountDownLatch(1);</span>
+<span class="fc" id="L95">    private volatile CountDownLatch logoutLatch = new CountDownLatch(1);</span>
+
+    /// Creates a FIX test client with the given session configuration.
+    ///
+    /// @param settingsArg QuickFIX/J session settings for the initiator
+    /// @param senderCompIdArg SenderCompID for the test session
+    /// @param targetCompIdArg TargetCompID (the market acceptor)
+    public FixTestClient(final SessionSettings settingsArg, final String senderCompIdArg,
+<span class="fc" id="L103">                         final String targetCompIdArg) {</span>
+<span class="fc" id="L104">        this.settings = settingsArg;</span>
+<span class="fc" id="L105">        this.senderCompId = senderCompIdArg;</span>
+<span class="fc" id="L106">        this.targetCompId = targetCompIdArg;</span>
+<span class="fc" id="L107">    }</span>
+
+    /// Starts the QFJ initiator and blocks until Logon is confirmed (up to 20 s).
+    ///
+    /// @throws RuntimeException if logon does not complete within 20 seconds
+    public void start() {
+<span class="nc" id="L113">        log.info(&quot;FixTestClient starting: sender={}, target={}&quot;, senderCompId, targetCompId);</span>
+        try {
+<span class="nc" id="L115">            initiator = new SocketInitiator(this, new MemoryStoreFactory(),</span>
+                    settings, new DefaultMessageFactory());
+<span class="nc" id="L117">            initiator.start();</span>
+<span class="nc" id="L118">            awaitLogon(Duration.ofSeconds(20));</span>
+<span class="nc" id="L119">            log.info(&quot;FixTestClient logon complete: sender={}&quot;, senderCompId);</span>
+<span class="nc" id="L120">        } catch (ConfigError e) {</span>
+<span class="nc" id="L121">            throw new RuntimeException(&quot;QFJ config error for sender=&quot; + senderCompId, e);</span>
+<span class="nc" id="L122">        } catch (Exception e) {</span>
+<span class="nc" id="L123">            throw new RuntimeException(&quot;Failed to start FixTestClient sender=&quot; + senderCompId, e);</span>
+<span class="nc" id="L124">        }</span>
+<span class="nc" id="L125">    }</span>
+
+    /// Drops the TCP layer without destroying the QFJ session or MemoryStore.
+    /// The SocketInitiator will automatically reconnect after ReconnectInterval (1 s).
+    /// Use this for reconnect-scenario tests where seqnums must be preserved; call
+    /// {@link #awaitLogon(Duration)} afterwards to wait for re-establishment.
+    public void disconnect() {
+<span class="nc" id="L132">        Session session = Session.lookupSession(sessionId);</span>
+<span class="nc bnc" id="L133" title="All 2 branches missed.">        if (session != null) {</span>
+            try {
+<span class="nc" id="L135">                session.disconnect(&quot;test-initiated disconnect&quot;, false);</span>
+<span class="nc" id="L136">            } catch (java.io.IOException e) {</span>
+<span class="nc" id="L137">                log.warn(&quot;Error disconnecting session {}: {}&quot;, sessionId, e.getMessage());</span>
+<span class="nc" id="L138">            }</span>
+        }
+<span class="nc" id="L140">    }</span>
+
+    /// Sends Logout and tears down the initiator.
+    public void stop() {
+<span class="fc" id="L144">        log.info(&quot;FixTestClient stopping: sender={}&quot;, senderCompId);</span>
+        try {
+<span class="pc bpc" id="L146" title="1 of 2 branches missed.">            if (initiator != null) {</span>
+<span class="nc" id="L147">                initiator.stop(true); // force stop with logout</span>
+<span class="nc" id="L148">                initiator = null;</span>
+                // Pause to let the acceptor fully process the logout and
+                // release the session for reuse by a subsequent test
+<span class="nc" id="L151">                Thread.sleep(1000);</span>
+            }
+<span class="nc" id="L153">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L154">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L155">        } catch (Exception e) {</span>
+<span class="nc" id="L156">            log.warn(&quot;Error stopping FixTestClient: {}&quot;, e.getMessage());</span>
+<span class="pc" id="L157">        }</span>
+<span class="fc" id="L158">        messageQueues.clear();</span>
+<span class="fc" id="L159">        multiRequests.clear();</span>
+<span class="fc" id="L160">    }</span>
+
+    /// Sends a FIX message. If the message contains a ClOrdID (tag 11),
+    /// registers a CompletableFuture for correlation.
+    ///
+    /// @param message the FIX message to send
+    public void send(final Message message) {
+        try {
+<span class="fc bfc" id="L168" title="All 2 branches covered.">            if (message.isSetField(ClOrdID.FIELD)) {</span>
+<span class="fc" id="L169">                String clOrdId = message.getString(ClOrdID.FIELD);</span>
+<span class="fc" id="L170">                messageQueues.putIfAbsent(clOrdId,</span>
+                        new java.util.concurrent.LinkedBlockingQueue&lt;&gt;());
+            }
+<span class="nc" id="L173">        } catch (FieldNotFound ignored) {</span>
+            // No ClOrdID — send without correlation
+<span class="fc" id="L175">        }</span>
+        try {
+<span class="nc" id="L177">            Session.sendToTarget(message, sessionId);</span>
+<span class="fc" id="L178">        } catch (Exception e) {</span>
+<span class="fc" id="L179">            throw new RuntimeException(&quot;Failed to send FIX message&quot;, e);</span>
+<span class="nc" id="L180">        }</span>
+<span class="nc" id="L181">    }</span>
+
+    /// Blocks until an ExecutionReport for the given ClOrdID arrives.
+    ///
+    /// @param clOrdId the ClOrdID to correlate on
+    /// @param timeout maximum wait duration
+    /// @return the received ExecutionReport message
+    public Message awaitExecReport(final String clOrdId, final Duration timeout) {
+<span class="fc" id="L189">        java.util.concurrent.LinkedBlockingQueue&lt;Message&gt; queue =</span>
+<span class="fc" id="L190">                messageQueues.computeIfAbsent(clOrdId,</span>
+<span class="fc" id="L191">                        k -&gt; new java.util.concurrent.LinkedBlockingQueue&lt;&gt;());</span>
+        try {
+<span class="fc" id="L193">            Message msg = queue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);</span>
+<span class="pc bpc" id="L194" title="1 of 2 branches missed.">            if (msg == null) {</span>
+<span class="nc" id="L195">                throw new AssertionError(</span>
+                    &quot;No ExecutionReport received for ClOrdID=&quot; + clOrdId
+                    + &quot; within &quot; + timeout);
+            }
+<span class="fc" id="L199">            return msg;</span>
+<span class="nc" id="L200">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L201">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L202">            throw new RuntimeException(&quot;Interrupted awaiting report for &quot; + clOrdId, e);</span>
+        }
+    }
+
+    /// Blocks until an ExecutionReport with the specified ExecType arrives.
+    ///
+    /// @param clOrdId the ClOrdID to correlate on
+    /// @param execType the expected ExecType character
+    /// @param timeout maximum wait duration
+    /// @return the matching ExecutionReport message
+    public Message awaitExecReportWithType(final String clOrdId, final char execType, final Duration timeout) {
+<span class="nc" id="L213">        long deadline = System.currentTimeMillis() + timeout.toMillis();</span>
+<span class="nc bnc" id="L214" title="All 2 branches missed.">        while (System.currentTimeMillis() &lt; deadline) {</span>
+<span class="nc" id="L215">            long remaining = deadline - System.currentTimeMillis();</span>
+<span class="nc bnc" id="L216" title="All 2 branches missed.">            if (remaining &lt;= 0) {</span>
+<span class="nc" id="L217">                break;</span>
+            }
+<span class="nc" id="L219">            Message msg = awaitExecReport(clOrdId, Duration.ofMillis(remaining));</span>
+            try {
+<span class="nc bnc" id="L221" title="All 2 branches missed.">                if (msg.isSetField(ExecType.FIELD)</span>
+<span class="nc bnc" id="L222" title="All 2 branches missed.">                        &amp;&amp; msg.getChar(ExecType.FIELD) == execType) {</span>
+<span class="nc" id="L223">                    return msg;</span>
+                }
+<span class="nc" id="L225">            } catch (FieldNotFound ignored) {</span>
+                // fall through
+<span class="nc" id="L227">            }</span>
+            // Wrong ExecType — keep waiting for the right one
+<span class="nc" id="L229">        }</span>
+<span class="nc" id="L230">        throw new AssertionError(&quot;No ExecutionReport with ExecType=&quot; + execType</span>
+                + &quot; received for ClOrdID=&quot; + clOrdId + &quot; within &quot; + timeout);
+    }
+
+    /// Blocks until an OrderCancelReject (35=9) for the given ClOrdID arrives.
+    ///
+    /// @param clOrdId the ClOrdID to correlate on
+    /// @param timeout maximum wait duration
+    /// @return the received OrderCancelReject message
+    public Message awaitOrderCancelReject(final String clOrdId, final Duration timeout) {
+<span class="nc" id="L240">        return awaitExecReport(clOrdId, timeout);</span>
+    }
+
+    /// Blocks until exactly `count` ExecutionReports for the given ClOrdID arrive.
+    ///
+    /// @param clOrdId the ClOrdID to correlate on
+    /// @param count number of reports to collect
+    /// @param timeout maximum wait duration for all reports
+    /// @return list of received ExecutionReport messages
+    public List&lt;Message&gt; awaitReports(final String clOrdId, final int count, final Duration timeout) {
+<span class="nc" id="L250">        MultiReportCollector collector = multiRequests.computeIfAbsent(</span>
+<span class="nc" id="L251">            clOrdId, k -&gt; new MultiReportCollector(count));</span>
+        // Seed the collector with any reports that arrived before awaitReports was
+        // invoked. Without this, if all N reports arrive before the collector is
+        // registered (fast matching + small message counts), awaitReports would
+        // hang until timeout even though the messages were already delivered.
+<span class="nc bnc" id="L256" title="All 2 branches missed.">        for (Message prior : capturedMessages) {</span>
+            try {
+<span class="nc" id="L258">                String msgType = prior.getHeader().getString(MsgType.FIELD);</span>
+<span class="nc bnc" id="L259" title="All 4 branches missed.">                if (!(&quot;8&quot;.equals(msgType) || &quot;9&quot;.equals(msgType))) {</span>
+<span class="nc" id="L260">                    continue;</span>
+                }
+<span class="nc" id="L262">                String id = resolveCorrelationId(prior);</span>
+<span class="nc bnc" id="L263" title="All 4 branches missed.">                if (clOrdId.equals(id) &amp;&amp; !collector.collected.contains(prior)) {</span>
+<span class="nc" id="L264">                    collector.add(prior);</span>
+                }
+<span class="nc" id="L266">            } catch (FieldNotFound ignored) {</span>
+                // skip
+<span class="nc" id="L268">            }</span>
+<span class="nc" id="L269">        }</span>
+        try {
+<span class="nc" id="L271">            return collector.future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);</span>
+<span class="nc" id="L272">        } catch (TimeoutException e) {</span>
+<span class="nc" id="L273">            throw new AssertionError(&quot;Did not receive &quot; + count</span>
+                + &quot; reports for ClOrdID=&quot; + clOrdId + &quot; within &quot; + timeout
+<span class="nc" id="L275">                + &quot; (received &quot; + collector.collected.size() + &quot;)&quot;, e);</span>
+<span class="nc" id="L276">        } catch (Exception e) {</span>
+<span class="nc" id="L277">            throw new RuntimeException(&quot;Error awaiting reports for &quot; + clOrdId, e);</span>
+        }
+    }
+
+    /// Returns all messages received since last `clearCaptured()` call.
+    ///
+    /// @return an immutable copy of captured messages
+    public List&lt;Message&gt; capturedMessages() {
+<span class="fc" id="L285">        return List.copyOf(capturedMessages);</span>
+    }
+
+    /// Resets the captured message list.
+    public void clearArrivalTimes() {
+<span class="nc" id="L290">        arrivalTimesNs.clear();</span>
+<span class="nc" id="L291">        firstFillArrivalTimesNs.clear();</span>
+<span class="nc" id="L292">    }</span>
+
+    public void clearCaptured() {
+<span class="fc" id="L295">        capturedMessages.clear();</span>
+<span class="fc" id="L296">    }</span>
+
+    /// Waits for a message with the given MsgType to appear in the captured list.
+    /// Polls every 50 ms until the timeout elapses.
+    ///
+    /// @param msgType the FIX MsgType to wait for
+    /// @param timeout maximum wait duration
+    /// @return the first matching message, or throws if none arrives
+    public Message awaitMessage(final String msgType, final Duration timeout) {
+<span class="nc" id="L305">        Message result = awaitMessageOrNull(msgType, timeout);</span>
+<span class="nc bnc" id="L306" title="All 2 branches missed.">        if (result == null) {</span>
+<span class="nc" id="L307">            throw new AssertionError(&quot;No message with MsgType=&quot; + msgType</span>
+                    + &quot; received within &quot; + timeout);
+        }
+<span class="nc" id="L310">        return result;</span>
+    }
+
+    /// Waits for a message with the given MsgType. Returns null if none arrives.
+    ///
+    /// @param msgType the FIX MsgType to wait for
+    /// @param timeout maximum wait duration
+    /// @return the first matching message, or null if none arrives
+    public @Nullable Message awaitMessageOrNull(final String msgType, final Duration timeout) {
+<span class="nc" id="L319">        long deadline = System.currentTimeMillis() + timeout.toMillis();</span>
+<span class="nc" id="L320">        int lastChecked = 0;</span>
+<span class="nc bnc" id="L321" title="All 2 branches missed.">        while (System.currentTimeMillis() &lt; deadline) {</span>
+<span class="nc" id="L322">            List&lt;Message&gt; snapshot = capturedMessages();</span>
+<span class="nc bnc" id="L323" title="All 2 branches missed.">            for (int i = lastChecked; i &lt; snapshot.size(); i++) {</span>
+                try {
+<span class="nc" id="L325">                    String mt = snapshot.get(i).getHeader().getString(MsgType.FIELD);</span>
+<span class="nc bnc" id="L326" title="All 2 branches missed.">                    if (msgType.equals(mt)) {</span>
+<span class="nc" id="L327">                        return snapshot.get(i);</span>
+                    }
+<span class="nc" id="L329">                } catch (Exception e) {</span>
+                    // skip
+<span class="nc" id="L331">                }</span>
+            }
+<span class="nc" id="L333">            lastChecked = snapshot.size();</span>
+<span class="nc" id="L334">            java.util.concurrent.locks.LockSupport.parkNanos(50_000_000L); // 50ms</span>
+<span class="nc" id="L335">        }</span>
+<span class="nc" id="L336">        return null;</span>
+    }
+
+    /// Drops the TCP connection without sending Logout.
+    /// Used for cancel-on-disconnect tests.
+    public void simulateDisconnect() {
+<span class="fc" id="L342">        log.info(&quot;Simulating disconnect for sender={}&quot;, senderCompId);</span>
+<span class="pc bpc" id="L343" title="1 of 2 branches missed.">        if (sessionId != null) {</span>
+<span class="nc" id="L344">            Session session = Session.lookupSession(sessionId);</span>
+<span class="nc bnc" id="L345" title="All 2 branches missed.">            if (session != null) {</span>
+                try {
+<span class="nc" id="L347">                    session.disconnect(&quot;Simulated disconnect&quot;, false);</span>
+<span class="nc" id="L348">                } catch (java.io.IOException e) {</span>
+<span class="nc" id="L349">                    log.warn(&quot;Error during simulated disconnect: {}&quot;, e.getMessage());</span>
+<span class="nc" id="L350">                }</span>
+            }
+        }
+<span class="fc" id="L353">    }</span>
+
+    /// Returns the QFJ SessionID for this client.
+    ///
+    /// @return the session ID
+    public @Nullable SessionID getSessionId() {
+<span class="nc" id="L359">        return sessionId;</span>
+    }
+
+    /// Returns the SenderCompID for this client.
+    ///
+    /// @return the sender comp ID
+    public String getSenderCompId() {
+<span class="nc" id="L366">        return senderCompId;</span>
+    }
+
+    /// -------------------------------------------------------------------------
+    /// QuickFIX/J Application callbacks
+    /// -------------------------------------------------------------------------
+
+    @Override
+    public void onCreate(final SessionID sessionIdArg) {
+<span class="fc" id="L375">        this.sessionId = sessionIdArg;</span>
+<span class="fc" id="L376">    }</span>
+
+    @Override
+    public void onLogon(final SessionID sessionIdArg) {
+<span class="fc" id="L380">        log.info(&quot;Logon confirmed: {}&quot;, sessionIdArg);</span>
+<span class="fc" id="L381">        logonLatch.countDown();</span>
+<span class="fc" id="L382">    }</span>
+
+    @Override
+    public void onLogout(final SessionID sessionIdArg) {
+<span class="fc" id="L386">        log.info(&quot;Logout: {}&quot;, sessionIdArg);</span>
+<span class="fc" id="L387">        logoutLatch.countDown();</span>
+<span class="fc" id="L388">        logonLatch = new CountDownLatch(1); // reset for next reconnect cycle</span>
+<span class="fc" id="L389">    }</span>
+
+    /// Blocks until the FIX session reaches Logon state or the timeout elapses.
+    /// Safe to call multiple times across reconnect cycles — each Logout resets
+    /// the latch so the next Logon decrements a fresh one.
+    ///
+    /// @param timeout maximum wait duration
+    /// @throws AssertionError if Logon is not confirmed within {@code timeout}
+    public void awaitLogon(final Duration timeout) {
+        try {
+<span class="nc" id="L399">            boolean signalled = logonLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS);</span>
+<span class="nc bnc" id="L400" title="All 2 branches missed.">            if (!signalled) {</span>
+<span class="nc" id="L401">                throw new AssertionError(</span>
+                    &quot;FIX Logon not confirmed within &quot; + timeout
+                    + &quot; for sender=&quot; + senderCompId);
+            }
+<span class="nc" id="L405">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L406">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L407">            throw new RuntimeException(</span>
+                &quot;Interrupted awaiting Logon for sender=&quot; + senderCompId, e);
+<span class="nc" id="L409">        }</span>
+<span class="nc" id="L410">    }</span>
+
+    /// Blocks until the server-side forces a logout (or the timeout elapses).
+    /// Useful for testing operator-initiated session removal: add a session,
+    /// log in, remove the session via the admin API, then call this to confirm
+    /// the connection was torn down.
+    ///
+    /// @param timeout maximum wait duration
+    /// @throws AssertionError if the session is not logged out within {@code timeout}
+    public void awaitLogout(final java.time.Duration timeout) {
+        try {
+<span class="nc" id="L421">            boolean signalled = logoutLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS);</span>
+<span class="nc bnc" id="L422" title="All 2 branches missed.">            if (!signalled) {</span>
+<span class="nc" id="L423">                throw new AssertionError(</span>
+                        &quot;Session was not logged out within &quot; + timeout
+                        + &quot; for sender=&quot; + senderCompId);
+            }
+<span class="nc" id="L427">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L428">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L429">            throw new RuntimeException(&quot;Interrupted awaiting logout for sender=&quot; + senderCompId, e);</span>
+<span class="nc" id="L430">        }</span>
+<span class="nc" id="L431">    }</span>
+
+    @Override
+    public void toAdmin(final Message message, final SessionID sessionIdArg) {
+        // T-0072: capture send timestamps for session-lifecycle messages.
+        // QFJ owns Logon/Logout/Heartbeat/TestRequest message construction,
+        // so `toAdmin` is the only point at which the client can timestamp
+        // the *send* of these admin messages.
+        try {
+<span class="nc" id="L440">            String msgType = message.getHeader().getString(MsgType.FIELD);</span>
+<span class="nc" id="L441">            long now = System.nanoTime();</span>
+<span class="nc bnc" id="L442" title="All 4 branches missed.">            switch (msgType) {</span>
+<span class="nc" id="L443">                case &quot;A&quot; -&gt; logonSendTimeNs = now;</span>
+<span class="nc" id="L444">                case &quot;5&quot; -&gt; logoutSendTimeNs = now;</span>
+                case &quot;1&quot; -&gt; {
+<span class="nc bnc" id="L446" title="All 2 branches missed.">                    if (message.isSetField(quickfix.field.TestReqID.FIELD)) {</span>
+<span class="nc" id="L447">                        testRequestSendTimesNs.put(</span>
+<span class="nc" id="L448">                            message.getString(quickfix.field.TestReqID.FIELD), now);</span>
+                    }
+                }
+                default -&gt; { /* not a tap'd type */ }
+            }
+<span class="nc" id="L453">        } catch (FieldNotFound ignored) {</span>
+            // ignore — non-fatal for tap capture
+<span class="nc" id="L455">        }</span>
+<span class="nc" id="L456">    }</span>
+
+    @Override
+    public void fromAdmin(final Message message, final SessionID sessionIdArg)
+            throws FieldNotFound, IncorrectDataFormat, IncorrectTagValue, RejectLogon {
+        // Capture admin messages (Reject, BusinessMessageReject, etc.)
+<span class="nc" id="L462">        String msgType = message.getHeader().getString(MsgType.FIELD);</span>
+<span class="nc bnc" id="L463" title="All 4 branches missed.">        if (&quot;3&quot;.equals(msgType) || &quot;j&quot;.equals(msgType)) {</span>
+<span class="nc" id="L464">            capturedMessages.add(message);</span>
+        }
+        // T-0072: capture arrival timestamps for session-lifecycle messages.
+<span class="nc" id="L467">        long now = System.nanoTime();</span>
+<span class="nc bnc" id="L468" title="All 4 branches missed.">        switch (msgType) {</span>
+<span class="nc" id="L469">            case &quot;A&quot; -&gt; logonArrivalTimeNs = now;</span>
+<span class="nc" id="L470">            case &quot;5&quot; -&gt; logoutArrivalTimeNs = now;</span>
+            case &quot;0&quot; -&gt; {
+                // Heartbeat — may carry TestReqID when emitted in response
+                // to a 35=1 TestRequest, in which case it is the response
+                // side of the TestRequest RTT measurement.
+<span class="nc" id="L475">                heartbeatArrivalsNs.addFirst(now);</span>
+<span class="nc bnc" id="L476" title="All 2 branches missed.">                while (heartbeatArrivalsNs.size() &gt; HEARTBEAT_ARRIVAL_RING_SIZE) {</span>
+<span class="nc" id="L477">                    heartbeatArrivalsNs.pollLast();</span>
+                }
+                try {
+<span class="nc bnc" id="L480" title="All 2 branches missed.">                    if (message.isSetField(quickfix.field.TestReqID.FIELD)) {</span>
+<span class="nc" id="L481">                        testRequestArrivalTimesNs.put(</span>
+<span class="nc" id="L482">                            message.getString(quickfix.field.TestReqID.FIELD), now);</span>
+                    }
+<span class="nc" id="L484">                } catch (FieldNotFound ignored) {</span>
+                    // ignore — heartbeat without TestReqID is the regular keepalive
+<span class="nc" id="L486">                }</span>
+<span class="nc" id="L487">            }</span>
+            default -&gt; { /* not a tap'd type */ }
+        }
+<span class="nc" id="L490">    }</span>
+
+    @Override
+    public void toApp(final Message message, final SessionID sessionIdArg) throws DoNotSend {
+        // No-op
+<span class="nc" id="L495">    }</span>
+
+    @Override
+    public void fromApp(final Message message, final SessionID sessionIdArg)
+            throws FieldNotFound, IncorrectDataFormat, IncorrectTagValue,
+                   UnsupportedMessageType {
+<span class="fc" id="L501">        capturedMessages.add(message);</span>
+
+<span class="fc" id="L503">        String msgType = message.getHeader().getString(MsgType.FIELD);</span>
+        // T-0071: also capture arrival of session-layer response messages
+        // that carry a ClOrdID — 35=r OrderMassCancelReport (mass-cancel
+        // ack) so latency tests can read the arrival time directly out
+        // of the in-band callback rather than polling `awaitMessage`
+        // (which has 50 ms poll jitter).
+<span class="pc bpc" id="L509" title="3 of 4 branches missed.">        if (&quot;r&quot;.equals(msgType) &amp;&amp; message.isSetField(ClOrdID.FIELD)) {</span>
+            try {
+<span class="nc" id="L511">                arrivalTimesNs.putIfAbsent(message.getString(ClOrdID.FIELD), System.nanoTime());</span>
+<span class="nc" id="L512">            } catch (FieldNotFound ignored) {</span>
+                // ignore
+<span class="nc" id="L514">            }</span>
+        }
+<span class="pc bpc" id="L516" title="3 of 4 branches missed.">        if (&quot;8&quot;.equals(msgType) || &quot;9&quot;.equals(msgType)) {</span>
+            // ExecutionReport or OrderCancelReject — correlate on ClOrdID
+<span class="fc" id="L518">            String clOrdId = resolveCorrelationId(message);</span>
+<span class="pc bpc" id="L519" title="1 of 2 branches missed.">            if (clOrdId != null) {</span>
+<span class="fc" id="L520">                arrivalTimesNs.putIfAbsent(clOrdId, System.nanoTime());</span>
+                // T-0071: record first-fill arrival separately. For a
+                // crossing order the first ER is NEW (a separate ack
+                // from the FILL); the SLI for &quot;NewOrder (crossing) →
+                // first fill&quot; specifically measures the FILL arrival.
+<span class="pc bpc" id="L525" title="1 of 2 branches missed.">                if (&quot;8&quot;.equals(msgType)) {</span>
+                    try {
+<span class="pc bpc" id="L527" title="1 of 2 branches missed.">                        if (message.isSetField(quickfix.field.ExecType.FIELD)</span>
+<span class="nc bnc" id="L528" title="All 2 branches missed.">                                &amp;&amp; message.getChar(quickfix.field.ExecType.FIELD) == 'F') {</span>
+<span class="nc" id="L529">                            firstFillArrivalTimesNs.putIfAbsent(clOrdId, System.nanoTime());</span>
+                        }
+<span class="nc" id="L531">                    } catch (FieldNotFound ignored) {</span>
+                        // fall through — non-fatal for arrival capture
+<span class="fc" id="L533">                    }</span>
+                }
+
+                // Check multi-report collectors first
+<span class="fc" id="L537">                MultiReportCollector collector = multiRequests.get(clOrdId);</span>
+<span class="pc bpc" id="L538" title="1 of 2 branches missed.">                if (collector != null) {</span>
+<span class="nc" id="L539">                    collector.add(message);</span>
+                }
+
+                // Enqueue for awaitExecReport / awaitExecReportWithType
+<span class="fc" id="L543">                java.util.concurrent.LinkedBlockingQueue&lt;Message&gt; queue =</span>
+<span class="fc" id="L544">                        messageQueues.computeIfAbsent(clOrdId,</span>
+<span class="fc" id="L545">                                k -&gt; new java.util.concurrent.LinkedBlockingQueue&lt;&gt;());</span>
+<span class="fc" id="L546">                queue.offer(message);</span>
+            }
+        }
+<span class="fc" id="L549">    }</span>
+
+    /// Returns `System.nanoTime()` recorded at the moment the first ExecutionReport
+    /// or OrderCancelReject for the given ClOrdID arrived at this client, or
+    /// {@code null} if none has been observed yet. Used by latency benchmarks
+    /// that need true arrival timing rather than the time at which a test thread
+    /// later calls `awaitExecReport`.
+    public @Nullable Long arrivalTimeNs(final String clOrdId) {
+<span class="nc" id="L557">        return arrivalTimesNs.get(clOrdId);</span>
+    }
+
+    /// T-0071: returns the `System.nanoTime()` recorded at the moment
+    /// the first `ExecType='F' (Trade)` ER for the given ClOrdID arrived
+    /// at this client, or `null` if no fill has been observed. Used by
+    /// the §4.3 &quot;NewOrder (crossing) → first fill&quot; measurement.
+    public @Nullable Long firstFillArrivalNs(final String clOrdId) {
+<span class="nc" id="L565">        return firstFillArrivalTimesNs.get(clOrdId);</span>
+    }
+
+    // -------------------------------------------------------------------------
+    // T-0072: session-lifecycle accessors
+    // -------------------------------------------------------------------------
+
+    /// `System.nanoTime()` at which the client last emitted a `35=A Logon`
+    /// (captured in `toAdmin`), or 0 if none has been emitted since the
+    /// last {@link #clearLifecycleTaps()}.
+    public long logonSendTimeNs() {
+<span class="nc" id="L576">        return logonSendTimeNs;</span>
+    }
+
+    /// `System.nanoTime()` at which the client last received a `35=A Logon`
+    /// from the venue, or 0 if none has been received since the last
+    /// {@link #clearLifecycleTaps()}.
+    public long logonArrivalTimeNs() {
+<span class="nc" id="L583">        return logonArrivalTimeNs;</span>
+    }
+
+    /// `System.nanoTime()` at which the client last emitted a `35=5 Logout`.
+    public long logoutSendTimeNs() {
+<span class="nc" id="L588">        return logoutSendTimeNs;</span>
+    }
+
+    /// `System.nanoTime()` at which the client last received a `35=5 Logout`
+    /// echo from the venue.
+    public long logoutArrivalTimeNs() {
+<span class="nc" id="L594">        return logoutArrivalTimeNs;</span>
+    }
+
+    /// Returns the `System.nanoTime()` at which the client sent the
+    /// `35=1 TestRequest` carrying the given `TestReqID`, or `null` if
+    /// none was emitted.
+    public @Nullable Long testRequestSendTimeNs(final String testReqId) {
+<span class="nc" id="L601">        return testRequestSendTimesNs.get(testReqId);</span>
+    }
+
+    /// Returns the `System.nanoTime()` at which the venue's `35=0
+    /// Heartbeat` echoing the given `TestReqID` arrived, or `null` if
+    /// no such heartbeat has arrived yet.
+    public @Nullable Long testRequestArrivalTimeNs(final String testReqId) {
+<span class="nc" id="L608">        return testRequestArrivalTimesNs.get(testReqId);</span>
+    }
+
+    /// Returns the most recent `35=0 Heartbeat` arrival `System.nanoTime()`,
+    /// or `null` if none has been observed.
+    public @Nullable Long lastHeartbeatArrivalNs() {
+<span class="nc" id="L614">        return heartbeatArrivalsNs.peekFirst();</span>
+    }
+
+    /// Returns the number of `35=0 Heartbeat` messages observed since the
+    /// last {@link #clearLifecycleTaps()} call (bounded by the ring buffer).
+    public int heartbeatArrivalCount() {
+<span class="nc" id="L620">        return heartbeatArrivalsNs.size();</span>
+    }
+
+    /// Resets all T-0072 session-lifecycle tap state. Call between
+    /// measurement iterations to ensure the next observed Logon /
+    /// Logout / Heartbeat / TestRequest writes fresh timestamps.
+    public void clearLifecycleTaps() {
+<span class="nc" id="L627">        logonSendTimeNs = 0L;</span>
+<span class="nc" id="L628">        logonArrivalTimeNs = 0L;</span>
+<span class="nc" id="L629">        logoutSendTimeNs = 0L;</span>
+<span class="nc" id="L630">        logoutArrivalTimeNs = 0L;</span>
+<span class="nc" id="L631">        testRequestSendTimesNs.clear();</span>
+<span class="nc" id="L632">        testRequestArrivalTimesNs.clear();</span>
+<span class="nc" id="L633">        heartbeatArrivalsNs.clear();</span>
+<span class="nc" id="L634">    }</span>
+
+    /// Sends a `35=1 TestRequest` with the given `TestReqID`. The venue
+    /// is required to reply with a `35=0 Heartbeat` echoing the same
+    /// `TestReqID`; the round-trip is observable via
+    /// {@link #testRequestSendTimeNs(String)} /
+    /// {@link #testRequestArrivalTimeNs(String)}.
+    public void sendTestRequest(final String testReqId) {
+<span class="nc" id="L642">        quickfix.fix44.TestRequest tr =</span>
+            new quickfix.fix44.TestRequest(new quickfix.field.TestReqID(testReqId));
+        try {
+<span class="nc" id="L645">            Session.sendToTarget(tr, sessionId);</span>
+<span class="nc" id="L646">        } catch (Exception e) {</span>
+<span class="nc" id="L647">            throw new RuntimeException(&quot;Failed to send TestRequest&quot;, e);</span>
+<span class="nc" id="L648">        }</span>
+<span class="nc" id="L649">    }</span>
+
+    /// Resolves the correlation ID from a message. Tries ClOrdID first,
+    /// then OrigClOrdID for cancel-related messages.
+    private @Nullable String resolveCorrelationId(final Message message) {
+        try {
+<span class="pc bpc" id="L655" title="1 of 2 branches missed.">            if (message.isSetField(ClOrdID.FIELD)) {</span>
+<span class="fc" id="L656">                return message.getString(ClOrdID.FIELD);</span>
+            }
+<span class="nc" id="L658">        } catch (FieldNotFound ignored) {}</span>
+        try {
+<span class="nc bnc" id="L660" title="All 2 branches missed.">            if (message.isSetField(OrigClOrdID.FIELD)) {</span>
+<span class="nc" id="L661">                return message.getString(OrigClOrdID.FIELD);</span>
+            }
+<span class="nc" id="L663">        } catch (FieldNotFound ignored) {}</span>
+<span class="nc" id="L664">        return null;</span>
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Multi-report collector
+    /// -------------------------------------------------------------------------
+
+    private static class MultiReportCollector {
+        final int expected;
+<span class="nc" id="L673">        final CopyOnWriteArrayList&lt;Message&gt; collected = new CopyOnWriteArrayList&lt;&gt;();</span>
+<span class="nc" id="L674">        final CompletableFuture&lt;List&lt;Message&gt;&gt; future = new CompletableFuture&lt;&gt;();</span>
+
+<span class="nc" id="L676">        MultiReportCollector(final int expectedArg) {</span>
+<span class="nc" id="L677">            this.expected = expectedArg;</span>
+<span class="nc" id="L678">        }</span>
+
+        void add(final Message msg) {
+<span class="nc" id="L681">            collected.add(msg);</span>
+<span class="nc bnc" id="L682" title="All 2 branches missed.">            if (collected.size() &gt;= expected) {</span>
+<span class="nc" id="L683">                future.complete(new ArrayList&lt;&gt;(collected));</span>
+            }
+<span class="nc" id="L685">        }</span>
+    }
+
+    // -------------------------------------------------------------------------
+    // Static factory for building initiator SessionSettings
+    // -------------------------------------------------------------------------
+
+    /// Builds QFJ SessionSettings for a test initiator connecting to the given port
+    /// with `ResetOnLogon=Y`.
+    ///
+    /// @param port the acceptor port to connect to
+    /// @param senderCompId the test client's SenderCompID
+    /// @param targetCompId the market acceptor's TargetCompID
+    /// @return configured SessionSettings
+    public static SessionSettings buildInitiatorSettings(final int port, final String senderCompId,
+                                                          final String targetCompId) {
+<span class="nc" id="L701">        return buildInitiatorSettings(port, senderCompId, targetCompId, true);</span>
+    }
+
+    /// Variant that lets a caller disable `ResetOnLogon` -- needed for the
+    /// drop-copy reconnect/resend scenario where the client must preserve
+    /// seqnums across a disconnect so the server (backed by `FileStore`)
+    /// can replay missed messages via standard FIX ResendRequest / GapFill.
+    ///
+    /// @param port the acceptor port to connect to
+    /// @param senderCompId the test client's SenderCompID
+    /// @param targetCompId the market acceptor's TargetCompID
+    /// @param resetOnLogon whether to reset sequence numbers on logon
+    /// @return configured SessionSettings
+    public static SessionSettings buildInitiatorSettings(final int port, final String senderCompId,
+                                                          final String targetCompId,
+                                                          final boolean resetOnLogon) {
+        try {
+<span class="nc" id="L718">            SessionSettings settings = new SessionSettings();</span>
+
+<span class="nc bnc" id="L720" title="All 2 branches missed.">            String resetFlag = resetOnLogon ? &quot;Y&quot; : &quot;N&quot;;</span>
+<span class="nc" id="L721">            quickfix.Dictionary defaults = new quickfix.Dictionary();</span>
+<span class="nc" id="L722">            defaults.setString(&quot;ConnectionType&quot;, &quot;initiator&quot;);</span>
+<span class="nc" id="L723">            defaults.setString(&quot;HeartBtInt&quot;, &quot;30&quot;);</span>
+<span class="nc" id="L724">            defaults.setString(&quot;ReconnectInterval&quot;, &quot;1&quot;);</span>
+<span class="nc" id="L725">            defaults.setString(&quot;StartTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L726">            defaults.setString(&quot;EndTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L727">            defaults.setString(&quot;UseDataDictionary&quot;, &quot;N&quot;);</span>
+<span class="nc" id="L728">            defaults.setString(&quot;ResetOnLogon&quot;, resetFlag);</span>
+            // T-0037: TCP_NODELAY explicitly on. QFJ default is `true`
+            // but make it explicit so loopback latency tests aren't at
+            // the mercy of version-default drift.
+<span class="nc" id="L732">            defaults.setString(&quot;SocketTcpNoDelay&quot;, &quot;Y&quot;);</span>
+<span class="nc" id="L733">            settings.set(defaults);</span>
+
+<span class="nc" id="L735">            SessionID sid = new SessionID(&quot;FIX.4.4&quot;, senderCompId, targetCompId);</span>
+<span class="nc" id="L736">            quickfix.Dictionary sessionDict = new quickfix.Dictionary();</span>
+<span class="nc" id="L737">            sessionDict.setString(&quot;ConnectionType&quot;, &quot;initiator&quot;);</span>
+<span class="nc" id="L738">            sessionDict.setString(&quot;SocketConnectHost&quot;, &quot;localhost&quot;);</span>
+<span class="nc" id="L739">            sessionDict.setString(&quot;SocketConnectPort&quot;, String.valueOf(port));</span>
+<span class="nc" id="L740">            sessionDict.setString(&quot;HeartBtInt&quot;, &quot;30&quot;);</span>
+<span class="nc" id="L741">            sessionDict.setString(&quot;StartTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L742">            sessionDict.setString(&quot;EndTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L743">            sessionDict.setString(&quot;BeginString&quot;, &quot;FIX.4.4&quot;);</span>
+<span class="nc" id="L744">            sessionDict.setString(&quot;SenderCompID&quot;, senderCompId);</span>
+<span class="nc" id="L745">            sessionDict.setString(&quot;TargetCompID&quot;, targetCompId);</span>
+<span class="nc" id="L746">            sessionDict.setString(&quot;UseDataDictionary&quot;, &quot;N&quot;);</span>
+<span class="nc" id="L747">            sessionDict.setString(&quot;ResetOnLogon&quot;, resetFlag);</span>
+<span class="nc" id="L748">            settings.set(sid, sessionDict);</span>
+
+<span class="nc" id="L750">            return settings;</span>
+<span class="nc" id="L751">        } catch (ConfigError e) {</span>
+<span class="nc" id="L752">            throw new RuntimeException(&quot;Failed to build initiator settings&quot;, e);</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

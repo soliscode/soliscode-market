@@ -1,0 +1,328 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>InstrumentGroupConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.instrument</a> &gt; <span class="el_source">InstrumentGroupConfiguration.java</span></div><h1>InstrumentGroupConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.instrument;
+
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.market.api.ChangeSource;
+import com.soliscode.market.api.InMemoryInstrumentGroupService;
+import com.soliscode.market.api.InMemoryInstrumentService;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentEffectiveConfigResolver;
+import com.soliscode.market.api.InstrumentGroup;
+import com.soliscode.market.api.InstrumentGroupService;
+import com.soliscode.market.api.NewGroupRequest;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RiskLimitsConfig;
+import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+/// Wires Feature 033 instrument-group beans for Topology A.
+///
+/// In Phase B (Topology A only) the resolver runs in shadow mode — wired,
+/// warmed at startup, and listening for upstream changes — but consumers
+/// (RFQ engine, matching, scheduler, risk) continue to read directly from
+/// `Instrument` overrides. Phase C migrates each consumer to call the
+/// resolver. Phase D adds Topology B/C broadcast tailing.
+///
+/// **Construction order**
+/// 1. `InMemoryInstrumentGroupService` materializes the implicit DEFAULT group.
+/// 2. YAML-declared `market.instrument-groups.groups[]` are seeded via
+///    `applyGroupCreated` (bypasses ingress validation; same pattern as
+///    `InstrumentBootstrap` for instruments).
+/// 3. `InstrumentEffectiveConfigResolver` is constructed with three lookups:
+///    instrument-overrides (currently a no-op shim — instrument-level
+///    overrides are not yet declared in YAML and will be wired in Phase C
+///    when consumers migrate), group catalog, venue defaults.
+/// 4. The resolver subscribes to `InstrumentService.onInstrumentCreated`
+///    (rebuilds cache for the new instrument) and to
+///    `InstrumentGroupService.onGroupUpdated` (rebuilds every instrument in
+///    the group).
+/// 5. The resolver's cache is warmed for every YAML-seeded instrument.
+///
+/// **Membership index** is maintained by listening to
+/// `InstrumentService.onInstrumentCreated` / `onInstrumentUpdated` and
+/// invoking `applyAssignment` on the group service. The index is the source
+/// of truth for `instrumentsInGroup(...)` queries.
+@Configuration
+public class InstrumentGroupConfiguration {
+
+    /// Creates the configuration.
+<span class="fc" id="L65">    public InstrumentGroupConfiguration() {}</span>
+
+    /// Creates the in-memory instrument-group service, seeded from YAML.
+    ///
+    /// @param instrumentService the instrument service (used to maintain
+    ///                          the group-membership index)
+    /// @param props             market properties (source of YAML group config)
+    /// @return the seeded group service
+    @Bean
+    public InMemoryInstrumentGroupService inMemoryInstrumentGroupService(
+            final InMemoryInstrumentService instrumentService,
+            final MarketProperties props) {
+<span class="fc" id="L77">        InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();</span>
+
+        // Seed YAML-declared groups (bypass ingress validation — local config).
+<span class="fc" id="L80">        MarketProperties.InstrumentGroups ig = props.instrumentGroups();</span>
+<span class="pc bpc" id="L81" title="1 of 4 branches missed.">        if (ig != null &amp;&amp; ig.groups() != null) {</span>
+<span class="fc bfc" id="L82" title="All 2 branches covered.">            for (MarketProperties.InstrumentGroups.GroupConfig g : ig.groups()) {</span>
+<span class="pc bpc" id="L83" title="3 of 6 branches missed.">                if (g == null || g.groupId() == null || g.groupId().isBlank()) {</span>
+<span class="nc" id="L84">                    continue;</span>
+                }
+<span class="pc bpc" id="L86" title="1 of 2 branches missed.">                if (svc.findGroup(g.groupId()).isPresent()) {</span>
+                    // DEFAULT auto-materialized; skip (or treat as override
+                    // — Phase B leaves DEFAULT as venue defaults).
+<span class="nc" id="L89">                    continue;</span>
+                }
+<span class="fc" id="L91">                NewGroupRequest req = new NewGroupRequest(</span>
+<span class="fc" id="L92">                        g.groupId(), g.name(),</span>
+<span class="fc" id="L93">                        g.tradingScheduleJson(),</span>
+<span class="fc" id="L94">                        g.rfqQuoteWindow(),</span>
+<span class="fc" id="L95">                        g.rfqDealers(),</span>
+<span class="fc" id="L96">                        g.priceBandJson(),</span>
+<span class="fc" id="L97">                        toRiskLimits(g.riskLimits()),</span>
+<span class="fc" id="L98">                        toTradingModeSet(g.sessionTypeEligibility()));</span>
+<span class="fc" id="L99">                InstrumentGroup built = InMemoryInstrumentGroupService.buildGroup(req, 0L);</span>
+<span class="fc" id="L100">                svc.applyGroupCreated(built, Principal.SYSTEM, ChangeSource.STARTUP_BASELINE);</span>
+<span class="fc" id="L101">            }</span>
+        }
+
+        // Maintain the group-membership index from instrument lifecycle events.
+<span class="fc" id="L105">        instrumentService.onInstrumentCreated((inst, by) -&gt;</span>
+<span class="fc" id="L106">                svc.applyAssignment(inst.id(), null, inst.groupId()));</span>
+<span class="fc" id="L107">        instrumentService.onInstrumentUpdated((prev, curr, by) -&gt; {</span>
+<span class="nc bnc" id="L108" title="All 4 branches missed.">            if (prev == null || !prev.groupId().equals(curr.groupId())) {</span>
+<span class="nc bnc" id="L109" title="All 2 branches missed.">                String old = prev != null ? prev.groupId() : null;</span>
+<span class="nc" id="L110">                svc.applyAssignment(curr.id(), old, curr.groupId());</span>
+            }
+<span class="nc" id="L112">        });</span>
+
+        // Seed the index for instruments already present (e.g., YAML-seeded
+        // before this bean was constructed).
+<span class="fc bfc" id="L116" title="All 2 branches covered.">        for (Instrument inst : instrumentService.allInstruments()) {</span>
+<span class="fc" id="L117">            svc.applyAssignment(inst.id(), null, inst.groupId());</span>
+<span class="fc" id="L118">        }</span>
+
+<span class="fc" id="L120">        return svc;</span>
+    }
+
+    /// Creates the effective-config resolver, wired to the instrument and
+    /// group services and pre-warmed for every known instrument.
+    ///
+    /// @param instrumentService instrument service (lookup source)
+    /// @param groupService      group service (catalog source + change
+    ///                          listener target)
+    /// @param props             market properties (venue defaults)
+    /// @return the resolver bean
+    @Bean
+    public InstrumentEffectiveConfigResolver instrumentEffectiveConfigResolver(
+            final InMemoryInstrumentService instrumentService,
+            final InMemoryInstrumentGroupService groupService,
+            final MarketProperties props) {
+
+        // T-0012 — read per-instrument YAML overrides into the
+        // InstrumentOverrides tier so they win over the group tier.
+        // Today only RFQ_QUOTE_WINDOW is plumbed through YAML
+        // (`market.instruments[].rfq.quote-window`); the other group-able
+        // fields will follow as their consumers migrate (Phase C+ scope).
+<span class="fc" id="L142">        Map&lt;Integer, Duration&gt; rfqWindowsBySymbol =</span>
+<span class="fc" id="L143">                buildPerInstrumentRfqWindows(props);</span>
+
+<span class="fc" id="L145">        InstrumentEffectiveConfigResolver.InstrumentOverridesLookup overrides = id -&gt; {</span>
+<span class="fc" id="L146">            return instrumentService.findInstrument(id)</span>
+<span class="fc" id="L147">                    .map(inst -&gt; new InstrumentEffectiveConfigResolver.InstrumentOverrides(</span>
+<span class="fc" id="L148">                            inst.groupId(),</span>
+                            null,
+<span class="fc" id="L150">                            rfqWindowsBySymbol.get(inst.id()),</span>
+                            null, null, null, null))
+<span class="fc" id="L152">                    .orElse(null);</span>
+        };
+
+<span class="fc" id="L155">        InstrumentEffectiveConfigResolver.VenueDefaultsLookup venueDefaults =</span>
+                new VenueDefaultsFromProperties(props);
+
+<span class="fc" id="L158">        InstrumentEffectiveConfigResolver resolver =</span>
+<span class="fc" id="L159">                new InstrumentEffectiveConfigResolver(overrides, groupService.catalog(), venueDefaults);</span>
+
+        // Cache rebuild on group changes (fan-out across all instruments in the group)
+<span class="fc" id="L162">        groupService.onGroupUpdated((prev, curr, by, src) -&gt;</span>
+<span class="nc" id="L163">                resolver.rebuildForGroup(curr.groupId(), src));</span>
+<span class="fc" id="L164">        groupService.onGroupCreated((g, by, src) -&gt; {</span>
+            // No instruments yet assigned; nothing to rebuild.
+<span class="nc" id="L166">        });</span>
+<span class="fc" id="L167">        groupService.onGroupDeleted((g, by, src) -&gt; {</span>
+            // Pre-condition guarantees no instruments assigned; nothing to rebuild.
+<span class="nc" id="L169">        });</span>
+
+        // Cache rebuild on instrument lifecycle events
+<span class="fc" id="L172">        instrumentService.onInstrumentCreated((inst, by) -&gt;</span>
+<span class="fc" id="L173">                resolver.rebuildForInstrument(inst.id(), ChangeSource.STARTUP_BASELINE));</span>
+<span class="fc" id="L174">        instrumentService.onInstrumentUpdated((prev, curr, by) -&gt;</span>
+<span class="nc" id="L175">                resolver.rebuildForInstrument(curr.id(), ChangeSource.REST));</span>
+
+        // Warm the cache for instruments already loaded
+<span class="fc bfc" id="L178" title="All 2 branches covered.">        for (Instrument inst : instrumentService.allInstruments()) {</span>
+<span class="fc" id="L179">            resolver.rebuildForInstrument(inst.id(), ChangeSource.STARTUP_BASELINE);</span>
+<span class="fc" id="L180">        }</span>
+
+<span class="fc" id="L182">        return resolver;</span>
+    }
+
+    /// Topology B/C primary — wraps the in-memory service with the
+    /// broadcast-publishing `CommandLogInstrumentGroupService`. Gated on
+    /// `market.admin.broadcast.mode=PRIMARY`.
+    ///
+    /// On Topology A and on Topology B/C relay (TAILER mode), this bean is
+    /// not registered; consumers autowire `InstrumentGroupService` and
+    /// receive the `InMemoryInstrumentGroupService` directly (which
+    /// implements the interface).
+    ///
+    /// @param inner   in-memory overlay
+    /// @param channel primary-side admin broadcast channel (writer)
+    /// @param mapper  Jackson mapper
+    /// @return the primary-facing service wrapping `inner`
+    @Bean
+    @Primary
+    @ConditionalOnExpression(&quot;'${market.admin.broadcast.mode:}'.equals('PRIMARY')&quot;)
+    public InstrumentGroupService primaryInstrumentGroupService(
+            final InMemoryInstrumentGroupService inner,
+            final AdminBroadcastChannel channel,
+            final ObjectMapper mapper) {
+<span class="nc" id="L205">        return new CommandLogInstrumentGroupService(inner, channel, mapper);</span>
+    }
+
+    /// Creates the per-record instrument-group dispatcher for relay processes.
+    /// Registered on `market.admin.broadcast.mode=TAILER` and wired into
+    /// `ConfigBroadcastTailer`'s extra-handlers list so group records arrive
+    /// on the same poll loop + channel — same pattern as
+    /// `InstrumentBroadcastTailer`.
+    ///
+    /// @param inner  the in-memory overlay to populate
+    /// @param mapper Jackson mapper
+    /// @return the group dispatcher
+    @Bean
+    @ConditionalOnExpression(&quot;'${market.admin.broadcast.mode:}'.equals('TAILER')&quot;)
+    public Consumer&lt;AdminBroadcastFrame.Decoded&gt; instrumentGroupBroadcastDispatcher(
+            final InMemoryInstrumentGroupService inner,
+            final ObjectMapper mapper) {
+<span class="nc" id="L222">        return new InstrumentGroupBroadcastTailer(inner, mapper);</span>
+    }
+
+    /// Builds the per-instrument id-keyed map of RFQ quote-window overrides
+    /// declared under `market.instruments[].rfq.quote-window` (T-0012).
+    /// Returns an empty map when no per-instrument override is set.
+    private static Map&lt;Integer, Duration&gt; buildPerInstrumentRfqWindows(
+            final MarketProperties props) {
+<span class="fc bfc" id="L230" title="All 2 branches covered.">        if (props.instruments() == null) {</span>
+<span class="fc" id="L231">            return Map.of();</span>
+        }
+<span class="fc" id="L233">        Map&lt;Integer, Duration&gt; result = new HashMap&lt;&gt;();</span>
+<span class="fc bfc" id="L234" title="All 2 branches covered.">        for (MarketProperties.InstrumentConfig cfg : props.instruments()) {</span>
+<span class="pc bpc" id="L235" title="2 of 6 branches missed.">            if (cfg == null || cfg.rfq() == null || cfg.rfq().quoteWindow() == null) {</span>
+<span class="nc" id="L236">                continue;</span>
+            }
+<span class="fc" id="L238">            result.put(cfg.id(), cfg.rfq().quoteWindow());</span>
+<span class="fc" id="L239">        }</span>
+<span class="fc" id="L240">        return Map.copyOf(result);</span>
+    }
+
+    @Nullable
+    private static RiskLimitsConfig toRiskLimits(
+            final MarketProperties.InstrumentGroups.@Nullable RiskLimitsYaml y) {
+<span class="pc bpc" id="L246" title="1 of 2 branches missed.">        if (y == null) {</span>
+<span class="fc" id="L247">            return null;</span>
+        }
+<span class="nc" id="L249">        return new RiskLimitsConfig(y.maxOrderNotional(), y.maxDailyNotional(), y.maxOrderRate());</span>
+    }
+
+    @Nullable
+    private static Set&lt;TradingMode&gt; toTradingModeSet(
+            final @Nullable Set&lt;String&gt; eligibility) {
+<span class="pc bpc" id="L255" title="1 of 2 branches missed.">        if (eligibility == null) {</span>
+<span class="fc" id="L256">            return null;</span>
+        }
+<span class="nc" id="L258">        Set&lt;TradingMode&gt; result = new HashSet&lt;&gt;();</span>
+<span class="nc bnc" id="L259" title="All 2 branches missed.">        for (String s : eligibility) {</span>
+<span class="nc bnc" id="L260" title="All 2 branches missed.">            if (s == null) {</span>
+<span class="nc" id="L261">                continue;</span>
+            }
+            try {
+<span class="nc" id="L264">                result.add(TradingMode.valueOf(s.toUpperCase(Locale.ROOT)));</span>
+<span class="nc" id="L265">            } catch (IllegalArgumentException ignored) {</span>
+                // Validation runs in MarketConfigValidator; this defensive
+                // catch avoids an NPE on tolerant binding.
+<span class="nc" id="L268">            }</span>
+<span class="nc" id="L269">        }</span>
+<span class="nc" id="L270">        return result;</span>
+    }
+
+    /// Reads venue defaults from `MarketProperties` plus a few static fallbacks.
+    /// Returns non-null values for every field — the venue tier is the floor
+    /// of resolution.
+    private static final class VenueDefaultsFromProperties
+            implements InstrumentEffectiveConfigResolver.VenueDefaultsLookup {
+
+        private final MarketProperties props;
+
+<span class="fc" id="L281">        VenueDefaultsFromProperties(final MarketProperties propsArg) {</span>
+<span class="fc" id="L282">            this.props = propsArg;</span>
+<span class="fc" id="L283">        }</span>
+
+        @Override
+        public @Nullable String tradingScheduleJson() {
+<span class="fc" id="L287">            return null;</span>
+        }
+
+        @Override
+        public Duration rfqQuoteWindow() {
+<span class="pc bpc" id="L292" title="1 of 4 branches missed.">            if (props.rfq() != null &amp;&amp; props.rfq().quoteWindow() != null) {</span>
+<span class="fc" id="L293">                int seconds = props.rfq().quoteWindow().timerSeconds();</span>
+<span class="pc bpc" id="L294" title="1 of 2 branches missed.">                if (seconds &gt; 0) {</span>
+<span class="fc" id="L295">                    return Duration.ofSeconds(seconds);</span>
+                }
+            }
+<span class="fc" id="L298">            return Duration.ofSeconds(15);</span>
+        }
+
+        @Override
+        public Set&lt;String&gt; rfqDealers() {
+<span class="fc" id="L303">            return Set.of();</span>
+        }
+
+        @Override
+        public @Nullable String priceBandJson() {
+<span class="fc" id="L308">            return null;</span>
+        }
+
+        @Override
+        public RiskLimitsConfig riskLimits() {
+<span class="fc" id="L313">            return RiskLimitsConfig.EMPTY;</span>
+        }
+
+        @Override
+        public Set&lt;TradingMode&gt; sessionTypeEligibility() {
+<span class="fc" id="L318">            return Set.of(TradingMode.ORDER, TradingMode.RFQ, TradingMode.BOTH);</span>
+        }
+    }
+
+    /// Read-only convenience accessor for tests; not used by production wiring.
+    static List&lt;MarketProperties.InstrumentGroups.GroupConfig&gt; declaredGroups(final MarketProperties props) {
+<span class="nc" id="L324">        MarketProperties.InstrumentGroups ig = props.instrumentGroups();</span>
+<span class="nc bnc" id="L325" title="All 4 branches missed.">        return ig != null &amp;&amp; ig.groups() != null ? ig.groups() : List.of();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

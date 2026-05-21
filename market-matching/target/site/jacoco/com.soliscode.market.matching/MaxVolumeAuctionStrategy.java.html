@@ -1,0 +1,268 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MaxVolumeAuctionStrategy.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-matching</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.matching</a> &gt; <span class="el_source">MaxVolumeAuctionStrategy.java</span></div><h1>MaxVolumeAuctionStrategy.java</h1><pre class="source lang-java linenums">package com.soliscode.market.matching;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+
+import com.soliscode.market.api.AuctionResult;
+import com.soliscode.market.api.AuctionStrategy;
+import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.Side;
+import com.soliscode.market.api.SortedLongKeyMap;
+
+/// Stateless `AuctionStrategy`: max-volume price selection with minimum-surplus /
+/// reference-price / high-price tie-breaking (Rule AU-2). Feature 016.
+///
+/// Thread safety: stateless; safe to share across instruments.
+public final class MaxVolumeAuctionStrategy implements AuctionStrategy {
+
+    /// Singleton instance (stateless).
+<span class="fc" id="L20">    public static final MaxVolumeAuctionStrategy INSTANCE = new MaxVolumeAuctionStrategy();</span>
+
+    private MaxVolumeAuctionStrategy() {}
+
+    @Override
+    public AuctionResult uncross(
+            final SortedLongKeyMap&lt;ArrayDeque&lt;?&gt;&gt; bids,
+            final SortedLongKeyMap&lt;ArrayDeque&lt;?&gt;&gt; asks,
+            final long referencePrice) {
+
+<span class="fc" id="L30">        MutableAuctionResult result = new MutableAuctionResult();</span>
+
+<span class="fc bfc" id="L32" title="All 2 branches covered.">        if (bids.isEmpty()</span>
+<span class="fc bfc" id="L33" title="All 2 branches covered.">            || asks.isEmpty()) {</span>
+<span class="fc" id="L34">            return result;</span>
+        }
+
+        // Best bid (bids use inverted keys: key = Long.MAX_VALUE - price)
+<span class="fc" id="L38">        long bestBidKey = bids.firstKey();</span>
+<span class="fc" id="L39">        long bestBid = Long.MAX_VALUE - bestBidKey;</span>
+<span class="fc" id="L40">        long bestAsk = asks.firstKey(); // asks use price directly as key</span>
+
+        // F-035 / Rule OT-3 — MOO buy and MOO/MOC sell have effective
+        // prices of `Long.MAX_VALUE` / `Long.MIN_VALUE` regardless of
+        // their resting `price=0` book level. The naive
+        // `bestBid &lt; bestAsk` short-circuit would mistakenly conclude
+        // &quot;no crossing&quot; when the only buy is an MOO resting at price 0
+        // facing a LIMIT sell at the auction's reasonable clearing
+        // price. Promote the resting bestBid / bestAsk to their
+        // effective values when MOO/MOC entries sit at the top of the
+        // book before applying the cross gate.
+<span class="fc" id="L51">        long effectiveBestBid = bestBid;</span>
+<span class="fc" id="L52">        long effectiveBestAsk = bestAsk;</span>
+<span class="pc bpc" id="L53" title="1 of 2 branches missed.">        if (hasAuctionMarketOrder(bids, Side.BUY.wireValue())) {</span>
+<span class="nc" id="L54">            effectiveBestBid = Long.MAX_VALUE;</span>
+        }
+<span class="pc bpc" id="L56" title="1 of 2 branches missed.">        if (hasAuctionMarketOrder(asks, Side.SELL.wireValue())) {</span>
+<span class="nc" id="L57">            effectiveBestAsk = Long.MIN_VALUE;</span>
+        }
+
+<span class="fc bfc" id="L60" title="All 2 branches covered.">        if (effectiveBestBid &lt; effectiveBestAsk) {</span>
+<span class="fc" id="L61">            return result; // No crossing</span>
+        }
+
+        /// Find the execution price that maximises volume
+        /// Scan all candidate prices between bestAsk and bestBid (inclusive)
+        /// For each price P: executableVolume(P) = min(cumBidQty(P), cumAskQty(P))
+        /// where cumBidQty(P) = sum of qty for all bid prices &gt;= P
+        ///       cumAskQty(P) = sum of qty for all ask prices &lt;= P
+
+<span class="fc" id="L70">        long bestVolume = 0;</span>
+<span class="fc" id="L71">        long execPrice = 0;</span>
+
+        // Candidate execution prices are every crossing bid and ask level.
+        // The earlier per-level cumulative-quantity walk has been removed —
+        // `cumulativeBidQty` / `cumulativeAskQty` (called per candidate below)
+        // each perform their own walk including F-035 Rule OT-3
+        // effective-price substitution for MOO/MOC entries with `price=0`.
+        //
+        // F-035 / Rule OT-3 — the candidate predicates use
+        // `effectiveBestAsk` / `effectiveBestBid` so MOO/MOC entries
+        // (which sit at `price=0` in the book but have effective
+        // prices of `±Long.MAX_VALUE`) do not artificially restrict
+        // the candidate-price set.
+<span class="fc" id="L84">        long[] candidatePrices = new long[bids.size() + asks.size()];</span>
+<span class="fc" id="L85">        int candidateCount = 0;</span>
+
+<span class="fc bfc" id="L87" title="All 2 branches covered.">        for (int i = 0; i &lt; bids.size(); i++) {</span>
+<span class="fc" id="L88">            long p = Long.MAX_VALUE - bids.keyAt(i);</span>
+<span class="pc bpc" id="L89" title="1 of 2 branches missed.">            if (p &gt;= effectiveBestAsk) {</span>
+<span class="fc" id="L90">                candidatePrices[candidateCount++] = p;</span>
+            }
+        }
+<span class="fc bfc" id="L93" title="All 2 branches covered.">        for (int i = 0; i &lt; asks.size(); i++) {</span>
+<span class="fc" id="L94">            long p = asks.keyAt(i);</span>
+<span class="pc bpc" id="L95" title="1 of 2 branches missed.">            if (p &lt;= effectiveBestBid) {</span>
+<span class="fc" id="L96">                candidatePrices[candidateCount++] = p;</span>
+            }
+        }
+
+<span class="fc bfc" id="L100" title="All 2 branches covered.">        for (int c = 0; c &lt; candidateCount; c++) {</span>
+<span class="fc" id="L101">            long p = candidatePrices[c];</span>
+<span class="fc" id="L102">            long bidQty = cumulativeBidQty(bids, p);</span>
+<span class="fc" id="L103">            long askQty = cumulativeAskQty(asks, p);</span>
+<span class="fc" id="L104">            long vol = Math.min(bidQty, askQty);</span>
+<span class="fc bfc" id="L105" title="All 6 branches covered.">            if (vol &gt; bestVolume || (vol == bestVolume &amp;&amp; bestVolumePrice(vol, p, execPrice, referencePrice))) {</span>
+<span class="fc" id="L106">                bestVolume = vol;</span>
+<span class="fc" id="L107">                execPrice = p;</span>
+            }
+        }
+
+<span class="pc bpc" id="L111" title="1 of 2 branches missed.">        if (bestVolume == 0) {</span>
+<span class="nc" id="L112">            return result;</span>
+        }
+
+<span class="fc" id="L115">        result.setExecution(execPrice, bestVolume);</span>
+
+        // Build fill pairs (simplified: match top-of-book against each other)
+<span class="fc" id="L118">        buildFills(result, bids, asks, execPrice, bestVolume);</span>
+
+<span class="fc" id="L120">        return result;</span>
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Helpers
+    /// -------------------------------------------------------------------------
+
+    /// Returns `true` if any resting entry on the given book is an
+    /// auction-only market order (MOO buy or MOC sell) — these have
+    /// effective prices of ±`Long.MAX_VALUE` per Rule OT-3 and must
+    /// participate in the cross even though their stored book price
+    /// is `0`.
+    private boolean hasAuctionMarketOrder(final SortedLongKeyMap&lt;ArrayDeque&lt;?&gt;&gt; book, final int sideWireValue) {
+<span class="fc bfc" id="L133" title="All 2 branches covered.">        for (int i = 0; i &lt; book.size(); i++) {</span>
+            @SuppressWarnings(&quot;unchecked&quot;)
+<span class="fc" id="L135">            ArrayDeque&lt;OrderEntry&gt; deque = (ArrayDeque&lt;OrderEntry&gt;) book.valueAt(i);</span>
+<span class="fc bfc" id="L136" title="All 2 branches covered.">            for (Object obj : deque) {</span>
+<span class="fc" id="L137">                OrderEntry oe = (OrderEntry) obj;</span>
+<span class="fc" id="L138">                int ot = oe.orderType();</span>
+<span class="fc bfc" id="L139" title="All 2 branches covered.">                if (sideWireValue == Side.BUY.wireValue()) {</span>
+<span class="pc bpc" id="L140" title="1 of 2 branches missed.">                    if (ot == OrderType.MOO.wireValue()) {</span>
+<span class="nc" id="L141">                        return true;</span>
+                    }
+                } else {
+<span class="pc bpc" id="L144" title="1 of 2 branches missed.">                    if (ot == OrderType.MOC.wireValue()) {</span>
+<span class="nc" id="L145">                        return true;</span>
+                    }
+                }
+<span class="fc" id="L148">            }</span>
+        }
+<span class="fc" id="L150">        return false;</span>
+    }
+
+    private long cumulativeBidQty(final SortedLongKeyMap&lt;ArrayDeque&lt;?&gt;&gt; bids, final long atOrAbovePrice) {
+        // F-035 / Rule OT-3 — use AuctionPriceUtil.effectivePriceFor so MOO
+        // buy entries (price=0 in the book) contribute to the aggregate at
+        // every candidate clearing price. Per-entry walk required because
+        // effective price differs by orderType, not by book-level price.
+<span class="fc" id="L158">        long total = 0;</span>
+<span class="fc" id="L159">        int buyWire = Side.BUY.wireValue();</span>
+<span class="fc bfc" id="L160" title="All 2 branches covered.">        for (int i = 0; i &lt; bids.size(); i++) {</span>
+            @SuppressWarnings(&quot;unchecked&quot;)
+<span class="fc" id="L162">            ArrayDeque&lt;OrderEntry&gt; deque = (ArrayDeque&lt;OrderEntry&gt;) bids.valueAt(i);</span>
+<span class="fc bfc" id="L163" title="All 2 branches covered.">            for (Object obj : deque) {</span>
+<span class="fc" id="L164">                OrderEntry oe = (OrderEntry) obj;</span>
+<span class="fc" id="L165">                long effPx = AuctionPriceUtil.effectivePriceFor(oe, buyWire);</span>
+<span class="fc bfc" id="L166" title="All 2 branches covered.">                if (effPx &gt;= atOrAbovePrice) {</span>
+<span class="pc bpc" id="L167" title="1 of 2 branches missed.">                    total += oe.displayQty() &gt; 0 ? oe.displayQty() : oe.quantity();</span>
+                }
+<span class="fc" id="L169">            }</span>
+        }
+<span class="fc" id="L171">        return total;</span>
+    }
+
+    private long cumulativeAskQty(final SortedLongKeyMap&lt;ArrayDeque&lt;?&gt;&gt; asks, final long atOrBelowPrice) {
+        // F-035 / Rule OT-3 — see cumulativeBidQty; symmetric for sell-side
+        // MOO/MOC.
+<span class="fc" id="L177">        long total = 0;</span>
+<span class="fc" id="L178">        int sellWire = Side.SELL.wireValue();</span>
+<span class="fc bfc" id="L179" title="All 2 branches covered.">        for (int i = 0; i &lt; asks.size(); i++) {</span>
+            @SuppressWarnings(&quot;unchecked&quot;)
+<span class="fc" id="L181">            ArrayDeque&lt;OrderEntry&gt; deque = (ArrayDeque&lt;OrderEntry&gt;) asks.valueAt(i);</span>
+<span class="fc bfc" id="L182" title="All 2 branches covered.">            for (Object obj : deque) {</span>
+<span class="fc" id="L183">                OrderEntry oe = (OrderEntry) obj;</span>
+<span class="fc" id="L184">                long effPx = AuctionPriceUtil.effectivePriceFor(oe, sellWire);</span>
+<span class="fc bfc" id="L185" title="All 2 branches covered.">                if (effPx &lt;= atOrBelowPrice) {</span>
+<span class="pc bpc" id="L186" title="1 of 2 branches missed.">                    total += oe.displayQty() &gt; 0 ? oe.displayQty() : oe.quantity();</span>
+                }
+<span class="fc" id="L188">            }</span>
+        }
+<span class="fc" id="L190">        return total;</span>
+    }
+
+    /// Tie-breaking: prefer price closest to reference, then higher price.
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // vol reserved for volume-aware tiebreak
+    private boolean bestVolumePrice(final long vol, final long candidate, final long current, final long refPx) {
+<span class="fc bfc" id="L196" title="All 2 branches covered.">        if (refPx &gt; 0) {</span>
+<span class="fc" id="L197">            long distCandidate = Math.abs(candidate - refPx);</span>
+<span class="fc" id="L198">            long distCurrent   = Math.abs(current - refPx);</span>
+<span class="fc bfc" id="L199" title="All 2 branches covered.">            if (distCandidate != distCurrent) {</span>
+<span class="fc bfc" id="L200" title="All 2 branches covered.">                return distCandidate &lt; distCurrent;</span>
+            }
+        }
+<span class="pc bpc" id="L203" title="1 of 2 branches missed.">        return candidate &gt; current; // higher price wins on tie</span>
+    }
+
+    @SuppressWarnings(&quot;unchecked&quot;)
+    private void buildFills(final MutableAuctionResult result,
+                            final SortedLongKeyMap&lt;ArrayDeque&lt;?&gt;&gt; bids,
+                            final SortedLongKeyMap&lt;ArrayDeque&lt;?&gt;&gt; asks,
+                            final long execPrice, final long totalQty) {
+<span class="fc" id="L211">        long remaining = totalQty;</span>
+
+        // Collect participating bid orders (effective price &gt;= execPrice).
+        // F-035 / Rule OT-3 — MOO buy contributes at any execPrice via
+        // AuctionPriceUtil substitution.
+<span class="fc" id="L216">        int buyWire = Side.BUY.wireValue();</span>
+<span class="fc" id="L217">        List&lt;OrderEntry&gt; bidOrders = new ArrayList&lt;&gt;();</span>
+<span class="pc bpc" id="L218" title="1 of 4 branches missed.">        for (int i = 0; i &lt; bids.size() &amp;&amp; remaining &gt; 0; i++) {</span>
+<span class="fc" id="L219">            ArrayDeque&lt;OrderEntry&gt; deque = (ArrayDeque&lt;OrderEntry&gt;) bids.valueAt(i);</span>
+<span class="fc bfc" id="L220" title="All 2 branches covered.">            for (OrderEntry oe : deque) {</span>
+<span class="fc" id="L221">                long effPx = AuctionPriceUtil.effectivePriceFor(oe, buyWire);</span>
+<span class="pc bpc" id="L222" title="1 of 2 branches missed.">                if (effPx &gt;= execPrice) {</span>
+<span class="fc" id="L223">                    bidOrders.add(oe);</span>
+                }
+<span class="fc" id="L225">            }</span>
+        }
+
+<span class="fc" id="L228">        int sellWire = Side.SELL.wireValue();</span>
+<span class="fc" id="L229">        List&lt;OrderEntry&gt; askOrders = new ArrayList&lt;&gt;();</span>
+<span class="pc bpc" id="L230" title="1 of 4 branches missed.">        for (int i = 0; i &lt; asks.size() &amp;&amp; remaining &gt; 0; i++) {</span>
+<span class="fc" id="L231">            ArrayDeque&lt;OrderEntry&gt; deque = (ArrayDeque&lt;OrderEntry&gt;) asks.valueAt(i);</span>
+<span class="fc bfc" id="L232" title="All 2 branches covered.">            for (Object obj : deque) {</span>
+<span class="fc" id="L233">                OrderEntry oe = (OrderEntry) obj;</span>
+<span class="fc" id="L234">                long effPx = AuctionPriceUtil.effectivePriceFor(oe, sellWire);</span>
+<span class="fc bfc" id="L235" title="All 2 branches covered.">                if (effPx &lt;= execPrice) {</span>
+<span class="fc" id="L236">                    askOrders.add(oe);</span>
+                }
+<span class="fc" id="L238">            }</span>
+        }
+
+        // Match FIFO across bid/ask order lists
+<span class="fc" id="L242">        int bi = 0, ai = 0;</span>
+<span class="pc bpc" id="L243" title="1 of 2 branches missed.">        long bidRem = bi &lt; bidOrders.size() ? bidOrders.get(0).quantity() : 0;</span>
+<span class="pc bpc" id="L244" title="1 of 2 branches missed.">        long askRem = ai &lt; askOrders.size() ? askOrders.get(0).quantity() : 0;</span>
+
+<span class="pc bpc" id="L246" title="1 of 6 branches missed.">        while (bi &lt; bidOrders.size() &amp;&amp; ai &lt; askOrders.size()</span>
+            &amp;&amp; remaining &gt; 0) {
+<span class="fc" id="L248">            long fillQty = Math.min(bidRem, Math.min(askRem, remaining));</span>
+<span class="fc" id="L249">            result.addFill(bidOrders.get(bi).orderId(), askOrders.get(ai).orderId(), fillQty);</span>
+<span class="fc" id="L250">            remaining -= fillQty;</span>
+<span class="fc" id="L251">            bidRem -= fillQty;</span>
+<span class="fc" id="L252">            askRem -= fillQty;</span>
+<span class="fc bfc" id="L253" title="All 2 branches covered.">            if (bidRem == 0) {</span>
+<span class="fc" id="L254">                bi++;</span>
+<span class="fc bfc" id="L255" title="All 2 branches covered.">                if (bi &lt; bidOrders.size()) {</span>
+<span class="fc" id="L256">                    bidRem = bidOrders.get(bi).quantity();</span>
+                }
+            }
+<span class="fc bfc" id="L259" title="All 2 branches covered.">            if (askRem == 0) {</span>
+<span class="fc" id="L260">                ai++;</span>
+<span class="fc bfc" id="L261" title="All 2 branches covered.">                if (ai &lt; askOrders.size()) {</span>
+<span class="fc" id="L262">                    askRem = askOrders.get(ai).quantity();</span>
+                }
+            }
+<span class="fc" id="L265">        }</span>
+<span class="fc" id="L266">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

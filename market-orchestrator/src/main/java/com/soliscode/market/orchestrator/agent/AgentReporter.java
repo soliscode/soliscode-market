@@ -1,0 +1,100 @@
+package com.soliscode.market.orchestrator.agent;
+
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.orchestrator.etcd.EtcdHostStateStore;
+import com.soliscode.market.orchestrator.host.HostStateReport;
+import com.soliscode.market.orchestrator.host.HostStateReport.HealthState;
+import com.soliscode.market.orchestrator.host.HostStateReport.ProcessReport;
+
+/// Aggregates [ProcessSupervisor] + [HealthProbe] state into
+/// [HostStateReport] snapshots and publishes them to
+/// [EtcdHostStateStore] at the configured cadence per Rule AGT-5.
+///
+/// Publishes use the store's TTL'd put — if the agent stops emitting,
+/// the host's etcd entry expires and the coordinator detects host loss.
+public final class AgentReporter implements AutoCloseable {
+
+    private static final Logger log = LoggerFactory.getLogger(AgentReporter.class);
+
+    private final String hostId;
+    private final String agentVersion;
+    private final long agentStartedAtNs;
+    private final ProcessSupervisor supervisor;
+    private final HealthProbe healthProbe;
+    private final EtcdHostStateStore store;
+    private final Duration reportInterval;
+    private final ScheduledExecutorService scheduler;
+
+    public AgentReporter(final String hostIdArg,
+                          final String agentVersionArg,
+                          final ProcessSupervisor supervisorArg,
+                          final HealthProbe healthProbeArg,
+                          final EtcdHostStateStore storeArg,
+                          final Duration reportIntervalArg) {
+        if (reportIntervalArg == null || reportIntervalArg.isNegative() || reportIntervalArg.isZero()) {
+            throw new IllegalArgumentException("reportInterval must be positive");
+        }
+        this.hostId = hostIdArg;
+        this.agentVersion = agentVersionArg;
+        this.agentStartedAtNs = System.nanoTime();
+        this.supervisor = supervisorArg;
+        this.healthProbe = healthProbeArg;
+        this.store = storeArg;
+        this.reportInterval = reportIntervalArg;
+        this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "agent-reporter-" + hostIdArg);
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    public void start() {
+        scheduler.scheduleAtFixedRate(this::publishOnce,
+            0, reportInterval.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    void publishOnce() {
+        try {
+            store.publish(currentReport());
+        } catch (RuntimeException e) {
+            log.warn("Failed to publish host report: {}", e.getMessage());
+        }
+    }
+
+    /// Builds the current snapshot. Exposed for tests.
+    public HostStateReport currentReport() {
+        Map<String, ProcessReport> per = new HashMap<>();
+        long now = System.nanoTime();
+        for (SupervisedProcess sp : supervisor.all()) {
+            HealthState health = healthProbe.stateFor(sp.role());
+            long uptime = sp.isRunning() && sp.startedAtNs() > 0
+                ? now - sp.startedAtNs() : 0L;
+            per.put(sp.role(), new ProcessReport(
+                sp.role(),
+                sp.pid(),
+                sp.isRunning() ? health : HealthState.NOT_RUNNING,
+                uptime,
+                // recentRestarts: agent v1 keeps this empty; circuit-breaker history is exposed
+                // separately.
+                List.of()
+            ));
+        }
+        return new HostStateReport(hostId, agentVersion, agentStartedAtNs, per,
+            System.currentTimeMillis());
+    }
+
+    @Override
+    public void close() {
+        scheduler.shutdownNow();
+    }
+}

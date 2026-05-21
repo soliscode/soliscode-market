@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<module type="JAVA_MODULE" version="4">
+  <component name="NewModuleRootManager" inherit-compiler-output="true">
+    <exclude-output />
+    <content url="file://$MODULE_DIR$">
+      <sourceFolder url="file://$MODULE_DIR$/java" isTestSource="false" />
+    </content>
+    <orderEntry type="inheritedJdk" />
+    <orderEntry type="sourceFolder" forTests="false" />
+    <orderEntry type="library" name="market-sequencer-1.0-SNAPSHOT" level="project" />
+    <orderEntry type="library" name="market-rfq-1.0-SNAPSHOT" level="project" />
+    <orderEntry type="library" name="market-session-1.0-SNAPSHOT" level="project" />
+    <orderEntry type="library" name="market-matching-1.0-SNAPSHOT" level="project" />
+    <orderEntry type="library" name="market-audit-1.0-SNAPSHOT" level="project" />
+    <orderEntry type="library" name="market-eod-1.0-SNAPSHOT" level="project" />
+    <orderEntry type="library" name="market-marketdata-1.0-SNAPSHOT" level="project" />
+    <orderEntry type="library" name="market-transport-1.0-SNAPSHOT" level="project" />
+    <orderEntry type="library" name="target" level="project" />
+    <orderEntry type="library" name="market-admin-1.0-SNAPSHOT" level="project" />
+    <orderEntry type="module" module-name="test4" />
+    <orderEntry type="module" module-name="main6" />
+    <orderEntry type="module" module-name="main8" />
+    <orderEntry type="module" module-name="main9" />
+    <orderEntry type="module" module-name="main2" />
+    <orderEntry type="module" module-name="main7" />
+    <orderEntry type="module" module-name="test" />
+    <orderEntry type="module" module-name="test8" />
+    <orderEntry type="module" module-name="test3" />
+    <orderEntry type="module" module-name="main4" />
+    <orderEntry type="module" module-name="main" />
+    <orderEntry type="module" module-name="test6" />
+    <orderEntry type="module" module-name="test9" />
+    <orderEntry type="module" module-name="test13" />
+    <orderEntry type="module" module-name="test5" />
+    <orderEntry type="module" module-name="main12" />
+    <orderEntry type="module" module-name="test2" />
+    <orderEntry type="module" module-name="main13" />
+    <orderEntry type="module" module-name="main11" />
+    <orderEntry type="module" module-name="test12" />
+  </component>
+</module>

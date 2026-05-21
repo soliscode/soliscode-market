@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>PersistenceConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">PersistenceConfiguration.java</span></div><h1>PersistenceConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.nio.ByteBuffer;
+import java.nio.file.Path;
+import java.util.Objects;
+
+import javax.sql.DataSource;
+
+import org.agrona.concurrent.UnsafeBuffer;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+
+import com.soliscode.market.api.Codec;
+import com.soliscode.market.api.CommandLogReplayer;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingCommandLogger;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.audit.AuditEventLogWatermark;
+import com.soliscode.market.audit.FileAuditEventLogWatermark;
+import com.soliscode.market.audit.JdbcAuditEventLogWatermark;
+import com.soliscode.market.matching.BookChangedLogWriter;
+import com.soliscode.market.matching.EventLogWriter;
+import com.soliscode.market.matching.InstrumentRouter;
+import com.soliscode.market.matching.MatchingRecoveryCoordinator;
+import com.soliscode.market.matching.SnapshotLoader;
+import com.soliscode.market.matching.SnapshotWriter;
+import com.soliscode.market.matching.WatermarkStore;
+import com.soliscode.market.sequencer.SequencerLogReplayer;
+import com.soliscode.market.sequencer.SequencerLogWriter;
+import com.soliscode.market.session.OrderContextLogWriter;
+import com.soliscode.market.session.OrderContextStore;
+
+/// Wires persistence-layer beans active only in Topology B/C
+/// (`market.persistence.enabled=true`).
+///
+/// Provides the event log, snapshot, watermark, command log replay,
+/// and recovery coordinator beans needed for durable matching-layer
+/// state. Also supplies the `AuditEventLogWatermark` bean used by
+/// the audit pipeline.
+@Configuration
+@Profile({&quot;session-active&quot;,
+        &quot;sequencer-active&quot;, &quot;sequencer-standby&quot;,
+        &quot;matching-primary&quot;, &quot;matching-standby&quot;,
+        &quot;audit&quot;})
+@ConditionalOnProperty(
+        name = &quot;market.persistence.enabled&quot;, havingValue = &quot;true&quot;)
+public class PersistenceConfiguration {
+
+    /// Default snapshot buffer capacity: enough for 20 000 orders
+    /// and 2 000 stop entries per instrument.
+    private static final int DEFAULT_MAX_ORDERS = 20_000;
+    private static final int DEFAULT_MAX_STOPS = 2_000;
+
+    /// Creates persistence configuration.
+<span class="nc" id="L59">    public PersistenceConfiguration() {}</span>
+
+    /// Topology B/C: durable audit event log watermark backed by a
+    /// file or JDBC store. Selects FileAuditEventLogWatermark when
+    /// an event-log path is configured, otherwise falls back to
+    /// JdbcAuditEventLogWatermark using the application DataSource.
+    ///
+    /// @param props market properties
+    /// @param dataSource application data source (optional)
+    /// @return audit event log watermark
+    @Bean
+    public AuditEventLogWatermark auditEventLogWatermark(
+            final MarketProperties props,
+            final @Autowired(required = false) DataSource dataSource) {
+<span class="nc bnc" id="L73" title="All 2 branches missed.">        if (props.persistence() != null</span>
+<span class="nc bnc" id="L74" title="All 2 branches missed.">                &amp;&amp; props.persistence().eventLogPath() != null) {</span>
+<span class="nc" id="L75">            return new FileAuditEventLogWatermark(</span>
+<span class="nc" id="L76">                    Path.of(props.persistence().eventLogPath()), 0);</span>
+        }
+<span class="nc" id="L78">        return new JdbcAuditEventLogWatermark(dataSource, 0);</span>
+    }
+
+    /// Creates the event log writer for matching events.
+    ///
+    /// @param props market properties
+    /// @return event log writer
+    @Bean(destroyMethod = &quot;close&quot;)
+    public EventLogWriter eventLogWriter(final MarketProperties props) {
+<span class="nc" id="L87">        return new EventLogWriter(</span>
+<span class="nc" id="L88">                Objects.requireNonNull(props.persistence().eventLogPath()));</span>
+    }
+
+    /// Creates the book-changed log writer. The log directory is
+    /// derived as a `book-changed` subdirectory under the event
+    /// log path.
+    ///
+    /// @param props market properties
+    /// @return book-changed log writer
+    @Bean(destroyMethod = &quot;close&quot;)
+    public BookChangedLogWriter bookChangedLogWriter(
+            final MarketProperties props) {
+<span class="nc" id="L100">        String dir = Objects.requireNonNull(props.persistence().eventLogPath())</span>
+                + &quot;/book-changed&quot;;
+<span class="nc" id="L102">        return new BookChangedLogWriter(dir);</span>
+    }
+
+    /// Creates the snapshot writer with a pre-allocated buffer.
+    ///
+    /// @param props market properties
+    /// @return snapshot writer
+    @Bean
+    public SnapshotWriter snapshotWriter(final MarketProperties props) {
+<span class="nc" id="L111">        int capacity = SnapshotWriter.computeBufferCapacity(</span>
+                DEFAULT_MAX_ORDERS, DEFAULT_MAX_STOPS);
+<span class="nc" id="L113">        return new SnapshotWriter(</span>
+<span class="nc" id="L114">                Path.of(Objects.requireNonNull(props.persistence().snapshotPath())),</span>
+                capacity);
+    }
+
+    /// Creates the snapshot loader for recovery.
+    ///
+    /// @param props market properties
+    /// @return snapshot loader
+    @Bean
+    public SnapshotLoader snapshotLoader(final MarketProperties props) {
+<span class="nc" id="L124">        return new SnapshotLoader(</span>
+<span class="nc" id="L125">                Path.of(Objects.requireNonNull(props.persistence().snapshotPath())));</span>
+    }
+
+    /// Creates the watermark store. The watermark file is stored
+    /// under the event log directory as `watermark`.
+    ///
+    /// @param props market properties
+    /// @return watermark store
+    @Bean
+    public WatermarkStore watermarkStore(final MarketProperties props) {
+<span class="nc" id="L135">        return new WatermarkStore(</span>
+<span class="nc" id="L136">                Path.of(Objects.requireNonNull(props.persistence().eventLogPath()),</span>
+                        &quot;watermark&quot;));
+    }
+
+    /// Creates the command log replayer backed by the sequencer
+    /// Chronicle Queue log. `SequencerLogReplayer` implements
+    /// `CommandLogReplayer` so the matching layer depends only
+    /// on the API interface.
+    ///
+    /// @param props market properties
+    /// @param codec codec for decoding command payloads
+    /// @return command log replayer
+    @Bean(destroyMethod = &quot;close&quot;)
+    public CommandLogReplayer commandLogReplayer(
+            final MarketProperties props,
+            final Codec&lt;MatchingCommand, MatchingEvent&gt; codec) {
+<span class="nc" id="L152">        return new SequencerLogReplayer(</span>
+<span class="nc" id="L153">                Objects.requireNonNull(props.persistence().commandLogPath()), codec);</span>
+    }
+
+    /// Creates the matching recovery coordinator. Recovery runs
+    /// during bean creation so that it completes before the
+    /// matching thread pool starts.
+    ///
+    /// @param snapshotLoader snapshot loader
+    /// @param watermarkStore watermark store
+    /// @param commandLogReplayer command log replayer
+    /// @param eventLogWriter event log writer
+    /// @param instrumentRouter instrument router for replay
+    ///     dispatch
+    /// @return recovery coordinator (already recovered)
+    @Bean
+    public MatchingRecoveryCoordinator matchingRecoveryCoordinator(
+            final SnapshotLoader snapshotLoader,
+            final WatermarkStore watermarkStore,
+            final CommandLogReplayer commandLogReplayer,
+            final EventLogWriter eventLogWriter,
+            final InstrumentRouter instrumentRouter) {
+<span class="nc" id="L174">        MatchingRecoveryCoordinator coordinator =</span>
+                new MatchingRecoveryCoordinator(
+                        snapshotLoader, watermarkStore,
+                        commandLogReplayer, eventLogWriter,
+                        instrumentRouter);
+<span class="nc" id="L179">        coordinator.recover();</span>
+<span class="nc" id="L180">        return coordinator;</span>
+    }
+
+    /// Creates the command logger that writes each inbound matching command to
+    /// the sequencer log before `InstrumentProcessor` executes it.
+    ///
+    /// Written before execution so that a crash after the log write but before
+    /// execution causes the command to be re-applied on recovery (idempotency
+    /// guard in `processCommand` prevents double-application on clean restarts).
+    ///
+    /// @param props market properties
+    /// @param codec codec for encoding commands to bytes
+    /// @return command logger
+    @Bean(destroyMethod = &quot;close&quot;)
+    public MatchingCommandLogger matchingCommandLogger(
+            final MarketProperties props,
+            final Codec&lt;MatchingCommand, MatchingEvent&gt; codec) {
+<span class="nc" id="L197">        String path = Objects.requireNonNull(</span>
+<span class="nc" id="L198">                props.persistence().commandLogPath());</span>
+<span class="nc" id="L199">        return new PersistentCommandLogger(path, codec);</span>
+    }
+
+    /// Creates the order-context log writer for session-layer crash recovery.
+    ///
+    /// Attaches the writer to the `OrderContextStore` so that every `put()`,
+    /// `remove()`, and `updateClOrdId()` call persists a record. The context
+    /// log lives under `{eventLogPath}/session-context`.
+    ///
+    /// Call `orderContextStore.replay()` before
+    /// `EventLogCatchUpReader.catchUp()` to rebuild session state on restart.
+    ///
+    /// @param props market properties
+    /// @param orderContextStore the store to attach the writer to
+    /// @return the order-context log writer
+    @Bean(destroyMethod = &quot;close&quot;)
+    public OrderContextLogWriter orderContextLogWriter(
+            final MarketProperties props,
+            final OrderContextStore orderContextStore) {
+<span class="nc" id="L218">        String contextLogPath = Objects.requireNonNull(</span>
+<span class="nc" id="L219">                props.persistence().eventLogPath()) + &quot;/session-context&quot;;</span>
+<span class="nc" id="L220">        OrderContextLogWriter writer = new OrderContextLogWriter(contextLogPath);</span>
+<span class="nc" id="L221">        orderContextStore.setLogWriter(writer);</span>
+<span class="nc" id="L222">        return writer;</span>
+    }
+
+    /// Encodes each `MatchingCommand` to bytes and appends a sequenced frame to
+    /// the Chronicle Queue command log. Shared across all matching threads;
+    /// `log()` is synchronized to serialize codec use and log writes.
+    private static final class PersistentCommandLogger
+            implements MatchingCommandLogger, AutoCloseable {
+
+        private static final int ENCODE_BUFFER_SIZE = 4096;
+
+        private final SequencerLogWriter logWriter;
+        private final Codec&lt;MatchingCommand, MatchingEvent&gt; codec;
+<span class="nc" id="L235">        private final ByteBuffer encodeBuffer =</span>
+<span class="nc" id="L236">                ByteBuffer.allocate(ENCODE_BUFFER_SIZE);</span>
+<span class="nc" id="L237">        private final UnsafeBuffer agronaBuffer = new UnsafeBuffer();</span>
+
+        PersistentCommandLogger(
+                final String commandLogPath,
+<span class="nc" id="L241">                final Codec&lt;MatchingCommand, MatchingEvent&gt; codecArg) {</span>
+<span class="nc" id="L242">            this.logWriter = new SequencerLogWriter(commandLogPath);</span>
+<span class="nc" id="L243">            this.codec = codecArg;</span>
+<span class="nc" id="L244">        }</span>
+
+        @Override
+        public synchronized void log(final long seqNo, final MatchingCommand command) {
+<span class="nc" id="L248">            encodeBuffer.clear();</span>
+<span class="nc" id="L249">            int length = codec.encode(command, encodeBuffer, 0);</span>
+<span class="nc" id="L250">            agronaBuffer.wrap(encodeBuffer.array(), 0, length);</span>
+<span class="nc" id="L251">            logWriter.append(seqNo, agronaBuffer, length);</span>
+<span class="nc" id="L252">        }</span>
+
+        @Override
+        public void close() {
+<span class="nc" id="L256">            logWriter.close();</span>
+<span class="nc" id="L257">        }</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

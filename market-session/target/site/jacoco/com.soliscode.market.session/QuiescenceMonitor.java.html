@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>QuiescenceMonitor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">QuiescenceMonitor.java</span></div><h1>QuiescenceMonitor.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.LongSupplier;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/// Tracks conditions for planned-update quiescence gating.
+///
+/// Quiescence requires all three conditions to hold for `minQuietSeconds`:
+///
+///   - Zero new `MatchingCommand`s submitted to the sequencer
+///   - Zero active non-terminal RFQ sessions
+///   - All per-session outbound `MatchingEvent` queues empty
+///
+///
+///
+/// Thread safety: `.recordCommandSubmitted()` may be called from multiple session threads;
+/// uses `AtomicLong`. The monitor thread reads conditions periodically.
+public final class QuiescenceMonitor implements Runnable {
+
+<span class="fc" id="L24">    private static final Logger log = LoggerFactory.getLogger(QuiescenceMonitor.class);</span>
+    private static final long CHECK_INTERVAL_MS = 500L;
+
+    /// Action to take when the quiescence wait exceeds the maximum.
+<span class="fc" id="L28">    public enum TimeoutAction {</span>
+        /// Log an alert but continue waiting.
+<span class="fc" id="L30">        ALERT,</span>
+        /// Force the quiescence callback immediately.
+<span class="fc" id="L32">        FORCE</span>
+    }
+
+    private final int minQuietSeconds;
+    private final int maxWaitSeconds;
+    private final TimeoutAction timeoutAction;
+
+    /// Condition suppliers injected by market-app.
+    private final LongSupplier activeRfqCountSupplier;
+    private final LongSupplier outboundQueueDepthSupplier;
+
+    /// Command submission counter — reset periodically to detect quiescence.
+<span class="fc" id="L44">    private final AtomicLong commandCounter = new AtomicLong(0);</span>
+<span class="fc" id="L45">    private long lastCommandCount = 0;</span>
+
+    /// Set to true when quiescence is achieved.
+<span class="fc" id="L48">    private volatile boolean quiescent = false;</span>
+<span class="fc" id="L49">    private volatile boolean running = true;</span>
+
+    /// Callback invoked when quiescence is achieved.
+    private final Runnable onQuiescence;
+
+    /// Creates a quiescence monitor with the given parameters.
+    ///
+    /// @param minQuietSecondsArg minimum quiet duration in seconds
+    /// @param maxWaitSecondsArg maximum wait before timeout action
+    /// @param timeoutActionArg action on timeout (ALERT or FORCE)
+    /// @param activeRfqCountSupplierArg supplies active RFQ count
+    /// @param outboundQueueDepthSupplierArg supplies queue depth
+    /// @param onQuiescenceArg callback when quiescence is achieved
+    public QuiescenceMonitor(
+            final int minQuietSecondsArg,
+            final int maxWaitSecondsArg,
+            final TimeoutAction timeoutActionArg,
+            final LongSupplier activeRfqCountSupplierArg,
+            final LongSupplier outboundQueueDepthSupplierArg,
+<span class="fc" id="L68">            final Runnable onQuiescenceArg) {</span>
+<span class="fc" id="L69">        this.minQuietSeconds = minQuietSecondsArg;</span>
+<span class="fc" id="L70">        this.maxWaitSeconds = maxWaitSecondsArg;</span>
+<span class="fc" id="L71">        this.timeoutAction = timeoutActionArg;</span>
+<span class="fc" id="L72">        this.activeRfqCountSupplier = activeRfqCountSupplierArg;</span>
+<span class="fc" id="L73">        this.outboundQueueDepthSupplier = outboundQueueDepthSupplierArg;</span>
+<span class="fc" id="L74">        this.onQuiescence = onQuiescenceArg;</span>
+<span class="fc" id="L75">    }</span>
+
+    /// Records a command submission. Called from session threads (T1).
+    public void recordCommandSubmitted() {
+<span class="fc" id="L79">        commandCounter.incrementAndGet();</span>
+<span class="fc" id="L80">    }</span>
+
+    @Override
+    public void run() {
+<span class="fc" id="L84">        long quietStart = -1L;</span>
+<span class="fc" id="L85">        long monitorStart = System.currentTimeMillis();</span>
+
+<span class="fc bfc" id="L87" title="All 2 branches covered.">        while (running) {</span>
+<span class="fc" id="L88">            LockSupport.parkNanos(CHECK_INTERVAL_MS * 1_000_000L);</span>
+
+<span class="fc" id="L90">            long nowMs = System.currentTimeMillis();</span>
+
+            // Check max-wait timeout
+<span class="fc bfc" id="L93" title="All 2 branches covered.">            if (maxWaitSeconds &gt; 0) {</span>
+<span class="fc" id="L94">                long elapsedSec = (nowMs - monitorStart) / 1000L;</span>
+<span class="fc bfc" id="L95" title="All 2 branches covered.">                if (elapsedSec &gt;= maxWaitSeconds) {</span>
+<span class="fc bfc" id="L96" title="All 2 branches covered.">                    if (timeoutAction == TimeoutAction.FORCE) {</span>
+<span class="fc" id="L97">                        log.warn(&quot;Quiescence max-wait ({} s) exceeded — forcing shutdown&quot;, maxWaitSeconds);</span>
+<span class="fc" id="L98">                        onQuiescence.run();</span>
+<span class="fc" id="L99">                        return;</span>
+                    } else {
+<span class="fc" id="L101">                        log.warn(&quot;Quiescence max-wait ({} s) exceeded in ALERT mode — continuing to wait&quot;,</span>
+<span class="fc" id="L102">                                maxWaitSeconds);</span>
+                    }
+                }
+            }
+
+            // Check all quiescence conditions
+<span class="fc" id="L108">            long currentCount = commandCounter.get();</span>
+<span class="pc bpc" id="L109" title="1 of 2 branches missed.">            boolean noCommands = (currentCount == lastCommandCount);</span>
+<span class="fc" id="L110">            lastCommandCount = currentCount;</span>
+
+<span class="fc" id="L112">            long activeRfqs = activeRfqCountSupplier.getAsLong();</span>
+<span class="fc" id="L113">            long outboundDepth = outboundQueueDepthSupplier.getAsLong();</span>
+
+<span class="pc bpc" id="L115" title="2 of 6 branches missed.">            boolean allQuiet = noCommands &amp;&amp; activeRfqs == 0 &amp;&amp; outboundDepth == 0;</span>
+
+<span class="fc" id="L117">            log.debug(&quot;Quiescence check: noCommands={} activeRfqs={} outboundDepth={}&quot;,</span>
+<span class="fc" id="L118">                      noCommands, activeRfqs, outboundDepth);</span>
+
+<span class="fc bfc" id="L120" title="All 2 branches covered.">            if (allQuiet) {</span>
+<span class="fc bfc" id="L121" title="All 2 branches covered.">                if (quietStart &lt; 0) {</span>
+<span class="fc" id="L122">                    quietStart = nowMs;</span>
+                } else {
+<span class="fc" id="L124">                    long quietSec = (nowMs - quietStart) / 1000L;</span>
+<span class="pc bpc" id="L125" title="1 of 2 branches missed.">                    if (quietSec &gt;= minQuietSeconds) {</span>
+<span class="fc" id="L126">                        log.info(&quot;Quiescence achieved after {} s of quiet&quot;, quietSec);</span>
+<span class="fc" id="L127">                        quiescent = true;</span>
+<span class="fc" id="L128">                        onQuiescence.run();</span>
+<span class="fc" id="L129">                        return;</span>
+                    }
+<span class="nc" id="L131">                }</span>
+            } else {
+                // reset quiet clock
+<span class="fc" id="L134">                quietStart = -1L;</span>
+            }
+<span class="fc" id="L136">        }</span>
+<span class="fc" id="L137">    }</span>
+
+    /// Returns `true` if quiescence has been achieved.
+    /// @return `true` if quiescent
+    public boolean isQuiescent() {
+<span class="fc" id="L142">        return quiescent;</span>
+    }
+
+    /// Stops the monitor thread.
+    public void stop() {
+<span class="fc" id="L147">        running = false;</span>
+<span class="fc" id="L148">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

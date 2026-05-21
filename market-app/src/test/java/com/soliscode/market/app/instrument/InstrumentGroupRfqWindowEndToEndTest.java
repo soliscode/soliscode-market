@@ -1,0 +1,207 @@
+package com.soliscode.market.app.instrument;
+
+import java.time.Duration;
+import java.util.List;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.GroupableField;
+import com.soliscode.market.api.InMemoryInstrumentGroupService;
+import com.soliscode.market.api.InMemoryInstrumentService;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentEffectiveConfigResolver;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0012 end-to-end test: exercises three-tier RFQ quote-window
+/// resolution (instrument-level → group-level → venue-level) all the way
+/// through `TimerWindowStrategy.onRfqOpened`. Constructs the production
+/// `InstrumentGroupConfiguration` beans against real `MarketProperties`
+/// instances so the per-instrument YAML override path is exercised.
+@Tag("unit")
+class InstrumentGroupRfqWindowEndToEndTest {
+
+    private final InstrumentGroupConfiguration cfg = new InstrumentGroupConfiguration();
+
+    @SuppressWarnings("NullAway")
+    private InMemoryInstrumentService instrumentService;
+
+    @BeforeEach
+    void setUp() {
+        instrumentService = new InMemoryInstrumentService();
+    }
+
+    @Test
+    void venueDefault_appliesWhenNoOverride() {
+        MarketProperties props = propsWithRfqWindow(15);
+
+        InstrumentEffectiveConfigResolver resolver = wireResolver(props);
+        seedInstrument(1, "AAPL", "DEFAULT");
+        resolver.rebuildForInstrument(1, com.soliscode.market.api.ChangeSource.STARTUP_BASELINE);
+
+        TimerWindowStrategy strategy = new TimerWindowStrategy(15, resolver);
+        long deadline = strategy.onRfqOpened(100L, 1, 0);
+
+        assertThat(deadline).isBetween(
+                System.currentTimeMillis() + 14_000L,
+                System.currentTimeMillis() + 16_000L);
+    }
+
+    @Test
+    void groupTier_winsOverVenue() {
+        MarketProperties props = propsWithGroups(15,
+                groupConfig("FAST", Duration.ofSeconds(7)));
+
+        InstrumentEffectiveConfigResolver resolver = wireResolver(props);
+        seedInstrument(1, "AAPL", "FAST");
+        resolver.rebuildForInstrument(1, com.soliscode.market.api.ChangeSource.STARTUP_BASELINE);
+
+        Duration window = resolver.effectiveValue(1, GroupableField.RFQ_QUOTE_WINDOW);
+        assertThat(window).isEqualTo(Duration.ofSeconds(7));
+
+        TimerWindowStrategy strategy = new TimerWindowStrategy(15, resolver);
+        long deadline = strategy.onRfqOpened(100L, 1, 0);
+        assertThat(deadline).isBetween(
+                System.currentTimeMillis() + 6_000L,
+                System.currentTimeMillis() + 8_000L);
+    }
+
+    @Test
+    void instrumentTier_winsOverGroupAndVenue() {
+        MarketProperties props = propsBuilder(15,
+                List.of(groupConfig("FAST", Duration.ofSeconds(7))),
+                List.of(instrumentConfig(1, "AAPL", "FAST", Duration.ofSeconds(3))));
+
+        InstrumentEffectiveConfigResolver resolver = wireResolver(props);
+        seedInstrument(1, "AAPL", "FAST");
+        resolver.rebuildForInstrument(1, com.soliscode.market.api.ChangeSource.STARTUP_BASELINE);
+
+        Duration window = resolver.effectiveValue(1, GroupableField.RFQ_QUOTE_WINDOW);
+        assertThat(window).isEqualTo(Duration.ofSeconds(3));
+
+        TimerWindowStrategy strategy = new TimerWindowStrategy(15, resolver);
+        long deadline = strategy.onRfqOpened(100L, 1, 0);
+        assertThat(deadline).isBetween(
+                System.currentTimeMillis() + 2_000L,
+                System.currentTimeMillis() + 4_000L);
+    }
+
+    @Test
+    void twoInstrumentsInDifferentGroups_resolveDifferentWindows() {
+        MarketProperties props = propsBuilder(15,
+                List.of(
+                        groupConfig("FAST", Duration.ofSeconds(5)),
+                        groupConfig("SLOW", Duration.ofSeconds(60))),
+                List.of(
+                        instrumentConfig(1, "AAPL", "FAST", null),
+                        instrumentConfig(2, "TSLA", "SLOW", null)));
+
+        InstrumentEffectiveConfigResolver resolver = wireResolver(props);
+        seedInstrument(1, "AAPL", "FAST");
+        seedInstrument(2, "TSLA", "SLOW");
+        resolver.rebuildForInstrument(1, com.soliscode.market.api.ChangeSource.STARTUP_BASELINE);
+        resolver.rebuildForInstrument(2, com.soliscode.market.api.ChangeSource.STARTUP_BASELINE);
+
+        TimerWindowStrategy strategy = new TimerWindowStrategy(15, resolver);
+        long aaplDeadline = strategy.onRfqOpened(100L, 1, 0);
+        long tslaDeadline = strategy.onRfqOpened(101L, 2, 0);
+
+        // AAPL uses FAST group's 5s; TSLA uses SLOW group's 60s.
+        assertThat(aaplDeadline).isBetween(
+                System.currentTimeMillis() + 4_000L,
+                System.currentTimeMillis() + 6_000L);
+        assertThat(tslaDeadline).isBetween(
+                System.currentTimeMillis() + 59_000L,
+                System.currentTimeMillis() + 61_000L);
+    }
+
+    @Test
+    void instrumentOverride_winsEvenWhenInstrumentHasNoGroup() {
+        // Instrument is in DEFAULT group (no group override) but has an
+        // explicit per-instrument override. Tier-1 (instrument) > tier-3 (venue).
+        MarketProperties props = propsBuilder(15,
+                List.of(),
+                List.of(instrumentConfig(1, "AAPL", null, Duration.ofSeconds(2))));
+
+        InstrumentEffectiveConfigResolver resolver = wireResolver(props);
+        seedInstrument(1, "AAPL", "DEFAULT");
+        resolver.rebuildForInstrument(1, com.soliscode.market.api.ChangeSource.STARTUP_BASELINE);
+
+        TimerWindowStrategy strategy = new TimerWindowStrategy(15, resolver);
+        long deadline = strategy.onRfqOpened(100L, 1, 0);
+        assertThat(deadline).isBetween(
+                System.currentTimeMillis() + 1_000L,
+                System.currentTimeMillis() + 3_000L);
+    }
+
+    // --- helpers ---
+
+    private InstrumentEffectiveConfigResolver wireResolver(final MarketProperties props) {
+        InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(
+                instrumentService, props);
+        return cfg.instrumentEffectiveConfigResolver(instrumentService, groupSvc, props);
+    }
+
+    private void seedInstrument(final int id, final String symbol, final String groupId) {
+        Instrument inst = new Instrument(
+                id, symbol, 100L, 0L, 0L, 1L, 0L, TradingMode.BOTH,
+                1L, 0L, false, null, 0, 0L, false, false, groupId, 0L, 0L);
+        instrumentService.applyInstrumentCreated(inst, Principal.SYSTEM);
+    }
+
+    private static MarketProperties.InstrumentGroups.GroupConfig groupConfig(
+            final String groupId, final Duration window) {
+        return new MarketProperties.InstrumentGroups.GroupConfig(
+                groupId, groupId, null, window, null, null, null, null);
+    }
+
+    private static MarketProperties.InstrumentConfig instrumentConfig(
+            final int id, final String symbol, final @org.jspecify.annotations.Nullable String groupId,
+            final @org.jspecify.annotations.Nullable Duration perInstrumentWindow) {
+        MarketProperties.InstrumentConfig.RfqInstrumentConfig rfq =
+                perInstrumentWindow != null
+                        ? new MarketProperties.InstrumentConfig.RfqInstrumentConfig(
+                                List.of(), perInstrumentWindow)
+                        : null;
+        return new MarketProperties.InstrumentConfig(
+                id, symbol, 100, null, null, null, null, null, null, null,
+                0, "BOTH", rfq, groupId);
+    }
+
+    private static MarketProperties propsWithRfqWindow(final int venueWindowSeconds) {
+        return propsBuilder(venueWindowSeconds, List.of(), List.of());
+    }
+
+    private static MarketProperties propsWithGroups(final int venueWindowSeconds,
+            final MarketProperties.InstrumentGroups.GroupConfig... groups) {
+        return propsBuilder(venueWindowSeconds, List.of(groups), List.of());
+    }
+
+    @SuppressWarnings("NullAway")
+    private static MarketProperties propsBuilder(
+            final int venueWindowSeconds,
+            final List<MarketProperties.InstrumentGroups.GroupConfig> groups,
+            final List<MarketProperties.InstrumentConfig> instruments) {
+        MarketProperties.Rfq rfq = new MarketProperties.Rfq(
+                true, 100, 5,
+                new MarketProperties.Rfq.QuoteWindow(
+                        MarketProperties.Rfq.QuoteWindow.WindowType.TIMER,
+                        venueWindowSeconds, 1),
+                null, null, null, null, 30, false);
+        MarketProperties.InstrumentGroups ig = groups.isEmpty()
+                ? null
+                : new MarketProperties.InstrumentGroups(null, null, groups);
+        return new MarketProperties(
+                MarketProperties.Topology.SINGLE_PROCESS, null, null, null, null, null,
+                null, null, null, null, null, null,
+                rfq, null, null, null, null, null, null, null,
+                instruments.isEmpty() ? null : instruments,
+                null, null, null, ig, null);
+    }
+}

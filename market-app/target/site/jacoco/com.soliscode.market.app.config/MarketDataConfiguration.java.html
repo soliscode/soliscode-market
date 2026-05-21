@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketDataConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">MarketDataConfiguration.java</span></div><h1>MarketDataConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+import org.jctools.queues.SpscArrayQueue;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.marketdata.BookChangeConsumer;
+import com.soliscode.market.marketdata.DepthCacheEntry;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.DepthCacheUpdater;
+import com.soliscode.market.marketdata.FieldGroup;
+import com.soliscode.market.marketdata.MarketDataFIXAcceptor;
+import com.soliscode.market.marketdata.MarketDataLeaseHolder;
+import com.soliscode.market.marketdata.MarketDataStandbyLagMonitor;
+import com.soliscode.market.marketdata.MatchingEventBroker;
+import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+import com.soliscode.market.marketdata.spi.MdSbeEventDispatcher;
+import com.soliscode.market.matching.BookChangedBuffer;
+import com.soliscode.market.matching.BookChangedBufferPool;
+
+/// Wires the market data broadcast layer beans for Topology A (single
+/// process) and the standby leg of B/C.
+///
+/// T-0110: the F-026 substrate (`IoDispatcher`, `IoThread`,
+/// `SubscriptionRegistry`, `DeltaEncoder`, `SnapshotEncoder`,
+/// `QfjSubscriberSender`, writability probes, `MarketDataAcceptor`,
+/// `MarketDataHandoffGate`, `SnapshotPublisher`) was deleted; this
+/// configuration now wires only the `MatchingEventBroker` →
+/// `MdFixAcceptorBridge` plugin pipeline.
+@Configuration
+@Profile({&quot;market-data-primary&quot;, &quot;market-data-standby&quot;})
+public class MarketDataConfiguration {
+
+    /// Creates market data configuration.
+<span class="nc" id="L48">    public MarketDataConfiguration() {}</span>
+
+    /// Creates the lease holder for market data leadership.
+    @Bean
+    public MarketDataLeaseHolder marketDataLeaseHolder(
+            final @Qualifier(&quot;marketDataLeaseManager&quot;) LeaseManager leaseManager) {
+<span class="nc" id="L54">        return new MarketDataLeaseHolder(leaseManager);</span>
+    }
+
+    /// Creates the depth cache store and registers all instruments.
+    @Bean
+    public DepthCacheStore depthCacheStore(final MarketProperties props) {
+<span class="nc bnc" id="L60" title="All 2 branches missed.">        int instrumentCount = props.instruments() != null ? props.instruments().size() : 0;</span>
+<span class="nc" id="L61">        var store = new DepthCacheStore(instrumentCount);</span>
+<span class="nc" id="L62">        Set&lt;FieldGroup&gt; enabledGroups = resolveFieldGroups(props);</span>
+<span class="nc bnc" id="L63" title="All 2 branches missed.">        int depth = props.marketData() != null ? props.marketData().depth() : 10;</span>
+
+<span class="nc bnc" id="L65" title="All 2 branches missed.">        if (props.instruments() != null) {</span>
+<span class="nc bnc" id="L66" title="All 2 branches missed.">            for (var instrument : props.instruments()) {</span>
+<span class="nc" id="L67">                store.register(</span>
+<span class="nc" id="L68">                        instrument.id(),</span>
+<span class="nc" id="L69">                        new DepthCacheEntry(depth, instrument.symbol(), enabledGroups));</span>
+<span class="nc" id="L70">            }</span>
+        }
+<span class="nc" id="L72">        return store;</span>
+    }
+
+    /// T-0110/T-0111 `MatchingEventBroker` bean. Listener order:
+    /// `DepthCacheUpdater` first (subsequent listeners see fresh cache
+    /// state), then `MdFixAcceptorBridge` (F-038 FIX MD), then
+    /// `MdSbeEventDispatcher` (F-037 SBE — when present).
+    @Bean
+    public MatchingEventBroker matchingEventBroker(
+            final DepthCacheStore depthCacheStore,
+            final MdFixAcceptorBridge mdFixBridge,
+            final @Autowired(required = false) MdSbeEventDispatcher mdSbeEventDispatcher) {
+<span class="nc" id="L84">        final MatchingEventBroker broker = new MatchingEventBroker();</span>
+<span class="nc" id="L85">        broker.register(new DepthCacheUpdater(depthCacheStore));</span>
+<span class="nc" id="L86">        broker.register(mdFixBridge);</span>
+<span class="nc bnc" id="L87" title="All 2 branches missed.">        if (mdSbeEventDispatcher != null) {</span>
+<span class="nc" id="L88">            broker.register(mdSbeEventDispatcher);</span>
+        }
+<span class="nc" id="L90">        return broker;</span>
+    }
+
+    /// T-0111 `BookChangeConsumer`. Recycles pooled buffers + observability
+    /// sink + lag monitor; the matching thread drives the broker directly
+    /// via `InstrumentProcessor`'s `matchingEventListener` slot.
+    @Bean
+    public BookChangeConsumer bookChangeConsumer(
+            final DepthCacheStore depthCacheStore) {
+<span class="nc" id="L99">        Supplier&lt;BookChanged&gt; bookChangedSource = () -&gt; null;</span>
+<span class="nc" id="L100">        Consumer&lt;Object&gt; bufferReleaser = obj -&gt; {</span>
+<span class="nc bnc" id="L101" title="All 2 branches missed.">            if (obj instanceof BookChangedBuffer) {</span>
+                // Pool is managed by InstrumentProcessor; no-op here.
+            }
+<span class="nc" id="L104">        };</span>
+<span class="nc" id="L105">        return new BookChangeConsumer(</span>
+                depthCacheStore,
+                bookChangedSource,
+                bufferReleaser,
+                /*sinkQueue=*/null,
+                /*lagMonitor=*/null);
+    }
+
+    /// Starts the BookChangeConsumer on a dedicated daemon thread.
+    @Bean
+    public Thread bookChangeConsumerThread(final BookChangeConsumer bookChangeConsumer) {
+<span class="nc" id="L116">        Thread thread = new Thread(bookChangeConsumer::run, &quot;book-change-consumer&quot;);</span>
+<span class="nc" id="L117">        thread.setDaemon(true);</span>
+<span class="nc" id="L118">        thread.start();</span>
+<span class="nc" id="L119">        return thread;</span>
+    }
+
+    /// Topology B/C only: monitors standby lag against the primary's BookChanged stream.
+    @Bean
+    @Profile({&quot;topology-b&quot;, &quot;topology-c&quot;, &quot;restart-test&quot;})
+    public MarketDataStandbyLagMonitor marketDataStandbyLagMonitor() {
+<span class="nc" id="L126">        long lagAlertThreshold = 10_000L;</span>
+<span class="nc" id="L127">        return new MarketDataStandbyLagMonitor(() -&gt; 0L, lagAlertThreshold);</span>
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+
+    /// Creates the FIX acceptor for market data sessions.
+    @Bean(initMethod = &quot;start&quot;, destroyMethod = &quot;stop&quot;)
+    public MarketDataFIXAcceptor marketDataFIXAcceptor(
+            final DepthCacheStore depthCacheStore,
+            final MdFixAcceptorBridge mdFixBridge,
+            final @Autowired(required = false)
+            SpscArrayQueue&lt;BookChangedBuffer&gt; bookChangedQueue,
+            final @Autowired(required = false)
+            BookChangedBufferPool bookChangedPool,
+            final MarketDataLeaseHolder marketDataLeaseHolder,
+            final MarketProperties properties) {
+<span class="nc" id="L145">        List&lt;MarketDataFIXAcceptor.SessionEntry&gt; sessions =</span>
+<span class="nc" id="L146">                properties.allSessions().stream()</span>
+<span class="nc" id="L147">                        .filter(s -&gt; &quot;MARKET_DATA&quot;.equalsIgnoreCase(s.sessionType()))</span>
+<span class="nc" id="L148">                        .map(s -&gt; new MarketDataFIXAcceptor.SessionEntry(</span>
+<span class="nc" id="L149">                                Objects.requireNonNull(s.senderCompId()),</span>
+<span class="nc" id="L150">                                s.targetCompId()))</span>
+<span class="nc" id="L151">                        .toList();</span>
+
+        MarketProperties.MarketData.Incremental inc =
+<span class="nc bnc" id="L154" title="All 2 branches missed.">                properties.marketData() != null</span>
+<span class="nc bnc" id="L155" title="All 2 branches missed.">                        &amp;&amp; properties.marketData().incremental() != null</span>
+<span class="nc" id="L156">                ? properties.marketData().incremental()</span>
+<span class="nc" id="L157">                : null;</span>
+<span class="nc bnc" id="L158" title="All 4 branches missed.">        boolean incrementalEnabled = inc != null &amp;&amp; inc.enabled();</span>
+
+        Integer maxSubscriptionsPerSession =
+<span class="nc bnc" id="L161" title="All 2 branches missed.">                properties.marketData() != null</span>
+<span class="nc" id="L162">                        ? properties.marketData().maxSubscriptionsPerSession()</span>
+<span class="nc" id="L163">                        : null;</span>
+        Integer maxSymbolsPerRequest =
+<span class="nc bnc" id="L165" title="All 2 branches missed.">                properties.marketData() != null</span>
+<span class="nc" id="L166">                        ? properties.marketData().maxSymbolsPerRequest()</span>
+<span class="nc" id="L167">                        : null;</span>
+
+        // bookChangedQueue + pool are unused now that BookChanged drains
+        // through the broker via BookChangeConsumer; arguments are kept so
+        // existing test wiring continues to autowire without changes.
+<span class="nc bnc" id="L172" title="All 4 branches missed.">        if (bookChangedQueue != null &amp;&amp; bookChangedPool == null) {</span>
+<span class="nc" id="L173">            throw new IllegalStateException(</span>
+                    &quot;bookChangedQueue requires bookChangedPool&quot;);
+        }
+
+<span class="nc" id="L177">        return new MarketDataFIXAcceptor(</span>
+                depthCacheStore,
+                mdFixBridge,
+                incrementalEnabled,
+                maxSubscriptionsPerSession,
+                maxSymbolsPerRequest,
+                marketDataLeaseHolder,
+<span class="nc" id="L184">                properties.marketData().port(),</span>
+                sessions);
+    }
+
+    private Set&lt;FieldGroup&gt; resolveFieldGroups(final MarketProperties props) {
+<span class="nc bnc" id="L189" title="All 4 branches missed.">        if (props.marketData() == null || props.marketData().fields() == null</span>
+<span class="nc bnc" id="L190" title="All 2 branches missed.">                || props.marketData().fields().isEmpty()) {</span>
+<span class="nc" id="L191">            return EnumSet.of(FieldGroup.DEPTH);</span>
+        }
+<span class="nc" id="L193">        Set&lt;FieldGroup&gt; groups = EnumSet.copyOf(props.marketData().fields());</span>
+<span class="nc" id="L194">        groups.add(FieldGroup.DEPTH);</span>
+<span class="nc" id="L195">        return groups;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

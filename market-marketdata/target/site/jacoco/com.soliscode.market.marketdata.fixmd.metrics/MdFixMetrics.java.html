@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MdFixMetrics.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.fixmd.metrics</a> &gt; <span class="el_source">MdFixMetrics.java</span></div><h1>MdFixMetrics.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata.fixmd.metrics;
+
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.ToDoubleFunction;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tags;
+
+
+/// Per-plugin and venue-wide Micrometer metrics holder for the F-038 FIX market-data
+/// plugin subsystem.
+///
+/// Counter and gauge handles are created lazily per `formatId` and cached so the hot
+/// path performs a single map lookup. Counter increments themselves are allocation-free.
+public final class MdFixMetrics {
+
+    public static final String COUNTER_ERRORS = &quot;md.fix.plugin.errors.total&quot;;
+    public static final String COUNTER_DEGRADED = &quot;md.fix.plugin.degraded.total&quot;;
+    public static final String COUNTER_MISSED_FRAMES = &quot;md.fix.plugin.missed-frames.total&quot;;
+    public static final String GAUGE_SUBSCRIPTIONS_ACTIVE = &quot;md.fix.subscriptions.active&quot;;
+
+    private final MeterRegistry registry;
+
+<span class="fc" id="L27">    public MdFixMetrics(final MeterRegistry meterRegistry) {</span>
+<span class="fc" id="L28">        this.registry = Objects.requireNonNull(meterRegistry, &quot;meterRegistry&quot;);</span>
+<span class="fc" id="L29">    }</span>
+
+    /// Returns the per-plugin error counter.
+    ///
+    /// @param formatId      the plugin's `formatId`
+    /// @param schemaVersion the plugin's `schemaVersion`
+    /// @return a `Counter` that increments allocation-free
+    public Counter errorsCounter(final String formatId, final int schemaVersion) {
+<span class="fc" id="L37">        return Counter.builder(COUNTER_ERRORS)</span>
+<span class="fc" id="L38">                .tags(tagsFor(formatId, schemaVersion))</span>
+<span class="fc" id="L39">                .register(registry);</span>
+    }
+
+    /// Returns the per-plugin degraded-event counter.
+    ///
+    /// @param formatId      the plugin's `formatId`
+    /// @param schemaVersion the plugin's `schemaVersion`
+    /// @return a `Counter`
+    public Counter degradedCounter(final String formatId, final int schemaVersion) {
+<span class="fc" id="L48">        return Counter.builder(COUNTER_DEGRADED)</span>
+<span class="fc" id="L49">                .tags(tagsFor(formatId, schemaVersion))</span>
+<span class="fc" id="L50">                .register(registry);</span>
+    }
+
+    /// Returns the per-plugin missed-frames counter (incremented when an
+    /// `SpscArrayQueue&lt;FrameSlot&gt;.offer(...)` returns `false`).
+    ///
+    /// @param formatId      the plugin's `formatId`
+    /// @param schemaVersion the plugin's `schemaVersion`
+    /// @return a `Counter`
+    public Counter missedFramesCounter(final String formatId, final int schemaVersion) {
+<span class="fc" id="L60">        return Counter.builder(COUNTER_MISSED_FRAMES)</span>
+<span class="fc" id="L61">                .tags(tagsFor(formatId, schemaVersion))</span>
+<span class="fc" id="L62">                .register(registry);</span>
+    }
+
+    /// Registers a venue-wide gauge tracking the number of active subscriptions.
+    /// The gauge backing value is held in the caller-provided `AtomicLong` so the
+    /// caller may update it on subscribe / unsubscribe without going through this
+    /// class.
+    ///
+    /// @param activeSubscriptions backing counter; non-null
+    public void registerActiveSubscriptionsGauge(final AtomicLong activeSubscriptions) {
+<span class="nc" id="L72">        Objects.requireNonNull(activeSubscriptions, &quot;activeSubscriptions&quot;);</span>
+<span class="nc" id="L73">        final ToDoubleFunction&lt;AtomicLong&gt; reader = AtomicLong::doubleValue;</span>
+<span class="nc" id="L74">        Gauge.builder(GAUGE_SUBSCRIPTIONS_ACTIVE, activeSubscriptions, reader)</span>
+<span class="nc" id="L75">                .register(registry);</span>
+<span class="nc" id="L76">    }</span>
+
+    private static Tags tagsFor(final String formatId, final int schemaVersion) {
+<span class="fc" id="L79">        return Tags.of(&quot;formatId&quot;, formatId, &quot;schemaVersion&quot;, Integer.toString(schemaVersion));</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,379 @@
+package com.soliscode.market.systemtest;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.test.TopologyCRelaySystemTest;
+import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.OrderCancelReplaceRequestBuilder;
+
+import quickfix.Message;
+
+import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
+
+/// System tests for order cancel/replace (amend) via FIX wire.
+///
+/// Covers ST-008: cancel/replace price on a resting order,
+/// and replace on a fully filled order (rejected).
+class TopologyCOrderCancelReplaceSystemTest extends TopologyCRelaySystemTest {
+
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private FixTestClient client2;
+
+    /// ST-008: Submit buy 100@99, then cancel/replace to price=98.
+    /// Expect ExecType=Replaced ('5').
+    @Test
+    void cancelReplaceRestingOrder() {
+        String origId = UUID.randomUUID().toString().substring(0, 8);
+        String replaceId = UUID.randomUUID().toString().substring(0, 8);
+
+        Message nos = NewOrderSingleBuilder.create()
+                .clOrdId(origId)
+                .symbol("ADBE")
+                .side('1')
+                .orderType('2')
+                .quantity("100")
+                .price("99")
+                .build();
+
+        orderEntryClient.send(nos);
+        orderEntryClient.awaitExecReport(origId, TIMEOUT);
+
+        Message replace = OrderCancelReplaceRequestBuilder.create()
+                .origClOrdId(origId)
+                .clOrdId(replaceId)
+                .symbol("ADBE")
+                .side('1')
+                .orderType('2')
+                .quantity(new BigDecimal("100"))
+                .price(new BigDecimal("98"))
+                .build();
+
+        orderEntryClient.send(replace);
+        Message report = orderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
+
+        assertThat(report)
+                .hasExecType('5')
+                .hasClOrdId(replaceId)
+                .hasLeavesQty(new BigDecimal("100"))
+                .hasCumQty(BigDecimal.ZERO);
+    }
+
+    /// Replace on a fully filled order produces an OrderCancelReject.
+    @Test
+    void replaceOnFilledOrderRejected() {
+        client2 = additionalOrderEntryClient("CCLIENT2");
+
+        String buyId = UUID.randomUUID().toString().substring(0, 8);
+        String sellId = UUID.randomUUID().toString().substring(0, 8);
+        String replaceId = UUID.randomUUID().toString().substring(0, 8);
+
+        // CLIENT1 rests buy 100@100
+        Message buy = NewOrderSingleBuilder.create()
+                .clOrdId(buyId)
+                .symbol("ADBE")
+                .side('1')
+                .orderType('2')
+                .quantity("100")
+                .price("100")
+                .build();
+
+        orderEntryClient.send(buy);
+        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+
+        // CLIENT2 sells 100@100 -> full fill
+        Message sell = NewOrderSingleBuilder.create()
+                .clOrdId(sellId)
+                .symbol("ADBE")
+                .side('2')
+                .orderType('2')
+                .quantity("100")
+                .price("100")
+                .build();
+
+        client2.send(sell);
+
+        // Await trade on CLIENT1
+        orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+
+        // Now try to replace the fully filled order
+        Message replace = OrderCancelReplaceRequestBuilder.create()
+                .origClOrdId(buyId)
+                .clOrdId(replaceId)
+                .symbol("ADBE")
+                .side('1')
+                .orderType('2')
+                .quantity(new BigDecimal("100"))
+                .price(new BigDecimal("99"))
+                .build();
+
+        orderEntryClient.send(replace);
+        Message reject = orderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
+
+        org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
+    }
+
+    /// ST-200: Submit buy 200@100, partial fill 50, then cancel/replace price to 99.
+    /// The replace should preserve CumQty=50, LeavesQty=150, and update the price.
+    @Test
+    void cancelReplacePartiallyFilledOrder() {
+        client2 = additionalOrderEntryClient("CCLIENT2");
+
+        String origId = UUID.randomUUID().toString().substring(0, 8);
+        String sellId = UUID.randomUUID().toString().substring(0, 8);
+        String replaceId = UUID.randomUUID().toString().substring(0, 8);
+
+        // CLIENT1 rests buy 200@100
+        Message nos = NewOrderSingleBuilder.create()
+                .clOrdId(origId)
+                .symbol("ADBE")
+                .side('1')
+                .orderType('2')
+                .quantity("200")
+                .price("100")
+                .build();
+
+        orderEntryClient.send(nos);
+        Message ack = orderEntryClient.awaitExecReport(origId, TIMEOUT);
+        assertThat(ack).isNew();
+
+        // CLIENT2 sells 50@100 -> partial fill on CLIENT1
+        Message sell = NewOrderSingleBuilder.create()
+                .clOrdId(sellId)
+                .symbol("ADBE")
+                .side('2')
+                .orderType('2')
+                .quantity("50")
+                .price("100")
+                .build();
+
+        client2.send(sell);
+
+        // Await partial fill on CLIENT1
+        Message partialFill = orderEntryClient.awaitExecReportWithType(origId, 'F', TIMEOUT);
+        assertThat(partialFill).isFill()
+                .hasCumQty(new BigDecimal("50"))
+                .hasLeavesQty(new BigDecimal("150"));
+
+        // Cancel/replace to price=99, keeping OrderQty=200
+        Message replace = OrderCancelReplaceRequestBuilder.create()
+                .origClOrdId(origId)
+                .clOrdId(replaceId)
+                .symbol("ADBE")
+                .side('1')
+                .orderType('2')
+                .quantity(new BigDecimal("200"))
+                .price(new BigDecimal("99"))
+                .build();
+
+        orderEntryClient.send(replace);
+        Message report = orderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
+
+        assertThat(report)
+                .hasExecType('5')
+                .hasClOrdId(replaceId)
+                .hasCumQty(new BigDecimal("50"))
+                .hasLeavesQty(new BigDecimal("150"));
+    }
+
+    /// ST-201: Cancel/replace reducing OrderQty below CumQty is rejected.
+    /// CLIENT1 rests buy 200@100, CLIENT2 sells 100@100 -> partial fill (CumQty=100).
+    /// Attempt to reduce OrderQty to 50 (below CumQty) produces OrderCancelReject.
+    @Test
+    void cancelReplaceReduceQtyBelowCumQtyRejected() {
+        client2 = additionalOrderEntryClient("CCLIENT2");
+
+        String buyId = UUID.randomUUID().toString().substring(0, 8);
+        String sellId = UUID.randomUUID().toString().substring(0, 8);
+        String replaceId = UUID.randomUUID().toString().substring(0, 8);
+
+        // CLIENT1 rests buy 200@100
+        Message buy = NewOrderSingleBuilder.create()
+                .clOrdId(buyId)
+                .symbol("ADBE")
+                .side('1')
+                .orderType('2')
+                .quantity("200")
+                .price("100")
+                .build();
+
+        orderEntryClient.send(buy);
+        Message ack = orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        assertThat(ack).isNew();
+
+        // CLIENT2 sells 100@100 -> partial fill on CLIENT1 (CumQty=100, LeavesQty=100)
+        Message sell = NewOrderSingleBuilder.create()
+                .clOrdId(sellId)
+                .symbol("ADBE")
+                .side('2')
+                .orderType('2')
+                .quantity("100")
+                .price("100")
+                .build();
+
+        client2.send(sell);
+
+        Message partialFill = orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        assertThat(partialFill).isFill()
+                .hasCumQty(new BigDecimal("100"))
+                .hasLeavesQty(new BigDecimal("100"));
+
+        // Attempt cancel/replace reducing OrderQty to 50 (below CumQty=100)
+        Message replace = OrderCancelReplaceRequestBuilder.create()
+                .origClOrdId(buyId)
+                .clOrdId(replaceId)
+                .symbol("ADBE")
+                .side('1')
+                .orderType('2')
+                .quantity(new BigDecimal("50"))
+                .price(new BigDecimal("100"))
+                .build();
+
+        orderEntryClient.send(replace);
+        Message reject = orderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
+
+        org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
+    }
+
+    /// ST-203: Cancel/replace whose new price crosses the opposite book sweeps
+    /// the resting liquidity and produces fills. Drives the engine
+    /// processCancelReplace path with intermediate FILL events plus a final
+    /// REPLACE event.
+    ///
+    /// CLIENT2 rests sell 100@101. CLIENT1 rests buy 100@100. CLIENT1
+    /// cancel/replaces upward to 101. The replacement crosses, fully fills
+    /// against CLIENT2's resting sell, and the replacement order completes.
+    @Test
+    void cancelReplacePriceUp_crossesBookAndFills() {
+        client2 = additionalOrderEntryClient("CCLIENT2");
+
+        String sellId = UUID.randomUUID().toString().substring(0, 8);
+        String buyId  = UUID.randomUUID().toString().substring(0, 8);
+        String replaceId = UUID.randomUUID().toString().substring(0, 8);
+
+        // CLIENT2 rests sell 100@101
+        Message sell = NewOrderSingleBuilder.create()
+                .clOrdId(sellId)
+                .symbol("ADBE")
+                .side('2')
+                .orderType('2')
+                .quantity("100")
+                .price("101")
+                .build();
+        client2.send(sell);
+        assertThat(client2.awaitExecReport(sellId, TIMEOUT)).isNew();
+
+        // CLIENT1 rests buy 100@100
+        Message buy = NewOrderSingleBuilder.create()
+                .clOrdId(buyId)
+                .symbol("ADBE")
+                .side('1')
+                .orderType('2')
+                .quantity("100")
+                .price("100")
+                .build();
+        orderEntryClient.send(buy);
+        assertThat(orderEntryClient.awaitExecReport(buyId, TIMEOUT)).isNew();
+
+        // Cancel/replace the buy upward to 101 — crosses the resting sell
+        Message replace = OrderCancelReplaceRequestBuilder.create()
+                .origClOrdId(buyId)
+                .clOrdId(replaceId)
+                .symbol("ADBE")
+                .side('1')
+                .orderType('2')
+                .quantity(new BigDecimal("100"))
+                .price(new BigDecimal("101"))
+                .build();
+        orderEntryClient.send(replace);
+
+        // Expect a fill event for the replacement (cumQty=100, leavesQty=0)
+        Message fill = orderEntryClient.awaitExecReportWithType(replaceId, 'F', TIMEOUT);
+        assertThat(fill)
+                .isFill()
+                .hasClOrdId(replaceId)
+                .hasFillQty(new BigDecimal("100"))
+                .hasFillPrice(new BigDecimal("101"))
+                .hasCumQty(new BigDecimal("100"))
+                .hasLeavesQty(BigDecimal.ZERO);
+    }
+
+    /// ST-204: Cancel/replace that flips the side is rejected at the session
+    /// layer (FIXTranslator). Side is immutable on cancel/replace.
+    @Test
+    void cancelReplaceSideChange_rejected() {
+        String origId = UUID.randomUUID().toString().substring(0, 8);
+        String replaceId = UUID.randomUUID().toString().substring(0, 8);
+
+        // Rest a buy
+        Message nos = NewOrderSingleBuilder.create()
+                .clOrdId(origId)
+                .symbol("ADBE")
+                .side('1')
+                .orderType('2')
+                .quantity("100")
+                .price("100")
+                .build();
+
+        orderEntryClient.send(nos);
+        assertThat(orderEntryClient.awaitExecReport(origId, TIMEOUT)).isNew();
+
+        // Replace with side = SELL
+        Message replace = OrderCancelReplaceRequestBuilder.create()
+                .origClOrdId(origId)
+                .clOrdId(replaceId)
+                .symbol("ADBE")
+                .side('2')              // SELL — flip side
+                .orderType('2')
+                .quantity(new BigDecimal("100"))
+                .price(new BigDecimal("100"))
+                .build();
+
+        orderEntryClient.send(replace);
+        Message reject = orderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
+
+        org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
+    }
+
+    /// ST-202: Cancel/replace changing OrdType is rejected.
+    /// OrdType is immutable on cancel/replace requests.
+    @Test
+    void cancelReplaceChangingOrdTypeRejected() {
+        String origId = UUID.randomUUID().toString().substring(0, 8);
+        String replaceId = UUID.randomUUID().toString().substring(0, 8);
+
+        // CLIENT1 rests buy limit 100@100
+        Message nos = NewOrderSingleBuilder.create()
+                .clOrdId(origId)
+                .symbol("ADBE")
+                .side('1')
+                .orderType('2')
+                .quantity("100")
+                .price("100")
+                .build();
+
+        orderEntryClient.send(nos);
+        Message ack = orderEntryClient.awaitExecReport(origId, TIMEOUT);
+        assertThat(ack).isNew();
+
+        // Attempt cancel/replace changing OrdType from Limit('2') to Market('1')
+        Message replace = OrderCancelReplaceRequestBuilder.create()
+                .origClOrdId(origId)
+                .clOrdId(replaceId)
+                .symbol("ADBE")
+                .side('1')
+                .orderType('1')
+                .quantity(new BigDecimal("100"))
+                .price(new BigDecimal("100"))
+                .build();
+
+        orderEntryClient.send(replace);
+        Message reject = orderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
+
+        org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
+    }
+}

@@ -1,0 +1,117 @@
+package com.soliscode.market.admin.config;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.TextNode;
+
+/// Coerces a Jackson `JsonNode` into the runtime value type declared by
+/// a `ConfigKey<?>`. Feature 031 Phase 2.
+///
+/// Supported target types:
+/// - `Long` / `long` — from `LongNode`, `IntNode`, or a numeric text node
+/// - `Integer` / `int` — from `IntNode` or a numeric text node
+/// - `Boolean` / `boolean` — from `BooleanNode` or a text node `"true"`/`"false"`
+/// - `String` — from any text node
+/// - `Enum<E>` — from a text node matching an enum constant's `name()`
+///
+/// Every conversion that fails — missing node, wrong JSON shape, out of
+/// range, unknown enum constant — throws `IllegalArgumentException`.
+public final class JsonValueCoercer {
+
+    private JsonValueCoercer() {}
+
+    /// Parses a JSON node into a value of the given type.
+    ///
+    /// @param type the target runtime type
+    /// @param node the JSON node (non-null)
+    /// @return the coerced value
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static Object coerce(final Class<?> type, final JsonNode node) {
+        if (node == null || node.isNull()) {
+            throw new IllegalArgumentException(
+                    "value must not be null for type " + type.getSimpleName());
+        }
+        if (type == Long.class || type == long.class) {
+            if (node.canConvertToLong()) {
+                return node.asLong();
+            }
+            if (node.isTextual()) {
+                try {
+                    return Long.parseLong(node.asText());
+                } catch (NumberFormatException e) {
+                    throw new IllegalArgumentException(
+                            "expected long, got text '" + node.asText() + "'");
+                }
+            }
+            throw new IllegalArgumentException(
+                    "expected long, got JSON node of type " + node.getNodeType());
+        }
+        if (type == Integer.class || type == int.class) {
+            if (node.canConvertToInt()) {
+                return node.asInt();
+            }
+            if (node.isTextual()) {
+                try {
+                    return Integer.parseInt(node.asText());
+                } catch (NumberFormatException e) {
+                    throw new IllegalArgumentException(
+                            "expected int, got text '" + node.asText() + "'");
+                }
+            }
+            throw new IllegalArgumentException(
+                    "expected int, got JSON node of type " + node.getNodeType());
+        }
+        if (type == Boolean.class || type == boolean.class) {
+            if (node.isBoolean()) {
+                return node.asBoolean();
+            }
+            if (node.isTextual()) {
+                String text = node.asText();
+                if ("true".equalsIgnoreCase(text) || "1".equals(text)) {
+                    return true;
+                }
+                if ("false".equalsIgnoreCase(text) || "0".equals(text)) {
+                    return false;
+                }
+                throw new IllegalArgumentException(
+                        "expected boolean, got text '" + text + "'");
+            }
+            throw new IllegalArgumentException(
+                    "expected boolean, got JSON node of type " + node.getNodeType());
+        }
+        if (type == String.class) {
+            if (node.isTextual()) {
+                return node.asText();
+            }
+            throw new IllegalArgumentException(
+                    "expected string, got JSON node of type " + node.getNodeType());
+        }
+        if (Enum.class.isAssignableFrom(type)) {
+            if (!node.isTextual()) {
+                throw new IllegalArgumentException(
+                        "expected enum-string, got JSON node of type "
+                                + node.getNodeType());
+            }
+            try {
+                return Enum.valueOf((Class<Enum>) type.asSubclass(Enum.class),
+                        node.asText());
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException(
+                        "unknown enum constant '" + node.asText()
+                                + "' for type " + type.getSimpleName());
+            }
+        }
+        throw new IllegalArgumentException(
+                "unsupported ConfigKey type: " + type.getName());
+    }
+
+    /// Parses a plain string (from FIX or other non-JSON sources) into a value
+    /// of the given type. Delegates to `coerce` via a synthetic text `JsonNode`.
+    ///
+    /// @param type  the target runtime type
+    /// @param value the string to parse (non-null)
+    /// @return the coerced value
+    public static Object coerceFromString(final Class<?> type, final String value) {
+        TextNode node = TextNode.valueOf(value);
+        return coerce(type, node);
+    }
+}

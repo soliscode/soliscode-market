@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>TradingScheduleConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">TradingScheduleConfiguration.java</span></div><h1>TradingScheduleConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.time.Clock;
+import java.time.ZoneId;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.session.DailyVolumeStore;
+import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.session.SessionTradingStateCache;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+
+/// Wires the `TradingScheduler` bean.
+///
+/// As of Feature 035 the scheduler is fully time-driven: per-instrument
+/// schedule resolved from `market.instruments[*].schedule` (with
+/// `Schedule.equityDefaults()` fallback), bound to the venue zone
+/// derived from `market.trading-schedule.timezone`, and fed by either
+/// the system `Clock` (production) or an injected `Clock` (tests).
+@Configuration
+@Profile(&quot;admin-active&quot;)
+public class TradingScheduleConfiguration {
+
+    /// Creates trading schedule configuration.
+<span class="nc" id="L38">    public TradingScheduleConfiguration() {}</span>
+
+    /// Creates the trading scheduler.
+    ///
+    /// @param matchingTransport matching transport
+    /// @param sessionTradingStateCache session trading state cache
+    /// @param orderContextStore order context store
+    /// @param dailyVolumeStore daily volume store
+    /// @param props market properties
+    /// @param injectedClock optional clock override (test harnesses);
+    ///        falls back to `Clock.systemUTC()` when absent
+    /// @return trading scheduler
+    @Bean(initMethod = &quot;start&quot;, destroyMethod = &quot;stop&quot;)
+    public TradingScheduler tradingScheduler(
+            final Transport&lt;MatchingCommand, MatchingEvent&gt; matchingTransport,
+            final SessionTradingStateCache sessionTradingStateCache,
+            final OrderContextStore orderContextStore,
+            final DailyVolumeStore dailyVolumeStore,
+            final MarketProperties props,
+            final @Autowired(required = false) @Nullable Clock injectedClock,
+            // T-0091 Phase C-3: optional admin broadcast for market-state
+            // commands. Absent in Topology A and any deploy where the
+            // admin broadcast channel isn't wired; market-state publishes
+            // become no-ops in that case.
+            final @Autowired(required = false) @Nullable AdminBroadcastChannel adminBroadcastChannel,
+            // T-0091 Phase C-7: bootstrap MARKET_STATE_OPEN at start().
+            // Set true by the multi-process integration test overlay so
+            // the session JVM accepts FIX logons without waiting for the
+            // venue's scheduled opening time. Default false — production
+            // relies on schedule-driven firing.
+            final @Value(&quot;${market.trading-scheduler.publish-market-open-on-start:false}&quot;)
+            boolean publishMarketOpenOnStart) {
+<span class="nc bnc" id="L70" title="All 2 branches missed.">        List&lt;Integer&gt; instrumentIds = props.instruments() != null</span>
+<span class="nc" id="L71">                ? props.instruments().stream()</span>
+<span class="nc" id="L72">                        .map(MarketProperties.InstrumentConfig::id)</span>
+<span class="nc" id="L73">                        .collect(Collectors.toList())</span>
+<span class="nc" id="L74">                : List.of();</span>
+
+<span class="nc" id="L76">        Map&lt;Integer, MarketProperties.InstrumentConfig.Schedule&gt; schedules = new LinkedHashMap&lt;&gt;();</span>
+<span class="nc bnc" id="L77" title="All 2 branches missed.">        if (props.instruments() != null) {</span>
+<span class="nc bnc" id="L78" title="All 2 branches missed.">            for (MarketProperties.InstrumentConfig cfg : props.instruments()) {</span>
+<span class="nc" id="L79">                schedules.put(cfg.id(), cfg.scheduleOrDefault());</span>
+<span class="nc" id="L80">            }</span>
+        }
+
+        ZoneId zoneId;
+<span class="nc bnc" id="L84" title="All 4 branches missed.">        if (props.tradingSchedule() != null &amp;&amp; props.tradingSchedule().timezone() != null) {</span>
+<span class="nc" id="L85">            zoneId = ZoneId.of(props.tradingSchedule().timezone());</span>
+        } else {
+<span class="nc" id="L87">            zoneId = ZoneId.of(&quot;UTC&quot;);</span>
+        }
+<span class="nc bnc" id="L89" title="All 2 branches missed.">        Clock clock = injectedClock != null ? injectedClock : Clock.system(zoneId);</span>
+
+<span class="nc" id="L91">        TradingScheduler scheduler = new TradingScheduler(</span>
+                matchingTransport, sessionTradingStateCache, instrumentIds,
+                orderContextStore, dailyVolumeStore,
+                schedules, zoneId, clock,
+                adminBroadcastChannel);
+<span class="nc" id="L96">        scheduler.setPublishMarketOpenOnStart(publishMarketOpenOnStart);</span>
+<span class="nc" id="L97">        return scheduler;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

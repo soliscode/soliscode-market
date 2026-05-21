@@ -1,0 +1,375 @@
+package com.soliscode.market.systemtest;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.test.SharedPortAllocator;
+import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+
+import quickfix.Message;
+
+import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
+
+/// T-0091's smoke: prove the Phase B+C per-role JVM decomposition works
+/// end-to-end at the application layer. Spawns three real subprocess
+/// JVMs sharing two Chronicle Queue transports:
+///
+/// ```
+///                  /transport/matching/   (B-3)
+///   matching-primary ◄─────────────► session-active ◄── FIX client
+///                                      ▲
+///                                      │ /transport/admin/   (C-6)
+///   admin-active ─── publishes ────────┘
+///   (publishes MARKET_STATE_OPEN at boot via the C-7 bootstrap flag)
+/// ```
+///
+/// The order travels: FIX client → session JVM → matching channel (Chronicle) →
+/// matching JVM → reverse path → FIX client. The market opens because admin-active
+/// publishes `MARKET_STATE_OPEN` at boot via the admin broadcast channel
+/// (Chronicle), session-active's `MarketStateAdminBroadcastConsumer` applies it
+/// to `MarketStateManager.open()`, then FIX logons + orders are accepted.
+@Tag("system")
+class TopologyBMultiProcessSystemTest {
+
+    private static final Duration BOOT_TIMEOUT = Duration.ofSeconds(60);
+    private static final Duration BOOT_POLL = Duration.ofMillis(200);
+    private static final Duration FIX_LOGON_TIMEOUT = Duration.ofSeconds(15);
+    private static final Duration EXEC_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration SIGTERM_GRACE = Duration.ofSeconds(8);
+
+    private static final List<String> JVM_FLAGS = List.of(
+        "--enable-preview",
+        "--sun-misc-unsafe-memory-access=allow",
+        "-XX:+EnableDynamicAgentLoading",
+        "-Xshare:off",
+        "--add-exports", "java.base/jdk.internal.ref=ALL-UNNAMED",
+        "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED",
+        "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED",
+        "--add-opens", "java.base/java.lang.reflect=ALL-UNNAMED",
+        "--add-opens", "java.base/java.lang=ALL-UNNAMED");
+
+    /// **Stable** working directory under `/tmp/topology-b-multi-process` (not
+    /// `@TempDir`) so the per-role logs survive a failure for post-mortem.
+    /// Each run wipes and re-creates.
+    Path workDir = Path.of("/tmp/topology-b-multi-process");
+
+    private Path marketAppJar;
+    private Path overlayPath;
+    private Path matchingChronicleDir;
+    private Path adminChronicleDir;
+    private int orderEntryPort;
+    private int marketDataPort;
+    private SpawnedProcess matchingProc;
+    private SpawnedProcess sessionProc;
+    private SpawnedProcess adminProc;
+    private FixTestClient fixClient;
+
+    @BeforeEach
+    void resolveJarAndPorts() throws IOException {
+        // Clean and recreate the stable work dir.
+        if (Files.exists(workDir)) {
+            try (var paths = Files.walk(workDir)) {
+                paths.sorted(java.util.Comparator.reverseOrder())
+                    .forEach(p -> {
+                        try {
+                            Files.delete(p);
+                        } catch (IOException ignored) {
+                            // best-effort cleanup
+                        }
+                    });
+            }
+        }
+        Files.createDirectories(workDir);
+
+        marketAppJar = locateMarketAppBootJar();
+        orderEntryPort = SharedPortAllocator.allocate();
+        marketDataPort = SharedPortAllocator.allocate();
+        matchingChronicleDir = workDir.resolve("matching");
+        adminChronicleDir = workDir.resolve("admin");
+        overlayPath = workDir.resolve("overlay.yml");
+    }
+
+    @AfterEach
+    void teardown() {
+        if (fixClient != null) {
+            try { fixClient.stop(); } catch (Exception ignored) { /* best effort */ }
+        }
+        stopProcess(sessionProc);
+        stopProcess(matchingProc);
+        stopProcess(adminProc);
+    }
+
+    @Test
+    void newOrder_round_trips_through_chronicle_queue_in_three_jvm_topology() throws Exception {
+        writeOverlay();
+
+        // Spawn order: matching first (it's the consumer end of the commands queue),
+        // then admin (so its MARKET_STATE_OPEN broadcast is ready by the time session
+        // attaches its tailer), then session.
+        matchingProc = spawnRole("matching-primary");
+        waitForBoot(matchingProc, "matching-primary");
+
+        adminProc = spawnRole("admin-active");
+        waitForBoot(adminProc, "admin-active");
+
+        sessionProc = spawnRole("session-active");
+        waitForBoot(sessionProc, "session-active");
+
+        // Session's admin-broadcast consumer is now polling. Admin-active's
+        // TradingScheduler published MARKET_STATE_OPEN at its `start()`. The
+        // consumer should apply it within a few hundred ms — but we don't
+        // probe `MarketStateManager` directly (it's in another JVM). Instead
+        // we let `awaitLogon` do the waiting: FIX logon only succeeds after
+        // the market gate is open.
+        fixClient = new FixTestClient(
+            FixTestClient.buildInitiatorSettings(orderEntryPort, "TESTOE1", "TESTMARKET"),
+            "TESTOE1", "TESTMARKET");
+        fixClient.start();
+        fixClient.awaitLogon(FIX_LOGON_TIMEOUT);
+
+        // Order travels:
+        //   FIX client → session JVM → matching ChronicleQueueTransport.send()
+        //     → on-disk commands queue
+        //     → matching JVM ChronicleQueueTransportMatchingSide.poll()
+        //     → matching engine processes
+        //     → matching JVM ChronicleQueueTransportMatchingSide.send(event)
+        //     → on-disk events queue
+        //     → session JVM ChronicleQueueTransport.poll()
+        //     → session translates to ExecutionReport
+        //     → FIX client receives
+        String clOrdId = "ord-" + System.nanoTime();
+        fixClient.send(NewOrderSingleBuilder.create()
+            .clOrdId(clOrdId)
+            .symbol("AAPL")
+            .side('1')
+            .orderType('2')
+            .quantity("100")
+            .price("100")
+            .build());
+
+        Message exec = fixClient.awaitExecReport(clOrdId, EXEC_TIMEOUT);
+        assertThat(exec).isNew();
+    }
+
+    // ---------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------
+
+    private static Path locateMarketAppBootJar() {
+        String prop = System.getProperty("market.app.boot.jar");
+        if (prop != null && !prop.isBlank()) {
+            return Path.of(prop);
+        }
+        Path candidate = Path.of("..", "market-app", "target",
+            "market-app-1.0-SNAPSHOT-boot.jar").toAbsolutePath().normalize();
+        if (!Files.exists(candidate)) {
+            throw new IllegalStateException(
+                "market-app-*-boot.jar not found at " + candidate
+                + " — run `mvn install -Djacoco.check.skip=true -DskipTests` "
+                + "from the repo root first (see CLAUDE.md memory).");
+        }
+        return candidate;
+    }
+
+    private void writeOverlay() throws IOException {
+        String yaml = """
+            market:
+              config: { source: YAML }
+              transport:
+                type: IN_PROCESS
+                inbound-queue-capacity: 4096
+                outbound-queue-capacity: 4096
+                matching-channel:
+                  type: CHRONICLE
+                  chronicle-path: %MATCHING_CHRONICLE%
+              admin:
+                enabled: false
+                broadcast-channel:
+                  type: CHRONICLE
+                  chronicle-path: %ADMIN_CHRONICLE%
+              trading-scheduler:
+                publish-market-open-on-start: true
+              matching:
+                thread-count: 1
+                order-state-pool-size: 1024
+                max-price-levels-per-instrument: 500
+                stop-cascade-depth-limit: 8
+                stop-trigger-mode: DEFERRED
+                stop-trigger-batch-size: 10
+              order-entry: { port: %OE_PORT% }
+              market-data: { port: %MD_PORT%, depth: 5, io-threads: 1 }
+              lease: { type: IN_MEMORY, ttl-seconds: 10, heartbeat-interval-seconds: 3 }
+              persistence: { enabled: false }
+              metrics: { enabled: false }
+              rate-limit: { enabled: false }
+              drop-copy: { enabled: false }
+              rfq: { enabled: false }
+              testing: { reset-enabled: false }
+              quiescence: { min-quiet-seconds: 1 }
+              risk:
+                max-net-long-position: 1000000
+                max-net-short-position: 1000000
+                max-gross-position: 2000000
+                max-daily-qty: 1000000
+                max-daily-notional: 10000000000000
+                max-open-exposure: 10000000000000
+                max-firm-open-exposure: 10000000000000
+                max-order-notional: 10000000000000
+              firms:
+                - name: "Test Firm"
+                  id: 1
+                  smp-enabled: false
+                  sessions:
+                    - target-comp-id: TESTOE1
+                      heartbeat-interval: 30
+                      cancel-on-disconnect: false
+                      allowed-instruments: "*"
+              sessions:
+                acceptor-comp-id: TESTMARKET
+                heartbeat-policy: SERVER_WINS
+                seq-num-reset-policy: CONTINUE
+                double-logon-policy: FORCE_LOGOUT_OLD
+                min-heartbeat-interval: 5
+                max-auth-failures: 5
+                auth-failure-window-seconds: 60
+                auth-lockout-seconds: 300
+                list:
+                  - target-comp-id: TESTMD1
+                    heartbeat-interval: 30
+                    cancel-on-disconnect: false
+                    session-type: MARKET_DATA
+              session:
+                store-type: MEMORY
+                reference-price: { store-type: NONE }
+              features:
+                order-types: [LIMIT]
+                time-in-force: [DAY]
+                sides: [BUY, SELL]
+                peg-types: []
+                exec-inst: []
+                mass-operations: []
+                quote-management: []
+                cross-and-multileg: []
+                post-trade: []
+                market-data: [SNAPSHOT]
+                pre-trade: []
+                session-layer: []
+                auxiliary-channels: []
+              instruments:
+                - id: 1
+                  symbol: AAPL
+                  tick-size: 1
+                  min-price: 1
+                  max-price: 1000000
+                  min-qty: 1
+                  max-qty: 1000000
+                  lot-size: 1
+                  shard: 0
+            spring:
+              autoconfigure:
+                exclude:
+                  - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+                  - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
+              main:
+                web-application-type: none
+                keep-alive: true
+            """
+            .replace("%MATCHING_CHRONICLE%", matchingChronicleDir.toAbsolutePath().toString())
+            .replace("%ADMIN_CHRONICLE%", adminChronicleDir.toAbsolutePath().toString())
+            .replace("%OE_PORT%", String.valueOf(orderEntryPort))
+            .replace("%MD_PORT%", String.valueOf(marketDataPort));
+        Files.writeString(overlayPath, yaml);
+    }
+
+    private SpawnedProcess spawnRole(final String roleProfile) throws IOException {
+        List<String> cmd = new ArrayList<>();
+        cmd.add(javaExecutable());
+        cmd.addAll(JVM_FLAGS);
+        cmd.add("-Dmarket.topology=ROLE_DRIVEN");
+        cmd.add("-jar");
+        cmd.add(marketAppJar.toString());
+        cmd.add("--spring.config.additional-location=file:" + overlayPath);
+        cmd.add("--spring.profiles.active=" + roleProfile);
+        Path logFile = workDir.resolve(roleProfile + ".log");
+        Files.write(logFile,
+            ("=== launch: " + String.join(" ", cmd) + "\n").getBytes(),
+            StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        Process p = new ProcessBuilder(cmd)
+            .redirectErrorStream(true)
+            .redirectOutput(ProcessBuilder.Redirect.appendTo(logFile.toFile()))
+            .start();
+        return new SpawnedProcess(roleProfile, p, logFile);
+    }
+
+    private static String javaExecutable() {
+        String javaHome = System.getProperty("java.home");
+        Path candidate = Path.of(javaHome, "bin", "java");
+        return Files.isExecutable(candidate) ? candidate.toString() : "java";
+    }
+
+    private static void waitForBoot(final SpawnedProcess p, final String label) throws Exception {
+        long deadline = System.nanoTime() + BOOT_TIMEOUT.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (!p.process.isAlive()) {
+                throw new AssertionError(
+                    label + " JVM exited before boot completed; log " + p.logFile + "\n"
+                    + "Last lines:\n" + tail(p.logFile, 40));
+            }
+            if (Files.exists(p.logFile)) {
+                String content = Files.readString(p.logFile);
+                if (content.contains("Started MarketApplication")) {
+                    return;
+                }
+                if (content.contains("APPLICATION FAILED TO START")) {
+                    throw new AssertionError(
+                        label + " JVM reported APPLICATION FAILED TO START; log " + p.logFile + "\n"
+                        + "Last lines:\n" + tail(p.logFile, 60));
+                }
+            }
+            LockSupport.parkNanos(BOOT_POLL.toNanos());
+        }
+        throw new AssertionError(
+            label + " JVM did not report boot within " + BOOT_TIMEOUT + "; log " + p.logFile + "\n"
+            + "Last lines:\n" + tail(p.logFile, 60));
+    }
+
+    private static String tail(final Path file, final int lines) {
+        try {
+            List<String> all = Files.readAllLines(file);
+            int from = Math.max(0, all.size() - lines);
+            return String.join("\n", all.subList(from, all.size()));
+        } catch (IOException e) {
+            return "(could not read log: " + e.getMessage() + ")";
+        }
+    }
+
+    private static void stopProcess(final SpawnedProcess p) {
+        if (p == null || !p.process.isAlive()) {
+            return;
+        }
+        p.process.destroy();
+        try {
+            if (!p.process.waitFor(SIGTERM_GRACE.toMillis(), TimeUnit.MILLISECONDS)) {
+                p.process.destroyForcibly();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            p.process.destroyForcibly();
+        }
+    }
+
+    private record SpawnedProcess(String label, Process process, Path logFile) {}
+}

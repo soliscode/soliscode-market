@@ -1,0 +1,269 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ManifestValidator.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.manifest</a> &gt; <span class="el_source">ManifestValidator.java</span></div><h1>ManifestValidator.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.manifest;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/// Validates [DeploymentManifest]s against ADR-027's per-topology rules
+/// (Rule TOP-1 in `requirements.md`).
+///
+/// Returns a [ValidationResult] enumerating all errors found, not the
+/// first one — so operators see the whole picture instead of iterating.
+///
+/// **What is validated**:
+///
+///   - Minimum host count per topology
+///   - Required roles per topology (e.g. Topology D requires
+///     `session-cold-spare` and `orchestrator-coordinator-standby`)
+///   - Forbidden role co-locations (e.g. ADR-025 — exactly one
+///     `session-active` per region)
+///   - Etcd quorum size (single node in B; 3 in C/D/E)
+///   - Host id uniqueness
+///
+/// **What is NOT validated**:
+///
+///   - Whether hosts are reachable (network concern, validated at deploy time)
+///   - Whether artefacts exist on disk (deploy-time concern)
+///   - Whether secrets are readable (deploy-time concern)
+<span class="fc" id="L29">public final class ManifestValidator {</span>
+
+    public ValidationResult validate(final DeploymentManifest m) {
+<span class="fc" id="L32">        List&lt;String&gt; errors = new ArrayList&lt;&gt;();</span>
+
+<span class="fc" id="L34">        validateHostIdUniqueness(m, errors);</span>
+<span class="fc" id="L35">        validateTopologyShape(m, errors);</span>
+<span class="fc" id="L36">        validateRoleCardinality(m, errors);</span>
+<span class="fc" id="L37">        validateEtcdQuorum(m, errors);</span>
+<span class="fc" id="L38">        validateNoForbiddenCoLocations(m, errors);</span>
+
+<span class="fc bfc" id="L40" title="All 2 branches covered.">        return errors.isEmpty() ? ValidationResult.ok()</span>
+<span class="fc" id="L41">            : ValidationResult.errors(errors);</span>
+    }
+
+    private static void validateHostIdUniqueness(final DeploymentManifest m,
+                                                  final List&lt;String&gt; errors) {
+<span class="fc" id="L46">        Set&lt;String&gt; seen = new HashSet&lt;&gt;();</span>
+<span class="fc bfc" id="L47" title="All 2 branches covered.">        for (HostSpec h : m.hosts()) {</span>
+<span class="fc bfc" id="L48" title="All 2 branches covered.">            if (!seen.add(h.id())) {</span>
+<span class="fc" id="L49">                errors.add(&quot;Duplicate host id: &quot; + h.id());</span>
+            }
+<span class="fc" id="L51">        }</span>
+<span class="fc" id="L52">    }</span>
+
+    private static void validateTopologyShape(final DeploymentManifest m, final List&lt;String&gt; errors) {
+<span class="fc" id="L55">        int hostCount = m.hosts().size();</span>
+<span class="pc bpc" id="L56" title="4 of 6 branches missed.">        switch (m.topology()) {</span>
+            case A -&gt; {
+<span class="nc bnc" id="L58" title="All 2 branches missed.">                if (hostCount != 1) {</span>
+<span class="nc" id="L59">                    errors.add(&quot;Topology A requires exactly 1 host (got &quot; + hostCount + &quot;)&quot;);</span>
+                }
+                // Topology A doesn't run the orchestrator at all; no role assertions.
+            }
+            case B -&gt; {
+<span class="pc bpc" id="L64" title="1 of 2 branches missed.">                if (hostCount != 1) {</span>
+<span class="fc" id="L65">                    errors.add(&quot;Topology B requires exactly 1 host (got &quot; + hostCount + &quot;)&quot;);</span>
+                }
+            }
+            case C -&gt; {
+<span class="nc bnc" id="L69" title="All 2 branches missed.">                if (hostCount != 2) {</span>
+<span class="nc" id="L70">                    errors.add(&quot;Topology C requires exactly 2 hosts (got &quot; + hostCount + &quot;)&quot;);</span>
+                }
+            }
+            case D -&gt; {
+<span class="pc bpc" id="L74" title="1 of 2 branches missed.">                if (hostCount != 3) {</span>
+<span class="nc" id="L75">                    errors.add(&quot;Topology D requires exactly 3 hosts (got &quot; + hostCount + &quot;)&quot;);</span>
+                }
+            }
+            case E -&gt; {
+<span class="nc bnc" id="L79" title="All 2 branches missed.">                if (hostCount &lt; 6) {</span>
+<span class="nc" id="L80">                    errors.add(&quot;Topology E requires at least 6 hosts (got &quot; + hostCount + &quot;)&quot;);</span>
+                }
+            }
+        }
+<span class="fc" id="L84">    }</span>
+
+    private static void validateRoleCardinality(final DeploymentManifest m, final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L87" title="1 of 2 branches missed.">        if (m.topology() == TopologyKind.A) {</span>
+<span class="nc" id="L88">            return; // Topology A doesn't run the orchestrator</span>
+        }
+
+<span class="fc" id="L91">        int sessionActive = countRole(m, RoleSpec.SESSION_ACTIVE);</span>
+<span class="fc" id="L92">        int sessionColdSpare = countRole(m, RoleSpec.SESSION_COLD_SPARE);</span>
+<span class="fc" id="L93">        int sequencerActive = countRole(m, RoleSpec.SEQUENCER_ACTIVE);</span>
+<span class="fc" id="L94">        int sequencerStandby = countRole(m, RoleSpec.SEQUENCER_STANDBY);</span>
+<span class="fc" id="L95">        int matchingPrimary = countRole(m, RoleSpec.MATCHING_PRIMARY);</span>
+<span class="fc" id="L96">        int matchingStandby = countRole(m, RoleSpec.MATCHING_STANDBY);</span>
+<span class="fc" id="L97">        int marketDataPrimary = countRole(m, RoleSpec.MARKET_DATA_PRIMARY);</span>
+<span class="fc" id="L98">        int marketDataStandby = countRole(m, RoleSpec.MARKET_DATA_STANDBY);</span>
+<span class="fc" id="L99">        int coordinatorActive = countRole(m, RoleSpec.ORCHESTRATOR_COORDINATOR_ACTIVE);</span>
+<span class="fc" id="L100">        int coordinatorStandby = countRole(m, RoleSpec.ORCHESTRATOR_COORDINATOR_STANDBY);</span>
+<span class="fc" id="L101">        int etcd = countRole(m, RoleSpec.ETCD);</span>
+
+        // ADR-025 — exactly one active session per region
+<span class="fc bfc" id="L104" title="All 2 branches covered.">        if (sessionActive != 1) {</span>
+<span class="fc" id="L105">            errors.add(m.topology() + &quot; requires exactly 1 session-active (got &quot;</span>
+                + sessionActive + &quot;)&quot;);
+        }
+<span class="pc bpc" id="L108" title="1 of 2 branches missed.">        if (sequencerActive != 1) {</span>
+<span class="nc" id="L109">            errors.add(m.topology() + &quot; requires exactly 1 sequencer-active (got &quot;</span>
+                + sequencerActive + &quot;)&quot;);
+        }
+<span class="pc bpc" id="L112" title="1 of 2 branches missed.">        if (matchingPrimary &lt; 1) {</span>
+<span class="nc" id="L113">            errors.add(m.topology() + &quot; requires at least 1 matching-primary (got &quot;</span>
+                + matchingPrimary + &quot;)&quot;);
+        }
+<span class="pc bpc" id="L116" title="1 of 2 branches missed.">        if (marketDataPrimary &lt; 1) {</span>
+<span class="nc" id="L117">            errors.add(m.topology() + &quot; requires at least 1 market-data-primary (got &quot;</span>
+                + marketDataPrimary + &quot;)&quot;);
+        }
+<span class="pc bpc" id="L120" title="1 of 2 branches missed.">        if (coordinatorActive != 1) {</span>
+<span class="nc" id="L121">            errors.add(m.topology() + &quot; requires exactly 1 orchestrator-coordinator-active (got &quot;</span>
+                + coordinatorActive + &quot;)&quot;);
+        }
+
+        // Per-topology standby/spare requirements (ADR-027 §Topology X tables)
+<span class="pc bpc" id="L126" title="3 of 5 branches missed.">        switch (m.topology()) {</span>
+            case B -&gt; {
+                // B has same-host standbys; require at least one of each
+<span class="pc bpc" id="L129" title="1 of 2 branches missed.">                if (sequencerStandby &lt; 1) {</span>
+<span class="nc" id="L130">                    errors.add(&quot;Topology B requires 1 sequencer-standby&quot;);</span>
+                }
+<span class="pc bpc" id="L132" title="1 of 2 branches missed.">                if (matchingStandby &lt; 1) {</span>
+<span class="nc" id="L133">                    errors.add(&quot;Topology B requires 1 matching-standby&quot;);</span>
+                }
+<span class="pc bpc" id="L135" title="1 of 2 branches missed.">                if (marketDataStandby &lt; 1) {</span>
+<span class="nc" id="L136">                    errors.add(&quot;Topology B requires 1 market-data-standby&quot;);</span>
+                }
+<span class="pc bpc" id="L138" title="1 of 2 branches missed.">                if (coordinatorStandby != 0) {</span>
+<span class="fc" id="L139">                    errors.add(&quot;Topology B has no orchestrator-coordinator-standby &quot;</span>
+                        + &quot;(use Topology D for hot-standby coordinator)&quot;);
+                }
+<span class="pc bpc" id="L142" title="1 of 2 branches missed.">                if (sessionColdSpare != 0) {</span>
+<span class="fc" id="L143">                    errors.add(&quot;Topology B has no session-cold-spare &quot;</span>
+                        + &quot;(use Topology D for cold-spare session)&quot;);
+                }
+            }
+            case C -&gt; {
+<span class="nc bnc" id="L148" title="All 2 branches missed.">                if (sequencerStandby &lt; 1) {</span>
+<span class="nc" id="L149">                    errors.add(&quot;Topology C requires 1 sequencer-standby&quot;);</span>
+                }
+<span class="nc bnc" id="L151" title="All 2 branches missed.">                if (matchingStandby &lt; 1) {</span>
+<span class="nc" id="L152">                    errors.add(&quot;Topology C requires 1 matching-standby&quot;);</span>
+                }
+<span class="nc bnc" id="L154" title="All 2 branches missed.">                if (marketDataStandby &lt; 1) {</span>
+<span class="nc" id="L155">                    errors.add(&quot;Topology C requires 1 market-data-standby&quot;);</span>
+                }
+<span class="nc bnc" id="L157" title="All 2 branches missed.">                if (coordinatorStandby != 0) {</span>
+<span class="nc" id="L158">                    errors.add(&quot;Topology C has no orchestrator-coordinator-standby&quot;);</span>
+                }
+<span class="nc bnc" id="L160" title="All 2 branches missed.">                if (sessionColdSpare != 0) {</span>
+<span class="nc" id="L161">                    errors.add(&quot;Topology C has no session-cold-spare&quot;);</span>
+                }
+            }
+            case D -&gt; {
+<span class="fc bfc" id="L165" title="All 2 branches covered.">                if (sequencerStandby &lt; 1) {</span>
+<span class="fc" id="L166">                    errors.add(&quot;Topology D requires 1 sequencer-standby&quot;);</span>
+                }
+<span class="fc bfc" id="L168" title="All 2 branches covered.">                if (matchingStandby &lt; 1) {</span>
+<span class="fc" id="L169">                    errors.add(&quot;Topology D requires 1 matching-standby&quot;);</span>
+                }
+<span class="fc bfc" id="L171" title="All 2 branches covered.">                if (marketDataStandby &lt; 1) {</span>
+<span class="fc" id="L172">                    errors.add(&quot;Topology D requires 1 market-data-standby&quot;);</span>
+                }
+<span class="fc bfc" id="L174" title="All 2 branches covered.">                if (coordinatorStandby != 1) {</span>
+<span class="fc" id="L175">                    errors.add(&quot;Topology D requires exactly 1 orchestrator-coordinator-standby &quot;</span>
+                        + &quot;(got &quot; + coordinatorStandby + &quot;)&quot;);
+                }
+<span class="fc bfc" id="L178" title="All 2 branches covered.">                if (sessionColdSpare != 1) {</span>
+<span class="fc" id="L179">                    errors.add(&quot;Topology D requires exactly 1 session-cold-spare &quot;</span>
+                        + &quot;(got &quot; + sessionColdSpare + &quot;)&quot;);
+                }
+            }
+            case E -&gt; {
+                // E is multi-region; per-region rules apply once we add a region dimension.
+                // For now, accept any configuration meeting the host-count floor.
+<span class="nc" id="L186">            }</span>
+            default -&gt; {
+                // A handled above
+            }
+        }
+
+        // Etcd minimum
+<span class="pc bpc" id="L193" title="2 of 4 branches missed.">        switch (m.topology()) {</span>
+            case B -&gt; {
+<span class="pc bpc" id="L195" title="1 of 2 branches missed.">                if (etcd != 1) {</span>
+<span class="fc" id="L196">                    errors.add(&quot;Topology B requires exactly 1 etcd node (got &quot; + etcd + &quot;)&quot;);</span>
+                }
+            }
+            case C -&gt; {
+                // C may use an off-host arbiter — but the manifest declares only in-venue hosts.
+                // 2 etcd in 2 hosts is acceptable (arbiter is outside the manifest).
+<span class="nc bnc" id="L202" title="All 2 branches missed.">                if (etcd &lt; 2) {</span>
+<span class="nc" id="L203">                    errors.add(&quot;Topology C requires at least 2 etcd nodes in-venue &quot;</span>
+                        + &quot;(got &quot; + etcd + &quot;; add an off-host arbiter for quorum survival)&quot;);
+                }
+            }
+            case D, E -&gt; {
+<span class="fc bfc" id="L208" title="All 2 branches covered.">                if (etcd &lt; 3) {</span>
+<span class="fc" id="L209">                    errors.add(m.topology() + &quot; requires 3-node etcd quorum (got &quot;</span>
+                        + etcd + &quot;)&quot;);
+                }
+            }
+            default -&gt; {
+                // A handled above
+            }
+        }
+<span class="fc" id="L217">    }</span>
+
+    private static void validateEtcdQuorum(final DeploymentManifest m, final List&lt;String&gt; errors) {
+        // Currently subsumed by validateRoleCardinality; placeholder for future
+        // checks that span etcd configuration beyond node count.
+<span class="fc" id="L222">    }</span>
+
+    private static void validateNoForbiddenCoLocations(final DeploymentManifest m,
+                                                         final List&lt;String&gt; errors) {
+        // ADR-025 — at most one session-active on any single host
+<span class="fc bfc" id="L227" title="All 2 branches covered.">        for (HostSpec h : m.hosts()) {</span>
+<span class="fc" id="L228">            int sessionsOnHost = (int) h.roles().stream()</span>
+<span class="fc bfc" id="L229" title="All 2 branches covered.">                .filter(r -&gt; r == RoleSpec.SESSION_ACTIVE)</span>
+<span class="fc" id="L230">                .count();</span>
+<span class="pc bpc" id="L231" title="1 of 2 branches missed.">            if (sessionsOnHost &gt; 1) {</span>
+<span class="nc" id="L232">                errors.add(&quot;Host &quot; + h.id() + &quot; has &quot; + sessionsOnHost</span>
+                    + &quot; session-active roles; only 1 permitted (ADR-025)&quot;);
+            }
+<span class="fc" id="L235">        }</span>
+<span class="fc" id="L236">    }</span>
+
+    private static int countRole(final DeploymentManifest m, final RoleSpec role) {
+<span class="fc" id="L239">        int n = 0;</span>
+<span class="fc bfc" id="L240" title="All 2 branches covered.">        for (HostSpec h : m.hosts()) {</span>
+<span class="fc bfc" id="L241" title="All 2 branches covered.">            for (RoleSpec r : h.roles()) {</span>
+<span class="fc bfc" id="L242" title="All 2 branches covered.">                if (r == role) {</span>
+<span class="fc" id="L243">                    n++;</span>
+                }
+<span class="fc" id="L245">            }</span>
+<span class="fc" id="L246">        }</span>
+<span class="fc" id="L247">        return n;</span>
+    }
+
+    /// Result of a manifest validation. Either ok (no errors) or carries
+    /// a non-empty list of error descriptions.
+    public record ValidationResult(boolean valid, List&lt;String&gt; errors) {
+<span class="fc" id="L253">        public ValidationResult {</span>
+<span class="fc" id="L254">            errors = List.copyOf(errors);</span>
+<span class="fc" id="L255">        }</span>
+
+        public static ValidationResult ok() {
+<span class="fc" id="L258">            return new ValidationResult(true, List.of());</span>
+        }
+
+        public static ValidationResult errors(final List&lt;String&gt; errors) {
+<span class="pc bpc" id="L262" title="1 of 2 branches missed.">            if (errors.isEmpty()) {</span>
+<span class="nc" id="L263">                throw new IllegalArgumentException(&quot;Use ok() for empty errors list&quot;);</span>
+            }
+<span class="fc" id="L265">            return new ValidationResult(false, errors);</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

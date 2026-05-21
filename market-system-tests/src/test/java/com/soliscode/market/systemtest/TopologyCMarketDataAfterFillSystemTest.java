@@ -1,0 +1,127 @@
+package com.soliscode.market.systemtest;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.test.TopologyCRelaySystemTest;
+import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+
+import quickfix.Message;
+
+import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
+import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
+
+/// Topology C port of `MarketDataAfterFillSystemTest`.
+///
+/// Verifies that fill events propagate through the Aeron IPC relay and
+/// update the relay's `DepthCache` correctly. Uses the incremental pattern:
+///
+/// 1. `subscribeIncremental()` + `awaitSnapshot()` to drain the initial
+///    (possibly stale) cache baseline.
+/// 2. Place order → `awaitIncremental()` to synchronize on DELTA processing —
+///    this is the timing-safe confirmation that the relay cache has been
+///    updated before asserting snapshot content.
+/// 3. After the fill, `awaitIncremental()` again to sync on the fill-driven
+///    DELTA, then re-subscribe for a fresh 35=W.
+///
+/// **Instrument-per-test isolation**: each test method uses a distinct symbol
+/// (GOOG / NVDA) so relay cache state from one test cannot pollute the other.
+/// `TestResetService.RESET` clears the matching engine's book but emits no
+/// relay frames, so stale relay cache entries from a failed test persist until
+/// they are overwritten by a DELTA at the same price — using separate
+/// instruments avoids this entirely.
+@Tag("system")
+class TopologyCMarketDataAfterFillSystemTest extends TopologyCRelaySystemTest {
+
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+
+    /// ST-019 (TopologyC): CCLIENT1 posts a sell 100@100 on GOOG. After the
+    /// relay cache is confirmed updated via 35=X, CCLIENT2 buys 100@100 to
+    /// fully fill the sell. The snapshot after re-subscribe must show an empty
+    /// ask side.
+    @Test
+    void snapshotUpdatesAfterFillRemovesLevel() {
+        var client2 = additionalOrderEntryClient("CCLIENT2");
+
+        // Subscribe first — drain the initial (empty) relay cache baseline.
+        marketDataClient.subscribeIncremental("GOOG");
+        marketDataClient.awaitSnapshot("GOOG", TIMEOUT);
+        marketDataClient.clearCaptured();
+
+        // Place the resting sell; await 35=X ADD to confirm relay cache updated.
+        String sellId = uid();
+        orderEntryClient.send(NewOrderSingleBuilder.create()
+                .clOrdId(sellId).symbol("GOOG").side('2').orderType('2')
+                .quantity("100").price("100").build());
+        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        marketDataClient.awaitIncremental("GOOG", TIMEOUT); // ADD ask@100=100 in relay cache
+
+        // CCLIENT2 fully fills the resting sell.
+        String buyId = uid();
+        client2.send(NewOrderSingleBuilder.create()
+                .clOrdId(buyId).symbol("GOOG").side('1').orderType('2')
+                .quantity("100").price("100").build());
+        assertThat(orderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT)).isFill();
+        assertThat(client2.awaitExecReportWithType(buyId, 'F', TIMEOUT)).isFill();
+
+        // Await the fill-driven 35=X DELETE to confirm relay cache is updated.
+        marketDataClient.awaitIncremental("GOOG", TIMEOUT);
+
+        // Re-subscribe — relay cache snapshot must show empty ask side.
+        marketDataClient.clearCaptured();
+        marketDataClient.subscribeIncremental("GOOG");
+        Message updated = marketDataClient.awaitSnapshot("GOOG", TIMEOUT);
+        assertThatSnapshot(updated).hasSymbol("GOOG").hasAskLevels(0);
+    }
+
+    /// Sell 200@100 on NVDA, CCLIENT2 buys 100. After the partial-fill DELTA is
+    /// confirmed in the relay cache via 35=X, re-subscribe — the snapshot must
+    /// show ask 100@100 (100 units remaining at that price level).
+    @Test
+    void partialFill_reducedQuantityInSnapshot() {
+        var client2 = additionalOrderEntryClient("CCLIENT2");
+
+        // Subscribe first — drain the initial (empty) relay cache baseline.
+        marketDataClient.subscribeIncremental("NVDA");
+        marketDataClient.awaitSnapshot("NVDA", TIMEOUT);
+        marketDataClient.clearCaptured();
+
+        // Place sell 200; await 35=X ADD to confirm relay cache updated.
+        String sellId = uid();
+        orderEntryClient.send(NewOrderSingleBuilder.create()
+                .clOrdId(sellId).symbol("NVDA").side('2').orderType('2')
+                .quantity("200").price("100").build());
+        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        marketDataClient.awaitIncremental("NVDA", TIMEOUT); // ADD ask@100=200 in relay cache
+
+        // CCLIENT2 buys 100 — partial fill (100 remains on the sell).
+        String buyId = uid();
+        client2.send(NewOrderSingleBuilder.create()
+                .clOrdId(buyId).symbol("NVDA").side('1').orderType('2')
+                .quantity("100").price("100").build());
+        assertThat(client2.awaitExecReportWithType(buyId, 'F', TIMEOUT)).isFill();
+        assertThat(orderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT))
+                .isPartialFill()
+                .hasLeavesQty(new BigDecimal("100"));
+
+        // Await the partial-fill 35=X MODIFY to confirm relay cache is updated.
+        marketDataClient.awaitIncremental("NVDA", TIMEOUT);
+
+        // Re-subscribe — relay cache snapshot must show ask 100@100.
+        marketDataClient.clearCaptured();
+        marketDataClient.subscribeIncremental("NVDA");
+        Message snapshot = marketDataClient.awaitSnapshot("NVDA", TIMEOUT);
+        assertThatSnapshot(snapshot)
+                .hasSymbol("NVDA")
+                .hasAskLevels(1)
+                .hasAskAtPrice(new BigDecimal("100"), new BigDecimal("100"));
+    }
+
+    private static String uid() {
+        return UUID.randomUUID().toString().substring(0, 8);
+    }
+}

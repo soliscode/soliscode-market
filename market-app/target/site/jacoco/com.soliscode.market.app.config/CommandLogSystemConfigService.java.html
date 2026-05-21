@@ -1,0 +1,363 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CommandLogSystemConfigService.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">CommandLogSystemConfigService.java</span></div><h1>CommandLogSystemConfigService.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.ConfigChangeListener;
+import com.soliscode.market.api.ConfigKey;
+import com.soliscode.market.api.ConfigKeyCatalog;
+import com.soliscode.market.api.ConfigSnapshot;
+import com.soliscode.market.api.ConfigUpdate;
+import com.soliscode.market.api.ConfigValidationException;
+import com.soliscode.market.api.InMemorySystemConfigService;
+import com.soliscode.market.api.Mutability;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.SystemConfigService;
+import com.soliscode.market.api.ValidationResult;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+/// Topology B/C primary-side `SystemConfigService`. Wraps an
+/// `InMemorySystemConfigService` overlay for reads and applies every
+/// successful mutation both locally (so the primary sees the change
+/// immediately) and by publishing a record to the
+/// `AdminBroadcastChannel` (so other processes pick it up via their
+/// `ConfigBroadcastTailer`).
+///
+/// Listener threading: listeners registered via `onChange` fire
+/// synchronously on whichever thread called `set` / `reset` /
+/// `applyAll`. On the primary process this is typically the admin REST
+/// handler thread; on the relay process (which uses plain
+/// `InMemorySystemConfigService`, not this wrapper) listeners fire on
+/// the tailer daemon thread. The contract in `ConfigChangeListener`
+/// already documents the implementation-variable listener thread.
+///
+/// Thread safety: `set` / `reset` / `applyAll` serialize writes on a
+/// synchronized `writeLock` so the broadcast ordering matches the
+/// overlay-apply ordering. Reads pass through to the inner
+/// `InMemorySystemConfigService` and are lock-free.
+public final class CommandLogSystemConfigService implements SystemConfigService {
+
+<span class="fc" id="L51">    private static final Logger log = LoggerFactory.getLogger(</span>
+            CommandLogSystemConfigService.class);
+
+    private final InMemorySystemConfigService local;
+    private final AdminBroadcastChannel broadcast;
+<span class="fc" id="L56">    private final AtomicLong correlationIdCounter = new AtomicLong();</span>
+<span class="fc" id="L57">    private final Object writeLock = new Object();</span>
+
+    /// Creates a primary-side service backed by the given local overlay
+    /// and broadcast channel.
+    ///
+    /// @param localArg the local `InMemorySystemConfigService` used for reads
+    ///              and applying the mutation post-broadcast
+    /// @param broadcastArg the channel that propagates mutations to other
+    ///                  processes
+    public CommandLogSystemConfigService(final InMemorySystemConfigService localArg,
+<span class="fc" id="L67">                                         final AdminBroadcastChannel broadcastArg) {</span>
+<span class="pc bpc" id="L68" title="1 of 2 branches missed.">        if (localArg == null) {</span>
+<span class="nc" id="L69">            throw new IllegalArgumentException(&quot;local overlay is required&quot;);</span>
+        }
+<span class="pc bpc" id="L71" title="1 of 2 branches missed.">        if (broadcastArg == null) {</span>
+<span class="nc" id="L72">            throw new IllegalArgumentException(&quot;broadcast channel is required&quot;);</span>
+        }
+<span class="fc" id="L74">        this.local = localArg;</span>
+<span class="fc" id="L75">        this.broadcast = broadcastArg;</span>
+<span class="fc" id="L76">    }</span>
+
+    @Override
+    public &lt;T&gt; T get(final ConfigKey&lt;T&gt; key) {
+<span class="fc" id="L80">        return local.get(key);</span>
+    }
+
+    @Override
+    public &lt;T&gt; CompletableFuture&lt;Void&gt; set(final ConfigKey&lt;T&gt; key, final T value,
+                                           final Principal principal, final String reason) {
+<span class="fc" id="L86">        Throwable ingress = validateIngress(key, value, principal, reason);</span>
+<span class="fc bfc" id="L87" title="All 2 branches covered.">        if (ingress != null) {</span>
+<span class="fc" id="L88">            return CompletableFuture.failedFuture(ingress);</span>
+        }
+<span class="fc" id="L90">        synchronized (writeLock) {</span>
+<span class="fc" id="L91">            AdminBroadcastFrame.Entry entry = encodeEntry(key, value);</span>
+<span class="fc" id="L92">            publish(AdminCommandType.UPDATE_CONFIG_TYPED, principal, reason,</span>
+<span class="fc" id="L93">                    List.of(entry));</span>
+<span class="fc" id="L94">            local.applyReplayed(key, value);</span>
+<span class="fc" id="L95">        }</span>
+<span class="fc" id="L96">        return CompletableFuture.completedFuture(null);</span>
+    }
+
+    @Override
+    public &lt;T&gt; CompletableFuture&lt;Void&gt; reset(final ConfigKey&lt;T&gt; key,
+                                             final Principal principal, final String reason) {
+<span class="pc bpc" id="L102" title="2 of 4 branches missed.">        if (reason == null || reason.isBlank()) {</span>
+<span class="nc" id="L103">            return CompletableFuture.failedFuture(new IllegalArgumentException(</span>
+                    &quot;reason is mandatory for configuration changes&quot;));
+        }
+<span class="pc bpc" id="L106" title="1 of 2 branches missed.">        if (key.mutability() == Mutability.IMMUTABLE) {</span>
+<span class="nc" id="L107">            return CompletableFuture.failedFuture(new ConfigValidationException(</span>
+<span class="nc" id="L108">                    key.name(),</span>
+<span class="nc" id="L109">                    ValidationResult.reject(&quot;IMMUTABLE&quot;,</span>
+<span class="nc" id="L110">                            &quot;key &quot; + key.name() + &quot; is IMMUTABLE — restart required&quot;)));</span>
+        }
+<span class="pc bpc" id="L112" title="1 of 2 branches missed.">        if (!key.requiredRole().isSatisfiedBy(principal)) {</span>
+<span class="nc" id="L113">            return CompletableFuture.failedFuture(new ConfigValidationException(</span>
+<span class="nc" id="L114">                    key.name(),</span>
+<span class="nc" id="L115">                    ValidationResult.reject(&quot;FORBIDDEN&quot;,</span>
+<span class="nc" id="L116">                            &quot;principal lacks required role &quot; + key.requiredRole()</span>
+<span class="nc" id="L117">                                    + &quot; for key &quot; + key.name())));</span>
+        }
+<span class="fc" id="L119">        synchronized (writeLock) {</span>
+<span class="fc" id="L120">            AdminBroadcastFrame.Entry entry = new AdminBroadcastFrame.Entry(</span>
+<span class="fc" id="L121">                    key.name(), AdminBroadcastFrame.TypeTag.ABSENT, new byte[0]);</span>
+<span class="fc" id="L122">            publish(AdminCommandType.RESET_CONFIG_TYPED, principal, reason,</span>
+<span class="fc" id="L123">                    List.of(entry));</span>
+<span class="fc" id="L124">            local.applyReplayed(key, null);</span>
+<span class="fc" id="L125">        }</span>
+<span class="fc" id="L126">        return CompletableFuture.completedFuture(null);</span>
+    }
+
+    @Override
+    public CompletableFuture&lt;Void&gt; applyAll(final List&lt;ConfigUpdate&lt;?&gt;&gt; updates,
+                                            final Principal principal, final String reason) {
+<span class="pc bpc" id="L132" title="2 of 4 branches missed.">        if (reason == null || reason.isBlank()) {</span>
+<span class="nc" id="L133">            return CompletableFuture.failedFuture(new IllegalArgumentException(</span>
+                    &quot;reason is mandatory for configuration changes&quot;));
+        }
+<span class="pc bpc" id="L136" title="2 of 4 branches missed.">        if (updates == null || updates.isEmpty()) {</span>
+<span class="nc" id="L137">            return CompletableFuture.completedFuture(null);</span>
+        }
+<span class="fc" id="L139">        Map&lt;String, Object&gt; proposed = new HashMap&lt;&gt;();</span>
+<span class="fc bfc" id="L140" title="All 2 branches covered.">        for (ConfigUpdate&lt;?&gt; u : updates) {</span>
+<span class="fc" id="L141">            proposed.put(u.key().name(), u.value());</span>
+<span class="fc" id="L142">        }</span>
+<span class="fc" id="L143">        ConfigSnapshot post = new ConfigSnapshot() {</span>
+            @Override
+            @SuppressWarnings(&quot;unchecked&quot;)
+            public &lt;T&gt; T get(final ConfigKey&lt;T&gt; k) {
+<span class="fc" id="L147">                Object v = proposed.get(k.name());</span>
+<span class="pc bpc" id="L148" title="1 of 2 branches missed.">                if (v != null) {</span>
+<span class="fc" id="L149">                    return (T) v;</span>
+                }
+<span class="nc" id="L151">                return local.get(k);</span>
+            }
+        };
+<span class="fc bfc" id="L154" title="All 2 branches covered.">        for (ConfigUpdate&lt;?&gt; u : updates) {</span>
+<span class="fc" id="L155">            Throwable t = validateBatchEntry(u, principal, post);</span>
+<span class="fc bfc" id="L156" title="All 2 branches covered.">            if (t != null) {</span>
+<span class="fc" id="L157">                return CompletableFuture.failedFuture(t);</span>
+            }
+<span class="fc" id="L159">        }</span>
+<span class="fc" id="L160">        synchronized (writeLock) {</span>
+<span class="fc" id="L161">            List&lt;AdminBroadcastFrame.Entry&gt; entries = new ArrayList&lt;&gt;(updates.size());</span>
+<span class="fc bfc" id="L162" title="All 2 branches covered.">            for (ConfigUpdate&lt;?&gt; u : updates) {</span>
+<span class="fc" id="L163">                entries.add(encodeFromUpdate(u));</span>
+<span class="fc" id="L164">            }</span>
+<span class="fc" id="L165">            publish(AdminCommandType.UPDATE_CONFIG_TYPED, principal, reason, entries);</span>
+<span class="fc bfc" id="L166" title="All 2 branches covered.">            for (ConfigUpdate&lt;?&gt; u : updates) {</span>
+<span class="fc" id="L167">                applyTyped(u);</span>
+<span class="fc" id="L168">            }</span>
+<span class="fc" id="L169">        }</span>
+<span class="fc" id="L170">        return CompletableFuture.completedFuture(null);</span>
+    }
+
+    @Override
+    public &lt;T&gt; void onChange(final ConfigKey&lt;T&gt; key, final ConfigChangeListener&lt;T&gt; listener) {
+<span class="nc" id="L175">        local.onChange(key, listener);</span>
+<span class="nc" id="L176">    }</span>
+
+    @Override
+    public ConfigSnapshot snapshot() {
+<span class="nc" id="L180">        return local.snapshot();</span>
+    }
+
+    @Override
+    public ConfigKeyCatalog catalog() {
+<span class="nc" id="L185">        return local.catalog();</span>
+    }
+
+    // ------------------------------------------------------------------
+    // internals
+    // ------------------------------------------------------------------
+
+    private &lt;T&gt; void applyTyped(final ConfigUpdate&lt;T&gt; update) {
+<span class="fc" id="L193">        local.applyReplayed(update.key(), update.value());</span>
+<span class="fc" id="L194">    }</span>
+
+    private &lt;T&gt; @Nullable Throwable validateIngress(final ConfigKey&lt;T&gt; key, final T value,
+                                          final Principal principal, final String reason) {
+<span class="pc bpc" id="L198" title="1 of 4 branches missed.">        if (reason == null || reason.isBlank()) {</span>
+<span class="fc" id="L199">            return new IllegalArgumentException(</span>
+                    &quot;reason is mandatory for configuration changes&quot;);
+        }
+<span class="fc bfc" id="L202" title="All 2 branches covered.">        if (key.mutability() == Mutability.IMMUTABLE) {</span>
+<span class="fc" id="L203">            return new ConfigValidationException(</span>
+<span class="fc" id="L204">                    key.name(),</span>
+<span class="fc" id="L205">                    ValidationResult.reject(&quot;IMMUTABLE&quot;,</span>
+<span class="fc" id="L206">                            &quot;key &quot; + key.name() + &quot; is IMMUTABLE — restart required&quot;));</span>
+        }
+<span class="fc bfc" id="L208" title="All 2 branches covered.">        if (!key.requiredRole().isSatisfiedBy(principal)) {</span>
+<span class="fc" id="L209">            return new ConfigValidationException(</span>
+<span class="fc" id="L210">                    key.name(),</span>
+<span class="fc" id="L211">                    ValidationResult.reject(&quot;FORBIDDEN&quot;,</span>
+<span class="fc" id="L212">                            &quot;principal lacks required role &quot; + key.requiredRole()</span>
+<span class="fc" id="L213">                                    + &quot; for key &quot; + key.name()));</span>
+        }
+<span class="fc" id="L215">        ValidationResult vr = key.validator().validate(value, local.snapshot());</span>
+<span class="fc bfc" id="L216" title="All 2 branches covered.">        if (!vr.valid()) {</span>
+<span class="fc" id="L217">            return new ConfigValidationException(key.name(), vr);</span>
+        }
+<span class="fc" id="L219">        return null;</span>
+    }
+
+    private &lt;T&gt; @Nullable Throwable validateBatchEntry(final ConfigUpdate&lt;T&gt; update,
+                                             final Principal principal,
+                                             final ConfigSnapshot post) {
+<span class="fc" id="L225">        ConfigKey&lt;T&gt; key = update.key();</span>
+<span class="fc" id="L226">        T value = update.value();</span>
+<span class="pc bpc" id="L227" title="1 of 2 branches missed.">        if (key.mutability() == Mutability.IMMUTABLE) {</span>
+<span class="nc" id="L228">            return new ConfigValidationException(</span>
+<span class="nc" id="L229">                    key.name(),</span>
+<span class="nc" id="L230">                    ValidationResult.reject(&quot;IMMUTABLE&quot;,</span>
+<span class="nc" id="L231">                            &quot;key &quot; + key.name() + &quot; is IMMUTABLE — restart required&quot;));</span>
+        }
+<span class="pc bpc" id="L233" title="1 of 2 branches missed.">        if (!key.requiredRole().isSatisfiedBy(principal)) {</span>
+<span class="nc" id="L234">            return new ConfigValidationException(</span>
+<span class="nc" id="L235">                    key.name(),</span>
+<span class="nc" id="L236">                    ValidationResult.reject(&quot;FORBIDDEN&quot;,</span>
+<span class="nc" id="L237">                            &quot;principal lacks required role &quot; + key.requiredRole()</span>
+<span class="nc" id="L238">                                    + &quot; for key &quot; + key.name()));</span>
+        }
+<span class="fc" id="L240">        ValidationResult vr = key.validator().validate(value, post);</span>
+<span class="fc bfc" id="L241" title="All 2 branches covered.">        if (!vr.valid()) {</span>
+<span class="fc" id="L242">            return new ConfigValidationException(key.name(), vr);</span>
+        }
+<span class="fc" id="L244">        return null;</span>
+    }
+
+    private void publish(final AdminCommandType commandType, final Principal principal,
+                         final String reason, final List&lt;AdminBroadcastFrame.Entry&gt; entries) {
+<span class="fc" id="L249">        long correlationId = correlationIdCounter.incrementAndGet();</span>
+<span class="fc" id="L250">        long wallClockNanos = System.currentTimeMillis() * 1_000_000L;</span>
+<span class="fc" id="L251">        byte[] scratch = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];</span>
+<span class="fc" id="L252">        int len = AdminBroadcastFrame.encode(</span>
+                scratch,
+<span class="fc" id="L254">                (byte) commandType.wireValue(),</span>
+                correlationId,
+                wallClockNanos,
+<span class="pc bpc" id="L257" title="1 of 2 branches missed.">                principal == null ? &quot;&quot; : principal.name(),</span>
+<span class="pc bpc" id="L258" title="1 of 2 branches missed.">                principal == null ? List.of() : new ArrayList&lt;&gt;(principal.roles()),</span>
+                reason,
+                entries);
+<span class="fc" id="L261">        broadcast.publish(scratch, 0, len);</span>
+<span class="pc bpc" id="L262" title="1 of 2 branches missed.">        if (log.isDebugEnabled()) {</span>
+<span class="nc" id="L263">            log.debug(&quot;admin.broadcast.publish commandType={} corr={} entries={}&quot;,</span>
+<span class="nc" id="L264">                    commandType, correlationId, entries.size());</span>
+        }
+<span class="fc" id="L266">    }</span>
+
+    /// Captures the wildcard on a `ConfigUpdate&lt;?&gt;` so the generic
+    /// `encodeEntry` can pin its type parameter without an unchecked cast
+    /// at every call site.
+    private static &lt;T&gt; AdminBroadcastFrame.Entry encodeFromUpdate(final ConfigUpdate&lt;T&gt; update) {
+<span class="fc" id="L272">        return encodeEntry(update.key(), update.value());</span>
+    }
+
+    static &lt;T&gt; AdminBroadcastFrame.Entry encodeEntry(final ConfigKey&lt;T&gt; key, final T value) {
+<span class="fc" id="L276">        String name = key.name();</span>
+<span class="fc" id="L277">        Class&lt;T&gt; type = key.type();</span>
+<span class="fc bfc" id="L278" title="All 2 branches covered.">        if (type == Long.class) {</span>
+<span class="fc" id="L279">            return new AdminBroadcastFrame.Entry(name,</span>
+                    AdminBroadcastFrame.TypeTag.LONG,
+<span class="fc" id="L281">                    AdminBroadcastFrame.encodeLong((Long) value));</span>
+        }
+<span class="pc bpc" id="L283" title="1 of 2 branches missed.">        if (type == Integer.class) {</span>
+<span class="nc" id="L284">            return new AdminBroadcastFrame.Entry(name,</span>
+                    AdminBroadcastFrame.TypeTag.INTEGER,
+<span class="nc" id="L286">                    AdminBroadcastFrame.encodeInteger((Integer) value));</span>
+        }
+<span class="pc bpc" id="L288" title="1 of 2 branches missed.">        if (type == Boolean.class) {</span>
+<span class="fc" id="L289">            return new AdminBroadcastFrame.Entry(name,</span>
+                    AdminBroadcastFrame.TypeTag.BOOLEAN,
+<span class="fc" id="L291">                    AdminBroadcastFrame.encodeBoolean((Boolean) value));</span>
+        }
+<span class="nc bnc" id="L293" title="All 2 branches missed.">        if (type == String.class) {</span>
+<span class="nc" id="L294">            return new AdminBroadcastFrame.Entry(name,</span>
+                    AdminBroadcastFrame.TypeTag.STRING,
+<span class="nc" id="L296">                    AdminBroadcastFrame.encodeString((String) value));</span>
+        }
+<span class="nc bnc" id="L298" title="All 2 branches missed.">        if (Enum.class.isAssignableFrom(type)) {</span>
+<span class="nc" id="L299">            return new AdminBroadcastFrame.Entry(name,</span>
+                    AdminBroadcastFrame.TypeTag.ENUM,
+<span class="nc" id="L301">                    AdminBroadcastFrame.encodeString(((Enum&lt;?&gt;) value).name()));</span>
+        }
+<span class="nc" id="L303">        throw new IllegalArgumentException(</span>
+<span class="nc" id="L304">                &quot;unsupported ConfigKey type for broadcast: &quot; + type.getName());</span>
+    }
+
+    /// Decodes an entry back into its typed value, resolving the key via
+    /// the catalog. Returns null for `ABSENT` entries (reset).
+    ///
+    /// @param catalog the catalog to resolve the key
+    /// @param entry   the decoded broadcast entry
+    /// @return an `Optional` pairing of key + value; empty if the key is
+    ///         unknown (forward-compat — newer primary may publish keys
+    ///         the relay doesn't yet understand)
+    public static Optional&lt;TypedEntry&lt;?&gt;&gt; decodeEntry(final ConfigKeyCatalog catalog,
+                                                      final AdminBroadcastFrame.Entry entry) {
+<span class="fc" id="L317">        Optional&lt;ConfigKey&lt;?&gt;&gt; maybeKey = catalog.find(entry.keyName());</span>
+<span class="fc bfc" id="L318" title="All 2 branches covered.">        if (maybeKey.isEmpty()) {</span>
+<span class="fc" id="L319">            return Optional.empty();</span>
+        }
+<span class="fc" id="L321">        return Optional.of(buildTyped(maybeKey.get(), entry));</span>
+    }
+
+    @SuppressWarnings({&quot;unchecked&quot;, &quot;rawtypes&quot;})
+    private static &lt;T&gt; TypedEntry&lt;T&gt; buildTyped(final ConfigKey&lt;?&gt; rawKey,
+                                                final AdminBroadcastFrame.Entry entry) {
+<span class="fc" id="L327">        ConfigKey&lt;T&gt; key = (ConfigKey&lt;T&gt;) rawKey;</span>
+<span class="pc bpc" id="L328" title="1 of 2 branches missed.">        if (entry.isAbsent()) {</span>
+<span class="nc" id="L329">            return new TypedEntry&lt;&gt;(key, null);</span>
+        }
+<span class="fc" id="L331">        Class&lt;T&gt; type = key.type();</span>
+        T value;
+<span class="pc bpc" id="L333" title="1 of 2 branches missed.">        if (type == Long.class) {</span>
+<span class="fc" id="L334">            value = (T) Long.valueOf(entry.asLong());</span>
+<span class="nc bnc" id="L335" title="All 2 branches missed.">        } else if (type == Integer.class) {</span>
+<span class="nc" id="L336">            value = (T) Integer.valueOf(entry.asInteger());</span>
+<span class="nc bnc" id="L337" title="All 2 branches missed.">        } else if (type == Boolean.class) {</span>
+<span class="nc" id="L338">            value = (T) Boolean.valueOf(entry.asBoolean());</span>
+<span class="nc bnc" id="L339" title="All 2 branches missed.">        } else if (type == String.class) {</span>
+<span class="nc" id="L340">            value = (T) entry.asString();</span>
+<span class="nc bnc" id="L341" title="All 2 branches missed.">        } else if (Enum.class.isAssignableFrom(type)) {</span>
+<span class="nc" id="L342">            value = (T) Enum.valueOf((Class&lt;Enum&gt;) type.asSubclass(Enum.class),</span>
+<span class="nc" id="L343">                    entry.asString());</span>
+        } else {
+<span class="nc" id="L345">            throw new IllegalArgumentException(</span>
+<span class="nc" id="L346">                    &quot;unsupported ConfigKey type in broadcast: &quot; + type.getName());</span>
+        }
+<span class="fc" id="L348">        return new TypedEntry&lt;&gt;(key, value);</span>
+    }
+
+    /// Typed pairing of `ConfigKey&lt;?&gt;` and its decoded value. Value may
+    /// be null for reset entries.
+<span class="fc" id="L353">    public record TypedEntry&lt;T&gt;(ConfigKey&lt;T&gt; key, @Nullable T value) {</span>
+        /// Applies this entry to the given local overlay via
+        /// `applyReplayed`. Convenience wrapper used by tailers.
+        ///
+        /// @param target the overlay to apply to
+        public void applyTo(final InMemorySystemConfigService target) {
+<span class="fc" id="L359">            target.applyReplayed(key, value);</span>
+<span class="fc" id="L360">        }</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

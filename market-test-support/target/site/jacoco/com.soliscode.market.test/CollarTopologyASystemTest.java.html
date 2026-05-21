@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CollarTopologyASystemTest.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test</a> &gt; <span class="el_source">CollarTopologyASystemTest.java</span></div><h1>CollarTopologyASystemTest.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test;
+
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.MarketDataTestClient;
+
+/// JUnit 5 abstract base class for system tests that need the matching engine to run with
+/// the market-order COLLAR price-protection mode enabled.
+///
+/// Mirrors `TopologyASystemTest` but adds `@DynamicPropertySource` entries that
+/// flip `market.matching.market-order-price-protection` from `NONE` to
+/// `COLLAR` and configure the collar width and reference. A separate static port holder
+/// (and therefore a separate Spring application context) is used so this base class does not
+/// collide with `TopologyASystemTest`'s shared QFJ ports.
+///
+/// Phase 5.2 of the system test coverage plan (Feature 019, fat-finger collar).
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.NONE,
+    classes = com.soliscode.market.app.MarketApplication.class
+)
+@ActiveProfiles({&quot;topology-a&quot;, &quot;topology-a-collar&quot;})
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+/// Tear down this context after the test class finishes so QFJ's static session registry
+/// is freed before the next test class loads its own context. The collar profile uses
+/// distinct CompIDs (CMARKET / CCLIENT1 / CCLIENT2 / MDCCLIENT1) so the global QFJ session
+/// registry -- keyed on (FIXVersion, SenderCompID, TargetCompID) -- does not collide with
+/// the standard topology-a context running in the same JVM.
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+public abstract class CollarTopologyASystemTest {
+
+    /// Default collar width in bps used by the test profile (1% = 100 bps).
+    public static final int COLLAR_WIDTH_BPS = 100;
+
+    /// The shared order entry FIX test client for collar tests.
+    protected FixTestClient orderEntryClient;
+
+    /// The shared market data FIX test client for collar tests.
+    protected MarketDataTestClient marketDataClient;
+
+    /// Creates a CollarTopologyASystemTest.
+<span class="nc" id="L53">    protected CollarTopologyASystemTest() {}</span>
+
+    /// Lazily-allocated ports. The first call to `oePort()`/`mdPort()`
+    /// binds an ephemeral port and stores it in a static holder. We deliberately do NOT
+    /// eagerly initialize at class-load time: in a forked surefire JVM with many test
+    /// classes, an eagerly captured port can sit unused for several minutes while other
+    /// Spring contexts come and go. By the time the collar context loads, another
+    /// process or test on the host may have grabbed it, producing a `BindException`.
+    /// Allocating just before the Spring context loads keeps the gap between
+    /// `ServerSocket.close()` and the QFJ `accept()` bind to milliseconds.
+    private static final class SharedPorts {
+<span class="nc" id="L64">        private static volatile int oePortValue = -1;</span>
+<span class="nc" id="L65">        private static volatile int mdPortValue = -1;</span>
+
+        static synchronized int oePort() {
+<span class="nc bnc" id="L68" title="All 2 branches missed.">            if (oePortValue &lt; 0) {</span>
+<span class="nc" id="L69">                oePortValue = SharedPortAllocator.allocate();</span>
+            }
+<span class="nc" id="L71">            return oePortValue;</span>
+        }
+
+        static synchronized int mdPort() {
+<span class="nc bnc" id="L75" title="All 2 branches missed.">            if (mdPortValue &lt; 0) {</span>
+<span class="nc" id="L76">                mdPortValue = SharedPortAllocator.allocate();</span>
+            }
+<span class="nc" id="L78">            return mdPortValue;</span>
+        }
+    }
+
+    private static final class SharedClients {
+        static volatile @Nullable FixTestClient orderEntryClient;
+        static volatile @Nullable MarketDataTestClient marketDataClient;
+<span class="nc" id="L85">        static volatile boolean initialized = false;</span>
+
+        static synchronized void ensureStarted(final Environment env,
+                final com.soliscode.market.session.MarketStateManager marketStateManager) {
+<span class="nc bnc" id="L89" title="All 2 branches missed.">            if (initialized) {</span>
+<span class="nc" id="L90">                return;</span>
+            }
+<span class="nc" id="L92">            marketStateManager.open();</span>
+
+<span class="nc" id="L94">            int oePort = env.getRequiredProperty(&quot;market.order-entry.port&quot;, Integer.class);</span>
+<span class="nc" id="L95">            int mdPort = env.getRequiredProperty(&quot;market.market-data.port&quot;, Integer.class);</span>
+
+<span class="nc" id="L97">            orderEntryClient = new FixTestClient(</span>
+<span class="nc" id="L98">                    FixTestClient.buildInitiatorSettings(oePort, &quot;CCLIENT1&quot;, &quot;CMARKET&quot;),</span>
+                    &quot;CCLIENT1&quot;, &quot;CMARKET&quot;);
+<span class="nc" id="L100">            orderEntryClient.start();</span>
+
+<span class="nc" id="L102">            marketDataClient = new MarketDataTestClient(</span>
+<span class="nc" id="L103">                    MarketDataTestClient.buildInitiatorSettings(mdPort, &quot;MDCCLIENT1&quot;, &quot;CMARKET&quot;),</span>
+                    &quot;MDCCLIENT1&quot;, &quot;CMARKET&quot;);
+<span class="nc" id="L105">            marketDataClient.start();</span>
+
+<span class="nc" id="L107">            initialized = true;</span>
+<span class="nc" id="L108">        }</span>
+    }
+
+    @DynamicPropertySource
+    static void configureProperties(final DynamicPropertyRegistry registry) {
+<span class="nc" id="L113">        registry.add(&quot;market.order-entry.port&quot;, SharedPorts::oePort);</span>
+<span class="nc" id="L114">        registry.add(&quot;market.market-data.port&quot;, SharedPorts::mdPort);</span>
+<span class="nc" id="L115">        registry.add(&quot;market.transport.type&quot;, () -&gt; &quot;IN_PROCESS&quot;);</span>
+<span class="nc" id="L116">        registry.add(&quot;market.persistence.enabled&quot;, () -&gt; &quot;false&quot;);</span>
+<span class="nc" id="L117">        registry.add(&quot;market.metrics.enabled&quot;, () -&gt; &quot;false&quot;);</span>
+        // Enable collar with LAST_TRADE reference and 1% (100 bps) width.
+<span class="nc" id="L119">        registry.add(&quot;market.matching.market-order-price-protection&quot;, () -&gt; &quot;COLLAR&quot;);</span>
+<span class="nc" id="L120">        registry.add(&quot;market.matching.market-order-collar.reference&quot;, () -&gt; &quot;LAST_TRADE&quot;);</span>
+<span class="nc" id="L121">        registry.add(&quot;market.matching.market-order-collar.width-bps&quot;,</span>
+<span class="nc" id="L122">                () -&gt; String.valueOf(COLLAR_WIDTH_BPS));</span>
+<span class="nc" id="L123">    }</span>
+
+    @BeforeEach
+    void ensureClients(
+            final @Autowired Environment env,
+            final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
+            final @Autowired(required = false)
+            com.soliscode.market.app.config.TestResetService testResetService) {
+<span class="nc" id="L131">        SharedClients.ensureStarted(env, marketStateManager);</span>
+<span class="nc" id="L132">        this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);</span>
+<span class="nc" id="L133">        this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);</span>
+
+<span class="nc bnc" id="L135" title="All 2 branches missed.">        if (testResetService != null) {</span>
+<span class="nc" id="L136">            testResetService.resetAll();</span>
+        }
+<span class="nc" id="L138">        orderEntryClient.clearCaptured();</span>
+<span class="nc" id="L139">        marketDataClient.clearCaptured();</span>
+<span class="nc" id="L140">    }</span>
+
+    /// Creates an additional order entry client for multi-session collar tests.
+    ///
+    /// @param senderCompId the SenderCompID for the new client
+    /// @return a started FixTestClient
+    protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
+        // Collar profile uses CMARKET as the SenderCompID on the acceptor side; the
+        // initiator's TargetCompID must match.
+<span class="nc" id="L149">        FixTestClient client = new FixTestClient(</span>
+<span class="nc" id="L150">                FixTestClient.buildInitiatorSettings(SharedPorts.oePort(), senderCompId, &quot;CMARKET&quot;),</span>
+                senderCompId, &quot;CMARKET&quot;);
+<span class="nc" id="L152">        client.start();</span>
+<span class="nc" id="L153">        return client;</span>
+    }
+
+    /// Finds a free ephemeral port.
+    ///
+    /// @return a free port number
+    protected static int findFreePort() {
+<span class="nc" id="L160">        try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {</span>
+<span class="nc" id="L161">            return ss.getLocalPort();</span>
+<span class="nc" id="L162">        } catch (java.io.IOException e) {</span>
+<span class="nc" id="L163">            throw new RuntimeException(&quot;Failed to find free port&quot;, e);</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

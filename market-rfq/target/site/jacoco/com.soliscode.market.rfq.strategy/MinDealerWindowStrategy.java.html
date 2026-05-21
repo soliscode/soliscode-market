@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MinDealerWindowStrategy.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-rfq</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.rfq.strategy</a> &gt; <span class="el_source">MinDealerWindowStrategy.java</span></div><h1>MinDealerWindowStrategy.java</h1><pre class="source lang-java linenums">package com.soliscode.market.rfq.strategy;
+
+import com.soliscode.market.api.QuoteWindowStrategy;
+
+/// Closes when `minDealerCount` tradeable quotes are received.
+/// A timer acts as the outer bound.
+///
+/// Thread safety: NOT thread-safe. Called from the RFQ consumer thread only.
+public class MinDealerWindowStrategy implements QuoteWindowStrategy {
+
+    private final int minDealerCount;
+    private final long timerSeconds;
+
+    /// Creates a min-dealer window strategy.
+    ///
+    /// @param minDealerCountArg minimum tradeable quotes to close the window
+    /// @param timerSecondsArg outer-bound timer duration in seconds
+<span class="fc" id="L18">    public MinDealerWindowStrategy(final int minDealerCountArg, final long timerSecondsArg) {</span>
+<span class="fc" id="L19">        this.minDealerCount = minDealerCountArg;</span>
+<span class="fc" id="L20">        this.timerSeconds = timerSecondsArg;</span>
+<span class="fc" id="L21">    }</span>
+
+    @Override
+    public long onRfqOpened(final long rfqId, final int instrumentId, final long requestedExpiry) {
+<span class="fc" id="L25">        return System.currentTimeMillis() + timerSeconds * 1000;</span>
+    }
+
+    @Override
+    public boolean onQuoteReceived(final long rfqId, final int quoteCount) {
+<span class="fc bfc" id="L30" title="All 2 branches covered.">        return quoteCount &gt;= minDealerCount;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

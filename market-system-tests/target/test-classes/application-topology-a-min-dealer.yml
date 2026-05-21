@@ -1,0 +1,94 @@
+spring:
+  config:
+    import: classpath:application-features-full.yml
+
+# Overlay profile for min-dealer window (AC-RFQ-12) system tests.
+# Active alongside topology-a; uses distinct CompIDs
+# (MINMARKET / MINCLIENT1 / MINCLIENT2 / MINCLIENT3 / MDMINCLIENT1) so QFJ's
+# process-global session registry does not collide with other topology-a
+# contexts in the same JVM.
+#
+# Quote window strategy is MIN_DEALER with min-dealers=2 and a 10s timer
+# outer bound. The two dealers live in separate firms because
+# DealerListLoader uses firmId as the dealer identifier.
+
+market:
+  order-entry:
+    port: 0
+  market-data:
+    port: 0
+  drop-copy:
+    enabled: false
+  rfq:
+    enabled: true
+    max-concurrent-rfqs: 64
+    max-dealers: 16
+    quote-window:
+      default-type: MIN_DEALER
+      min-dealers: 2
+      timer-seconds: 10
+    quote-selection:
+      strategy: BEST_PRICE
+    anonymization:
+      strategy: ANONYMOUS
+    execution-mode: EXPLICIT
+    selection-timeout-seconds: 0
+    quote-type:
+      default: TRADEABLE
+    done-away-notification: false
+  instruments:
+    - id: 1
+      symbol: AAPL
+      tick-size: 10000
+      min-price: 1
+      max-price: 10000000
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+    - id: 2
+      symbol: MSFT
+      tick-size: 10000
+      min-price: 1
+      max-price: 10000000
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: BOTH
+      rfq:
+        dealers:
+          - MINCLIENT2
+          - MINCLIENT3
+  firms:
+    - name: "Min-Dealer Requester Firm"
+      id: 1
+      sessions:
+        - target-comp-id: MINCLIENT1
+          sender-comp-id: MINMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+    - name: "Min-Dealer Dealer Firm A"
+      id: 2
+      sessions:
+        - target-comp-id: MINCLIENT2
+          sender-comp-id: MINMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+    - name: "Min-Dealer Dealer Firm B"
+      id: 3
+      sessions:
+        - target-comp-id: MINCLIENT3
+          sender-comp-id: MINMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+  sessions:
+    acceptor-comp-id: MINMARKET
+    list:
+      - target-comp-id: MDMINCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA

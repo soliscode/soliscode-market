@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>EtcdHandoffStore.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.etcd</a> &gt; <span class="el_source">EtcdHandoffStore.java</span></div><h1>EtcdHandoffStore.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.etcd;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.market.orchestrator.handoff.HandoffRecord;
+import com.soliscode.market.orchestrator.handoff.HandoffStore;
+
+import io.etcd.jetcd.ByteSequence;
+import io.etcd.jetcd.Client;
+import io.etcd.jetcd.KV;
+import io.etcd.jetcd.KeyValue;
+import io.etcd.jetcd.Txn;
+import io.etcd.jetcd.kv.GetResponse;
+import io.etcd.jetcd.kv.TxnResponse;
+import io.etcd.jetcd.op.Cmp;
+import io.etcd.jetcd.op.CmpTarget;
+import io.etcd.jetcd.op.Op;
+import io.etcd.jetcd.options.PutOption;
+
+/// Thin etcd-backed store for the coordinator's [HandoffRecord].
+///
+/// Persists exactly one record at a well-known key. Updates use etcd's
+/// compare-and-swap on the record's modRevision so two coordinators racing
+/// the protocol cannot both advance state — only the one whose CAS lands
+/// against the current revision succeeds.
+///
+/// The serialization format is JSON via Jackson — chosen for spike
+/// debuggability (you can `etcdctl get` the key and read the state); a
+/// production implementation would likely use SBE or a more compact wire.
+public final class EtcdHandoffStore implements HandoffStore {
+
+<span class="nc" id="L41">    private static final Logger log = LoggerFactory.getLogger(EtcdHandoffStore.class);</span>
+
+    private final Client client;
+    private final ByteSequence key;
+    private final ObjectMapper mapper;
+
+<span class="nc" id="L47">    public EtcdHandoffStore(final Client clientArg, final String keyPath) {</span>
+<span class="nc" id="L48">        this.client = clientArg;</span>
+<span class="nc" id="L49">        this.key = ByteSequence.from(keyPath, StandardCharsets.UTF_8);</span>
+<span class="nc" id="L50">        this.mapper = new ObjectMapper();</span>
+<span class="nc" id="L51">    }</span>
+
+    /// Reads the current handoff record + its modRevision. Returns empty
+    /// when no record exists (initial state — coordinator must create one).
+    @Override
+    public Optional&lt;RecordWithRevision&gt; read() {
+        try {
+<span class="nc" id="L58">            GetResponse resp = client.getKVClient().get(key)</span>
+<span class="nc" id="L59">                .get(5, TimeUnit.SECONDS);</span>
+<span class="nc bnc" id="L60" title="All 2 branches missed.">            if (resp.getKvs().isEmpty()) {</span>
+<span class="nc" id="L61">                return Optional.empty();</span>
+            }
+<span class="nc" id="L63">            KeyValue kv = resp.getKvs().get(0);</span>
+<span class="nc" id="L64">            HandoffRecord record = mapper.readValue(</span>
+<span class="nc" id="L65">                kv.getValue().getBytes(), HandoffRecord.class);</span>
+<span class="nc" id="L66">            return Optional.of(new RecordWithRevision(record, kv.getModRevision()));</span>
+<span class="nc" id="L67">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L68">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L69">            throw new RuntimeException(&quot;interrupted reading handoff record&quot;, e);</span>
+<span class="nc" id="L70">        } catch (ExecutionException | TimeoutException | java.io.IOException e) {</span>
+<span class="nc" id="L71">            throw new RuntimeException(&quot;failed reading handoff record&quot;, e);</span>
+        }
+    }
+
+    /// Writes a new handoff record, conditional on the current record's
+    /// modRevision being `expectedModRevision`. Returns the new revision on
+    /// success, or empty if the CAS failed (caller must re-read and retry).
+    /// Pass `expectedModRevision = 0` for the initial create.
+    @Override
+    public Optional&lt;Long&gt; compareAndWrite(final HandoffRecord next,
+                                            final long expectedModRevision) {
+        try {
+<span class="nc" id="L83">            byte[] body = mapper.writeValueAsBytes(next);</span>
+<span class="nc" id="L84">            ByteSequence value = ByteSequence.from(body);</span>
+<span class="nc" id="L85">            KV kv = client.getKVClient();</span>
+<span class="nc" id="L86">            Txn txn = kv.txn()</span>
+<span class="nc" id="L87">                .If(new Cmp(key, Cmp.Op.EQUAL, CmpTarget.modRevision(expectedModRevision)))</span>
+<span class="nc" id="L88">                .Then(Op.put(key, value, PutOption.DEFAULT));</span>
+<span class="nc" id="L89">            TxnResponse resp = txn.commit().get(5, TimeUnit.SECONDS);</span>
+<span class="nc bnc" id="L90" title="All 2 branches missed.">            if (!resp.isSucceeded()) {</span>
+<span class="nc" id="L91">                return Optional.empty();</span>
+            }
+<span class="nc" id="L93">            long newRev = resp.getHeader().getRevision();</span>
+<span class="nc" id="L94">            log.debug(&quot;handoff record CAS succeeded — epoch={} state={} rev={}&quot;,</span>
+<span class="nc" id="L95">                next.epoch(), next.state(), newRev);</span>
+<span class="nc" id="L96">            return Optional.of(newRev);</span>
+<span class="nc" id="L97">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L98">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L99">            throw new RuntimeException(&quot;interrupted writing handoff record&quot;, e);</span>
+<span class="nc" id="L100">        } catch (ExecutionException | TimeoutException | JsonProcessingException e) {</span>
+<span class="nc" id="L101">            throw new RuntimeException(&quot;failed writing handoff record&quot;, e);</span>
+        }
+    }
+
+    /// Deletes the handoff record entirely. For test cleanup only.
+    @Override
+    public void deleteForTest() {
+        try {
+<span class="nc" id="L109">            client.getKVClient().delete(key).get(5, TimeUnit.SECONDS);</span>
+<span class="nc" id="L110">        } catch (InterruptedException e) {</span>
+<span class="nc" id="L111">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L112">            throw new RuntimeException(&quot;interrupted deleting handoff record&quot;, e);</span>
+<span class="nc" id="L113">        } catch (ExecutionException | TimeoutException e) {</span>
+<span class="nc" id="L114">            throw new RuntimeException(&quot;failed deleting handoff record&quot;, e);</span>
+<span class="nc" id="L115">        }</span>
+<span class="nc" id="L116">    }</span>
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

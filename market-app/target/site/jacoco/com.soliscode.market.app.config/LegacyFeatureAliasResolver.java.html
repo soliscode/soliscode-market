@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>LegacyFeatureAliasResolver.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">LegacyFeatureAliasResolver.java</span></div><h1>LegacyFeatureAliasResolver.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.env.EnvironmentPostProcessor;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.PropertySource;
+
+/// Bidirectionally projects between the deprecated single-concern
+/// toggles (`market.rfq.enabled`, `market.drop-copy.enabled`,
+/// `market.market-data.incremental.enabled`,
+/// `market.admin.fix.enabled`, `market.admin.rest.enabled`) and the
+/// venue feature catalog (`market.features.*`) at the bootstrap phase
+/// (Feature 034 R-07).
+///
+/// **Why an [EnvironmentPostProcessor].** `@ConditionalOnProperty`
+/// predicates are evaluated against the [org.springframework.core.env.Environment]
+/// at bean-definition time, before any application bean has run. By
+/// projecting catalog → legacy at the bootstrap phase, we ensure the
+/// existing `@ConditionalOnProperty(name=&quot;market.rfq.enabled&quot;)`-style
+/// predicates continue to work whether the operator wrote the legacy
+/// key or the new catalog key. The reverse projection (legacy →
+/// catalog) ensures `MarketFeatureSet` resolution sees the legacy key's
+/// meaning.
+///
+/// **Side-effect-free.** Logging is not yet initialised at this phase;
+/// this class must not log, throw, or `System.exit`. Conflict detection
+/// (legacy=true AND catalog explicitly empty) is performed later by
+/// `MarketConfigValidator`, which can log and fail-fast under the
+/// application logger.
+public final class LegacyFeatureAliasResolver implements EnvironmentPostProcessor {
+
+    /// Property source name used by [#postProcessEnvironment] when adding
+    /// the projection map. Public so tests can locate and inspect the
+    /// projected values.
+    public static final String PROPERTY_SOURCE_NAME = &quot;featureCatalogProjection&quot;;
+
+    private static final String LEGACY_RFQ          = &quot;market.rfq.enabled&quot;;
+    private static final String LEGACY_DROP_COPY    = &quot;market.drop-copy.enabled&quot;;
+    private static final String LEGACY_INCREMENTAL  = &quot;market.market-data.incremental.enabled&quot;;
+    private static final String LEGACY_ADMIN_FIX    = &quot;market.admin.fix.enabled&quot;;
+    private static final String LEGACY_ADMIN_REST   = &quot;market.admin.rest.enabled&quot;;
+
+    private static final String CATALOG_QM          = &quot;market.features.quote-management&quot;;
+    private static final String CATALOG_AUX         = &quot;market.features.auxiliary-channels&quot;;
+    private static final String CATALOG_MD          = &quot;market.features.market-data&quot;;
+
+    /// Constructs the resolver. Spring instantiates it via reflection
+    /// when registered in `META-INF/spring.factories`.
+<span class="fc" id="L59">    public LegacyFeatureAliasResolver() {}</span>
+
+    @Override
+    public void postProcessEnvironment(final ConfigurableEnvironment env, final SpringApplication app) {
+<span class="fc" id="L63">        Map&lt;String, Object&gt; projected = new HashMap&lt;&gt;();</span>
+
+        // ----- legacy → catalog: ensure MarketFeatureSet sees legacy values -----
+<span class="fc bfc" id="L66" title="All 2 branches covered.">        if (boolProperty(env, LEGACY_RFQ)) {</span>
+<span class="fc" id="L67">            addToList(projected, env, CATALOG_QM, &quot;RFQ&quot;);</span>
+        }
+<span class="fc bfc" id="L69" title="All 2 branches covered.">        if (boolProperty(env, LEGACY_DROP_COPY)) {</span>
+<span class="fc" id="L70">            addToList(projected, env, CATALOG_AUX, &quot;DROP_COPY&quot;);</span>
+        }
+<span class="fc bfc" id="L72" title="All 2 branches covered.">        if (boolProperty(env, LEGACY_INCREMENTAL)) {</span>
+            // Legacy key implies both INCREMENTAL and SNAPSHOT (the legacy
+            // code path enabled both). Adding both prevents D-14 from
+            // tripping on an otherwise-correct legacy config.
+<span class="fc" id="L76">            addToList(projected, env, CATALOG_MD, &quot;SNAPSHOT&quot;);</span>
+<span class="fc" id="L77">            addToList(projected, env, CATALOG_MD, &quot;INCREMENTAL&quot;);</span>
+        }
+<span class="fc bfc" id="L79" title="All 2 branches covered.">        if (boolProperty(env, LEGACY_ADMIN_FIX)) {</span>
+<span class="fc" id="L80">            addToList(projected, env, CATALOG_AUX, &quot;ADMIN_FIX&quot;);</span>
+        }
+<span class="pc bpc" id="L82" title="1 of 2 branches missed.">        if (boolProperty(env, LEGACY_ADMIN_REST)) {</span>
+<span class="nc" id="L83">            addToList(projected, env, CATALOG_AUX, &quot;ADMIN_REST&quot;);</span>
+        }
+
+        // ----- catalog → legacy: keep @ConditionalOnProperty consistent -----
+<span class="fc" id="L87">        Set&lt;String&gt; qm = listProperty(env, CATALOG_QM);</span>
+<span class="fc bfc" id="L88" title="All 4 branches covered.">        if (qm.contains(&quot;RFQ&quot;) &amp;&amp; !boolPropertyExplicitlyFalse(env, LEGACY_RFQ)) {</span>
+<span class="fc" id="L89">            projected.put(LEGACY_RFQ, &quot;true&quot;);</span>
+        }
+<span class="fc" id="L91">        Set&lt;String&gt; aux = listProperty(env, CATALOG_AUX);</span>
+<span class="pc bpc" id="L92" title="1 of 4 branches missed.">        if (aux.contains(&quot;DROP_COPY&quot;) &amp;&amp; !boolPropertyExplicitlyFalse(env, LEGACY_DROP_COPY)) {</span>
+<span class="fc" id="L93">            projected.put(LEGACY_DROP_COPY, &quot;true&quot;);</span>
+        }
+<span class="pc bpc" id="L95" title="3 of 4 branches missed.">        if (aux.contains(&quot;ADMIN_FIX&quot;) &amp;&amp; !boolPropertyExplicitlyFalse(env, LEGACY_ADMIN_FIX)) {</span>
+<span class="nc" id="L96">            projected.put(LEGACY_ADMIN_FIX, &quot;true&quot;);</span>
+        }
+<span class="pc bpc" id="L98" title="3 of 4 branches missed.">        if (aux.contains(&quot;ADMIN_REST&quot;) &amp;&amp; !boolPropertyExplicitlyFalse(env, LEGACY_ADMIN_REST)) {</span>
+<span class="nc" id="L99">            projected.put(LEGACY_ADMIN_REST, &quot;true&quot;);</span>
+        }
+<span class="fc" id="L101">        Set&lt;String&gt; md = listProperty(env, CATALOG_MD);</span>
+<span class="pc bpc" id="L102" title="3 of 4 branches missed.">        if (md.contains(&quot;INCREMENTAL&quot;) &amp;&amp; !boolPropertyExplicitlyFalse(env, LEGACY_INCREMENTAL)) {</span>
+<span class="nc" id="L103">            projected.put(LEGACY_INCREMENTAL, &quot;true&quot;);</span>
+        }
+
+<span class="fc bfc" id="L106" title="All 2 branches covered.">        if (!projected.isEmpty()) {</span>
+            // addFirst so projected keys override any earlier source for
+            // the specific keys we set. The original property sources
+            // remain in place under us — MarketConfigValidator can still
+            // detect contradictions by inspecting them directly.
+<span class="fc" id="L111">            env.getPropertySources().addFirst(</span>
+                    new MapPropertySource(PROPERTY_SOURCE_NAME, projected));
+        }
+<span class="fc" id="L114">    }</span>
+
+    /// True if the property is set to a truthy value in any property
+    /// source. Treats absent and `false` identically.
+    private static boolean boolProperty(final ConfigurableEnvironment env, final String key) {
+<span class="fc" id="L119">        Boolean b = env.getProperty(key, Boolean.class);</span>
+<span class="fc bfc" id="L120" title="All 4 branches covered.">        return b != null &amp;&amp; b;</span>
+    }
+
+    /// True if the property is explicitly set to `false` (operator
+    /// override that disables the alias projection). Distinguishes
+    /// &quot;absent&quot; from &quot;explicit false&quot; so we don't add a `LEGACY=true`
+    /// projection on top of an explicit `LEGACY=false` from the operator.
+    private static boolean boolPropertyExplicitlyFalse(final ConfigurableEnvironment env, final String key) {
+        // Walk property sources in declaration order looking for any
+        // source that has the key. The first such source wins per
+        // Environment semantics.
+<span class="fc bfc" id="L131" title="All 2 branches covered.">        for (PropertySource&lt;?&gt; ps : env.getPropertySources()) {</span>
+<span class="fc bfc" id="L132" title="All 2 branches covered.">            if (ps.containsProperty(key)) {</span>
+<span class="fc" id="L133">                Object raw = ps.getProperty(key);</span>
+<span class="pc bpc" id="L134" title="1 of 2 branches missed.">                if (raw == null) {</span>
+<span class="nc" id="L135">                    return false;</span>
+                }
+<span class="fc" id="L137">                String s = raw.toString().trim().toLowerCase(Locale.ROOT);</span>
+<span class="fc" id="L138">                return s.equals(&quot;false&quot;);</span>
+            }
+<span class="fc" id="L140">        }</span>
+<span class="fc" id="L141">        return false;</span>
+    }
+
+    /// Returns the current set of values for a list-typed catalog key,
+    /// merged with any pending projection of the same key.
+    private static Set&lt;String&gt; listProperty(final ConfigurableEnvironment env, final String key) {
+<span class="fc" id="L147">        Set&lt;String&gt; out = new LinkedHashSet&lt;&gt;();</span>
+        // YAML lists are bound as `key[0]`, `key[1]`, ... at the property
+        // source level. Scan for these.
+<span class="fc" id="L150">        for (int i = 0; ; i++) {</span>
+<span class="fc" id="L151">            String el = env.getProperty(key + &quot;[&quot; + i + &quot;]&quot;);</span>
+<span class="fc bfc" id="L152" title="All 2 branches covered.">            if (el == null) {</span>
+<span class="fc" id="L153">                break;</span>
+            }
+<span class="fc" id="L155">            out.add(el.trim().toUpperCase(Locale.ROOT));</span>
+        }
+<span class="fc" id="L157">        return out;</span>
+    }
+
+    /// Appends `value` to the projected list-typed key. Multiple calls
+    /// accumulate; the projection is built up across both directions
+    /// (legacy → catalog) before being installed.
+    private static void addToList(final Map&lt;String, Object&gt; projected,
+                                  final ConfigurableEnvironment env,
+                                  final String key,
+                                  final String value) {
+        // Read existing values from environment + already-accumulated
+        // projection.
+<span class="fc" id="L169">        Set&lt;String&gt; existing = new LinkedHashSet&lt;&gt;();</span>
+<span class="fc" id="L170">        existing.addAll(listProperty(env, key));</span>
+<span class="fc" id="L171">        Object accumulated = projected.get(key);</span>
+<span class="fc bfc" id="L172" title="All 2 branches covered.">        if (accumulated instanceof List&lt;?&gt; list) {</span>
+<span class="fc bfc" id="L173" title="All 2 branches covered.">            for (Object o : list) {</span>
+<span class="fc" id="L174">                existing.add(o.toString().trim().toUpperCase(Locale.ROOT));</span>
+<span class="fc" id="L175">            }</span>
+        }
+<span class="fc" id="L177">        existing.add(value.toUpperCase(Locale.ROOT));</span>
+        // Store as a List&lt;String&gt; so Spring binds it as a list.
+<span class="fc" id="L179">        List&lt;String&gt; snapshot = new ArrayList&lt;&gt;(existing);</span>
+<span class="fc" id="L180">        projected.put(key, Collections.unmodifiableList(snapshot));</span>
+
+        // Spring's record/EnumSet binder also expects indexed `key[i]`
+        // entries when reading from a property source. Provide both so
+        // either lookup path yields the same value.
+<span class="fc bfc" id="L185" title="All 2 branches covered.">        for (int i = 0; i &lt; snapshot.size(); i++) {</span>
+<span class="fc" id="L186">            projected.put(key + &quot;[&quot; + i + &quot;]&quot;, snapshot.get(i));</span>
+        }
+<span class="fc" id="L188">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

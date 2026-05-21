@@ -1,0 +1,484 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketDataFIXAcceptor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata</a> &gt; <span class="el_source">MarketDataFIXAcceptor.java</span></div><h1>MarketDataFIXAcceptor.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.LockSupport;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.features.FeatureRejectText;
+import com.soliscode.market.api.features.MarketDataFeature;
+import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+
+import quickfix.Application;
+import quickfix.ConfigError;
+import quickfix.DefaultMessageFactory;
+import quickfix.Dictionary;
+import quickfix.DoNotSend;
+import quickfix.FieldNotFound;
+import quickfix.IncorrectDataFormat;
+import quickfix.IncorrectTagValue;
+import quickfix.MemoryStoreFactory;
+import quickfix.Message;
+import quickfix.RejectLogon;
+import quickfix.Session;
+import quickfix.SessionID;
+import quickfix.SessionNotFound;
+import quickfix.SessionSettings;
+import quickfix.ThreadedSocketAcceptor;
+import quickfix.UnsupportedMessageType;
+import quickfix.field.MDReqID;
+import quickfix.field.MDReqRejReason;
+import quickfix.field.MDUpdateType;
+import quickfix.field.MsgType;
+import quickfix.field.NoRelatedSym;
+import quickfix.field.SubscriptionRequestType;
+import quickfix.field.Symbol;
+import quickfix.field.Text;
+import quickfix.fix44.MarketDataRequestReject;
+
+/// Manages the QuickFIX/J ThreadedSocketAcceptor lifecycle for the market data
+/// FIX port. Handles `MarketDataRequest (35=V)` subscribe / unsubscribe and
+/// delegates every per-FIX-subscriber path through the F-038 plugin bridge.
+///
+/// T-0110: the F-026 substrate (`IoDispatcher`, `IoThread`,
+/// `SubscriptionRegistry`, `DeltaEncoder`, per-subscriber `SubscriberHandle`
+/// state) was deleted; the bridge is now a constructor argument, not the
+/// optional setter-pattern `enableFixMdPlugins(...)` that preceded it. The
+/// acceptor's responsibilities are reduced to QFJ lifecycle + parsing
+/// `35=V` + delegating subscribe / unsubscribe / disconnect to the bridge,
+/// plus a periodic drain of the bridge's synthetic-initial-snapshot queue.
+public class MarketDataFIXAcceptor implements Application {
+
+<span class="nc" id="L56">    private static final Logger log = LoggerFactory.getLogger(MarketDataFIXAcceptor.class);</span>
+
+    /// Identifies a FIX session by its sender and target CompIDs.
+    ///
+    /// @param senderCompId the FIX SenderCompID
+    /// @param targetCompId the FIX TargetCompID
+<span class="nc" id="L62">    public record SessionEntry(String senderCompId, String targetCompId) {}</span>
+
+    private volatile @Nullable ThreadedSocketAcceptor acceptor;
+    private final DepthCacheStore depthCacheStore;
+    private final MdFixAcceptorBridge mdFixBridge;
+    /// When false, all `MDUpdateType=1` requests are rejected.
+    private final boolean incrementalEnabled;
+    /// Per-session cap on concurrent active subscriptions. `null` means unlimited.
+    private final @Nullable Integer maxSubscriptionsPerSession;
+    /// Per-request cap on `NoRelatedSym` entries. `null` means unlimited.
+    private final @Nullable Integer maxSymbolsPerRequest;
+    private final int port;
+    private final List&lt;SessionEntry&gt; sessions;
+    private final MarketDataLeaseHolder leaseHolder;
+
+    // Symbol → instrumentId mapping (populated on first subscribe).
+<span class="nc" id="L78">    private final ConcurrentHashMap&lt;String, Integer&gt; symbolToInstrument =</span>
+            new ConcurrentHashMap&lt;&gt;();
+    // Per-session subscription counter for the per-session limit check. Keyed
+    // by &quot;sessionId:symbol&quot; so re-subscribes to the same symbol don't double-count.
+<span class="nc" id="L82">    private final ConcurrentHashMap&lt;String, SessionID&gt; activeSubscriptions =</span>
+            new ConcurrentHashMap&lt;&gt;();
+
+    // Snapshot-drain thread.
+    private volatile @Nullable Thread snapshotThread;
+<span class="nc" id="L87">    private volatile boolean running = true;</span>
+
+    /// Creates the acceptor. The F-038 bridge is mandatory — the legacy
+    /// F-026 substrate fallback was removed in T-0110.
+    ///
+    /// @param depthCacheStoreArg          per-instrument depth cache
+    /// @param mdFixBridgeArg              F-038 acceptor bridge (mandatory)
+    /// @param incrementalEnabledArg       true to accept `MDUpdateType=1` subscriptions
+    /// @param maxSubscriptionsPerSessionArg per-session subscription cap; null = unlimited
+    /// @param maxSymbolsPerRequestArg     per-request `NoRelatedSym` cap; null = unlimited
+    /// @param leaseHolderArg              lease holder gating snapshot delivery in Topology B/C
+    /// @param portArg                     TCP port for the FIX acceptor
+    /// @param sessionsArg                 configured FIX session identities
+    public MarketDataFIXAcceptor(
+            final DepthCacheStore depthCacheStoreArg,
+            final MdFixAcceptorBridge mdFixBridgeArg,
+            final boolean incrementalEnabledArg,
+            final @Nullable Integer maxSubscriptionsPerSessionArg,
+            final @Nullable Integer maxSymbolsPerRequestArg,
+            final MarketDataLeaseHolder leaseHolderArg,
+            final int portArg,
+<span class="nc" id="L108">            final List&lt;SessionEntry&gt; sessionsArg) {</span>
+<span class="nc" id="L109">        this.depthCacheStore = Objects.requireNonNull(depthCacheStoreArg, &quot;depthCacheStore&quot;);</span>
+<span class="nc" id="L110">        this.mdFixBridge = Objects.requireNonNull(mdFixBridgeArg, &quot;mdFixBridge&quot;);</span>
+<span class="nc" id="L111">        this.incrementalEnabled = incrementalEnabledArg;</span>
+<span class="nc" id="L112">        this.maxSubscriptionsPerSession = maxSubscriptionsPerSessionArg;</span>
+<span class="nc" id="L113">        this.maxSymbolsPerRequest = maxSymbolsPerRequestArg;</span>
+<span class="nc" id="L114">        this.leaseHolder = leaseHolderArg;</span>
+<span class="nc" id="L115">        this.port = portArg;</span>
+<span class="nc" id="L116">        this.sessions = List.copyOf(sessionsArg);</span>
+<span class="nc" id="L117">    }</span>
+
+    /// Starts the FIX acceptor and snapshot delivery thread.
+    public void start() {
+        try {
+<span class="nc" id="L122">            SessionSettings settings = buildSessionSettings();</span>
+<span class="nc" id="L123">            acceptor = new ThreadedSocketAcceptor(</span>
+                    this, new MemoryStoreFactory(),
+                    settings, new DefaultMessageFactory());
+<span class="nc" id="L126">            acceptor.start();</span>
+<span class="nc" id="L127">            log.info(&quot;MarketDataFIXAcceptor started on port {}&quot;, port);</span>
+
+            // Start snapshot delivery thread.
+<span class="nc" id="L130">            snapshotThread = new Thread(this::snapshotDeliveryLoop,</span>
+                    &quot;md-snapshot-delivery&quot;);
+<span class="nc" id="L132">            snapshotThread.setDaemon(true);</span>
+<span class="nc" id="L133">            snapshotThread.start();</span>
+            // T-0113 wake-on-pending: bridge unparks the loop on each
+            // subscribe-driven enqueue so the synthetic-initial-snapshot
+            // drain no longer waits for the 1-second parkNanos tick.
+<span class="nc" id="L137">            final Thread loopThread = snapshotThread;</span>
+<span class="nc" id="L138">            mdFixBridge.setPendingSnapshotWakeup(() -&gt; LockSupport.unpark(loopThread));</span>
+<span class="nc" id="L139">        } catch (Exception e) {</span>
+<span class="nc" id="L140">            log.error(&quot;Failed to start MarketDataFIXAcceptor: {}&quot;,</span>
+<span class="nc" id="L141">                    e.getMessage(), e);</span>
+<span class="nc" id="L142">            throw new RuntimeException(</span>
+                    &quot;MarketDataFIXAcceptor startup failed&quot;, e);
+<span class="nc" id="L144">        }</span>
+<span class="nc" id="L145">    }</span>
+
+    /// Test reset: cancels any pending initial snapshots queued in the
+    /// bridge. Subscribe state held in the broker / bridge is reset by
+    /// the bridge itself; this acceptor only owns the per-session counter.
+    public void drainPendingEvents() {
+<span class="nc" id="L151">        mdFixBridge.drainPendingInitialSnapshots();</span>
+<span class="nc" id="L152">    }</span>
+
+    /// Synchronously drains pending initial snapshots queued in the
+    /// bridge. For unit tests that do not call `start()` and therefore
+    /// have no snapshot delivery thread running.
+    void drainPendingInitialSnapshots() {
+<span class="nc" id="L158">        mdFixBridge.drainPendingInitialSnapshots();</span>
+<span class="nc" id="L159">    }</span>
+
+    /// Clears all active market-data subscriptions. Used by test reset so
+    /// that stale subscriptions from the previous test cannot receive
+    /// snapshots during the next test's setup.
+    public void clearSubscriptions() {
+        // Bridge owns the actual subscription registry. The acceptor's
+        // local `activeSubscriptions` map is just a per-session counter
+        // for the rule-IMD-11 limit check; clearing it forgets the count
+        // but does not unsubscribe anything else — callers that want a
+        // full reset must also disconnect or drain the bridge.
+<span class="nc" id="L170">        activeSubscriptions.clear();</span>
+<span class="nc" id="L171">    }</span>
+
+    /// Stops the snapshot delivery thread and FIX acceptor.
+    public void stop() {
+<span class="nc" id="L175">        running = false;</span>
+<span class="nc bnc" id="L176" title="All 2 branches missed.">        if (snapshotThread != null) {</span>
+<span class="nc" id="L177">            snapshotThread.interrupt();</span>
+<span class="nc" id="L178">            snapshotThread = null;</span>
+        }
+<span class="nc" id="L180">        ThreadedSocketAcceptor a = this.acceptor;</span>
+<span class="nc bnc" id="L181" title="All 2 branches missed.">        if (a != null) {</span>
+<span class="nc" id="L182">            a.stop();</span>
+<span class="nc" id="L183">            this.acceptor = null;</span>
+<span class="nc" id="L184">            log.info(&quot;MarketDataFIXAcceptor stopped&quot;);</span>
+        }
+<span class="nc" id="L186">    }</span>
+
+    // ------------------------------------------------------------------
+    // Snapshot-delivery thread — just drains the bridge's synthetic queue.
+    // ------------------------------------------------------------------
+
+    /// T-0113: wake-on-pending replaces the previous 10-ms `Thread.sleep`
+    /// poll. Wakeup sources:
+    ///
+    ///   - `MdFixAcceptorBridge.onSubscribe` invokes
+    ///     `pendingSnapshotWakeup.run()` after each enqueue, which
+    ///     translates to `LockSupport.unpark(snapshotThread)`. Pending
+    ///     snapshots drain within a thread-wakeup round-trip instead of
+    ///     up to 10 ms.
+    ///   - `parkNanos(1_000_000_000L)` is the fallback heartbeat — every
+    ///     1 s the loop wakes to re-check `leaseHolder.isHeld()` (lease
+    ///     state can flip without an enqueue) and the `running` flag for
+    ///     orderly shutdown.
+    ///   - `stop()` flips `running = false` and `interrupt()`s the thread;
+    ///     `LockSupport.park` unblocks on interrupt.
+    private void snapshotDeliveryLoop() {
+<span class="nc bnc" id="L207" title="All 2 branches missed.">        while (running) {</span>
+            try {
+<span class="nc bnc" id="L209" title="All 2 branches missed.">                if (leaseHolder.isHeld()) {</span>
+<span class="nc" id="L210">                    mdFixBridge.drainPendingInitialSnapshots();</span>
+                }
+<span class="nc" id="L212">                LockSupport.parkNanos(this, 1_000_000_000L);</span>
+<span class="nc" id="L213">            } catch (Exception e) {</span>
+<span class="nc" id="L214">                log.warn(&quot;Error in snapshot delivery loop&quot;, e);</span>
+<span class="nc" id="L215">            }</span>
+        }
+<span class="nc" id="L217">    }</span>
+
+    // ------------------------------------------------------------------
+    // FIX send helper
+    // ------------------------------------------------------------------
+
+    /// Hook for delivering a built FIX message to the named session. Default
+    /// implementation routes through the QuickFIX/J global session table.
+    /// Tests override this to capture outgoing messages without standing up
+    /// a real acceptor + initiator pair.
+    ///
+    /// @param message the FIX message to send
+    /// @param sessionId the target session
+    /// @throws SessionNotFound if the session is not active
+    protected void send(final Message message, final SessionID sessionId)
+            throws SessionNotFound {
+<span class="nc" id="L233">        Session.sendToTarget(message, sessionId);</span>
+<span class="nc" id="L234">    }</span>
+
+    private void sendRequestReject(final SessionID sessionId, final String mdReqId,
+                                   final String reasonText) {
+<span class="nc" id="L238">        sendRequestRejectFormat(sessionId, mdReqId,</span>
+                MDReqRejReason.UNKNOWN_SYMBOL, reasonText);
+<span class="nc" id="L240">    }</span>
+
+    private void sendRequestRejectFormat(final SessionID sessionId, final String mdReqId,
+                                         final char reasonCode, final String reasonText) {
+        try {
+<span class="nc" id="L245">            MarketDataRequestReject rej = new MarketDataRequestReject();</span>
+<span class="nc" id="L246">            rej.set(new MDReqID(mdReqId));</span>
+<span class="nc" id="L247">            rej.set(new MDReqRejReason(reasonCode));</span>
+<span class="nc" id="L248">            rej.set(new Text(reasonText));</span>
+<span class="nc" id="L249">            send(rej, sessionId);</span>
+<span class="nc" id="L250">        } catch (Exception e) {</span>
+<span class="nc" id="L251">            log.warn(&quot;Failed to send MarketDataRequestReject to {}&quot;,</span>
+                    sessionId, e);
+<span class="nc" id="L253">        }</span>
+<span class="nc" id="L254">    }</span>
+
+    private void sendRequestRejectInt(final SessionID sessionId, final String mdReqId,
+                                      final int reasonCode, final String reasonText) {
+        try {
+<span class="nc" id="L259">            MarketDataRequestReject rej = new MarketDataRequestReject();</span>
+<span class="nc" id="L260">            rej.set(new MDReqID(mdReqId));</span>
+<span class="nc" id="L261">            rej.setInt(MDReqRejReason.FIELD, reasonCode);</span>
+<span class="nc" id="L262">            rej.set(new Text(reasonText));</span>
+<span class="nc" id="L263">            send(rej, sessionId);</span>
+<span class="nc" id="L264">        } catch (Exception e) {</span>
+<span class="nc" id="L265">            log.warn(&quot;Failed to send MarketDataRequestReject to {}&quot;,</span>
+                    sessionId, e);
+<span class="nc" id="L267">        }</span>
+<span class="nc" id="L268">    }</span>
+
+    private int countSubscriptionsForSession(final SessionID sessionId) {
+<span class="nc" id="L271">        int n = 0;</span>
+<span class="nc bnc" id="L272" title="All 2 branches missed.">        for (SessionID sid : activeSubscriptions.values()) {</span>
+<span class="nc bnc" id="L273" title="All 2 branches missed.">            if (sid.equals(sessionId)) {</span>
+<span class="nc" id="L274">                n++;</span>
+            }
+<span class="nc" id="L276">        }</span>
+<span class="nc" id="L277">        return n;</span>
+    }
+
+    // ------------------------------------------------------------------
+    // QFJ Application callbacks
+    // ------------------------------------------------------------------
+
+    @Override
+    public void onCreate(final SessionID sessionId) {
+<span class="nc" id="L286">        log.info(&quot;Market data FIX session created: {}&quot;, sessionId);</span>
+<span class="nc" id="L287">    }</span>
+
+    @Override
+    public void onLogon(final SessionID sessionId) {
+<span class="nc" id="L291">        log.info(&quot;Market data FIX session logon: {}&quot;, sessionId);</span>
+<span class="nc" id="L292">    }</span>
+
+    @Override
+    public void onLogout(final SessionID sessionId) {
+<span class="nc" id="L296">        log.info(&quot;Market data FIX session logout: {}&quot;, sessionId);</span>
+<span class="nc" id="L297">        mdFixBridge.onSessionDisconnect(sessionId);</span>
+        // Drop this session's contribution to the per-session subscription counter.
+<span class="nc" id="L299">        final String prefix = sessionId.toString() + &quot;:&quot;;</span>
+<span class="nc" id="L300">        activeSubscriptions.keySet().removeIf(k -&gt; k.startsWith(prefix));</span>
+<span class="nc" id="L301">    }</span>
+
+    @Override
+<span class="nc" id="L304">    public void toAdmin(final Message message, final SessionID sessionId) {}</span>
+
+    @Override
+    public void fromAdmin(final Message message, final SessionID sessionId)
+            throws FieldNotFound, IncorrectDataFormat,
+                   IncorrectTagValue, RejectLogon {
+<span class="nc" id="L310">    }</span>
+
+    @Override
+    public void toApp(final Message message, final SessionID sessionId)
+            throws DoNotSend {
+<span class="nc" id="L315">    }</span>
+
+    @Override
+    public void fromApp(final Message message, final SessionID sessionId)
+            throws FieldNotFound, IncorrectDataFormat,
+                   IncorrectTagValue, UnsupportedMessageType {
+<span class="nc" id="L321">        String msgType = message.getHeader().getString(MsgType.FIELD);</span>
+<span class="nc bnc" id="L322" title="All 2 branches missed.">        if (MsgType.MARKET_DATA_REQUEST.equals(msgType)) {</span>
+            try {
+<span class="nc" id="L324">                handleMarketDataRequest(message, sessionId);</span>
+<span class="nc" id="L325">            } catch (Exception e) {</span>
+<span class="nc" id="L326">                log.error(&quot;Error handling MarketDataRequest: {}&quot;,</span>
+<span class="nc" id="L327">                        e.getMessage(), e);</span>
+<span class="nc" id="L328">            }</span>
+        } else {
+<span class="nc" id="L330">            throw new UnsupportedMessageType();</span>
+        }
+<span class="nc" id="L332">    }</span>
+
+    /// Package-private for unit tests.
+    void handleMarketDataRequest(final Message message, final SessionID sessionId)
+            throws FieldNotFound {
+<span class="nc" id="L337">        char subType = message.getChar(SubscriptionRequestType.FIELD);</span>
+
+        String mdReqId;
+        try {
+<span class="nc" id="L341">            mdReqId = message.getString(MDReqID.FIELD);</span>
+<span class="nc" id="L342">        } catch (FieldNotFound e) {</span>
+<span class="nc" id="L343">            mdReqId = &quot;UNKNOWN&quot;;</span>
+<span class="nc" id="L344">        }</span>
+
+<span class="nc bnc" id="L346" title="All 2 branches missed.">        if (maxSymbolsPerRequest != null) {</span>
+            int symbolCount;
+            try {
+<span class="nc" id="L349">                symbolCount = message.getInt(NoRelatedSym.FIELD);</span>
+<span class="nc" id="L350">            } catch (FieldNotFound e) {</span>
+<span class="nc" id="L351">                symbolCount = 1;</span>
+<span class="nc" id="L352">            }</span>
+<span class="nc bnc" id="L353" title="All 2 branches missed.">            if (symbolCount &gt; maxSymbolsPerRequest) {</span>
+<span class="nc" id="L354">                log.info(&quot;Market data request rejected (symbols per request): &quot;</span>
+<span class="nc" id="L355">                        + &quot;{} count={} limit={}&quot;, sessionId, symbolCount,</span>
+                        maxSymbolsPerRequest);
+<span class="nc" id="L357">                sendRequestRejectInt(sessionId, mdReqId, /*reasonCode=*/99,</span>
+                        &quot;Too many symbols in request&quot;);
+<span class="nc" id="L359">                return;</span>
+            }
+        }
+
+        String symbol;
+        try {
+<span class="nc" id="L365">            symbol = message.getString(Symbol.FIELD);</span>
+<span class="nc" id="L366">        } catch (FieldNotFound e) {</span>
+<span class="nc" id="L367">            String raw = message.toString();</span>
+<span class="nc" id="L368">            int idx = raw.indexOf(&quot;55=&quot;);</span>
+<span class="nc bnc" id="L369" title="All 2 branches missed.">            if (idx &gt;= 0) {</span>
+<span class="nc" id="L370">                int end = raw.indexOf('\001', idx);</span>
+<span class="nc bnc" id="L371" title="All 2 branches missed.">                symbol = raw.substring(idx + 3, end &gt; idx ? end : raw.length());</span>
+<span class="nc" id="L372">            } else {</span>
+<span class="nc" id="L373">                log.warn(&quot;No Symbol found in MarketDataRequest&quot;);</span>
+<span class="nc" id="L374">                return;</span>
+            }
+<span class="nc" id="L376">        }</span>
+
+<span class="nc" id="L378">        boolean incremental = false;</span>
+        try {
+<span class="nc bnc" id="L380" title="All 2 branches missed.">            incremental = message.getInt(MDUpdateType.FIELD) == 1;</span>
+<span class="nc" id="L381">        } catch (FieldNotFound e) {</span>
+            // field absent → snapshot
+<span class="nc" id="L383">        }</span>
+
+<span class="nc" id="L385">        String subKey = sessionId.toString() + &quot;:&quot; + symbol;</span>
+
+<span class="nc bnc" id="L387" title="All 2 branches missed.">        if (subType == SubscriptionRequestType.SNAPSHOT_UPDATES) {</span>
+<span class="nc bnc" id="L388" title="All 4 branches missed.">            if (incremental &amp;&amp; !incrementalEnabled) {</span>
+<span class="nc" id="L389">                log.info(&quot;Market data subscribe rejected (incremental disabled): &quot;</span>
+                        + &quot;{} symbol={}&quot;, sessionId, symbol);
+                // T-0035: explicit catalog-driven path — `MDReqRejReason=99 (Other)`
+                // plus canonical `FeatureRejectText` so the participant-facing
+                // reject vocabulary matches Feature 034 across all 35=Y gates.
+<span class="nc" id="L394">                sendRequestRejectInt(sessionId, mdReqId, /*reasonCode=*/99,</span>
+<span class="nc" id="L395">                        FeatureRejectText.forValue(MarketDataFeature.INCREMENTAL));</span>
+<span class="nc" id="L396">                return;</span>
+            }
+<span class="nc" id="L398">            int instrumentId = resolveInstrumentId(symbol);</span>
+<span class="nc bnc" id="L399" title="All 2 branches missed.">            if (instrumentId &lt; 0) {</span>
+<span class="nc" id="L400">                log.info(&quot;Market data subscribe rejected (unknown symbol): &quot;</span>
+                        + &quot;{} symbol={}&quot;, sessionId, symbol);
+<span class="nc" id="L402">                sendRequestReject(sessionId, mdReqId,</span>
+                        &quot;Unknown symbol: &quot; + symbol);
+<span class="nc" id="L404">                return;</span>
+            }
+<span class="nc bnc" id="L406" title="All 2 branches missed.">            if (maxSubscriptionsPerSession != null</span>
+<span class="nc bnc" id="L407" title="All 2 branches missed.">                    &amp;&amp; !activeSubscriptions.containsKey(subKey)</span>
+<span class="nc" id="L408">                    &amp;&amp; countSubscriptionsForSession(sessionId)</span>
+<span class="nc bnc" id="L409" title="All 2 branches missed.">                            &gt;= maxSubscriptionsPerSession) {</span>
+<span class="nc" id="L410">                log.info(&quot;Market data subscribe rejected (session limit): &quot;</span>
+                        + &quot;{} symbol={} limit={}&quot;, sessionId, symbol,
+                        maxSubscriptionsPerSession);
+<span class="nc" id="L413">                sendRequestRejectInt(sessionId, mdReqId, /*reasonCode=*/99,</span>
+                        &quot;Subscription limit exceeded&quot;);
+<span class="nc" id="L415">                return;</span>
+            }
+<span class="nc" id="L417">            symbolToInstrument.put(symbol, instrumentId);</span>
+
+<span class="nc" id="L419">            final boolean ok = mdFixBridge.onSubscribe(sessionId, instrumentId,</span>
+<span class="nc" id="L420">                    MdFixAcceptorBridge.mdReqIdBytes(mdReqId));</span>
+<span class="nc bnc" id="L421" title="All 2 branches missed.">            if (!ok) {</span>
+<span class="nc" id="L422">                log.info(&quot;Market data subscribe rejected (no dialect binding): &quot;</span>
+                        + &quot;{} symbol={}&quot;, sessionId, symbol);
+<span class="nc" id="L424">                sendRequestRejectInt(sessionId, mdReqId, /*reasonCode=*/99,</span>
+                        &quot;Dialect binding not resolved&quot;);
+<span class="nc" id="L426">                return;</span>
+            }
+<span class="nc" id="L428">            activeSubscriptions.put(subKey, sessionId);</span>
+<span class="nc" id="L429">            log.info(&quot;Market data subscribe: {} symbol={} incremental={}&quot;,</span>
+<span class="nc" id="L430">                    sessionId, symbol, incremental);</span>
+<span class="nc bnc" id="L431" title="All 2 branches missed.">        } else if (subType == SubscriptionRequestType</span>
+                .DISABLE_PREVIOUS_SNAPSHOT_UPDATE_REQUEST) {
+<span class="nc" id="L433">            final int instId = symbolToInstrument.getOrDefault(symbol, -1);</span>
+<span class="nc bnc" id="L434" title="All 2 branches missed.">            if (instId &gt;= 0) {</span>
+<span class="nc" id="L435">                mdFixBridge.onUnsubscribe(sessionId, instId);</span>
+            }
+<span class="nc" id="L437">            activeSubscriptions.remove(subKey);</span>
+<span class="nc" id="L438">            log.info(&quot;Market data unsubscribe: {} symbol={}&quot;, sessionId,</span>
+                    symbol);
+        }
+<span class="nc" id="L441">    }</span>
+
+    /// Resolves a symbol to an instrument ID by scanning the
+    /// `DepthCacheStore` for an entry whose symbol matches.
+    /// Returns `-1` if no entry matches.
+    private int resolveInstrumentId(final String symbol) {
+<span class="nc bnc" id="L447" title="All 2 branches missed.">        for (int id = 0; id &lt; 1000; id++) {</span>
+<span class="nc" id="L448">            DepthCacheEntry entry = depthCacheStore.get(id);</span>
+<span class="nc bnc" id="L449" title="All 4 branches missed.">            if (entry != null &amp;&amp; symbol.equals(entry.symbol())) {</span>
+<span class="nc" id="L450">                return id;</span>
+            }
+        }
+<span class="nc" id="L453">        return -1;</span>
+    }
+
+    // ------------------------------------------------------------------
+    // Session settings
+    // ------------------------------------------------------------------
+
+    private SessionSettings buildSessionSettings() throws ConfigError {
+<span class="nc" id="L461">        SessionSettings settings = new SessionSettings();</span>
+<span class="nc" id="L462">        Dictionary defaults = new Dictionary();</span>
+<span class="nc" id="L463">        defaults.setString(&quot;ConnectionType&quot;, &quot;acceptor&quot;);</span>
+<span class="nc" id="L464">        defaults.setString(&quot;SocketAcceptPort&quot;, String.valueOf(port));</span>
+<span class="nc" id="L465">        defaults.setString(&quot;StartTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L466">        defaults.setString(&quot;EndTime&quot;, &quot;00:00:00&quot;);</span>
+<span class="nc" id="L467">        defaults.setString(&quot;HeartBtInt&quot;, &quot;30&quot;);</span>
+<span class="nc" id="L468">        defaults.setString(&quot;BeginString&quot;, &quot;FIX.4.4&quot;);</span>
+<span class="nc" id="L469">        defaults.setString(&quot;UseDataDictionary&quot;, &quot;N&quot;);</span>
+<span class="nc" id="L470">        defaults.setString(&quot;ResetOnLogon&quot;, &quot;Y&quot;);</span>
+<span class="nc" id="L471">        defaults.setString(&quot;SocketReuseAddress&quot;, &quot;Y&quot;);</span>
+<span class="nc" id="L472">        settings.set(defaults);</span>
+
+<span class="nc bnc" id="L474" title="All 2 branches missed.">        for (SessionEntry entry : sessions) {</span>
+<span class="nc" id="L475">            SessionID sid = new SessionID(</span>
+<span class="nc" id="L476">                    &quot;FIX.4.4&quot;, entry.senderCompId(),</span>
+<span class="nc" id="L477">                    entry.targetCompId());</span>
+<span class="nc" id="L478">            Dictionary sessionDict = new Dictionary();</span>
+<span class="nc" id="L479">            settings.set(sid, sessionDict);</span>
+<span class="nc" id="L480">        }</span>
+<span class="nc" id="L481">        return settings;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

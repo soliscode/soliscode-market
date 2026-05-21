@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SharedPortAllocator.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test</a> &gt; <span class="el_source">SharedPortAllocator.java</span></div><h1>SharedPortAllocator.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test;
+
+import java.io.IOException;
+import java.net.BindException;
+import java.net.ServerSocket;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/// JVM-wide port reservation helper used by every `SharedPorts` holder
+/// across the test topology base classes.
+///
+/// **Per-fork port range (T-0063)**: surefire runs tests in parallel JVM
+/// forks (`forkCount=2 reuseForks=true`). Each fork's `SharedPortAllocator`
+/// is independent, but the OS-wide ephemeral port pool is shared. When two
+/// forks each call `new ServerSocket(0)` in close succession, the kernel
+/// can hand the same port to both: each fork's allocator records the port
+/// in its own `ALLOCATED` set without conflict, then closes the socket;
+/// later the FIX acceptors in both forks attempt to `bind()` and one
+/// fails with `BindException: Address already in use`. This manifested
+/// as intermittent `DropCopyFIXAcceptor startup failed` errors in 1 of
+/// every 5 batched runs.
+///
+/// The fix partitions the ephemeral port space into per-fork sub-ranges
+/// (driven by surefire's `surefire.forkNumber` system property). Within
+/// its sub-range the allocator iterates sequentially, opening
+/// `ServerSocket` bound to each candidate port; the OS rejects any port
+/// already bound by another process or in `TIME_WAIT` and the allocator
+/// advances. Two parallel forks operate in disjoint sub-ranges and
+/// therefore can never pick the same port.
+///
+/// **Within-fork hygiene**: the existing `ALLOCATED` set still prevents
+/// the same port from being handed out twice within one JVM (two
+/// `SharedPorts` static-init blocks calling `allocate()` in succession).
+public final class SharedPortAllocator {
+
+    /// Per-fork sub-range size — 1000 ports per fork. Surefire forkCount
+    /// values up to 16 fit comfortably within macOS's default ephemeral
+    /// port range (49152–65535 → 16 384 ports).
+    private static final int RANGE_SIZE = 1000;
+
+    /// Per-fork sub-range base — start at 50000 (above well-known and
+    /// most registered service ports; below the macOS ephemeral-pool
+    /// upper bound).
+    private static final int RANGE_BASE = 50_000;
+
+<span class="nc" id="L47">    private static final int FORK_NUMBER = readForkNumber();</span>
+<span class="nc" id="L48">    private static final int FORK_RANGE_START = RANGE_BASE + (FORK_NUMBER - 1) * RANGE_SIZE;</span>
+<span class="nc" id="L49">    private static final int FORK_RANGE_END = FORK_RANGE_START + RANGE_SIZE;</span>
+<span class="nc" id="L50">    private static final AtomicInteger NEXT_PORT = new AtomicInteger(FORK_RANGE_START);</span>
+
+<span class="nc" id="L52">    private static final Set&lt;Integer&gt; ALLOCATED = ConcurrentHashMap.newKeySet();</span>
+
+    private SharedPortAllocator() {
+    }
+
+    /// Returns a port from this fork's exclusive sub-range that is
+    /// currently free at the OS level and has not been previously
+    /// returned by this allocator in the current JVM.
+    ///
+    /// @return a unique free port number
+    public static int allocate() {
+<span class="nc bnc" id="L63" title="All 2 branches missed.">        for (int attempt = 0; attempt &lt; RANGE_SIZE; attempt++) {</span>
+<span class="nc" id="L64">            int candidate = NEXT_PORT.getAndIncrement();</span>
+<span class="nc bnc" id="L65" title="All 2 branches missed.">            if (candidate &gt;= FORK_RANGE_END) {</span>
+<span class="nc" id="L66">                throw new IllegalStateException(</span>
+                        &quot;Per-fork port sub-range exhausted (fork=&quot; + FORK_NUMBER
+                                + &quot;, range=&quot; + FORK_RANGE_START + &quot;–&quot; + (FORK_RANGE_END - 1) + &quot;)&quot;);
+            }
+<span class="nc bnc" id="L70" title="All 2 branches missed.">            if (!ALLOCATED.add(candidate)) {</span>
+<span class="nc" id="L71">                continue;</span>
+            }
+            // Probe the OS to confirm the port is currently free.
+            // Non-test processes (or `TIME_WAIT` sockets from earlier
+            // tests) may have grabbed something in our range; advance
+            // past those.
+<span class="nc" id="L77">            try (ServerSocket probe = new ServerSocket(candidate)) {</span>
+<span class="nc" id="L78">                probe.setReuseAddress(true);</span>
+<span class="nc" id="L79">                return candidate;</span>
+<span class="nc" id="L80">            } catch (BindException e) {</span>
+                // In use; advance.
+<span class="nc" id="L82">            } catch (IOException e) {</span>
+<span class="nc" id="L83">                throw new RuntimeException(&quot;Failed to probe port &quot; + candidate, e);</span>
+<span class="nc" id="L84">            }</span>
+        }
+<span class="nc" id="L86">        throw new IllegalStateException(</span>
+                &quot;Could not allocate a free port from this fork's sub-range &quot;
+                        + &quot;(fork=&quot; + FORK_NUMBER + &quot;, range=&quot;
+                        + FORK_RANGE_START + &quot;–&quot; + (FORK_RANGE_END - 1) + &quot;)&quot;);
+    }
+
+    private static int readForkNumber() {
+        // surefire injects `-Dsurefire.forkNumber=${surefire.forkNumber}`
+        // via the system-tests pom's &lt;argLine&gt;; surefire substitutes the
+        // placeholder per-fork at JVM launch (1, 2, ... up to forkCount).
+        // Fall back to `forkNumber` (no prefix) for older surefire
+        // configs, then to 1 when running outside surefire (IDE,
+        // single-JVM `mvn test`, etc.).
+<span class="nc bnc" id="L99" title="All 2 branches missed.">        for (String key : new String[]{&quot;surefire.forkNumber&quot;, &quot;forkNumber&quot;}) {</span>
+<span class="nc" id="L100">            String prop = System.getProperty(key);</span>
+<span class="nc bnc" id="L101" title="All 4 branches missed.">            if (prop == null || prop.isBlank()) {</span>
+<span class="nc" id="L102">                continue;</span>
+            }
+            // Guard against an unsubstituted literal placeholder
+            // (`${surefire.forkNumber}`) — surefire does not always
+            // expand these in `&lt;systemPropertyVariables&gt;`. Skip
+            // anything that doesn't parse as a positive int.
+            try {
+<span class="nc" id="L109">                int n = Integer.parseInt(prop.trim());</span>
+<span class="nc bnc" id="L110" title="All 2 branches missed.">                if (n &gt;= 1) {</span>
+<span class="nc" id="L111">                    return n;</span>
+                }
+<span class="nc" id="L113">            } catch (NumberFormatException e) {</span>
+                // not an integer — skip, try next key, fall through to 1
+<span class="nc" id="L115">            }</span>
+        }
+<span class="nc" id="L117">        return 1;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

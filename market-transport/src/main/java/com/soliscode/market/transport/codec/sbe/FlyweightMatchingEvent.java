@@ -1,0 +1,45 @@
+package com.soliscode.market.transport.codec.sbe;
+
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.transport.codec.sbe.generated.MatchingEventDecoder;
+
+/// Zero-allocation flyweight implementation of `MatchingEvent` backed by
+/// the SBE-generated `MatchingEventDecoder`.
+///
+/// Thread safety: NOT thread-safe.
+public class FlyweightMatchingEvent implements MatchingEvent {
+
+    @SuppressWarnings("NullAway.Init") // set by wrap() before first access; flyweight contract enforced by SbeCodec
+    private MatchingEventDecoder decoder;
+
+    /// Creates a new flyweight. Must be initialized via `wrap()` before use.
+    public FlyweightMatchingEvent() {}
+
+    void wrap(final MatchingEventDecoder decoderArg) {
+        this.decoder = decoderArg;
+    }
+
+    @Override public int eventType()             { return decoder.eventType(); }
+    @Override public long orderId()              { return decoder.orderId(); }
+    @Override public int execType()              { return decoder.execType(); }
+    @Override public long fillPrice()            { return decoder.fillPrice(); }
+    @Override public long fillQuantity()         { return decoder.fillQuantity(); }
+    @Override public long leavesQuantity()       { return decoder.leavesQuantity(); }
+    @Override public long cumulativeQuantity()   { return decoder.cumulativeQuantity(); }
+    @Override public long eventSeqNo()           { return decoder.eventSeqNo(); }
+    @Override public long receiptTimestampNs()   { return decoder.receiptTimestampNs(); }
+    @Override public long executionTimestampNs() { return decoder.executionTimestampNs(); }
+
+    @Override
+    public String clOrdId() {
+        StringBuilder sb = new StringBuilder(64);
+        for (int i = 0; i < MatchingEventDecoder.clOrdIdLength(); i++) {
+            char c = (char) decoder.clOrdId(i);
+            if (c == '\0') {
+                break;
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+}

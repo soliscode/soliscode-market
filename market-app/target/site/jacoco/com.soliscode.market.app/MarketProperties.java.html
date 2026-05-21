@@ -1,0 +1,1905 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketProperties.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app</a> &gt; <span class="el_source">MarketProperties.java</span></div><h1>MarketProperties.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app;
+
+import java.time.Duration;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
+
+import com.soliscode.market.api.EntryPolicy;
+import com.soliscode.market.api.RejectCause;
+import com.soliscode.market.marketdata.FieldGroup;
+import com.soliscode.market.session.ExecInstCancelReplacePolicy;
+import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
+import com.soliscode.market.session.RateLimitChecker;
+import com.soliscode.market.session.RejectCodePreset;
+
+/// Typed nested Java record bound via `@ConfigurationProperties(prefix = &quot;market&quot;)`.
+///
+/// Single source of truth for all `market.*` configuration in the application context.
+/// Validated by `config.MarketConfigValidator` before any domain bean starts
+/// processing.
+///
+/// @param topology deployment topology
+/// @param config configuration source settings
+/// @param matching matching engine settings
+/// @param orderEntry order entry port settings
+/// @param marketData market data broadcast settings
+/// @param preTrade pre-trade validation settings
+/// @param transport transport layer settings
+/// @param codec codec settings
+/// @param metrics metrics export settings
+/// @param persistence persistence layer settings
+/// @param sessions FIX session policies
+/// @param session session store settings
+/// @param rfq RFQ engine settings
+/// @param lease lease manager settings
+/// @param sequencer sequencer settings
+/// @param admin admin interface settings
+/// @param rateLimit rate limiting settings
+/// @param risk pre-trade risk settings
+/// @param dropCopy drop copy broadcast settings
+/// @param eod end-of-day settings
+/// @param instruments instrument definitions
+/// @param firms firm definitions
+/// @param tradingSchedule daily trading schedule
+/// @param features venue feature catalog (Feature 034)
+@ConfigurationProperties(prefix = &quot;market&quot;)
+@SuppressWarnings(&quot;SameNameButDifferent&quot;) // intentional: nested Firm and PriceBandReference differ by parent context
+<span class="fc" id="L54">public record MarketProperties(</span>
+        Topology topology,
+        @Nullable ConfigSource config,
+        Matching matching,
+        @Nullable OrderEntry orderEntry,
+        MarketData marketData,
+        @Nullable PreTrade preTrade,
+        TransportConfig transport,
+        @Nullable CodecConfig codec,
+        @Nullable Metrics metrics,
+        Persistence persistence,
+        @Nullable Sessions sessions,
+        @Nullable SessionStore session,
+        @Nullable Rfq rfq,
+        Lease lease,
+        @Nullable Sequencer sequencer,
+        @Nullable Admin admin,
+        @Nullable RateLimit rateLimit,
+        @Nullable Risk risk,
+        @Nullable DropCopy dropCopy,
+        @Nullable Eod eod,
+        @Nullable List&lt;InstrumentConfig&gt; instruments,
+        @Nullable List&lt;Firm&gt; firms,
+        @Nullable TradingSchedule tradingSchedule,
+        @Nullable Quiescence quiescence,
+        @Nullable InstrumentGroups instrumentGroups,
+        @Nullable FeaturesConfig features
+) {
+
+    // -------------------------------------------------------------------------
+    // Convenience accessors
+    // -------------------------------------------------------------------------
+
+    /// Returns a flat list of ALL session configs from both firm-nested sessions
+    /// and infrastructure sessions. Each entry carries the resolved acceptor
+    /// CompID (from `market.sessions.acceptor-comp-id` or the per-session
+    /// override). Used by acceptor beans to build the QFJ session list.
+    ///
+    /// @return merged session config list
+    public List&lt;SessionConfig&gt; allSessions() {
+<span class="nc bnc" id="L94" title="All 4 branches missed.">        String defaultAcceptor = sessions != null &amp;&amp; sessions.acceptorCompId() != null</span>
+<span class="nc" id="L95">                ? sessions.acceptorCompId() : &quot;MARKET&quot;;</span>
+<span class="nc" id="L96">        var result = new ArrayList&lt;SessionConfig&gt;();</span>
+
+<span class="nc bnc" id="L98" title="All 2 branches missed.">        if (firms != null) {</span>
+<span class="nc bnc" id="L99" title="All 2 branches missed.">            for (Firm firm : firms) {</span>
+<span class="nc bnc" id="L100" title="All 2 branches missed.">                if (firm.sessions() != null) {</span>
+<span class="nc bnc" id="L101" title="All 2 branches missed.">                    for (SessionConfig s : firm.sessions()) {</span>
+<span class="nc" id="L102">                        result.add(withAcceptor(s, defaultAcceptor));</span>
+<span class="nc" id="L103">                    }</span>
+                }
+<span class="nc" id="L105">            }</span>
+        }
+<span class="nc bnc" id="L107" title="All 4 branches missed.">        if (sessions != null &amp;&amp; sessions.list() != null) {</span>
+<span class="nc bnc" id="L108" title="All 2 branches missed.">            for (SessionConfig s : sessions.list()) {</span>
+<span class="nc" id="L109">                result.add(withAcceptor(s, defaultAcceptor));</span>
+<span class="nc" id="L110">            }</span>
+        }
+<span class="nc" id="L112">        return result;</span>
+    }
+
+    private static SessionConfig withAcceptor(final SessionConfig s, final String defaultAcceptor) {
+<span class="nc bnc" id="L116" title="All 2 branches missed.">        if (s.senderCompId() != null) {</span>
+<span class="nc" id="L117">            return s;</span>
+        }
+<span class="nc" id="L119">        return new SessionConfig(</span>
+<span class="nc" id="L120">                defaultAcceptor, s.targetCompId(), s.heartbeatInterval(),</span>
+<span class="nc" id="L121">                s.cancelOnDisconnect(), s.allowedInstruments(), s.sessionType());</span>
+    }
+
+    // -------------------------------------------------------------------------
+    // Enums
+    // -------------------------------------------------------------------------
+
+    /// Deployment topology.
+<span class="fc" id="L129">    public enum Topology {</span>
+        /// All layers in one JVM.
+<span class="fc" id="L131">        SINGLE_PROCESS,</span>
+        /// Multiple processes on a single host (legacy monolithic test profile).
+<span class="fc" id="L133">        MULTI_PROCESS_LOCAL,</span>
+        /// Feature 026 Phase E2a: Topology B primary process — hosts matching +
+        /// session + primary market-data, writes to the Chronicle relay channel.
+<span class="fc" id="L136">        MULTI_PROCESS_LOCAL_PRIMARY,</span>
+        /// Feature 026 Phase E2a: Topology B relay process — tails the
+        /// Chronicle relay channel, hosts only the market-data FIX acceptor.
+<span class="fc" id="L139">        MULTI_PROCESS_LOCAL_RELAY,</span>
+        /// Distributed across machines (legacy monolithic test profile).
+<span class="fc" id="L141">        MULTI_MACHINE,</span>
+        /// Phase F (planned): Topology C primary process over Aeron MDC.
+<span class="fc" id="L143">        MULTI_MACHINE_PRIMARY,</span>
+        /// Phase F (planned): Topology C relay process over Aeron MDC.
+<span class="fc" id="L145">        MULTI_MACHINE_RELAY,</span>
+        /// T-0093 / F-036: orchestrator-driven launch where the role profile
+        /// (e.g. `matching-primary`) supplied via `--spring.profiles.active`
+        /// is the source of truth. `MarketApplication.main` skips its
+        /// topology-profile injection so the JVM activates only its role's
+        /// `@Configuration` classes via the per-role gates. Requires
+        /// role-gated transport configs (deferred to T-0091).
+<span class="fc" id="L152">        ROLE_DRIVEN</span>
+    }
+
+    // -------------------------------------------------------------------------
+    // Nested records
+    // -------------------------------------------------------------------------
+
+    /// Configuration source settings.
+    ///
+    /// @param source source type (YAML or JDBC)
+    /// @param datasource JDBC datasource settings
+<span class="fc" id="L163">    public record ConfigSource(</span>
+            Source source,
+            DatasourceConfig datasource
+    ) {
+        /// Configuration source type.
+<span class="fc" id="L168">        public enum Source {</span>
+            /// YAML file source.
+<span class="fc" id="L170">            YAML,</span>
+            /// JDBC database source.
+<span class="fc" id="L172">            JDBC</span>
+        }
+    }
+
+    /// JDBC datasource connection settings.
+    ///
+    /// @param url JDBC URL
+    /// @param username database username
+    /// @param password database password
+<span class="fc" id="L181">    public record DatasourceConfig(</span>
+            @Nullable String url,
+            @Nullable String username,
+            @Nullable String password
+    ) {}
+
+    /// Matching engine configuration.
+    ///
+    /// @param threadCount number of matching threads
+    /// @param cancelReplacePriority cancel-replace priority policy
+    /// @param selfMatchPrevention self-match prevention mode
+    /// @param marketOrderNoLiquidity market order behavior when no liquidity
+    /// @param marketOrderPriceProtection market order price protection mode
+    /// @param marketOrderCollar market order collar settings
+    /// @param orderStatePoolSize pre-allocated order state pool size
+    /// @param poolExhaustionPolicy behavior when pool is exhausted
+    /// @param maxPriceLevelsPerInstrument max price levels per instrument
+    /// @param stopTriggerMode stop order trigger mode
+    /// @param stopTriggerBatchSize stop trigger batch size
+    /// @param stopCascadeDepthLimit max stop cascade depth
+    /// @param stopTriggerFanOutLimit max stop trigger fan-out
+    /// @param iceberg iceberg order settings
+    /// @param peg peg order settings (Feature 025); null disables peg orders
+    /// @param auction auction settings (Feature 035); null = STRICT defaults
+    public record Matching(
+            int threadCount,
+            CancelReplacePriority cancelReplacePriority,
+            SelfMatchPrevention selfMatchPrevention,
+            MarketOrderNoLiquidity marketOrderNoLiquidity,
+            MarketOrderPriceProtection marketOrderPriceProtection,
+            @Nullable MarketOrderCollar marketOrderCollar,
+            int orderStatePoolSize,
+            PoolExhaustionPolicy poolExhaustionPolicy,
+            int maxPriceLevelsPerInstrument,
+            StopTriggerMode stopTriggerMode,
+            int stopTriggerBatchSize,
+            int stopCascadeDepthLimit,
+            int stopTriggerFanOutLimit,
+            @Nullable IcebergConfig iceberg,
+            @Nullable Peg peg,
+            @Nullable Auction auction
+    ) {
+        /// Canonical constructor — `@ConstructorBinding` is required because
+        /// the record declares an additional convenience constructor below;
+        /// without it Spring's record binding silently produces a null
+        /// `Matching` value under mixed CLI+YAML sources. See
+        /// `feedback_record_constructor_binding.md`.
+        @ConstructorBinding
+<span class="fc" id="L229">        public Matching { }</span>
+
+        /// Pre-Feature-035 convenience constructor that defaults `auction`
+        /// to null (uses STRICT entry policy with freezes disabled).
+        /// Preserves source compatibility with existing call sites.
+        public Matching(final int threadCountArg,
+                        final CancelReplacePriority cancelReplacePriorityArg,
+                        final SelfMatchPrevention selfMatchPreventionArg,
+                        final MarketOrderNoLiquidity marketOrderNoLiquidityArg,
+                        final MarketOrderPriceProtection marketOrderPriceProtectionArg,
+                        final @Nullable MarketOrderCollar marketOrderCollarArg,
+                        final int orderStatePoolSizeArg,
+                        final PoolExhaustionPolicy poolExhaustionPolicyArg,
+                        final int maxPriceLevelsPerInstrumentArg,
+                        final StopTriggerMode stopTriggerModeArg,
+                        final int stopTriggerBatchSizeArg,
+                        final int stopCascadeDepthLimitArg,
+                        final int stopTriggerFanOutLimitArg,
+                        final @Nullable IcebergConfig icebergArg,
+                        final @Nullable Peg pegArg) {
+<span class="fc" id="L249">            this(threadCountArg, cancelReplacePriorityArg, selfMatchPreventionArg,</span>
+                    marketOrderNoLiquidityArg, marketOrderPriceProtectionArg,
+                    marketOrderCollarArg, orderStatePoolSizeArg, poolExhaustionPolicyArg,
+                    maxPriceLevelsPerInstrumentArg, stopTriggerModeArg,
+                    stopTriggerBatchSizeArg, stopCascadeDepthLimitArg,
+                    stopTriggerFanOutLimitArg, icebergArg, pegArg, null);
+<span class="fc" id="L255">        }</span>
+        /// Cancel-replace time priority policy.
+<span class="fc" id="L257">        public enum CancelReplacePriority {</span>
+            /// Reset priority on any change.
+<span class="fc" id="L259">            RESET_ON_ANY_CHANGE,</span>
+            /// Preserve priority on quantity decrease only.
+<span class="fc" id="L261">            PRESERVE_ON_DECREASE_ONLY</span>
+        }
+
+        /// Self-match prevention mode.
+<span class="fc" id="L265">        public enum SelfMatchPrevention {</span>
+            /// Disabled.
+<span class="fc" id="L267">            NONE,</span>
+            /// Cancel the aggressive order.
+<span class="fc" id="L269">            CANCEL_AGGRESSIVE,</span>
+            /// Cancel the resting order.
+<span class="fc" id="L271">            CANCEL_RESTING,</span>
+            /// Cancel both orders.
+<span class="fc" id="L273">            CANCEL_BOTH</span>
+        }
+
+        /// Market order behavior when no liquidity exists.
+<span class="fc" id="L277">        public enum MarketOrderNoLiquidity {</span>
+            /// Cancel the order.
+<span class="fc" id="L279">            CANCEL,</span>
+            /// Hold the order on the book.
+<span class="fc" id="L281">            HOLD,</span>
+            /// Reject if book is empty.
+<span class="fc" id="L283">            REJECT_IF_EMPTY</span>
+        }
+
+        /// Market order price protection mode.
+<span class="fc" id="L287">        public enum MarketOrderPriceProtection {</span>
+            /// No protection.
+<span class="fc" id="L289">            NONE,</span>
+            /// Collar-based protection.
+<span class="fc" id="L291">            COLLAR</span>
+        }
+
+        /// Behavior when the order state pool is exhausted.
+<span class="fc" id="L295">        public enum PoolExhaustionPolicy {</span>
+            /// Reject new orders.
+<span class="fc" id="L297">            REJECT,</span>
+            /// Throw an exception.
+<span class="fc" id="L299">            THROW</span>
+        }
+
+        /// Stop order trigger evaluation mode.
+<span class="fc" id="L303">        public enum StopTriggerMode {</span>
+            /// Deferred batch evaluation.
+<span class="fc" id="L305">            DEFERRED,</span>
+            /// Inline evaluation.
+<span class="fc" id="L307">            INLINE</span>
+        }
+
+        /// Market order collar settings.
+        ///
+        /// @param reference collar reference price source
+        /// @param widthBps collar width in basis points
+<span class="fc" id="L314">        public record MarketOrderCollar(</span>
+                CollarReference reference,
+                int widthBps
+        ) {
+            /// Collar reference price source.
+<span class="fc" id="L319">            public enum CollarReference {</span>
+                /// Use last trade price.
+<span class="fc" id="L321">                LAST_TRADE,</span>
+                /// Use best opposite price.
+<span class="fc" id="L323">                BEST_OPPOSITE</span>
+            }
+        }
+
+        /// Iceberg order configuration.
+        ///
+        /// @param displayPriorityRule display quantity priority rule
+<span class="nc" id="L330">        public record IcebergConfig(</span>
+                DisplayPriorityRule displayPriorityRule
+        ) {
+            /// Display quantity priority rule for iceberg orders.
+<span class="nc" id="L334">            public enum DisplayPriorityRule {</span>
+                /// Same priority as hidden quantity.
+<span class="nc" id="L336">                SAME_PRIORITY,</span>
+                /// Display quantity gets higher priority.
+<span class="nc" id="L338">                DISPLAY_FIRST</span>
+            }
+        }
+
+        /// Peg order configuration (Feature 025).
+        ///
+        /// @param enabled whether peg orders are globally enabled
+        /// @param enabledTypes enabled peg type names (BID_PEG, ASK_PEG, MID_PEG, MARKET_PEG)
+        /// @param offsetMode offset restriction policy
+        /// @param unavailableReferenceAction action when reference price is unavailable
+        /// @param nonContinuousPhaseAction action during non-continuous trading phases
+        /// @param repriceCascadeDepthLimit maximum reprice cascade depth; must be in [1, 64]
+        /// @param defaultTickSize market-wide default tick size in fixed-point units (10_000 = 1.0000);
+        ///        per-instrument tickSize overrides this; 0 means use engine default of 1
+<span class="nc" id="L352">        public record Peg(</span>
+                boolean enabled,
+                @Nullable List&lt;String&gt; enabledTypes,
+                @Nullable OffsetMode offsetMode,
+                @Nullable UnavailableReferenceAction unavailableReferenceAction,
+                @Nullable NonContinuousPhaseAction nonContinuousPhaseAction,
+                int repriceCascadeDepthLimit,
+                long defaultTickSize
+        ) {
+            /// Offset restriction policy for peg orders.
+<span class="nc" id="L362">            public enum OffsetMode {</span>
+                /// No offset permitted.
+<span class="nc" id="L364">                NO_OFFSET,</span>
+                /// Only positive (buy-improving) offsets.
+<span class="nc" id="L366">                POSITIVE_ONLY,</span>
+                /// Any signed offset.
+<span class="nc" id="L368">                ANY_OFFSET</span>
+            }
+
+            /// Action when the reference price is unavailable.
+<span class="nc" id="L372">            public enum UnavailableReferenceAction {</span>
+                /// Accept the order and hold it dormant.
+<span class="nc" id="L374">                ACCEPT_AND_HOLD,</span>
+                /// Reject the order.
+<span class="nc" id="L376">                REJECT</span>
+            }
+
+            /// Action during non-continuous trading phases.
+<span class="nc" id="L380">            public enum NonContinuousPhaseAction {</span>
+                /// Hold existing peg orders dormant.
+<span class="nc" id="L382">                HOLD_DORMANT,</span>
+                /// Reject new peg orders.
+<span class="nc" id="L384">                REJECT</span>
+            }
+        }
+
+        /// Auction settings (Feature 035). Drives the venue-wide auction
+        /// entry policy (`STRICT` or `STAGED`), the new-order/cancel freeze
+        /// windows, and the per-instrument pending-queue capacity.
+        ///
+        /// @param entryPolicy           Auction entry policy
+        ///                              (`STRICT` or `STAGED`); defaults to
+        ///                              `STRICT` when null
+        /// @param newOrderFreezeMillis  New-order freeze window in
+        ///                              milliseconds before the uncross
+        ///                              deadline (`0` disables the gate);
+        ///                              must be `&gt;= 0`
+        /// @param cancelFreezeMillis    Cancel freeze window in
+        ///                              milliseconds before the uncross
+        ///                              deadline (`0` disables the gate);
+        ///                              must be `&gt;= 0`
+        /// @param pendingQueueCapacity  Per-instrument pending-queue
+        ///                              capacity used by `STAGED` entry
+        ///                              policy; defaults to `4096` when
+        ///                              `&lt;= 0`
+        public record Auction(
+                @Nullable EntryPolicy entryPolicy,
+                long newOrderFreezeMillis,
+                long cancelFreezeMillis,
+                int pendingQueueCapacity
+        ) {
+            /// Canonical constructor — `@ConstructorBinding` is required
+            /// because the record declares an additional convenience
+            /// constructor below; without it Spring's record binding
+            /// silently produces null under mixed CLI+YAML sources. See
+            /// `feedback_record_constructor_binding.md`.
+            @ConstructorBinding
+<span class="fc" id="L419">            public Auction {</span>
+<span class="fc bfc" id="L420" title="All 2 branches covered.">                if (entryPolicy == null) {</span>
+<span class="fc" id="L421">                    entryPolicy = EntryPolicy.STRICT;</span>
+                }
+<span class="fc bfc" id="L423" title="All 2 branches covered.">                if (newOrderFreezeMillis &lt; 0) {</span>
+<span class="fc" id="L424">                    throw new IllegalArgumentException(</span>
+                            &quot;market.matching.auction.new-order-freeze-millis must be &gt;= 0, got &quot;
+                                    + newOrderFreezeMillis);
+                }
+<span class="fc bfc" id="L428" title="All 2 branches covered.">                if (cancelFreezeMillis &lt; 0) {</span>
+<span class="fc" id="L429">                    throw new IllegalArgumentException(</span>
+                            &quot;market.matching.auction.cancel-freeze-millis must be &gt;= 0, got &quot;
+                                    + cancelFreezeMillis);
+                }
+<span class="fc bfc" id="L433" title="All 2 branches covered.">                if (pendingQueueCapacity &lt;= 0) {</span>
+<span class="fc" id="L434">                    pendingQueueCapacity = 4096;</span>
+                }
+<span class="fc" id="L436">            }</span>
+
+            /// Convenience constructor returning the default
+            /// (`STRICT`, both freezes disabled, queue capacity 4096).
+            /// Used by tests and unconfigured deployments.
+            public Auction() {
+<span class="fc" id="L442">                this(EntryPolicy.STRICT, 0L, 0L, 4096);</span>
+<span class="fc" id="L443">            }</span>
+
+            /// Returns the resolved entry policy, never null. The
+            /// canonical constructor coerces null to STRICT but
+            /// jspecify's `@Nullable` accessor forces an explicit
+            /// non-null read here.
+            public EntryPolicy resolvedEntryPolicy() {
+<span class="pc bpc" id="L450" title="1 of 2 branches missed.">                return entryPolicy != null ? entryPolicy : EntryPolicy.STRICT;</span>
+            }
+        }
+    }
+
+    /// Order entry port configuration.
+    ///
+    /// @param port TCP port for order entry
+<span class="fc" id="L458">    public record OrderEntry(int port) {}</span>
+
+    /// Market data broadcast configuration.
+    ///
+    /// @param port TCP port for market data
+    /// @param depth book depth levels
+    /// @param ioThreads number of IO threads
+    /// @param poolSize buffer pool size
+    /// @param queueCapacity outbound queue capacity
+    /// @param fields enabled field groups
+    /// @param rfqFillQueueCapacity RFQ fill queue capacity
+    /// @param sink market data sink settings
+    /// @param incremental incremental market-data (Feature 026) settings; null = disabled
+    /// @param maxSubscriptionsPerSession optional cap on concurrent active
+    ///   subscriptions per FIX session (Feature 006 Rule D-20, Feature 026
+    ///   Rule IMD-11); `null` means unlimited
+    /// @param maxSymbolsPerRequest optional cap on `NoRelatedSym` entries
+    ///   per `MarketDataRequest (35=V)` (Feature 006 Rule D-20, AC-MD-51);
+    ///   `null` means unlimited
+    /// @param relayChannel relay-channel transport settings (Feature 026
+    ///   Phase E); null disables multi-process relay fan-out
+    public record MarketData(
+            int port,
+            int depth,
+            int ioThreads,
+            int poolSize,
+            int queueCapacity,
+            List&lt;FieldGroup&gt; fields,
+            int rfqFillQueueCapacity,
+            @Nullable SinkConfig sink,
+            @Nullable Incremental incremental,
+            @Nullable Integer maxSubscriptionsPerSession,
+            @Nullable Integer maxSymbolsPerRequest,
+            @Nullable RelayChannel relayChannel
+    ) {
+        /// Canonical constructor — Spring Boot's `@ConstructorBinding` is
+        /// required because the record declares additional convenience
+        /// constructors. Without this annotation Spring's record binding is
+        /// ambiguous and silently produces a `null` `MarketData` value when
+        /// multiple constructors are present.
+        @ConstructorBinding
+<span class="fc" id="L499">        public MarketData {</span>
+<span class="fc" id="L500">        }</span>
+
+        /// Legacy convenience constructor (Feature 006, pre-026) — defaults
+        /// `incremental` to null (feature disabled), both caps to null
+        /// (unlimited), and `relayChannel` to null (relay disabled).
+        public MarketData(final int portArg, final int depthArg, final int ioThreadsArg, final int poolSizeArg,
+                          final int queueCapacityArg,
+                          final List&lt;FieldGroup&gt; fieldsArg,
+                          final int rfqFillQueueCapacityArg,
+                          final @Nullable SinkConfig sinkArg) {
+<span class="fc" id="L510">            this(portArg, depthArg, ioThreadsArg, poolSizeArg, queueCapacityArg, fieldsArg,</span>
+                 rfqFillQueueCapacityArg, sinkArg, null, null, null, null);
+<span class="fc" id="L512">        }</span>
+
+        /// Convenience constructor that accepts incremental config but defaults
+        /// both caps and relay channel to null.
+        public MarketData(final int portArg, final int depthArg, final int ioThreadsArg, final int poolSizeArg,
+                          final int queueCapacityArg,
+                          final List&lt;FieldGroup&gt; fieldsArg,
+                          final int rfqFillQueueCapacityArg,
+                          final @Nullable SinkConfig sinkArg,
+                          final @Nullable Incremental incrementalArg) {
+<span class="fc" id="L522">            this(portArg, depthArg, ioThreadsArg, poolSizeArg, queueCapacityArg, fieldsArg,</span>
+                 rfqFillQueueCapacityArg, sinkArg, incrementalArg, null, null, null);
+<span class="fc" id="L524">        }</span>
+
+        /// Convenience constructor (incremental + per-session subscription cap)
+        /// that defaults `maxSymbolsPerRequest` and `relayChannel` to null.
+        public MarketData(final int portArg, final int depthArg, final int ioThreadsArg, final int poolSizeArg,
+                          final int queueCapacityArg,
+                          final List&lt;FieldGroup&gt; fieldsArg,
+                          final int rfqFillQueueCapacityArg,
+                          final @Nullable SinkConfig sinkArg,
+                          final @Nullable Incremental incrementalArg,
+                          final @Nullable Integer maxSubscriptionsPerSessionArg) {
+<span class="fc" id="L535">            this(portArg, depthArg, ioThreadsArg, poolSizeArg, queueCapacityArg, fieldsArg,</span>
+                 rfqFillQueueCapacityArg, sinkArg, incrementalArg,
+                 maxSubscriptionsPerSessionArg, null, null);
+<span class="fc" id="L538">        }</span>
+
+        /// Convenience constructor (incremental + both caps) that defaults
+        /// `relayChannel` to null.
+        public MarketData(final int portArg, final int depthArg, final int ioThreadsArg, final int poolSizeArg,
+                          final int queueCapacityArg,
+                          final List&lt;FieldGroup&gt; fieldsArg,
+                          final int rfqFillQueueCapacityArg,
+                          final @Nullable SinkConfig sinkArg,
+                          final @Nullable Incremental incrementalArg,
+                          final @Nullable Integer maxSubscriptionsPerSessionArg,
+                          final @Nullable Integer maxSymbolsPerRequestArg) {
+<span class="fc" id="L550">            this(portArg, depthArg, ioThreadsArg, poolSizeArg, queueCapacityArg, fieldsArg,</span>
+                 rfqFillQueueCapacityArg, sinkArg, incrementalArg,
+                 maxSubscriptionsPerSessionArg, maxSymbolsPerRequestArg, null);
+<span class="fc" id="L553">        }</span>
+
+        /// Market data sink configuration.
+        ///
+        /// @param enabled whether sink is enabled
+        /// @param type sink type identifier
+        /// @param batchSize flush batch size
+        /// @param flushIntervalMs flush interval in milliseconds
+        /// @param queueCapacity sink queue capacity
+<span class="nc" id="L562">        public record SinkConfig(</span>
+                boolean enabled,
+                String type,
+                int batchSize,
+                int flushIntervalMs,
+                int queueCapacity
+        ) {}
+
+        /// Incremental market-data feed (Feature 026) settings.
+        ///
+        /// @param enabled whether the incremental feed is active
+        /// @param maxDeltaEntries maximum per-level entries per `BookDelta`
+        /// @param deltaBufferSize pre-allocated per-buffer size (0 = compute from `maxDeltaEntries`)
+        /// @param relayDeltaQueueCapacity relay channel delta queue capacity (per relay process)
+<span class="fc" id="L576">        public record Incremental(</span>
+                boolean enabled,
+                int maxDeltaEntries,
+                int deltaBufferSize,
+                int relayDeltaQueueCapacity
+        ) {
+            /// Returns a disabled configuration with recommended defaults.
+            ///
+            /// @return a disabled `Incremental` config
+            public static Incremental disabled() {
+<span class="nc" id="L586">                return new Incremental(false, 32, 0, 64);</span>
+            }
+        }
+
+        /// Relay-channel transport settings (Feature 026 Phase E). Selects the
+        /// physical `RelayChannel` implementation between the primary and
+        /// relay market-data processes and supplies implementation-specific
+        /// parameters. `NONE` disables multi-process relay fan-out; the
+        /// primary process publishes nothing on a relay channel and no relay
+        /// process is expected. `CHRONICLE` uses `SingleChronicleQueue` for
+        /// co-located primary/relay (Topology B). `AERON` uses Aeron MDC over
+        /// the same `MediaDriver` as the matching→market-data BookChanged
+        /// stream (Topology C).
+        ///
+        /// @param mode channel implementation selector
+        /// @param chronicle Chronicle-Queue specific settings (required when `mode=CHRONICLE`)
+        /// @param aeron Aeron MDC specific settings (required when `mode=AERON`)
+<span class="nc" id="L603">        public record RelayChannel(</span>
+                Mode mode,
+                @Nullable Chronicle chronicle,
+                @Nullable Aeron aeron
+        ) {
+            /// `RelayChannel` implementation selector.
+<span class="nc" id="L609">            public enum Mode {</span>
+                /// No relay channel — primary publishes nothing; no relay process.
+<span class="nc" id="L611">                NONE,</span>
+                /// Chronicle Queue single-file writer/tailer (Topology B).
+<span class="nc" id="L613">                CHRONICLE,</span>
+                /// Aeron MDC publication/subscription (Topology C).
+<span class="nc" id="L615">                AERON</span>
+            }
+
+            /// Returns a disabled relay-channel configuration.
+            ///
+            /// @return a `NONE`-mode config with empty sub-records
+            public static RelayChannel disabled() {
+<span class="nc" id="L622">                return new RelayChannel(Mode.NONE, null, null);</span>
+            }
+
+            /// Chronicle-Queue specific settings.
+            ///
+            /// @param path filesystem path to the queue directory — created if
+            ///     absent; shared between the primary writer and all relay
+            ///     tailers
+            /// @param rollCycle roll cycle name (e.g. `DAILY`, `HOURLY`,
+            ///     `MINUTELY`); must match one of
+            ///     `net.openhft.chronicle.queue.rollcycles.LegacyRollCycles`
+            /// @param sourceId source identifier baked into the queue for
+            ///     multi-writer detection; typical values are small positive
+            ///     ints
+<span class="nc" id="L636">            public record Chronicle(</span>
+                    String path,
+                    String rollCycle,
+                    int sourceId
+            ) {}
+
+            /// Aeron MDC specific settings.
+            ///
+            /// @param channel Aeron channel URI (e.g.
+            ///     `aeron:udp?endpoint=primary-host:40456|control=primary-host:40457|control-mode=dynamic`
+            ///     for MDC, or `aeron:ipc` for co-located)
+            /// @param streamId Aeron stream identifier — distinct from the
+            ///     BookChanged stream ID on the same MediaDriver
+            /// @param mediaDriverDir optional path to the Aeron media driver
+            ///     directory; when `null` the Aeron default directory is used.
+            ///     Set in test harnesses that launch an embedded
+            ///     `MediaDriver` and pass the directory via CLI arg.
+            /// @param driverTimeoutMs Aeron client driver-liveness timeout in
+            ///     milliseconds; {@code 0} uses the Aeron default (10 000 ms).
+            ///     Increase in test harnesses where context initialization
+            ///     takes longer than the default timeout.
+            /// @param archive optional Aeron Archive settings; when present the
+            ///     primary records its publication and relay late-joiners replay
+            ///     missed frames before subscribing to the live stream.
+<span class="nc" id="L660">            public record Aeron(</span>
+                    String channel,
+                    int streamId,
+                    @Nullable String mediaDriverDir,
+                    long driverTimeoutMs,
+                    @Nullable ArchiveSettings archive
+            ) {}
+
+            /// Aeron Archive connection settings used by both the primary
+            /// (to start recording) and the relay (to replay missed frames).
+            ///
+            /// @param controlChannel archive control-request channel URI
+            ///     (e.g. `aeron:ipc` for co-located, UDP for multi-process)
+            /// @param controlStreamId archive control-request stream identifier
+            /// @param replayChannel channel URI the archive sends replayed
+            ///     frames to; must be reachable from the relay process
+            /// @param replayStreamId stream identifier for replayed frames
+<span class="nc" id="L677">            public record ArchiveSettings(</span>
+                    String controlChannel,
+                    int controlStreamId,
+                    String replayChannel,
+                    int replayStreamId
+            ) {}
+        }
+
+    }
+
+    /// Pre-trade validation configuration.
+    ///
+    /// @param maxRestingOrders max resting orders per session
+    /// @param priceBand price band settings
+    /// @param tradingHours trading hours settings
+<span class="fc" id="L692">    public record PreTrade(</span>
+            int maxRestingOrders,
+            @Nullable PriceBand priceBand,
+            @Nullable TradingHours tradingHours
+    ) {
+        /// Price band validation settings.
+        ///
+        /// @param enabled whether price bands are enabled
+        /// @param reference price band reference source
+        /// @param widthBps band width in basis points
+<span class="fc" id="L702">        public record PriceBand(</span>
+                boolean enabled,
+                PriceBandReference reference,
+                int widthBps
+        ) {
+            /// Price band reference source.
+<span class="fc" id="L708">            public enum PriceBandReference {</span>
+                /// Use last trade price.
+<span class="fc" id="L710">                LAST_TRADE,</span>
+                /// Use best opposite price.
+<span class="fc" id="L712">                BEST_OPPOSITE</span>
+            }
+        }
+
+        /// Trading hours configuration.
+        ///
+        /// @param open market open time
+        /// @param close market close time
+        /// @param timezone IANA timezone
+<span class="nc" id="L721">        public record TradingHours(</span>
+                String open,
+                String close,
+                String timezone
+        ) {}
+    }
+
+    /// Transport layer configuration.
+    ///
+    /// @param type transport type
+    /// @param matchingHost matching engine host
+    /// @param matchingPort matching engine port
+    /// @param marketDataHost market data host
+    /// @param marketDataPort market data port
+    /// @param inboundQueueCapacity inbound queue capacity
+    /// @param outboundQueueCapacity outbound queue capacity
+<span class="fc" id="L737">    public record TransportConfig(</span>
+            TransportType type,
+            @Nullable String matchingHost,
+            int matchingPort,
+            @Nullable String marketDataHost,
+            int marketDataPort,
+            int inboundQueueCapacity,
+            int outboundQueueCapacity
+    ) {
+        /// Transport implementation type.
+<span class="fc" id="L747">        public enum TransportType {</span>
+            /// In-process pass-by-reference.
+<span class="fc" id="L749">            IN_PROCESS,</span>
+            /// TCP socket transport.
+<span class="fc" id="L751">            SOCKET,</span>
+            /// High-performance transport (Aeron/DPDK).
+<span class="fc" id="L753">            HIGH_PERF</span>
+        }
+    }
+
+    /// Codec configuration.
+    ///
+    /// @param type codec type
+<span class="fc" id="L760">    public record CodecConfig(</span>
+            CodecType type
+    ) {
+        /// Codec implementation type.
+<span class="fc" id="L764">        public enum CodecType {</span>
+            /// Simple Binary Encoding.
+<span class="fc" id="L766">            SBE,</span>
+            /// Human-readable text codec.
+<span class="fc" id="L768">            TEXT</span>
+        }
+    }
+
+    /// Metrics export configuration.
+    ///
+    /// @param enabled whether metrics are enabled
+    /// @param reportingIntervalSeconds reporting interval
+    /// @param latencySampleRate latency sampling rate
+    /// @param export export settings
+<span class="nc" id="L778">    public record Metrics(</span>
+            boolean enabled,
+            int reportingIntervalSeconds,
+            int latencySampleRate,
+            MetricsExport export
+    ) {
+        /// Metrics export target configuration.
+        ///
+        /// @param types export target types (e.g. prometheus, jmx)
+<span class="nc" id="L787">        public record MetricsExport(</span>
+                List&lt;String&gt; types
+        ) {}
+    }
+
+    /// Persistence layer configuration.
+    ///
+    /// @param enabled whether persistence is enabled
+    /// @param snapshotIntervalSeconds snapshot interval
+    /// @param commandLogPath path to command log
+    /// @param eventLogPath path to event log
+    /// @param snapshotPath path to snapshots
+<span class="fc" id="L799">    public record Persistence(</span>
+            boolean enabled,
+            int snapshotIntervalSeconds,
+            @Nullable String commandLogPath,
+            @Nullable String eventLogPath,
+            @Nullable String snapshotPath
+    ) {}
+
+    /// TLS configuration.
+    ///
+    /// @param keystorePath path to keystore
+    /// @param keystorePassword keystore password
+    /// @param truststorePath path to truststore
+    /// @param truststorePassword truststore password
+    /// @param requireClientCert whether mTLS is required
+    /// @param minProtocol minimum TLS protocol version
+<span class="nc" id="L815">    public record Tls(</span>
+            String keystorePath,
+            String keystorePassword,
+            String truststorePath,
+            String truststorePassword,
+            boolean requireClientCert,
+            String minProtocol
+    ) {}
+
+    /// FIX session policy configuration.
+    ///
+    /// @param heartbeatPolicy heartbeat negotiation policy
+    /// @param seqNumResetPolicy sequence number reset policy
+    /// @param doubleLogonPolicy duplicate logon policy
+    /// @param minHeartbeatInterval minimum heartbeat interval
+    /// @param maxAuthFailures max auth failures before lockout
+    /// @param authFailureWindowSeconds auth failure window
+    /// @param authLockoutSeconds lockout duration
+    /// @param acceptorCompId default acceptor CompID
+    /// @param list infrastructure session list
+    /// @param gtcCarryOver Feature 029 / ADR-019. When `true` (default),
+    ///        GTC orders survive the EOD `CANCEL_ALL_DAY` boundary and
+    ///        are re-validated at next-day PRE_OPEN. When `false`, GTC
+    ///        is treated equivalently to DAY and cancelled at EOD cut.
+    ///        The `true` default matches FIX 4.4 GTC semantics and
+    ///        industry convention (NYSE/Nasdaq/LSE). Pre-existing F-029
+    ///        tests authored against the prior `false` default need an
+    ///        explicit `gtc-carry-over: false` profile override.
+    public record Sessions(
+            HeartbeatPolicy heartbeatPolicy,
+            SeqNumResetPolicy seqNumResetPolicy,
+            DoubleLogonPolicy doubleLogonPolicy,
+            int minHeartbeatInterval,
+            int maxAuthFailures,
+            int authFailureWindowSeconds,
+            int authLockoutSeconds,
+            String acceptorCompId,
+            List&lt;SessionConfig&gt; list,
+            @Nullable Boolean gtcCarryOver
+    ) {
+        /// Canonical constructor — `@ConstructorBinding` is required
+        /// because the record declares an additional convenience
+        /// constructor below; without it Spring's record binding
+        /// silently produces null under mixed CLI+YAML sources. See
+        /// `feedback_record_constructor_binding.md`.
+        @ConstructorBinding
+<span class="fc" id="L861">        public Sessions { }</span>
+
+        /// Pre-Feature-035 convenience constructor that defaults
+        /// `gtcCarryOver` to null (interpreted as the new default
+        /// `true` per [#gtcCarryOverOrDefault()]). Preserves
+        /// source compatibility with existing call sites.
+        public Sessions(final HeartbeatPolicy heartbeatPolicyArg,
+                        final SeqNumResetPolicy seqNumResetPolicyArg,
+                        final DoubleLogonPolicy doubleLogonPolicyArg,
+                        final int minHeartbeatIntervalArg,
+                        final int maxAuthFailuresArg,
+                        final int authFailureWindowSecondsArg,
+                        final int authLockoutSecondsArg,
+                        final String acceptorCompIdArg,
+                        final List&lt;SessionConfig&gt; listArg) {
+<span class="fc" id="L876">            this(heartbeatPolicyArg, seqNumResetPolicyArg, doubleLogonPolicyArg,</span>
+                    minHeartbeatIntervalArg, maxAuthFailuresArg,
+                    authFailureWindowSecondsArg, authLockoutSecondsArg,
+                    acceptorCompIdArg, listArg, null);
+<span class="fc" id="L880">        }</span>
+
+        /// Returns the resolved `gtcCarryOver` flag, defaulting to
+        /// `true` when null (ADR-019).
+        ///
+        /// @return resolved gtc-carry-over policy
+        public boolean gtcCarryOverOrDefault() {
+<span class="fc bfc" id="L887" title="All 2 branches covered.">            return gtcCarryOver == null ? true : gtcCarryOver;</span>
+        }
+
+        /// Heartbeat interval negotiation policy.
+<span class="fc" id="L891">        public enum HeartbeatPolicy {</span>
+            /// Server value wins.
+<span class="fc" id="L893">            SERVER_WINS,</span>
+            /// Client value wins.
+<span class="fc" id="L895">            CLIENT_WINS</span>
+        }
+
+        /// Sequence number reset policy at logon.
+<span class="fc" id="L899">        public enum SeqNumResetPolicy {</span>
+            /// Continue from last known.
+<span class="fc" id="L901">            CONTINUE,</span>
+            /// Reset on every logon.
+<span class="fc" id="L903">            RESET_ON_LOGON,</span>
+            /// Honor the ResetSeqNumFlag in Logon.
+<span class="fc" id="L905">            HONOR_RESET_FLAG</span>
+        }
+
+        /// Policy for duplicate logon from the same CompID.
+<span class="fc" id="L909">        public enum DoubleLogonPolicy {</span>
+            /// Force logout the existing session.
+<span class="fc" id="L911">            FORCE_LOGOUT_OLD,</span>
+            /// Reject the new logon.
+<span class="fc" id="L913">            REJECT_NEW</span>
+        }
+    }
+
+    /// Session configuration for a single FIX session (used in both firm-nested
+    /// and infrastructure session lists).
+    ///
+    /// @param senderCompId acceptor CompID (sender side)
+    /// @param targetCompId initiator CompID (target side)
+    /// @param heartbeatInterval heartbeat interval in seconds
+    /// @param cancelOnDisconnect whether to cancel orders on disconnect
+    /// @param allowedInstruments comma-separated allowed instrument IDs
+    /// @param sessionType session type (ORDER_ENTRY, MARKET_DATA, DROP_COPY)
+<span class="fc" id="L926">    public record SessionConfig(</span>
+            @Nullable String senderCompId,
+            String targetCompId,
+            int heartbeatInterval,
+            boolean cancelOnDisconnect,
+            @Nullable String allowedInstruments,
+            @Nullable String sessionType
+    ) {}
+
+    /// Firm definition with nested session list. Sessions inherit the firm's
+    /// identity; drop-copy and order-entry sessions under the same firm share
+    /// a firmId for TCR fan-out and risk aggregation.
+    ///
+    /// `id` is optional -- when absent, the loader assigns a monotonic
+    /// integer starting from 1. When present (e.g. from JDBC), the explicit
+    /// value is used.
+    ///
+    /// @param name firm display name
+    /// @param id optional explicit firm ID
+    /// @param smpEnabled whether self-match prevention is enabled
+    /// @param sessions FIX sessions belonging to this firm
+<span class="nc" id="L947">    public record Firm(</span>
+            String name,
+            Integer id,
+            boolean smpEnabled,
+            List&lt;SessionConfig&gt; sessions
+    ) {}
+
+    /// Session store configuration.
+    ///
+    /// @param storeType store implementation type
+    /// @param storePath file store directory path
+    /// @param logPath FIX message log directory path
+    /// @param referencePrice reference price store settings
+    public record SessionStore(
+            StoreType storeType,
+            @Nullable String storePath,
+            @Nullable String logPath,
+            @Nullable ReferencePrice referencePrice,
+            @Nullable ExecInst execInst,
+            @Nullable MassCancel massCancel,
+            @Nullable RejectCodes rejectCodes
+    ) {
+        /// Canonical constructor — Spring Boot's `@ConstructorBinding`
+        /// is required because this record exposes a convenience
+        /// constructor below; without it the binder silently produces
+        /// `null` under mixed CLI+YAML sources.
+        @ConstructorBinding
+<span class="fc" id="L974">        public SessionStore { }</span>
+
+        /// Convenience constructor without the T-0043 `execInst` and
+        /// T-0041 `massCancel` blocks — preserves call sites that
+        /// predate those fields. Defaults both to `null`, which
+        /// `FIXTranslator` and `SessionHandler` interpret as
+        /// `REJECT_ON_CHANGE` and `DISPATCHED` respectively.
+        public SessionStore(
+                final StoreType storeTypeArg,
+                final @Nullable String storePathArg,
+                final @Nullable String logPathArg,
+                final @Nullable ReferencePrice referencePriceArg) {
+<span class="fc" id="L986">            this(storeTypeArg, storePathArg, logPathArg, referencePriceArg, null, null, null);</span>
+<span class="fc" id="L987">        }</span>
+
+        /// Convenience constructor without the T-0041 `massCancel`
+        /// block — preserves call sites that predate the field but
+        /// already supplied the T-0043 `execInst` block.
+        public SessionStore(
+                final StoreType storeTypeArg,
+                final @Nullable String storePathArg,
+                final @Nullable String logPathArg,
+                final @Nullable ReferencePrice referencePriceArg,
+                final @Nullable ExecInst execInstArg) {
+<span class="nc" id="L998">            this(storeTypeArg, storePathArg, logPathArg, referencePriceArg, execInstArg, null, null);</span>
+<span class="nc" id="L999">        }</span>
+
+        /// Convenience constructor without the T-0054 `rejectCodes`
+        /// block. Preserves call sites that predate the field. When
+        /// null, the platform defaults to the FIX-spec preset.
+        public SessionStore(
+                final StoreType storeTypeArg,
+                final @Nullable String storePathArg,
+                final @Nullable String logPathArg,
+                final @Nullable ReferencePrice referencePriceArg,
+                final @Nullable ExecInst execInstArg,
+                final @Nullable MassCancel massCancelArg) {
+<span class="nc" id="L1011">            this(storeTypeArg, storePathArg, logPathArg, referencePriceArg, execInstArg, massCancelArg, null);</span>
+<span class="nc" id="L1012">        }</span>
+
+        /// Session store implementation type.
+<span class="fc" id="L1015">        public enum StoreType {</span>
+            /// File-based store.
+<span class="fc" id="L1017">            FILE,</span>
+            /// In-memory store.
+<span class="fc" id="L1019">            MEMORY</span>
+        }
+
+        /// `ExecInst` (FIX tag 18) policy block under
+        /// `market.session.exec-inst`. T-0043 introduces
+        /// `cancel-replace-policy`; further keys may follow as more
+        /// ExecInst-related behaviour becomes configurable.
+        ///
+        /// @param cancelReplacePolicy policy for ExecInst on 35=G
+        public record ExecInst(
+                @Nullable
+                ExecInstCancelReplacePolicy cancelReplacePolicy
+        ) {
+            @ConstructorBinding
+<span class="nc" id="L1033">            public ExecInst { }</span>
+        }
+
+        /// `OrderMassCancelRequest (35=q)` response policy block under
+        /// `market.session.mass-cancel`. T-0041 introduces
+        /// `total-affected-semantics` (controls the semantics of tag
+        /// 533 on the 35=r summary) and `confirmation-timeout-seconds`
+        /// (only consulted when semantics = `CONFIRMED`).
+        ///
+        /// @param totalAffectedSemantics  one of `DISPATCHED` (default,
+        ///                                matches T-0029 behaviour),
+        ///                                `REQUESTED`, or `CONFIRMED`
+        /// @param confirmationTimeoutSeconds  upper bound on how long
+        ///                                the deferred 35=r summary
+        ///                                will wait for per-order ER=4
+        ///                                confirmations under
+        ///                                `CONFIRMED` semantics; on
+        ///                                expiry, the partial count is
+        ///                                emitted with `Text(58)`
+        ///                                noting incompleteness.
+        ///                                Defaults to 5 when null.
+        public record MassCancel(
+                @Nullable MassCancelTotalAffectedSemantics totalAffectedSemantics,
+                @Nullable Integer confirmationTimeoutSeconds
+        ) {
+            @ConstructorBinding
+<span class="nc" id="L1059">            public MassCancel { }</span>
+
+            /// Convenience constructor without the confirmation
+            /// timeout — the caller relies on the default (5s).
+            public MassCancel(final @Nullable MassCancelTotalAffectedSemantics totalAffectedSemanticsArg) {
+<span class="nc" id="L1064">                this(totalAffectedSemanticsArg, null);</span>
+<span class="nc" id="L1065">            }</span>
+        }
+
+        /// Reference price store configuration.
+        ///
+        /// @param storeType store implementation type
+        /// @param filePath file path for FILE store type
+<span class="fc" id="L1072">        public record ReferencePrice(</span>
+                ReferencePriceStoreType storeType,
+                @Nullable String filePath
+        ) {
+            /// Reference price store implementation type.
+<span class="fc" id="L1077">            public enum ReferencePriceStoreType {</span>
+                /// No reference price store.
+<span class="fc" id="L1079">                NONE,</span>
+                /// File-based store.
+<span class="fc" id="L1081">                FILE,</span>
+                /// JDBC-backed store.
+<span class="fc" id="L1083">                JDBC</span>
+            }
+        }
+
+        /// Per-venue `OrdRejReason` mapping under
+        /// `market.session.reject-codes` (T-0054 / ADR 021). The
+        /// `preset` selects a named bundle (`fix-spec` default,
+        /// `nyse-style`, `nasdaq-style`, `cme-style`); `overrides`
+        /// applies per-cause integer overrides on top of the preset.
+        ///
+        /// @param preset    named preset bundle; defaults to
+        ///                  `fix-spec` when null
+        /// @param overrides per-cause overrides keyed by `RejectCause`
+        ///                  enum name; null permitted (= no overrides)
+        public record RejectCodes(
+                @Nullable RejectCodePreset preset,
+                @Nullable Map&lt;RejectCause, Integer&gt; overrides
+        ) {
+            @ConstructorBinding
+<span class="fc" id="L1102">            public RejectCodes { }</span>
+        }
+    }
+
+    /// RFQ engine configuration.
+    ///
+    /// @param enabled whether RFQ is enabled
+    /// @param maxConcurrentRfqs max concurrent RFQ sessions
+    /// @param maxDealers max dealers per RFQ
+    /// @param quoteWindow quote window settings
+    /// @param quoteType quote type settings
+    /// @param quoteSelection quote selection strategy settings
+    /// @param anonymization anonymization strategy settings
+    /// @param executionMode execution mode
+    /// @param selectionTimeoutSeconds selection timeout
+    /// @param doneAwayNotification whether to notify done-away dealers
+<span class="fc" id="L1118">    public record Rfq(</span>
+            boolean enabled,
+            int maxConcurrentRfqs,
+            int maxDealers,
+            @Nullable QuoteWindow quoteWindow,
+            @Nullable QuoteType quoteType,
+            @Nullable QuoteSelection quoteSelection,
+            @Nullable Anonymization anonymization,
+            @Nullable ExecutionMode executionMode,
+            int selectionTimeoutSeconds,
+            boolean doneAwayNotification
+    ) {
+        /// RFQ execution mode.
+<span class="nc" id="L1131">        public enum ExecutionMode {</span>
+            /// Requester explicitly selects a quote.
+<span class="nc" id="L1133">            EXPLICIT,</span>
+            /// Auto-execute best quote.
+<span class="nc" id="L1135">            AUTO_BEST</span>
+        }
+
+        /// Quote collection window settings.
+        ///
+        /// @param defaultType default window type
+        /// @param timerSeconds timer duration in seconds
+        /// @param minDealers minimum dealers before close
+<span class="fc" id="L1143">        public record QuoteWindow(</span>
+                WindowType defaultType,
+                int timerSeconds,
+                int minDealers
+        ) {
+            /// Quote window close strategy.
+<span class="fc" id="L1149">            public enum WindowType {</span>
+                /// Fixed timer.
+<span class="fc" id="L1151">                TIMER,</span>
+                /// Close when min dealers reached.
+<span class="fc" id="L1153">                MIN_DEALER,</span>
+                /// Requester controls close.
+<span class="fc" id="L1155">                REQUESTER_CLOSE,</span>
+                /// Close on first response.
+<span class="fc" id="L1157">                FIRST_RESPONSE</span>
+            }
+        }
+
+        /// Quote type settings.
+        ///
+        /// @param defaultValue default quote type
+<span class="nc" id="L1164">        public record QuoteType(</span>
+                QuoteTypeDefault defaultValue
+        ) {
+            /// Default quote type.
+<span class="nc" id="L1168">            public enum QuoteTypeDefault {</span>
+                /// Indicative (non-binding) quotes.
+<span class="nc" id="L1170">                INDICATIVE,</span>
+                /// Tradeable (firm) quotes.
+<span class="nc" id="L1172">                TRADEABLE</span>
+            }
+        }
+
+        /// Quote selection strategy settings.
+        ///
+        /// @param strategy selection strategy
+<span class="nc" id="L1179">        public record QuoteSelection(</span>
+                SelectionStrategy strategy
+        ) {
+            /// Quote selection strategy.
+<span class="nc" id="L1183">            public enum SelectionStrategy {</span>
+                /// Select by best price.
+<span class="nc" id="L1185">                BEST_PRICE,</span>
+                /// Select by best price and size.
+<span class="nc" id="L1187">                BEST_PRICE_AND_SIZE,</span>
+                /// Weighted scoring.
+<span class="nc" id="L1189">                WEIGHTED</span>
+            }
+        }
+
+        /// Anonymization strategy settings.
+        ///
+        /// @param strategy anonymization strategy
+<span class="nc" id="L1196">        public record Anonymization(</span>
+                AnonymizationStrategy strategy
+        ) {
+            /// Counterparty anonymization strategy.
+<span class="nc" id="L1200">            public enum AnonymizationStrategy {</span>
+                /// Full disclosure of counterparties.
+<span class="nc" id="L1202">                FULL_DISCLOSURE,</span>
+                /// Fully anonymous.
+<span class="nc" id="L1204">                ANONYMOUS,</span>
+                /// Disclosed after trade.
+<span class="nc" id="L1206">                POST_TRADE</span>
+            }
+        }
+    }
+
+    /// Lease manager configuration.
+    ///
+    /// @param type lease implementation type
+    /// @param ttlSeconds lease TTL in seconds
+    /// @param heartbeatIntervalSeconds heartbeat interval
+    /// @param etcd etcd connection settings
+<span class="fc" id="L1217">    public record Lease(</span>
+            LeaseType type,
+            int ttlSeconds,
+            int heartbeatIntervalSeconds,
+            @Nullable EtcdConfig etcd
+    ) {
+        /// Lease implementation type.
+<span class="fc" id="L1224">        public enum LeaseType {</span>
+            /// In-memory lease (single process).
+<span class="fc" id="L1226">            IN_MEMORY,</span>
+            /// Etcd-backed distributed lease.
+<span class="fc" id="L1228">            ETCD</span>
+        }
+
+        /// Etcd connection configuration.
+        ///
+        /// @param endpoints etcd endpoint URLs
+<span class="fc" id="L1234">        public record EtcdConfig(</span>
+                List&lt;String&gt; endpoints
+        ) {}
+    }
+
+    /// Sequencer connection configuration.
+    ///
+    /// @param connectTimeoutMs connection timeout
+    /// @param backoffInitialMs initial backoff delay
+    /// @param backoffMaxMs maximum backoff delay
+    /// @param startupMaxWaitSeconds max startup wait
+    /// @param drainTimeoutMs drain timeout
+<span class="nc" id="L1246">    public record Sequencer(</span>
+            int connectTimeoutMs,
+            int backoffInitialMs,
+            int backoffMaxMs,
+            int startupMaxWaitSeconds,
+            int drainTimeoutMs
+    ) {}
+
+    /// Admin interface configuration.
+    ///
+    /// @param enabled whether admin is enabled
+    /// @param fix FIX admin session settings
+    /// @param rest REST admin settings
+    /// @param transport admin transport settings
+    /// @param commandRateLimit max admin commands per second
+    /// @param broadcast admin broadcast log config (Feature 031 Phase 2;
+    ///                  null disables cross-process propagation)
+    public record Admin(
+            boolean enabled,
+            AdminFix fix,
+            AdminRest rest,
+            AdminTransportConfig transport,
+            int commandRateLimit,
+            @Nullable AdminBroadcast broadcast
+    ) {
+        /// Canonical constructor — Spring Boot's `@ConstructorBinding` is
+        /// required because the record declares an additional convenience
+        /// constructor. Without this annotation Spring's record binding is
+        /// ambiguous and silently produces a `null` `Admin` value.
+        @ConstructorBinding
+<span class="nc" id="L1276">        public Admin {</span>
+<span class="nc" id="L1277">        }</span>
+
+        /// Legacy five-arg constructor — broadcast defaults to null
+        /// (disabled), matching pre-Phase-2 behavior.
+        public Admin(final boolean enabledArg, final AdminFix fixArg, final AdminRest restArg,
+                     final AdminTransportConfig transportArg, final int commandRateLimitArg) {
+<span class="nc" id="L1283">            this(enabledArg, fixArg, restArg, transportArg, commandRateLimitArg, null);</span>
+<span class="nc" id="L1284">        }</span>
+
+        /// Admin broadcast log settings. Drives cross-process propagation
+        /// of typed config mutations in Topology B/C. Each process opens
+        /// the queue at `logPath`; the primary writes, every other
+        /// process tails.
+        ///
+        /// @param logPath       Chronicle Queue directory path (required)
+        /// @param mode          `PRIMARY` = write-only (primary process);
+        ///                      `TAILER` = read-only (relay/standby);
+        ///                      `DISABLED` = no wiring
+        /// @param parkNanosOnIdle tailer park-between-polls duration
+<span class="nc" id="L1296">        public record AdminBroadcast(</span>
+                String logPath,
+                BroadcastMode mode,
+                long parkNanosOnIdle
+        ) {}
+
+        /// Discriminator for how a process interacts with the admin
+        /// broadcast log.
+<span class="nc" id="L1304">        public enum BroadcastMode {</span>
+            /// Writer only — the primary process in Topology B/C.
+<span class="nc" id="L1306">            PRIMARY,</span>
+            /// Reader only — relay/standby processes.
+<span class="nc" id="L1308">            TAILER,</span>
+            /// No wiring — Topology A, or explicitly disabled.
+<span class="nc" id="L1310">            DISABLED</span>
+        }
+        /// Admin FIX session settings.
+        ///
+        /// @param port admin FIX port
+        /// @param authorizedCompIds authorized CompIDs
+<span class="nc" id="L1316">        public record AdminFix(</span>
+                int port,
+                List&lt;String&gt; authorizedCompIds
+        ) {}
+
+        /// Admin REST API settings.
+        ///
+        /// @param port REST port
+        /// @param bindAddress bind address
+        /// @param credentialsPath credentials file path
+        /// @param maxAuthFailures max auth failures
+        /// @param authLockoutSeconds lockout duration
+        /// @param apiKey API key for authentication
+        /// @param principalName audit name recorded on mutations made via
+        ///                      this API key (default `rest-admin` when unset).
+        ///                      Feature 031 Phase 2
+        /// @param roles         role strings granted to the API-key principal.
+        ///                      Entries are compared against
+        ///                      `ConfigKey.requiredRole` at mutation time.
+        ///                      Use `VENUE_OPERATOR` for a permissive default,
+        ///                      or an empty list to refuse every typed config
+        ///                      change. Feature 031 Phase 2
+        public record AdminRest(
+                int port,
+                String bindAddress,
+                String credentialsPath,
+                int maxAuthFailures,
+                int authLockoutSeconds,
+                String apiKey,
+                String principalName,
+                List&lt;String&gt; roles
+        ) {
+            /// Canonical constructor — Spring Boot's `@ConstructorBinding`
+            /// is required because the record declares an additional
+            /// convenience constructor.
+            @ConstructorBinding
+<span class="nc" id="L1352">            public AdminRest {</span>
+<span class="nc" id="L1353">            }</span>
+
+            /// Legacy 6-arg constructor — principals/roles default to a
+            /// VENUE_OPERATOR service identity for backwards-compat with
+            /// pre-Phase-2 deployments that pre-date the role model.
+            public AdminRest(final int portArg, final String bindAddressArg,
+                             final String credentialsPathArg, final int maxAuthFailuresArg,
+                             final int authLockoutSecondsArg, final String apiKeyArg) {
+<span class="nc" id="L1361">                this(portArg, bindAddressArg, credentialsPathArg, maxAuthFailuresArg,</span>
+                        authLockoutSecondsArg, apiKeyArg,
+                        &quot;rest-admin&quot;,
+<span class="nc" id="L1364">                        List.of(&quot;VENUE_OPERATOR&quot;));</span>
+<span class="nc" id="L1365">            }</span>
+        }
+
+        /// Admin transport settings for inter-process communication.
+        ///
+        /// @param type transport type
+        /// @param timeoutMs request timeout
+        /// @param sessionHost session layer host
+        /// @param sessionPort session layer port
+        /// @param sequencerHost sequencer host
+        /// @param sequencerPort sequencer port
+        /// @param matchingHost matching engine host
+        /// @param matchingPort matching engine port
+        /// @param marketDataHost market data host
+        /// @param marketDataPort market data port
+        /// @param tls TLS settings
+<span class="nc" id="L1381">        public record AdminTransportConfig(</span>
+                String type,
+                int timeoutMs,
+                String sessionHost,
+                int sessionPort,
+                String sequencerHost,
+                int sequencerPort,
+                String matchingHost,
+                int matchingPort,
+                String marketDataHost,
+                int marketDataPort,
+                AdminTransportTls tls
+        ) {
+            /// Admin transport TLS settings.
+            ///
+            /// @param enabled whether TLS is enabled
+<span class="nc" id="L1397">            public record AdminTransportTls(</span>
+                    boolean enabled
+            ) {}
+        }
+    }
+
+    /// Rate limiting configuration.
+    ///
+    /// @param enabled whether rate limiting is enabled
+    /// @param session per-session rate limit settings
+    /// @param firm per-firm rate limit settings
+    /// @param weights message type weights
+    /// @param warningThresholdPct warning threshold percentage
+    /// @param otr order-to-trade ratio settings
+<span class="nc" id="L1411">    public record RateLimit(</span>
+            boolean enabled,
+            Session session,
+            Firm firm,
+            Weights weights,
+            Double warningThresholdPct,
+            Otr otr
+    ) {
+        /// Per-session token bucket settings.
+        ///
+        /// @param capacity bucket capacity
+        /// @param refillPerSecond refill rate per second
+<span class="nc" id="L1423">        public record Session(</span>
+                Integer capacity,
+                Integer refillPerSecond
+        ) {}
+
+        /// Per-firm token bucket settings.
+        ///
+        /// @param enabled whether firm rate limiting is enabled
+        /// @param capacity bucket capacity
+        /// @param refillPerSecond refill rate per second
+        /// @param allowLazyBuckets allow lazy bucket creation at runtime
+<span class="nc" id="L1434">        public record Firm(</span>
+                boolean enabled,
+                Integer capacity,
+                Integer refillPerSecond,
+                boolean allowLazyBuckets
+        ) {}
+
+        /// Message type weight factors for rate limiting.
+        ///
+        /// @param newOrder new order weight
+        /// @param cancel cancel weight
+        /// @param cancelReplace cancel-replace weight
+        /// @param quoteRequest quote request weight
+        /// @param quote quote weight
+        /// @param quoteResponse quote response weight
+        /// @param quoteCancel quote cancel weight
+<span class="nc" id="L1450">        public record Weights(</span>
+                double newOrder,
+                double cancel,
+                double cancelReplace,
+                double quoteRequest,
+                double quote,
+                double quoteResponse,
+                double quoteCancel
+        ) {}
+
+        /// Order-to-trade ratio monitoring settings.
+        ///
+        /// @param windowSeconds monitoring window
+        /// @param maxRatio max allowed ratio
+        /// @param action action when ratio exceeded
+<span class="nc" id="L1465">        public record Otr(</span>
+                int windowSeconds,
+                Double maxRatio,
+                RateLimitChecker.OtrAction action
+        ) {}
+    }
+
+    /// Pre-trade risk limit configuration.
+    ///
+    /// @param maxNetLongPosition max net long position
+    /// @param maxNetShortPosition max net short position
+    /// @param maxGrossPosition max gross position
+    /// @param maxDailyQty max daily quantity
+    /// @param maxDailyNotional max daily notional
+    /// @param maxOpenExposure max open exposure per session
+    /// @param maxFirmOpenExposure max open exposure per firm
+    /// @param maxOrderNotional max single order notional
+    /// @param persist risk state persistence settings
+<span class="nc" id="L1483">    public record Risk(</span>
+            long maxNetLongPosition,
+            long maxNetShortPosition,
+            long maxGrossPosition,
+            long maxDailyQty,
+            long maxDailyNotional,
+            long maxOpenExposure,
+            long maxFirmOpenExposure,
+            long maxOrderNotional,
+            Persist persist
+    ) {
+        /// Risk state persistence settings.
+        ///
+        /// @param enabled whether risk persistence is enabled
+        /// @param flushIntervalMs flush interval in milliseconds
+<span class="nc" id="L1498">        public record Persist(</span>
+                boolean enabled,
+                int flushIntervalMs
+        ) {}
+    }
+
+    /// Drop copy broadcast configuration.
+    ///
+    /// @param enabled whether drop copy is enabled
+    /// @param port drop copy FIX port
+    /// @param queueSize per-session queue size
+    /// @param storePath QFJ FileStore directory path
+<span class="nc" id="L1510">    public record DropCopy(</span>
+            boolean enabled,
+            int port,
+            int queueSize,
+            String storePath
+    ) {}
+
+    /// End-of-day configuration.
+    ///
+    /// @param outputDir settlement output directory
+    /// @param adminCutTime admin cut time (HH:mm)
+    /// @param timezone IANA timezone
+    /// @param continuousSettlementEnabled whether continuous settlement is on
+<span class="nc" id="L1523">    public record Eod(</span>
+            String outputDir,
+            String adminCutTime,
+            String timezone,
+            boolean continuousSettlementEnabled
+    ) {}
+
+    /// Daily trading schedule. The scheduler drives instruments through:
+    /// PRE_OPEN, OPENING_AUCTION(COLLECTING), OPENING_AUCTION(UNCROSSING),
+    /// then auto CONTINUOUS, CLOSING_AUCTION(COLLECTING),
+    /// CLOSING_AUCTION(UNCROSSING), auto CLOSED, POST_CLOSE.
+    ///
+    /// All times are in the configured timezone. Per-instrument overrides
+    /// replace individual phase times while keeping the same phase sequence.
+    ///
+    /// @param timezone IANA timezone for all schedule times
+    /// @param preOpen pre-open phase start time
+    /// @param openingAuctionCollecting opening auction collecting start time
+    /// @param openingAuctionUncrossing opening auction uncrossing start time
+    /// @param closingAuctionCollecting closing auction collecting start time
+    /// @param closingAuctionUncrossing closing auction uncrossing start time
+    /// @param postClose post-close phase start time
+    /// @param intradayAuctions intraday auction definitions
+    /// @param overrides per-instrument schedule overrides
+<span class="nc" id="L1547">    public record TradingSchedule(</span>
+            String timezone,
+            String preOpen,
+            String openingAuctionCollecting,
+            String openingAuctionUncrossing,
+            String closingAuctionCollecting,
+            String closingAuctionUncrossing,
+            String postClose,
+            List&lt;IntradayAuction&gt; intradayAuctions,
+            List&lt;ScheduleOverride&gt; overrides
+    ) {
+        /// Intraday auction definition.
+        ///
+        /// @param time auction start time
+        /// @param collectingDurationSeconds collecting phase duration
+<span class="nc" id="L1562">        public record IntradayAuction(</span>
+                String time,
+                int collectingDurationSeconds
+        ) {}
+
+        /// Per-instrument schedule override.
+        ///
+        /// @param instruments instrument IDs to override
+        /// @param preOpen overridden pre-open time
+        /// @param openingAuctionCollecting overridden opening auction time
+        /// @param openingAuctionUncrossing overridden uncrossing time
+        /// @param closingAuctionCollecting overridden closing auction time
+        /// @param closingAuctionUncrossing overridden closing uncrossing time
+        /// @param postClose overridden post-close time
+<span class="nc" id="L1576">        public record ScheduleOverride(</span>
+                List&lt;Integer&gt; instruments,
+                String preOpen,
+                String openingAuctionCollecting,
+                String openingAuctionUncrossing,
+                String closingAuctionCollecting,
+                String closingAuctionUncrossing,
+                String postClose
+        ) {}
+    }
+
+    /// Per-instrument configuration.
+    ///
+    /// @param id instrument ID
+    /// @param symbol instrument symbol
+    /// @param tickSize minimum tick size
+    /// @param minPrice minimum price
+    /// @param maxPrice maximum price
+    /// @param minQty minimum order quantity
+    /// @param maxQty maximum order quantity
+    /// @param lotSize lot size
+    /// @param priceBand per-instrument price band settings
+    /// @param minDisplayQty minimum display quantity for iceberg orders
+    /// @param shard matching shard assignment
+    /// @param tradingMode trading mode (ORDER, RFQ, BOTH)
+    /// @param rfq per-instrument RFQ settings
+    /// @param groupId Feature 033 instrument-group assignment; null →
+    ///        `InstrumentGroup.DEFAULT_GROUP_ID`
+    /// @param schedule Feature 035 per-instrument trading schedule;
+    ///        null = inherit `Schedule.equityDefaults()`
+    public record InstrumentConfig(
+            int id,
+            String symbol,
+            int tickSize,
+            @Nullable Long minPrice,
+            @Nullable Long maxPrice,
+            @Nullable Long minQty,
+            @Nullable Long maxQty,
+            @Nullable Integer lotSize,
+            @Nullable PriceBandInstrument priceBand,
+            @Nullable Integer minDisplayQty,
+            int shard,
+            @Nullable String tradingMode,
+            @Nullable RfqInstrumentConfig rfq,
+            @Nullable String groupId,
+            @Nullable Schedule schedule
+    ) {
+        /// Canonical constructor — `@ConstructorBinding` is required
+        /// because the record declares additional convenience
+        /// constructors; without it Spring's record binding silently
+        /// produces null under mixed CLI+YAML sources.
+        @ConstructorBinding
+<span class="fc" id="L1628">        public InstrumentConfig { }</span>
+
+        /// Pre-Feature-035 convenience constructor preserving the
+        /// 14-arg shape (no `schedule`). Defaults `schedule` to null;
+        /// callers should resolve via [#scheduleOrDefault()] which
+        /// returns equity-style defaults when absent.
+        public InstrumentConfig(final int idArg,
+                                final String symbolArg,
+                                final int tickSizeArg,
+                                final @Nullable Long minPriceArg,
+                                final @Nullable Long maxPriceArg,
+                                final @Nullable Long minQtyArg,
+                                final @Nullable Long maxQtyArg,
+                                final @Nullable Integer lotSizeArg,
+                                final @Nullable PriceBandInstrument priceBandArg,
+                                final @Nullable Integer minDisplayQtyArg,
+                                final int shardArg,
+                                final @Nullable String tradingModeArg,
+                                final @Nullable RfqInstrumentConfig rfqArg,
+                                final @Nullable String groupIdArg) {
+<span class="fc" id="L1648">            this(idArg, symbolArg, tickSizeArg, minPriceArg, maxPriceArg, minQtyArg, maxQtyArg,</span>
+                    lotSizeArg, priceBandArg, minDisplayQtyArg, shardArg, tradingModeArg,
+                    rfqArg, groupIdArg, null);
+<span class="fc" id="L1651">        }</span>
+
+        /// Returns the resolved per-instrument schedule, falling back
+        /// to [Schedule#equityDefaults()] when not configured.
+        public Schedule scheduleOrDefault() {
+<span class="pc bpc" id="L1656" title="1 of 2 branches missed.">            return schedule != null ? schedule : Schedule.equityDefaults();</span>
+        }
+
+        /// Per-instrument trading schedule (Feature 035 / TD-24).
+        /// All times are in the venue zone supplied by
+        /// `market.trading-schedule.timezone`. The `intradayAuctionTimes`
+        /// list may be empty for instruments without intraday auctions.
+        ///
+        /// @param openTime               opening continuous-trading start
+        /// @param openingUncrossTime     opening-auction uncross moment
+        /// @param preCloseTime           pre-close phase start
+        /// @param closingUncrossTime     closing-auction uncross moment
+        /// @param postCloseEndTime       post-close phase end (CLOSED)
+        /// @param intradayAuctionTimes   ordered list of intraday auction times
+        public record Schedule(
+                LocalTime openTime,
+                LocalTime openingUncrossTime,
+                LocalTime preCloseTime,
+                LocalTime closingUncrossTime,
+                LocalTime postCloseEndTime,
+                @Nullable List&lt;LocalTime&gt; intradayAuctionTimes
+        ) {
+            /// Canonical constructor — `@ConstructorBinding` is required
+            /// because the record exposes a convenience constructor; per
+            /// the project's nested-record fragility note.
+            @ConstructorBinding
+<span class="fc" id="L1682">            public Schedule {</span>
+<span class="pc bpc" id="L1683" title="1 of 2 branches missed.">                if (intradayAuctionTimes == null) {</span>
+<span class="nc" id="L1684">                    intradayAuctionTimes = List.of();</span>
+                }
+<span class="fc" id="L1686">            }</span>
+
+            /// Returns equity-style US-ET defaults: 09:30 open,
+            /// 09:30:30 opening-uncross, 15:55 pre-close, 16:00
+            /// closing-uncross, 16:30 post-close end, no intraday
+            /// auctions.
+            public static Schedule equityDefaults() {
+<span class="fc" id="L1693">                return new Schedule(</span>
+<span class="fc" id="L1694">                        LocalTime.of(9, 30),</span>
+<span class="fc" id="L1695">                        LocalTime.of(9, 30, 30),</span>
+<span class="fc" id="L1696">                        LocalTime.of(15, 55),</span>
+<span class="fc" id="L1697">                        LocalTime.of(16, 0),</span>
+<span class="fc" id="L1698">                        LocalTime.of(16, 30),</span>
+<span class="fc" id="L1699">                        List.of());</span>
+            }
+
+            /// Returns the resolved intraday auction list, never null.
+            public List&lt;LocalTime&gt; intradayAuctionTimesOrEmpty() {
+<span class="pc bpc" id="L1704" title="1 of 2 branches missed.">                return intradayAuctionTimes != null ? intradayAuctionTimes : List.of();</span>
+            }
+        }
+        /// Per-instrument price band settings.
+        ///
+        /// @param enabled whether price bands are enabled
+        /// @param reference price band reference source
+        /// @param widthBps band width in basis points
+<span class="nc" id="L1712">        public record PriceBandInstrument(</span>
+                boolean enabled,
+                PriceBandReference reference,
+                int widthBps
+        ) {
+            /// Price band reference source.
+<span class="nc" id="L1718">            public enum PriceBandReference {</span>
+                /// Use last trade price.
+<span class="nc" id="L1720">                LAST_TRADE,</span>
+                /// Use best opposite price.
+<span class="nc" id="L1722">                BEST_OPPOSITE</span>
+            }
+        }
+
+        /// Per-instrument RFQ configuration.
+        ///
+        /// @param dealers     CompIDs of dealers eligible for this instrument
+        /// @param quoteWindow optional per-instrument RFQ quote-window override
+        ///                    (Feature 033 / T-0012). Wins over the group-tier
+        ///                    override and the venue default when set.
+        public record RfqInstrumentConfig(
+                List&lt;String&gt; dealers,
+                @Nullable Duration quoteWindow
+        ) {
+
+            /// Canonical constructor — must be `@ConstructorBinding` per the
+            /// `feedback_record_constructor_binding.md` auto-memory: any
+            /// MarketProperties nested record with multiple constructors
+            /// silently binds nested fields to null without it.
+            @ConstructorBinding
+<span class="fc" id="L1742">            public RfqInstrumentConfig {}</span>
+
+            /// Legacy constructor preserving the pre-T-0012 single-arg shape
+            /// so existing call sites and tests don't break. Defaults
+            /// `quoteWindow` to null (no per-instrument override).
+            ///
+            /// @param dealersArg CompIDs of dealers eligible for this instrument
+            public RfqInstrumentConfig(final List&lt;String&gt; dealersArg) {
+<span class="nc" id="L1750">                this(dealersArg, null);</span>
+<span class="nc" id="L1751">            }</span>
+        }
+    }
+
+    /// Quiescence configuration for planned primary handoff (Topology B/C).
+    ///
+    /// @param minQuietSeconds minimum seconds with zero active orders before a
+    ///        planned handoff is allowed; required in Topology B/C
+    /// @param matchingRecoveryTimeoutSeconds maximum seconds to wait for matching
+    ///        layer recovery to complete (0 = no timeout)
+    /// @param sessionRecoveryTimeoutSeconds maximum seconds to wait for session
+    ///        layer catch-up to complete (0 = no timeout)
+<span class="fc" id="L1763">    public record Quiescence(</span>
+            int minQuietSeconds,
+            int matchingRecoveryTimeoutSeconds,
+            int sessionRecoveryTimeoutSeconds
+    ) {}
+
+    /// Feature 033 — Instrument Groups configuration block.
+    ///
+    /// Defines the venue-wide group catalog and the assignment between
+    /// instruments and groups. The implicit `DEFAULT` group is
+    /// auto-materialized at startup; YAML may declare `DEFAULT` explicitly
+    /// (a WARN fires if its values diverge from venue defaults — see
+    /// `MarketConfigValidator`).
+    ///
+    /// @param defaultGroupId       implicit-DEFAULT group id (default `&quot;DEFAULT&quot;`)
+    /// @param propagationTimeoutMs wait bound on `CompletableFuture` returned
+    ///                             from create/update/delete (default 5000ms)
+    /// @param groups               YAML-declared group catalog
+    public record InstrumentGroups(
+            @Nullable String defaultGroupId,
+            @Nullable Long propagationTimeoutMs,
+            @Nullable List&lt;GroupConfig&gt; groups
+    ) {
+
+        /// Canonical constructor — Spring Boot's `@ConstructorBinding` is
+        /// required. Per the auto-memory note `feedback_record_constructor_binding.md`,
+        /// any record under `MarketProperties` with multiple constructors
+        /// silently binds nested fields to null without it.
+        @ConstructorBinding
+<span class="fc" id="L1792">        public InstrumentGroups {}</span>
+
+        /// Returns the effective default group id with the implicit fallback applied.
+        public String defaultGroupIdOrDefault() {
+<span class="pc bpc" id="L1796" title="1 of 2 branches missed.">            return defaultGroupId != null ? defaultGroupId : &quot;DEFAULT&quot;;</span>
+        }
+
+        /// Returns the effective propagation timeout with the implicit fallback applied.
+        public long propagationTimeoutMsOrDefault() {
+<span class="nc bnc" id="L1801" title="All 2 branches missed.">            return propagationTimeoutMs != null ? propagationTimeoutMs : 5000L;</span>
+        }
+
+        /// Per-group YAML record — mirrors the closed group-able field set on
+        /// `com.soliscode.market.api.InstrumentGroup`. All fields are nullable
+        /// at the YAML tier; null means &quot;no override at the group tier&quot; and
+        /// `InstrumentEffectiveConfigResolver` resolves through to the venue
+        /// default for instruments assigned to this group.
+        ///
+        /// @param groupId               group identifier (non-blank, alnum + `_` + `-`)
+        /// @param name                  operator-readable group name
+        /// @param tradingScheduleJson   optional schedule override (opaque JSON)
+        /// @param rfqQuoteWindow        optional RFQ quote-window override
+        /// @param rfqDealers            optional RFQ dealer allow-list (CompId set)
+        /// @param priceBandJson         optional price-band override (opaque JSON)
+        /// @param riskLimits            optional risk-limit overrides
+        /// @param sessionTypeEligibility optional session-type eligibility filter
+<span class="fc" id="L1818">        public record GroupConfig(</span>
+                String groupId,
+                String name,
+                @Nullable String tradingScheduleJson,
+                @Nullable Duration rfqQuoteWindow,
+                @Nullable Set&lt;String&gt; rfqDealers,
+                @Nullable String priceBandJson,
+                @Nullable RiskLimitsYaml riskLimits,
+                @Nullable Set&lt;String&gt; sessionTypeEligibility
+        ) {}
+
+        /// YAML view of `com.soliscode.market.api.RiskLimitsConfig`. v1
+        /// placeholder shape — F-018 owns the schema.
+        ///
+        /// @param maxOrderNotional optional cap on a single order's notional value
+        /// @param maxDailyNotional optional cap on cumulative daily notional
+        /// @param maxOrderRate     optional cap on order rate (orders per second)
+<span class="nc" id="L1835">        public record RiskLimitsYaml(</span>
+                @Nullable Long maxOrderNotional,
+                @Nullable Long maxDailyNotional,
+                @Nullable Integer maxOrderRate
+        ) {}
+    }
+
+    /// Feature 034 — Venue feature catalog. Each field is a YAML list of
+    /// SCREAMING_SNAKE_CASE enum constant names from the corresponding
+    /// `com.soliscode.market.api.features.*Feature` enum. Default per
+    /// category is empty (feature off).
+    ///
+    /// Bound to `market.features.*`. Converted to an immutable
+    /// `MarketFeatureSet` by `FeatureCatalogConfiguration`. The
+    /// `FeatureSetValidator` runs the dependency-rule table against the
+    /// resolved set in `MarketConfigValidator`.
+    ///
+    /// `@ConstructorBinding` is mandatory per the project's nested-record
+    /// landmine — see auto-memory note `feedback_record_constructor_binding.md`
+    /// and [framework-patterns.md] for the reasoning.
+    ///
+    /// @param orderTypes        enabled values from `OrderTypeFeature`
+    /// @param timeInForce       enabled values from `TifFeature`
+    /// @param sides             enabled values from `SideFeature`
+    /// @param pegTypes          enabled values from `PegTypeFeature`
+    /// @param execInst          enabled values from `ExecInstFeature`
+    /// @param massOperations    enabled values from `MassOpFeature`
+    /// @param quoteManagement   enabled values from `QuoteFeature`
+    /// @param crossAndMultileg  enabled values from `CrossMultilegFeature`
+    /// @param postTrade         enabled values from `PostTradeFeature`
+    /// @param marketData        enabled values from `MarketDataFeature`
+    /// @param preTrade          enabled values from `PreTradeFeature`
+    /// @param sessionLayer      enabled values from `SessionLayerFeature`
+    /// @param auxiliaryChannels enabled values from `AuxChannelFeature`
+    public record FeaturesConfig(
+            @Nullable List&lt;String&gt; orderTypes,
+            @Nullable List&lt;String&gt; timeInForce,
+            @Nullable List&lt;String&gt; sides,
+            @Nullable List&lt;String&gt; pegTypes,
+            @Nullable List&lt;String&gt; execInst,
+            @Nullable List&lt;String&gt; massOperations,
+            @Nullable List&lt;String&gt; quoteManagement,
+            @Nullable List&lt;String&gt; crossAndMultileg,
+            @Nullable List&lt;String&gt; postTrade,
+            @Nullable List&lt;String&gt; marketData,
+            @Nullable List&lt;String&gt; preTrade,
+            @Nullable List&lt;String&gt; sessionLayer,
+            @Nullable List&lt;String&gt; auxiliaryChannels
+    ) {
+
+        /// Canonical constructor. `@ConstructorBinding` is required because
+        /// the record declares a convenience zero-arg factory below; without
+        /// the annotation Spring's record binding silently produces null for
+        /// every field. See auto-memory `feedback_record_constructor_binding.md`.
+        @ConstructorBinding
+<span class="fc" id="L1890">        public FeaturesConfig {}</span>
+
+        /// Returns a `FeaturesConfig` whose every category is null (i.e.
+        /// the platform's default-disabled state). Useful for tests and as
+        /// the fallback when `market.features` is absent from YAML.
+        ///
+        /// @return an empty (all-null) features config
+        public static FeaturesConfig empty() {
+<span class="fc" id="L1898">            return new FeaturesConfig(</span>
+                    null, null, null, null, null,
+                    null, null, null, null, null,
+                    null, null, null);
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

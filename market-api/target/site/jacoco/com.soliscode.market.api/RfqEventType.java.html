@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RfqEventType.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">RfqEventType.java</span></div><h1>RfqEventType.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+/// Discriminator for RfqEvent subtypes.
+<span class="fc" id="L4">public enum RfqEventType {</span>
+<span class="fc" id="L5">    /// Broadcast of a new quote request to eligible dealers.</span>
+<span class="fc" id="L6">    QUOTE_REQUEST_BROADCAST(1),</span>
+<span class="fc" id="L7">    /// Status update on a dealer quote.</span>
+<span class="fc" id="L8">    QUOTE_STATUS_UPDATE(2),</span>
+<span class="fc" id="L9">    /// Quote presented to the requester for selection.</span>
+<span class="fc" id="L10">    QUOTE_PRESENTED(3),</span>
+<span class="fc" id="L11">    /// Trade executed from an accepted quote.</span>
+<span class="fc" id="L12">    TRADE_EXECUTED(4),</span>
+<span class="fc" id="L13">    /// RFQ session cancelled by requester or system.</span>
+<span class="fc" id="L14">    RFQ_CANCELLED(5),</span>
+<span class="fc" id="L15">    /// Dealer quote expired.</span>
+<span class="fc" id="L16">    QUOTE_EXPIRED(6);</span>
+
+    private final int wireValue;
+
+<span class="fc" id="L20">    RfqEventType(final int wireValueArg) {</span>
+<span class="fc" id="L21">        this.wireValue = wireValueArg;</span>
+<span class="fc" id="L22">    }</span>
+
+    /// Returns the SBE wire value for this RFQ event type.
+    ///
+    /// @return the wire value
+    public int wireValue() {
+<span class="fc" id="L28">        return wireValue;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

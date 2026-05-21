@@ -1,0 +1,192 @@
+# Decision 024 — Defer QuickFIX/J → Artio migration pending T-0037 profiling
+
+## Decision
+
+The venue's FIX engine is QuickFIX/J (QFJ). Real Logic's [Artio](https://github.com/real-logic/artio) is the obvious alternative: same vendor as Aeron and SBE, single-threaded library model over Aeron transport, allocation-free codecs. A migration has been proposed (informally) on the strength of T-0037's latency-tail symptoms.
+
+This ADR **defers** that migration. The default remains QFJ until one of three re-open triggers fires:
+
+1. **Latency** — T-0037 profiling demonstrates that QFJ-specific causes (thread-per-session context switches, `Session.send` lock contention) are the dominant residual contributor to the p95/p99 tail after the orthogonal causes (Nagle, JIT warmup, Feature 026 coalescing-window timer, Chronicle Queue back-pressure, OS scheduler / CPU affinity) have been investigated and addressed, **and** the latency targets (`p50 ≤ 1 ms, p95 < 3 ms, p99 < 5 ms`) remain unmet on QFJ.
+
+2. **Operational scale** — sustained throughput beyond ~10 000 orders/sec or session counts beyond ~1 000 where QFJ's thread-per-session model becomes a scaling wall.
+
+3. **HA topology** — a committed availability requirement that QFJ cannot meet cleanly: warm-standby failover with no participant reconnect, sub-second failover RTO, or active-active session-layer operation across data centres. QFJ's `FileStore` is single-writer and its `Application` callback model has no session-handoff protocol; the codebase's current "cold restart with log replay" pattern (Feature 014) is the best QFJ can do. Artio's Library/Engine split plus Aeron Archive enables warm standby as a documented topology; Aeron Cluster enables true hot-standby with quorum-replicated session state. See the "HA-topology axis" subsection below.
+
+Until one of those triggers fires, planned features (T-0066 TrailingStop, T-0067 Discretionary, T-0068 OCO, T-0069 Bracket, T-0018 RFS, etc.) continue to land on QFJ.
+
+## Context
+
+### What Artio gives us that QFJ doesn't
+
+1. **Single-threaded library + Aeron transport** instead of QFJ's thread-per-session over Mina. Removes context-switch jitter and the `Session.send` synchronisation lock. *This is the only Artio advantage that directly addresses T-0037.*
+2. **Allocation-free FIX codecs** generated from a FIX XML dictionary. Already true for the matching path via SBE; the FIX wire path would also benefit.
+3. **Aeron Archive replay** for FIX session recovery (vs. QFJ's `FileStore`). Not currently a need — the codebase uses `MemoryStoreFactory`.
+4. **Stack coherence.** Aeron + SBE + Artio is one toolchain. Topology B/C already runs Aeron for matching-layer transport, so adding Artio aligns the FIX layer.
+
+### What Artio does NOT solve
+
+Of the seven hypothesised T-0037 contributors:
+- **QFJ context switches** — Artio fixes this.
+- **`Session.send` lock contention** — Artio removes this lock by design.
+- **TCP NoDelay / Nagle** — orthogonal.
+- **JIT compilation tail** — orthogonal.
+- **Feature 026 coalescing-window timer** — orthogonal (Feature 026 lives in the matching/MD path).
+- **Chronicle Queue tailer back-pressure** — orthogonal.
+- **OS scheduler / CPU affinity** — orthogonal.
+
+**Five of seven causes are independent of the FIX engine.** Investigating them first costs days; an Artio migration costs months.
+
+### HA-topology axis
+
+The Artio advantages relevant to **deployment topology** (added 2026-05-12 after the ADR-025 analysis):
+
+| Capability | QFJ + `FileStore` (current) | Artio + Aeron Archive | Artio + Aeron Cluster |
+|------------|------------------------------|------------------------|------------------------|
+| Cold-restart RTO | seconds (Feature 014 estimate) | sub-second | sub-second |
+| Warm-standby failover | **not safely possible** | seconds (Library handoff, no participant reconnect) | sub-second (leader election) |
+| Survives single-node failure during failover | requires restart | requires restart of standby pair | yes |
+| Participant-visible window on planned deploy | TCP reconnect every time | typically zero | zero |
+| Operational complexity | low (one JVM + files) | medium (Aeron MD + Archive process) | high (3+ node quorum) |
+
+QFJ structurally precludes a clean warm-standby topology for three reasons:
+
+1. **`FileStore` is single-writer.** Two JVMs can't safely share the per-session seq-num store; file locking is per-process, NFS-shared file storage produces corruption or silently-wrong locking semantics.
+2. **`Application` callback model has no session-handoff protocol.** There is no `application.release(sessionId) → application.acquire(sessionId)` pattern in QFJ; failover means TCP disconnect + reconnect.
+3. **Seq-num reconciliation on takeover is brittle.** Without a shared replicated log, the standby's seq-num view diverges from the active's; recovery requires `ResetOnLogon=Y` (forcing every participant to clear state).
+
+Practical effect: today's "cold restart with log replay" pattern (`OrderContextLogWriter` replay + matching event-log catch-up, documented in Feature 014 SL-01..SL-15) is the best HA story QFJ supports. Hot-warm with QFJ is "shared NFS plus accept occasional corruption" or "accept `ResetOnLogon` on every failover" — neither ships to production.
+
+Artio's primitives are designed for warm/hot standby:
+- **Aeron Archive** replaces `FileStore`; designed for multi-consumer access and supports replication.
+- **Library / Engine split** has a session-handoff protocol — `Library.release(session)` then `Library.acquire(session)` on the standby, no TCP reconnect.
+- **Aeron Cluster** integration gives quorum-replicated session state for true hot-standby with no single point of failure.
+
+ADR 025 documents the current single-process session-layer topology and the scale-out path. **If the scale-out path's "session-affinity LB + cross-process kill-switch propagation" path (~2–4 weeks of work) is not enough — i.e., the venue commits to a no-participant-reconnect-on-deploy or sub-second-RTO availability SLA — the right answer is to re-open this ADR and migrate to Artio rather than to engineer that capability on top of QFJ.** None of the other paths (shared NFS, JDBC `MessageStore`, custom replication) get to the topology cleanly.
+
+This is a **distinct** axis from the latency trigger (#1) and the scale trigger (#2) above. The latency case was disproven by T-0037 (deferral strengthened). The scale case can plausibly be addressed without migration up to high rates. **The HA-topology case has no QFJ-only alternative** — that's why it's now a first-class re-open trigger.
+
+### Surface inventory (snapshot at decision time)
+
+- **187 files** import `quickfix.*` across `market-app`, `market-session`, `market-admin`, `market-marketdata`, `market-test-support`, `market-system-tests`. ≈ 40–45 k LoC affected.
+- Four `Application`/acceptor implementations: `MarketAcceptor` (OE), `MarketDataFIXAcceptor` (MD), `DropCopyFIXAcceptor` (DC), `AdminFIXHandler` (Admin). Each binds its own TCP port.
+- Seven outbound message builders, dominated by `ExecutionReportBuilder`.
+- ~660 inbound tag-access call sites, all primitive (`getString`/`getInt`/`getChar`/`getDouble`/`getDecimal`).
+- 84 system tests depend on `FixTestClient` (QFJ-`SocketInitiator`-based).
+- No `.cfg`/`.ini` files — `SessionSettings` is built programmatically. Persistence is in-memory.
+
+### Realistic migration cost
+
+Big-bang on a branch, single engineer full-time: **~5–6 calendar months**. Two engineers cuts ~25–30%. Breakdown:
+
+| Workstream | Weeks |
+|-----------|-------|
+| Aeron Media Driver wiring + four Artio engines + dynamic session provider | 2–3 |
+| FIX dictionary codegen + custom-tag dictionary | 1 |
+| Rewrite four `Application` implementations + message routing | 2–3 |
+| Rewrite seven message builders | 1–2 |
+| Rewrite ~660 tag-access sites (mechanical, but easy to introduce bugs) | 2 |
+| Rewrite `FixTestClient` / `MarketDataTestClient` | 1–2 |
+| Verify 84 system tests; chase regressions | 3–4 |
+| Performance benchmarking + tuning to realise the latency win | 2 |
+| Operational tooling (session inspection, admin commands) | 1–2 |
+| Buffer for unknowns | 4 |
+| **Total** | **~19–25 weeks** |
+
+## Consequences
+
+### For planned feature work
+
+Features that add FIX-engine surface — TrailingStop (T-0066), Discretionary (T-0067), OCO (T-0068), Bracket (T-0069), RFS (T-0018), and any 35=E `NewOrderList` work — proceed on QFJ. The cost of writing them on QFJ and later porting is bounded: each new feature adds tens of QFJ call sites at most, and the porting is mechanical.
+
+### For T-0037 work
+
+T-0037 should be the next investigation: **profile under JFR before doing anything else**. Specifically:
+
+1. Capture a 10 s JFR with the existing `SustainedThroughputIT` reproducer.
+2. Inspect thread-state timeline around the slow orders (`arrivalTimeNs - sendTimeNs > p95`).
+3. Capture the compile log (`-XX:+PrintCompilation`) to confirm warmup is sufficient.
+4. Audit Nagle (`socket.tcp-no-delay`), Feature 026 flush-interval, Chronicle Queue rotation.
+
+Outcomes:
+- If most of the tail is non-QFJ (Nagle, JIT, coalescing), fix in place. Re-measure. The latency target may be met without migration.
+- If the dominant residual is QFJ-shaped (cross-thread `LockSupport.park`/`unpark`, `Session.send` monitor contention), re-open this ADR with concrete evidence.
+
+### For operators
+
+No operational change. The venue continues to expose QFJ-based OE / MD / DC / Admin acceptors with the current configuration model.
+
+### For developers
+
+A consistent message in the codebase: **don't write QFJ-specific tricks that would block a future Artio port.** Specifically:
+- Avoid relying on `Message.toString()` for debugging in non-test code.
+- Avoid leaning on the QFJ `Field` typed-getter overloads if a primitive getter works.
+- Keep the `quickfix.*` imports concentrated in the seven builders and four acceptors. The matching layer and `market-api` modules are already annotation- and engine-free; preserve that.
+
+## Rationale
+
+### Why defer rather than commit
+
+The motivation for migration — latency tail — is not yet validated. T-0037's current data point is `p50=1.00 / p95=13.37 / p99=33.08`. Five of the seven hypothesised causes are not QFJ's fault. Doing the cheap investigation first is asymmetric:
+- **If profiling reveals non-QFJ causes**: avoid a 6-month migration. Win.
+- **If profiling fingers QFJ**: lose ~2 weeks of profiling time before starting the migration. Negligible loss against a 6-month project.
+
+### Why big-bang, not gradual
+
+The "abstraction layer" path — a `FixEngine` SPI that wraps both QFJ and Artio — usually fails one of two ways. Either (a) the abstraction is fat enough to hide both engines' quirks, in which case it papers over Artio's allocation-free codecs (defeating the migration's point), or (b) the abstraction is thin, in which case "migrating" means rewriting code on both sides of the SPI and the SPI is permanent dead weight afterwards.
+
+Strategic substitution ("only migrate OE and MD; leave QFJ for Admin / DC") trades a clear-cut migration for permanent dual-engine operation. The Admin surface is small (one `MessageCracker`); migrating it alongside the others is essentially free relative to the rest of the work. Don't end up with two engines forever to save two weeks now.
+
+### Why these specific re-open triggers
+
+- **`p99 ≤ 5 ms` on QFJ + JFR fingers QFJ-shape**: the migration's primary justification (latency) holds.
+- **>10 000 ord/s sustained or >1 000 sessions**: thread-per-session becomes a CPU wall — Artio's single-threaded library is the right tool.
+
+If neither triggers, the cost of running QFJ is bounded and acceptable.
+
+## Related
+
+- T-0037 — latency-tail investigation. **Next step after this ADR.**
+- ADR 002 — matching concurrency. The matching layer's allocation-free hot path is independent of the FIX engine; this ADR doesn't touch it.
+- ADR 004 — transport and codec. SBE/JCTools/Aeron are already in the stack; adding Artio is incremental from the toolchain perspective, but expensive at the call-site level.
+
+## Update — 2026-05-11 — T-0037 findings
+
+T-0037 landed five-tap per-stage instrumentation (`com.soliscode.market.api.LatencyTaps`) and ran `SustainedThroughputIT` at varying rates. **The dominant cause of the original wide tail was JIT compilation, not QFJ.** Summary:
+
+| Run | Cold p99 | Warm p99 | Cold t5→t6 p99 | Warm t5→t6 p99 |
+|-----|----------|----------|---------------|----------------|
+| 100/s × 5s | 2.13 ms | 0.98 ms | 1.0 ms | 345 µs |
+| 200/s × 2s | 17.48 ms | **0.96 ms** | 11.7 ms | **353 µs** |
+| 500/s × 1s | 14.06 ms | **0.88 ms** | 10.6 ms | **322 µs** |
+
+A 5-second warmup phase at 200/s before the measured window collapses the entire latency profile. Every stage drops to single-digit microseconds. **The QFJ wire path is fast** (~150–250 µs per direction post-warmup); the 10 ms cliff at 200/s+ cold was a late C2 compile firing inside the measurement window.
+
+Auxiliary findings:
+
+- TCP_NODELAY explicitly set on both ends — no measurable change (QFJ default was already on).
+- `SessionResponsePoller` uses `Thread.onSpinWait()` — not a 10 ms-quantum source.
+- The matching layer (`t3→t4` ≈ 15 µs p50, 60 µs p99) is well-tuned; the FIXTranslator (~30 µs p50 warm) is moderate but not the bottleneck.
+
+**Effect on the re-open triggers.** The data **strengthens the deferral**. Of the seven hypothesised T-0037 contributors:
+
+- **JIT compilation tail** — confirmed dominant. Resolved by extending warmup. Now default in `SustainedThroughputIT`.
+- All other six contributors — empirically *not* the dominant cause at the rates tested (100/s–500/s).
+
+Trigger (1) "`p99 ≤ 5 ms` unmet on QFJ + JFR fingers QFJ-shape" is **not fired** — p99 is sub-millisecond with warmup at 5× the original test rate, well under the 5 ms target. Trigger (2) "operational scale" (>10 000 ord/s sustained or >1 000 sessions) is unchanged. The migration remains deferred; planned QFJ features continue to land. The bar to re-open the *latency* trigger is now harder to clear (p99 must blow past 5 ms warm, which we couldn't reproduce at 500/s).
+
+`SustainedThroughputIT` updates landed alongside T-0037:
+- 5-second warmup phase before measurement (off-able via `-Dmarket.perf.warmup-seconds=0`).
+- `P99_THRESHOLD_MS` tightened from 500 ms → 5 ms.
+- Five-tap instrumentation via `LatencyTaps` (opt-in via `-Dmarket.perf.latency-taps=true`).
+
+## Update — 2026-05-12 — HA-topology axis added
+
+ADR 025 documented the single-process session-layer topology and the scale-out path. While characterising the session-layer HA model (warm-standby alternatives to today's "cold restart with log replay"), the analysis surfaced an Artio advantage that the original ADR-024 underweighted: **QFJ structurally precludes a clean warm-standby topology** (single-writer `FileStore`, no session-handoff protocol on `Application`, brittle seq-num reconciliation on takeover). Artio's Library/Engine split + Aeron Archive enables warm standby as a documented topology; Aeron Cluster enables hot-standby.
+
+The "HA topology" trigger has been promoted to a first-class third re-open trigger (#3 above) and explained in detail in the "HA-topology axis" subsection in Context. This is **distinct** from the latency and scale triggers:
+
+- The latency case was empirically disproven by T-0037 (deferral strengthened).
+- The scale case can plausibly be addressed without migration up to high rates (vertical scaling, session-affinity LB per ADR 025).
+- **The HA-topology case has no QFJ-only alternative.** If the venue commits to no-participant-reconnect-on-deploy or sub-second failover RTO, the right answer is to re-open this ADR and migrate, rather than engineer warm-standby capability on top of QFJ.
+
+No current planned task or committed SLA fires this trigger today. Recording the linkage so the next person who picks up the HA question doesn't have to re-derive the analysis.

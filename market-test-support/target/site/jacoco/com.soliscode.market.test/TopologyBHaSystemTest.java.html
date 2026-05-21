@@ -1,0 +1,340 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>TopologyBHaSystemTest.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test</a> &gt; <span class="el_source">TopologyBHaSystemTest.java</span></div><h1>TopologyBHaSystemTest.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.context.ConfigurableApplicationContext;
+
+import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.app.MarketApplication;
+import com.soliscode.market.app.MarketDataRelayApplication;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.MarketDataFIXAcceptor;
+import com.soliscode.market.marketdata.MarketDataLeaseHolder;
+import com.soliscode.market.marketdata.StandbyPromotionWatcher;
+import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.MarketDataTestClient;
+
+/// Feature 013 HA failover three-context test harness for Topology B.
+///
+/// Starts **three Spring Boot application contexts in one JVM**:
+///
+/// 1. `MarketApplication` with profile `topology-b-primary` — hosts
+///    matching + session + order-entry FIX acceptor. Writes `BookChanged`
+///    and `BookDelta` frames to a shared relay-channel Chronicle Queue.
+///    Does NOT host a market-data FIX acceptor.
+/// 2. `MarketDataRelayApplication` with profile `topology-b-relay` —
+///    tails the relay channel, applies frames to a local `DepthCacheStore`,
+///    and serves the market-data FIX acceptor (the **active primary**
+///    market-data server). Holds the market-data lease.
+/// 3. `MarketDataRelayApplication` with profile
+///    `topology-b-marketdata-standby` — tails the **same** relay channel
+///    Chronicle Queue directory, applies frames to its own `DepthCacheStore`,
+///    but does NOT start the FIX acceptor until the market-data lease is
+///    acquired.
+///
+/// All three contexts share the relay-channel Chronicle Queue directory.
+/// Ports are allocated via `SharedPortAllocator`.
+///
+/// Subclasses get:
+///
+/// - `orderEntryClient` — connects to the primary's order-entry FIX port
+/// - `marketDataClient` — connects to the relay's market-data FIX port
+///   (the active primary market-data server)
+/// - `standbyMarketDataLeaseHolder()` — the standby's `MarketDataLeaseHolder`
+/// - `standbyMarketDataLeaseManager()` — the standby's `LeaseManager`
+/// - `standbyDepthCacheStore()` — the standby's `DepthCacheStore`
+/// - `buildStandbyMarketDataClient(senderCompId)` — creates a new client
+///   connecting to the standby FIX port (after promotion)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+public abstract class TopologyBHaSystemTest {
+
+<span class="nc" id="L61">    private static final String SHARED_RELAY_DIR_BASE =</span>
+<span class="nc" id="L62">            System.getProperty(&quot;java.io.tmpdir&quot;)</span>
+                    + File.separator
+                    + &quot;market-test-b-ha-relay-&quot;
+<span class="nc" id="L65">                    + ProcessHandle.current().pid()</span>
+<span class="nc" id="L66">                    + &quot;-&quot; + System.nanoTime();</span>
+
+<span class="nc" id="L68">    private static final String ADMIN_BROADCAST_DIR_BASE =</span>
+<span class="nc" id="L69">            System.getProperty(&quot;java.io.tmpdir&quot;)</span>
+                    + File.separator
+                    + &quot;market-test-b-ha-admin-&quot;
+<span class="nc" id="L72">                    + ProcessHandle.current().pid()</span>
+<span class="nc" id="L73">                    + &quot;-&quot; + System.nanoTime();</span>
+
+    private static final class SharedPorts {
+<span class="nc" id="L76">        static final int OE_PORT         = SharedPortAllocator.allocate();</span>
+<span class="nc" id="L77">        static final int MD_RELAY_PORT   = SharedPortAllocator.allocate();   // active primary MD</span>
+<span class="nc" id="L78">        static final int MD_STANDBY_PORT = SharedPortAllocator.allocate();   // standby MD (deferred)</span>
+<span class="nc" id="L79">        static final String COMMAND_LOG  = tmpDir(&quot;ha-commands&quot;);</span>
+<span class="nc" id="L80">        static final String EVENT_LOG    = tmpDir(&quot;ha-events&quot;);</span>
+<span class="nc" id="L81">        static final String SNAPSHOT     = tmpDir(&quot;ha-snapshots&quot;);</span>
+
+        private static String tmpDir(final String tag) {
+<span class="nc" id="L84">            return System.getProperty(&quot;java.io.tmpdir&quot;)</span>
+                    + File.separator
+                    + &quot;market-test-b-&quot; + tag + &quot;-&quot;
+<span class="nc" id="L87">                    + ProcessHandle.current().pid()</span>
+<span class="nc" id="L88">                    + &quot;-&quot; + System.nanoTime();</span>
+        }
+    }
+
+    private static @Nullable ConfigurableApplicationContext matchingPrimaryContext;
+    private static @Nullable ConfigurableApplicationContext relayContext;
+    private static @Nullable ConfigurableApplicationContext standbyContext;
+
+    private static volatile @Nullable FixTestClient       cachedOrderEntryClient;
+    private static volatile @Nullable MarketDataTestClient cachedMarketDataClient;
+
+    /// Primary's order-entry FIX client.
+    protected FixTestClient orderEntryClient;
+
+    /// Relay's (active primary) market-data FIX client.
+    protected MarketDataTestClient marketDataClient;
+
+    /// Creates a TopologyBHaSystemTest.
+<span class="nc" id="L106">    protected TopologyBHaSystemTest() {}</span>
+
+    @BeforeAll
+    static void bootContexts() throws Exception {
+<span class="nc" id="L110">        Path relayDir = Path.of(SHARED_RELAY_DIR_BASE);</span>
+<span class="nc" id="L111">        Files.createDirectories(relayDir);</span>
+<span class="nc" id="L112">        Path adminBroadcastDir = Path.of(ADMIN_BROADCAST_DIR_BASE);</span>
+<span class="nc" id="L113">        Files.createDirectories(adminBroadcastDir);</span>
+
+<span class="nc" id="L115">        matchingPrimaryContext = bootMatchingPrimary(relayDir, adminBroadcastDir);</span>
+<span class="nc" id="L116">        relayContext           = bootRelay(relayDir, adminBroadcastDir);</span>
+<span class="nc" id="L117">        standbyContext         = bootStandby(relayDir);</span>
+
+        // Open the matching primary's session layer.
+<span class="nc" id="L120">        matchingPrimaryContext.getBean(</span>
+<span class="nc" id="L121">                com.soliscode.market.session.MarketStateManager.class).open();</span>
+<span class="nc" id="L122">    }</span>
+
+    @AfterAll
+    static void closeContexts() {
+<span class="nc" id="L126">        stopClient(cachedOrderEntryClient);</span>
+<span class="nc" id="L127">        stopClient(cachedMarketDataClient);</span>
+<span class="nc" id="L128">        cachedOrderEntryClient = null;</span>
+<span class="nc" id="L129">        cachedMarketDataClient = null;</span>
+
+<span class="nc" id="L131">        closeContext(standbyContext);</span>
+<span class="nc" id="L132">        closeContext(relayContext);</span>
+<span class="nc" id="L133">        closeContext(matchingPrimaryContext);</span>
+<span class="nc" id="L134">        standbyContext = null;</span>
+<span class="nc" id="L135">        relayContext   = null;</span>
+<span class="nc" id="L136">        matchingPrimaryContext = null;</span>
+<span class="nc" id="L137">    }</span>
+
+    @BeforeEach
+    void ensureClients() {
+<span class="nc bnc" id="L141" title="All 2 branches missed.">        if (cachedOrderEntryClient == null) {</span>
+<span class="nc" id="L142">            FixTestClient c = new FixTestClient(</span>
+<span class="nc" id="L143">                    FixTestClient.buildInitiatorSettings(</span>
+                            SharedPorts.OE_PORT, &quot;HACLIENT1&quot;, &quot;HAMARKET&quot;),
+                    &quot;HACLIENT1&quot;, &quot;HAMARKET&quot;);
+<span class="nc" id="L146">            c.start();</span>
+<span class="nc" id="L147">            cachedOrderEntryClient = c;</span>
+        }
+<span class="nc bnc" id="L149" title="All 2 branches missed.">        if (cachedMarketDataClient == null) {</span>
+<span class="nc" id="L150">            MarketDataTestClient c = new MarketDataTestClient(</span>
+<span class="nc" id="L151">                    MarketDataTestClient.buildInitiatorSettings(</span>
+                            SharedPorts.MD_RELAY_PORT, &quot;HAMDCLIENT1&quot;, &quot;HAMARKET&quot;),
+                    &quot;HAMDCLIENT1&quot;, &quot;HAMARKET&quot;);
+<span class="nc" id="L154">            c.start();</span>
+<span class="nc" id="L155">            cachedMarketDataClient = c;</span>
+        }
+<span class="nc" id="L157">        this.orderEntryClient = Objects.requireNonNull(cachedOrderEntryClient);</span>
+<span class="nc" id="L158">        this.marketDataClient = Objects.requireNonNull(cachedMarketDataClient);</span>
+<span class="nc" id="L159">        this.orderEntryClient.clearCaptured();</span>
+<span class="nc" id="L160">        this.marketDataClient.clearCaptured();</span>
+<span class="nc" id="L161">    }</span>
+
+    // ------------------------------------------------------------------
+    // Subclass accessors
+    // ------------------------------------------------------------------
+
+    /// Returns the standby's `MarketDataLeaseHolder`.
+    ///
+    /// @return the standby lease holder
+    protected static MarketDataLeaseHolder standbyMarketDataLeaseHolder() {
+<span class="nc" id="L171">        return Objects.requireNonNull(standbyContext).getBean(MarketDataLeaseHolder.class);</span>
+    }
+
+    /// Returns the standby's `LeaseManager`.
+    ///
+    /// @return the standby lease manager
+    protected static LeaseManager standbyMarketDataLeaseManager() {
+<span class="nc" id="L178">        return Objects.requireNonNull(standbyContext).getBean(&quot;marketDataLeaseManager&quot;,</span>
+                LeaseManager.class);
+    }
+
+    /// Returns the relay's (active primary) `MarketDataLeaseHolder`.
+    ///
+    /// @return the relay lease holder
+    protected static MarketDataLeaseHolder relayMarketDataLeaseHolder() {
+<span class="nc" id="L186">        return Objects.requireNonNull(relayContext).getBean(MarketDataLeaseHolder.class);</span>
+    }
+
+    /// Returns the relay's (active primary) `LeaseManager`.
+    ///
+    /// @return the relay lease manager
+    protected static LeaseManager relayMarketDataLeaseManager() {
+<span class="nc" id="L193">        return Objects.requireNonNull(relayContext).getBean(&quot;marketDataLeaseManager&quot;,</span>
+                LeaseManager.class);
+    }
+
+    /// Returns the standby's `DepthCacheStore`.
+    ///
+    /// @return the standby depth cache store
+    protected static DepthCacheStore standbyDepthCacheStore() {
+<span class="nc" id="L201">        return Objects.requireNonNull(standbyContext).getBean(DepthCacheStore.class);</span>
+    }
+
+    /// Returns the standby's `MarketDataFIXAcceptor`.
+    ///
+    /// @return the standby FIX acceptor
+    protected static MarketDataFIXAcceptor standbyMarketDataFIXAcceptor() {
+<span class="nc" id="L208">        return Objects.requireNonNull(standbyContext).getBean(MarketDataFIXAcceptor.class);</span>
+    }
+
+    /// Returns the standby's `StandbyPromotionWatcher`.
+    ///
+    /// Use this to call `notifyAcquired()` after manually acquiring the lease in
+    /// tests that use a large poll interval (i.e. auto-promotion is disabled).
+    ///
+    /// @return the standby promotion watcher
+    protected static StandbyPromotionWatcher standbyPromotionWatcher() {
+<span class="nc" id="L218">        return Objects.requireNonNull(standbyContext).getBean(StandbyPromotionWatcher.class);</span>
+    }
+
+    /// Returns the relay application context.
+    ///
+    /// @return the relay Spring application context
+    protected static ConfigurableApplicationContext relayContext() {
+<span class="nc" id="L225">        return Objects.requireNonNull(relayContext);</span>
+    }
+
+    /// Returns the standby application context.
+    ///
+    /// @return the standby Spring application context
+    protected static ConfigurableApplicationContext standbyContext() {
+<span class="nc" id="L232">        return Objects.requireNonNull(standbyContext);</span>
+    }
+
+    /// Returns the standby FIX port.
+    ///
+    /// @return the standby FIX port number
+    protected static int standbyMdPort() {
+<span class="nc" id="L239">        return SharedPorts.MD_STANDBY_PORT;</span>
+    }
+
+    /// Returns the relay (active primary) FIX port.
+    ///
+    /// @return the relay FIX port number
+    protected static int relayMdPort() {
+<span class="nc" id="L246">        return SharedPorts.MD_RELAY_PORT;</span>
+    }
+
+    /// Creates and starts a new market-data client pointing at the standby port.
+    /// Callers are responsible for stopping the returned client.
+    ///
+    /// @param senderCompId the SenderCompID for the new client
+    /// @return a started client connected to the standby market-data port
+    protected static MarketDataTestClient buildStandbyMarketDataClient(final String senderCompId) {
+<span class="nc" id="L255">        MarketDataTestClient c = new MarketDataTestClient(</span>
+<span class="nc" id="L256">                MarketDataTestClient.buildInitiatorSettings(</span>
+                        SharedPorts.MD_STANDBY_PORT, senderCompId, &quot;HAMARKET&quot;),
+                senderCompId, &quot;HAMARKET&quot;);
+<span class="nc" id="L259">        c.start();</span>
+<span class="nc" id="L260">        return c;</span>
+    }
+
+    // ------------------------------------------------------------------
+    // context bootstrap
+    // ------------------------------------------------------------------
+
+    private static ConfigurableApplicationContext bootMatchingPrimary(
+            final Path relayDir, final Path adminBroadcastDir) {
+<span class="nc" id="L269">        SpringApplication app = new SpringApplication(MarketApplication.class);</span>
+        // topology-b-ha-primary provides HA-specific CompIDs (HACLIENT1/HAMARKET)
+        // while topology-b-primary activates the TopologyBCConfiguration beans.
+<span class="nc" id="L272">        app.setAdditionalProfiles(&quot;topology-b-primary&quot;, &quot;topology-b-ha-primary&quot;);</span>
+<span class="nc" id="L273">        app.setWebApplicationType(WebApplicationType.NONE);</span>
+<span class="nc" id="L274">        app.setRegisterShutdownHook(false);</span>
+<span class="nc" id="L275">        return app.run(</span>
+                &quot;--market.order-entry.port=&quot; + SharedPorts.OE_PORT,
+                &quot;--market.market-data.port=0&quot;,
+                &quot;--market.persistence.command-log-path=&quot; + SharedPorts.COMMAND_LOG,
+                &quot;--market.persistence.event-log-path=&quot; + SharedPorts.EVENT_LOG,
+                &quot;--market.persistence.snapshot-path=&quot; + SharedPorts.SNAPSHOT,
+                &quot;--market.market-data.relay-channel.chronicle.path=&quot; + relayDir,
+                &quot;--market.admin.broadcast.mode=PRIMARY&quot;,
+                &quot;--market.admin.broadcast.log-path=&quot; + adminBroadcastDir,
+                &quot;--market.admin.broadcast.park-nanos-on-idle=100000&quot;);
+    }
+
+    private static ConfigurableApplicationContext bootRelay(
+            final Path relayDir, final Path adminBroadcastDir) {
+<span class="nc" id="L289">        SpringApplication app = new SpringApplication(MarketDataRelayApplication.class);</span>
+        // topology-b-ha-relay activates MarketDataRelayConfiguration (profile includes
+        // topology-b-ha-relay) and MarketDataConfiguration (!topology-b-primary).
+        // Uses HAMDCLIENT1/HAMARKET CompIDs to avoid QFJ session registry collisions
+        // with other relay/relay test contexts.
+<span class="nc" id="L294">        app.setAdditionalProfiles(&quot;topology-b-ha-relay&quot;);</span>
+<span class="nc" id="L295">        app.setWebApplicationType(WebApplicationType.NONE);</span>
+<span class="nc" id="L296">        app.setRegisterShutdownHook(false);</span>
+<span class="nc" id="L297">        return app.run(</span>
+                &quot;--market.market-data.port=&quot; + SharedPorts.MD_RELAY_PORT,
+                &quot;--market.market-data.relay-channel.chronicle.path=&quot; + relayDir,
+                &quot;--market.admin.broadcast.mode=TAILER&quot;,
+                &quot;--market.admin.broadcast.log-path=&quot; + adminBroadcastDir,
+                &quot;--market.admin.broadcast.park-nanos-on-idle=100000&quot;);
+    }
+
+    private static ConfigurableApplicationContext bootStandby(final Path relayDir) {
+<span class="nc" id="L306">        SpringApplication app = new SpringApplication(MarketDataRelayApplication.class);</span>
+        // topology-b-marketdata-standby activates:
+        //   - MarketDataRelayConfiguration (profile includes topology-b-marketdata-standby)
+        //   - MarketDataStandbyConfiguration (profile = topology-b-marketdata-standby)
+        //   - MarketDataConfiguration (!topology-b-primary)
+        // The standby YAML sets allow-bean-definition-overriding=true so the
+        // MarketDataStandbyConfiguration.marketDataFIXAcceptor overrides the
+        // MarketDataConfiguration version (no initMethod, deferred startup).
+<span class="nc" id="L314">        app.setAdditionalProfiles(&quot;topology-b-marketdata-standby&quot;);</span>
+<span class="nc" id="L315">        app.setWebApplicationType(WebApplicationType.NONE);</span>
+<span class="nc" id="L316">        app.setRegisterShutdownHook(false);</span>
+<span class="nc" id="L317">        return app.run(</span>
+                &quot;--market.market-data.port=&quot; + SharedPorts.MD_STANDBY_PORT,
+                &quot;--market.market-data.relay-channel.chronicle.path=&quot; + relayDir);
+    }
+
+    // ------------------------------------------------------------------
+    // helpers
+    // ------------------------------------------------------------------
+
+    private static void stopClient(final @Nullable Object client) {
+<span class="nc bnc" id="L327" title="All 2 branches missed.">        if (client instanceof FixTestClient c) {</span>
+<span class="nc" id="L328">            try { c.stop(); } catch (Exception ignore) { /* shutdown */ }</span>
+<span class="nc bnc" id="L329" title="All 2 branches missed.">        } else if (client instanceof MarketDataTestClient c) {</span>
+<span class="nc" id="L330">            try { c.stop(); } catch (Exception ignore) { /* shutdown */ }</span>
+        }
+<span class="nc" id="L332">    }</span>
+
+    private static void closeContext(final @Nullable ConfigurableApplicationContext ctx) {
+<span class="nc bnc" id="L335" title="All 2 branches missed.">        if (ctx != null) {</span>
+<span class="nc" id="L336">            try { ctx.close(); } catch (Exception ignore) { /* shutdown */ }</span>
+        }
+<span class="nc" id="L338">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

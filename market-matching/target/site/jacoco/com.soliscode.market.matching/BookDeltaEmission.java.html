@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>BookDeltaEmission.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-matching</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.matching</a> &gt; <span class="el_source">BookDeltaEmission.java</span></div><h1>BookDeltaEmission.java</h1><pre class="source lang-java linenums">package com.soliscode.market.matching;
+
+import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.Transport;
+
+/// Bundle of dependencies that enable `BookDelta` emission from
+/// `InstrumentProcessor`. Passed as a single constructor argument so callers
+/// that do not use the incremental feed can pass `null` to opt out.
+///
+/// Used by Feature 026 to decide between emitting a `BookDelta` (per-level
+/// change) or falling back to a `BookChanged` (full snapshot) when more than
+/// `maxDeltaEntries` levels changed in one operation.
+public final class BookDeltaEmission {
+
+    private final BookDeltaBufferPool pool;
+    private final Transport&lt;?, BookDelta&gt; transport;
+    private final int maxDeltaEntries;
+    private final boolean orderCountEnabled;
+
+    /// Creates a delta emission configuration.
+    ///
+    /// @param poolArg pool of pre-allocated `MutableBookDelta` instances
+    /// @param transportArg transport for delta events to the market-data consumer
+    /// @param maxDeltaEntriesArg maximum per-level entries per delta; above this the
+    ///     matching layer falls back to a `BookChanged` full snapshot
+    /// @param orderCountEnabledArg true when the `ORDER_COUNT` field group is enabled
+    public BookDeltaEmission(final BookDeltaBufferPool poolArg,
+                             final Transport&lt;?, BookDelta&gt; transportArg,
+                             final int maxDeltaEntriesArg,
+<span class="fc" id="L30">                             final boolean orderCountEnabledArg) {</span>
+<span class="pc bpc" id="L31" title="1 of 2 branches missed.">        if (poolArg == null) {</span>
+<span class="nc" id="L32">            throw new IllegalArgumentException(&quot;pool must not be null&quot;);</span>
+        }
+<span class="pc bpc" id="L34" title="1 of 2 branches missed.">        if (transportArg == null) {</span>
+<span class="nc" id="L35">            throw new IllegalArgumentException(&quot;transport must not be null&quot;);</span>
+        }
+<span class="pc bpc" id="L37" title="1 of 2 branches missed.">        if (maxDeltaEntriesArg &lt;= 0) {</span>
+<span class="nc" id="L38">            throw new IllegalArgumentException(</span>
+                    &quot;maxDeltaEntries must be positive: &quot; + maxDeltaEntriesArg);
+        }
+<span class="fc" id="L41">        this.pool = poolArg;</span>
+<span class="fc" id="L42">        this.transport = transportArg;</span>
+<span class="fc" id="L43">        this.maxDeltaEntries = maxDeltaEntriesArg;</span>
+<span class="fc" id="L44">        this.orderCountEnabled = orderCountEnabledArg;</span>
+<span class="fc" id="L45">    }</span>
+
+    /// Returns the delta buffer pool.
+    ///
+    /// @return the delta buffer pool
+<span class="fc" id="L50">    public BookDeltaBufferPool pool() { return pool; }</span>
+
+    /// Returns the transport carrying delta events.
+    ///
+    /// @return the transport carrying delta events
+<span class="fc" id="L55">    public Transport&lt;?, BookDelta&gt; transport() { return transport; }</span>
+
+    /// Returns the configured maximum number of per-level entries per delta.
+    ///
+    /// @return the configured maximum number of per-level entries per delta
+<span class="fc" id="L60">    public int maxDeltaEntries() { return maxDeltaEntries; }</span>
+
+    /// Returns whether ORDER_COUNT is encoded per entry.
+    ///
+    /// @return whether ORDER_COUNT is encoded per entry
+<span class="nc" id="L65">    public boolean orderCountEnabled() { return orderCountEnabled; }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

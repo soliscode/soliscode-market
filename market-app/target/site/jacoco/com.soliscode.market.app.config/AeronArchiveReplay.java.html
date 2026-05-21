@@ -1,0 +1,257 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AeronArchiveReplay.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">AeronArchiveReplay.java</span></div><h1>AeronArchiveReplay.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.agrona.DirectBuffer;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
+
+import com.soliscode.market.marketdata.AeronRelayChannel;
+import com.soliscode.market.marketdata.RelayMatchingEventConsumer;
+
+import io.aeron.Aeron;
+import io.aeron.Subscription;
+import io.aeron.archive.client.AeronArchive;
+import io.aeron.logbuffer.Header;
+
+/// Relay-side Aeron Archive replay for Topology C late-joiner catch-up.
+///
+/// Startup sequence (gap-free):
+/// 1. Subscribe to the live stream immediately so frames published during
+///    replay are buffered in the live subscription.
+/// 2. Connect to the primary's `AeronArchive` and locate the last recording.
+/// 3. Query the current recording position (or stop position if inactive) to
+///    bound the replay length — avoids indefinitely tailing an ongoing recording.
+/// 4. Start a bounded replay to `(replayChannel, replayStreamId)` and poll
+///    until the image closes (archive has delivered exactly `length` bytes).
+/// 5. Set `archiveReplayComplete` to `true`.
+/// 6. Continue polling the live subscription (already subscribed, no gap).
+///
+/// If no recording exists, the replay phase is skipped and
+/// `archiveReplayComplete` is set immediately.
+///
+/// All frames (replay and live) are dispatched through
+/// `RelayMatchingEventConsumer.onFrame` so the relay's depth cache and
+/// subscriber fan-out receive the complete history.
+public final class AeronArchiveReplay implements DisposableBean {
+
+<span class="nc" id="L40">    private static final Logger log = LoggerFactory.getLogger(AeronArchiveReplay.class);</span>
+
+    private static final int FRAGMENT_LIMIT = 10;
+
+    private final Aeron aeron;
+    private final String archiveControlChannel;
+    private final int archiveControlStreamId;
+    private final String liveChannel;
+    private final int liveStreamId;
+    private final String replayChannel;
+    private final int replayStreamId;
+    private final RelayMatchingEventConsumer dispatcher;
+    private final AtomicBoolean archiveReplayComplete;
+    private final AtomicBoolean relayReady;
+    private final byte[] readBuffer;
+
+<span class="nc" id="L56">    private volatile boolean running = true;</span>
+    @Nullable private Thread thread;
+
+    AeronArchiveReplay(
+            final Aeron aeronArg,
+            final String archiveControlChannelArg,
+            final int archiveControlStreamIdArg,
+            final String liveChannelArg,
+            final int liveStreamIdArg,
+            final String replayChannelArg,
+            final int replayStreamIdArg,
+            final RelayMatchingEventConsumer dispatcherArg,
+            final AtomicBoolean archiveReplayCompleteArg,
+            final AtomicBoolean relayReadyArg,
+<span class="nc" id="L70">            final int maxBodyBytes) {</span>
+<span class="nc" id="L71">        this.aeron = aeronArg;</span>
+<span class="nc" id="L72">        this.archiveControlChannel = archiveControlChannelArg;</span>
+<span class="nc" id="L73">        this.archiveControlStreamId = archiveControlStreamIdArg;</span>
+<span class="nc" id="L74">        this.liveChannel = liveChannelArg;</span>
+<span class="nc" id="L75">        this.liveStreamId = liveStreamIdArg;</span>
+<span class="nc" id="L76">        this.replayChannel = replayChannelArg;</span>
+<span class="nc" id="L77">        this.replayStreamId = replayStreamIdArg;</span>
+<span class="nc" id="L78">        this.dispatcher = dispatcherArg;</span>
+<span class="nc" id="L79">        this.archiveReplayComplete = archiveReplayCompleteArg;</span>
+<span class="nc" id="L80">        this.relayReady = relayReadyArg;</span>
+<span class="nc" id="L81">        this.readBuffer = new byte[maxBodyBytes];</span>
+<span class="nc" id="L82">    }</span>
+
+    void start() {
+<span class="nc" id="L85">        Thread t = new Thread(this::run, &quot;md-relay-archive-c&quot;);</span>
+<span class="nc" id="L86">        t.setDaemon(true);</span>
+<span class="nc" id="L87">        t.start();</span>
+<span class="nc" id="L88">        thread = t;</span>
+<span class="nc" id="L89">    }</span>
+
+    /// Signals the replay/poll thread to exit and waits for it to terminate.
+    /// Joining is required: this thread holds an Aeron `Subscription` and an
+    /// `AeronArchive` whose log buffers it actively reads via mmap. If
+    /// downstream cleanup unmaps those buffers (e.g. `Aeron.close()`) while
+    /// the thread is mid-`Image.poll`, it SIGSEGVs.
+    ///
+    /// **T-0053**: same hardening as `RelayFramePollLoop.stop()` —
+    /// 30s timeout (was 5s, which could expire under parallel-fork CPU
+    /// contention) and ERROR-level log on expiry (the next bean
+    /// destruction is essentially guaranteed to SIGSEGV at that point).
+    @Override
+    public void destroy() {
+<span class="nc" id="L103">        running = false;</span>
+<span class="nc" id="L104">        Thread t = thread;</span>
+<span class="nc bnc" id="L105" title="All 2 branches missed.">        if (t != null) {</span>
+<span class="nc" id="L106">            t.interrupt();</span>
+            try {
+<span class="nc" id="L108">                t.join(30_000);</span>
+<span class="nc" id="L109">            } catch (InterruptedException ie) {</span>
+<span class="nc" id="L110">                Thread.currentThread().interrupt();</span>
+<span class="nc" id="L111">            }</span>
+<span class="nc bnc" id="L112" title="All 2 branches missed.">            if (t.isAlive()) {</span>
+<span class="nc" id="L113">                log.error(&quot;AeronArchiveReplay did not exit within 30s; &quot;</span>
+                        + &quot;downstream Subscription.close() / Aeron.close() will &quot;
+                        + &quot;likely SIGSEGV due to mmap-after-unmap on the still-active poll thread&quot;);
+            }
+        }
+<span class="nc" id="L118">    }</span>
+
+    private void run() {
+<span class="nc" id="L121">        log.info(&quot;AeronArchiveReplay starting: liveChannel={} liveStreamId={}&quot;,</span>
+<span class="nc" id="L122">                liveChannel, liveStreamId);</span>
+
+        // Subscribe to the live stream first so frames published during replay
+        // are buffered in the subscription and not lost.
+<span class="nc" id="L126">        Subscription liveSub = aeron.addSubscription(liveChannel, liveStreamId);</span>
+
+<span class="nc" id="L128">        AeronArchive archive = AeronArchive.connect(</span>
+                new AeronArchive.Context()
+<span class="nc" id="L130">                        .aeron(aeron)</span>
+<span class="nc" id="L131">                        .controlRequestChannel(archiveControlChannel)</span>
+<span class="nc" id="L132">                        .controlRequestStreamId(archiveControlStreamId)</span>
+<span class="nc" id="L133">                        .controlResponseChannel(&quot;aeron:udp?endpoint=localhost:0&quot;));</span>
+
+        try {
+<span class="nc" id="L136">            long recordingId = findLastRecordingId(archive);</span>
+
+<span class="nc bnc" id="L138" title="All 2 branches missed.">            if (recordingId == Aeron.NULL_VALUE) {</span>
+<span class="nc" id="L139">                log.info(&quot;AeronArchiveReplay: no recording found — skipping to live&quot;);</span>
+<span class="nc" id="L140">                archiveReplayComplete.set(true);</span>
+<span class="nc" id="L141">                relayReady.set(true);</span>
+<span class="nc" id="L142">                pollLive(liveSub);</span>
+<span class="nc" id="L143">                return;</span>
+            }
+
+            // Bound the replay to the current write head so we do not tail
+            // an ongoing recording indefinitely.
+<span class="nc" id="L148">            long replayLength = resolveReplayLength(archive, recordingId);</span>
+<span class="nc bnc" id="L149" title="All 2 branches missed.">            if (replayLength &lt;= 0) {</span>
+<span class="nc" id="L150">                log.info(&quot;AeronArchiveReplay: empty recording — skipping to live&quot;);</span>
+<span class="nc" id="L151">                archiveReplayComplete.set(true);</span>
+<span class="nc" id="L152">                relayReady.set(true);</span>
+<span class="nc" id="L153">                pollLive(liveSub);</span>
+<span class="nc" id="L154">                return;</span>
+            }
+
+<span class="nc" id="L157">            log.info(&quot;AeronArchiveReplay: replaying recordingId={} length={}&quot;,</span>
+<span class="nc" id="L158">                    recordingId, replayLength);</span>
+
+<span class="nc" id="L160">            long replaySessionId = archive.startReplay(</span>
+                    recordingId, 0, replayLength, replayChannel, replayStreamId);
+<span class="nc" id="L162">            Subscription replaySub = aeron.addSubscription(replayChannel, replayStreamId);</span>
+
+            try {
+                // Wait for the replay image to appear.
+<span class="nc bnc" id="L166" title="All 4 branches missed.">                while (running &amp;&amp; replaySub.imageCount() == 0) {</span>
+<span class="nc" id="L167">                    Thread.onSpinWait();</span>
+                }
+
+                // Poll until the bounded replay image closes.
+<span class="nc bnc" id="L171" title="All 2 branches missed.">                boolean imageActive = replaySub.imageCount() &gt; 0;</span>
+<span class="nc bnc" id="L172" title="All 4 branches missed.">                while (running &amp;&amp; imageActive) {</span>
+<span class="nc" id="L173">                    int count = replaySub.poll(this::handleFragment, FRAGMENT_LIMIT);</span>
+<span class="nc bnc" id="L174" title="All 2 branches missed.">                    if (count == 0) {</span>
+<span class="nc bnc" id="L175" title="All 2 branches missed.">                        imageActive = replaySub.imageCount() &gt; 0;</span>
+<span class="nc bnc" id="L176" title="All 2 branches missed.">                        if (imageActive) {</span>
+<span class="nc" id="L177">                            Thread.onSpinWait();</span>
+                        }
+                    }
+<span class="nc" id="L180">                }</span>
+
+<span class="nc bnc" id="L182" title="All 2 branches missed.">                if (!running) {</span>
+<span class="nc" id="L183">                    return;</span>
+                }
+
+<span class="nc" id="L186">                log.info(&quot;AeronArchiveReplay: replay complete — switching to live&quot;);</span>
+            } finally {
+<span class="nc" id="L188">                replaySub.close();</span>
+<span class="nc" id="L189">                archive.stopReplay(replaySessionId);</span>
+            }
+
+<span class="nc" id="L192">            archiveReplayComplete.set(true);</span>
+<span class="nc" id="L193">            relayReady.set(true);</span>
+<span class="nc" id="L194">            pollLive(liveSub);</span>
+
+<span class="nc" id="L196">        } catch (Exception e) {</span>
+<span class="nc bnc" id="L197" title="All 2 branches missed.">            if (running) {</span>
+<span class="nc" id="L198">                log.error(&quot;AeronArchiveReplay failed&quot;, e);</span>
+            }
+        } finally {
+<span class="nc" id="L201">            liveSub.close();</span>
+<span class="nc" id="L202">            archive.close();</span>
+        }
+<span class="nc" id="L204">    }</span>
+
+    private void pollLive(final Subscription liveSub) {
+<span class="nc bnc" id="L207" title="All 2 branches missed.">        while (running) {</span>
+<span class="nc" id="L208">            int count = liveSub.poll(this::handleFragment, FRAGMENT_LIMIT);</span>
+<span class="nc bnc" id="L209" title="All 2 branches missed.">            if (count == 0) {</span>
+<span class="nc" id="L210">                Thread.onSpinWait();</span>
+            }
+<span class="nc" id="L212">        }</span>
+<span class="nc" id="L213">    }</span>
+
+    private long resolveReplayLength(final AeronArchive archive, final long recordingId) {
+        // For an active recording use the current write position; for a stopped
+        // recording use its stop position.
+<span class="nc" id="L218">        long pos = archive.getRecordingPosition(recordingId);</span>
+<span class="nc bnc" id="L219" title="All 2 branches missed.">        if (pos != AeronArchive.NULL_POSITION) {</span>
+<span class="nc" id="L220">            return pos;</span>
+        }
+<span class="nc" id="L222">        pos = archive.getStopPosition(recordingId);</span>
+<span class="nc bnc" id="L223" title="All 2 branches missed.">        return pos == AeronArchive.NULL_POSITION ? 0 : pos;</span>
+    }
+
+    private long findLastRecordingId(final AeronArchive archive) {
+<span class="nc" id="L227">        long[] latest = {Aeron.NULL_VALUE};</span>
+<span class="nc" id="L228">        archive.listRecordingsForUri(0, Integer.MAX_VALUE, liveChannel, liveStreamId,</span>
+                (controlSessionId, correlationId, recordingId, startTimestamp,
+                 stopTimestamp, startPosition, stopPosition, initialTermId,
+                 segmentFileLength, termBufferLength, mtuLength, sessionId,
+                 streamId, strippedChannel, originalChannel, sourceIdentity)
+<span class="nc" id="L233">                -&gt; latest[0] = recordingId);</span>
+<span class="nc" id="L234">        return latest[0];</span>
+    }
+
+    private void handleFragment(final DirectBuffer buffer, final int offset,
+                                final int length, final Header header) {
+<span class="nc bnc" id="L239" title="All 2 branches missed.">        if (length &lt; AeronRelayChannel.FRAME_HEADER_BYTES) {</span>
+<span class="nc" id="L240">            return;</span>
+        }
+<span class="nc" id="L242">        byte frameType    = buffer.getByte(offset);</span>
+<span class="nc" id="L243">        int  instrumentId = buffer.getInt(offset + 1);</span>
+<span class="nc" id="L244">        long seq          = buffer.getLong(offset + 5);</span>
+<span class="nc" id="L245">        int  bodyLength   = buffer.getInt(offset + 13);</span>
+<span class="nc bnc" id="L246" title="All 4 branches missed.">        if (bodyLength &lt; 0 || bodyLength &gt; readBuffer.length) {</span>
+<span class="nc" id="L247">            log.warn(&quot;AeronArchiveReplay: invalid body length {}&quot;, bodyLength);</span>
+<span class="nc" id="L248">            return;</span>
+        }
+<span class="nc bnc" id="L250" title="All 2 branches missed.">        if (bodyLength &gt; 0) {</span>
+<span class="nc" id="L251">            buffer.getBytes(offset + AeronRelayChannel.FRAME_HEADER_BYTES,</span>
+                    readBuffer, 0, bodyLength);
+        }
+<span class="nc" id="L254">        dispatcher.onFrame(frameType, instrumentId, seq, readBuffer, 0, bodyLength);</span>
+<span class="nc" id="L255">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

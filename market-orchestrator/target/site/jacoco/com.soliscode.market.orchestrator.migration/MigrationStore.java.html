@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MigrationStore.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-orchestrator</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.orchestrator.migration</a> &gt; <span class="el_source">MigrationStore.java</span></div><h1>MigrationStore.java</h1><pre class="source lang-java linenums">package com.soliscode.market.orchestrator.migration;
+
+import java.util.List;
+import java.util.Optional;
+
+import org.jspecify.annotations.Nullable;
+
+/// Abstract CAS-able store for in-flight instrument migrations.
+///
+/// Two implementations:
+///
+///   - `EtcdMigrationStore` — production (Phase 1).
+///   - In-memory test substitute (in `src/test`) for unit-testing
+///     [InstrumentMigrator] without etcd.
+public interface MigrationStore {
+
+    Optional&lt;MigrationWithRevision&gt; read(int instrumentId);
+
+    List&lt;MigrationRecord&gt; readAll();
+
+    /// CAS-write. `expectedModRevision == 0` creates the record;
+    /// otherwise updates only if the current revision matches.
+    /// Returns the new revision on success, empty if CAS failed (the
+    /// caller is responsible for treating the failure as `MIGRATION_IN_FLIGHT`
+    /// per Rule MIG-3).
+    Optional&lt;Long&gt; compareAndWrite(MigrationRecord next, long expectedModRevision);
+
+    void deleteForTest(int instrumentId);
+
+<span class="fc" id="L30">    record MigrationWithRevision(MigrationRecord record, long modRevision) {</span>
+        public static @Nullable MigrationWithRevision orNull(final Optional&lt;MigrationWithRevision&gt; opt) {
+<span class="nc" id="L32">            return opt.orElse(null);</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

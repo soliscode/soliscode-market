@@ -1,0 +1,268 @@
+package com.soliscode.market.orchestrator.manifest;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/// Validates [DeploymentManifest]s against ADR-027's per-topology rules
+/// (Rule TOP-1 in `requirements.md`).
+///
+/// Returns a [ValidationResult] enumerating all errors found, not the
+/// first one — so operators see the whole picture instead of iterating.
+///
+/// **What is validated**:
+///
+///   - Minimum host count per topology
+///   - Required roles per topology (e.g. Topology D requires
+///     `session-cold-spare` and `orchestrator-coordinator-standby`)
+///   - Forbidden role co-locations (e.g. ADR-025 — exactly one
+///     `session-active` per region)
+///   - Etcd quorum size (single node in B; 3 in C/D/E)
+///   - Host id uniqueness
+///
+/// **What is NOT validated**:
+///
+///   - Whether hosts are reachable (network concern, validated at deploy time)
+///   - Whether artefacts exist on disk (deploy-time concern)
+///   - Whether secrets are readable (deploy-time concern)
+public final class ManifestValidator {
+
+    public ValidationResult validate(final DeploymentManifest m) {
+        List<String> errors = new ArrayList<>();
+
+        validateHostIdUniqueness(m, errors);
+        validateTopologyShape(m, errors);
+        validateRoleCardinality(m, errors);
+        validateEtcdQuorum(m, errors);
+        validateNoForbiddenCoLocations(m, errors);
+
+        return errors.isEmpty() ? ValidationResult.ok()
+            : ValidationResult.errors(errors);
+    }
+
+    private static void validateHostIdUniqueness(final DeploymentManifest m,
+                                                  final List<String> errors) {
+        Set<String> seen = new HashSet<>();
+        for (HostSpec h : m.hosts()) {
+            if (!seen.add(h.id())) {
+                errors.add("Duplicate host id: " + h.id());
+            }
+        }
+    }
+
+    private static void validateTopologyShape(final DeploymentManifest m, final List<String> errors) {
+        int hostCount = m.hosts().size();
+        switch (m.topology()) {
+            case A -> {
+                if (hostCount != 1) {
+                    errors.add("Topology A requires exactly 1 host (got " + hostCount + ")");
+                }
+                // Topology A doesn't run the orchestrator at all; no role assertions.
+            }
+            case B -> {
+                if (hostCount != 1) {
+                    errors.add("Topology B requires exactly 1 host (got " + hostCount + ")");
+                }
+            }
+            case C -> {
+                if (hostCount != 2) {
+                    errors.add("Topology C requires exactly 2 hosts (got " + hostCount + ")");
+                }
+            }
+            case D -> {
+                if (hostCount != 3) {
+                    errors.add("Topology D requires exactly 3 hosts (got " + hostCount + ")");
+                }
+            }
+            case E -> {
+                if (hostCount < 6) {
+                    errors.add("Topology E requires at least 6 hosts (got " + hostCount + ")");
+                }
+            }
+        }
+    }
+
+    private static void validateRoleCardinality(final DeploymentManifest m, final List<String> errors) {
+        if (m.topology() == TopologyKind.A) {
+            return; // Topology A doesn't run the orchestrator
+        }
+
+        int sessionActive = countRole(m, RoleSpec.SESSION_ACTIVE);
+        int sessionColdSpare = countRole(m, RoleSpec.SESSION_COLD_SPARE);
+        int sequencerActive = countRole(m, RoleSpec.SEQUENCER_ACTIVE);
+        int sequencerStandby = countRole(m, RoleSpec.SEQUENCER_STANDBY);
+        int matchingPrimary = countRole(m, RoleSpec.MATCHING_PRIMARY);
+        int matchingStandby = countRole(m, RoleSpec.MATCHING_STANDBY);
+        int marketDataPrimary = countRole(m, RoleSpec.MARKET_DATA_PRIMARY);
+        int marketDataStandby = countRole(m, RoleSpec.MARKET_DATA_STANDBY);
+        int coordinatorActive = countRole(m, RoleSpec.ORCHESTRATOR_COORDINATOR_ACTIVE);
+        int coordinatorStandby = countRole(m, RoleSpec.ORCHESTRATOR_COORDINATOR_STANDBY);
+        int etcd = countRole(m, RoleSpec.ETCD);
+
+        // ADR-025 — exactly one active session per region
+        if (sessionActive != 1) {
+            errors.add(m.topology() + " requires exactly 1 session-active (got "
+                + sessionActive + ")");
+        }
+        if (sequencerActive != 1) {
+            errors.add(m.topology() + " requires exactly 1 sequencer-active (got "
+                + sequencerActive + ")");
+        }
+        if (matchingPrimary < 1) {
+            errors.add(m.topology() + " requires at least 1 matching-primary (got "
+                + matchingPrimary + ")");
+        }
+        if (marketDataPrimary < 1) {
+            errors.add(m.topology() + " requires at least 1 market-data-primary (got "
+                + marketDataPrimary + ")");
+        }
+        if (coordinatorActive != 1) {
+            errors.add(m.topology() + " requires exactly 1 orchestrator-coordinator-active (got "
+                + coordinatorActive + ")");
+        }
+
+        // Per-topology standby/spare requirements (ADR-027 §Topology X tables)
+        switch (m.topology()) {
+            case B -> {
+                // B has same-host standbys; require at least one of each
+                if (sequencerStandby < 1) {
+                    errors.add("Topology B requires 1 sequencer-standby");
+                }
+                if (matchingStandby < 1) {
+                    errors.add("Topology B requires 1 matching-standby");
+                }
+                if (marketDataStandby < 1) {
+                    errors.add("Topology B requires 1 market-data-standby");
+                }
+                if (coordinatorStandby != 0) {
+                    errors.add("Topology B has no orchestrator-coordinator-standby "
+                        + "(use Topology D for hot-standby coordinator)");
+                }
+                if (sessionColdSpare != 0) {
+                    errors.add("Topology B has no session-cold-spare "
+                        + "(use Topology D for cold-spare session)");
+                }
+            }
+            case C -> {
+                if (sequencerStandby < 1) {
+                    errors.add("Topology C requires 1 sequencer-standby");
+                }
+                if (matchingStandby < 1) {
+                    errors.add("Topology C requires 1 matching-standby");
+                }
+                if (marketDataStandby < 1) {
+                    errors.add("Topology C requires 1 market-data-standby");
+                }
+                if (coordinatorStandby != 0) {
+                    errors.add("Topology C has no orchestrator-coordinator-standby");
+                }
+                if (sessionColdSpare != 0) {
+                    errors.add("Topology C has no session-cold-spare");
+                }
+            }
+            case D -> {
+                if (sequencerStandby < 1) {
+                    errors.add("Topology D requires 1 sequencer-standby");
+                }
+                if (matchingStandby < 1) {
+                    errors.add("Topology D requires 1 matching-standby");
+                }
+                if (marketDataStandby < 1) {
+                    errors.add("Topology D requires 1 market-data-standby");
+                }
+                if (coordinatorStandby != 1) {
+                    errors.add("Topology D requires exactly 1 orchestrator-coordinator-standby "
+                        + "(got " + coordinatorStandby + ")");
+                }
+                if (sessionColdSpare != 1) {
+                    errors.add("Topology D requires exactly 1 session-cold-spare "
+                        + "(got " + sessionColdSpare + ")");
+                }
+            }
+            case E -> {
+                // E is multi-region; per-region rules apply once we add a region dimension.
+                // For now, accept any configuration meeting the host-count floor.
+            }
+            default -> {
+                // A handled above
+            }
+        }
+
+        // Etcd minimum
+        switch (m.topology()) {
+            case B -> {
+                if (etcd != 1) {
+                    errors.add("Topology B requires exactly 1 etcd node (got " + etcd + ")");
+                }
+            }
+            case C -> {
+                // C may use an off-host arbiter — but the manifest declares only in-venue hosts.
+                // 2 etcd in 2 hosts is acceptable (arbiter is outside the manifest).
+                if (etcd < 2) {
+                    errors.add("Topology C requires at least 2 etcd nodes in-venue "
+                        + "(got " + etcd + "; add an off-host arbiter for quorum survival)");
+                }
+            }
+            case D, E -> {
+                if (etcd < 3) {
+                    errors.add(m.topology() + " requires 3-node etcd quorum (got "
+                        + etcd + ")");
+                }
+            }
+            default -> {
+                // A handled above
+            }
+        }
+    }
+
+    private static void validateEtcdQuorum(final DeploymentManifest m, final List<String> errors) {
+        // Currently subsumed by validateRoleCardinality; placeholder for future
+        // checks that span etcd configuration beyond node count.
+    }
+
+    private static void validateNoForbiddenCoLocations(final DeploymentManifest m,
+                                                         final List<String> errors) {
+        // ADR-025 — at most one session-active on any single host
+        for (HostSpec h : m.hosts()) {
+            int sessionsOnHost = (int) h.roles().stream()
+                .filter(r -> r == RoleSpec.SESSION_ACTIVE)
+                .count();
+            if (sessionsOnHost > 1) {
+                errors.add("Host " + h.id() + " has " + sessionsOnHost
+                    + " session-active roles; only 1 permitted (ADR-025)");
+            }
+        }
+    }
+
+    private static int countRole(final DeploymentManifest m, final RoleSpec role) {
+        int n = 0;
+        for (HostSpec h : m.hosts()) {
+            for (RoleSpec r : h.roles()) {
+                if (r == role) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /// Result of a manifest validation. Either ok (no errors) or carries
+    /// a non-empty list of error descriptions.
+    public record ValidationResult(boolean valid, List<String> errors) {
+        public ValidationResult {
+            errors = List.copyOf(errors);
+        }
+
+        public static ValidationResult ok() {
+            return new ValidationResult(true, List.of());
+        }
+
+        public static ValidationResult errors(final List<String> errors) {
+            if (errors.isEmpty()) {
+                throw new IllegalArgumentException("Use ok() for empty errors list");
+            }
+            return new ValidationResult(false, errors);
+        }
+    }
+}

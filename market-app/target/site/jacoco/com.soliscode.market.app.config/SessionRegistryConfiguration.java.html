@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SessionRegistryConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">SessionRegistryConfiguration.java</span></div><h1>SessionRegistryConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.Locale;
+import java.util.Set;
+
+import javax.sql.DataSource;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+
+import com.soliscode.market.api.InMemoryMembershipService;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.session.FirmConfigLoader;
+import com.soliscode.market.session.SessionRegistry;
+
+/// Wires `SessionRegistry` and `FirmConfigLoader`.
+/// Firm and account entities live in `InMemoryMembershipService`
+/// (see `MembershipConfiguration`). Instrument entities live in
+/// `InstrumentService` (see `InstrumentConfiguration`).
+///
+/// Populates registries from YAML or JDBC source at startup.
+@Configuration
+@Profile(&quot;session-active&quot;)
+public class SessionRegistryConfiguration {
+
+    /// Creates session registry configuration.
+<span class="nc" id="L31">    public SessionRegistryConfiguration() {}</span>
+
+    /// Creates the session registry.
+    ///
+    /// @return session registry
+    @Bean
+    public SessionRegistry sessionRegistry() {
+<span class="nc" id="L38">        return new SessionRegistry();</span>
+    }
+
+    /// Loads firm and session configuration from the configured source.
+    /// Uses JDBC when `market.config.source=JDBC`; otherwise uses
+    /// YAML-derived config. YAML-sourced firms are seeded into the
+    /// `InMemoryMembershipService` by `MembershipConfiguration.MembershipBootstrap`;
+    /// this bean only handles sessions from YAML + firms/sessions from JDBC.
+    ///
+    /// @param membershipService the membership service to seed with firms (JDBC path)
+    /// @param sessionRegistry   session registry
+    /// @param props             market properties
+    /// @param dataSource        application data source (optional)
+    /// @return firm config loader
+    @Bean
+    public FirmConfigLoader firmConfigLoader(
+            final InMemoryMembershipService membershipService,
+            final SessionRegistry sessionRegistry,
+            final MarketProperties props,
+            final @Autowired(required = false)
+            DataSource dataSource) {
+
+<span class="nc" id="L60">        FirmConfigLoader loader = new FirmConfigLoader(membershipService, sessionRegistry);</span>
+
+<span class="nc bnc" id="L62" title="All 2 branches missed.">        boolean useJdbc = props.config() != null</span>
+<span class="nc bnc" id="L63" title="All 2 branches missed.">                &amp;&amp; props.config().source() == MarketProperties.ConfigSource.Source.JDBC;</span>
+
+<span class="nc bnc" id="L65" title="All 4 branches missed.">        if (useJdbc &amp;&amp; dataSource != null) {</span>
+<span class="nc" id="L66">            try (Connection conn = dataSource.getConnection()) {</span>
+<span class="nc" id="L67">                loader.loadFromJdbc(conn);</span>
+<span class="nc" id="L68">            } catch (SQLException e) {</span>
+<span class="nc" id="L69">                throw new RuntimeException(&quot;Failed to load firm/session config from JDBC&quot;, e);</span>
+<span class="nc" id="L70">            }</span>
+        }
+
+        // Firm-affiliated sessions (market.firms[].sessions[]) are seeded by
+        // MembershipConfiguration.MembershipBootstrap — the bridge listener
+        // then mirrors them into SessionRegistry. Only infrastructure sessions
+        // (market.sessions.list[], firmId=0) are registered here since they
+        // don't belong to any firm and thus have no MembershipService entity.
+<span class="nc bnc" id="L78" title="All 2 branches missed.">        if (!useJdbc</span>
+<span class="nc bnc" id="L79" title="All 2 branches missed.">                &amp;&amp; props.sessions() != null</span>
+<span class="nc bnc" id="L80" title="All 2 branches missed.">                &amp;&amp; props.sessions().list() != null) {</span>
+<span class="nc" id="L81">            String acceptorCompId = resolveAcceptorCompId(props);</span>
+<span class="nc bnc" id="L82" title="All 2 branches missed.">            for (var session : props.sessions().list()) {</span>
+<span class="nc bnc" id="L83" title="All 2 branches missed.">                String senderCompId = session.senderCompId() != null</span>
+<span class="nc" id="L84">                        ? session.senderCompId() : acceptorCompId;</span>
+<span class="nc" id="L85">                registerSession(sessionRegistry, senderCompId, session, 0);</span>
+<span class="nc" id="L86">            }</span>
+        }
+
+<span class="nc" id="L89">        return loader;</span>
+    }
+
+    /// Resolves the `SessionRegistry.SessionType` for a YAML session
+    /// entry. Null `session-type` defaults to `ORDER_ENTRY` (the
+    /// common case); MARKET_DATA / DROP_COPY / RFQ must be set
+    /// explicitly. The legacy &quot;starts-with MD ⇒ MARKET_DATA&quot; prefix
+    /// heuristic was removed because it could mis-route a non-MD
+    /// session that happened to share the prefix.
+    private static SessionRegistry.SessionType resolveSessionType(
+            final MarketProperties.SessionConfig session) {
+<span class="nc bnc" id="L100" title="All 2 branches missed.">        if (session.sessionType() == null) {</span>
+<span class="nc" id="L101">            return SessionRegistry.SessionType.ORDER_ENTRY;</span>
+        }
+<span class="nc bnc" id="L103" title="All 5 branches missed.">        return switch (session.sessionType().toUpperCase(Locale.ROOT)) {</span>
+<span class="nc" id="L104">            case &quot;DROP_COPY&quot;    -&gt; SessionRegistry.SessionType.DROP_COPY;</span>
+<span class="nc" id="L105">            case &quot;MARKET_DATA&quot;  -&gt; SessionRegistry.SessionType.MARKET_DATA;</span>
+<span class="nc" id="L106">            case &quot;ORDER_ENTRY&quot;  -&gt; SessionRegistry.SessionType.ORDER_ENTRY;</span>
+<span class="nc" id="L107">            case &quot;RFQ&quot;          -&gt; SessionRegistry.SessionType.RFQ;</span>
+<span class="nc" id="L108">            default             -&gt; SessionRegistry.SessionType.ORDER_ENTRY;</span>
+        };
+    }
+
+    /// Resolves the shared acceptor CompID. Defaults to &quot;MARKET&quot; if not
+    /// configured in `market.sessions.acceptor-comp-id`.
+    private static String resolveAcceptorCompId(final MarketProperties props) {
+<span class="nc bnc" id="L115" title="All 4 branches missed.">        if (props.sessions() != null &amp;&amp; props.sessions().acceptorCompId() != null) {</span>
+<span class="nc" id="L116">            return props.sessions().acceptorCompId();</span>
+        }
+<span class="nc" id="L118">        return &quot;MARKET&quot;;</span>
+    }
+
+    /// Registers a single session in the `SessionRegistry`.
+    private static void registerSession(
+            final SessionRegistry registry,
+            final String senderCompId,
+            final MarketProperties.SessionConfig session,
+            final int firmId) {
+<span class="nc" id="L127">        Set&lt;Integer&gt; allowedInstruments = Set.of();</span>
+<span class="nc" id="L128">        SessionRegistry.SessionType sessionType = resolveSessionType(session);</span>
+<span class="nc" id="L129">        registry.register(new SessionRegistry.SessionInfo(</span>
+                senderCompId,
+<span class="nc" id="L131">                session.targetCompId(),</span>
+                firmId,
+                sessionType,
+                allowedInstruments,
+<span class="nc" id="L135">                session.cancelOnDisconnect()));</span>
+<span class="nc" id="L136">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

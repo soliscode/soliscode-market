@@ -1,0 +1,348 @@
+package com.soliscode.market.admin;
+
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.soliscode.market.admin.response.AdminResponseConverter;
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.AdminResponse;
+
+/// Spring @RestController implementing all /admin/** REST endpoints.
+///
+/// This is the sole class in market-admin that carries Spring annotations
+/// (@RestController, @RequestMapping, @PostMapping, @GetMapping). All other
+/// classes are annotation-free POJOs wired by AdminConfiguration in market-app.
+///
+/// Thread safety: shared-read — stateless; all mutable state is in
+/// AdminCommandRouter and its transports.
+@RestController
+@RequestMapping("/admin")
+public class AdminRestController {
+
+    private final AdminCommandRouter router;
+    private final AdminInstrumentResolver instrumentResolver;
+    private final AdminResponseConverter converter;
+    private final AdminCorrelationIdGenerator correlationIdGenerator;
+
+    /// Creates the REST controller with all required collaborators.
+    ///
+    /// @param routerArg routes admin commands to target transports
+    /// @param instrumentResolverArg resolves instrument symbols to IDs
+    /// @param converterArg converts responses to Spring ResponseEntity
+    /// @param correlationIdGeneratorArg generates correlation IDs
+    public AdminRestController(
+            final AdminCommandRouter routerArg,
+            final AdminInstrumentResolver instrumentResolverArg,
+            final AdminResponseConverter converterArg,
+            final AdminCorrelationIdGenerator correlationIdGeneratorArg) {
+        this.router = routerArg;
+        this.instrumentResolver = instrumentResolverArg;
+        this.converter = converterArg;
+        this.correlationIdGenerator = correlationIdGeneratorArg;
+    }
+
+    // --- Instrument state-changing endpoints ---
+
+    /// Halts trading for the given instrument.
+    ///
+    /// @param symbol the instrument symbol
+    /// @return response indicating success or failure
+    @PostMapping("/instruments/{symbol}/halt")
+    public ResponseEntity<?> haltInstrument(final @PathVariable String symbol) {
+        return routeInstrumentCommand(symbol, AdminCommandType.HALT_INSTRUMENT, "halt");
+    }
+
+    /// Resumes trading for the given instrument.
+    ///
+    /// @param symbol the instrument symbol
+    /// @return response indicating success or failure
+    @PostMapping("/instruments/{symbol}/resume")
+    public ResponseEntity<?> resumeInstrument(final @PathVariable String symbol) {
+        return routeInstrumentCommand(symbol, AdminCommandType.RESUME_INSTRUMENT, "resume");
+    }
+
+    /// Resumes trading for the given instrument via an auction.
+    ///
+    /// @param symbol the instrument symbol
+    /// @return response indicating success or failure
+    @PostMapping("/instruments/{symbol}/resume-auction")
+    public ResponseEntity<?> resumeInstrumentViaAuction(final @PathVariable String symbol) {
+        return routeInstrumentCommand(symbol, AdminCommandType.RESUME_INSTRUMENT_AUCTION, "resume-auction");
+    }
+
+    /// Suspends the given instrument.
+    ///
+    /// @param symbol the instrument symbol
+    /// @return response indicating success or failure
+    @PostMapping("/instruments/{symbol}/suspend")
+    public ResponseEntity<?> suspendInstrument(final @PathVariable String symbol) {
+        return routeInstrumentCommand(symbol, AdminCommandType.SUSPEND_INSTRUMENT, "suspend");
+    }
+
+    /// Unsuspends the given instrument.
+    ///
+    /// @param symbol the instrument symbol
+    /// @return response indicating success or failure
+    @PostMapping("/instruments/{symbol}/unsuspend")
+    public ResponseEntity<?> unsuspendInstrument(final @PathVariable String symbol) {
+        return routeInstrumentCommand(symbol, AdminCommandType.UNSUSPEND_INSTRUMENT, "unsuspend");
+    }
+
+    /// Triggers an intraday auction for the given instrument.
+    ///
+    /// @param symbol the instrument symbol
+    /// @return response indicating success or failure
+    @PostMapping("/instruments/{symbol}/trigger-auction")
+    public ResponseEntity<?> triggerIntradayAuction(final @PathVariable String symbol) {
+        return routeInstrumentCommand(symbol, AdminCommandType.TRIGGER_INTRADAY_AUCTION, "trigger-auction");
+    }
+
+    // --- Kill switch endpoints ---
+
+    /// Activates the kill switch for the given session.
+    ///
+    /// @param compId the session CompID to kill
+    /// @return response indicating success or failure
+    @PostMapping("/kill-switch/session/{compId}")
+    public ResponseEntity<?> killSwitchSession(final @PathVariable String compId) {
+        long correlationId = correlationIdGenerator.next();
+        SimpleAdminCommand command = new SimpleAdminCommand()
+            .withCommandType(AdminCommandType.KILL_SWITCH_SESSION.wireValue())
+            .withCorrelationId(correlationId);
+        AdminResponse response = router.route(command, "rest@kill-switch");
+        return converter.toResponseEntity(response, "kill-switch-session", null);
+    }
+
+    /// Activates the kill switch for the given firm.
+    ///
+    /// @param firmId the firm ID to kill
+    /// @return response indicating success or failure
+    @PostMapping("/kill-switch/firm/{firmId}")
+    public ResponseEntity<?> killSwitchFirm(final @PathVariable int firmId) {
+        long correlationId = correlationIdGenerator.next();
+        SimpleAdminCommand command = new SimpleAdminCommand()
+            .withCommandType(AdminCommandType.KILL_SWITCH_FIRM.wireValue())
+            .withFirmId(firmId)
+            .withCorrelationId(correlationId);
+        AdminResponse response = router.route(command, "rest@kill-switch");
+        return converter.toResponseEntity(response, "kill-switch-firm", null);
+    }
+
+    /// Activates the kill switch for the given account.
+    ///
+    /// @param accountId the account ID to kill
+    /// @return response indicating success or failure
+    @PostMapping("/kill-switch/account/{accountId}")
+    public ResponseEntity<?> killSwitchAccount(final @PathVariable int accountId) {
+        long correlationId = correlationIdGenerator.next();
+        SimpleAdminCommand command = new SimpleAdminCommand()
+            .withCommandType(AdminCommandType.KILL_SWITCH_ACCOUNT.wireValue())
+            .withAccountId(accountId)
+            .withCorrelationId(correlationId);
+        AdminResponse response = router.route(command, "rest@kill-switch");
+        return converter.toResponseEntity(response, "kill-switch-account", null);
+    }
+
+    /// Unblocks a previously killed session.
+    ///
+    /// @param compId the session CompID to unblock
+    /// @return response indicating success or failure
+    @PostMapping("/kill-switch/session/{compId}/unblock")
+    public ResponseEntity<?> unblockSession(final @PathVariable String compId) {
+        return routeUnblockCommand("unblock-session");
+    }
+
+    /// Unblocks a previously killed firm.
+    ///
+    /// @param firmId the firm ID to unblock
+    /// @return response indicating success or failure
+    @PostMapping("/kill-switch/firm/{firmId}/unblock")
+    public ResponseEntity<?> unblockFirm(final @PathVariable int firmId) {
+        return routeUnblockCommand("unblock-firm");
+    }
+
+    /// Unblocks a previously killed account.
+    ///
+    /// @param accountId the account ID to unblock
+    /// @return response indicating success or failure
+    @PostMapping("/kill-switch/account/{accountId}/unblock")
+    public ResponseEntity<?> unblockAccount(final @PathVariable int accountId) {
+        return routeUnblockCommand("unblock-account");
+    }
+
+    /// Queries the list of currently blocked targets.
+    ///
+    /// @return response containing blocked target information
+    @GetMapping("/kill-switch/blocked")
+    public ResponseEntity<?> queryBlocked() {
+        long correlationId = correlationIdGenerator.next();
+        SimpleAdminCommand command = new SimpleAdminCommand(
+            AdminCommandType.QUERY_BLOCKED.wireValue(), -1, correlationId);
+        AdminResponse response = router.route(command, "rest@query");
+        return converter.toResponseEntity(response, "query-blocked", null);
+    }
+
+    // --- Participant endpoints ---
+
+    /// Suspends the given participant.
+    ///
+    /// @param compId the participant CompID
+    /// @return response indicating success or failure
+    @PostMapping("/participants/{compId}/suspend")
+    public ResponseEntity<?> suspendParticipant(final @PathVariable String compId) {
+        long correlationId = correlationIdGenerator.next();
+        SimpleAdminCommand command = new SimpleAdminCommand(
+            AdminCommandType.SUSPEND_PARTICIPANT.wireValue(), -1, correlationId);
+        AdminResponse response = router.route(command, "rest@participant");
+        return converter.toResponseEntity(response, "suspend-participant", null);
+    }
+
+    /// Unsuspends the given participant.
+    ///
+    /// @param compId the participant CompID
+    /// @return response indicating success or failure
+    @PostMapping("/participants/{compId}/unsuspend")
+    public ResponseEntity<?> unsuspendParticipant(final @PathVariable String compId) {
+        long correlationId = correlationIdGenerator.next();
+        SimpleAdminCommand command = new SimpleAdminCommand(
+            AdminCommandType.UNSUSPEND_PARTICIPANT.wireValue(), -1, correlationId);
+        AdminResponse response = router.route(command, "rest@participant");
+        return converter.toResponseEntity(response, "unsuspend-participant", null);
+    }
+
+    // --- Read-only query endpoints ---
+
+    /// Queries the current trading state of the given instrument.
+    ///
+    /// @param symbol the instrument symbol
+    /// @return response containing instrument state
+    @GetMapping("/instruments/{symbol}/state")
+    public ResponseEntity<?> queryInstrumentState(final @PathVariable String symbol) {
+        return routeInstrumentCommand(symbol, AdminCommandType.QUERY_INSTRUMENT_STATE, "query-state");
+    }
+
+    /// Queries the order book for the given instrument.
+    ///
+    /// @param symbol the instrument symbol
+    /// @return response containing order book data
+    @GetMapping("/instruments/{symbol}/book")
+    public ResponseEntity<?> queryInstrumentBook(final @PathVariable String symbol) {
+        return routeInstrumentCommand(symbol, AdminCommandType.QUERY_INSTRUMENT_BOOK, "query-book");
+    }
+
+    /// Queries the state of all instruments.
+    ///
+    /// @return response containing all instrument states
+    @GetMapping("/instruments")
+    public ResponseEntity<?> queryAllInstruments() {
+        long correlationId = correlationIdGenerator.next();
+        SimpleAdminCommand command = new SimpleAdminCommand(
+            AdminCommandType.QUERY_ALL_INSTRUMENTS.wireValue(), -1, correlationId);
+        AdminResponse response = router.route(command, "rest@query");
+        return converter.toResponseEntity(response, "query-all-instruments", null);
+    }
+
+    /// Queries the state of all active sessions.
+    ///
+    /// @return response containing all session states
+    @GetMapping("/sessions")
+    public ResponseEntity<?> queryAllSessions() {
+        long correlationId = correlationIdGenerator.next();
+        SimpleAdminCommand command = new SimpleAdminCommand(
+            AdminCommandType.QUERY_ALL_SESSIONS.wireValue(), -1, correlationId);
+        AdminResponse response = router.route(command, "rest@query");
+        return converter.toResponseEntity(response, "query-all-sessions", null);
+    }
+
+    /// Queries detailed state for the given session.
+    ///
+    /// @param compId the session CompID
+    /// @return response containing session detail
+    @GetMapping("/sessions/{compId}")
+    public ResponseEntity<?> querySessionDetail(final @PathVariable String compId) {
+        long correlationId = correlationIdGenerator.next();
+        SimpleAdminCommand command = new SimpleAdminCommand(
+            AdminCommandType.QUERY_SESSION_DETAIL.wireValue(), -1, correlationId);
+        AdminResponse response = router.route(command, "rest@query");
+        return converter.toResponseEntity(response, "query-session-detail", null);
+    }
+
+    /// Queries the state of the given participant.
+    ///
+    /// @param compId the participant CompID
+    /// @return response containing participant state
+    @GetMapping("/participants/{compId}")
+    public ResponseEntity<?> queryParticipant(final @PathVariable String compId) {
+        long correlationId = correlationIdGenerator.next();
+        SimpleAdminCommand command = new SimpleAdminCommand(
+            AdminCommandType.QUERY_PARTICIPANT.wireValue(), -1, correlationId);
+        AdminResponse response = router.route(command, "rest@query");
+        return converter.toResponseEntity(response, "query-participant", null);
+    }
+
+    /// Queries aggregate system health across all target processes.
+    ///
+    /// @return response containing health status for all targets
+    @GetMapping("/health")
+    public ResponseEntity<?> querySystemHealth() {
+        long correlationId = correlationIdGenerator.next();
+        SimpleAdminCommand command = new SimpleAdminCommand(
+            AdminCommandType.QUERY_SYSTEM_HEALTH.wireValue(), -1, correlationId);
+        AdminResponse response = router.route(command, "rest@health");
+        return converter.toResponseEntity(response, "query-health", null);
+    }
+
+    // --- Config update endpoint ---
+
+    /// Updates a runtime configuration value. The command is sequenced through
+    /// the matching layer so it is deterministic on recovery replay.
+    ///
+    /// @param key the configuration key (e.g. "risk.max-order-notional")
+    /// @param value the new long value
+    /// @return response indicating success or failure
+    @PutMapping("/config/{key}")
+    public ResponseEntity<?> updateConfig(
+            final @PathVariable String key,
+            final @RequestParam long value) {
+        long correlationId = correlationIdGenerator.next();
+        SimpleAdminCommand command = new SimpleAdminCommand()
+            .withCommandType(AdminCommandType.UPDATE_CONFIG.wireValue())
+            .withConfigKey(key)
+            .withParameter(value)
+            .withCorrelationId(correlationId);
+        AdminResponse response = router.route(command, "rest@config");
+        return converter.toResponseEntity(response, "update-config", key);
+    }
+
+    // --- Helpers ---
+
+    private ResponseEntity<?> routeInstrumentCommand(
+            final String symbol, final AdminCommandType commandType, final String commandName) {
+        long correlationId = correlationIdGenerator.next();
+        int instrumentId = -1;
+        try {
+            instrumentId = instrumentResolver.resolveSymbol(symbol);
+        } catch (InstrumentNotFoundException e) {
+            return converter.toResponseEntity(
+                SimpleAdminResponse.notFound(correlationId, e.getMessage()),
+                commandName, symbol);
+        }
+        SimpleAdminCommand command = new SimpleAdminCommand(commandType.wireValue(), instrumentId, correlationId);
+        AdminResponse response = router.route(command, "rest@instrument");
+        return converter.toResponseEntity(response, commandName, symbol);
+    }
+
+    private ResponseEntity<?> routeUnblockCommand(final String commandName) {
+        long correlationId = correlationIdGenerator.next();
+        SimpleAdminCommand command = new SimpleAdminCommand(
+            AdminCommandType.UNBLOCK_TARGET.wireValue(), -1, correlationId);
+        AdminResponse response = router.route(command, "rest@unblock");
+        return converter.toResponseEntity(response, commandName, null);
+    }
+}

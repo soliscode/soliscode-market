@@ -1,0 +1,29 @@
+{
+    "java.configuration.updateBuildConfiguration": "automatic",
+    "java.compile.nullAnalysis.mode": "automatic",
+    "java.debug.settings.onBuildFailureProceed": true,
+
+    // ---------------------------------------------------------------------
+    // Suppress noisy diagnostics that don't reflect real defects in this
+    // codebase. Background:
+    //
+    // - JUnit 5/6 explicitly recommends package-private @Test methods. jdtls
+    //   reports them as "method is never used" because reflection-based
+    //   discovery isn't traced. There's no jdtls knob that scopes this to
+    //   JUnit-annotated methods only, so we suppress the broader categories
+    //   below. Real unused-private-method bugs are easily caught in review.
+    // - Same applies to lifecycle methods (@BeforeEach, @AfterEach,
+    //   @BeforeAll, @AfterAll) and parameterized-test factories.
+    //
+    // Devs who prefer stricter detection can override these keys in their
+    // User settings.
+    // ---------------------------------------------------------------------
+    "java.compile.problemSeverityFor.unusedPrivateMember": "ignore",
+    "java.compile.problemSeverityFor.unusedDeclaredThrownException": "ignore",
+    "java.compile.problemSeverityFor.unusedLocal": "ignore",
+    "java.compile.problemSeverityFor.unusedParameter": "ignore",
+    "java.format.settings.url": ".vscode/java-formatter.xml",
+    "editor.codeActionsOnSave": {
+        "source.organizeImports": "never"
+    }
+}

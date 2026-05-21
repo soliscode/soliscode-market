@@ -1,0 +1,232 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MarketDataPrimaryAeronConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">MarketDataPrimaryAeronConfiguration.java</span></div><h1>MarketDataPrimaryAeronConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.util.EnumSet;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+import org.jctools.queues.SpscArrayQueue;
+import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.marketdata.AeronRelayChannel;
+import com.soliscode.market.marketdata.BookChangeConsumer;
+import com.soliscode.market.marketdata.DepthCacheEntry;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.DepthCacheUpdater;
+import com.soliscode.market.marketdata.FieldGroup;
+import com.soliscode.market.marketdata.MarketDataLeaseHolder;
+import com.soliscode.market.marketdata.MarketDataPoint;
+import com.soliscode.market.marketdata.MatchingEventBroker;
+import com.soliscode.market.marketdata.RelayChannel;
+import com.soliscode.market.marketdata.RelayMatchingEventPublisher;
+import com.soliscode.market.marketdata.RelayPublisher;
+import com.soliscode.market.matching.BookChangedBuffer;
+import com.soliscode.market.matching.BookChangedBufferPool;
+import com.soliscode.market.matching.BookDeltaBufferPool;
+import com.soliscode.market.matching.MutableBookDelta;
+
+import io.aeron.Aeron;
+import io.aeron.archive.client.AeronArchive;
+
+/// T-0110 primary-process wiring (Topology C — Aeron transport).
+@Configuration
+@Profile(&quot;topology-c-primary&quot;)
+public class MarketDataPrimaryAeronConfiguration {
+
+    /// Creates the primary Aeron configuration.
+<span class="nc" id="L46">    public MarketDataPrimaryAeronConfiguration() {}</span>
+
+    /// Connects to the Aeron MediaDriver.
+    @Bean(destroyMethod = &quot;close&quot;)
+    public Aeron aeronClient(final MarketProperties props) {
+<span class="nc" id="L51">        MarketProperties.MarketData.RelayChannel.Aeron cfg = requireAeronSettings(props);</span>
+<span class="nc" id="L52">        Aeron.Context ctx = new Aeron.Context();</span>
+<span class="nc" id="L53">        String dir = cfg.mediaDriverDir();</span>
+<span class="nc bnc" id="L54" title="All 4 branches missed.">        if (dir != null &amp;&amp; !dir.isEmpty()) {</span>
+<span class="nc" id="L55">            ctx.aeronDirectoryName(dir);</span>
+        }
+<span class="nc bnc" id="L57" title="All 2 branches missed.">        if (cfg.driverTimeoutMs() &gt; 0) {</span>
+<span class="nc" id="L58">            ctx.driverTimeoutMs(cfg.driverTimeoutMs());</span>
+        }
+<span class="nc" id="L60">        return Aeron.connect(ctx);</span>
+    }
+
+    /// Opens an `ExclusivePublication` on the Aeron channel.
+    @Bean(destroyMethod = &quot;close&quot;)
+    public RelayChannel relayChannel(final Aeron aeronClient, final MarketProperties props) {
+<span class="nc" id="L66">        MarketProperties.MarketData.RelayChannel.Aeron cfg = requireAeronSettings(props);</span>
+<span class="nc" id="L67">        return AeronRelayChannel.forPrimary(aeronClient,</span>
+<span class="nc" id="L68">                cfg.channel(), cfg.streamId(), 4096);</span>
+    }
+
+    /// Primary-process market-data lease holder.
+    @Bean
+    public MarketDataLeaseHolder marketDataLeaseHolder(
+            final @Qualifier(&quot;marketDataLeaseManager&quot;) LeaseManager leaseManager) {
+<span class="nc" id="L75">        return new MarketDataLeaseHolder(leaseManager);</span>
+    }
+
+    /// Creates the primary's local `DepthCacheStore`.
+    @Bean
+    public DepthCacheStore depthCacheStore(final MarketProperties props) {
+<span class="nc bnc" id="L81" title="All 2 branches missed.">        int instrumentCount = props.instruments() != null</span>
+<span class="nc" id="L82">                ? props.instruments().size() : 0;</span>
+<span class="nc" id="L83">        var store = new DepthCacheStore(instrumentCount);</span>
+<span class="nc" id="L84">        Set&lt;FieldGroup&gt; enabledGroups = resolveFieldGroups(props);</span>
+<span class="nc bnc" id="L85" title="All 2 branches missed.">        int depth = props.marketData() != null ? props.marketData().depth() : 10;</span>
+<span class="nc bnc" id="L86" title="All 2 branches missed.">        if (props.instruments() != null) {</span>
+<span class="nc bnc" id="L87" title="All 2 branches missed.">            for (var instrument : props.instruments()) {</span>
+<span class="nc" id="L88">                store.register(instrument.id(),</span>
+<span class="nc" id="L89">                        new DepthCacheEntry(depth, instrument.symbol(), enabledGroups));</span>
+<span class="nc" id="L90">            }</span>
+        }
+<span class="nc" id="L92">        return store;</span>
+    }
+
+    /// `RelayPublisher` wrapping the Aeron relay channel.
+    @Bean
+    public RelayPublisher relayPublisher(final RelayChannel channel) {
+<span class="nc" id="L98">        return new RelayPublisher(channel);</span>
+    }
+
+    /// T-0110 `MatchingEventBroker` for the Aeron-backed primary md-process.
+    @Bean
+    public MatchingEventBroker matchingEventBroker(
+            final DepthCacheStore depthCacheStore,
+            final RelayPublisher relayPublisher,
+            final MarketDataLeaseHolder leaseHolder,
+            final MarketProperties props) {
+<span class="nc" id="L108">        final MatchingEventBroker broker = new MatchingEventBroker();</span>
+<span class="nc" id="L109">        broker.register(new DepthCacheUpdater(depthCacheStore));</span>
+<span class="nc bnc" id="L110" title="All 2 branches missed.">        int maxDepth = props.marketData() != null ? props.marketData().depth() : 10;</span>
+        MarketProperties.MarketData.Incremental inc =
+<span class="nc bnc" id="L112" title="All 2 branches missed.">                props.marketData() != null</span>
+<span class="nc bnc" id="L113" title="All 2 branches missed.">                        &amp;&amp; props.marketData().incremental() != null</span>
+<span class="nc" id="L114">                ? props.marketData().incremental() : null;</span>
+<span class="nc bnc" id="L115" title="All 4 branches missed.">        int maxDeltaEntries = inc != null &amp;&amp; inc.maxDeltaEntries() &gt; 0</span>
+<span class="nc" id="L116">                ? inc.maxDeltaEntries() : 32;</span>
+<span class="nc" id="L117">        broker.register(new RelayMatchingEventPublisher(</span>
+                relayPublisher, leaseHolder, maxDeltaEntries, maxDepth));
+<span class="nc" id="L119">        return broker;</span>
+    }
+
+    /// T-0111 primary `BookChangeConsumer` (Aeron variant). Recycles
+    /// pooled buffers; the matching thread drives the broker via
+    /// `InstrumentProcessor`.
+    @Bean
+    public BookChangeConsumer bookChangeConsumer(
+            final DepthCacheStore depthCacheStore,
+            final SpscArrayQueue&lt;BookChangedBuffer&gt; bookChangedQueue,
+            final BookChangedBufferPool bookChangedPool,
+            final @Autowired(required = false)
+            SpscArrayQueue&lt;MutableBookDelta&gt; bookDeltaQueue,
+            final @Autowired(required = false)
+            BookDeltaBufferPool bookDeltaPool) {
+
+<span class="nc" id="L135">        Supplier&lt;BookChanged&gt; bookChangedSource = bookChangedQueue::poll;</span>
+<span class="nc" id="L136">        Consumer&lt;Object&gt; bufferReleaser = obj -&gt; {</span>
+<span class="nc bnc" id="L137" title="All 2 branches missed.">            if (obj instanceof BookChangedBuffer buf) {</span>
+<span class="nc" id="L138">                bookChangedPool.release(buf);</span>
+            }
+<span class="nc" id="L140">        };</span>
+
+        Supplier&lt;BookDelta&gt; bookDeltaSource;
+        Consumer&lt;BookDelta&gt; bookDeltaReleaser;
+<span class="nc bnc" id="L144" title="All 4 branches missed.">        if (bookDeltaQueue != null &amp;&amp; bookDeltaPool != null) {</span>
+<span class="nc" id="L145">            final SpscArrayQueue&lt;MutableBookDelta&gt; q = bookDeltaQueue;</span>
+<span class="nc" id="L146">            final BookDeltaBufferPool pool = bookDeltaPool;</span>
+<span class="nc" id="L147">            bookDeltaSource = q::poll;</span>
+<span class="nc" id="L148">            bookDeltaReleaser = event -&gt; {</span>
+<span class="nc bnc" id="L149" title="All 2 branches missed.">                if (event instanceof MutableBookDelta buf) {</span>
+<span class="nc" id="L150">                    pool.release(buf);</span>
+                }
+<span class="nc" id="L152">            };</span>
+<span class="nc" id="L153">        } else {</span>
+<span class="nc" id="L154">            bookDeltaSource = () -&gt; null;</span>
+<span class="nc" id="L155">            bookDeltaReleaser = delta -&gt; { };</span>
+        }
+
+<span class="nc" id="L158">        return new BookChangeConsumer(</span>
+                depthCacheStore,
+                bookChangedSource,
+                bufferReleaser,
+                bookDeltaSource,
+                bookDeltaReleaser,
+                /*sinkQueue=*/null,
+                /*lagMonitor=*/null);
+    }
+
+    /// Starts the primary `BookChangeConsumer` on a dedicated daemon thread.
+    @Bean
+    public Thread bookChangeConsumerThread(final BookChangeConsumer bookChangeConsumer) {
+<span class="nc" id="L171">        Thread thread = new Thread(bookChangeConsumer::run,</span>
+                &quot;book-change-consumer-primary-c&quot;);
+<span class="nc" id="L173">        thread.setDaemon(true);</span>
+<span class="nc" id="L174">        thread.start();</span>
+<span class="nc" id="L175">        return thread;</span>
+    }
+
+    /// Aeron Archive recorder bean (returns null when archive not configured).
+    @Bean
+    @Nullable
+    public AeronArchiveRecorder archiveRecorder(final Aeron aeronClient,
+                                                final MarketProperties props) {
+<span class="nc" id="L183">        MarketProperties.MarketData.RelayChannel.Aeron cfg = requireAeronSettings(props);</span>
+<span class="nc bnc" id="L184" title="All 2 branches missed.">        if (cfg.archive() == null) {</span>
+<span class="nc" id="L185">            return null;</span>
+        }
+<span class="nc" id="L187">        var arc = cfg.archive();</span>
+<span class="nc" id="L188">        AeronArchive archive = AeronArchive.connect(</span>
+                new AeronArchive.Context()
+<span class="nc" id="L190">                        .aeron(aeronClient)</span>
+<span class="nc" id="L191">                        .controlRequestChannel(arc.controlChannel())</span>
+<span class="nc" id="L192">                        .controlRequestStreamId(arc.controlStreamId())</span>
+<span class="nc" id="L193">                        .controlResponseChannel(&quot;aeron:udp?endpoint=localhost:0&quot;));</span>
+<span class="nc" id="L194">        return new AeronArchiveRecorder(archive, cfg.channel(), cfg.streamId());</span>
+    }
+
+    // ------------------------------------------------------------------
+    // helpers
+    // ------------------------------------------------------------------
+
+    private static MarketProperties.MarketData.RelayChannel.Aeron
+            requireAeronSettings(final MarketProperties props) {
+<span class="nc" id="L203">        MarketProperties.MarketData md = props.marketData();</span>
+<span class="nc bnc" id="L204" title="All 4 branches missed.">        if (md == null || md.relayChannel() == null</span>
+<span class="nc bnc" id="L205" title="All 2 branches missed.">                || md.relayChannel().aeron() == null) {</span>
+<span class="nc" id="L206">            throw new IllegalStateException(</span>
+                    &quot;topology-c-primary requires market.market-data.relay-channel.&quot;
+                            + &quot;aeron.{channel,stream-id}&quot;);
+        }
+<span class="nc bnc" id="L210" title="All 2 branches missed.">        if (md.relayChannel().mode()</span>
+                != MarketProperties.MarketData.RelayChannel.Mode.AERON) {
+<span class="nc" id="L212">            throw new IllegalStateException(</span>
+                    &quot;topology-c-primary requires relay-channel.mode=AERON; got &quot;
+<span class="nc" id="L214">                            + md.relayChannel().mode());</span>
+        }
+<span class="nc" id="L216">        return md.relayChannel().aeron();</span>
+    }
+
+    private static Set&lt;FieldGroup&gt; resolveFieldGroups(final MarketProperties props) {
+<span class="nc bnc" id="L220" title="All 4 branches missed.">        if (props.marketData() == null || props.marketData().fields() == null</span>
+<span class="nc bnc" id="L221" title="All 2 branches missed.">                || props.marketData().fields().isEmpty()) {</span>
+<span class="nc" id="L222">            return EnumSet.of(FieldGroup.DEPTH);</span>
+        }
+<span class="nc" id="L224">        Set&lt;FieldGroup&gt; groups = EnumSet.copyOf(props.marketData().fields());</span>
+<span class="nc" id="L225">        groups.add(FieldGroup.DEPTH);</span>
+<span class="nc" id="L226">        return groups;</span>
+    }
+
+    @SuppressWarnings(&quot;unused&quot;)
+<span class="nc" id="L230">    private static void ignoreUnusedImport(final MarketDataPoint ignored) { }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

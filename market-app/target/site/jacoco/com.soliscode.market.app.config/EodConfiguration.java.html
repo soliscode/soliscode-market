@@ -1,0 +1,220 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>EodConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">EodConfiguration.java</span></div><h1>EodConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.Collections;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+
+import com.soliscode.market.api.BustEvent;
+import com.soliscode.market.api.BustEventListener;
+import com.soliscode.market.api.EodEventSource;
+import com.soliscode.market.api.InjectionResult;
+import com.soliscode.market.api.SequencerInjectionPort;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.eod.BusinessCalendar;
+import com.soliscode.market.eod.ContinuousSettlementJob;
+import com.soliscode.market.eod.CsvSettlementFormat;
+import com.soliscode.market.eod.EodController;
+import com.soliscode.market.eod.EodMetrics;
+import com.soliscode.market.eod.EodProcessor;
+import com.soliscode.market.eod.InMemoryEodWatermark;
+import com.soliscode.market.eod.SettlementFormat;
+import com.soliscode.market.eod.SettlementPositionAccumulator;
+import com.soliscode.market.matching.AdminCommandProcessor;
+
+/// Wires the EOD settlement and day-reset pipeline.
+///
+/// Active only when `market.eod.output-dir` is set.
+@Configuration
+@Profile(&quot;session-active&quot;)
+@ConditionalOnProperty(name = &quot;market.eod.output-dir&quot;)
+public class EodConfiguration {
+
+    /// Creates EOD configuration.
+<span class="nc" id="L39">    public EodConfiguration() {}</span>
+
+    /// Creates the EOD metrics collector.
+    ///
+    /// @return EOD metrics
+    @Bean
+    public EodMetrics eodMetrics() {
+<span class="nc" id="L46">        return new EodMetrics(true);</span>
+    }
+
+    /// Creates the business calendar with no holiday overrides.
+    ///
+    /// @return business calendar
+    @Bean
+    public BusinessCalendar businessCalendar() {
+<span class="nc" id="L54">        return new BusinessCalendar(); // no holiday overrides by default</span>
+    }
+
+    /// Creates the CSV settlement output format.
+    ///
+    /// @return settlement format
+    @Bean
+    public SettlementFormat settlementFormat() {
+<span class="nc" id="L62">        return new CsvSettlementFormat();</span>
+    }
+
+    /// Creates the settlement position accumulator.
+    ///
+    /// @return position accumulator
+    @Bean
+    public SettlementPositionAccumulator settlementPositionAccumulator() {
+<span class="nc" id="L70">        return new SettlementPositionAccumulator();</span>
+    }
+
+    /// Creates the in-memory EOD watermark tracker.
+    ///
+    /// @return EOD watermark
+    @Bean
+    public InMemoryEodWatermark eodWatermark() {
+<span class="nc" id="L78">        return new InMemoryEodWatermark();</span>
+    }
+
+    /// In Topology A, the EOD event source reads directly from the in-process event log.
+    /// Provides a no-op implementation until the ChronicleQueue-backed source is wired.
+    ///
+    /// @return no-op EOD event source
+    @Bean
+    public EodEventSource eodEventSource() {
+<span class="nc" id="L87">        return new EodEventSource() {</span>
+<span class="nc" id="L88">            @Override public void seekTo(final long position) {}</span>
+<span class="nc" id="L89">            @Override public boolean hasNext(final long maxSeqNo) { return false; }</span>
+<span class="nc" id="L90">            @Override public @Nullable Object next() { return null; }</span>
+<span class="nc" id="L91">            @Override public long currentPosition() { return 0L; }</span>
+<span class="nc" id="L92">            @Override public void close() {}</span>
+        };
+    }
+
+    /// In Topology A, the sequencer injection port delegates to the EmbeddedSequencer.
+    /// The embedded sequencer does not write a durable log, so EOD_CUT is a no-op in A.
+    ///
+    /// @return no-op sequencer injection port
+    @Bean
+    public SequencerInjectionPort sequencerInjectionPort() {
+<span class="nc" id="L102">        return frame -&gt; new InjectionResult(0L, InjectionResult.STATUS_OK);</span>
+    }
+
+    /// Creates the EOD processor that drives settlement file generation.
+    ///
+    /// @param eodEventSource event source
+    /// @param eodWatermark watermark tracker
+    /// @param settlementPositionAccumulator position accumulator
+    /// @param settlementFormat output format
+    /// @param props market properties
+    /// @param eodMetrics metrics collector
+    /// @return EOD processor
+    @Bean
+    public EodProcessor eodProcessor(
+            final EodEventSource eodEventSource,
+            final InMemoryEodWatermark eodWatermark,
+            final SettlementPositionAccumulator settlementPositionAccumulator,
+            final SettlementFormat settlementFormat,
+            final MarketProperties props,
+            final EodMetrics eodMetrics) {
+<span class="nc" id="L122">        Path outputDir = resolveOutputDir(props);</span>
+<span class="nc" id="L123">        return new EodProcessor(</span>
+                eodEventSource,
+                eodWatermark,
+                settlementPositionAccumulator,
+                settlementFormat,
+                outputDir,
+                eodMetrics);
+    }
+
+    /// Creates the continuous settlement job for intraday settlement.
+    ///
+    /// @param eodEventSource event source
+    /// @param settlementPositionAccumulator position accumulator
+    /// @param settlementFormat output format
+    /// @param businessCalendar business calendar
+    /// @param props market properties
+    /// @param eodMetrics metrics collector
+    /// @return continuous settlement job
+    @Bean
+    public ContinuousSettlementJob continuousSettlementJob(
+            final EodEventSource eodEventSource,
+            final SettlementPositionAccumulator settlementPositionAccumulator,
+            final SettlementFormat settlementFormat,
+            final BusinessCalendar businessCalendar,
+            final MarketProperties props,
+            final EodMetrics eodMetrics) {
+<span class="nc" id="L149">        Path outputDir = resolveOutputDir(props);</span>
+<span class="nc" id="L150">        return new ContinuousSettlementJob(</span>
+                eodEventSource,
+                settlementPositionAccumulator,
+                settlementFormat,
+                businessCalendar,
+                outputDir,
+<span class="nc" id="L156">                Collections.emptyMap(), // instrument settlement lag days — 0 = T+0</span>
+                eodMetrics);
+    }
+
+    /// Creates the EOD controller that triggers day-reset processing.
+    ///
+    /// @param sequencerInjectionPort sequencer injection port
+    /// @param eodProcessor EOD processor
+    /// @param eodEventSource event source
+    /// @param eodResetScheduler EOD reset scheduler for next-day init callback
+    /// @param props market properties
+    /// @return EOD controller
+    @Bean
+    public EodController eodController(
+            final SequencerInjectionPort sequencerInjectionPort,
+            final EodProcessor eodProcessor,
+            final EodEventSource eodEventSource,
+            final EodResetScheduler eodResetScheduler,
+            final MarketProperties props) {
+<span class="nc" id="L175">        Path outputDir = resolveOutputDir(props);</span>
+<span class="nc" id="L176">        EodController.EodControllerConfig config = new EodController.EodControllerConfig(</span>
+                EodController.EodControllerConfig.TriggerMode.SCHEDULED_CLOSE,
+                &quot;17:00&quot;,    // default admin-cut time
+                0,          // shardId 0
+                outputDir);
+<span class="nc" id="L181">        return new EodController(sequencerInjectionPort, eodProcessor, eodEventSource, config,</span>
+<span class="nc" id="L182">                eodResetScheduler::runEndOfDayReset);</span>
+    }
+
+    /// Wires the post-settlement bust notification path: when `AdminCommandProcessor`
+    /// processes a BUST_TRADE command after the settlement file for the day has been
+    /// written, it fires this listener, which delegates to `EodProcessor.handlePostSnapshotBust`.
+    ///
+    /// @param adminCommandProcessor matching-layer admin processor
+    /// @param eodProcessor EOD processor that writes the corrections file
+    /// @return the wired listener (kept as a bean for test introspection)
+    @Bean
+    public BustEventListener eodBustBridge(
+            final AdminCommandProcessor adminCommandProcessor,
+            final EodProcessor eodProcessor) {
+<span class="nc" id="L196">        BustEventListener listener = (fillId, fillPrice, fillQty) -&gt; {</span>
+<span class="nc" id="L197">            LocalDate date = eodProcessor.lastSettledDate();</span>
+<span class="nc bnc" id="L198" title="All 2 branches missed.">            if (date != null) {</span>
+<span class="nc" id="L199">                eodProcessor.handlePostSnapshotBust(</span>
+                        new BustEvent(0L, fillId, 0, 0, 0, fillPrice, fillQty),
+                        date);
+            }
+<span class="nc" id="L203">        };</span>
+<span class="nc" id="L204">        adminCommandProcessor.setBustEventListener(listener);</span>
+<span class="nc" id="L205">        return listener;</span>
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Helpers
+    /// -------------------------------------------------------------------------
+
+    private Path resolveOutputDir(final MarketProperties props) {
+<span class="nc bnc" id="L213" title="All 4 branches missed.">        if (props.eod() != null &amp;&amp; props.eod().outputDir()</span>
+            != null) {
+<span class="nc" id="L215">            return Path.of(props.eod().outputDir());</span>
+        }
+<span class="nc" id="L217">        return Path.of(System.getProperty(&quot;java.io.tmpdir&quot;), &quot;market-eod&quot;);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

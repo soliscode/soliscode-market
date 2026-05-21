@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DatabaseConfiguration.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">DatabaseConfiguration.java</span></div><h1>DatabaseConfiguration.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import javax.sql.DataSource;
+
+import org.flywaydb.core.Flyway;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import com.soliscode.market.app.MarketProperties;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+
+/// Creates the application `DataSource`, runs Flyway schema migrations, and
+/// exposes a `JdbcTemplate` for the persistence layer.
+///
+/// Active only when `market.config.source=JDBC` or
+/// `market.persistence.enabled=true`.
+@Configuration
+@ConditionalOnProperty(name = &quot;market.config.source&quot;, havingValue = &quot;JDBC&quot;)
+public class DatabaseConfiguration {
+
+    /// Creates database configuration.
+<span class="nc" id="L25">    public DatabaseConfiguration() {}</span>
+
+    /// Creates the HikariCP connection pool data source.
+    ///
+    /// @param props market properties
+    /// @return pooled data source
+    @Bean(destroyMethod = &quot;close&quot;)
+    public DataSource dataSource(final MarketProperties props) {
+<span class="nc" id="L33">        HikariConfig cfg = new HikariConfig();</span>
+<span class="nc bnc" id="L34" title="All 4 branches missed.">        if (props.config() != null &amp;&amp; props.config().datasource()</span>
+            != null) {
+<span class="nc" id="L36">            MarketProperties.DatasourceConfig ds = props.config().datasource();</span>
+<span class="nc" id="L37">            cfg.setJdbcUrl(ds.url());</span>
+<span class="nc" id="L38">            cfg.setUsername(ds.username());</span>
+<span class="nc" id="L39">            cfg.setPassword(ds.password());</span>
+        }
+<span class="nc" id="L41">        cfg.setPoolName(&quot;market-pool&quot;);</span>
+<span class="nc" id="L42">        cfg.setMaximumPoolSize(10);</span>
+<span class="nc" id="L43">        cfg.setMinimumIdle(2);</span>
+<span class="nc" id="L44">        cfg.setConnectionTimeout(30_000);</span>
+<span class="nc" id="L45">        cfg.setIdleTimeout(600_000);</span>
+<span class="nc" id="L46">        cfg.setMaxLifetime(1_800_000);</span>
+<span class="nc" id="L47">        return new HikariDataSource(cfg);</span>
+    }
+
+    /// Runs Flyway migrations against the configured DataSource on startup.
+    /// Migration scripts live in `classpath:db/migration`.
+    ///
+    /// @param dataSource application data source
+    /// @return configured Flyway instance
+    @Bean(initMethod = &quot;migrate&quot;)
+    public Flyway flyway(final DataSource dataSource) {
+<span class="nc" id="L57">        return Flyway.configure()</span>
+<span class="nc" id="L58">                .dataSource(dataSource)</span>
+<span class="nc" id="L59">                .locations(&quot;classpath:db/migration&quot;)</span>
+<span class="nc" id="L60">                .baselineOnMigrate(true)</span>
+<span class="nc" id="L61">                .load();</span>
+    }
+
+    /// Creates a JdbcTemplate for the persistence layer.
+    ///
+    /// @param dataSource application data source
+    /// @return JDBC template
+    @Bean
+    public JdbcTemplate jdbcTemplate(final DataSource dataSource) {
+<span class="nc" id="L70">        return new JdbcTemplate(dataSource);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

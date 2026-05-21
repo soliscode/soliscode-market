@@ -1,0 +1,181 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ConfigAuditProjector.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">ConfigAuditProjector.java</span></div><h1>ConfigAuditProjector.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
+
+import javax.sql.DataSource;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+/// Feature 031 Phase 3 — async projector that tails the
+/// `AdminBroadcastChannel` and writes each record into the
+/// `market_config_audit` SQL table.
+///
+/// The broadcast log is the authoritative audit source; this table is a
+/// projection maintained for fast SQL queries. Projection is best-effort
+/// and independent of the overlay tailer — if the projector falls behind
+/// or crashes, it resumes on restart (Chronicle tailer position managed
+/// by the queue). The overlay remains correct regardless.
+///
+/// Runs in its own daemon thread. Only enabled when
+/// `market.config.source=JDBC` in the primary process. Insert failures
+/// are logged and the offending record is skipped; the tailer advances
+/// so a persistently bad record never blocks the projector.
+///
+/// Thread safety: owns its tailer. Callers must not share the channel
+/// with another consumer.
+public final class ConfigAuditProjector {
+
+<span class="fc" id="L37">    private static final Logger log = LoggerFactory.getLogger(ConfigAuditProjector.class);</span>
+
+    private static final String INSERT_SQL =
+            &quot;INSERT INTO market_config_audit (&quot;
+                    + &quot;correlation_id, command_type, key_name, type_tag, &quot;
+                    + &quot;value_text, principal_name, principal_roles, &quot;
+                    + &quot;reason, wall_clock_nanos) &quot;
+                    + &quot;VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)&quot;;
+
+    private final AdminBroadcastChannel channel;
+    private final DataSource dataSource;
+    private final String threadName;
+    private final long parkNanosOnIdle;
+
+<span class="fc" id="L51">    private final AtomicBoolean running = new AtomicBoolean(false);</span>
+    private @Nullable Thread thread;
+
+    /// Creates a projector wired to the given channel + datasource.
+    ///
+    /// @param channelArg          the broadcast channel to tail
+    /// @param dataSourceArg       the JDBC DataSource (writes
+    ///                         `market_config_audit`)
+    /// @param threadNameArg       daemon thread name
+    /// @param parkNanosOnIdleArg  park-between-polls duration
+    public ConfigAuditProjector(final AdminBroadcastChannel channelArg,
+                                final DataSource dataSourceArg,
+                                final String threadNameArg,
+<span class="fc" id="L64">                                final long parkNanosOnIdleArg) {</span>
+<span class="pc bpc" id="L65" title="1 of 2 branches missed.">        if (channelArg == null) {</span>
+<span class="nc" id="L66">            throw new IllegalArgumentException(&quot;channel is required&quot;);</span>
+        }
+<span class="pc bpc" id="L68" title="1 of 2 branches missed.">        if (dataSourceArg == null) {</span>
+<span class="nc" id="L69">            throw new IllegalArgumentException(&quot;dataSource is required&quot;);</span>
+        }
+<span class="fc" id="L71">        this.channel = channelArg;</span>
+<span class="fc" id="L72">        this.dataSource = dataSourceArg;</span>
+<span class="pc bpc" id="L73" title="1 of 2 branches missed.">        this.threadName = threadNameArg != null ? threadNameArg : &quot;config-audit-projector&quot;;</span>
+<span class="fc" id="L74">        this.parkNanosOnIdle = Math.max(parkNanosOnIdleArg, 1_000L);</span>
+<span class="fc" id="L75">    }</span>
+
+    /// Starts the daemon thread. Idempotent.
+    public synchronized void start() {
+<span class="nc bnc" id="L79" title="All 2 branches missed.">        if (!running.compareAndSet(false, true)) {</span>
+<span class="nc" id="L80">            return;</span>
+        }
+<span class="nc" id="L82">        thread = new Thread(this::loop, threadName);</span>
+<span class="nc" id="L83">        thread.setDaemon(true);</span>
+<span class="nc" id="L84">        thread.start();</span>
+<span class="nc" id="L85">        log.info(&quot;config.audit.projector.start thread={}&quot;, threadName);</span>
+<span class="nc" id="L86">    }</span>
+
+    /// Stops the daemon. Waits up to 2 seconds for graceful termination.
+    public synchronized void stop() {
+<span class="nc bnc" id="L90" title="All 2 branches missed.">        if (!running.compareAndSet(true, false)) {</span>
+<span class="nc" id="L91">            return;</span>
+        }
+<span class="nc bnc" id="L93" title="All 2 branches missed.">        if (thread != null) {</span>
+<span class="nc" id="L94">            thread.interrupt();</span>
+            try {
+<span class="nc" id="L96">                thread.join(2_000);</span>
+<span class="nc" id="L97">            } catch (InterruptedException ie) {</span>
+<span class="nc" id="L98">                Thread.currentThread().interrupt();</span>
+<span class="nc" id="L99">            }</span>
+<span class="nc" id="L100">            thread = null;</span>
+        }
+<span class="nc" id="L102">        log.info(&quot;config.audit.projector.stop thread={}&quot;, threadName);</span>
+<span class="nc" id="L103">    }</span>
+
+    /// Drains any records currently on the channel and projects each to
+    /// the audit table. Intended for tests that want deterministic
+    /// projection without a running daemon.
+    ///
+    /// @return number of broadcast records drained (not entry count)
+    public int drainNow() {
+<span class="fc" id="L111">        int drained = 0;</span>
+<span class="fc bfc" id="L112" title="All 2 branches covered.">        while (channel.poll(this::project)) {</span>
+<span class="fc" id="L113">            drained++;</span>
+        }
+<span class="fc" id="L115">        return drained;</span>
+    }
+
+    // ------------------------------------------------------------------
+    // internals
+    // ------------------------------------------------------------------
+
+    private void loop() {
+<span class="nc bnc" id="L123" title="All 4 branches missed.">        while (running.get() &amp;&amp; !Thread.currentThread().isInterrupted()) {</span>
+<span class="nc" id="L124">            boolean advanced = false;</span>
+            try {
+<span class="nc" id="L126">                advanced = channel.poll(this::project);</span>
+<span class="nc" id="L127">            } catch (Throwable t) {</span>
+<span class="nc" id="L128">                log.error(&quot;config.audit.projector.error thread={}&quot;, threadName, t);</span>
+<span class="nc" id="L129">            }</span>
+<span class="nc bnc" id="L130" title="All 2 branches missed.">            if (!advanced) {</span>
+<span class="nc" id="L131">                LockSupport.parkNanos(parkNanosOnIdle);</span>
+            }
+<span class="nc" id="L133">        }</span>
+<span class="nc" id="L134">    }</span>
+
+    private void project(final AdminBroadcastFrame.Decoded record) {
+<span class="pc bpc" id="L137" title="1 of 2 branches missed.">        String rolesJoined = record.principalRoles() != null</span>
+<span class="fc" id="L138">                ? String.join(&quot;,&quot;, record.principalRoles())</span>
+<span class="pc" id="L139">                : &quot;&quot;;</span>
+<span class="fc" id="L140">        try (Connection conn = dataSource.getConnection();</span>
+<span class="fc" id="L141">             PreparedStatement ps = conn.prepareStatement(INSERT_SQL)) {</span>
+<span class="fc bfc" id="L142" title="All 2 branches covered.">            for (AdminBroadcastFrame.Entry entry : record.entries()) {</span>
+<span class="fc" id="L143">                ps.setLong(1, record.correlationId());</span>
+<span class="fc" id="L144">                ps.setShort(2, (short) (record.commandType() &amp; 0xFF));</span>
+<span class="fc" id="L145">                ps.setString(3, entry.keyName());</span>
+<span class="fc" id="L146">                ps.setShort(4, (short) (entry.typeTag() &amp; 0xFF));</span>
+<span class="fc" id="L147">                ps.setString(5, describeValue(entry));</span>
+<span class="fc" id="L148">                ps.setString(6, record.principalName());</span>
+<span class="fc" id="L149">                ps.setString(7, rolesJoined);</span>
+<span class="fc" id="L150">                ps.setString(8, record.reason());</span>
+<span class="fc" id="L151">                ps.setLong(9, record.wallClockNanos());</span>
+<span class="fc" id="L152">                ps.executeUpdate();</span>
+<span class="fc" id="L153">            }</span>
+<span class="nc" id="L154">        } catch (SQLException ex) {</span>
+<span class="nc" id="L155">            log.error(&quot;config.audit.projector.insert-failed corr={} key-count={}&quot;,</span>
+<span class="nc" id="L156">                    record.correlationId(), record.entries().size(), ex);</span>
+<span class="fc" id="L157">        }</span>
+<span class="fc" id="L158">    }</span>
+
+    private static @Nullable String describeValue(final AdminBroadcastFrame.Entry entry) {
+<span class="fc bfc" id="L161" title="All 2 branches covered.">        if (entry.isAbsent()) {</span>
+<span class="fc" id="L162">            return null;</span>
+        }
+<span class="fc" id="L164">        byte tag = entry.typeTag();</span>
+<span class="pc bpc" id="L165" title="1 of 2 branches missed.">        if (tag == AdminBroadcastFrame.TypeTag.LONG) {</span>
+<span class="fc" id="L166">            return Long.toString(entry.asLong());</span>
+        }
+<span class="nc bnc" id="L168" title="All 2 branches missed.">        if (tag == AdminBroadcastFrame.TypeTag.INTEGER) {</span>
+<span class="nc" id="L169">            return Integer.toString(entry.asInteger());</span>
+        }
+<span class="nc bnc" id="L171" title="All 2 branches missed.">        if (tag == AdminBroadcastFrame.TypeTag.BOOLEAN) {</span>
+<span class="nc" id="L172">            return Boolean.toString(entry.asBoolean());</span>
+        }
+<span class="nc bnc" id="L174" title="All 4 branches missed.">        if (tag == AdminBroadcastFrame.TypeTag.STRING</span>
+                || tag == AdminBroadcastFrame.TypeTag.ENUM) {
+<span class="nc" id="L176">            return entry.asString();</span>
+        }
+<span class="nc" id="L178">        return &quot;&lt;unknown-tag:&quot; + tag + &quot;&gt;&quot;;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RfqTimerCommandPublisher.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-rfq</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.rfq</a> &gt; <span class="el_source">RfqTimerCommandPublisher.java</span></div><h1>RfqTimerCommandPublisher.java</h1><pre class="source lang-java linenums">package com.soliscode.market.rfq;
+
+import java.util.concurrent.PriorityBlockingQueue;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.Transport;
+
+/// In the primary role, schedules timer events and submits synthetic
+/// `RfqCommand` frames to the RFQ sequencer when timers fire.
+///
+/// Timer deadlines are recorded as absolute epoch-millisecond timestamps.
+/// The timer thread fires at the deadline, then this publisher submits the
+/// synthetic command to the inbound transport (MPSC queue or sequencer).
+///
+/// In standby role, this publisher is replaced by `RfqTimerStateTracker`.
+///
+/// Thread safety: `scheduleWindowExpiry`, `scheduleQuoteExpiry`,
+/// `scheduleSelectionTimeout`, and `scheduleNegotiationTimeout` are
+/// called from the RFQ consumer thread. `fireExpired` is called from the
+/// dedicated RFQ timer thread. Thread safety is provided by
+/// `PriorityBlockingQueue` (lock-based concurrent priority queue) and
+/// the MPSC transport queue. Phase F of `docs/implementation-gap-plan.md`
+/// replaced the original non-thread-safe `PriorityQueue`.
+public class RfqTimerCommandPublisher {
+
+<span class="fc" id="L30">    private static final Logger log = LoggerFactory.getLogger(RfqTimerCommandPublisher.class);</span>
+
+    private final Transport&lt;RfqCommand, RfqEvent&gt; sequencerTransport;
+    private final PriorityBlockingQueue&lt;TimerEntry&gt; timerQueue;
+
+    /// Creates a publisher that submits timer commands to the given transport.
+    ///
+    /// @param sequencerTransportArg the inbound transport for synthetic commands
+<span class="fc" id="L38">    public RfqTimerCommandPublisher(final Transport&lt;RfqCommand, RfqEvent&gt; sequencerTransportArg) {</span>
+<span class="fc" id="L39">        this.sequencerTransport = sequencerTransportArg;</span>
+<span class="fc" id="L40">        this.timerQueue = new PriorityBlockingQueue&lt;&gt;();</span>
+<span class="fc" id="L41">    }</span>
+
+    /// Schedules a window-expiry timer for the given RFQ.
+    ///
+    /// @param rfqId the RFQ identifier
+    /// @param deadlineEpochMs absolute deadline in epoch milliseconds
+    public void scheduleWindowExpiry(final long rfqId, final long deadlineEpochMs) {
+<span class="fc" id="L48">        timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, 0,</span>
+            1 /* TimerType.WINDOW_EXPIRED */));
+<span class="fc" id="L50">    }</span>
+
+    /// Schedules a per-quote expiry timer.
+    ///
+    /// @param rfqId the RFQ identifier
+    /// @param quoteId the quote identifier
+    /// @param deadlineEpochMs absolute deadline in epoch milliseconds
+    public void scheduleQuoteExpiry(final long rfqId, final long quoteId, final long deadlineEpochMs) {
+<span class="fc" id="L58">        timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, quoteId,</span>
+            2 /* TimerType.QUOTE_EXPIRED */));
+<span class="fc" id="L60">    }</span>
+
+    /// Schedules a selection-timeout timer.
+    ///
+    /// @param rfqId the RFQ identifier
+    /// @param deadlineEpochMs absolute deadline in epoch milliseconds
+    public void scheduleSelectionTimeout(final long rfqId, final long deadlineEpochMs) {
+<span class="fc" id="L67">        timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, 0,</span>
+            3 /* SELECTION_TIMEOUT */));
+<span class="fc" id="L69">    }</span>
+
+    /// Schedules a negotiation-timeout timer.
+    ///
+    /// @param rfqId the RFQ identifier
+    /// @param deadlineEpochMs absolute deadline in epoch milliseconds
+    public void scheduleNegotiationTimeout(final long rfqId, final long deadlineEpochMs) {
+<span class="fc" id="L76">        timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, 0,</span>
+            4 /* NEGOTIATION_TIMEOUT */));
+<span class="fc" id="L78">    }</span>
+
+    /// Called by the timer thread. Fires all expired timers.
+    ///
+    /// @param currentTimeMs current time in epoch milliseconds
+    public void fireExpired(final long currentTimeMs) {
+<span class="fc bfc" id="L84" title="All 2 branches covered.">        while (!timerQueue.isEmpty()</span>
+<span class="fc bfc" id="L85" title="All 2 branches covered.">                &amp;&amp; timerQueue.peek().deadlineMs() &lt;= currentTimeMs) {</span>
+<span class="fc" id="L86">            TimerEntry entry = timerQueue.poll();</span>
+<span class="fc" id="L87">            submitTimerCommand(entry);</span>
+<span class="fc" id="L88">        }</span>
+<span class="fc" id="L89">    }</span>
+
+    private void submitTimerCommand(final TimerEntry entry) {
+<span class="fc" id="L92">        SyntheticTimerCommand cmd = new SyntheticTimerCommand(entry.rfqId(),</span>
+<span class="fc" id="L93">            entry.quoteId(), entry.timerType());</span>
+<span class="fc" id="L94">        boolean sent = sequencerTransport.send(cmd);</span>
+<span class="fc bfc" id="L95" title="All 2 branches covered.">        if (!sent) {</span>
+<span class="fc" id="L96">            log.warn(&quot;Timer command dropped: rfqId={} timerType={}&quot;, entry.rfqId(), entry.timerType());</span>
+        }
+<span class="fc" id="L98">    }</span>
+
+<span class="fc" id="L100">    private record TimerEntry(long deadlineMs, long rfqId, long quoteId,</span>
+                              int timerType) implements Comparable&lt;TimerEntry&gt; {
+        @Override
+        public int compareTo(final TimerEntry o) {
+<span class="fc" id="L104">            return Long.compare(deadlineMs, o.deadlineMs);</span>
+        }
+    }
+
+    /// Synthetic RfqCommand carrying only timer-relevant fields.
+<span class="fc" id="L109">    private record SyntheticTimerCommand(</span>
+            long rfqId,
+            long quoteId,
+            int timerType) implements RfqCommand {
+
+<span class="fc" id="L114">        @Override public int commandType()  { return 5; /* TIMER_EXPIRY */ }</span>
+<span class="nc" id="L115">        @Override public int sessionId()    { return 0; }</span>
+<span class="nc" id="L116">        @Override public int side()         { return 0; }</span>
+<span class="nc" id="L117">        @Override public int quoteType()    { return 0; }</span>
+<span class="nc" id="L118">        @Override public int instrumentId() { return 0; }</span>
+<span class="nc" id="L119">        @Override public long bidPrice()    { return 0; }</span>
+<span class="nc" id="L120">        @Override public long askPrice()    { return 0; }</span>
+<span class="nc" id="L121">        @Override public long bidQuantity() { return 0; }</span>
+<span class="nc" id="L122">        @Override public long askQuantity() { return 0; }</span>
+<span class="nc" id="L123">        @Override public long quantity()    { return 0; }</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

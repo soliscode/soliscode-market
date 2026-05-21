@@ -1,0 +1,281 @@
+package com.soliscode.market.matching;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.TradingState;
+
+/// Per-instrument trading state map (single-threaded matching-layer version).
+///
+/// Maintains the current `TradingState`, sub-phase, and daily intraday auction count
+/// for one instrument. Called exclusively from the matching thread.
+///
+/// Thread safety: NOT thread-safe. Single-threaded access from the matching thread only.
+public class InstrumentStateStore {
+
+    private static final Logger log = LoggerFactory.getLogger(InstrumentStateStore.class);
+
+    /// Callback fired once per legal state transition (T-0102). Used by
+    /// `InstrumentProcessor` to bridge transitions to the F-037 SBE
+    /// `onSecurityState` listener. Illegal transitions (rejected by
+    /// `isLegalTransition`) do NOT fire this callback — only successful
+    /// state changes do.
+    @FunctionalInterface
+    public interface TransitionListener {
+        /// Called after the new state has been applied to the store.
+        ///
+        /// @param newState the now-current `TradingState`
+        void onTransition(TradingState newState);
+    }
+
+    private final int instrumentId;
+    private TradingState state;
+    private AuctionSubPhase subPhase;
+    private int intradayAuctionCount;
+    private @Nullable TransitionListener transitionListener;
+
+    /// Monotonic-clock deadline (nanoseconds) for the current auction's
+    /// uncross. Set by `InstrumentProcessor` when entering an auction
+    /// `COLLECTING` sub-phase; consulted by `isNewOrderFrozen` /
+    /// `isCancelFrozen`. Zero when no deadline is in effect.
+    private long auctionUncrossDeadlineNanos;
+
+    /// New-order freeze window in nanoseconds. When `> 0`, NEW_ORDER
+    /// commands arriving within `newOrderFreezeNanos` of the upcoming
+    /// uncross deadline are rejected. Zero disables the gate. Final —
+    /// venue-wide configuration set at construction.
+    private final long newOrderFreezeNanos;
+
+    /// Cancel freeze window in nanoseconds. Symmetric to
+    /// `newOrderFreezeNanos`, applied to CANCEL commands.
+    private final long cancelFreezeNanos;
+
+    /// Creates a state store for one instrument with freeze gates disabled
+    /// (`newOrderFreezeNanos = cancelFreezeNanos = 0`). Test-fixture and
+    /// legacy call sites use this constructor.
+    ///
+    /// @param instrumentIdArg the instrument ID
+    /// @param initialState the initial trading state
+    public InstrumentStateStore(final int instrumentIdArg, final TradingState initialState) {
+        this(instrumentIdArg, initialState, 0L, 0L);
+    }
+
+    /// Creates a state store for one instrument with the given freeze windows.
+    ///
+    /// @param instrumentIdArg the instrument ID
+    /// @param initialState the initial trading state
+    /// @param newOrderFreezeNanosArg new-order freeze window in nanoseconds
+    ///                            (`0` disables the gate)
+    /// @param cancelFreezeNanosArg cancel freeze window in nanoseconds
+    ///                          (`0` disables the gate)
+    public InstrumentStateStore(final int instrumentIdArg, final TradingState initialState,
+                                final long newOrderFreezeNanosArg, final long cancelFreezeNanosArg) {
+        this.instrumentId = instrumentIdArg;
+        this.state = initialState;
+        this.subPhase = AuctionSubPhase.NONE;
+        this.intradayAuctionCount = 0;
+        this.newOrderFreezeNanos = newOrderFreezeNanosArg;
+        this.cancelFreezeNanos = cancelFreezeNanosArg;
+    }
+
+    /// Returns the current trading state.
+    ///
+    /// @return the current `TradingState`
+    public TradingState getState() { return state; }
+
+    /// Returns the current auction sub-phase.
+    ///
+    /// @return the current `AuctionSubPhase`
+    public AuctionSubPhase getSubPhase() { return subPhase; }
+
+    /// Returns the intraday auction count for today.
+    ///
+    /// @return the intraday auction count
+    public int getIntradayAuctionCount() { return intradayAuctionCount; }
+
+    /// Transitions to the new state. Validates the transition is legal.
+    /// If illegal, logs WARN and no-ops.
+    ///
+    /// @param newState the target trading state
+    /// @param newSubPhase the target auction sub-phase
+    public void transition(final TradingState newState, final AuctionSubPhase newSubPhase) {
+        if (!isLegalTransition(state, newState)) {
+            log.warn("Illegal state transition for instrument {}: {} -> {} (ignored)",
+                    instrumentId, state, newState);
+            return;
+        }
+        log.info("Instrument {} state transition: {} -> {} sub={}",
+                instrumentId, state, newState, newSubPhase);
+        if (newState == TradingState.INTRADAY_AUCTION && state != TradingState.INTRADAY_AUCTION) {
+            intradayAuctionCount++;
+        }
+        this.state = newState;
+        this.subPhase = newSubPhase;
+        // T-0102: fan-out to the F-037 security-state listener if wired.
+        // Fires on every legal transition (admin- and scheduler-driven).
+        if (transitionListener != null) {
+            transitionListener.onTransition(newState);
+        }
+    }
+
+    /// Sets the transition listener (T-0102). Called by
+    /// `InstrumentProcessor.setMatchingEventListener` when the F-037
+    /// SBE MD subsystem is configured. Pass `null` to clear.
+    ///
+    /// @param listener the listener, or null to disable
+    public void setTransitionListener(final @Nullable TransitionListener listener) {
+        this.transitionListener = listener;
+    }
+
+    /// Public mutation entry point for `AdminCommandProcessor`.
+    ///
+    /// @param instrId the instrument ID (for logging)
+    /// @param targetState the target trading state
+    public void transition(final int instrId, final TradingState targetState) {
+        transition(targetState, AuctionSubPhase.NONE);
+    }
+
+    /// Increments the intraday auction count; called when an intraday auction begins.
+    public void incrementIntradayAuctionCount() {
+        intradayAuctionCount++;
+    }
+
+    /// Resets daily counters; called at CLOSED -> PRE_OPEN transition.
+    public void resetDailyCounters() {
+        intradayAuctionCount = 0;
+    }
+
+    /// Force-resets to CONTINUOUS with NONE sub-phase. Test-only.
+    public void resetToDefault() {
+        this.state = TradingState.CONTINUOUS;
+        this.subPhase = AuctionSubPhase.NONE;
+        this.intradayAuctionCount = 0;
+    }
+
+    /// Sets the upcoming auction-uncross deadline in monotonic-clock nanoseconds.
+    /// Producer-side; called by `InstrumentProcessor` when entering an auction
+    /// `COLLECTING` sub-phase. Pass `0L` to clear (e.g., on transition out of
+    /// the auction).
+    ///
+    /// @param deadlineNanos monotonic-clock deadline value, or `0` to clear
+    public void setAuctionUncrossDeadlineNanos(final long deadlineNanos) {
+        this.auctionUncrossDeadlineNanos = deadlineNanos;
+    }
+
+    /// Returns the configured new-order freeze window in nanoseconds.
+    ///
+    /// @return new-order freeze window (0 = gate disabled)
+    public long getNewOrderFreezeNanos() {
+        return newOrderFreezeNanos;
+    }
+
+    /// Returns the configured cancel freeze window in nanoseconds.
+    ///
+    /// @return cancel freeze window (0 = gate disabled)
+    public long getCancelFreezeNanos() {
+        return cancelFreezeNanos;
+    }
+
+    /// Returns the upcoming auction-uncross deadline in monotonic-clock nanoseconds,
+    /// or `0` when no deadline is in effect.
+    ///
+    /// @return deadline nanos, or 0
+    public long getAuctionUncrossDeadlineNanos() {
+        return auctionUncrossDeadlineNanos;
+    }
+
+    /// Returns `true` when a new-order freeze is currently in effect.
+    ///
+    /// Always returns `true` during an auction `UNCROSSING` sub-phase. During
+    /// `COLLECTING`, returns `true` only when `newOrderFreezeNanos > 0` and
+    /// the remaining time-to-deadline is `<= newOrderFreezeNanos`. All other
+    /// states return `false` (the existing `isBookFrozen` HALTED/SUSPENDED
+    /// gate handles operator-driven freezes separately).
+    ///
+    /// Allocation discipline: pure primitive comparison; no per-call
+    /// allocation. See F-035 Rule FRZ-1.
+    ///
+    /// @param nowNanos current monotonic-clock reading
+    /// @return `true` if a new-order rejection should be issued
+    public boolean isNewOrderFrozen(final long nowNanos) {
+        AuctionSubPhase sp = subPhase;
+        if (sp == AuctionSubPhase.UNCROSSING) {
+            return true;
+        }
+        if (sp != AuctionSubPhase.COLLECTING) {
+            return false;
+        }
+        if (newOrderFreezeNanos == 0L) {
+            return false;
+        }
+        return (auctionUncrossDeadlineNanos - nowNanos) <= newOrderFreezeNanos;
+    }
+
+    /// Returns `true` when a cancel freeze is currently in effect. Symmetric
+    /// to `isNewOrderFrozen`. See F-035 Rule FRZ-2.
+    ///
+    /// @param nowNanos current monotonic-clock reading
+    /// @return `true` if a cancel-reject should be issued
+    public boolean isCancelFrozen(final long nowNanos) {
+        AuctionSubPhase sp = subPhase;
+        if (sp == AuctionSubPhase.UNCROSSING) {
+            return true;
+        }
+        if (sp != AuctionSubPhase.COLLECTING) {
+            return false;
+        }
+        if (cancelFreezeNanos == 0L) {
+            return false;
+        }
+        return (auctionUncrossDeadlineNanos - nowNanos) <= cancelFreezeNanos;
+    }
+
+    /// Returns `true` if the book is frozen (no new orders accepted).
+    ///
+    /// @return `true` if book is frozen
+    public boolean isBookFrozen() {
+        return state == TradingState.HALTED || state == TradingState.SUSPENDED
+            || (isAuctionState() && subPhase == AuctionSubPhase.UNCROSSING);
+    }
+
+    /// Returns `true` if the current state is an auction state.
+    ///
+    /// @return `true` if in an auction phase
+    public boolean isAuctionState() {
+        return state == TradingState.OPENING_AUCTION
+            || state == TradingState.INTRADAY_AUCTION
+            || state == TradingState.CLOSING_AUCTION;
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Legal transition table
+    /// -------------------------------------------------------------------------
+
+    private static boolean isLegalTransition(final TradingState from, final TradingState to) {
+        if (from == to) {
+            return true;
+        }
+        return switch (from) {
+            case CLOSED        -> to == TradingState.PRE_OPEN || to == TradingState.POST_CLOSE;
+            case PRE_OPEN      -> to == TradingState.OPENING_AUCTION || to == TradingState.CONTINUOUS
+                                   || to == TradingState.HALTED || to == TradingState.SUSPENDED;
+            case OPENING_AUCTION -> to == TradingState.CONTINUOUS || to == TradingState.HALTED
+                                   || to == TradingState.SUSPENDED;
+            case CONTINUOUS    -> to == TradingState.INTRADAY_AUCTION || to == TradingState.PRE_CLOSE
+                                   || to == TradingState.CLOSING_AUCTION || to == TradingState.HALTED
+                                   || to == TradingState.SUSPENDED || to == TradingState.CLOSED;
+            case INTRADAY_AUCTION -> to == TradingState.CONTINUOUS || to == TradingState.HALTED
+                                   || to == TradingState.SUSPENDED;
+            case PRE_CLOSE     -> to == TradingState.CLOSING_AUCTION || to == TradingState.HALTED
+                                   || to == TradingState.SUSPENDED;
+            case CLOSING_AUCTION -> to == TradingState.POST_CLOSE || to == TradingState.CLOSED
+                                   || to == TradingState.HALTED || to == TradingState.SUSPENDED;
+            case POST_CLOSE    -> to == TradingState.CLOSED;
+            case HALTED        -> to == TradingState.CONTINUOUS || to == TradingState.OPENING_AUCTION
+                                   || to == TradingState.INTRADAY_AUCTION || to == TradingState.SUSPENDED;
+            case SUSPENDED     -> to == TradingState.CONTINUOUS || to == TradingState.HALTED;
+        };
+    }
+}

@@ -1,0 +1,394 @@
+package com.soliscode.market.app.config;
+
+import java.nio.ByteBuffer;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+
+import javax.sql.DataSource;
+
+import org.agrona.concurrent.AtomicBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
+import org.jctools.queues.MpscArrayQueue;
+import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.DependsOn;
+import org.springframework.context.annotation.Profile;
+
+import com.soliscode.market.api.AnonymizationStrategy;
+import com.soliscode.market.api.InstrumentEffectiveConfigResolver;
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.api.QuoteSelectionStrategy;
+import com.soliscode.market.api.QuoteWindowStrategy;
+import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.rfq.DealerRouter;
+import com.soliscode.market.rfq.QuoteTypeEnforcer;
+import com.soliscode.market.rfq.RfqCommandConsumer;
+import com.soliscode.market.rfq.RfqEngine;
+import com.soliscode.market.rfq.RfqEventPublisher;
+import com.soliscode.market.rfq.RfqLeaseHolder;
+import com.soliscode.market.rfq.RfqProcessorPool;
+import com.soliscode.market.rfq.RfqTimerCommandPublisher;
+import com.soliscode.market.rfq.RfqTimerThread;
+import com.soliscode.market.rfq.RfqTradeReporter;
+import com.soliscode.market.rfq.strategy.AnonymousStrategy;
+import com.soliscode.market.rfq.strategy.BestPriceAndSizeStrategy;
+import com.soliscode.market.rfq.strategy.BestPriceStrategy;
+import com.soliscode.market.rfq.strategy.FirstResponseStrategy;
+import com.soliscode.market.rfq.strategy.FullDisclosureStrategy;
+import com.soliscode.market.rfq.strategy.MinDealerWindowStrategy;
+import com.soliscode.market.rfq.strategy.PostTradeDisclosureStrategy;
+import com.soliscode.market.rfq.strategy.RequesterControlledStrategy;
+import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
+import com.soliscode.market.rfq.strategy.WeightedStrategy;
+import com.soliscode.market.session.DealerListLoader;
+import com.soliscode.market.session.FirmConfigLoader;
+import com.soliscode.market.session.MarketAcceptor;
+import com.soliscode.market.session.RfqResponsePoller;
+import com.soliscode.market.session.SessionRegistry;
+import com.soliscode.market.transport.inprocess.InProcessTransport;
+
+/// Wires the RFQ engine and all supporting beans.
+///
+/// Active only when `market.rfq.enabled=true`.
+@Configuration
+@Profile({"rfq-active", "rfq-standby"})
+@ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")
+public class RfqConfiguration {
+
+    private static final int DEFAULT_MAX_CONCURRENT_RFQS = 1024;
+    private static final int DEFAULT_MAX_DEALERS = 64;
+    private static final int DEFAULT_TIMER_SECONDS = 30;
+    private static final int DEFAULT_SELECTION_TIMEOUT_SECONDS = 10;
+    private static final int DEFAULT_NEGOTIATION_TIMEOUT_SECONDS = 5;
+    private static final long DEFAULT_MAX_TIMER_SECONDS = 300L;
+
+    /// Creates RFQ configuration.
+    public RfqConfiguration() {}
+
+    /// Creates the RFQ lease holder.
+    ///
+    /// @param rfqLeaseManager RFQ lease manager
+    /// @return RFQ lease holder
+    @Bean
+    public RfqLeaseHolder rfqLeaseHolder(
+            final @Qualifier("rfqLeaseManager") LeaseManager rfqLeaseManager) {
+        return new RfqLeaseHolder(rfqLeaseManager);
+    }
+
+    /// Creates the quote type enforcer.
+    ///
+    /// @param props market properties
+    /// @return quote type enforcer
+    @Bean
+    public QuoteTypeEnforcer quoteTypeEnforcer(final MarketProperties props) {
+        boolean requireSpec = false;
+        int defaultQuoteType = 1; // INDICATIVE
+        if (props.rfq() != null && props.rfq().quoteType()
+            != null) {
+            defaultQuoteType = switch (props.rfq().quoteType().defaultValue()) {
+                case INDICATIVE -> 1;
+                case TRADEABLE  -> 2;
+            };
+        }
+        return new QuoteTypeEnforcer(requireSpec, defaultQuoteType);
+    }
+
+    /// Creates the RFQ processor pool.
+    ///
+    /// @param props market properties
+    /// @param quoteTypeEnforcer quote type enforcer
+    /// @return RFQ processor pool
+    @Bean
+    public RfqProcessorPool rfqProcessorPool(final MarketProperties props, final QuoteTypeEnforcer quoteTypeEnforcer) {
+        int maxRfqs = props.rfq() != null ? props.rfq().maxConcurrentRfqs() : DEFAULT_MAX_CONCURRENT_RFQS;
+        int maxDealers = props.rfq() != null ? props.rfq().maxDealers() : DEFAULT_MAX_DEALERS;
+        return new RfqProcessorPool(maxRfqs, maxDealers, quoteTypeEnforcer);
+    }
+
+    /// Creates the RFQ command consumer.
+    ///
+    /// @param rfqTransport RFQ transport
+    /// @return RFQ command consumer
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    @Bean
+    public RfqCommandConsumer rfqCommandConsumer(
+            final Transport<RfqCommand, RfqEvent> rfqTransport) {
+        // In Topology A, drain from the InProcessTransport's internal command queue
+        // so commands sent via rfqTransport.send() reach the engine.
+        if (rfqTransport instanceof InProcessTransport ipt) {
+            return new RfqCommandConsumer(
+                    (RfqCommandConsumer.DrainFunction) (handler, limit) ->
+                            ipt.drainCommands((Consumer) handler, limit));
+        }
+        // Fallback: standalone queue (Topology B/C would wire differently)
+        return new RfqCommandConsumer(new MpscArrayQueue<>(4096));
+    }
+
+    /// Creates the RFQ outbound event queue.
+    ///
+    /// @return RFQ outbound queue
+    @Bean
+    public MpscArrayQueue<RfqEvent> rfqOutboundQueue() {
+        return new MpscArrayQueue<>(4096);
+    }
+
+    /// Creates the RFQ event publisher.
+    ///
+    /// @param rfqOutboundQueue outbound event queue
+    /// @param rfqLeaseManager RFQ lease manager
+    /// @return RFQ event publisher
+    @Bean
+    public RfqEventPublisher rfqEventPublisher(
+            final MpscArrayQueue<RfqEvent> rfqOutboundQueue,
+            final @Qualifier("rfqLeaseManager")
+            LeaseManager rfqLeaseManager) {
+        return new RfqEventPublisher(rfqOutboundQueue, rfqLeaseManager);
+    }
+
+    /// Creates the RFQ timer command publisher.
+    ///
+    /// @param rfqTransport RFQ transport
+    /// @return timer command publisher
+    @Bean
+    public RfqTimerCommandPublisher rfqTimerCommandPublisher(
+            final Transport<RfqCommand, RfqEvent> rfqTransport) {
+        return new RfqTimerCommandPublisher(rfqTransport);
+    }
+
+    /// Creates and populates the dealer list loader.
+    ///
+    /// @param props market properties
+    /// @param sessionRegistry participant registry
+    /// @param firmConfigLoader firm config loader
+    /// @param dataSource application data source (optional)
+    /// @return dealer list loader
+    @Bean
+    @DependsOn("membershipBootstrap")
+    public DealerListLoader dealerListLoader(
+            final MarketProperties props,
+            final SessionRegistry sessionRegistry,
+            final FirmConfigLoader firmConfigLoader,
+            final @Autowired(required = false) DataSource dataSource,
+            final ConcurrentHashMap<String, Integer> dealerIdMap) {
+        /// firmConfigLoader dependency ensures SessionRegistry is populated before
+        /// we try to resolve dealer CompIDs to session IDs.
+        var loader = new DealerListLoader(sessionRegistry, dealerIdMap);
+
+        boolean useJdbc = props.config() != null
+                && props.config().source() == MarketProperties.ConfigSource.Source.JDBC;
+        if (useJdbc && dataSource != null) {
+            try (Connection conn = dataSource.getConnection()) {
+                loader.loadFromJdbc(conn);
+            } catch (SQLException e) {
+                throw new RuntimeException("Failed to load RFQ dealer lists from JDBC", e);
+            }
+        }
+
+        // Load from YAML instrument configs
+        if (!useJdbc && props.instruments() != null) {
+            for (var inst : props.instruments()) {
+                if (inst.rfq() != null && inst.rfq().dealers() != null) {
+                    for (String dealerCompId : inst.rfq().dealers()) {
+                        loader.addDealer(inst.id(), dealerCompId);
+                    }
+                }
+            }
+        }
+        return loader;
+    }
+
+    /// Creates the dealer router from loaded dealer lists.
+    ///
+    /// @param dealerListLoader dealer list loader
+    /// @return dealer router
+    @Bean
+    public DealerRouter dealerRouter(final DealerListLoader dealerListLoader) {
+        return new DealerRouter(dealerListLoader.buildInstrumentDealerMap(),
+                                dealerListLoader.buildAllDealers());
+    }
+
+    /// Creates the RFQ trade reporter.
+    ///
+    /// @return RFQ trade reporter
+    @Bean
+    public RfqTradeReporter rfqTradeReporter() {
+        // Topology A: no fill event queue; pass null queue and empty pool
+        int poolSize = 64;
+        RfqTradeReporter.MutableFillEvent[] pool = new RfqTradeReporter.MutableFillEvent[poolSize];
+        for (int i = 0; i < poolSize; i++) {
+            pool[i] = new RfqTradeReporter.MutableFillEvent();
+        }
+        AtomicBuffer fillsDroppedCounter = new UnsafeBuffer(ByteBuffer.allocateDirect(8));
+        return new RfqTradeReporter(null, pool, fillsDroppedCounter);
+    }
+
+    /// Creates the RFQ engine with all strategies and configuration.
+    ///
+    /// @param props market properties
+    /// @param processorPool RFQ processor pool
+    /// @param commandConsumer command consumer
+    /// @param eventPublisher event publisher
+    /// @param dealerRouter dealer router
+    /// @param tradeReporter trade reporter
+    /// @param leaseHolder lease holder
+    /// @param timerCommandPublisher timer command publisher
+    /// @param quoteTypeEnforcer quote type enforcer
+    /// @return RFQ engine
+    @Bean
+    public RfqEngine rfqEngine(
+            final MarketProperties props,
+            final RfqProcessorPool processorPool,
+            final RfqCommandConsumer commandConsumer,
+            final RfqEventPublisher eventPublisher,
+            final DealerRouter dealerRouter,
+            final RfqTradeReporter tradeReporter,
+            final RfqLeaseHolder leaseHolder,
+            final RfqTimerCommandPublisher timerCommandPublisher,
+            final QuoteTypeEnforcer quoteTypeEnforcer,
+            final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver) {
+
+        MarketProperties.Rfq rfq = props.rfq();
+        int maxRfqs = rfq != null ? rfq.maxConcurrentRfqs() : DEFAULT_MAX_CONCURRENT_RFQS;
+        boolean allowDealerQuoteUpdate = false;
+        boolean allowNegotiation = rfq != null && rfq.executionMode() == MarketProperties.Rfq.ExecutionMode.EXPLICIT;
+        boolean doneAwayNotification = rfq != null && rfq.doneAwayNotification();
+        int quantityMatchingPolicy = 0; // FULL_FILL
+        int executionMode = rfq != null && rfq.executionMode() == MarketProperties.Rfq.ExecutionMode.AUTO_BEST ? 1 : 0;
+        int selectionTimeoutSeconds = rfq != null ? rfq.selectionTimeoutSeconds() : DEFAULT_SELECTION_TIMEOUT_SECONDS;
+        int negotiationTimeoutSeconds = DEFAULT_NEGOTIATION_TIMEOUT_SECONDS;
+
+        // Quote window strategy — Feature 033 wires the per-instrument
+        // resolver into TimerWindowStrategy so RFQ_QUOTE_WINDOW overrides
+        // walk the three-tier (instrument → group → venue) chain.
+        var windowStrategy = resolveWindowStrategy(rfq, effectiveConfigResolver);
+
+        // Quote selection strategy
+        var selectionStrategy = resolveSelectionStrategy(rfq);
+
+        // Anonymization strategy
+        var anonymizationStrategy = resolveAnonymizationStrategy(rfq);
+
+        return new RfqEngine(
+                processorPool,
+                commandConsumer,
+                eventPublisher,
+                windowStrategy,
+                selectionStrategy,
+                anonymizationStrategy,
+                dealerRouter,
+                tradeReporter,
+                leaseHolder,
+                timerCommandPublisher,
+                quoteTypeEnforcer,
+                maxRfqs,
+                allowDealerQuoteUpdate,
+                allowNegotiation,
+                doneAwayNotification,
+                quantityMatchingPolicy,
+                executionMode,
+                selectionTimeoutSeconds,
+                negotiationTimeoutSeconds,
+                DEFAULT_MAX_TIMER_SECONDS);
+    }
+
+    /// Daemon thread running the RFQ engine's drain loop.
+    ///
+    /// @param timerCommandPublisher timer command publisher
+    /// @return RFQ timer thread
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    public RfqTimerThread rfqTimerThread(final RfqTimerCommandPublisher timerCommandPublisher) {
+        return new RfqTimerThread(timerCommandPublisher, 50L);
+    }
+
+    /// Daemon thread running the RFQ engine's command drain loop.
+    ///
+    /// @param rfqEngine RFQ engine
+    /// @return RFQ engine daemon thread
+    @Bean
+    public Thread rfqEngineThread(final RfqEngine rfqEngine) {
+        Thread t = new Thread(rfqEngine::run, "rfq-engine");
+        t.setDaemon(true);
+        t.start();
+        return t;
+    }
+
+    /// Daemon thread draining the RFQ outbound queue and delivering FIX messages.
+    ///
+    /// @param rfqOutboundQueue outbound event queue
+    /// @param marketAcceptor market acceptor
+    /// @param instrumentService instrument service
+    /// @param sessionRegistry participant registry
+    /// @return RFQ response poller
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    public RfqResponsePoller rfqResponsePoller(
+            final MpscArrayQueue<RfqEvent> rfqOutboundQueue,
+            final MarketAcceptor marketAcceptor,
+            final InstrumentService instrumentService,
+            final SessionRegistry sessionRegistry) {
+        return new RfqResponsePoller(
+                rfqOutboundQueue, marketAcceptor.idToFixSessionMap(),
+                instrumentService, sessionRegistry);
+    }
+
+    /// -------------------------------------------------------------------------
+    /// Helpers
+    /// -------------------------------------------------------------------------
+
+    private QuoteWindowStrategy resolveWindowStrategy(
+            final MarketProperties.@Nullable Rfq rfq,
+            final @Nullable InstrumentEffectiveConfigResolver resolver) {
+        long timerSeconds = DEFAULT_TIMER_SECONDS;
+        int minDealers = 1;
+        MarketProperties.Rfq.QuoteWindow.WindowType type =
+                MarketProperties.Rfq.QuoteWindow.WindowType.TIMER;
+        if (rfq != null && rfq.quoteWindow() != null) {
+            timerSeconds = rfq.quoteWindow().timerSeconds();
+            minDealers = Math.max(1, rfq.quoteWindow().minDealers());
+            if (rfq.quoteWindow().defaultType() != null) {
+                type = rfq.quoteWindow().defaultType();
+            }
+        }
+        return switch (type) {
+            case TIMER            -> new TimerWindowStrategy(timerSeconds, resolver);
+            case MIN_DEALER       -> new MinDealerWindowStrategy(minDealers, timerSeconds);
+            case REQUESTER_CLOSE  -> new RequesterControlledStrategy(timerSeconds);
+            case FIRST_RESPONSE   -> new FirstResponseStrategy(timerSeconds);
+        };
+    }
+
+    private QuoteSelectionStrategy resolveSelectionStrategy(
+            final MarketProperties.@Nullable Rfq rfq) {
+        if (rfq == null || rfq.quoteSelection()
+            == null) {
+            return new BestPriceStrategy();
+        }
+        return switch (rfq.quoteSelection().strategy()) {
+            case BEST_PRICE          -> new BestPriceStrategy();
+            case BEST_PRICE_AND_SIZE -> new BestPriceAndSizeStrategy();
+            case WEIGHTED            -> new WeightedStrategy(0.7, 0.3);
+        };
+    }
+
+    private AnonymizationStrategy resolveAnonymizationStrategy(
+            final MarketProperties.@Nullable Rfq rfq) {
+        if (rfq == null || rfq.anonymization()
+            == null) {
+            return new AnonymousStrategy();
+        }
+        return switch (rfq.anonymization().strategy()) {
+            case ANONYMOUS       -> new AnonymousStrategy();
+            case FULL_DISCLOSURE -> new FullDisclosureStrategy();
+            case POST_TRADE      -> new PostTradeDisclosureStrategy();
+        };
+    }
+}

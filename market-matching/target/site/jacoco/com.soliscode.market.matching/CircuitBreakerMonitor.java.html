@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CircuitBreakerMonitor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-matching</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.matching</a> &gt; <span class="el_source">CircuitBreakerMonitor.java</span></div><h1>CircuitBreakerMonitor.java</h1><pre class="source lang-java linenums">package com.soliscode.market.matching;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.CircuitBreakerReference;
+
+/// Evaluates fill prices against the circuit breaker band after each sweep. Feature 016.
+///
+/// Thread safety: NOT thread-safe. Single-threaded access from the matching thread only.
+public final class CircuitBreakerMonitor {
+
+<span class="fc" id="L13">    private static final Logger log = LoggerFactory.getLogger(CircuitBreakerMonitor.class);</span>
+
+    private final int instrumentId;
+    private final int bandWidthBps;
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // reserved for reference-price selection
+    private final CircuitBreakerReference reference;
+    private final int cooldownSeconds;
+    private final int dailyCap;
+
+    private boolean triggered;
+    private long cooldownUntilNanos;
+    private int dailyTriggerCount;
+
+    /// Creates a circuit breaker monitor for one instrument.
+    ///
+    /// @param instrumentIdArg the instrument this monitor guards
+    /// @param bandWidthBpsArg circuit breaker band width in basis points
+    /// @param referenceArg price reference for the band (LAST_TRADE, BEST_BID, BEST_ASK)
+    /// @param cooldownSecondsArg seconds before the circuit breaker auto-clears; 0 = manual reset only
+    /// @param dailyCapArg maximum number of circuit breaker trips per day; 0 = no cap
+    public CircuitBreakerMonitor(final int instrumentIdArg, final int bandWidthBpsArg,
+                                  final CircuitBreakerReference referenceArg,
+<span class="fc" id="L35">                                  final int cooldownSecondsArg, final int dailyCapArg) {</span>
+<span class="fc" id="L36">        this.instrumentId = instrumentIdArg;</span>
+<span class="fc" id="L37">        this.bandWidthBps = bandWidthBpsArg;</span>
+<span class="fc" id="L38">        this.reference = referenceArg;</span>
+<span class="fc" id="L39">        this.cooldownSeconds = cooldownSecondsArg;</span>
+<span class="fc" id="L40">        this.dailyCap = dailyCapArg;</span>
+<span class="fc" id="L41">    }</span>
+
+    /// Checks whether a fill price breaches the band. Called after each sweep.
+    ///
+    /// @param fillPrice the fill price (fixed-point x 10,000)
+    /// @param referencePrice the appropriate reference price (0 if unavailable)
+    /// @param nowNanos current monotonic time in nanoseconds
+    ///
+    /// @return `true` if the circuit breaker was triggered
+    public boolean checkFill(final long fillPrice, final long referencePrice, final long nowNanos) {
+        // Clear stale trigger if cooldown has elapsed
+<span class="pc bpc" id="L52" title="2 of 6 branches missed.">        if (triggered &amp;&amp; cooldownSeconds &gt; 0</span>
+                &amp;&amp; nowNanos &gt;= cooldownUntilNanos) {
+<span class="nc" id="L54">            triggered = false;</span>
+<span class="nc" id="L55">            log.info(&quot;Circuit breaker cooldown elapsed for instrument {}&quot;, instrumentId);</span>
+        }
+
+<span class="fc bfc" id="L58" title="All 2 branches covered.">        if (referencePrice &lt;= 0) {</span>
+<span class="fc" id="L59">            return false;</span>
+        }
+
+<span class="fc" id="L62">        long band = (referencePrice * bandWidthBps) / 10_000L;</span>
+<span class="fc" id="L63">        long upper = referencePrice + band;</span>
+<span class="fc" id="L64">        long lower = referencePrice - band;</span>
+
+<span class="pc bpc" id="L66" title="1 of 4 branches missed.">        if (fillPrice &gt; upper || fillPrice &lt; lower) {</span>
+<span class="pc bpc" id="L67" title="1 of 4 branches missed.">            if (dailyCap &gt; 0 &amp;&amp; dailyTriggerCount &gt;= dailyCap) {</span>
+<span class="fc" id="L68">                log.warn(&quot;Circuit breaker daily cap reached for instrument {}, ignoring breach&quot;, instrumentId);</span>
+<span class="fc" id="L69">                return false;</span>
+            }
+<span class="fc" id="L71">            triggered = true;</span>
+<span class="fc" id="L72">            dailyTriggerCount++;</span>
+<span class="fc bfc" id="L73" title="All 2 branches covered.">            if (cooldownSeconds &gt; 0) {</span>
+<span class="fc" id="L74">                cooldownUntilNanos = nowNanos + (long) cooldownSeconds * 1_000_000_000L;</span>
+            }
+<span class="fc" id="L76">            log.warn(&quot;Circuit breaker triggered for instrument {}: fillPx={} ref={} band=[{},{}]&quot;,</span>
+<span class="fc" id="L77">                    instrumentId, fillPrice, referencePrice, lower, upper);</span>
+<span class="fc" id="L78">            return true;</span>
+        }
+<span class="fc" id="L80">        return false;</span>
+    }
+
+    /// Returns whether the circuit breaker is currently triggered.
+    ///
+    /// @return `true` if the circuit breaker is active
+<span class="fc" id="L86">    public boolean isTriggered() { return triggered; }</span>
+
+    /// Manually clears the circuit breaker (admin reset).
+    public void reset() {
+<span class="fc" id="L90">        triggered = false;</span>
+<span class="fc" id="L91">        cooldownUntilNanos = 0;</span>
+<span class="fc" id="L92">    }</span>
+
+    /// Resets the daily trigger count; called at day start.
+    public void resetDailyCount() {
+<span class="fc" id="L96">        dailyTriggerCount = 0;</span>
+<span class="fc" id="L97">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

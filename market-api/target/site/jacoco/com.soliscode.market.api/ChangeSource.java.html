@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ChangeSource.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-api</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.api</a> &gt; <span class="el_source">ChangeSource.java</span></div><h1>ChangeSource.java</h1><pre class="source lang-java linenums">package com.soliscode.market.api;
+
+/// Origin of a runtime configuration change. Carried on every mutation
+/// command and surfaced to change listeners so consumers can distinguish
+/// admin-driven changes from startup baseline loading.
+<span class="fc" id="L6">public enum ChangeSource {</span>
+
+<span class="fc" id="L8">    /// Admin REST endpoint (`PUT /admin/config/{key}`).</span>
+<span class="fc" id="L9">    REST,</span>
+
+<span class="fc" id="L11">    /// Admin FIX session (admin-CompId authenticated).</span>
+<span class="fc" id="L12">    FIX_ADMIN,</span>
+
+<span class="fc" id="L14">    /// JMX mutation.</span>
+<span class="fc" id="L15">    JMX,</span>
+
+<span class="fc" id="L17">    /// Initial startup baseline applied from the YAML / JDBC source.</span>
+    /// Fired once per process startup to prime caches and listeners.
+<span class="fc" id="L19">    STARTUP_BASELINE,</span>
+
+<span class="fc" id="L21">    /// Replay of a durable command log entry during crash recovery.</span>
+    /// Listeners typically treat this identically to the original source
+    /// (REST etc.) but may choose to suppress audit writes on replay to
+    /// avoid double-recording.
+<span class="fc" id="L25">    REPLAY,</span>
+
+<span class="fc" id="L27">    /// YAML file reload (reserved — not yet wired).</span>
+<span class="fc" id="L28">    YAML_RELOAD</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

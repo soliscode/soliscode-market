@@ -1,0 +1,255 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>MdSbeProperties.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.config</a> &gt; <span class="el_source">MdSbeProperties.java</span></div><h1>MdSbeProperties.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.config;
+
+import java.util.List;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
+
+/// `market.md-sbe.*` configuration tree for the F-037 SBE market-data feed.
+///
+/// Mirrors the [`MdFixProperties`][MdFixProperties] shape — top-level record,
+/// nested records for each property block, `@ConstructorBinding` on every
+/// compact constructor that has a sibling convenience constructor (per
+/// `feedback_record_constructor_binding.md`).
+///
+/// Separate top-level bean from `MarketProperties`: SBE-related config lives
+/// under its own `market.md-sbe.*` namespace so the F-026 `market.market-data.*`
+/// and F-005 `market.sessions.*` namespaces stay untouched.
+@ConfigurationProperties(prefix = &quot;market.md-sbe&quot;)
+public record MdSbeProperties(
+        boolean enabled,
+        DefaultPlugin defaultPlugin,
+        ControlPlane controlPlane) {
+
+    @ConstructorBinding
+<span class="nc" id="L25">    public MdSbeProperties {</span>
+<span class="nc bnc" id="L26" title="All 2 branches missed.">        if (defaultPlugin == null) {</span>
+<span class="nc" id="L27">            defaultPlugin = DefaultPlugin.defaults();</span>
+        }
+<span class="nc bnc" id="L29" title="All 2 branches missed.">        if (controlPlane == null) {</span>
+<span class="nc" id="L30">            controlPlane = ControlPlane.defaults();</span>
+        }
+<span class="nc" id="L32">    }</span>
+
+    public MdSbeProperties() {
+<span class="nc" id="L35">        this(false, DefaultPlugin.defaults(), ControlPlane.defaults());</span>
+<span class="nc" id="L36">    }</span>
+
+    /// In-tree default-plugin block. The flat fields below mirror what
+    /// `MdSbeConfiguration` previously bound via individual `@Value`
+    /// annotations on `market.md-sbe.default-plugin.*`.
+    ///
+    /// @param enabled        master switch for the in-tree `SbeDefaultPlugin`
+    ///                       bean. Deployments shipping a third-party default
+    ///                       plugin set this `false` and rely on `ServiceLoader`.
+    /// @param channels       Aeron channel URIs and stream IDs (live A/B + snapshot)
+    /// @param encode         encode buffer sizing
+    /// @param retransmission live-channel retransmission ring buffer sizing
+    /// @param snapshot       periodic snapshot refresh config and its own
+    ///                       retransmission ring
+    public record DefaultPlugin(
+            boolean enabled,
+            Channels channels,
+            Encode encode,
+            Retransmission retransmission,
+            Snapshot snapshot) {
+
+        @ConstructorBinding
+<span class="nc" id="L58">        public DefaultPlugin {</span>
+<span class="nc bnc" id="L59" title="All 2 branches missed.">            if (channels == null) {</span>
+<span class="nc" id="L60">                channels = Channels.defaults();</span>
+            }
+<span class="nc bnc" id="L62" title="All 2 branches missed.">            if (encode == null) {</span>
+<span class="nc" id="L63">                encode = Encode.defaults();</span>
+            }
+<span class="nc bnc" id="L65" title="All 2 branches missed.">            if (retransmission == null) {</span>
+<span class="nc" id="L66">                retransmission = Retransmission.defaults();</span>
+            }
+<span class="nc bnc" id="L68" title="All 2 branches missed.">            if (snapshot == null) {</span>
+<span class="nc" id="L69">                snapshot = Snapshot.defaults();</span>
+            }
+<span class="nc" id="L71">        }</span>
+
+        public DefaultPlugin() {
+<span class="nc" id="L74">            this(true, Channels.defaults(), Encode.defaults(),</span>
+<span class="nc" id="L75">                    Retransmission.defaults(), Snapshot.defaults());</span>
+<span class="nc" id="L76">        }</span>
+
+        public static DefaultPlugin defaults() {
+<span class="nc" id="L79">            return new DefaultPlugin();</span>
+        }
+
+        /// Aeron channel URIs + stream IDs. Empty-string URIs disable the
+        /// corresponding bean (`live-b`, `snapshot`).
+        public record Channels(
+                String liveA,
+                int liveAStreamId,
+                String liveB,
+                int liveBStreamId,
+                String snapshot,
+                int snapshotStreamId) {
+
+            @ConstructorBinding
+<span class="nc" id="L93">            public Channels {</span>
+<span class="nc bnc" id="L94" title="All 4 branches missed.">                if (liveA == null || liveA.isEmpty()) {</span>
+<span class="nc" id="L95">                    liveA = &quot;aeron:udp?endpoint=239.10.0.1:14001&quot;;</span>
+                }
+<span class="nc bnc" id="L97" title="All 2 branches missed.">                if (liveB == null) {</span>
+<span class="nc" id="L98">                    liveB = &quot;&quot;;</span>
+                }
+<span class="nc bnc" id="L100" title="All 2 branches missed.">                if (snapshot == null) {</span>
+<span class="nc" id="L101">                    snapshot = &quot;&quot;;</span>
+                }
+<span class="nc bnc" id="L103" title="All 2 branches missed.">                if (liveAStreamId == 0) {</span>
+<span class="nc" id="L104">                    liveAStreamId = 1;</span>
+                }
+<span class="nc bnc" id="L106" title="All 2 branches missed.">                if (liveBStreamId == 0) {</span>
+<span class="nc" id="L107">                    liveBStreamId = 2;</span>
+                }
+<span class="nc bnc" id="L109" title="All 2 branches missed.">                if (snapshotStreamId == 0) {</span>
+<span class="nc" id="L110">                    snapshotStreamId = 3;</span>
+                }
+<span class="nc" id="L112">            }</span>
+
+            public Channels() {
+<span class="nc" id="L115">                this(&quot;aeron:udp?endpoint=239.10.0.1:14001&quot;, 1, &quot;&quot;, 2, &quot;&quot;, 3);</span>
+<span class="nc" id="L116">            }</span>
+
+            public static Channels defaults() {
+<span class="nc" id="L119">                return new Channels();</span>
+            }
+        }
+
+        public record Encode(int bufferBytes) {
+            @ConstructorBinding
+<span class="nc" id="L125">            public Encode {</span>
+<span class="nc bnc" id="L126" title="All 2 branches missed.">                if (bufferBytes &lt;= 0) {</span>
+<span class="nc" id="L127">                    bufferBytes = 8192;</span>
+                }
+<span class="nc" id="L129">            }</span>
+
+            public Encode() {
+<span class="nc" id="L132">                this(8192);</span>
+<span class="nc" id="L133">            }</span>
+
+            public static Encode defaults() {
+<span class="nc" id="L136">                return new Encode();</span>
+            }
+        }
+
+        /// Retransmission ring buffer sizing. `bufferEvents &lt;= 0` disables the
+        /// retransmission store bean entirely.
+        public record Retransmission(int bufferEvents, int arenaBytes) {
+            @ConstructorBinding
+<span class="nc" id="L144">            public Retransmission { /* zero values left as-is to allow &quot;disable&quot; semantics */ }</span>
+
+            public Retransmission() {
+<span class="nc" id="L147">                this(100_000, 0);</span>
+<span class="nc" id="L148">            }</span>
+
+            public static Retransmission defaults() {
+<span class="nc" id="L151">                return new Retransmission();</span>
+            }
+        }
+
+        /// Periodic snapshot refresh + its own retransmission ring sizing.
+        public record Snapshot(int refreshIntervalSeconds, Retransmission retransmission) {
+            @ConstructorBinding
+<span class="nc" id="L158">            public Snapshot {</span>
+<span class="nc bnc" id="L159" title="All 2 branches missed.">                if (refreshIntervalSeconds &lt;= 0) {</span>
+<span class="nc" id="L160">                    refreshIntervalSeconds = 30;</span>
+                }
+<span class="nc bnc" id="L162" title="All 2 branches missed.">                if (retransmission == null) {</span>
+<span class="nc" id="L163">                    retransmission = new Retransmission(10_000, 0);</span>
+                }
+<span class="nc" id="L165">            }</span>
+
+            public Snapshot() {
+<span class="nc" id="L168">                this(30, new Retransmission(10_000, 0));</span>
+<span class="nc" id="L169">            }</span>
+
+            public static Snapshot defaults() {
+<span class="nc" id="L172">                return new Snapshot();</span>
+            }
+        }
+    }
+
+    /// Control-plane selection. Default `FIX` selects the in-tree
+    /// `FixControlPlane`. Forward-looking: a future REST-based control plane
+    /// (T-0100 Phase 3) would set this to `REST`.
+    ///
+    /// @param type selector: `FIX`, `REST` (Phase 3), or `NONE` (control plane
+    ///             disabled — bean not registered)
+    /// @param fix FIX-acceptor configuration (T-0101). Only consulted when
+    ///            `type=FIX`.
+    public record ControlPlane(String type, Fix fix) {
+        @ConstructorBinding
+<span class="nc" id="L187">        public ControlPlane {</span>
+<span class="nc bnc" id="L188" title="All 4 branches missed.">            if (type == null || type.isEmpty()) {</span>
+<span class="nc" id="L189">                type = &quot;FIX&quot;;</span>
+            }
+<span class="nc bnc" id="L191" title="All 2 branches missed.">            if (fix == null) {</span>
+<span class="nc" id="L192">                fix = Fix.defaults();</span>
+            }
+<span class="nc" id="L194">        }</span>
+
+        public ControlPlane() {
+<span class="nc" id="L197">            this(&quot;FIX&quot;, Fix.defaults());</span>
+<span class="nc" id="L198">        }</span>
+
+        public static ControlPlane defaults() {
+<span class="nc" id="L201">            return new ControlPlane();</span>
+        }
+
+        /// FIX-acceptor settings for the in-tree
+        /// `MdSbeFixControlPlaneAcceptor` (T-0101).
+        ///
+        /// @param port TCP listen port for the SBE control-plane FIX
+        ///             acceptor. Default 9580 per
+        ///             `docs/system-design/features/037-sbe-market-data-feed/design.md §9`.
+        /// @param retransmissionPort venue-wide retransmission TCP port
+        ///                            advertised in subscribe-accept
+        ///                            replies via custom tag 10004. Zero
+        ///                            means &quot;not advertised&quot; and the tag
+        ///                            is omitted from the reply.
+        /// @param sessions configured FIX session pairs the acceptor
+        ///                 expects (one entry per anticipated client
+        ///                 CompID + venue acceptor CompID pair)
+        public record Fix(int port, int retransmissionPort, List&lt;Session&gt; sessions) {
+            @ConstructorBinding
+<span class="nc" id="L220">            public Fix {</span>
+<span class="nc bnc" id="L221" title="All 2 branches missed.">                if (port &lt;= 0) {</span>
+<span class="nc" id="L222">                    port = 9580;</span>
+                }
+<span class="nc bnc" id="L224" title="All 2 branches missed.">                if (sessions == null) {</span>
+<span class="nc" id="L225">                    sessions = List.of();</span>
+                }
+<span class="nc" id="L227">            }</span>
+
+            public Fix() {
+<span class="nc" id="L230">                this(9580, 0, List.of());</span>
+<span class="nc" id="L231">            }</span>
+
+            public static Fix defaults() {
+<span class="nc" id="L234">                return new Fix();</span>
+            }
+        }
+
+        /// A configured FIX session pair for the SBE control-plane acceptor.
+        ///
+        /// @param senderCompId the venue (acceptor) CompID
+        /// @param targetCompId the client CompID
+        public record Session(String senderCompId, String targetCompId) {
+            @ConstructorBinding
+<span class="nc" id="L244">            public Session {</span>
+<span class="nc bnc" id="L245" title="All 2 branches missed.">                if (senderCompId == null) {</span>
+<span class="nc" id="L246">                    senderCompId = &quot;&quot;;</span>
+                }
+<span class="nc bnc" id="L248" title="All 2 branches missed.">                if (targetCompId == null) {</span>
+<span class="nc" id="L249">                    targetCompId = &quot;&quot;;</span>
+                }
+<span class="nc" id="L251">            }</span>
+        }
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

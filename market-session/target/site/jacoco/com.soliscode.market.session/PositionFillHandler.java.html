@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>PositionFillHandler.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">PositionFillHandler.java</span></div><h1>PositionFillHandler.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import com.soliscode.market.api.MatchingEvent;
+
+/// Updates `PositionStore` and `DailyVolumeStore` on every fill
+/// event (partial or full).
+///
+/// Invoked from `SessionResponsePoller.routeToSession` on the single
+/// response-poller thread, after the event has been routed to the owning
+/// `SessionHandler`. This placement matches the
+/// `ExposureReleaseHandler` and `TradePairingCoordinator` patterns.
+///
+/// Unlike `ExposureReleaseHandler` which fires only on terminal
+/// events, this handler fires on every fill (ExecType=1 PartialFill and
+/// ExecType=2 Fill) because positions and daily volumes accumulate
+/// incrementally.
+///
+/// Thread safety: NOT thread-safe. Called exclusively from the poller thread.
+public final class PositionFillHandler {
+
+    private final PositionStore positionStore;
+    private final DailyVolumeStore dailyVolumeStore;
+    private final OrderContextStore orderContextStore;
+
+    /// Creates a fill handler wired to the given stores.
+    ///
+    /// @param positionStoreArg the position store to update
+    /// @param dailyVolumeStoreArg the daily volume store to update
+    /// @param orderContextStoreArg the order context store for lookups
+    public PositionFillHandler(
+            final PositionStore positionStoreArg,
+            final DailyVolumeStore dailyVolumeStoreArg,
+<span class="fc" id="L33">            final OrderContextStore orderContextStoreArg) {</span>
+<span class="fc" id="L34">        this.positionStore = positionStoreArg;</span>
+<span class="fc" id="L35">        this.dailyVolumeStore = dailyVolumeStoreArg;</span>
+<span class="fc" id="L36">        this.orderContextStore = orderContextStoreArg;</span>
+<span class="fc" id="L37">    }</span>
+
+    /// Called for every `MatchingEvent` drained from the matching
+    /// outbound transport. Only fill events update the stores.
+    ///
+    /// @param event the matching event to process
+    public void onEvent(final MatchingEvent event) {
+<span class="fc" id="L44">        int execType = event.execType();</span>
+        // ExecType: 1=PartialFill, 2=Fill
+<span class="fc bfc" id="L46" title="All 4 branches covered.">        if (execType != 1 &amp;&amp; execType != 2) {</span>
+<span class="fc" id="L47">            return;</span>
+        }
+
+<span class="fc" id="L50">        MutableOrderContext ctx = orderContextStore.get(event.orderId());</span>
+<span class="fc bfc" id="L51" title="All 2 branches covered.">        if (ctx == null) {</span>
+<span class="fc" id="L52">            return;</span>
+        }
+
+<span class="fc" id="L55">        long fillQty = event.fillQuantity();</span>
+<span class="fc" id="L56">        long fillNotional = fillQty * event.fillPrice();</span>
+<span class="fc" id="L57">        int accountId = ctx.accountId();</span>
+<span class="fc" id="L58">        int instrumentId = ctx.instrumentId();</span>
+<span class="fc" id="L59">        int side = ctx.side();</span>
+
+<span class="fc" id="L61">        positionStore.onFill(accountId, instrumentId, side, fillQty);</span>
+<span class="fc" id="L62">        dailyVolumeStore.onFill(accountId, instrumentId, fillQty, fillNotional);</span>
+<span class="fc" id="L63">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

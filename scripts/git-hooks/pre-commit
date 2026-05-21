@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Pre-commit gate: run checkstyle + compile on the maven modules that own any
+# staged .java files. Fails the commit on any violation. Matches the
+# CLAUDE.md "Static-Analysis Gates — Definition of Done" section.
+#
+# Install: `./scripts/install-git-hooks.sh` (or symlink this file to
+# `.git/hooks/pre-commit` manually).
+#
+# Bypass (use sparingly, e.g. WIP-on-branch): `git commit --no-verify`.
+# Never bypass on `main`.
+
+set -euo pipefail
+
+# Resolve repo root regardless of where the hook is invoked from.
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+# Collect staged Java files (Added / Copied / Modified / Renamed).
+mapfile -t staged_java < <(git diff --cached --name-only --diff-filter=ACMR -- '*.java')
+
+if [[ ${#staged_java[@]} -eq 0 ]]; then
+    # No Java in this commit — nothing to gate.
+    exit 0
+fi
+
+# Find each file's owning maven module by walking upward to the nearest
+# pom.xml that is NOT the parent pom (i.e. has its own <artifactId> distinct
+# from the root). The root pom lives at $repo_root/pom.xml.
+declare -A modules=()
+for f in "${staged_java[@]}"; do
+    dir="$(dirname "$f")"
+    while [[ "$dir" != "." && "$dir" != "$repo_root" ]]; do
+        if [[ -f "$dir/pom.xml" && "$dir/pom.xml" != "pom.xml" ]]; then
+            modules["$dir"]=1
+            break
+        fi
+        parent="$(dirname "$dir")"
+        if [[ "$parent" == "$dir" ]]; then
+            break
+        fi
+        dir="$parent"
+    done
+done
+
+if [[ ${#modules[@]} -eq 0 ]]; then
+    echo "pre-commit: staged Java files but could not resolve owning maven module — skipping gate." >&2
+    exit 0
+fi
+
+# `mvn -pl` wants a comma-separated list of module paths (relative to repo
+# root). `-am` ensures upstream modules also build so cross-module compile
+# errors surface.
+module_list="$(IFS=,; echo "${!modules[*]}")"
+
+echo "pre-commit: gating modules: $module_list"
+
+# Run validate (checkstyle) + compile + test-compile.
+# - Skip surefire so this stays fast.
+# - Skip jacoco coverage check (only meaningful at verify).
+# - Do NOT skip checkstyle. Do NOT lower errorprone severity. Those flags
+#   are explicitly prohibited by CLAUDE.md's static-analysis policy.
+if ! mvn -q -pl "$module_list" -am \
+        -DskipTests \
+        -Djacoco.check.skip=true \
+        validate compile test-compile; then
+    cat >&2 <<'EOF'
+
+pre-commit: BLOCKED — static-analysis or compile failures in staged modules.
+
+Fix the violations above and re-stage. Do not pass `-Dcheckstyle.skip=true`,
+`-Derrorprone.severity=WARN`, or `-Dmaven.test.skip=true` to make the gate
+pass — see CLAUDE.md "Static-Analysis Gates — Definition of Done".
+
+If you genuinely need to commit despite a failure (WIP branch, mid-refactor),
+use `git commit --no-verify` and explain why in the commit message. Never
+bypass on `main`.
+EOF
+    exit 1
+fi
+
+echo "pre-commit: OK"

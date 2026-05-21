@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RingBufferRetransmissionStore.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-marketdata</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.marketdata.sbe</a> &gt; <span class="el_source">RingBufferRetransmissionStore.java</span></div><h1>RingBufferRetransmissionStore.java</h1><pre class="source lang-java linenums">package com.soliscode.market.marketdata.sbe;
+
+import java.util.concurrent.atomic.AtomicLongArray;
+
+import org.agrona.DirectBuffer;
+import org.agrona.MutableDirectBuffer;
+import org.agrona.concurrent.UnsafeBuffer;
+
+/// Lock-free single-producer-multi-consumer (SPSC for Phase 1 — one
+/// retransmission service thread; trivially extends to SPMC since each
+/// consumer's read is independent) ring buffer for retaining recently-
+/// published market-data event bytes. Used by the F-037 TCP
+/// retransmission service (N4) to answer gap-fill requests.
+///
+/// **Hot-path append (matching thread).** Each `append(seqNum, buffer,
+/// length)` call:
+///   1. Computes slot index = `seqNum mod slotCount`.
+///   2. Copies bytes into a shared byte arena (large pre-allocated
+///      buffer). If the bytes would cross the arena end, the writer
+///      first jumps `arenaPosition` to 0 (small bounded waste; avoids
+///      slicing messages across the wrap).
+///   3. Writes the per-slot metadata: arena offset + length (plain
+///      writes — protected by the seqNum's release-store happens-before).
+///   4. Volatile-stores the slot's seqNum (release semantics).
+///   5. Volatile-stores the global `writeHead` (advancement watermark
+///      for readers; lets them distinguish &quot;future&quot; from &quot;aged out&quot;).
+///
+/// No allocation on the hot path. The arena + slot arrays are sized at
+/// construction; everything else is intrinsic types.
+///
+/// **Reader thread** (`read(seqNum, dst) -&gt; ReadResult`):
+///   1. Volatile-loads the slot's seqNum (acquire). If `seqNum`
+///      doesn't match the request, return either `Future` (request is
+///      ahead of `writeHead`) or `AgedOut`.
+///   2. Loads slot metadata (offset + length) — these are guaranteed
+///      visible by the acquire load.
+///   3. Copies bytes from the arena to `dst`.
+///   4. Re-loads the slot's seqNum to detect concurrent overwrite by
+///      the writer (the sequence-lock pattern). If it changed, retry
+///      up to a small budget before reporting `AgedOut`.
+///
+/// **Memory layout (defaults).** 100 000 slots × (8 + 4 + 8) = ~2 MB
+/// for the slot arrays; 100 000 × 256 bytes = ~25 MB for the arena;
+/// total ~27 MB. Configurable via the constructor.
+///
+/// **Limitations.**
+///   - Max per-message size must be ≤ arena size; very large messages
+///     can starve the wrap-jump path. We document the constraint and
+///     fail-fast on `append` if `length &gt; arena.capacity / 2`.
+///   - Concurrent writers are NOT supported — the design assumes a
+///     single matching dispatch thread emits in seqNum order.
+///   - SeqNums must be appended in monotonically-increasing order.
+///     The writer does not enforce this; out-of-order appends would
+///     break the `writeHead` watermark + reader semantics.
+public final class RingBufferRetransmissionStore {
+
+    private static final int RETRY_LIMIT = 8;
+
+    private final int slotCount;
+    private final int arenaCapacity;
+    private final AtomicLongArray slotSeqNums;
+    private final long[] slotOffsets;
+    private final int[] slotLengths;
+    private final UnsafeBuffer arena;
+    private volatile long writeHead;
+    private int arenaPosition;
+
+    /// Constructs a store with the supplied capacities.
+    ///
+    /// @param slotCountArg number of seqNum slots (default 100 000)
+    /// @param arenaCapacityArg byte arena size (default slotCount × 256)
+    public RingBufferRetransmissionStore(final int slotCountArg,
+<span class="fc" id="L73">                                          final int arenaCapacityArg) {</span>
+<span class="pc bpc" id="L74" title="1 of 2 branches missed.">        if (slotCountArg &lt;= 0) {</span>
+<span class="nc" id="L75">            throw new IllegalArgumentException(&quot;slotCount must be &gt; 0&quot;);</span>
+        }
+<span class="pc bpc" id="L77" title="1 of 2 branches missed.">        if (arenaCapacityArg &lt;= 0) {</span>
+<span class="nc" id="L78">            throw new IllegalArgumentException(&quot;arenaCapacity must be &gt; 0&quot;);</span>
+        }
+<span class="fc" id="L80">        this.slotCount = slotCountArg;</span>
+<span class="fc" id="L81">        this.arenaCapacity = arenaCapacityArg;</span>
+<span class="fc" id="L82">        this.slotSeqNums = new AtomicLongArray(slotCount);</span>
+<span class="fc" id="L83">        this.slotOffsets = new long[slotCount];</span>
+<span class="fc" id="L84">        this.slotLengths = new int[slotCount];</span>
+<span class="fc" id="L85">        this.arena = new UnsafeBuffer(new byte[arenaCapacity]);</span>
+<span class="fc" id="L86">        this.writeHead = 0;</span>
+<span class="fc" id="L87">        this.arenaPosition = 0;</span>
+<span class="fc" id="L88">    }</span>
+
+    /// Convenience constructor with a sensible default arena size
+    /// (slotCount × 256 bytes — fits a typical SBE message + headroom).
+    ///
+    /// @param slotCountArg number of seqNum slots
+    public RingBufferRetransmissionStore(final int slotCountArg) {
+<span class="nc" id="L95">        this(slotCountArg, slotCountArg * 256);</span>
+<span class="nc" id="L96">    }</span>
+
+    /// Appends the bytes for a published message. Single-writer; called
+    /// from the matching dispatch thread.
+    ///
+    /// @param seqNum monotonically increasing per-channel seqNum
+    /// @param src source buffer
+    /// @param offset start offset within src
+    /// @param length number of bytes (must be ≤ arenaCapacity / 2)
+    /// @throws IllegalArgumentException if length is invalid
+    public void append(final long seqNum,
+                        final DirectBuffer src, final int offset, final int length) {
+<span class="fc bfc" id="L108" title="All 2 branches covered.">        if (length &lt;= 0) {</span>
+<span class="fc" id="L109">            throw new IllegalArgumentException(&quot;length must be &gt; 0&quot;);</span>
+        }
+<span class="fc bfc" id="L111" title="All 2 branches covered.">        if (length &gt; arenaCapacity / 2) {</span>
+<span class="fc" id="L112">            throw new IllegalArgumentException(</span>
+                    &quot;message length &quot; + length + &quot; exceeds arena half-capacity &quot;
+                    + (arenaCapacity / 2)
+                    + &quot;; increase market.md-sbe.default-plugin.retransmission.arena-bytes&quot;);
+        }
+        // Jump arena head forward (potentially wrapping) so the message
+        // fits contiguously. The wasted bytes at the end are bounded by
+        // the largest message size.
+<span class="fc bfc" id="L120" title="All 2 branches covered.">        if (arenaPosition + length &gt; arenaCapacity) {</span>
+<span class="fc" id="L121">            arenaPosition = 0;</span>
+        }
+<span class="fc" id="L123">        int writeOffset = arenaPosition;</span>
+<span class="fc" id="L124">        arena.putBytes(writeOffset, src, offset, length);</span>
+<span class="fc" id="L125">        arenaPosition += length;</span>
+
+<span class="fc" id="L127">        int slotIdx = (int) Math.floorMod(seqNum, (long) slotCount);</span>
+        // Write metadata FIRST (plain stores); slot.seqNum's release
+        // store at the end publishes them with acquire-load visibility
+        // on the reader side.
+<span class="fc" id="L131">        slotOffsets[slotIdx] = writeOffset;</span>
+<span class="fc" id="L132">        slotLengths[slotIdx] = length;</span>
+<span class="fc" id="L133">        slotSeqNums.lazySet(slotIdx, seqNum);    // release-style store</span>
+
+        // Publish the writeHead watermark. Volatile store so readers
+        // distinguish &quot;future&quot; from &quot;aged out&quot;.
+<span class="pc bpc" id="L137" title="1 of 2 branches missed.">        if (seqNum &gt; writeHead) {</span>
+<span class="fc" id="L138">            writeHead = seqNum;</span>
+        }
+<span class="fc" id="L140">    }</span>
+
+    /// Reads the bytes for the supplied seqNum into `dst`. Called from
+    /// the retransmission service thread.
+    ///
+    /// @param seqNum the requested seqNum
+    /// @param dst destination buffer; must be ≥ message length
+    /// @return result indicating success / future / aged-out
+    public ReadResult read(final long seqNum, final MutableDirectBuffer dst) {
+<span class="fc bfc" id="L149" title="All 2 branches covered.">        if (seqNum &gt; writeHead) {</span>
+<span class="fc" id="L150">            return new Future();</span>
+        }
+<span class="fc" id="L152">        int slotIdx = (int) Math.floorMod(seqNum, (long) slotCount);</span>
+        // Sequence-lock retry loop: under SPSC the writer can overwrite
+        // the slot while we're reading the arena bytes. Bounded retry;
+        // if we lose enough times in a row, the seqNum is presumably
+        // about to age out and we report AgedOut.
+<span class="pc bpc" id="L157" title="1 of 2 branches missed.">        for (int attempt = 0; attempt &lt; RETRY_LIMIT; attempt++) {</span>
+<span class="fc" id="L158">            long seqBefore = slotSeqNums.get(slotIdx);    // acquire-style load</span>
+<span class="fc bfc" id="L159" title="All 2 branches covered.">            if (seqBefore != seqNum) {</span>
+                // Slot holds a different seqNum: either it was never
+                // populated with this seqNum (the slot's current
+                // seqNum is older — store hasn't wrapped to this
+                // seqNum yet, but writeHead already passed → aged out),
+                // or it was overwritten by a later wrap.
+<span class="fc" id="L165">                return new AgedOut();</span>
+            }
+<span class="fc" id="L167">            int len = slotLengths[slotIdx];</span>
+<span class="fc" id="L168">            long offset = slotOffsets[slotIdx];</span>
+<span class="fc" id="L169">            arena.getBytes((int) offset, dst, 0, len);</span>
+<span class="fc" id="L170">            long seqAfter = slotSeqNums.get(slotIdx);</span>
+<span class="pc bpc" id="L171" title="1 of 2 branches missed.">            if (seqAfter == seqBefore) {</span>
+<span class="fc" id="L172">                return new Ok(len);</span>
+            }
+            // Concurrent overwrite during the read; retry.
+        }
+<span class="nc" id="L176">        return new AgedOut();</span>
+    }
+
+    /// Returns the current write-head seqNum (latest seqNum appended,
+    /// or 0 if empty).
+    public long writeHead() {
+<span class="fc" id="L182">        return writeHead;</span>
+    }
+
+    /// Returns the slot count.
+    public int slotCount() {
+<span class="nc" id="L187">        return slotCount;</span>
+    }
+
+    /// Returns the arena capacity in bytes.
+    public int arenaCapacity() {
+<span class="nc" id="L192">        return arenaCapacity;</span>
+    }
+
+    /// Result of a {@link #read} call. Sealed so callers must handle
+    /// each outcome explicitly.
+    public sealed interface ReadResult permits Ok, Future, AgedOut { }
+
+    /// Successful read; `length` bytes have been copied to the caller's
+    /// destination buffer.
+<span class="fc" id="L201">    public record Ok(int length) implements ReadResult { }</span>
+
+    /// The requested seqNum has not been appended yet (subscriber is
+    /// ahead of the writer's current position).
+<span class="fc" id="L205">    public record Future() implements ReadResult { }</span>
+
+    /// The requested seqNum was appended once but has since aged out
+    /// of the ring (overwritten by a later wrap). Subscriber must
+    /// fall back to the snapshot refresh feed.
+<span class="fc" id="L210">    public record AgedOut() implements ReadResult { }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

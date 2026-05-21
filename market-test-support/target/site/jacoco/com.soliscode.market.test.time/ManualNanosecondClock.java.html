@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ManualNanosecondClock.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-test-support</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.test.time</a> &gt; <span class="el_source">ManualNanosecondClock.java</span></div><h1>ManualNanosecondClock.java</h1><pre class="source lang-java linenums">package com.soliscode.market.test.time;
+
+import com.soliscode.market.api.NanosecondClock;
+
+/// Deterministic nanosecond clock for integration tests.
+///
+/// Allows tests to set and advance nanosecond time without relying on
+/// `System.nanoTime()`. Useful for verifying timestamp ordering
+/// in audit trails and matching event sequences.
+///
+/// Thread safety: uses a volatile field. Safe to call from any thread
+/// but typically called from the test thread only.
+public final class ManualNanosecondClock implements NanosecondClock {
+
+    private volatile long nanos;
+
+    /// Creates a ManualNanosecondClock starting at the given nanosecond value.
+    ///
+    /// @param startNanos the initial nanosecond value
+<span class="fc" id="L20">    public ManualNanosecondClock(final long startNanos) {</span>
+<span class="fc" id="L21">        this.nanos = startNanos;</span>
+<span class="fc" id="L22">    }</span>
+
+    /// Creates a ManualNanosecondClock starting at 0.
+    public ManualNanosecondClock() {
+<span class="fc" id="L26">        this(0L);</span>
+<span class="fc" id="L27">    }</span>
+
+    /// Sets the current nanosecond value.
+    ///
+    /// @param value the new nanosecond value
+    public void setNanos(final long value) {
+<span class="fc" id="L33">        this.nanos = value;</span>
+<span class="fc" id="L34">    }</span>
+
+    /// Advances the clock by the given number of nanoseconds.
+    ///
+    /// @param deltaNanos the number of nanoseconds to advance
+    public void advanceNanos(final long deltaNanos) {
+<span class="fc" id="L40">        this.nanos += deltaNanos;</span>
+<span class="fc" id="L41">    }</span>
+
+    /// Advances the clock by the given number of milliseconds.
+    ///
+    /// @param deltaMillis the number of milliseconds to advance
+    public void advanceMillis(final long deltaMillis) {
+<span class="fc" id="L47">        this.nanos += deltaMillis * 1_000_000L;</span>
+<span class="fc" id="L48">    }</span>
+
+    @Override
+    public long nanoTime() {
+<span class="fc" id="L52">        return nanos;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

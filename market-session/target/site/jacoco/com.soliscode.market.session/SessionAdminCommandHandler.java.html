@@ -1,0 +1,239 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SessionAdminCommandHandler.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-session</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.session</a> &gt; <span class="el_source">SessionAdminCommandHandler.java</span></div><h1>SessionAdminCommandHandler.java</h1><pre class="source lang-java linenums">package com.soliscode.market.session;
+
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.AdminCommand;
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.AdminResponse;
+import com.soliscode.market.api.AdminResponseStatus;
+import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.MembershipService;
+import com.soliscode.market.api.Principal;
+
+/// Implements [com.soliscode.market.api.AdminCommandHandler] for the session process.
+///
+/// Handles admin commands directed to the session layer via `AdminTransport`. In Topology A,
+/// wired as the target of an `InProcessAdminTransport`. In Topology B/C,
+/// `AdminCommandListener` calls `.handle(AdminCommand)` on its dedicated thread.
+///
+/// Thread safety: `.handle` is called from the admin command listener thread. All reads of
+/// normally session-thread-only state (e.g. `OrderContextStore`) use snapshot methods.
+public final class SessionAdminCommandHandler implements com.soliscode.market.api.AdminCommandHandler {
+
+<span class="fc" id="L30">    private static final Logger log = LoggerFactory.getLogger(SessionAdminCommandHandler.class);</span>
+
+    /// Principal used when an admin FIX `SUSPEND_PARTICIPANT` command
+    /// translates to a `MembershipService.suspendFirm(...)` call. The
+    /// admin-FIX protocol doesn't carry a named principal today, so
+    /// suspensions issued over FIX are attributed to the SYSTEM principal
+    /// for audit. REST-issued suspensions carry their own principal
+    /// through the admin REST controller (Phase 3b.2).
+<span class="fc" id="L38">    private static final Principal ADMIN_FIX_PRINCIPAL = Principal.SYSTEM;</span>
+
+    private final MembershipService membershipService;
+    private final SessionRegistry sessionRegistry;
+    private final OrderContextStore orderContextStore;
+    @SuppressWarnings(&quot;UnusedVariable&quot;) // wired for future async kill-switch notifications
+    private final KillSwitchNotifier killSwitchNotifier;
+    /// sessionId -&gt; SessionRateLimitContext; maintained by MarketAcceptor.
+    private final Map&lt;Integer, SessionRateLimitContext&gt; sessionRateLimitContexts;
+
+    /// Creates a handler wired to the given session-layer
+    /// registries.
+    ///
+    /// @param membershipServiceArg firm / account entity registry; used for
+    ///        firm-level suspension (replaces the Phase-1 CompID-keyed
+    ///        `ParticipantSuspensionRegistry`)
+    /// @param sessionRegistryArg session metadata
+    /// @param orderContextStoreArg order context store
+    /// @param killSwitchNotifierArg kill-switch notifier
+    /// @param sessionRateLimitContextsArg per-session rate contexts
+    public SessionAdminCommandHandler(
+            final MembershipService membershipServiceArg,
+            final SessionRegistry sessionRegistryArg,
+            final OrderContextStore orderContextStoreArg,
+            final KillSwitchNotifier killSwitchNotifierArg,
+<span class="fc" id="L63">            final Map&lt;Integer, SessionRateLimitContext&gt; sessionRateLimitContextsArg) {</span>
+<span class="fc" id="L64">        this.membershipService = membershipServiceArg;</span>
+<span class="fc" id="L65">        this.sessionRegistry = sessionRegistryArg;</span>
+<span class="fc" id="L66">        this.orderContextStore = orderContextStoreArg;</span>
+<span class="fc" id="L67">        this.killSwitchNotifier = killSwitchNotifierArg;</span>
+<span class="fc" id="L68">        this.sessionRateLimitContexts = sessionRateLimitContextsArg;</span>
+<span class="fc" id="L69">    }</span>
+
+    @Override
+    public AdminResponse handle(final AdminCommand command) {
+<span class="fc" id="L73">        int type = command.commandType();</span>
+        try {
+<span class="fc" id="L75">            return dispatch(type, command);</span>
+<span class="fc" id="L76">        } catch (Exception e) {</span>
+<span class="fc" id="L77">            log.error(&quot;SessionAdminCommandHandler error for type={}&quot;, type, e);</span>
+<span class="fc" id="L78">            return response(AdminResponseStatus.ERROR.wireValue(), command.correlationId(),</span>
+<span class="fc" id="L79">                    &quot;Internal error: &quot; + e.getMessage());</span>
+        }
+    }
+
+    // --- private dispatch ---
+
+    private AdminResponse dispatch(final int type, final AdminCommand command) {
+<span class="fc bfc" id="L86" title="All 2 branches covered.">        if (type == AdminCommandType.SUSPEND_PARTICIPANT.wireValue()) {</span>
+<span class="fc" id="L87">            return handleSuspendParticipant(command);</span>
+<span class="fc bfc" id="L88" title="All 2 branches covered.">        } else if (type == AdminCommandType.UNSUSPEND_PARTICIPANT.wireValue()) {</span>
+<span class="fc" id="L89">            return handleUnsuspendParticipant(command);</span>
+<span class="fc bfc" id="L90" title="All 2 branches covered.">        } else if (type == AdminCommandType.QUERY_ALL_SESSIONS.wireValue()) {</span>
+<span class="fc" id="L91">            return handleQueryAllSessions(command);</span>
+<span class="fc bfc" id="L92" title="All 2 branches covered.">        } else if (type == AdminCommandType.QUERY_SESSION_DETAIL.wireValue()) {</span>
+<span class="fc" id="L93">            return handleQuerySessionDetail(command);</span>
+<span class="fc bfc" id="L94" title="All 2 branches covered.">        } else if (type == AdminCommandType.QUERY_PARTICIPANT.wireValue()) {</span>
+<span class="fc" id="L95">            return handleQueryParticipant(command);</span>
+<span class="fc bfc" id="L96" title="All 2 branches covered.">        } else if (type == AdminCommandType.QUERY_SYSTEM_HEALTH.wireValue()) {</span>
+<span class="fc" id="L97">            return handleQuerySystemHealth(command);</span>
+        }
+<span class="fc" id="L99">        return response(AdminResponseStatus.NOT_FOUND.wireValue(), command.correlationId(),</span>
+                &quot;Command type &quot; + type + &quot; not handled&quot;);
+    }
+
+    private AdminResponse handleSuspendParticipant(final AdminCommand command) {
+<span class="fc" id="L104">        int sessionId = command.sessionId();</span>
+<span class="fc" id="L105">        SessionRegistry.SessionInfo info = sessionRegistry.getBySessionId(sessionId);</span>
+<span class="fc bfc" id="L106" title="All 2 branches covered.">        if (info == null) {</span>
+<span class="fc" id="L107">            return response(AdminResponseStatus.NOT_FOUND.wireValue(), command.correlationId(),</span>
+                    &quot;Session &quot; + sessionId + &quot; not found&quot;);
+        }
+        /// Phase 3b: suspension moves from the CompID-keyed
+        /// `ParticipantSuspensionRegistry` to firm-level via
+        /// `MembershipService.suspendFirm(firmId)`. If the session has
+        /// no firm (firmId=0), the admin command is a no-op and we
+        /// return NOT_FOUND so the operator sees the configuration issue.
+<span class="fc" id="L115">        int firmId = info.firmId();</span>
+<span class="fc bfc" id="L116" title="All 2 branches covered.">        if (firmId == 0) {</span>
+<span class="fc" id="L117">            return response(AdminResponseStatus.NOT_FOUND.wireValue(), command.correlationId(),</span>
+                    &quot;Session &quot; + sessionId + &quot; has no firm mapping; cannot suspend&quot;);
+        }
+<span class="fc" id="L120">        return await(membershipService.suspendFirm(firmId, ADMIN_FIX_PRINCIPAL,</span>
+                &quot;admin-fix SUSPEND_PARTICIPANT sessionId=&quot; + sessionId),
+<span class="fc" id="L122">                command.correlationId(),</span>
+                &quot;Firm &quot; + firmId + &quot; suspended (sessionId=&quot; + sessionId + &quot;)&quot;);
+    }
+
+    private AdminResponse handleUnsuspendParticipant(final AdminCommand command) {
+<span class="fc" id="L127">        int sessionId = command.sessionId();</span>
+<span class="fc" id="L128">        SessionRegistry.SessionInfo info = sessionRegistry.getBySessionId(sessionId);</span>
+<span class="pc bpc" id="L129" title="1 of 2 branches missed.">        if (info == null) {</span>
+<span class="nc" id="L130">            return response(AdminResponseStatus.NOT_FOUND.wireValue(), command.correlationId(),</span>
+                    &quot;Session &quot; + sessionId + &quot; not found&quot;);
+        }
+<span class="fc" id="L133">        int firmId = info.firmId();</span>
+<span class="pc bpc" id="L134" title="1 of 2 branches missed.">        if (firmId == 0) {</span>
+<span class="nc" id="L135">            return response(AdminResponseStatus.NOT_FOUND.wireValue(), command.correlationId(),</span>
+                    &quot;Session &quot; + sessionId + &quot; has no firm mapping; cannot resume&quot;);
+        }
+<span class="fc" id="L138">        return await(membershipService.resumeFirm(firmId, ADMIN_FIX_PRINCIPAL,</span>
+                &quot;admin-fix UNSUSPEND_PARTICIPANT sessionId=&quot; + sessionId),
+<span class="fc" id="L140">                command.correlationId(),</span>
+                &quot;Firm &quot; + firmId + &quot; resumed (sessionId=&quot; + sessionId + &quot;)&quot;);
+    }
+
+    private AdminResponse handleQueryAllSessions(final AdminCommand command) {
+<span class="fc" id="L145">        long suspendedCount = membershipService.allFirms().stream()</span>
+<span class="fc" id="L146">                .filter(Firm::suspended)</span>
+<span class="fc" id="L147">                .count();</span>
+<span class="fc" id="L148">        StringBuilder json = new StringBuilder(&quot;{\&quot;sessions\&quot;:[&quot;);</span>
+        // Simplified: real implementation iterates active sessions from MarketAcceptor
+<span class="fc" id="L150">        json.append(&quot;],\&quot;suspendedFirmCount\&quot;:&quot;).append(suspendedCount).append(&quot;}&quot;);</span>
+<span class="fc" id="L151">        return ok(command.correlationId(), json.toString());</span>
+    }
+
+    private AdminResponse handleQuerySessionDetail(final AdminCommand command) {
+<span class="fc" id="L155">        int sessionId = command.sessionId();</span>
+<span class="fc" id="L156">        int openOrders = orderContextStore.snapshotOpenOrderCount(sessionId);</span>
+<span class="fc" id="L157">        SessionRateLimitContext rateLimitCtx = sessionRateLimitContexts.get(sessionId);</span>
+<span class="fc" id="L158">        double utilization = -1.0;</span>
+<span class="fc" id="L159">        double otrRatio = -1.0;</span>
+<span class="pc bpc" id="L160" title="1 of 2 branches missed.">        if (rateLimitCtx != null) {</span>
+<span class="nc bnc" id="L161" title="All 2 branches missed.">            if (rateLimitCtx.tokenBucket()</span>
+                    != null) {
+<span class="nc" id="L163">                utilization = rateLimitCtx.tokenBucket().utilizationPct();</span>
+            }
+<span class="nc bnc" id="L165" title="All 2 branches missed.">            if (rateLimitCtx.otrMonitor()</span>
+                    != null) {
+<span class="nc" id="L167">                otrRatio = rateLimitCtx.otrMonitor().currentRatio();</span>
+            }
+        }
+<span class="fc" id="L170">        String payload = &quot;{\&quot;sessionId\&quot;:&quot; + sessionId</span>
+                + &quot;,\&quot;openOrders\&quot;:&quot; + openOrders
+<span class="fc" id="L172">                + &quot;,\&quot;rateLimitUtilizationPct\&quot;:&quot; + String.format(&quot;%.2f&quot;, utilization)</span>
+<span class="pc bpc" id="L173" title="1 of 2 branches missed.">                + &quot;,\&quot;otrRatio\&quot;:&quot; + (Double.isInfinite(otrRatio) ? &quot;\&quot;Infinity\&quot;&quot; : String.format(&quot;%.4f&quot;, otrRatio))</span>
+                + &quot;}&quot;;
+<span class="fc" id="L175">        return ok(command.correlationId(), payload);</span>
+    }
+
+    private AdminResponse handleQueryParticipant(final AdminCommand command) {
+<span class="fc" id="L179">        int sessionId = command.sessionId();</span>
+<span class="fc" id="L180">        SessionRegistry.SessionInfo info = sessionRegistry.getBySessionId(sessionId);</span>
+<span class="fc bfc" id="L181" title="All 2 branches covered.">        if (info == null) {</span>
+<span class="fc" id="L182">            return response(AdminResponseStatus.NOT_FOUND.wireValue(), command.correlationId(),</span>
+                    &quot;Participant not found for sessionId=&quot; + sessionId);
+        }
+<span class="fc" id="L185">        String participantCompId = info.targetCompId();</span>
+<span class="fc" id="L186">        int firmId = info.firmId();</span>
+<span class="pc bpc" id="L187" title="1 of 2 branches missed.">        boolean suspended = firmId != 0</span>
+<span class="pc bpc" id="L188" title="1 of 2 branches missed.">                &amp;&amp; membershipService.findFirm(firmId).map(Firm::suspended).orElse(false);</span>
+<span class="fc" id="L189">        String payload = &quot;{\&quot;senderCompId\&quot;:\&quot;&quot; + participantCompId</span>
+                + &quot;\&quot;,\&quot;firmId\&quot;:&quot; + firmId
+<span class="fc" id="L191">                + &quot;,\&quot;sessionType\&quot;:\&quot;&quot; + info.sessionType()</span>
+                + &quot;\&quot;,\&quot;suspended\&quot;:&quot; + suspended + &quot;}&quot;;
+<span class="fc" id="L193">        return ok(command.correlationId(), payload);</span>
+    }
+
+    private AdminResponse handleQuerySystemHealth(final AdminCommand command) {
+<span class="fc" id="L197">        long suspendedFirms = membershipService.allFirms().stream()</span>
+<span class="fc" id="L198">                .filter(Firm::suspended)</span>
+<span class="fc" id="L199">                .count();</span>
+<span class="fc" id="L200">        String payload = &quot;{\&quot;process\&quot;:\&quot;session\&quot;,\&quot;status\&quot;:\&quot;UP\&quot;&quot;</span>
+                + &quot;,\&quot;suspendedFirms\&quot;:&quot; + suspendedFirms + &quot;}&quot;;
+<span class="fc" id="L202">        return ok(command.correlationId(), payload);</span>
+    }
+
+    private AdminResponse await(final CompletableFuture&lt;Void&gt; future,
+                                final long correlationId, final String successPayload) {
+        try {
+<span class="fc" id="L208">            future.get(5, TimeUnit.SECONDS);</span>
+<span class="fc" id="L209">            return ok(correlationId, successPayload);</span>
+<span class="nc" id="L210">        } catch (TimeoutException te) {</span>
+<span class="nc" id="L211">            return response(AdminResponseStatus.ERROR.wireValue(), correlationId,</span>
+                    &quot;Timed out waiting for membership mutation&quot;);
+<span class="nc" id="L213">        } catch (ExecutionException ee) {</span>
+<span class="nc bnc" id="L214" title="All 2 branches missed.">            Throwable cause = ee.getCause() != null ? ee.getCause() : ee;</span>
+<span class="nc" id="L215">            return response(AdminResponseStatus.ERROR.wireValue(), correlationId,</span>
+<span class="nc bnc" id="L216" title="All 2 branches missed.">                    cause.getMessage() != null ? cause.getMessage() : cause.toString());</span>
+<span class="nc" id="L217">        } catch (InterruptedException ie) {</span>
+<span class="nc" id="L218">            Thread.currentThread().interrupt();</span>
+<span class="nc" id="L219">            return response(AdminResponseStatus.ERROR.wireValue(), correlationId,</span>
+                    &quot;Interrupted waiting for membership mutation&quot;);
+        }
+    }
+
+    // --- response builders ---
+
+    private static AdminResponse ok(final long correlationId, final String payload) {
+<span class="fc" id="L227">        return response(AdminResponseStatus.OK.wireValue(), correlationId, payload);</span>
+    }
+
+    private static AdminResponse response(final int status, final long correlationId, final String payload) {
+<span class="fc" id="L231">        return new AdminResponse() {</span>
+<span class="fc" id="L232">            @Override public int status()           { return status; }</span>
+<span class="fc" id="L233">            @Override public long correlationId()   { return correlationId; }</span>
+<span class="nc" id="L234">            @Override public long sequenceNumber()  { return 0L; }</span>
+<span class="fc" id="L235">            @Override public String payload()       { return payload; }</span>
+        };
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

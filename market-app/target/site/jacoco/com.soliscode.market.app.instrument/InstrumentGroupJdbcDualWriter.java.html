@@ -1,0 +1,228 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>InstrumentGroupJdbcDualWriter.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">market-app</a> &gt; <a href="index.source.html" class="el_package">com.soliscode.market.app.instrument</a> &gt; <span class="el_source">InstrumentGroupJdbcDualWriter.java</span></div><h1>InstrumentGroupJdbcDualWriter.java</h1><pre class="source lang-java linenums">package com.soliscode.market.app.instrument;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.Types;
+import java.time.Duration;
+import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.stream.Collectors;
+
+import javax.sql.DataSource;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.InstrumentGroup;
+import com.soliscode.market.api.InstrumentGroupService;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RiskLimitsConfig;
+import com.soliscode.market.api.TradingMode;
+
+/// Feature 033 Phase E — dual-writes every successful `InstrumentGroupService`
+/// mutation to `market_instrument_groups`.
+///
+/// Mirrors `MembershipJdbcDualWriter`: registered as a listener on the three
+/// group lifecycle events (created / updated / deleted); each event triggers
+/// an async MERGE / DELETE on a single-threaded executor. Failures are logged;
+/// the admin broadcast log remains authoritative.
+///
+/// Only active when the Spring context opts into JDBC-backed persistence
+/// (`market.config.source=JDBC`). Replay-originated events (relay tailer
+/// applying records on a peer process) are filtered by `Principal.origin()
+/// .startsWith(&quot;replay:&quot;)` so secondary processes sharing a JDBC source
+/// don't double-write.
+public final class InstrumentGroupJdbcDualWriter implements AutoCloseable {
+
+<span class="fc" id="L42">    private static final Logger log = LoggerFactory.getLogger(</span>
+            InstrumentGroupJdbcDualWriter.class);
+
+    private static final String GROUP_UPSERT_SQL =
+            &quot;MERGE INTO market_instrument_groups (&quot;
+                    + &quot;group_id, name, trading_schedule_json, rfq_quote_window_seconds, &quot;
+                    + &quot;rfq_dealers_csv, price_band_json, &quot;
+                    + &quot;risk_max_order_notional, risk_max_daily_notional, risk_max_order_rate, &quot;
+                    + &quot;session_type_eligibility_csv, &quot;
+                    + &quot;created_at_nanos, updated_at_nanos) &quot;
+                    + &quot;KEY(group_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)&quot;;
+
+    private static final String GROUP_DELETE_SQL =
+            &quot;DELETE FROM market_instrument_groups WHERE group_id = ?&quot;;
+
+    private final DataSource dataSource;
+    private final Executor executor;
+    private final boolean ownsExecutor;
+
+    /// Creates a dual-writer with the default single-daemon-thread executor.
+    ///
+    /// @param dataSourceArg the JDBC `DataSource`
+    public InstrumentGroupJdbcDualWriter(final DataSource dataSourceArg) {
+<span class="nc" id="L65">        this(dataSourceArg, defaultExecutor(), true);</span>
+<span class="nc" id="L66">    }</span>
+
+    /// Creates a dual-writer with a caller-supplied executor (tests pass
+    /// `Runnable::run` for synchronous behaviour).
+    ///
+    /// @param dataSourceArg   the JDBC `DataSource`
+    /// @param executorArg     the executor to dispatch writes on
+    /// @param ownsExecutorArg true if `close()` should shut it down
+    public InstrumentGroupJdbcDualWriter(final DataSource dataSourceArg,
+                                          final Executor executorArg,
+<span class="fc" id="L76">                                          final boolean ownsExecutorArg) {</span>
+<span class="pc bpc" id="L77" title="1 of 2 branches missed.">        if (dataSourceArg == null) {</span>
+<span class="nc" id="L78">            throw new IllegalArgumentException(&quot;dataSource is required&quot;);</span>
+        }
+<span class="pc bpc" id="L80" title="1 of 2 branches missed.">        if (executorArg == null) {</span>
+<span class="nc" id="L81">            throw new IllegalArgumentException(&quot;executor is required&quot;);</span>
+        }
+<span class="fc" id="L83">        this.dataSource = dataSourceArg;</span>
+<span class="fc" id="L84">        this.executor = executorArg;</span>
+<span class="fc" id="L85">        this.ownsExecutor = ownsExecutorArg;</span>
+<span class="fc" id="L86">    }</span>
+
+    /// Registers this writer's lifecycle listeners with the given service.
+    /// Idempotent — registering twice doubles the writes per mutation, so
+    /// callers should invoke exactly once at bean init.
+    ///
+    /// @param service the group service to register with
+    public void register(final InstrumentGroupService service) {
+<span class="fc" id="L94">        service.onGroupCreated((g, by, src) -&gt; onGroupCreatedOrUpdated(g, by));</span>
+<span class="fc" id="L95">        service.onGroupUpdated((prev, curr, by, src) -&gt; onGroupCreatedOrUpdated(curr, by));</span>
+<span class="fc" id="L96">        service.onGroupDeleted((g, by, src) -&gt; onGroupDeleted(g, by));</span>
+<span class="fc" id="L97">        log.info(&quot;instrument-group.jdbc.dual-writer.registered&quot;);</span>
+<span class="fc" id="L98">    }</span>
+
+    @Override
+    public void close() {
+<span class="pc bpc" id="L102" title="3 of 4 branches missed.">        if (ownsExecutor &amp;&amp; executor instanceof ExecutorService es) {</span>
+<span class="nc" id="L103">            es.shutdown();</span>
+        }
+<span class="fc" id="L105">    }</span>
+
+    // ------------------------------------------------------------------
+    // Listener bodies
+    // ------------------------------------------------------------------
+
+    private void onGroupCreatedOrUpdated(final InstrumentGroup group, final Principal by) {
+<span class="fc bfc" id="L112" title="All 2 branches covered.">        if (isReplay(by)) {</span>
+<span class="fc" id="L113">            return;</span>
+        }
+<span class="fc" id="L115">        executor.execute(() -&gt; writeGroup(group));</span>
+<span class="fc" id="L116">    }</span>
+
+    private void onGroupDeleted(final InstrumentGroup group, final Principal by) {
+<span class="pc bpc" id="L119" title="1 of 2 branches missed.">        if (isReplay(by)) {</span>
+<span class="nc" id="L120">            return;</span>
+        }
+<span class="fc" id="L122">        executor.execute(() -&gt; deleteGroup(group.groupId()));</span>
+<span class="fc" id="L123">    }</span>
+
+    private static boolean isReplay(final Principal by) {
+<span class="pc bpc" id="L126" title="2 of 4 branches missed.">        if (by == null || by.origin() == null) {</span>
+<span class="nc" id="L127">            return false;</span>
+        }
+<span class="fc" id="L129">        return by.origin().startsWith(&quot;replay:&quot;);</span>
+    }
+
+    // ------------------------------------------------------------------
+    // SQL writers
+    // ------------------------------------------------------------------
+
+    private void writeGroup(final InstrumentGroup group) {
+<span class="fc" id="L137">        try (Connection conn = dataSource.getConnection();</span>
+<span class="fc" id="L138">             PreparedStatement ps = conn.prepareStatement(GROUP_UPSERT_SQL)) {</span>
+<span class="fc" id="L139">            ps.setString(1, group.groupId());</span>
+<span class="fc" id="L140">            ps.setString(2, group.name());</span>
+<span class="fc" id="L141">            setNullableString(ps, 3, group.tradingScheduleJson());</span>
+<span class="fc" id="L142">            setNullableLong(ps, 4, durationSecondsOrNull(group.rfqQuoteWindow()));</span>
+<span class="fc" id="L143">            ps.setString(5, serializeStringSet(group.rfqDealers()));</span>
+<span class="fc" id="L144">            setNullableString(ps, 6, group.priceBandJson());</span>
+<span class="fc" id="L145">            RiskLimitsConfig risk = group.riskLimits();</span>
+<span class="fc bfc" id="L146" title="All 2 branches covered.">            setNullableLong(ps, 7, risk != null ? risk.maxOrderNotional() : null);</span>
+<span class="fc bfc" id="L147" title="All 2 branches covered.">            setNullableLong(ps, 8, risk != null ? risk.maxDailyNotional() : null);</span>
+<span class="fc bfc" id="L148" title="All 2 branches covered.">            setNullableInt(ps,  9, risk != null ? risk.maxOrderRate()     : null);</span>
+<span class="fc" id="L149">            ps.setString(10, serializeTradingModes(group.sessionTypeEligibility()));</span>
+<span class="fc" id="L150">            ps.setLong(11, group.createdAtNanos());</span>
+<span class="fc" id="L151">            ps.setLong(12, group.updatedAtNanos());</span>
+<span class="fc" id="L152">            ps.executeUpdate();</span>
+<span class="nc" id="L153">        } catch (SQLException ex) {</span>
+<span class="nc" id="L154">            log.error(&quot;instrument-group.jdbc.dual-writer.upsert-failed groupId={}&quot;,</span>
+<span class="nc" id="L155">                    group.groupId(), ex);</span>
+<span class="fc" id="L156">        }</span>
+<span class="fc" id="L157">    }</span>
+
+    private void deleteGroup(final String groupId) {
+<span class="fc" id="L160">        try (Connection conn = dataSource.getConnection();</span>
+<span class="fc" id="L161">             PreparedStatement ps = conn.prepareStatement(GROUP_DELETE_SQL)) {</span>
+<span class="fc" id="L162">            ps.setString(1, groupId);</span>
+<span class="fc" id="L163">            ps.executeUpdate();</span>
+<span class="nc" id="L164">        } catch (SQLException ex) {</span>
+<span class="nc" id="L165">            log.error(&quot;instrument-group.jdbc.dual-writer.delete-failed groupId={}&quot;,</span>
+                    groupId, ex);
+<span class="fc" id="L167">        }</span>
+<span class="fc" id="L168">    }</span>
+
+    // ------------------------------------------------------------------
+    // Type helpers
+    // ------------------------------------------------------------------
+
+    private static @Nullable Long durationSecondsOrNull(final @Nullable Duration d) {
+<span class="fc bfc" id="L175" title="All 2 branches covered.">        return d != null ? d.toSeconds() : null;</span>
+    }
+
+    private static String serializeStringSet(final @Nullable Set&lt;String&gt; set) {
+<span class="pc bpc" id="L179" title="1 of 4 branches missed.">        if (set == null || set.isEmpty()) {</span>
+<span class="fc" id="L180">            return &quot;&quot;;</span>
+        }
+<span class="fc" id="L182">        return set.stream().sorted().collect(Collectors.joining(&quot;,&quot;));</span>
+    }
+
+    private static String serializeTradingModes(final @Nullable Set&lt;TradingMode&gt; set) {
+<span class="pc bpc" id="L186" title="1 of 4 branches missed.">        if (set == null || set.isEmpty()) {</span>
+<span class="fc" id="L187">            return &quot;&quot;;</span>
+        }
+<span class="fc" id="L189">        return set.stream().map(Enum::name).sorted().collect(Collectors.joining(&quot;,&quot;));</span>
+    }
+
+    private static void setNullableString(final PreparedStatement ps, final int i, final @Nullable String v)
+            throws SQLException {
+<span class="pc bpc" id="L194" title="1 of 2 branches missed.">        if (v == null) {</span>
+<span class="fc" id="L195">            ps.setNull(i, Types.CLOB);</span>
+        } else {
+<span class="nc" id="L197">            ps.setString(i, v);</span>
+        }
+<span class="fc" id="L199">    }</span>
+
+    private static void setNullableLong(final PreparedStatement ps, final int i, final @Nullable Long v)
+            throws SQLException {
+<span class="fc bfc" id="L203" title="All 2 branches covered.">        if (v == null) {</span>
+<span class="fc" id="L204">            ps.setNull(i, Types.BIGINT);</span>
+        } else {
+<span class="fc" id="L206">            ps.setLong(i, v);</span>
+        }
+<span class="fc" id="L208">    }</span>
+
+    private static void setNullableInt(final PreparedStatement ps, final int i, final @Nullable Integer v)
+            throws SQLException {
+<span class="fc bfc" id="L212" title="All 2 branches covered.">        if (v == null) {</span>
+<span class="fc" id="L213">            ps.setNull(i, Types.INTEGER);</span>
+        } else {
+<span class="fc" id="L215">            ps.setInt(i, v);</span>
+        }
+<span class="fc" id="L217">    }</span>
+
+    private static Executor defaultExecutor() {
+<span class="nc" id="L220">        ThreadFactory tf = r -&gt; {</span>
+<span class="nc" id="L221">            Thread t = new Thread(r, &quot;instrument-group-jdbc-dual-writer&quot;);</span>
+<span class="nc" id="L222">            t.setDaemon(true);</span>
+<span class="nc" id="L223">            return t;</span>
+        };
+<span class="nc" id="L225">        return Executors.newSingleThreadExecutor(tf);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.13.202504020838</span></div></body></html>

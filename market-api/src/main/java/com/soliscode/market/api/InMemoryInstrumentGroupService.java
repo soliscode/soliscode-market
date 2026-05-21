@@ -1,0 +1,408 @@
+package com.soliscode.market.api;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import org.jspecify.annotations.Nullable;
+
+/// In-memory `InstrumentGroupService` implementation.
+///
+/// Primary implementation for Topology A (single-process, no broadcast)
+/// and the shared core used by the broadcast-aware wrapper on Topology
+/// B/C. Mirrors the layering of `InMemoryInstrumentService` /
+/// `InMemoryMembershipService`: this class lives in `market-api` so
+/// session-module tests can use it without pulling in Spring / Jackson;
+/// the broadcast-aware wrappers live in `market-app`.
+///
+/// **Hot-path contract.** `findGroup` / `allGroups` / `instrumentsInGroup`
+/// are lock-free concurrent-map lookups safe from any thread.
+///
+/// **Write path.** Full CRUD methods validate ingress, build the post-state
+/// entity, apply it to the local maps, and fire listeners — all
+/// synchronously on the caller thread. Listeners must be fast and
+/// non-blocking.
+///
+/// **Replay path.** The public `apply*` hooks bypass ingress validation
+/// and are used by the broadcast tailer on relay processes and by YAML
+/// startup seeding.
+///
+/// **DEFAULT group.** A group with id `"DEFAULT"` is auto-materialized
+/// at construction with all-null overrides. It is immutable from the
+/// service API's perspective: `deleteGroup("DEFAULT")` is rejected;
+/// `updateGroup("DEFAULT", ...)` is rejected. The in-memory DEFAULT
+/// view exists so resolver lookups always succeed.
+///
+/// **Group membership index.** This class does not own
+/// `Instrument`-to-group assignments. Callers (typically a wiring class
+/// in `market-app`) wire the index by listening to
+/// `InstrumentService.onInstrumentCreated` / `onInstrumentUpdated` and
+/// calling `applyAssignment(...)` on this service.
+public class InMemoryInstrumentGroupService implements InstrumentGroupService {
+
+    private final ConcurrentHashMap<String, InstrumentGroup> byId = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Set<Integer>> instrumentsByGroup =
+            new ConcurrentHashMap<>();
+
+    private final List<GroupCreatedListener> createdListeners = new CopyOnWriteArrayList<>();
+    private final List<GroupUpdatedListener> updatedListeners = new CopyOnWriteArrayList<>();
+    private final List<GroupDeletedListener> deletedListeners = new CopyOnWriteArrayList<>();
+
+    private final Object writeLock = new Object();
+
+    /// Creates an empty service with the implicit DEFAULT group materialized.
+    public InMemoryInstrumentGroupService() {
+        InstrumentGroup defaultGroup = new InstrumentGroup(
+                InstrumentGroup.DEFAULT_GROUP_ID,
+                "Default Group",
+                null, null, null, null, null, null,
+                0L, 0L);
+        byId.put(defaultGroup.groupId(), defaultGroup);
+        instrumentsByGroup.put(defaultGroup.groupId(), ConcurrentHashMap.newKeySet());
+    }
+
+    // ------------------------------------------------------------------
+    // Reads
+    // ------------------------------------------------------------------
+
+    @Override
+    public Optional<InstrumentGroup> findGroup(final String groupId) {
+        return Optional.ofNullable(byId.get(groupId));
+    }
+
+    @Override
+    public Collection<InstrumentGroup> allGroups() {
+        return Collections.unmodifiableCollection(new ArrayList<>(byId.values()));
+    }
+
+    @Override
+    public Set<Integer> instrumentsInGroup(final String groupId) {
+        Set<Integer> ids = instrumentsByGroup.get(groupId);
+        return ids != null ? Collections.unmodifiableSet(new HashSet<>(ids)) : Set.of();
+    }
+
+    @Override
+    public InstrumentGroupCatalog catalog() {
+        return new InstrumentGroupCatalog() {
+            @Override public Optional<InstrumentGroup> find(final String groupId) {
+                return findGroup(groupId);
+            }
+            @Override public Collection<InstrumentGroup> all() {
+                return allGroups();
+            }
+            @Override public Set<Integer> instrumentsInGroup(final String groupId) {
+                return InMemoryInstrumentGroupService.this.instrumentsInGroup(groupId);
+            }
+        };
+    }
+
+    // ------------------------------------------------------------------
+    // Writes (Topology A / standalone path)
+    // ------------------------------------------------------------------
+
+    @Override
+    public CompletableFuture<InstrumentGroup> createGroup(final NewGroupRequest request,
+                                                           final Principal who, final String reason) {
+        Throwable ingress = validateCreateGroup(request, who, reason);
+        if (ingress != null) {
+            return CompletableFuture.failedFuture(ingress);
+        }
+        synchronized (writeLock) {
+            if (byId.containsKey(request.groupId())) {
+                return CompletableFuture.failedFuture(new IllegalArgumentException(
+                        "DUPLICATE_GROUP_ID: " + request.groupId()));
+            }
+            InstrumentGroup g = buildGroup(request, now());
+            applyGroupCreated(g, who, ChangeSource.REST);
+            return CompletableFuture.completedFuture(g);
+        }
+    }
+
+    @Override
+    public CompletableFuture<InstrumentGroup> updateGroup(final String groupId, final GroupUpdate update,
+                                                           final Principal who, final String reason) {
+        Throwable ingress = validateUpdateGroup(groupId, update, who, reason);
+        if (ingress != null) {
+            return CompletableFuture.failedFuture(ingress);
+        }
+        synchronized (writeLock) {
+            InstrumentGroup existing = byId.get(groupId);
+            if (existing == null) {
+                return CompletableFuture.failedFuture(new IllegalArgumentException(
+                        "UNKNOWN_GROUP_ID: " + groupId));
+            }
+            if (InstrumentGroup.DEFAULT_GROUP_ID.equals(groupId)) {
+                return CompletableFuture.failedFuture(new IllegalArgumentException(
+                        "IMMUTABLE_GROUP: cannot mutate DEFAULT group"));
+            }
+            InstrumentGroup post = applyUpdateFields(existing, update, now());
+            applyGroupUpdated(existing, post, who, ChangeSource.REST);
+            return CompletableFuture.completedFuture(post);
+        }
+    }
+
+    @Override
+    public CompletableFuture<Void> deleteGroup(final String groupId, final Principal who, final String reason) {
+        Throwable ingress = validateDeleteGroup(groupId, who, reason);
+        if (ingress != null) {
+            return CompletableFuture.failedFuture(ingress);
+        }
+        synchronized (writeLock) {
+            InstrumentGroup existing = byId.get(groupId);
+            if (existing == null) {
+                return CompletableFuture.failedFuture(new IllegalArgumentException(
+                        "UNKNOWN_GROUP_ID: " + groupId));
+            }
+            if (InstrumentGroup.DEFAULT_GROUP_ID.equals(groupId)) {
+                return CompletableFuture.failedFuture(new IllegalArgumentException(
+                        "IMMUTABLE_GROUP: cannot delete DEFAULT group"));
+            }
+            Set<Integer> assigned = instrumentsByGroup.get(groupId);
+            if (assigned != null && !assigned.isEmpty()) {
+                return CompletableFuture.failedFuture(new IllegalArgumentException(
+                        "GROUP_NOT_EMPTY: " + groupId + " has " + assigned.size()
+                                + " assigned instrument(s)"));
+            }
+            applyGroupDeleted(existing, who, ChangeSource.REST);
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Listeners
+    // ------------------------------------------------------------------
+
+    @Override public void onGroupCreated(final GroupCreatedListener l) { createdListeners.add(l); }
+    @Override public void onGroupUpdated(final GroupUpdatedListener l) { updatedListeners.add(l); }
+    @Override public void onGroupDeleted(final GroupDeletedListener l) { deletedListeners.add(l); }
+
+    // ------------------------------------------------------------------
+    // Bypass-validation apply hooks (broadcast tailer + YAML startup seed)
+    // ------------------------------------------------------------------
+
+    /// Applies a new group registration without ingress validation. Puts the
+    /// group into the index and fires `GroupCreatedListener`s.
+    public void applyGroupCreated(final InstrumentGroup group, final Principal by, final ChangeSource source) {
+        byId.put(group.groupId(), group);
+        instrumentsByGroup.putIfAbsent(group.groupId(), ConcurrentHashMap.newKeySet());
+        for (GroupCreatedListener l : createdListeners) {
+            try {
+                l.onGroupCreated(group, by, source);
+            } catch (Exception ignored) {
+                // Listener exceptions are swallowed per ADR 015 contract;
+                // other listeners still fire and the mutation is considered
+                // applied. Logging is delegated to the caller; this class
+                // has no slf4j dependency to keep market-api dep-free.
+            }
+        }
+    }
+
+    /// Applies a config update without ingress validation. Replaces the
+    /// existing entry and fires `GroupUpdatedListener`s.
+    public void applyGroupUpdated(final InstrumentGroup previous, final InstrumentGroup current,
+                                   final Principal by, final ChangeSource source) {
+        byId.put(current.groupId(), current);
+        for (GroupUpdatedListener l : updatedListeners) {
+            try {
+                l.onGroupUpdated(previous, current, by, source);
+            } catch (Exception ignored) { /* see applyGroupCreated */ }
+        }
+    }
+
+    /// Applies a deletion without ingress validation. Removes from the index
+    /// and fires `GroupDeletedListener`s.
+    public void applyGroupDeleted(final InstrumentGroup group, final Principal by, final ChangeSource source) {
+        byId.remove(group.groupId());
+        instrumentsByGroup.remove(group.groupId());
+        for (GroupDeletedListener l : deletedListeners) {
+            try {
+                l.onGroupDeleted(group, by, source);
+            } catch (Exception ignored) { /* see applyGroupCreated */ }
+        }
+    }
+
+    /// Records that the given instrument is assigned to the given group.
+    /// Idempotent; does not fire group-listener callbacks (the resolver
+    /// rebuild for the affected instrument is wired separately by the
+    /// caller).
+    ///
+    /// If `oldGroupId` is non-null and differs from `newGroupId`, the
+    /// instrument is removed from the old group's index first.
+    public void applyAssignment(final int instrumentId,
+                                final @Nullable String oldGroupId, final String newGroupId) {
+        if (oldGroupId != null && !oldGroupId.equals(newGroupId)) {
+            Set<Integer> old = instrumentsByGroup.get(oldGroupId);
+            if (old != null) {
+                old.remove(instrumentId);
+            }
+        }
+        instrumentsByGroup
+                .computeIfAbsent(newGroupId, k -> ConcurrentHashMap.newKeySet())
+                .add(instrumentId);
+    }
+
+    /// Removes the given instrument from any group's membership index. Used
+    /// when an instrument is delisted.
+    public void applyUnassignment(final int instrumentId, final String groupId) {
+        Set<Integer> ids = instrumentsByGroup.get(groupId);
+        if (ids != null) {
+            ids.remove(instrumentId);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Validation hooks
+    // ------------------------------------------------------------------
+
+    /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
+    ///
+    /// @return `null` if valid, otherwise a throwable describing the violation
+    public @Nullable Throwable validateCreateGroup(final NewGroupRequest request,
+                                                    final Principal who, final String reason) {
+        if (request == null) {
+            return new IllegalArgumentException("request must not be null");
+        }
+        if (reason == null || reason.isBlank()) {
+            return new IllegalArgumentException("MISSING_REASON: reason must not be blank");
+        }
+        if (who == null || !hasVenueOperatorRole(who)) {
+            return new IllegalArgumentException(
+                    "FORBIDDEN: principal lacks VENUE_OPERATOR role");
+        }
+        // Group-record validation runs in the compact constructor on build;
+        // we still pre-check the obvious cases for friendlier error codes.
+        if (request.groupId() == null || request.groupId().isBlank()) {
+            return new IllegalArgumentException("INVALID_REQUEST: groupId must not be blank");
+        }
+        if (request.name() == null || request.name().isBlank()) {
+            return new IllegalArgumentException("INVALID_REQUEST: name must not be blank");
+        }
+        return null;
+    }
+
+    /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
+    ///
+    /// @return `null` if valid, otherwise a throwable describing the violation
+    public @Nullable Throwable validateUpdateGroup(final String groupId, final GroupUpdate update,
+                                                    final Principal who, final String reason) {
+        if (update == null) {
+            return new IllegalArgumentException("update must not be null");
+        }
+        if (update.isEmpty()) {
+            return new IllegalArgumentException("INVALID_REQUEST: update must not be empty");
+        }
+        if (reason == null || reason.isBlank()) {
+            return new IllegalArgumentException("MISSING_REASON: reason must not be blank");
+        }
+        if (who == null || !hasUpdateRole(who, update)) {
+            return new IllegalArgumentException(
+                    "FORBIDDEN: principal lacks required role for these fields");
+        }
+        return null;
+    }
+
+    /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
+    ///
+    /// @return `null` if valid, otherwise a throwable describing the violation
+    public @Nullable Throwable validateDeleteGroup(final String groupId, final Principal who, final String reason) {
+        if (groupId == null || groupId.isBlank()) {
+            return new IllegalArgumentException("INVALID_REQUEST: groupId must not be blank");
+        }
+        if (reason == null || reason.isBlank()) {
+            return new IllegalArgumentException("MISSING_REASON: reason must not be blank");
+        }
+        if (who == null || !hasVenueOperatorRole(who)) {
+            return new IllegalArgumentException(
+                    "FORBIDDEN: principal lacks VENUE_OPERATOR role");
+        }
+        return null;
+    }
+
+    /// Returns the write-lock object used to serialize mutations. Exposed
+    /// so a broadcast-aware wrapper can hold the lock across publish + apply.
+    public Object writeLock() {
+        return writeLock;
+    }
+
+    // ------------------------------------------------------------------
+    // Static helpers
+    // ------------------------------------------------------------------
+
+    /// Builds an `InstrumentGroup` from the given request with the given
+    /// creation timestamp. `updatedAtNanos` equals `createdAtNanos`.
+    public static InstrumentGroup buildGroup(final NewGroupRequest request, final long nowNanos) {
+        return new InstrumentGroup(
+                request.groupId(),
+                request.name(),
+                request.tradingScheduleJson(),
+                request.rfqQuoteWindow(),
+                request.rfqDealers(),
+                request.priceBandJson(),
+                request.riskLimits(),
+                request.sessionTypeEligibility(),
+                nowNanos,
+                nowNanos);
+    }
+
+    /// Applies the non-null fields of `update` to `existing` per the
+    /// three-state semantics described on `GroupUpdate`. Returns the
+    /// resulting post-update entity.
+    public static InstrumentGroup applyUpdateFields(final InstrumentGroup existing,
+                                                     final GroupUpdate update, final long nowNanos) {
+        String name = update.name() != null ? update.name() : existing.name();
+        String schedule = pick(update.tradingScheduleJson(), existing.tradingScheduleJson());
+        var window = pick(update.rfqQuoteWindow(), existing.rfqQuoteWindow());
+        var dealers = pick(update.rfqDealers(), existing.rfqDealers());
+        String band = pick(update.priceBandJson(), existing.priceBandJson());
+        RiskLimitsConfig risk = pick(update.riskLimits(), existing.riskLimits());
+        var eligibility = pick(update.sessionTypeEligibility(), existing.sessionTypeEligibility());
+        return new InstrumentGroup(
+                existing.groupId(), name,
+                schedule, window, dealers, band, risk, eligibility,
+                existing.createdAtNanos(), nowNanos);
+    }
+
+    /// Three-state field merge: `KEEP` → existing value; `CLEAR` → null;
+    /// `SET` → new value.
+    private static <T> @Nullable T pick(final FieldOverride<T> upd, final @Nullable T existing) {
+        return switch (upd.state()) {
+            case KEEP  -> existing;
+            case CLEAR -> null;
+            case SET   -> upd.value();
+        };
+    }
+
+    // ------------------------------------------------------------------
+    // Internals
+    // ------------------------------------------------------------------
+
+    private static boolean hasVenueOperatorRole(final Principal who) {
+        return who.hasRole(ConfigRole.VENUE_OPERATOR.name()) || who.hasRole("*");
+    }
+
+    private static boolean hasUpdateRole(final Principal who, final GroupUpdate update) {
+        if (hasVenueOperatorRole(who)) {
+            return true;
+        }
+        // RISK_ADMIN may update only risk-limit fields.
+        boolean risksOnly = update.name() == null
+                && update.tradingScheduleJson().isKeep()
+                && update.rfqQuoteWindow().isKeep()
+                && update.rfqDealers().isKeep()
+                && update.priceBandJson().isKeep()
+                && update.sessionTypeEligibility().isKeep()
+                && !update.riskLimits().isKeep();
+        return risksOnly && who.hasRole(ConfigRole.RISK_ADMIN.name());
+    }
+
+    private static long now() {
+        return System.currentTimeMillis() * 1_000_000L;
+    }
+}
