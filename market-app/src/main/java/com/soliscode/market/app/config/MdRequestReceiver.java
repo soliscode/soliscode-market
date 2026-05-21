@@ -23,11 +23,16 @@ public interface MdRequestReceiver {
     /// @param mdReqIdAscii  `MDReqID (262)` bytes (US-ASCII)
     /// @param mdReqIdLength valid bytes in `mdReqIdAscii`
     /// @param incremental   `true` if `MDUpdateType (265) == 1` (incremental refresh)
+    /// @param noRelatedSym  decoded `NoRelatedSym (146)` value; `0` when
+    ///                      the field was absent from the inbound message.
+    ///                      The adapter applies the configured
+    ///                      `maxSymbolsPerRequest` limit against this
+    ///                      value when non-zero
     /// @return `true` if accepted; `false` if rejected and a reject was sent
     boolean onSubscribe(Session session,
                         byte[] symbolAscii, int symbolLength,
                         byte[] mdReqIdAscii, int mdReqIdLength,
-                        boolean incremental);
+                        boolean incremental, int noRelatedSym);
 
     /// Unsubscribe (`SubscriptionRequestType=2`).
     ///

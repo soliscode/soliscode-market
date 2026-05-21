@@ -55,7 +55,7 @@ public final class MdFixEventDispatcher {
 
     private final MdFixPluginRegistry registry;
     private final MdFixSubscriptionRegistry subscriptionRegistry;
-    private final MdFixWriterPool writerPool;
+    private final FrameSlotWriterPool writerPool;
     private final Map<String, byte[]> bodyBufferByFormatId;
     private final byte[][] bodyBufferByIndex;
     private final int[] encodedLength;
@@ -76,7 +76,7 @@ public final class MdFixEventDispatcher {
     public MdFixEventDispatcher(
             final MdFixPluginRegistry registryArg,
             final MdFixSubscriptionRegistry subscriptionRegistryArg,
-            final MdFixWriterPool writerPoolArg) {
+            final FrameSlotWriterPool writerPoolArg) {
         this.registry = Objects.requireNonNull(registryArg, "registry");
         this.subscriptionRegistry = Objects.requireNonNull(subscriptionRegistryArg, "subscriptionRegistry");
         this.writerPool = Objects.requireNonNull(writerPoolArg, "writerPool");
@@ -344,7 +344,7 @@ public final class MdFixEventDispatcher {
 
     private void offerUpgradeSnapshotSlot(
             final SubscriberSnapshot sub, final int pluginIdx, final long rptSeq) {
-        final MdFixWriter writer = writerPool.writerFor(sub.session());
+        final FrameSlotWriter writer = writerPool.writerFor(sub.session());
         final FrameSlot slot = writer.slotPool().acquire();
         if (slot == null) {
             return;
@@ -429,7 +429,7 @@ public final class MdFixEventDispatcher {
             final boolean initialSnapshot,
             final byte msgType,
             final long rptSeq) {
-        final MdFixWriter writer = writerPool.writerFor(sub.session());
+        final FrameSlotWriter writer = writerPool.writerFor(sub.session());
         final FrameSlot slot = writer.slotPool().acquire();
         if (slot == null) {
             // Pool exhaustion = the writer is so far behind that even its pre-allocated

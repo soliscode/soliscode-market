@@ -95,7 +95,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
             receiver.onSubscribe(session,
                     acceptor.symbolBuffer(), acceptor.symbolLength(),
                     acceptor.mdReqIdBuffer(), acceptor.mdReqIdLength(),
-                    acceptor.isIncremental());
+                    acceptor.isIncremental(), acceptor.noRelatedSym());
         } else if (subType == (byte) '2') {
             receiver.onUnsubscribe(session,
                     acceptor.symbolBuffer(), acceptor.symbolLength(),
@@ -143,6 +143,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
         // chars) and well over typical MDReqID identifiers.
         private static final int FIELD_BUFFER_SIZE = 64;
         private static final int TAG_SYMBOL = 55;
+        private static final int TAG_NO_RELATED_SYM = 146;
         private static final int TAG_MD_REQ_ID = 262;
         private static final int TAG_SUBSCRIPTION_REQUEST_TYPE = 263;
         private static final int TAG_MD_UPDATE_TYPE = 265;
@@ -153,6 +154,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
         private int mdReqIdLength;
         private byte subscriptionRequestType;
         private boolean incremental;
+        private int noRelatedSym;
 
         MdRequestOtfAcceptor() { }
 
@@ -163,6 +165,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
             mdReqIdLength = 0;
             subscriptionRequestType = 0;
             incremental = false;
+            noRelatedSym = 0;
         }
 
         byte[] symbolBuffer() { return symbolBuffer; }
@@ -171,6 +174,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
         int mdReqIdLength() { return mdReqIdLength; }
         byte subscriptionRequestType() { return subscriptionRequestType; }
         boolean isIncremental() { return incremental; }
+        int noRelatedSym() { return noRelatedSym; }
 
         @Override
         public MessageControl onNext() {
@@ -206,6 +210,11 @@ public final class MdArtioSessionHandler implements SessionHandler {
                         incremental = true;
                     }
                 }
+                case TAG_NO_RELATED_SYM -> {
+                    if (length > 0) {
+                        noRelatedSym = parseAsciiInt(buffer, offset, length);
+                    }
+                }
                 default -> {
                     // Unknown / non-relevant tag — ignored. Plugin-dialect
                     // tags (10000+) flow through to the plugin SPI's
@@ -234,6 +243,18 @@ public final class MdArtioSessionHandler implements SessionHandler {
         public boolean onError(final ValidationError error, final long messageType,
                                 final int tagNumber, final AsciiFieldFlyweight value) {
             return false;
+        }
+
+        private static int parseAsciiInt(final AsciiBuffer buf, final int offset, final int length) {
+            int result = 0;
+            for (int i = 0; i < length; i++) {
+                final byte b = buf.getByte(offset + i);
+                if (b < (byte) '0' || b > (byte) '9') {
+                    return result;
+                }
+                result = result * 10 + (b - (byte) '0');
+            }
+            return result;
         }
     }
 }

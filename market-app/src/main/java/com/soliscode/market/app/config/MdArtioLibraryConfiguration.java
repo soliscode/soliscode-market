@@ -12,6 +12,14 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
+import com.soliscode.market.marketdata.MarketDataLeaseHolder;
+import com.soliscode.market.marketdata.fixmd.MdArtioFixWriterPool;
+import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
+
 import uk.co.real_logic.artio.engine.FixEngine;
 import uk.co.real_logic.artio.library.FixLibrary;
 import uk.co.real_logic.artio.library.LibraryConfiguration;
@@ -47,17 +55,81 @@ public class MdArtioLibraryConfiguration {
     /// Creates the configuration class. Bean methods do the actual wiring.
     public MdArtioLibraryConfiguration() { }
 
-    /// Default [MdRequestReceiver]. Logs every dispatch; replaced when
-    /// Step 3 of T-0121 rewires
-    /// [com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge] against
-    /// Artio's [uk.co.real_logic.artio.session.Session] and the bridge
-    /// becomes the production receiver.
+    /// Production [MdRequestReceiver] — [MdArtioRequestAdapter] wires
+    /// the decoded `35=V` into [MdFixAcceptorBridge#onSubscribeArtio]
+    /// (and the unsubscribe / disconnect equivalents). Active only when
+    /// the bridge bean is present (i.e. `market.md-fix.enabled=true`);
+    /// without the bridge, falls back to [LoggingMdRequestReceiver]
+    /// (the integration-test path that does not boot the bridge).
     ///
-    /// @return the placeholder receiver
+    /// @param bridge          the F-038 acceptor bridge
+    /// @param depthCacheStore symbol → instrumentId source
+    /// @param properties      market properties tree
+    /// @return the adapter
     @Bean
     @ConditionalOnMissingBean(MdRequestReceiver.class)
-    public MdRequestReceiver mdArtioRequestReceiver() {
-        return new LoggingMdRequestReceiver();
+    public MdRequestReceiver mdArtioRequestReceiver(
+            final MdFixAcceptorBridge bridge,
+            final DepthCacheStore depthCacheStore,
+            final MarketProperties properties) {
+        final MarketProperties.MarketData.Incremental inc =
+                properties.marketData() != null
+                        && properties.marketData().incremental() != null
+                ? properties.marketData().incremental()
+                : null;
+        final boolean incrementalEnabled = inc != null && inc.enabled();
+        final Integer maxSubsPerSession = properties.marketData() != null
+                ? properties.marketData().maxSubscriptionsPerSession()
+                : null;
+        final Integer maxSymsPerReq = properties.marketData() != null
+                ? properties.marketData().maxSymbolsPerRequest()
+                : null;
+        return new MdArtioRequestAdapter(
+                bridge, depthCacheStore,
+                incrementalEnabled, maxSubsPerSession, maxSymsPerReq);
+    }
+
+    /// Per-session-affinity writer pool. Each writer drains its own
+    /// SPSC frame queue, frames the wire bytes via [com.soliscode.market.marketdata.fixmd.MdArtioFixFramer],
+    /// and sends via `Session.trySend(DirectBuffer)`. Pool sizing
+    /// matches the QFJ [com.soliscode.market.marketdata.fixmd.MdFixWriterPool]
+    /// defaults (writer count = 1, queue + slot capacity = 1024,
+    /// per-slot frame buffer = 8 KB) — Step 8 may revise after
+    /// `MarketDataLatencyIT` reports.
+    ///
+    /// @param bridge  the F-038 acceptor bridge (supplies the
+    ///                `F-038 Session → Artio Session` resolver)
+    /// @param metrics the metrics holder
+    /// @return the writer pool (not yet started — the acceptor starts it)
+    @Bean
+    public MdArtioFixWriterPool mdArtioFixWriterPool(
+            final MdFixAcceptorBridge bridge,
+            final MdFixMetrics metrics) {
+        return MdArtioFixWriterPool.create(
+                /*writerCount=*/ 1,
+                /*queueCapacity=*/ 1024,
+                /*poolCapacity=*/ 1024,
+                bridge.artioSessionResolver(),
+                metrics,
+                /*bodyBufferCapacity=*/ 8192);
+    }
+
+    /// Production [MarketDataArtioAcceptor] — owns the writer-pool
+    /// lifecycle and the synthetic-initial-snapshot drain thread.
+    /// Replaces [com.soliscode.market.marketdata.MarketDataFIXAcceptor]
+    /// on the Artio path; the QFJ acceptor bean is suppressed when
+    /// `market.artio.market-data.enabled=true`.
+    ///
+    /// @param writerPool   the Artio writer pool
+    /// @param bridge       the F-038 acceptor bridge
+    /// @param leaseHolder  market-data lease holder
+    /// @return the acceptor
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    public MarketDataArtioAcceptor marketDataArtioAcceptor(
+            final MdArtioFixWriterPool writerPool,
+            final MdFixAcceptorBridge bridge,
+            final MarketDataLeaseHolder leaseHolder) {
+        return new MarketDataArtioAcceptor(writerPool, bridge, leaseHolder);
     }
 
     /// `SessionAcquireHandler` that hands every acquired session a fresh

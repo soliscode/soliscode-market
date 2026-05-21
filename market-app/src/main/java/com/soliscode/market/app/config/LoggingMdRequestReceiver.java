@@ -27,7 +27,7 @@ public final class LoggingMdRequestReceiver implements MdRequestReceiver {
     public boolean onSubscribe(final Session session,
                                 final byte[] symbolAscii, final int symbolLength,
                                 final byte[] mdReqIdAscii, final int mdReqIdLength,
-                                final boolean incremental) {
+                                final boolean incremental, final int noRelatedSym) {
         LOG.info("MD subscribe (Artio, placeholder): session={} symbol={} mdReqId={} incremental={}",
                 session.id(),
                 new String(symbolAscii, 0, symbolLength, StandardCharsets.US_ASCII),

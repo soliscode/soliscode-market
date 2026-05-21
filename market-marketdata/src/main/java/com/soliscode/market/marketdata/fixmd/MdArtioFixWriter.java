@@ -36,7 +36,7 @@ import uk.co.real_logic.artio.session.Session;
 /// (`poll → resolve → frame → trySend → release`) allocates only what
 /// `Session.trySend` chooses to. The framer's internal buffer is reused
 /// across slots.
-public final class MdArtioFixWriter implements Runnable {
+public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
 
     private static final long PARK_NANOS = 100_000L;
 

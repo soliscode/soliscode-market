@@ -10,6 +10,7 @@ import java.util.function.Supplier;
 import org.jctools.queues.SpscArrayQueue;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -132,7 +133,15 @@ public class MarketDataConfiguration {
     // -------------------------------------------------------------------------
 
     /// Creates the FIX acceptor for market data sessions.
+    ///
+    /// Conditional on `market.artio.market-data.enabled` being absent /
+    /// false — when the operator opts into the Artio MD path
+    /// (T-0121), `MdArtioLibraryConfiguration` wires
+    /// `MarketDataArtioAcceptor` instead and this QFJ acceptor stays
+    /// out of the context.
     @Bean(initMethod = "start", destroyMethod = "stop")
+    @ConditionalOnProperty(name = "market.artio.market-data.enabled",
+            havingValue = "false", matchIfMissing = true)
     public MarketDataFIXAcceptor marketDataFIXAcceptor(
             final DepthCacheStore depthCacheStore,
             final MdFixAcceptorBridge mdFixBridge,

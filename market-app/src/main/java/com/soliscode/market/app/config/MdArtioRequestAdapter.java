@@ -1,0 +1,299 @@
+package com.soliscode.market.app.config;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.features.FeatureRejectText;
+import com.soliscode.market.api.features.MarketDataFeature;
+import com.soliscode.market.marketdata.DepthCacheEntry;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
+import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+
+import io.aeron.Publication;
+import uk.co.real_logic.artio.session.Session;
+
+/// T-0121 — production [MdRequestReceiver] that wires Artio's decoded
+/// `35=V` into the F-038 acceptor bridge.
+///
+/// Replaces [LoggingMdRequestReceiver]. Responsibilities (parallel to the
+/// legacy QFJ-side `MarketDataFIXAcceptor.handleMarketDataRequest`):
+///
+///   - resolve `Symbol` → `instrumentId` via [DepthCacheStore];
+///   - apply admission gates (incremental disabled, unknown symbol,
+///     per-session subscription cap, max symbols per request, missing
+///     dialect binding) and emit `35=Y MarketDataRequestReject` on each
+///     reject path;
+///   - on success, delegate to [MdFixAcceptorBridge#onSubscribeArtio]
+///     or [MdFixAcceptorBridge#onUnsubscribeArtio];
+///   - on session disconnect, delegate to
+///     [MdFixAcceptorBridge#onSessionDisconnectArtio] and drop the
+///     session's contribution to the local per-session subscription
+///     counter.
+///
+/// **Threading.** All callbacks run on the FixLibrary poll thread (one
+/// shared thread for the MD acceptor — see
+/// [MdArtioLibraryConfiguration.LibraryPoller]). The reusable reject
+/// framer + body buffer assume single-threaded ownership.
+public final class MdArtioRequestAdapter implements MdRequestReceiver {
+
+    private static final Logger LOG = LoggerFactory.getLogger(MdArtioRequestAdapter.class);
+
+    private static final byte SOH = 0x01;
+    private static final byte[] MSG_TYPE_REJECT = "35=Y".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] TAG_262 = "262=".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] TAG_281 = "281=".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] TAG_58 = "58=".getBytes(StandardCharsets.US_ASCII);
+
+    /// Reject reason `0` — UnknownSymbol. Per FIX 4.4 `MDReqRejReason (281)`.
+    private static final char REJ_UNKNOWN_SYMBOL = '0';
+    /// Reject reason `99` — Other (per FIX 4.4 vocabulary used by the legacy
+    /// `MarketDataFIXAcceptor` for incremental-disabled / dialect-binding /
+    /// limit-exceeded / too-many-symbols paths).
+    private static final String REJ_OTHER = "99";
+
+    private final MdFixAcceptorBridge bridge;
+    private final DepthCacheStore depthCacheStore;
+    private final boolean incrementalEnabled;
+    private final @Nullable Integer maxSubscriptionsPerSession;
+    private final @Nullable Integer maxSymbolsPerRequest;
+    private final int rejectBodyCapacity;
+
+    /// `<session.id()>|<symbol>` → sentinel — per-session active
+    /// subscription counter. Parallels the legacy QFJ acceptor's
+    /// `activeSubscriptions` map; checked against
+    /// [#maxSubscriptionsPerSession] on each subscribe.
+    private final ConcurrentHashMap<String, Long> activeSubscriptions = new ConcurrentHashMap<>();
+
+    /// `Symbol` → `instrumentId` cache, populated on first successful
+    /// resolution. The negative-result path returns `-1` and is not
+    /// cached so that newly registered instruments become resolvable on
+    /// the next subscribe.
+    private final ConcurrentHashMap<String, Integer> symbolToInstrument = new ConcurrentHashMap<>();
+
+    private final MdArtioFixFramer rejectFramer;
+    private final byte[] rejectBodyBuffer;
+
+    /// Creates the adapter.
+    ///
+    /// @param bridgeArg                       the F-038 acceptor bridge
+    /// @param depthCacheStoreArg              symbol → instrumentId source
+    /// @param incrementalEnabledArg           when `false`, every
+    ///                                        `MDUpdateType=1` subscribe is
+    ///                                        rejected
+    /// @param maxSubscriptionsPerSessionArg   per-session subscription cap;
+    ///                                        `null` means unlimited
+    /// @param maxSymbolsPerRequestArg         per-request `NoRelatedSym`
+    ///                                        cap; `null` means unlimited
+    public MdArtioRequestAdapter(
+            final MdFixAcceptorBridge bridgeArg,
+            final DepthCacheStore depthCacheStoreArg,
+            final boolean incrementalEnabledArg,
+            final @Nullable Integer maxSubscriptionsPerSessionArg,
+            final @Nullable Integer maxSymbolsPerRequestArg) {
+        this.bridge = Objects.requireNonNull(bridgeArg, "bridge");
+        this.depthCacheStore = Objects.requireNonNull(depthCacheStoreArg, "depthCacheStore");
+        this.incrementalEnabled = incrementalEnabledArg;
+        this.maxSubscriptionsPerSession = maxSubscriptionsPerSessionArg;
+        this.maxSymbolsPerRequest = maxSymbolsPerRequestArg;
+        this.rejectBodyCapacity = 256;
+        this.rejectBodyBuffer = new byte[rejectBodyCapacity];
+        this.rejectFramer = new MdArtioFixFramer(512);
+    }
+
+    @Override
+    public boolean onSubscribe(final Session session,
+                                final byte[] symbolAscii, final int symbolLength,
+                                final byte[] mdReqIdAscii, final int mdReqIdLength,
+                                final boolean incremental, final int noRelatedSym) {
+        Objects.requireNonNull(session, "session");
+        final String symbol = new String(symbolAscii, 0, symbolLength, StandardCharsets.US_ASCII);
+        final byte[] mdReqIdCopy = copyOf(mdReqIdAscii, mdReqIdLength);
+
+        if (maxSymbolsPerRequest != null && noRelatedSym > maxSymbolsPerRequest) {
+            LOG.info("MD subscribe rejected (symbols per request): session={} count={} limit={}",
+                    session.id(), noRelatedSym, maxSymbolsPerRequest);
+            sendRequestReject(session, mdReqIdCopy, REJ_OTHER, "Too many symbols in request");
+            return false;
+        }
+
+        if (incremental && !incrementalEnabled) {
+            LOG.info("MD subscribe rejected (incremental disabled): session={} symbol={}",
+                    session.id(), symbol);
+            sendRequestReject(session, mdReqIdCopy, REJ_OTHER,
+                    FeatureRejectText.forValue(MarketDataFeature.INCREMENTAL));
+            return false;
+        }
+
+        final int instrumentId = resolveInstrumentId(symbol);
+        if (instrumentId < 0) {
+            LOG.info("MD subscribe rejected (unknown symbol): session={} symbol={}",
+                    session.id(), symbol);
+            sendRequestReject(session, mdReqIdCopy,
+                    Character.toString(REJ_UNKNOWN_SYMBOL), "Unknown symbol: " + symbol);
+            return false;
+        }
+
+        final String subKey = subscriptionKey(session, symbol);
+        if (maxSubscriptionsPerSession != null
+                && !activeSubscriptions.containsKey(subKey)
+                && countSubscriptionsForSession(session.id()) >= maxSubscriptionsPerSession) {
+            LOG.info("MD subscribe rejected (session limit): session={} symbol={} limit={}",
+                    session.id(), symbol, maxSubscriptionsPerSession);
+            sendRequestReject(session, mdReqIdCopy, REJ_OTHER, "Subscription limit exceeded");
+            return false;
+        }
+        symbolToInstrument.put(symbol, instrumentId);
+
+        final boolean ok = bridge.onSubscribeArtio(session, instrumentId, mdReqIdCopy);
+        if (!ok) {
+            LOG.info("MD subscribe rejected (no dialect binding): session={} symbol={}",
+                    session.id(), symbol);
+            sendRequestReject(session, mdReqIdCopy, REJ_OTHER, "Dialect binding not resolved");
+            return false;
+        }
+        activeSubscriptions.put(subKey, session.id());
+        LOG.info("MD subscribe: session={} symbol={} incremental={}", session.id(), symbol, incremental);
+        return true;
+    }
+
+    @Override
+    public void onUnsubscribe(final Session session,
+                              final byte[] symbolAscii, final int symbolLength,
+                              final byte[] mdReqIdAscii, final int mdReqIdLength) {
+        Objects.requireNonNull(session, "session");
+        final String symbol = new String(symbolAscii, 0, symbolLength, StandardCharsets.US_ASCII);
+        final int instrumentId = symbolToInstrument.getOrDefault(symbol, -1);
+        if (instrumentId >= 0) {
+            bridge.onUnsubscribeArtio(session, instrumentId);
+        }
+        activeSubscriptions.remove(subscriptionKey(session, symbol));
+        LOG.info("MD unsubscribe: session={} symbol={}", session.id(), symbol);
+    }
+
+    @Override
+    public void onSessionDisconnect(final Session session) {
+        Objects.requireNonNull(session, "session");
+        bridge.onSessionDisconnectArtio(session);
+        final String prefix = sessionKeyPrefix(session);
+        activeSubscriptions.keySet().removeIf(k -> k.startsWith(prefix));
+    }
+
+    /// Test-only inspection — number of currently tracked subscriptions
+    /// across all sessions.
+    int activeSubscriptionCount() {
+        return activeSubscriptions.size();
+    }
+
+    /// Resolves a symbol to an instrumentId by scanning the
+    /// [DepthCacheStore] for an entry whose symbol matches. Returns
+    /// `-1` if no entry matches. Parallels the legacy
+    /// `MarketDataFIXAcceptor.resolveInstrumentId`.
+    private int resolveInstrumentId(final String symbol) {
+        for (int id = 0; id < 1000; id++) {
+            final DepthCacheEntry entry = depthCacheStore.get(id);
+            if (entry != null && symbol.equals(entry.symbol())) {
+                return id;
+            }
+        }
+        return -1;
+    }
+
+    private int countSubscriptionsForSession(final long sessionId) {
+        int n = 0;
+        for (final long id : activeSubscriptions.values()) {
+            if (id == sessionId) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private static String subscriptionKey(final Session session, final String symbol) {
+        return sessionKeyPrefix(session) + symbol;
+    }
+
+    private static String sessionKeyPrefix(final Session session) {
+        return Long.toString(session.id()) + '|';
+    }
+
+    private static byte[] copyOf(final byte[] src, final int length) {
+        final byte[] dst = new byte[length];
+        System.arraycopy(src, 0, dst, 0, length);
+        return dst;
+    }
+
+    /// Emits a `35=Y MarketDataRequestReject` body via [MdArtioFixFramer]
+    /// and `Session.trySend`. Reject body shape:
+    /// `35=Y<SOH>262=<mdReqId><SOH>281=<reason><SOH>58=<text><SOH>`.
+    /// The framer prepends the session header (8/9/34/49/52/56) and
+    /// appends the `10=` trailer.
+    private void sendRequestReject(final Session session, final byte[] mdReqId,
+                                    final String reasonCode, final String reasonText) {
+        final int bodyLen = buildRejectBody(mdReqId, reasonCode, reasonText);
+        if (bodyLen < 0) {
+            LOG.warn("MD reject body too large to frame: session={} mdReqId={}",
+                    session.id(), new String(mdReqId, StandardCharsets.US_ASCII));
+            return;
+        }
+        if (!session.isActive()) {
+            LOG.debug("MD reject skipped (session not active): session={}", session.id());
+            return;
+        }
+        final int seqNum = session.lastSentMsgSeqNum() + 1;
+        rejectFramer.frame(
+                rejectBodyBuffer, 0, bodyLen,
+                mdReqId, 0, mdReqId.length, /*spliceOffset=*/ -1,
+                session.compositeKey().localCompId(),
+                session.compositeKey().remoteCompId(),
+                seqNum, System.currentTimeMillis());
+        final long position = session.trySend(
+                rejectFramer.buffer(), rejectFramer.frameOffset(), rejectFramer.frameLength(),
+                seqNum, /*messageType=*/ (long) 'Y');
+        if (position < 0L) {
+            final boolean isBackPressure = position == Publication.BACK_PRESSURED
+                    || position == Publication.ADMIN_ACTION;
+            LOG.warn("MD reject trySend failed (position={}{}): session={}",
+                    position, isBackPressure ? ", back-pressured" : "", session.id());
+        }
+    }
+
+    /// Constructs the reject body bytes in [#rejectBodyBuffer]. Returns
+    /// the body length, or `-1` if the body would overflow.
+    private int buildRejectBody(final byte[] mdReqId, final String reasonCode, final String reasonText) {
+        final byte[] reasonCodeBytes = reasonCode.getBytes(StandardCharsets.US_ASCII);
+        final byte[] textBytes = reasonText.getBytes(StandardCharsets.US_ASCII);
+        final int total = MSG_TYPE_REJECT.length + 1
+                + TAG_262.length + mdReqId.length + 1
+                + TAG_281.length + reasonCodeBytes.length + 1
+                + TAG_58.length + textBytes.length + 1;
+        if (total > rejectBodyCapacity) {
+            return -1;
+        }
+        int pos = 0;
+        System.arraycopy(MSG_TYPE_REJECT, 0, rejectBodyBuffer, pos, MSG_TYPE_REJECT.length);
+        pos += MSG_TYPE_REJECT.length;
+        rejectBodyBuffer[pos++] = SOH;
+        System.arraycopy(TAG_262, 0, rejectBodyBuffer, pos, TAG_262.length);
+        pos += TAG_262.length;
+        System.arraycopy(mdReqId, 0, rejectBodyBuffer, pos, mdReqId.length);
+        pos += mdReqId.length;
+        rejectBodyBuffer[pos++] = SOH;
+        System.arraycopy(TAG_281, 0, rejectBodyBuffer, pos, TAG_281.length);
+        pos += TAG_281.length;
+        System.arraycopy(reasonCodeBytes, 0, rejectBodyBuffer, pos, reasonCodeBytes.length);
+        pos += reasonCodeBytes.length;
+        rejectBodyBuffer[pos++] = SOH;
+        System.arraycopy(TAG_58, 0, rejectBodyBuffer, pos, TAG_58.length);
+        pos += TAG_58.length;
+        System.arraycopy(textBytes, 0, rejectBodyBuffer, pos, textBytes.length);
+        pos += textBytes.length;
+        rejectBodyBuffer[pos++] = SOH;
+        return pos;
+    }
+}

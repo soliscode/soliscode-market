@@ -298,15 +298,17 @@ final class MdArtioSessionHandlerSmokeTest {
         volatile String lastSymbol;
         volatile String lastMdReqId;
         volatile boolean lastIncremental;
+        volatile int lastNoRelatedSym;
 
         @Override
         public boolean onSubscribe(final Session session,
                                     final byte[] symbolAscii, final int symbolLength,
                                     final byte[] mdReqIdAscii, final int mdReqIdLength,
-                                    final boolean incremental) {
+                                    final boolean incremental, final int noRelatedSym) {
             lastSymbol = new String(symbolAscii, 0, symbolLength, StandardCharsets.US_ASCII);
             lastMdReqId = new String(mdReqIdAscii, 0, mdReqIdLength, StandardCharsets.US_ASCII);
             lastIncremental = incremental;
+            lastNoRelatedSym = noRelatedSym;
             subscribeCount++;
             return true;
         }

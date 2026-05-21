@@ -16,7 +16,7 @@ import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
 /// Test fixtures may inject their own writers via [#withWriters(MdFixWriter[])] to
 /// drain slots synchronously on the test thread (skipping the daemon-loop
 /// machinery).
-public final class MdFixWriterPool {
+public final class MdFixWriterPool implements FrameSlotWriterPool {
 
     private final MdFixWriter[] writers;
 

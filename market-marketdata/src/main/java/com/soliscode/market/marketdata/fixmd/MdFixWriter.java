@@ -41,7 +41,7 @@ import io.micrometer.core.instrument.Counter;
 /// **Allocation.** The hot path (`poll → assemble → send → release`) allocates only
 /// what the sink chooses to (QFJ allocates a `SessionID` here; writer-thread
 /// allocation is accepted per FMP-5).
-public final class MdFixWriter implements Runnable {
+public final class MdFixWriter implements Runnable, FrameSlotWriter {
 
     private static final long PARK_NANOS = 100_000L;
 
