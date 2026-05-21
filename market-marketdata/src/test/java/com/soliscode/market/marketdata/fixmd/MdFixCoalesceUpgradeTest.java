@@ -2,11 +2,14 @@ package com.soliscode.market.marketdata.fixmd;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.agrona.DirectBuffer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -22,12 +25,14 @@ import com.soliscode.market.api.fixmd.spi.events.SnapshotEvent;
 import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
 import com.soliscode.market.marketdata.fixmd.plugins.fix44standard.Fix44StandardPlugin;
 
-import quickfix.Message;
-import quickfix.SessionID;
-
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import uk.co.real_logic.artio.session.CompositeKey;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -39,10 +44,12 @@ import static org.mockito.Mockito.when;
 @Tag("integration")
 final class MdFixCoalesceUpgradeTest {
 
+    private static final byte SOH = 0x01;
+
     private MdFixPluginRegistry registry;
     private MdFixSubscriptionRegistry subscriptions;
-    private MdFixWriterPool writerPool;
-    private CapturingSink sink;
+    private MdArtioFixWriterPool writerPool;
+    private CaptureRegistry capture;
     private MdFixEventDispatcher dispatcher;
     private Fix44StandardPlugin plugin;
     private StubSnapshotSource snapshotSource;
@@ -56,9 +63,10 @@ final class MdFixCoalesceUpgradeTest {
         when(registry.loadedManifests()).thenReturn(List.of((PluginManifest) plugin.manifest()));
 
         subscriptions = new MdFixSubscriptionRegistry();
-        sink = new CapturingSink();
+        capture = new CaptureRegistry();
         final MdFixMetrics metrics = new MdFixMetrics(new SimpleMeterRegistry());
-        writerPool = MdFixWriterPool.create(1, 64, 64, registry, sink, metrics, 8192);
+        writerPool = MdArtioFixWriterPool.create(1, 64, 64,
+                sub -> capture.resolverFor(sub), metrics, 4096);
 
         dispatcher = new MdFixEventDispatcher(registry, subscriptions, writerPool);
         snapshotSource = new StubSnapshotSource();
@@ -72,8 +80,8 @@ final class MdFixCoalesceUpgradeTest {
         dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", 7L));
         drainWriters();
 
-        assertThat(sink.messages).hasSize(1);
-        assertThat(sink.messages.get(0)).contains("35=X");
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("35=X");
         assertThat(sub.pendingFrames().get()).isZero(); // drained
     }
 
@@ -90,14 +98,14 @@ final class MdFixCoalesceUpgradeTest {
         dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", 7L));
         drainWriters();
 
-        assertThat(sink.messages).hasSize(1);
-        assertThat(sink.messages.get(0))
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0))
                 .as("DELTA upgraded to SNAPSHOT under back-pressure")
                 .contains("35=W");
-        assertThat(sink.messages.get(0)).doesNotContain("35=X");
+        assertThat(capture.messages.get(0)).doesNotContain("35=X");
         // The upgrade SNAPSHOT used the snapshot source's rptSeq (not the
         // incoming delta's rptSeq).
-        assertThat(sink.messages.get(0)).contains("83=100");
+        assertThat(capture.messages.get(0)).contains("83=100");
     }
 
     @Test
@@ -110,10 +118,10 @@ final class MdFixCoalesceUpgradeTest {
         dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", 7L));
         drainWriters();
 
-        assertThat(sink.messages).hasSize(1);
+        assertThat(capture.messages).hasSize(1);
         // No snapshot available → fall back to delta.
-        assertThat(sink.messages.get(0)).contains("35=X");
-        assertThat(sink.messages.get(0)).contains("83=7");
+        assertThat(capture.messages.get(0)).contains("35=X");
+        assertThat(capture.messages.get(0)).contains("83=7");
     }
 
     @Test
@@ -127,11 +135,11 @@ final class MdFixCoalesceUpgradeTest {
         dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", 9L));
         drainWriters();
 
-        assertThat(sink.messages).hasSize(2);
+        assertThat(capture.messages).hasSize(2);
         // Match by MDReqID to figure out which is which.
-        final String forA = sink.messages.stream()
+        final String forA = capture.messages.stream()
                 .filter(m -> m.contains("262=MD-A")).findFirst().orElseThrow();
-        final String forB = sink.messages.stream()
+        final String forB = capture.messages.stream()
                 .filter(m -> m.contains("262=MD-B")).findFirst().orElseThrow();
         assertThat(forA).contains("35=X");
         assertThat(forA).contains("83=9");
@@ -171,8 +179,8 @@ final class MdFixCoalesceUpgradeTest {
         dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", 11L));
         drainWriters();
 
-        assertThat(sink.messages).hasSize(3);
-        assertThat(sink.messages).allMatch(m -> m.contains("35=W") && m.contains("83=300"));
+        assertThat(capture.messages).hasSize(3);
+        assertThat(capture.messages).allMatch(m -> m.contains("35=W") && m.contains("83=300"));
         assertThat(snapshotSource.callCount.get())
                 .as("snapshotSource consulted once per dispatch cycle")
                 .isEqualTo(1);
@@ -190,8 +198,8 @@ final class MdFixCoalesceUpgradeTest {
         drainWriters();
 
         // No coalesce → delta delivered as-is.
-        assertThat(sink.messages).hasSize(1);
-        assertThat(sink.messages.get(0)).contains("35=X");
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("35=X");
     }
 
     // ------------------------------------------------------------------
@@ -214,6 +222,7 @@ final class MdFixCoalesceUpgradeTest {
                 null, mdReqId.getBytes(StandardCharsets.US_ASCII),
                 subscriptions.nextEpoch());
         subscriptions.subscribe(instrumentId, sub);
+        capture.bind(session);
         return sub;
     }
 
@@ -290,12 +299,44 @@ final class MdFixCoalesceUpgradeTest {
         }
     }
 
-    private static final class CapturingSink implements MdFixMessageSink {
-        private final List<String> messages = new ArrayList<>();
+    /// Maps F-038 [Session] → mock Artio Session. Captures every
+    /// `trySend`'s wire bytes (SOH → '|').
+    private static final class CaptureRegistry {
+        final List<String> messages = new ArrayList<>();
+        private final Map<Session, uk.co.real_logic.artio.session.Session> bound = new HashMap<>();
+        private int seqOut;
 
-        @Override
-        public void send(final Message message, final SessionID sessionId) {
-            messages.add(message.toString());
+        void bind(final Session f038) {
+            bound.computeIfAbsent(f038, this::mockArtioSession);
+        }
+
+        uk.co.real_logic.artio.session.Session resolverFor(final SubscriberSnapshot subscriber) {
+            return bound.get(subscriber.session());
+        }
+
+        private uk.co.real_logic.artio.session.Session mockArtioSession(final Session f038) {
+            final uk.co.real_logic.artio.session.Session s =
+                    mock(uk.co.real_logic.artio.session.Session.class);
+            final CompositeKey key = mock(CompositeKey.class);
+            when(key.localCompId()).thenReturn(f038.senderCompId());
+            when(key.remoteCompId()).thenReturn(f038.targetCompId());
+            when(s.compositeKey()).thenReturn(key);
+            when(s.id()).thenReturn((long) f038.targetCompId().hashCode());
+            when(s.isActive()).thenReturn(true);
+            when(s.lastSentMsgSeqNum()).thenAnswer(inv -> seqOut);
+            doAnswer(inv -> {
+                final DirectBuffer buf = inv.getArgument(0);
+                final int offset = inv.getArgument(1);
+                final int length = inv.getArgument(2);
+                final byte[] bytes = new byte[length];
+                buf.getBytes(offset, bytes);
+                messages.add(new String(bytes, StandardCharsets.US_ASCII)
+                        .replace((char) SOH, '|'));
+                seqOut++;
+                return 1024L;
+            }).when(s).trySend(any(DirectBuffer.class),
+                    anyInt(), anyInt(), anyInt(), anyLong());
+            return s;
         }
     }
 }

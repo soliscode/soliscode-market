@@ -4,9 +4,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
+import org.agrona.DirectBuffer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -23,32 +26,39 @@ import com.soliscode.market.api.fixmd.spi.events.TradePrintEvent;
 import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
 import com.soliscode.market.marketdata.fixmd.plugins.fix44standard.Fix44StandardPlugin;
 
-import quickfix.Message;
-import quickfix.SessionID;
-
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import uk.co.real_logic.artio.session.CompositeKey;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /// End-to-end fan-out test for `MdFixEventDispatcher` (T-0109 sub-scope E.3 /
 /// `substrate-refactor-design.md §4–§5`). Wires a real `Fix44StandardPlugin`,
-/// a real `MdFixSubscriptionRegistry`, and a writer pool whose sink captures
-/// QFJ-typed messages; asserts that each dispatch method correctly
-/// (a) skips empty subscriber lists; (b) encodes once per plugin per event;
-/// (c) routes per-subscriber slots through the writer pool with the correct
-/// splice metadata, msgType, and initialSnapshot flag; (d) honours
-/// `PENDING_SNAPSHOT` ordering — incremental refresh skips PENDING subs;
-/// snapshots deliver to PENDING subs as initial snapshots.
+/// a real `MdFixSubscriptionRegistry`, and the Artio writer pool with a
+/// per-subscriber capturing [uk.co.real_logic.artio.session.Session]; asserts
+/// that each dispatch method correctly (a) skips empty subscriber lists;
+/// (b) encodes once per plugin per event; (c) routes per-subscriber slots
+/// through the writer pool with the correct splice metadata, msgType, and
+/// initialSnapshot flag; (d) honours `PENDING_SNAPSHOT` ordering —
+/// incremental refresh skips PENDING subs; snapshots deliver to PENDING
+/// subs as initial snapshots.
+///
+/// T-0121 Step 5/6: ported from the QFJ `MdFixWriterPool` + `MdFixMessageSink`
+/// shape to `MdArtioFixWriterPool` + capturing Artio Session so the QFJ
+/// classes can retire.
 final class MdFixEventDispatcherTest {
 
     private static final byte SOH = 0x01;
 
     private MdFixPluginRegistry registry;
     private MdFixSubscriptionRegistry subscriptions;
-    private CapturingSink sink;
-    private MdFixWriterPool writerPool;
+    private CaptureRegistry capture;
+    private MdArtioFixWriterPool writerPool;
     private MdFixEventDispatcher dispatcher;
     private Fix44StandardPlugin plugin;
 
@@ -62,11 +72,11 @@ final class MdFixEventDispatcherTest {
         when(registry.loadedManifests()).thenReturn(List.of(manifest));
 
         subscriptions = new MdFixSubscriptionRegistry();
-        sink = new CapturingSink();
+        capture = new CaptureRegistry();
         final MdFixMetrics metrics = new MdFixMetrics(new SimpleMeterRegistry());
-        writerPool = MdFixWriterPool.create(1, 64, 64, registry, sink, metrics, 8192);
-        // Note: we drive `processSlot` synchronously via the writer's API rather
-        // than starting the daemon thread, so this test stays deterministic.
+        writerPool = MdArtioFixWriterPool.create(1, 64, 64,
+                sub -> capture.resolverFor(sub),
+                metrics, 4096);
         dispatcher = new MdFixEventDispatcher(registry, subscriptions, writerPool);
     }
 
@@ -74,7 +84,7 @@ final class MdFixEventDispatcherTest {
     void dispatchOnInstrumentWithNoSubscribersIsNoOp() {
         dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", 1L));
         drainAllWriters();
-        assertThat(sink.messages).isEmpty();
+        assertThat(capture.messages).isEmpty();
     }
 
     @Test
@@ -85,18 +95,16 @@ final class MdFixEventDispatcherTest {
         dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", 7L));
         drainAllWriters();
 
-        assertThat(sink.messages).hasSize(2);
-        final List<String> mdReqIds = sink.messages.stream()
-                .map(m -> m.substring(m.indexOf("262=") + 4, m.indexOf((char) SOH, m.indexOf("262="))))
+        assertThat(capture.messages).hasSize(2);
+        final List<String> mdReqIds = capture.messages.stream()
+                .map(m -> m.substring(m.indexOf("262=") + 4, m.indexOf('|', m.indexOf("262="))))
                 .toList();
         assertThat(mdReqIds).containsExactlyInAnyOrder("MD-A", "MD-B");
-        assertThat(sink.messages).allSatisfy(wire -> {
+        assertThat(capture.messages).allSatisfy(wire -> {
             assertThat(wire).contains("35=X");
             assertThat(wire).contains("83=7");
             assertThat(wire).contains("55=INST-42");
         });
-        // PENDING_SNAPSHOT transition only happens via writer's snapshot path;
-        // both subscribers stay ACTIVE here.
         assertThat(subA.stateHolder().state()).isEqualTo(SessionState.ACTIVE);
         assertThat(subB.stateHolder().state()).isEqualTo(SessionState.ACTIVE);
     }
@@ -109,9 +117,9 @@ final class MdFixEventDispatcherTest {
         dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", 9L));
         drainAllWriters();
 
-        assertThat(sink.messages).hasSize(1);
-        assertThat(sink.messages.get(0)).contains("262=MD-A");
-        assertThat(sink.messages.get(0)).doesNotContain("262=MD-B");
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("262=MD-A");
+        assertThat(capture.messages.get(0)).doesNotContain("262=MD-B");
     }
 
     @Test
@@ -124,9 +132,8 @@ final class MdFixEventDispatcherTest {
         dispatcher.dispatchSnapshotFullRefresh(42, snapshotEvent(42, "INST-42", 100L));
         drainAllWriters();
 
-        assertThat(sink.messages).hasSize(2);
-        assertThat(sink.messages).allSatisfy(wire -> assertThat(wire).contains("35=W"));
-        // PENDING subscriber flipped to ACTIVE after its initial snapshot.
+        assertThat(capture.messages).hasSize(2);
+        assertThat(capture.messages).allSatisfy(wire -> assertThat(wire).contains("35=W"));
         assertThat(subPending.stateHolder().state()).isEqualTo(SessionState.ACTIVE);
         assertThat(subActive.stateHolder().state()).isEqualTo(SessionState.ACTIVE);
     }
@@ -135,16 +142,14 @@ final class MdFixEventDispatcherTest {
     void dispatchInitialSnapshotForDeliversToSingleSubscriberAndFlipsPendingToActive() {
         final SubscriberSnapshot subPending =
                 addSubscription(42, "CLIENT-B", "MD-B", SessionState.PENDING_SNAPSHOT);
-        // A second ACTIVE subscriber on the same instrument should NOT receive
-        // a copy of this initial snapshot.
         addSubscription(42, "CLIENT-A", "MD-A", SessionState.ACTIVE);
 
         dispatcher.dispatchInitialSnapshotFor(subPending, snapshotEvent(42, "INST-42", 5L));
         drainAllWriters();
 
-        assertThat(sink.messages).hasSize(1);
-        assertThat(sink.messages.get(0)).contains("262=MD-B");
-        assertThat(sink.messages.get(0)).doesNotContain("262=MD-A");
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("262=MD-B");
+        assertThat(capture.messages.get(0)).doesNotContain("262=MD-A");
         assertThat(subPending.stateHolder().state()).isEqualTo(SessionState.ACTIVE);
     }
 
@@ -156,8 +161,8 @@ final class MdFixEventDispatcherTest {
         dispatcher.dispatchTradePrint(42, tradeEvent(42, "INST-42", 15L, fill));
         drainAllWriters();
 
-        assertThat(sink.messages).hasSize(1);
-        final String wire = sink.messages.get(0);
+        assertThat(capture.messages).hasSize(1);
+        final String wire = capture.messages.get(0);
         assertThat(wire).contains("35=X");
         assertThat(wire).contains("262=MD-A");
         assertThat(wire).contains("55=INST-42");
@@ -166,14 +171,8 @@ final class MdFixEventDispatcherTest {
 
     @Test
     void encodeOncePerPluginAcrossSubscribers() {
-        // Two subscribers share the same plugin; the dispatcher must encode the
-        // body only ONCE into the shared per-plugin buffer (the body bytes are
-        // then COPIED into each subscriber's frame slot, per §5.4). We verify
-        // by recording how many times encodeIncrementalRefreshBody is invoked
-        // via a counting wrapper plugin.
         final CountingPlugin counting = new CountingPlugin(plugin);
         when(registry.pluginAtIndex(0)).thenReturn(counting);
-        // Rebuild dispatcher to pick up the new plugin reference.
         dispatcher = new MdFixEventDispatcher(registry, subscriptions, writerPool);
 
         addSubscription(42, "CLIENT-A", "MD-A", SessionState.ACTIVE);
@@ -183,39 +182,31 @@ final class MdFixEventDispatcherTest {
         dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", 1L));
         drainAllWriters();
 
-        assertThat(sink.messages).hasSize(3);
+        assertThat(capture.messages).hasSize(3);
         assertThat(counting.incrementalEncodeCount).isEqualTo(1);
     }
 
     @Test
     void sliceSafetyPerSubscriberSlotIsIndependentOfDispatcherBuffer() {
-        // The dispatcher's per-plugin buffer is shared across events. The slot
-        // must copy its body — otherwise a subsequent encode would overwrite
-        // the bytes the writer is about to send.
         addSubscription(42, "CLIENT-A", "MD-A", SessionState.ACTIVE);
         addSubscription(43, "CLIENT-A", "MD-A2", SessionState.ACTIVE);
 
         dispatcher.dispatchIncrementalRefresh(42, deltaEvent(42, "INST-42", 1L));
-        // Do NOT drain yet — the dispatcher's per-plugin buffer still holds
-        // INST-42's bytes. Dispatch the next event, which overwrites the buffer.
         dispatcher.dispatchIncrementalRefresh(43, deltaEvent(43, "INST-43", 2L));
         drainAllWriters();
 
-        assertThat(sink.messages).hasSize(2);
-        // First slot's body must reflect INST-42, not INST-43 — proving the
-        // slot copy semantics held.
-        assertThat(sink.messages.get(0)).contains("55=INST-42");
-        assertThat(sink.messages.get(0)).contains("83=1");
-        assertThat(sink.messages.get(1)).contains("55=INST-43");
-        assertThat(sink.messages.get(1)).contains("83=2");
+        assertThat(capture.messages).hasSize(2);
+        assertThat(capture.messages.get(0)).contains("55=INST-42");
+        assertThat(capture.messages.get(0)).contains("83=1");
+        assertThat(capture.messages.get(1)).contains("55=INST-43");
+        assertThat(capture.messages.get(1)).contains("83=2");
     }
 
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
 
-    /// Synchronously drain every writer's queue on the current thread (no
-    /// daemon — deterministic for tests).
+    /// Synchronously drain every writer's queue on the current thread.
     private void drainAllWriters() {
         for (int w = 0; w < writerPool.size(); w++) {
             writerPool.writerAt(w).drainPending();
@@ -232,6 +223,7 @@ final class MdFixEventDispatcherTest {
                 mdReqId.getBytes(StandardCharsets.US_ASCII),
                 subscriptions.nextEpoch());
         subscriptions.subscribe(instrumentId, sub);
+        capture.bind(session);
         return sub;
     }
 
@@ -296,19 +288,49 @@ final class MdFixEventDispatcherTest {
         };
     }
 
-    private static final class CapturingSink implements MdFixMessageSink {
-        private final List<String> messages = new ArrayList<>();
-        private final List<SessionID> sessionIds = new ArrayList<>();
+    /// Maps F-038 [Session] → mock Artio [uk.co.real_logic.artio.session.Session].
+    /// The shared `messages` list records every trySend's wire bytes (SOH → '|').
+    private static final class CaptureRegistry {
+        final List<String> messages = new ArrayList<>();
+        private final Map<Session, uk.co.real_logic.artio.session.Session> bound = new HashMap<>();
+        private int seqOut;
 
-        @Override
-        public void send(final Message message, final SessionID sessionId) {
-            messages.add(message.toString());
-            sessionIds.add(sessionId);
+        void bind(final Session f038) {
+            bound.computeIfAbsent(f038, this::mockArtioSession);
+        }
+
+        uk.co.real_logic.artio.session.Session resolverFor(final SubscriberSnapshot subscriber) {
+            return bound.get(subscriber.session());
+        }
+
+        private uk.co.real_logic.artio.session.Session mockArtioSession(final Session f038) {
+            final uk.co.real_logic.artio.session.Session s =
+                    mock(uk.co.real_logic.artio.session.Session.class);
+            final CompositeKey key = mock(CompositeKey.class);
+            when(key.localCompId()).thenReturn(f038.senderCompId());
+            when(key.remoteCompId()).thenReturn(f038.targetCompId());
+            when(s.compositeKey()).thenReturn(key);
+            when(s.id()).thenReturn((long) f038.targetCompId().hashCode());
+            when(s.isActive()).thenReturn(true);
+            when(s.lastSentMsgSeqNum()).thenAnswer(inv -> seqOut);
+            doAnswer(inv -> {
+                final DirectBuffer buf = inv.getArgument(0);
+                final int offset = inv.getArgument(1);
+                final int length = inv.getArgument(2);
+                final byte[] bytes = new byte[length];
+                buf.getBytes(offset, bytes);
+                final String wire = new String(bytes, StandardCharsets.US_ASCII)
+                        .replace((char) SOH, '|');
+                messages.add(wire);
+                seqOut++;
+                return 1024L;
+            }).when(s).trySend(any(DirectBuffer.class),
+                    anyInt(), anyInt(), anyInt(), anyLong());
+            return s;
         }
     }
 
-    /// Plugin wrapper that counts per-method invocations. Used to assert
-    /// encode-once-per-plugin behaviour from the dispatcher.
+    /// Plugin wrapper that counts per-method invocations.
     private static final class CountingPlugin implements MdFixFormatPlugin {
         private final MdFixFormatPlugin delegate;
         private int incrementalEncodeCount;
