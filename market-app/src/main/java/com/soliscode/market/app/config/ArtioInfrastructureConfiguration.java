@@ -1,0 +1,143 @@
+package com.soliscode.market.app.config;
+
+import java.io.File;
+import java.nio.file.Path;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import io.aeron.driver.MediaDriver;
+import io.aeron.driver.ThreadingMode;
+import uk.co.real_logic.artio.engine.EngineConfiguration;
+import uk.co.real_logic.artio.engine.FixEngine;
+
+/// T-0120 — shared Aeron Media Driver + Artio FIX Engine infrastructure.
+///
+/// All beans are created only when `market.artio.enabled=true`; the default
+/// (`false`) leaves the subsystem dormant so the venue's existing QFJ
+/// boot path is unchanged. T-0121 (MD migration) and T-0123 (session
+/// migration) flip the default to `true` and add the per-role FIX session
+/// configurations.
+///
+/// **Lifecycle.** Spring boot starts the `MediaDriver` first, then the
+/// `FixEngine`; shutdown is reverse order. Both expose `close()` for clean
+/// teardown.
+///
+/// **What this config does NOT do.** No FIX session bindings, no per-role
+/// acceptor wiring, no message handlers. T-0120's goal is to verify the
+/// toolchain boots end-to-end via [ArtioInfrastructureSmokeTest]; production
+/// FIX functionality lands in later tasks.
+@Configuration
+@EnableConfigurationProperties(ArtioProperties.class)
+@ConditionalOnProperty(name = "market.artio.enabled", havingValue = "true")
+public class ArtioInfrastructureConfiguration {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ArtioInfrastructureConfiguration.class);
+
+    /// Creates the configuration class. Bean methods do the actual wiring.
+    public ArtioInfrastructureConfiguration() { }
+
+    /// Embedded Aeron `MediaDriver`. Started before any Artio engine; stopped
+    /// after every Artio engine in the context. Spring's destroy ordering
+    /// honours bean dependencies — `FixEngine` declares the driver as a
+    /// constructor arg, so the driver outlives the engine on shutdown.
+    ///
+    /// When `market.artio.external-driver=true` the venue is using an
+    /// out-of-process driver (typical prod deployment); this bean is **not**
+    /// created and Aeron connects to the externally-launched driver instance
+    /// via `market.artio.aeron-directory`.
+    ///
+    /// @param properties the Artio configuration tree
+    /// @return the running media driver
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = "market.artio.external-driver", havingValue = "false", matchIfMissing = true)
+    public MediaDriver aeronMediaDriver(final ArtioProperties properties) {
+        MediaDriver.Context ctx = new MediaDriver.Context()
+                .threadingMode(parseThreadingMode(properties.mediaDriverThreadingMode()))
+                .dirDeleteOnStart(true)
+                .dirDeleteOnShutdown(true);
+        if (!properties.aeronDirectory().isBlank()) {
+            ctx.aeronDirectoryName(properties.aeronDirectory());
+        }
+        MediaDriver driver = MediaDriver.launch(ctx);
+        LOG.info("Aeron MediaDriver launched: aeronDirectory={} threadingMode={}",
+                driver.aeronDirectoryName(), ctx.threadingMode());
+        return driver;
+    }
+
+    /// Empty Artio `FixEngine` — no FIX session bindings, no acceptor port
+    /// (T-0121 / T-0123 add those). Verifies the engine wires up against the
+    /// Media Driver and shuts down cleanly. The `logFileDir` defaults to a
+    /// unique subdirectory under `java.io.tmpdir`; production deployments
+    /// will override via configuration in T-0121 onward.
+    ///
+    /// The `mediaDriver` parameter is declared so Spring's dependency-driven
+    /// bean ordering brings up the driver before the engine and shuts down
+    /// the engine before the driver. When `external-driver=true` the
+    /// `MediaDriver` bean is absent — Spring resolves the parameter to `null`
+    /// via the `required = false` semantics of optional dependencies; Artio
+    /// connects to the external driver through its own Aeron context.
+    ///
+    /// @param properties the Artio configuration tree
+    /// @param mediaDriver embedded driver bean, or `null` when external
+    /// @return the running FixEngine
+    @Bean(destroyMethod = "close")
+    public FixEngine artioFixEngine(
+            final ArtioProperties properties,
+            final org.springframework.beans.factory.ObjectProvider<MediaDriver> mediaDriver) {
+        // Force the driver bean to materialise (when present) before we
+        // launch the engine, so the Aeron IPC directory is ready.
+        final MediaDriver driver = mediaDriver.getIfAvailable();
+
+        final Path logDir = defaultLogFileDir();
+        logDir.toFile().mkdirs();
+
+        EngineConfiguration cfg = new EngineConfiguration()
+                .libraryAeronChannel("aeron:ipc")
+                .logFileDir(logDir.toString())
+                .deleteLogFileDirOnStart(true)
+                // T-0120 ships the in-memory persistence mode per Q2 in
+                // ADR 032 — Aeron Archive is deferred to T-0123 along with
+                // warm-standby work. Disabling inbound/outbound message
+                // logging keeps Artio from initialising its Archive client,
+                // which otherwise fails fast on missing Archive context.
+                .logInboundMessages(false)
+                .logOutboundMessages(false)
+                .printStartupWarnings(false);
+
+        // Tie the engine to the embedded driver's aeron directory when present.
+        if (driver != null) {
+            cfg.aeronContext().aeronDirectoryName(driver.aeronDirectoryName());
+        } else if (!properties.aeronDirectory().isBlank()) {
+            cfg.aeronContext().aeronDirectoryName(properties.aeronDirectory());
+        }
+
+        FixEngine engine = FixEngine.launch(cfg);
+        LOG.info("Artio FixEngine launched: logFileDir={} (no FIX session bindings yet — T-0120 scaffolding)",
+                logDir);
+        return engine;
+    }
+
+    /// Parses the threading-mode string to Aeron's enum, defaulting to SHARED.
+    private static ThreadingMode parseThreadingMode(final String value) {
+        try {
+            return ThreadingMode.valueOf(value);
+        } catch (IllegalArgumentException e) {
+            LOG.warn("Unknown media-driver threadingMode='{}' — falling back to SHARED", value);
+            return ThreadingMode.SHARED;
+        }
+    }
+
+    /// Builds a unique `logFileDir` under `java.io.tmpdir`. Per-invocation
+    /// suffix prevents two co-located venue processes (or repeated test runs)
+    /// from clobbering each other's Artio replay index.
+    private static Path defaultLogFileDir() {
+        final String tmp = System.getProperty("java.io.tmpdir", "/tmp");
+        return new File(tmp, "artio-engine-" + UUID.randomUUID()).toPath();
+    }
+}
