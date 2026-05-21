@@ -30,6 +30,8 @@ import com.soliscode.market.marketdata.DepthCacheStore;
 
 import quickfix.SessionID;
 
+import uk.co.real_logic.artio.session.CompositeKey;
+
 /// Wraps the F-038 acceptor-side concerns behind a focused API so
 /// `MarketDataFIXAcceptor` can delegate without spreading F-038 details
 /// through its main code. Owns:
@@ -75,6 +77,14 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// the F-038 Session on first subscribe; subsequent subscribes / disconnects
     /// reuse the cached record.
     private final ConcurrentHashMap<SessionID, Session> sessionByQfjId = new ConcurrentHashMap<>();
+
+    /// T-0121: `F-038 Session → Artio Session` for the outbound writer's
+    /// session resolver. Populated by [#onSubscribeArtio] at subscribe time;
+    /// drained by [#onSessionDisconnectArtio] on disconnect. The writer
+    /// reads this map on every outbound send via the [ArtioSessionResolver]
+    /// returned by [#artioSessionResolver()].
+    private final ConcurrentHashMap<Session, uk.co.real_logic.artio.session.Session> artioByF038 =
+            new ConcurrentHashMap<>();
 
     /// T-0113 wake-on-pending callback. Set by
     /// [#setPendingSnapshotWakeup(Runnable)] at boot from
@@ -177,6 +187,83 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         final String prefix = sessionId.toString() + "|";
         subscriptions.keySet().removeIf(k -> k.startsWith(prefix));
         subscriber.onSessionDisconnect(session);
+    }
+
+    // ------------------------------------------------------------------
+    // T-0121 — Artio-shaped subscribe / unsubscribe / disconnect
+    // ------------------------------------------------------------------
+
+    /// T-0121 Artio-side subscribe. Mirrors [#onSubscribe(SessionID, int, byte[])]
+    /// but takes the Artio [uk.co.real_logic.artio.session.Session] directly
+    /// (so the outbound writer can call `Session.trySend` without a reverse
+    /// lookup).
+    ///
+    /// @param artioSession  the Artio session that issued the `35=V`
+    /// @param instrumentId  the instrument being subscribed
+    /// @param mdReqIdAscii  the `MDReqID (262)` value (ASCII bytes)
+    /// @return `true` on success, `false` when no `formatId` is bound to
+    ///         the session (caller falls back to `MarketDataRequestReject`)
+    public boolean onSubscribeArtio(
+            final uk.co.real_logic.artio.session.Session artioSession,
+            final int instrumentId,
+            final byte[] mdReqIdAscii) {
+        Objects.requireNonNull(artioSession, "artioSession");
+        Objects.requireNonNull(mdReqIdAscii, "mdReqIdAscii");
+        final Session session = artioToF038(artioSession);
+        artioByF038.put(session, artioSession);
+        final Optional<SubscriberSnapshot> snapOpt = subscriber.subscribe(
+                session, instrumentId, mdReqIdAscii, /*pluginLocalState=*/ null);
+        if (snapOpt.isEmpty()) {
+            return false;
+        }
+        final SubscriberSnapshot snap = snapOpt.get();
+        subscriptions.put(artioSubscriptionKey(artioSession, instrumentId), snap);
+        pendingInitialSnapshots.offer(new PendingInitialSnapshot(instrumentId, snap));
+        pendingSnapshotWakeup.run();
+        return true;
+    }
+
+    /// T-0121 Artio-side unsubscribe. No-op if the subscription doesn't exist.
+    ///
+    /// @param artioSession the Artio session
+    /// @param instrumentId the instrument
+    public void onUnsubscribeArtio(
+            final uk.co.real_logic.artio.session.Session artioSession,
+            final int instrumentId) {
+        Objects.requireNonNull(artioSession, "artioSession");
+        final SubscriberSnapshot snap = subscriptions.remove(
+                artioSubscriptionKey(artioSession, instrumentId));
+        if (snap == null) {
+            return;
+        }
+        subscriber.unsubscribe(snap.session(), instrumentId);
+    }
+
+    /// T-0121 Artio-side session disconnect. Drops every subscription for
+    /// the session and clears the writer's session-resolver entry.
+    ///
+    /// @param artioSession the disconnecting Artio session
+    public void onSessionDisconnectArtio(
+            final uk.co.real_logic.artio.session.Session artioSession) {
+        Objects.requireNonNull(artioSession, "artioSession");
+        final String prefix = artioSessionKeyPrefix(artioSession);
+        subscriptions.keySet().removeIf(k -> k.startsWith(prefix));
+        // Remove from artioByF038 by scanning entries — F-038 Session is
+        // the key; finding it by Artio Session value is O(n) but acceptable
+        // on session-disconnect (rare event).
+        final Session f038 = artioToF038(artioSession);
+        artioByF038.remove(f038);
+        subscriber.onSessionDisconnect(f038);
+    }
+
+    /// T-0121 — exposes the `F-038 Session → Artio Session` mapping as an
+    /// [ArtioSessionResolver] the outbound writer uses on every send.
+    /// The mapping is maintained by this bridge's
+    /// [#onSubscribeArtio] / [#onSessionDisconnectArtio] callbacks.
+    ///
+    /// @return the resolver
+    public ArtioSessionResolver artioSessionResolver() {
+        return subscription -> artioByF038.get(subscription.session());
     }
 
     /// `MatchingEventListener` callback (T-0110). Delivers an incremental
@@ -395,6 +482,32 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
 
     private static String subscriptionKey(final SessionID sessionId, final int instrumentId) {
         return sessionId.toString() + "|" + instrumentId;
+    }
+
+    /// T-0121 — F-038 [Session] translation from an Artio session's
+    /// composite key. Artio's `localCompId` is the acceptor (sender);
+    /// `remoteCompId` is the client (target). The F-038 [Session] record
+    /// is `(targetCompId=client, senderCompId=acceptor)` — same fields,
+    /// swapped naming convention.
+    static Session artioToF038(final uk.co.real_logic.artio.session.Session artioSession) {
+        final CompositeKey key = artioSession.compositeKey();
+        return new Session(
+                key.remoteCompId(),
+                key.localCompId(),
+                1, SessionType.MARKET_DATA, Set.of(),
+                /*restartFlag=*/ false, /*tradingHaltedFlag=*/ false,
+                /*lastSeqIn=*/ 0L, /*lastSeqOut=*/ 0L);
+    }
+
+    private static String artioSubscriptionKey(
+            final uk.co.real_logic.artio.session.Session artioSession,
+            final int instrumentId) {
+        return artioSessionKeyPrefix(artioSession) + instrumentId;
+    }
+
+    private static String artioSessionKeyPrefix(
+            final uk.co.real_logic.artio.session.Session artioSession) {
+        return "artio:" + artioSession.id() + "|";
     }
 
     /// Conversion helper for callers that have an `MDReqID` as a `String`.
