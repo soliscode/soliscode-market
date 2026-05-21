@@ -12,8 +12,6 @@ import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
 import com.soliscode.market.marketdata.fixmd.plugins.fix44standard.Fix44StandardPlugin;
 
-import quickfix.Message;
-
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
@@ -47,13 +45,11 @@ final class MdFixAcceptorBridgeArtioTest {
                 senderCompId -> Optional.of("fix.4.4.standard"));
 
         final MdFixMetrics metrics = new MdFixMetrics(new SimpleMeterRegistry());
-        final MdFixWriterPool writerPool = MdFixWriterPool.create(
-                1, 64, 64, pluginRegistry,
-                (MdFixMessageSink) (final Message m, final quickfix.SessionID sid) -> {
-                    // Test sink — only the bridge's session bookkeeping is under
-                    // test here; outbound delivery is exercised in MdArtioFixWriterTest.
-                },
-                metrics, 8192);
+        // Bridge tests don't exercise outbound delivery — a no-op resolver
+        // is sufficient. Outbound is covered by MdArtioFixWriterTest +
+        // MdArtioProductionWiringIT.
+        final MdArtioFixWriterPool writerPool = MdArtioFixWriterPool.create(
+                1, 64, 64, sub -> null, metrics, 4096);
         final MdFixEventDispatcher dispatcher = new MdFixEventDispatcher(
                 pluginRegistry, subscriptions, writerPool);
         bridge = new MdFixAcceptorBridge(dispatcher, subscriber, new DepthCacheStore(8));
