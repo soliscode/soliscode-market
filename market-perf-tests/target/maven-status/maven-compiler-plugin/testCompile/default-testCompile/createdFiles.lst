@@ -1,8 +1,0 @@
-com/soliscode/market/perf/SustainedThroughputIT.class
-com/soliscode/market/perf/SessionLifecycleLatencyTopologyBIT.class
-com/soliscode/market/perf/MassOperationsLatencyTopologyBIT.class
-com/soliscode/market/perf/AdminEventLatencyIT.class
-com/soliscode/market/perf/AdminEventLatencyTopologyBIT.class
-com/soliscode/market/perf/SustainedThroughputTopologyBIT.class
-com/soliscode/market/perf/MassOperationsLatencyIT.class
-com/soliscode/market/perf/SessionLifecycleLatencyIT.class

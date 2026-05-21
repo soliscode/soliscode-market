@@ -1,4 +1,0 @@
--------------------------------------------------------------------------------
-Test set: com.soliscode.market.marketdata.fixmd.plugins.fix44standard.Fix44StandardPluginSpliceOffsetTest
--------------------------------------------------------------------------------
-Tests run: 12, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.026 s -- in com.soliscode.market.marketdata.fixmd.plugins.fix44standard.Fix44StandardPluginSpliceOffsetTest

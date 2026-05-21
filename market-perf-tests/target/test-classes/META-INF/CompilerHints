@@ -1,9 +1,0 @@
-dontinline,*.*_all_jmhStub
-dontinline,*.*_avgt_jmhStub
-dontinline,*.*_sample_jmhStub
-dontinline,*.*_ss_jmhStub
-dontinline,*.*_thrpt_jmhStub
-inline,com/soliscode/market/perf/alloc/HotPathAllocationProfilingIT$MatchingThreadHotPath.fanOut
-inline,com/soliscode/market/perf/alloc/HotPathAllocationProfilingIT$MatchingThreadHotPath.setUp
-inline,com/soliscode/market/perf/alloc/HotPathAllocationProfilingIT$RelayDrainThreadHotPath.decodeAndFanOut
-inline,com/soliscode/market/perf/alloc/HotPathAllocationProfilingIT$RelayDrainThreadHotPath.setUp

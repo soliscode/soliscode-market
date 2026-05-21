@@ -1,6 +1,0 @@
-/Users/evanbergstrom/aidev/market/market-perf-tests/src/main/java/com/soliscode/market/perf/BenchmarkConfig.java
-/Users/evanbergstrom/aidev/market/market-perf-tests/src/main/java/com/soliscode/market/perf/BenchmarkHarness.java
-/Users/evanbergstrom/aidev/market/market-perf-tests/src/main/java/com/soliscode/market/perf/ScenarioResult.java
-/Users/evanbergstrom/aidev/market/market-perf-tests/src/main/java/com/soliscode/market/perf/alloc/BrokerPathBenchmark.java
-/Users/evanbergstrom/aidev/market/market-perf-tests/src/main/java/com/soliscode/market/perf/alloc/MatchingThreadHotPath.java
-/Users/evanbergstrom/aidev/market/market-perf-tests/src/main/java/com/soliscode/market/perf/alloc/RelayDrainThreadHotPath.java

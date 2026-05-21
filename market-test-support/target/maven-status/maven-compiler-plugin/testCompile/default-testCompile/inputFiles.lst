@@ -1,6 +1,0 @@
-/Users/evanbergstrom/aidev/market/market-test-support/src/test/java/com/soliscode/market/test/assertion/ExecutionReportAssertTest.java
-/Users/evanbergstrom/aidev/market/market-test-support/src/test/java/com/soliscode/market/test/concurrency/ContentionCoordinatorTest.java
-/Users/evanbergstrom/aidev/market/market-test-support/src/test/java/com/soliscode/market/test/etcd/EtcdTestHarnessSmokeIT.java
-/Users/evanbergstrom/aidev/market/market-test-support/src/test/java/com/soliscode/market/test/fix/FixTestClientTest.java
-/Users/evanbergstrom/aidev/market/market-test-support/src/test/java/com/soliscode/market/test/time/ManualClockTest.java
-/Users/evanbergstrom/aidev/market/market-test-support/src/test/java/com/soliscode/market/test/time/ManualNanosecondClockTest.java

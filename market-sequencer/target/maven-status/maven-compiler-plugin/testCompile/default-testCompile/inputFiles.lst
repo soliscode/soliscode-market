@@ -1,8 +1,0 @@
-/Users/evanbergstrom/aidev/market/market-sequencer/src/test/java/com/soliscode/market/sequencer/EmbeddedSequencerTest.java
-/Users/evanbergstrom/aidev/market/market-sequencer/src/test/java/com/soliscode/market/sequencer/FrameEnvelopeTest.java
-/Users/evanbergstrom/aidev/market/market-sequencer/src/test/java/com/soliscode/market/sequencer/SequenceNumberStoreTest.java
-/Users/evanbergstrom/aidev/market/market-sequencer/src/test/java/com/soliscode/market/sequencer/SequencedCommandTest.java
-/Users/evanbergstrom/aidev/market/market-sequencer/src/test/java/com/soliscode/market/sequencer/SequencerAdminCommandHandlerTest.java
-/Users/evanbergstrom/aidev/market/market-sequencer/src/test/java/com/soliscode/market/sequencer/SequencerLogReplayerTest.java
-/Users/evanbergstrom/aidev/market/market-sequencer/src/test/java/com/soliscode/market/sequencer/SequencerMetricsTest.java
-/Users/evanbergstrom/aidev/market/market-sequencer/src/test/java/com/soliscode/market/sequencer/SequencerProcessorTest.java
