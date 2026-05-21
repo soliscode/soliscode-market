@@ -11,6 +11,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 
 import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.DepthCacheStore;
@@ -97,19 +98,25 @@ public class MdArtioLibraryConfiguration {
     /// per-slot frame buffer = 8 KB) — Step 8 may revise after
     /// `MarketDataLatencyIT` reports.
     ///
+    /// The `bridge` parameter is `@Lazy` because the wiring graph is
+    /// cyclic — dispatcher → writer-pool → bridge → dispatcher — and
+    /// the bridge is the right place to break the cycle since the
+    /// writer-pool only reaches into the bridge at send-time (via the
+    /// captured resolver lambda), not construction-time.
+    ///
     /// @param bridge  the F-038 acceptor bridge (supplies the
-    ///                `F-038 Session → Artio Session` resolver)
+    ///                `F-038 Session → Artio Session` resolver lazily)
     /// @param metrics the metrics holder
     /// @return the writer pool (not yet started — the acceptor starts it)
     @Bean
     public MdArtioFixWriterPool mdArtioFixWriterPool(
-            final MdFixAcceptorBridge bridge,
+            final @Lazy MdFixAcceptorBridge bridge,
             final MdFixMetrics metrics) {
         return MdArtioFixWriterPool.create(
                 /*writerCount=*/ 1,
                 /*queueCapacity=*/ 1024,
                 /*poolCapacity=*/ 1024,
-                bridge.artioSessionResolver(),
+                sub -> bridge.artioSessionResolver().resolve(sub),
                 metrics,
                 /*bodyBufferCapacity=*/ 8192);
     }
