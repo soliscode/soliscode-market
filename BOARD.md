@@ -56,6 +56,80 @@ Completed feature history is in git log and [`docs/tech-design/features/`](docs/
 
 ---
 
+### T-0125 Market-data perf — throughput IT + p99 architectural-gap recovery decision
+
+id: T-0125
+feature: F-038 (FIX Market Data Plugins)
+component: C-MARKETDATA, C-TEST
+tags: market-data, performance, artio, throughput, strategic-redecision, post-t-0121
+blocked-by: []
+created: 2026-05-22
+updated: 2026-05-22 (claimed — branch `T-0125-md-throughput-perf` cut off master tip; starting Sub-scope A design)
+
+**Origin.** T-0121 closed with the Artio MD path live but the perf bar (p99 ≤ 1.0 ms) not met. Measured tuned p99 is ~8 ms vs pre-Artio QFJ post-T-0113 p99 of 3.195 ms. Investigation determined ~5 ms of the gap is architectural — Aeron IPC framing on per-RTT small-message workloads is structurally heavier than QFJ's direct socket write. Aeron is designed to optimize **sustained throughput**, not single-shot RTT, so the latency-only measurement isn't a complete picture. Throughput needs measuring before any strategic rollback decision is made; the close-out also captured an explicit user ask for production-grade throughput coverage.
+
+**Why both sub-scopes in one task**
+
+The throughput measurement and the strategic re-decision are coupled. If Artio throughput crushes QFJ (the design intent), the latency gap may be acceptable given the throughput win, and Phase 2 (T-0123) proceeds with refined expectations. If Artio throughput is also worse or only marginally better, the strategic premise of ADR-024 is invalidated and we either roll back T-0121 or escalate to a different solution. Splitting throughput from the re-decision would mean making the re-decision without the data; coupling them avoids that.
+
+**Sub-scope A: MarketDataThroughputIT**
+
+Add a perf IT that measures sustained outbound message rate from the Artio MD acceptor under load. Variables:
+- Subscriber count: 1, 10, 50, 100 (find the knee where per-subscriber throughput degrades).
+- Event type mix: 35=W snapshots only, 35=X incrementals only, mixed 35=W+35=X+35=f+35=h (steady-state production).
+- Event rate: increase by powers of 2 until back-pressure / frame drops / queue overflow appear.
+- Measure: sustained delivered events/sec per subscriber, p50/p99/p999 inter-event latency, allocation rate under load, missed-frame counter on overflow.
+- Comparison anchor: capture a parallel measurement against the (pre-T-0121) QFJ acceptor — for the throughput dimension specifically, the comparison should be branch-vs-branch, since the QFJ path was deleted in Wave 4b.
+- Topology: Topology A in-process is the simplest. Topology B (relay-driven) is the second test (different transport, different perf profile). Topology C (separate relay process) third.
+
+Report format: same `PERF <scenario> n=NN p50=... p99=... rate=...evt/s subs=NN` line scheme `MarketDataLatencyIT` uses, plus a `THROUGHPUT` summary.
+
+**Sub-scope B: Strategic re-decision — Phase 2 ready or roll back?**
+
+After throughput data arrives, three possible paths captured here so the decision is structured:
+
+1. **Phase 2 proceeds (T-0123 session migration starts)** — Artio's throughput is decisively better than QFJ in production-relevant scenarios, and the ~5 ms latency gap is acceptable given the throughput win. ADR-024 amended with the empirical data; T-0123 acceptance criteria updated to set realistic latency expectations.
+2. **Phase 2 paused** — Artio throughput is comparable to QFJ but not decisively better. The HA-topology re-open trigger from ADR-024 is the only remaining motivation. T-0123 stays in `## Blocked` until/unless an HA driver materialises. T-0121's Artio MD path stays in production as a forward bet on future HA work.
+3. **T-0121 rolled back** — both throughput and latency are regressions, and there's no clear path to recover. Roll back the Artio MD path to QFJ. ADR-024 marked rejected with the empirical record. T-0115 (QFJ writer-thread shave) becomes the primary perf-recovery path again.
+
+The decision is the user's. This task's role is to deliver the data and the structured framing.
+
+**Sub-scope C (optional, decided after Sub-scope A data arrives): Recover the ~5 ms latency gap**
+
+If Sub-scope B picks path (1) and the team wants to chase the latency gap, this sub-scope opens. Candidate optimisations:
+- Investigate whether `Session.trySend` can be inlined into the matching-dispatch thread (skip the writer-pool SPSC hop) without violating Artio invariants.
+- Profile the Aeron publication → engine conductor → socket-driver path for unnecessary hops on small messages.
+- Consider Aeron `Publication` direct binding instead of going through the FixLibrary abstraction.
+- If unrecoverable inside the Artio architecture, the gap is permanent; ADR-024 stays in path (1) with the documented gap.
+
+**Acceptance**
+
+- [ ] `MarketDataThroughputIT` added under `market-perf-tests`, measures Topology A baseline.
+- [ ] Topology B + Topology C throughput numbers captured for completeness (may be deferred sub-scope if Topology A data alone settles the strategic re-decision).
+- [ ] Branch-vs-branch QFJ baseline captured by checking out commit `122def2^` (pre-Wave-4b) for the comparison.
+- [ ] Report written into a new section of `docs/tech-design/artio-migration/perf-report.md` (new file): scenarios, methodology, numbers, conclusions.
+- [ ] Strategic re-decision filed (path 1, 2, or 3) with user sign-off; ADR-024 amended accordingly.
+- [ ] If path (1) + Sub-scope C in scope: latency recovery investigation report appended; gap either recovered or documented as permanent.
+
+**Out of scope**
+
+- Actually rolling back T-0121 if path (3) wins — that's the next task after the decision.
+- Phase 2 implementation work (T-0123 / T-0124) — strictly the re-decision input, not the implementation.
+
+**Estimate**
+
+~2–4 sessions for the throughput IT + report; +1–3 sessions for Sub-scope C if it opens.
+
+**Related**
+
+- T-0121 (Done 2026-05-22): the closure that surfaced this.
+- ADR-024 / ADR-032: the strategic frame this task amends.
+- T-0122 (Blocked): unblocks once this task's strategic re-decision is settled.
+- T-0123 / T-0124 (Blocked): same gate.
+- T-0115 (Planned): re-scoped depending on this task's outcome.
+
+---
+
 ### T-0018 RFS (Request for Stream) market model — design and feature definition
 
 id: T-0018
@@ -194,80 +268,6 @@ Implementation is a follow-on task, blocked on completed and reviewed design doc
 ---
 
 ## Planned
-
----
-
-### T-0125 Market-data perf — throughput IT + p99 architectural-gap recovery decision
-
-id: T-0125
-feature: F-038 (FIX Market Data Plugins)
-component: C-MARKETDATA, C-TEST
-tags: market-data, performance, artio, throughput, strategic-redecision, post-t-0121
-blocked-by: []
-created: 2026-05-22
-updated: 2026-05-22
-
-**Origin.** T-0121 closed with the Artio MD path live but the perf bar (p99 ≤ 1.0 ms) not met. Measured tuned p99 is ~8 ms vs pre-Artio QFJ post-T-0113 p99 of 3.195 ms. Investigation determined ~5 ms of the gap is architectural — Aeron IPC framing on per-RTT small-message workloads is structurally heavier than QFJ's direct socket write. Aeron is designed to optimize **sustained throughput**, not single-shot RTT, so the latency-only measurement isn't a complete picture. Throughput needs measuring before any strategic rollback decision is made; the close-out also captured an explicit user ask for production-grade throughput coverage.
-
-**Why both sub-scopes in one task**
-
-The throughput measurement and the strategic re-decision are coupled. If Artio throughput crushes QFJ (the design intent), the latency gap may be acceptable given the throughput win, and Phase 2 (T-0123) proceeds with refined expectations. If Artio throughput is also worse or only marginally better, the strategic premise of ADR-024 is invalidated and we either roll back T-0121 or escalate to a different solution. Splitting throughput from the re-decision would mean making the re-decision without the data; coupling them avoids that.
-
-**Sub-scope A: MarketDataThroughputIT**
-
-Add a perf IT that measures sustained outbound message rate from the Artio MD acceptor under load. Variables:
-- Subscriber count: 1, 10, 50, 100 (find the knee where per-subscriber throughput degrades).
-- Event type mix: 35=W snapshots only, 35=X incrementals only, mixed 35=W+35=X+35=f+35=h (steady-state production).
-- Event rate: increase by powers of 2 until back-pressure / frame drops / queue overflow appear.
-- Measure: sustained delivered events/sec per subscriber, p50/p99/p999 inter-event latency, allocation rate under load, missed-frame counter on overflow.
-- Comparison anchor: capture a parallel measurement against the (pre-T-0121) QFJ acceptor — for the throughput dimension specifically, the comparison should be branch-vs-branch, since the QFJ path was deleted in Wave 4b.
-- Topology: Topology A in-process is the simplest. Topology B (relay-driven) is the second test (different transport, different perf profile). Topology C (separate relay process) third.
-
-Report format: same `PERF <scenario> n=NN p50=... p99=... rate=...evt/s subs=NN` line scheme `MarketDataLatencyIT` uses, plus a `THROUGHPUT` summary.
-
-**Sub-scope B: Strategic re-decision — Phase 2 ready or roll back?**
-
-After throughput data arrives, three possible paths captured here so the decision is structured:
-
-1. **Phase 2 proceeds (T-0123 session migration starts)** — Artio's throughput is decisively better than QFJ in production-relevant scenarios, and the ~5 ms latency gap is acceptable given the throughput win. ADR-024 amended with the empirical data; T-0123 acceptance criteria updated to set realistic latency expectations.
-2. **Phase 2 paused** — Artio throughput is comparable to QFJ but not decisively better. The HA-topology re-open trigger from ADR-024 is the only remaining motivation. T-0123 stays in `## Blocked` until/unless an HA driver materialises. T-0121's Artio MD path stays in production as a forward bet on future HA work.
-3. **T-0121 rolled back** — both throughput and latency are regressions, and there's no clear path to recover. Roll back the Artio MD path to QFJ. ADR-024 marked rejected with the empirical record. T-0115 (QFJ writer-thread shave) becomes the primary perf-recovery path again.
-
-The decision is the user's. This task's role is to deliver the data and the structured framing.
-
-**Sub-scope C (optional, decided after Sub-scope A data arrives): Recover the ~5 ms latency gap**
-
-If Sub-scope B picks path (1) and the team wants to chase the latency gap, this sub-scope opens. Candidate optimisations:
-- Investigate whether `Session.trySend` can be inlined into the matching-dispatch thread (skip the writer-pool SPSC hop) without violating Artio invariants.
-- Profile the Aeron publication → engine conductor → socket-driver path for unnecessary hops on small messages.
-- Consider Aeron `Publication` direct binding instead of going through the FixLibrary abstraction.
-- If unrecoverable inside the Artio architecture, the gap is permanent; ADR-024 stays in path (1) with the documented gap.
-
-**Acceptance**
-
-- [ ] `MarketDataThroughputIT` added under `market-perf-tests`, measures Topology A baseline.
-- [ ] Topology B + Topology C throughput numbers captured for completeness (may be deferred sub-scope if Topology A data alone settles the strategic re-decision).
-- [ ] Branch-vs-branch QFJ baseline captured by checking out commit `122def2^` (pre-Wave-4b) for the comparison.
-- [ ] Report written into a new section of `docs/tech-design/artio-migration/perf-report.md` (new file): scenarios, methodology, numbers, conclusions.
-- [ ] Strategic re-decision filed (path 1, 2, or 3) with user sign-off; ADR-024 amended accordingly.
-- [ ] If path (1) + Sub-scope C in scope: latency recovery investigation report appended; gap either recovered or documented as permanent.
-
-**Out of scope**
-
-- Actually rolling back T-0121 if path (3) wins — that's the next task after the decision.
-- Phase 2 implementation work (T-0123 / T-0124) — strictly the re-decision input, not the implementation.
-
-**Estimate**
-
-~2–4 sessions for the throughput IT + report; +1–3 sessions for Sub-scope C if it opens.
-
-**Related**
-
-- T-0121 (Done 2026-05-22): the closure that surfaced this.
-- ADR-024 / ADR-032: the strategic frame this task amends.
-- T-0122 (Blocked): unblocks once this task's strategic re-decision is settled.
-- T-0123 / T-0124 (Blocked): same gate.
-- T-0115 (Planned): re-scoped depending on this task's outcome.
 
 ---
 
