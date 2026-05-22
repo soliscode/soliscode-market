@@ -117,6 +117,13 @@
                     <include>application-topology-a-incremental.yml</include>
                     <include>application-topology-b.yml</include>
                     <include>application-topology-b-incremental.yml</include>
+                    <!-- T-0126 sub-scope A: relay-shape profiles for the
+                         MarketDataLatencyTopology{B-Relay,C}IT +
+                         MarketDataThroughputTopology{B-Relay,C}IT perf ITs. -->
+                    <include>application-topology-b-primary.yml</include>
+                    <include>application-topology-b-relay.yml</include>
+                    <include>application-topology-c-primary.yml</include>
+                    <include>application-topology-c-relay.yml</include>
                 </includes>
             </testResource>
         </testResources>
