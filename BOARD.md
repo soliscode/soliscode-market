@@ -68,6 +68,51 @@ Completed feature history is in git log and [`docs/tech-design/features/`](docs/
 
 ---
 
+### T-0127 Artio TestKit spike + QFJ↔Artio session-layer coexistence-shim design
+
+id: T-0127
+feature: none (cross-cutting infrastructure)
+component: C-SESSION, C-TEST, C-APP
+tags: artio, fix-engine, migration, session, spike, test-support, design, t-0123-sub-1
+blocked-by: []
+created: 2026-05-22
+updated: 2026-05-22
+
+**Origin.** First sub-task of the T-0123 decomposition (see umbrella). The original T-0123 body marks `FixTestClient` rewire as "the highest-variance piece" and requires an in-session risk assessment before any production-code migration begins. This task does that assessment and produces the coexistence-shim design that lets T-0128 → T-0131 land incrementally without an all-at-once cutover.
+
+**Scope**
+
+- Spike Artio's TestKit `FixLibrary`-based initiator API against the patterns `FixTestClient` exposes today (`awaitExecReport`, `awaitMessage`, `sendNewOrder`, lifecycle `connect`/`logout`).
+- Publish `docs/tech-design/artio-migration/test-support-coexistence.md` covering (a) the Artio TestKit API surface that maps onto `FixTestClient`'s public methods, (b) whether the awaitable-message patterns can be replicated 1:1 or need shape changes, (c) any required helpers (e.g. an Artio-side `MessageCollector` analogue).
+- Publish `docs/tech-design/artio-migration/session-coexistence-shim.md` covering (a) how QFJ and Artio session acceptors coexist on different ports during the T-0128 → T-0129 window, (b) where the seam lives (per-port routing in `MarketApplication`? feature flag? side-by-side bean wiring?), (c) how `SessionRegistry`'s logged-in-session view is unified across both engines while both are live.
+- Optional PoC: a single Artio-TestKit-based test exercising one existing `FixTestClient` pattern end-to-end against a stub Artio acceptor, under `market-test-support/src/test/java`. Does not change production wiring.
+
+**Acceptance**
+
+- [ ] `docs/tech-design/artio-migration/test-support-coexistence.md` published, cross-referenced from the artio-migration index.
+- [ ] `docs/tech-design/artio-migration/session-coexistence-shim.md` published, cross-referenced.
+- [ ] Stop-and-report decision recorded: does the test-support migration cost stay within T-0129's budget, or does it need its own filed task before T-0129 starts? If the latter, file the task in this session and update T-0129's `blocked-by`.
+- [ ] Optional PoC (if landed) compiles under `mvn -pl market-test-support compile` with Checkstyle + ErrorProne + NullAway green; or design notes explicitly call out why a PoC was not needed.
+- [ ] Full reactor `mvn install` + `mvn test` green (docs-mostly task; production code does not change).
+
+**Out of scope**
+
+- Production-code migration of any session acceptor — T-0128 (data layer) and T-0129 (acceptors).
+- Removing QFJ from the dependency graph — T-0124.
+- Per-test rewires — T-0129.
+
+**Estimate**
+
+~1–2 sessions. Docs-dominant; the spike is the long pole.
+
+**Related**
+
+- T-0123 (umbrella, Blocked): the parent decomposition.
+- T-0128, T-0129, T-0130, T-0131 (Blocked sub-tasks of T-0123).
+- T-0121 (Done): MD-layer migration where the Artio TestKit was first exercised — reuse what worked there.
+
+---
+
 ### T-0018 RFS (Request for Stream) market model — design and feature definition
 
 id: T-0018
@@ -206,51 +251,6 @@ Implementation is a follow-on task, blocked on completed and reviewed design doc
 ---
 
 ## Planned
-
----
-
-### T-0127 Artio TestKit spike + QFJ↔Artio session-layer coexistence-shim design
-
-id: T-0127
-feature: none (cross-cutting infrastructure)
-component: C-SESSION, C-TEST, C-APP
-tags: artio, fix-engine, migration, session, spike, test-support, design, t-0123-sub-1
-blocked-by: []
-created: 2026-05-22
-updated: 2026-05-22
-
-**Origin.** First sub-task of the T-0123 decomposition (see umbrella). The original T-0123 body marks `FixTestClient` rewire as "the highest-variance piece" and requires an in-session risk assessment before any production-code migration begins. This task does that assessment and produces the coexistence-shim design that lets T-0128 → T-0131 land incrementally without an all-at-once cutover.
-
-**Scope**
-
-- Spike Artio's TestKit `FixLibrary`-based initiator API against the patterns `FixTestClient` exposes today (`awaitExecReport`, `awaitMessage`, `sendNewOrder`, lifecycle `connect`/`logout`).
-- Publish `docs/tech-design/artio-migration/test-support-coexistence.md` covering (a) the Artio TestKit API surface that maps onto `FixTestClient`'s public methods, (b) whether the awaitable-message patterns can be replicated 1:1 or need shape changes, (c) any required helpers (e.g. an Artio-side `MessageCollector` analogue).
-- Publish `docs/tech-design/artio-migration/session-coexistence-shim.md` covering (a) how QFJ and Artio session acceptors coexist on different ports during the T-0128 → T-0129 window, (b) where the seam lives (per-port routing in `MarketApplication`? feature flag? side-by-side bean wiring?), (c) how `SessionRegistry`'s logged-in-session view is unified across both engines while both are live.
-- Optional PoC: a single Artio-TestKit-based test exercising one existing `FixTestClient` pattern end-to-end against a stub Artio acceptor, under `market-test-support/src/test/java`. Does not change production wiring.
-
-**Acceptance**
-
-- [ ] `docs/tech-design/artio-migration/test-support-coexistence.md` published, cross-referenced from the artio-migration index.
-- [ ] `docs/tech-design/artio-migration/session-coexistence-shim.md` published, cross-referenced.
-- [ ] Stop-and-report decision recorded: does the test-support migration cost stay within T-0129's budget, or does it need its own filed task before T-0129 starts? If the latter, file the task in this session and update T-0129's `blocked-by`.
-- [ ] Optional PoC (if landed) compiles under `mvn -pl market-test-support compile` with Checkstyle + ErrorProne + NullAway green; or design notes explicitly call out why a PoC was not needed.
-- [ ] Full reactor `mvn install` + `mvn test` green (docs-mostly task; production code does not change).
-
-**Out of scope**
-
-- Production-code migration of any session acceptor — T-0128 (data layer) and T-0129 (acceptors).
-- Removing QFJ from the dependency graph — T-0124.
-- Per-test rewires — T-0129.
-
-**Estimate**
-
-~1–2 sessions. Docs-dominant; the spike is the long pole.
-
-**Related**
-
-- T-0123 (umbrella, Blocked): the parent decomposition.
-- T-0128, T-0129, T-0130, T-0131 (Blocked sub-tasks of T-0123).
-- T-0121 (Done): MD-layer migration where the Artio TestKit was first exercised — reuse what worked there.
 
 ---
 
