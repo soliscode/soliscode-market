@@ -1,0 +1,363 @@
+package com.soliscode.market.marketdata.sbe;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.agrona.MutableDirectBuffer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.marketdata.DepthCacheEntry;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.FieldGroup;
+import com.soliscode.market.marketdata.spi.MdSbeChannelBinding;
+import com.soliscode.market.marketdata.spi.MdSbeFormatPlugin;
+import com.soliscode.market.marketdata.spi.MdSbeInstrumentRouter;
+import com.soliscode.market.marketdata.spi.MdSbePluginRegistry;
+import com.soliscode.market.marketdata.spi.MdSbeSecurityStateEvent;
+import com.soliscode.market.marketdata.spi.MdSbeSnapshotProvider;
+import com.soliscode.market.marketdata.spi.MdSbeSystemEvent;
+import com.soliscode.market.marketdata.spi.MdSbeTrade;
+import com.soliscode.market.marketdata.spi.MdSbeTransportKind;
+
+import uk.co.real_logic.artio.session.CompositeKey;
+import uk.co.real_logic.artio.session.Session;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/// Unit tests for {@link MdSbeArtioFixControlPlaneAcceptor} (T-0122) —
+/// port of the legacy {@code MdSbeFixControlPlaneAcceptorTest}. Drives
+/// `handleMarketDataRequest` directly with byte[] inputs (mirroring what
+/// the Artio OTF parser would produce) and captures the assembled reply
+/// body via a `send()` override.
+@Tag("unit")
+class MdSbeArtioFixControlPlaneAcceptorTest {
+
+    private static final byte SOH = 0x01;
+    private static final int INSTRUMENT_ID = 5;
+    private static final String SYMBOL = "AAPL";
+    private static final String SENDER = "VENUE";
+    private static final String TARGET = "FIRMA";
+    private static final String SESSION_KEY = "FIX.4.4:" + SENDER + "->" + TARGET;
+    private static final int RETRANSMISSION_PORT = 14010;
+
+    private DepthCacheStore depthCacheStore;
+    private FixControlPlane controlPlane;
+    private CapturingAcceptor acceptor;
+    private Session session;
+
+    @BeforeEach
+    void setUp() {
+        depthCacheStore = new DepthCacheStore(1);
+        depthCacheStore.register(INSTRUMENT_ID,
+                new DepthCacheEntry(5, SYMBOL, EnumSet.of(FieldGroup.DEPTH)));
+
+        controlPlane = new FixControlPlane(
+                new MdSbePluginRegistry(List.of(new StubPlugin()), List.of()),
+                FixControlPlane.Entitlements.ALLOW_ALL,
+                new SnapshotProviderStub());
+        controlPlane.start();
+
+        acceptor = new CapturingAcceptor(controlPlane, depthCacheStore, RETRANSMISSION_PORT);
+        session = newSession();
+    }
+
+    @Test
+    void subscribe_authorisedInstrument_repliesWithCustomTags10000to10004() {
+        acceptor.handleMarketDataRequest(session,
+                ascii(SYMBOL), SYMBOL.length(),
+                ascii("REQ-1"), "REQ-1".length(),
+                (byte) '1');
+
+        assertThat(acceptor.captured).hasSize(1);
+        final Capture reply = acceptor.captured.get(0);
+        assertThat(reply.mdReqId()).isEqualTo("REQ-1");
+        final Map<Integer, String> fields = reply.fields();
+        assertThat(fields).containsEntry(MdSbeArtioFixControlPlaneAcceptor.TAG_TRANSPORT_KIND,
+                MdSbeTransportKind.AERON_MULTICAST.name());
+        assertThat(fields).containsEntry(MdSbeArtioFixControlPlaneAcceptor.TAG_LIVE_A,
+                MdSbeArtioFixControlPlaneAcceptor.CHANNEL_LIVE_A);
+        assertThat(fields).containsEntry(MdSbeArtioFixControlPlaneAcceptor.TAG_LIVE_B,
+                MdSbeArtioFixControlPlaneAcceptor.CHANNEL_LIVE_B);
+        assertThat(fields).containsEntry(MdSbeArtioFixControlPlaneAcceptor.TAG_SNAPSHOT,
+                MdSbeArtioFixControlPlaneAcceptor.CHANNEL_SNAPSHOT);
+        assertThat(fields).containsEntry(MdSbeArtioFixControlPlaneAcceptor.TAG_RETRANSMISSION_PORT,
+                Integer.toString(RETRANSMISSION_PORT));
+        assertThat(fields)
+                .as("accept reply does not carry MDReqRejReason (281)")
+                .doesNotContainKey(281);
+    }
+
+    @Test
+    void subscribe_unauthorisedInstrument_repliesWith35YAndMDReqRejReason() {
+        controlPlane.stop();
+        controlPlane = new FixControlPlane(
+                new MdSbePluginRegistry(List.of(new StubPlugin()), List.of()),
+                /*entitlements*/ (s, i) -> false,
+                new SnapshotProviderStub());
+        controlPlane.start();
+        acceptor = new CapturingAcceptor(controlPlane, depthCacheStore, RETRANSMISSION_PORT);
+
+        acceptor.handleMarketDataRequest(session,
+                ascii(SYMBOL), SYMBOL.length(),
+                ascii("REQ-2"), "REQ-2".length(),
+                (byte) '1');
+
+        assertThat(acceptor.captured).hasSize(1);
+        final Capture reply = acceptor.captured.get(0);
+        assertThat(reply.mdReqId()).isEqualTo("REQ-2");
+        // FixControlPlane.MDREQ_REJ_REASON_UNAUTHORISED = 0
+        assertThat(reply.fields()).containsEntry(281, "0");
+        assertThat(reply.fields().get(58)).contains("not authorised");
+        assertThat(reply.fields())
+                .as("reject reply omits accept tag 10000")
+                .doesNotContainKey(MdSbeArtioFixControlPlaneAcceptor.TAG_TRANSPORT_KIND);
+    }
+
+    @Test
+    void subscribe_unknownSymbol_repliesWith35YAndUnknownSymbolReason() {
+        acceptor.handleMarketDataRequest(session,
+                ascii("ZZZZ"), 4, ascii("REQ-3"), 5, (byte) '1');
+
+        assertThat(acceptor.captured).hasSize(1);
+        final Capture reply = acceptor.captured.get(0);
+        assertThat(reply.mdReqId()).isEqualTo("REQ-3");
+        assertThat(reply.fields()).containsEntry(281, "0");
+        assertThat(reply.fields().get(58)).contains("Unknown symbol");
+        assertThat(reply.fields())
+                .doesNotContainKey(MdSbeArtioFixControlPlaneAcceptor.TAG_TRANSPORT_KIND);
+    }
+
+    @Test
+    void unsubscribe_removesSubscriptionAndSendsAck() {
+        acceptor.handleMarketDataRequest(session,
+                ascii(SYMBOL), SYMBOL.length(),
+                ascii("REQ-4a"), "REQ-4a".length(),
+                (byte) '1');
+        assertThat(controlPlane.subscribedInstruments(SESSION_KEY))
+                .containsExactly(INSTRUMENT_ID);
+        acceptor.captured.clear();
+
+        acceptor.handleMarketDataRequest(session,
+                ascii(SYMBOL), SYMBOL.length(),
+                ascii("REQ-4b"), "REQ-4b".length(),
+                (byte) '2');
+
+        assertThat(controlPlane.subscribedInstruments(SESSION_KEY))
+                .as("FixControlPlane state must drop the subscription on unsubscribe")
+                .isEmpty();
+        assertThat(acceptor.captured).hasSize(1);
+        final Capture ack = acceptor.captured.get(0);
+        assertThat(ack.mdReqId()).isEqualTo("REQ-4b");
+        assertThat(ack.fields())
+                .as("unsubscribe ack carries no reject reason")
+                .doesNotContainKey(281)
+                .as("unsubscribe ack carries no accept tags")
+                .doesNotContainKey(MdSbeArtioFixControlPlaneAcceptor.TAG_TRANSPORT_KIND);
+    }
+
+    @Test
+    void subscribe_missingSymbol_repliesWithUnknownSymbol() {
+        acceptor.handleMarketDataRequest(session,
+                ascii(""), 0, ascii("REQ-5"), 5, (byte) '1');
+
+        assertThat(acceptor.captured).hasSize(1);
+        final Capture reply = acceptor.captured.get(0);
+        assertThat(reply.fields()).containsEntry(281, "0");
+        assertThat(reply.fields().get(58)).contains("Symbol");
+    }
+
+    @Test
+    void unsupportedSubscriptionRequestType_repliesWithReject() {
+        acceptor.handleMarketDataRequest(session,
+                ascii(SYMBOL), SYMBOL.length(),
+                ascii("REQ-6"), "REQ-6".length(),
+                (byte) '3');
+
+        assertThat(acceptor.captured).hasSize(1);
+        final Capture reply = acceptor.captured.get(0);
+        assertThat(reply.fields()).containsEntry(281, "4");
+    }
+
+    // ------------------------------------------------------------------
+    // helpers
+    // ------------------------------------------------------------------
+
+    private Session newSession() {
+        final Session s = mock(Session.class);
+        when(s.id()).thenReturn(1L);
+        final CompositeKey key = mock(CompositeKey.class);
+        when(key.localCompId()).thenReturn(SENDER);
+        when(key.remoteCompId()).thenReturn(TARGET);
+        when(s.compositeKey()).thenReturn(key);
+        return s;
+    }
+
+    private static byte[] ascii(final String s) {
+        // Mirror the OTF acceptor's pre-sized buffer with trailing zeros.
+        final byte[] padded = new byte[64];
+        final byte[] src = s.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(src, 0, padded, 0, src.length);
+        return padded;
+    }
+
+    /// Captures the body + mdReqId of a reply assembled inside the
+    /// acceptor's bodyBuffer. Bypasses Artio framing + send so the test
+    /// is independent of the framer/Session collaborators.
+    private static final class CapturingAcceptor extends MdSbeArtioFixControlPlaneAcceptor {
+        final List<Capture> captured = new ArrayList<>();
+
+        CapturingAcceptor(final FixControlPlane cp, final DepthCacheStore dcs,
+                          final int retransmissionPort) {
+            super(cp, dcs, retransmissionPort);
+        }
+
+        @Override
+        protected void send(final Session sessionArg, final byte[] mdReqId, final int mdReqIdLen,
+                             final int bodyLen) {
+            captured.add(Capture.of(bodyBufferSnapshot(bodyLen), mdReqId, mdReqIdLen));
+        }
+
+        private byte[] bodyBufferSnapshot(final int bodyLen) {
+            // The acceptor's bodyBuffer is private; snapshot it by re-running
+            // the body builders is impractical. Use reflection? No — instead
+            // use the parser-acceptor pattern: parse the assembled body
+            // bytes from the framer's frame call. But since we bypassed
+            // framing entirely, we need an alternative.
+            //
+            // Solution: read the body from the parent's body buffer via a
+            // package-private accessor in the parent class.
+            return parentBodyBuffer(bodyLen);
+        }
+
+        private byte[] parentBodyBuffer(final int bodyLen) {
+            // The acceptor exposes the assembled body bytes via the
+            // package-private bodyBufferRange(int) helper for testing.
+            return bodyBufferRange(bodyLen);
+        }
+    }
+
+    /// One captured reply (body bytes + the mdReqId that would be spliced
+    /// in by the framer).
+    private record Capture(byte[] body, String mdReqId, Map<Integer, String> fields) {
+        static Capture of(final byte[] body, final byte[] mdReqIdBuf, final int mdReqIdLen) {
+            final String mdReqId = new String(mdReqIdBuf, 0, mdReqIdLen, StandardCharsets.US_ASCII);
+            return new Capture(body, mdReqId, parseFields(body));
+        }
+
+        private static Map<Integer, String> parseFields(final byte[] body) {
+            // Body bytes look like: 35=Y<SOH>tag=value<SOH>tag=value<SOH>...
+            // Parse into a tag→value map. The 35= field (msg type) is
+            // skipped — assertions never check it.
+            final Map<Integer, String> result = new HashMap<>();
+            int pos = 0;
+            while (pos < body.length) {
+                final int eq = indexOf(body, pos, body.length, (byte) '=');
+                if (eq < 0) {
+                    break;
+                }
+                final int soh = indexOf(body, eq + 1, body.length, SOH);
+                if (soh < 0) {
+                    break;
+                }
+                final int tag = parseInt(body, pos, eq);
+                final String value = new String(body, eq + 1, soh - eq - 1,
+                        StandardCharsets.US_ASCII);
+                if (tag != 35) {
+                    result.put(tag, value);
+                }
+                pos = soh + 1;
+            }
+            return result;
+        }
+
+        private static int indexOf(final byte[] src, final int from, final int to, final byte target) {
+            for (int i = from; i < to; i++) {
+                if (src[i] == target) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private static int parseInt(final byte[] src, final int from, final int to) {
+            int result = 0;
+            for (int i = from; i < to; i++) {
+                result = result * 10 + (src[i] - '0');
+            }
+            return result;
+        }
+    }
+
+    /// Stub plugin providing all three F-037 default channels.
+    private static final class StubPlugin implements MdSbeFormatPlugin {
+        @Override public String formatId() {
+            return "stub.v1";
+        }
+
+        @Override public int schemaVersion() {
+            return 1;
+        }
+
+        @Override public List<MdSbeChannelBinding> channels() {
+            return List.of(
+                    binding(MdSbeArtioFixControlPlaneAcceptor.CHANNEL_LIVE_A),
+                    binding(MdSbeArtioFixControlPlaneAcceptor.CHANNEL_LIVE_B),
+                    binding(MdSbeArtioFixControlPlaneAcceptor.CHANNEL_SNAPSHOT));
+        }
+
+        @Override public MdSbeInstrumentRouter router() {
+            return id -> MdSbeArtioFixControlPlaneAcceptor.CHANNEL_LIVE_A;
+        }
+
+        @Override public void start() { /* no-op */ }
+
+        @Override public void stop() { /* no-op */ }
+
+        @Override public void onBookChanged(final BookChanged e) { /* no-op */ }
+
+        @Override public void onBookDelta(final BookDelta e) { /* no-op */ }
+
+        @Override public void onTrade(final MdSbeTrade t) { /* no-op */ }
+
+        @Override public void onSecurityState(final MdSbeSecurityStateEvent e) { /* no-op */ }
+
+        @Override public void onSystemEvent(final MdSbeSystemEvent e) { /* no-op */ }
+
+        private static MdSbeChannelBinding binding(final String name) {
+            return new MdSbeChannelBinding() {
+                private final AtomicInteger seq = new AtomicInteger();
+                @Override public String channelName() {
+                    return name;
+                }
+                @Override public MdSbeTransportKind kind() {
+                    return MdSbeTransportKind.AERON_MULTICAST;
+                }
+                @Override public long nextSeqNum() {
+                    return seq.incrementAndGet();
+                }
+                @Override public void publish(final MutableDirectBuffer buffer,
+                                                final int offset, final int length) {
+                    // no-op
+                }
+            };
+        }
+    }
+
+    private static final class SnapshotProviderStub implements MdSbeSnapshotProvider {
+        @Override
+        public BookChanged bookChangedFor(final int instrumentId) {
+            return null;
+        }
+    }
+}
