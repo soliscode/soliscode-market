@@ -23,7 +23,8 @@ public record ArtioProperties(
         boolean externalDriver,
         String aeronDirectory,
         String mediaDriverThreadingMode,
-        Engine engine) {
+        Engine engine,
+        MarketData marketData) {
 
     /// Canonical constructor — `@ConstructorBinding` selects this constructor.
     @ConstructorBinding
@@ -33,10 +34,13 @@ public record ArtioProperties(
             aeronDirectory = "";
         }
         if (mediaDriverThreadingMode == null || mediaDriverThreadingMode.isBlank()) {
-            mediaDriverThreadingMode = "SHARED";
+            mediaDriverThreadingMode = "DEDICATED";
         }
         if (engine == null) {
             engine = Engine.defaults();
+        }
+        if (marketData == null) {
+            marketData = MarketData.defaults();
         }
     }
 
@@ -44,7 +48,7 @@ public record ArtioProperties(
     /// by default so adding the infrastructure jars doesn't change the venue's
     /// boot behaviour until an operator opts in via `application.yml`.
     public ArtioProperties() {
-        this(false, false, "", "SHARED", Engine.defaults());
+        this(false, false, "", "DEDICATED", Engine.defaults(), MarketData.defaults());
     }
 
     /// Engine-level configuration. T-0120 ships an empty engine (no FIX
@@ -70,6 +74,42 @@ public record ArtioProperties(
         /// Returns an all-defaults `Engine` instance.
         public static Engine defaults() {
             return new Engine("0.0.0.0", "in-memory");
+        }
+    }
+
+    /// T-0121 — Market-data role configuration. When `enabled=true`, the Artio
+    /// engine binds its acceptor to `port` and a `FixLibrary` is brought up to
+    /// acquire incoming sessions. Defaults to `false` so adding the library
+    /// bean infrastructure doesn't change venue boot behaviour until the MD
+    /// migration is feature-complete.
+    ///
+    /// @param enabled            true to bind the Artio engine to the MD port
+    ///                           and start the FixLibrary
+    /// @param port               TCP port for the MD FIX acceptor (mirrors
+    ///                           the legacy `market.market-data.port`)
+    /// @param libraryPollIdleMs  idle-strategy park duration on the library
+    ///                           poll thread; 1 ms is reasonable for dev
+    public record MarketData(
+            boolean enabled,
+            int port,
+            int libraryPollIdleMs) {
+
+        @ConstructorBinding
+        public MarketData {
+            if (port <= 0) {
+                port = 9877;
+            }
+            if (libraryPollIdleMs < 0) {
+                libraryPollIdleMs = 0;
+            }
+            // libraryPollIdleMs == 0 selects busy-spin (no parkNanos between
+            // polls) — the low-latency default. Operators can set a positive
+            // value to trade latency for CPU under low-volume conditions.
+        }
+
+        /// Returns an all-defaults `MarketData` instance (off).
+        public static MarketData defaults() {
+            return new MarketData(false, 9877, 0);
         }
     }
 }

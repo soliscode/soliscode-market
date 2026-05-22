@@ -48,7 +48,7 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
-    void incrementalRefreshBodyEmitsSymbolAndRawFixedPointPrice() {
+    void incrementalRefreshBodyEmitsSymbolAndDecimalPrice() {
         final int len = plugin.encodeIncrementalRefreshBody(
                 event(42, 100L, new int[][] {
                         { 0, 0, 100_5000, 50 },
@@ -60,7 +60,10 @@ final class Fix44StandardPluginTest {
         assertThat(tags).containsEntry("55", "INST-42");
         assertThat(tags).containsEntry("83", "100");
         assertThat(tags).containsEntry("268", "2");
-        assertThat(tags).containsEntry("270", "1005000");
+        assertThat(tags).containsEntry("270", "100.5");
+        // Per FIX 4.4, each NoMDEntries entry on 35=X starts with MDUpdateAction (279).
+        // parseTags keeps the first occurrence — the test data's first entry has updateAction=0.
+        assertThat(tags).containsEntry("279", "0");
     }
 
     @Test
@@ -75,7 +78,7 @@ final class Fix44StandardPluginTest {
         assertThat(tags).containsEntry("55", "INST-7");
         assertThat(tags).containsEntry("83", "200");
         assertThat(tags).containsEntry("268", "3");
-        assertThat(tags).containsEntry("270", "995000");
+        assertThat(tags).containsEntry("270", "99.5");
     }
 
     @Test
@@ -90,7 +93,7 @@ final class Fix44StandardPluginTest {
         assertThat(tags).containsEntry("55", "INST-7");
         assertThat(tags).containsEntry("268", "1");
         assertThat(tags).containsEntry("269", "2");
-        assertThat(tags).containsEntry("270", "1005000");
+        assertThat(tags).containsEntry("270", "100.5");
         assertThat(tags).containsEntry("271", "10");
     }
 
@@ -148,38 +151,12 @@ final class Fix44StandardPluginTest {
         assertThat(tags).containsEntry("340", "2");
     }
 
-    @Test
-    void frameForSessionAddsHeaderAndChecksum() {
-        final int bodyLen = plugin.encodeSecurityStatusBody(
-                securityStatusEvent(7, 1L, 17),
-                buf, 0);
-
-        final byte[] outBuf = new byte[2048];
-        final int framedLen = plugin.frameForSession(buf, 0, bodyLen, SUBSCRIBER, outBuf, 0);
-        final Map<String, String> tags = parseTags(outBuf, 0, framedLen);
-
-        assertThat(tags).containsEntry("8", "FIX.4.4");
-        assertThat(tags).containsKey("9");
-        assertThat(tags).containsEntry("35", "f");
-        assertThat(tags).containsEntry("49", "MARKET");
-        assertThat(tags).containsEntry("56", "CLIENT-A");
-        assertThat(tags).containsEntry("34", "1");
-        assertThat(tags).containsKey("10");
-        assertThat(tags.get("10")).matches("\\d{3}");
-    }
-
-    @Test
-    void msgSeqNumIncrementsAcrossFrames() {
-        final int bodyLen = plugin.encodeTradingSessionStatusBody(systemEventEvent('2'), buf, 0);
-        final byte[] outBuf = new byte[2048];
-
-        plugin.frameForSession(buf, 0, bodyLen, SUBSCRIBER, outBuf, 0);
-        plugin.frameForSession(buf, 0, bodyLen, SUBSCRIBER, outBuf, 0);
-        final int framed = plugin.frameForSession(buf, 0, bodyLen, SUBSCRIBER, outBuf, 0);
-
-        final Map<String, String> tags = parseTags(outBuf, 0, framed);
-        assertThat(tags).containsEntry("34", "3");
-    }
+    // T-0121 Step 5: the `frameForSession` SPI method retires. Wire-byte
+    // header/trailer behaviour is now owned by `MdArtioFixFramer` and
+    // covered by `MdArtioFixWriterTest` + `MdArtioProductionWiringIT`.
+    // `msgSeqNumIncrementsAcrossFrames` likewise moves to the Artio
+    // writer layer where `Session.lastSentMsgSeqNum() + 1` drives the
+    // counter.
 
     @Test
     void parseDialectMdReqExtensionsReturnsNullForStandardDialect() {

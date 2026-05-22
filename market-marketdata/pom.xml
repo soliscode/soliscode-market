@@ -73,6 +73,16 @@
             <groupId>org.quickfixj</groupId>
             <artifactId>quickfixj-messages-fix44</artifactId>
         </dependency>
+        <!-- T-0121: Artio outbound — Session.trySend(DirectBuffer) and the
+             UtcTimestampEncoder used by MdArtioFixFramer. -->
+        <dependency>
+            <groupId>uk.co.real-logic</groupId>
+            <artifactId>artio-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>uk.co.real-logic</groupId>
+            <artifactId>artio-codecs</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>

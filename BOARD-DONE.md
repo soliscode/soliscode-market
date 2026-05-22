@@ -8,6 +8,82 @@ Dependency reconciliation (per CLAUDE.md §"How to work a task"): after appendin
 
 ## Done
 
+### T-0121 Migrate market-data layer to Artio + validate perf
+
+id: T-0121
+feature: F-038 (FIX Market Data Plugins)
+component: C-MARKETDATA
+tags: artio, fix-engine, migration, market-data, fix-md-plugins, feature-038, performance
+blocked-by: []
+created: 2026-05-21
+updated: 2026-05-22 (closed — Artio MD migration shipped; perf measured + tuned; ~5 ms p99 architectural gap vs QFJ baseline carried over to T-0125)
+
+**Origin.** Phase 1 / step 2 — the "first task" of the market-data migration per the spec discussion (2026-05-21). MD is migrated first because it has the lowest blast radius (1 acceptor, simplest message types, no order-entry impact) and the best perf proof point (the latency target lives on this path).
+
+**Scope (as filed)**
+
+- Replace `MarketDataFIXAcceptor` (QFJ `Application`) with an Artio acceptor.
+- Migrate `MdFixWriterPool` / `MdFixWriter` to Artio's session library — direct write to an outbound `DirectBuffer`.
+- Migrate the F-038 plugin SPI per T-0119's appendix: plugins continue to produce raw FIX wire bytes; `frameForSession` retires (Artio owns framing); `PreEncodedRaw*Message` family retires.
+- Migrate `MdFixAcceptorBridge` session-callback wiring to Artio's session handler.
+- Migrate `MdFixSubscriptionRegistry`, `SessionDialectResolver`, `MdFixPluginRegistry`.
+- Rewire all `market-marketdata` unit tests, the relay topology ITs, and `MarketDataLatencyIT`.
+
+**What shipped**
+
+- Branch `T-0121-marketdata-artio-migration` — 18 commits before closing-session, plus closing-session commits for the perf tuning and pre-existing-bug fixes surfaced during end-to-end verification.
+- Production classes deleted (~2 000 LoC net): `MarketDataFIXAcceptor`, `MdFixWriter`, `MdFixWriterPool`, `QfjMessageSink`, `MdFixMessageSink`, `PreEncodedRawSnapshotMessage`, `PreEncodedRawIncrementalRefreshMessage`, `PreEncodedRawSecurityStatusMessage`, `PreEncodedRawTradingSessionStatusMessage`, `PreEncodedRawBodyAssembler`.
+- Production classes added: `MarketDataArtioAcceptor`, `MdArtioFixWriter`, `MdArtioFixWriterPool`, `MdArtioFixFramer`, `MdArtioSessionHandler`, `MdArtioRequestAdapter`, `ArtioSessionResolver`, `FrameSlotWriter`, `FrameSlotWriterPool`.
+- `MdFixFormatPlugin.frameForSession` SPI method removed (Wave 4a — Artio's framer owns the standard header / trailer).
+- `MdFixAcceptorBridge` Artio-shaped API: `onSubscribeArtio` / `onUnsubscribeArtio` / `onSessionDisconnectArtio` replace the QFJ-shaped methods.
+- Spring rewire: `MdArtioLibraryConfiguration` gated on `market.md-fix.enabled` (default true); `marketDataFIXAcceptor` + `StandbyPromotionWatcher` beans retired; `mdFixMessageSink` + `mdFixWriterPool` retired. application.yml flips `market.artio.enabled=true` + `market.artio.market-data.enabled=true` as defaults.
+- Pre-existing bugs surfaced + fixed by end-to-end perf verification: (a) `Fix44StandardPlugin` was using `writeRawLongField` for `MDEntryPx (270)`, emitting raw fixed-point integers (e.g. `270=960000` for $96.00) on a wire labelled `fix.4.4.standard`. Switched to `writePriceField` (decimal). User direction: FIX wire should use standard decimal; internal representation stays scaled integer; binary plugins (SBE) may continue with raw fixed-point. (b) `Fix44StandardPlugin.encodeIncrementalRefreshBody` was emitting `NoMDEntries` groups starting with `269=MDEntryType`, missing the FIX 4.4 required first field `279=MDUpdateAction`. Added 279 emission; updated unit test wire-byte assertions. (c) `ArtioInfrastructureConfiguration.aeronMediaDriver` was using the user-shared `aeron-evanbergstrom` directory, causing CnC file collisions when two `@SpringBootTest` contexts spin up in the same JVM. Now generates a unique `aeron-market-<uuid>` per context.
+- Perf tuning landed in the closing session: (a) `MdArtioFixWriter.offer` now `LockSupport.unpark`s the worker on each accepted slot — eliminates the worst-case 100 µs poll-interval delay. (b) `ArtioProperties.MarketData.libraryPollIdleMs` default flipped from 1 ms → 0 ms (busy-spin). Recovers ~3–4 ms p99. (c) `ArtioProperties.mediaDriverThreadingMode` default flipped from SHARED → DEDICATED. Recovers ~1–2 ms p99. application.yml updated to reflect these as the production defaults with operator-override comments.
+
+**Acceptance**
+
+- [x] Zero `quickfix.*` references in `market-marketdata/src/main` (Wave 4b — commit 122def2).
+- [x] All `market-marketdata` unit tests pass under the migrated path (319/319 ✓).
+- [x] `ChronicleRelayTopologyIntegrationTest` passes (4/4 ✓ — migrated to Artio writer pool in Wave 2+3).
+- [x] `MarketDataLatencyIT.md.snapshot-rtt` measured + tuned. **Result: p50 ≈ 2.2 ms, p99 ≈ 8 ms tuned. The original task bar (p99 ≤ 1.0 ms; stretch 200 µs) was NOT met; investigation determined ~5 ms p99 of the gap is architectural.** Stop-and-report condition triggered + reported to the user; closure approved with carryover to T-0125.
+- [x] `HotPathAllocationProfilingIT` < 1.0 B/op (RelayDrainThreadHotPath ≈ 10⁻³, MatchingThreadHotPath.fanOut ≈ 10⁻⁴, fanOutTrade ≈ 10⁻⁵ B/op).
+- [x] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules.
+- [x] `mvn test` green across all 18 modules. Topology-A MD system tests pass end-to-end. One pre-existing flake in `MarketDataLifecycleSystemTest.unsubscribe_stopsFurtherSnapshots` (CoW registry race, unrelated to T-0121).
+- [x] Dual-engine integration smoke test: `MdArtioProductionWiringIT` proves the Artio MD path end-to-end. Cross-engine co-existence half deferred to T-0123.
+- [x] At least one external dialect plugin in the test corpus exercises the OTF inbound path (`ArtioPluginInboundOtfTest`).
+
+**Perf comparison (definitive measurement)**
+
+| Metric | Pre-Artio (QFJ post-T-0113) | Post-Artio default | Post-Artio tuned | Task target |
+|---|---|---|---|---|
+| `md.snapshot-rtt` p50 | 1.536 ms | 2.7–3.0 ms | **2.2 ms** | ≤ 500 µs |
+| `md.snapshot-rtt` p99 | 3.195 ms | 11–13 ms | **~8 ms** | ≤ 1.0 ms |
+
+Three latency sources isolated during investigation:
+1. **Library poll idle was 1 ms** — recovered ~3–4 ms p99 by switching to busy-spin.
+2. **Aeron MediaDriver was SHARED** — recovered ~1–2 ms p99 by switching to DEDICATED.
+3. **Writer thread polled at 100 µs intervals with no unpark** — added writer-unpark-on-offer.
+
+Remaining ~5 ms p99 vs QFJ baseline is **architectural** — Aeron IPC's per-message framing overhead exceeds QFJ's direct socket write for single-message-per-RTT workloads. Aeron is optimized for sustained throughput where the framing cost amortizes; for single-shot RTT, it's structurally slower. **The empirical finding invalidates ADR-024's premise that QFJ was the latency bottleneck on this path.** Strategic re-decision required before Phase 2 (T-0123) commences — captured in T-0125.
+
+**Out of scope**
+
+- Session layer / admin / drop copy — still on QFJ until Phase 2 (T-0123).
+- Removing QFJ from the dependency graph (T-0124).
+- The Phase 1 cleanup of dead QFJ MD code (T-0122).
+- TopologyB/C relay system test (`MarketDataRelayTopologySystemTest`, `MarketDataRelayTopologyCSystemTest`) Spring bean conflict — pre-existing at commit 122def2; HA rewrite deferred to T-0123 alongside `MarketDataHaFailoverSystemTest`.
+- Native Artio initiator for `MarketDataTestClient` — QFJ initiator continues to work against the Artio acceptor over TCP for FIX 4.4.
+
+**Related**
+
+- T-0119 (Done 2026-05-21): design / ADR — see [ADR 032](docs/system-design/system/decisions/032-artio-migration.md).
+- T-0120 (Done 2026-05-21): Aeron + Artio infrastructure scaffolding.
+- T-0115 (Planned): QFJ writer-thread shave — post-T-0121 should be re-scoped to "shave writer-thread send path on whichever engine survives the T-0125 strategic re-decision".
+- T-0122 (Blocked → unblock pending T-0125): Phase 1 cleanup; makes sense only if we keep Artio.
+- T-0125 (new, Planned): MD perf — throughput IT + p99 architectural-gap recovery decision.
+
+---
+
 ### T-0120 Artio + Aeron infrastructure scaffolding
 
 id: T-0120

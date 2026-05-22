@@ -121,8 +121,6 @@ final class Fix44StandardPluginSpliceOffsetTest {
         plugin.encodeIncrementalRefreshBody(deltaEvent(42, 100L), buf, 0);
         final int before = plugin.lastMdReqIdSpliceOffset();
 
-        final byte[] outBuf = new byte[2048];
-        plugin.frameForSession(buf, 0, 16, SUBSCRIBER, outBuf, 0);
         plugin.parseDialectMdReqExtensions(SUBSCRIBER, null);
 
         assertThat(plugin.lastMdReqIdSpliceOffset()).isEqualTo(before);

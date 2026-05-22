@@ -12,6 +12,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import com.soliscode.market.app.MarketProperties;
+
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
 import uk.co.real_logic.artio.engine.EngineConfiguration;
@@ -64,6 +66,12 @@ public class ArtioInfrastructureConfiguration {
                 .dirDeleteOnShutdown(true);
         if (!properties.aeronDirectory().isBlank()) {
             ctx.aeronDirectoryName(properties.aeronDirectory());
+        } else {
+            // Per-context unique directory: two Spring contexts in the same
+            // JVM (e.g. successive @SpringBootTest classes) collide on the
+            // default user-scoped Aeron dir. Suffixing with a UUID keeps each
+            // context isolated.
+            ctx.aeronDirectoryName(defaultAeronDir());
         }
         MediaDriver driver = MediaDriver.launch(ctx);
         LOG.info("Aeron MediaDriver launched: aeronDirectory={} threadingMode={}",
@@ -90,6 +98,7 @@ public class ArtioInfrastructureConfiguration {
     @Bean(destroyMethod = "close")
     public FixEngine artioFixEngine(
             final ArtioProperties properties,
+            final MarketProperties marketProperties,
             final ObjectProvider<MediaDriver> mediaDriver) {
         // Force the driver bean to materialise (when present) before we
         // launch the engine, so the Aeron IPC directory is ready.
@@ -109,7 +118,30 @@ public class ArtioInfrastructureConfiguration {
                 // which otherwise fails fast on missing Archive context.
                 .logInboundMessages(false)
                 .logOutboundMessages(false)
+                // T-0121: Artio requires a default FIX dictionary on the
+                // classpath when no per-session dictionary is supplied;
+                // `artio-session-codecs` ships `FixDictionaryImpl` for FIX
+                // 4.4. Asking the engine to look it up at boot avoids the
+                // `No FIX Dictionary specified` failure during context
+                // refresh.
+                .lookupDefaultAcceptorfixDictionary(true)
                 .printStartupWarnings(false);
+
+        // T-0121: when the market-data Artio path is enabled, bind the
+        // engine to the MD port. The port is sourced from
+        // `MarketProperties.marketData().port()` (the venue's legacy
+        // `market.market-data.port`) so that test configurations and
+        // production deployments don't have to duplicate the port number
+        // under `market.artio.market-data.port`. Artio's
+        // `EngineConfiguration` binds to one host+port; T-0123 (OE / Admin /
+        // DC) will spawn per-role engines for the other roles per the
+        // empirical finding logged with T-0121.
+        if (properties.marketData().enabled()) {
+            final int mdPort = marketProperties.marketData().port();
+            cfg.bindTo(properties.engine().acceptorBindHost(), mdPort);
+            LOG.info("Artio FixEngine binding to MD port: {}:{}",
+                    properties.engine().acceptorBindHost(), mdPort);
+        }
 
         // Tie the engine to the embedded driver's aeron directory when present.
         if (driver != null) {
@@ -119,8 +151,8 @@ public class ArtioInfrastructureConfiguration {
         }
 
         FixEngine engine = FixEngine.launch(cfg);
-        LOG.info("Artio FixEngine launched: logFileDir={} (no FIX session bindings yet — T-0120 scaffolding)",
-                logDir);
+        LOG.info("Artio FixEngine launched: logFileDir={} marketDataEnabled={}",
+                logDir, properties.marketData().enabled());
         return engine;
     }
 
@@ -140,5 +172,13 @@ public class ArtioInfrastructureConfiguration {
     private static Path defaultLogFileDir() {
         final String tmp = System.getProperty("java.io.tmpdir", "/tmp");
         return new File(tmp, "artio-engine-" + UUID.randomUUID()).toPath();
+    }
+
+    /// Builds a unique Aeron directory under `java.io.tmpdir`. Per-context
+    /// suffix prevents collisions when multiple Spring contexts share a JVM
+    /// (e.g. consecutive `@SpringBootTest` classes).
+    private static String defaultAeronDir() {
+        final String tmp = System.getProperty("java.io.tmpdir", "/tmp");
+        return new File(tmp, "aeron-market-" + UUID.randomUUID()).toString();
     }
 }

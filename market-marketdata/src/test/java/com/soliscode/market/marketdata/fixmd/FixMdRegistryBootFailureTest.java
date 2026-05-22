@@ -171,13 +171,6 @@ final class FixMdRegistryBootFailureTest {
         }
 
         @Override
-        public int frameForSession(
-                final byte[] bb, final int bo, final int bl,
-                final Session s, final byte[] ob, final int oo) {
-            return 0;
-        }
-
-        @Override
         public Object parseDialectMdReqExtensions(final Session s, final MdRequestView r) {
             return null;
         }

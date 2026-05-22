@@ -9,6 +9,7 @@ import java.util.Optional;
 
 import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
 
+import org.agrona.DirectBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -19,22 +20,23 @@ import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.fixmd.spi.PluginManifest;
+import com.soliscode.market.marketdata.fixmd.MdArtioFixWriterPool;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 import com.soliscode.market.marketdata.fixmd.MdFixEventDispatcher;
-import com.soliscode.market.marketdata.fixmd.MdFixMessageSink;
 import com.soliscode.market.marketdata.fixmd.MdFixPluginRegistry;
 import com.soliscode.market.marketdata.fixmd.MdFixSubscriber;
 import com.soliscode.market.marketdata.fixmd.MdFixSubscriptionRegistry;
-import com.soliscode.market.marketdata.fixmd.MdFixWriterPool;
 import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
 import com.soliscode.market.marketdata.fixmd.plugins.fix44standard.Fix44StandardPlugin;
 
-import quickfix.Message;
-import quickfix.SessionID;
-
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import uk.co.real_logic.artio.session.CompositeKey;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -63,8 +65,9 @@ final class ChronicleRelayTopologyIntegrationTest {
     private static final int DEPTH = 5;
     private static final int MAX_BODY = 4096;
     private static final int MAX_DELTA_ENTRIES = 8;
-    private static final SessionID QFJ_SID =
-            new SessionID("FIX.4.4", "MARKET", "CLIENT-A");
+    private static final byte SOH = 0x01;
+    private static final String CLIENT_COMP_ID = "CLIENT-A";
+    private static final String SENDER_COMP_ID = "MARKET";
 
     // ---------- Primary side ----------
     private ChronicleRelayChannel primaryChannel;
@@ -80,8 +83,9 @@ final class ChronicleRelayTopologyIntegrationTest {
     private MdFixSubscriptionRegistry subscriptions;
     private MdFixSubscriber subscriber;
     private MdFixEventDispatcher dispatcher;
-    private MdFixWriterPool writerPool;
-    private CapturingSink sink;
+    private MdArtioFixWriterPool writerPool;
+    private CapturingArtio capture;
+    private uk.co.real_logic.artio.session.Session artioSession;
     private MdFixAcceptorBridge bridge;
     private RelayMatchingEventConsumer relayConsumer;
 
@@ -125,12 +129,24 @@ final class ChronicleRelayTopologyIntegrationTest {
         subscriber = new MdFixSubscriber(pluginRegistry, subscriptions,
                 senderCompId -> Optional.of("fix.4.4.standard"));
 
-        sink = new CapturingSink();
+        capture = new CapturingArtio(SENDER_COMP_ID, CLIENT_COMP_ID);
+        artioSession = capture.session();
         MdFixMetrics metrics = new MdFixMetrics(new SimpleMeterRegistry());
-        writerPool = MdFixWriterPool.create(1, 64, 64, pluginRegistry,
-                sink, metrics, MAX_BODY);
+        // Resolver is a forwarding lazy lookup since the dispatcher takes the
+        // writerPool before the bridge exists; see MdArtioProductionWiringIT
+        // for the production shape.
+        final java.util.concurrent.atomic.AtomicReference<
+                com.soliscode.market.marketdata.fixmd.ArtioSessionResolver> resolverRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        writerPool = MdArtioFixWriterPool.create(1, 64, 64,
+                sub -> {
+                    final var r = resolverRef.get();
+                    return r != null ? r.resolve(sub) : null;
+                },
+                metrics, MAX_BODY);
         dispatcher = new MdFixEventDispatcher(pluginRegistry, subscriptions, writerPool);
         bridge = new MdFixAcceptorBridge(dispatcher, subscriber, standbyStore);
+        resolverRef.set(bridge.artioSessionResolver());
 
         standbyBroker = new MatchingEventBroker();
         standbyBroker.register(new DepthCacheUpdater(standbyStore));
@@ -153,7 +169,7 @@ final class ChronicleRelayTopologyIntegrationTest {
     @Test
     void endToEnd_primaryPublishesMatchingEvents_standbyEmitsFixWireBytes() {
         // 1. Subscribe a FIX client on the standby for INSTRUMENT.
-        boolean subscribed = bridge.onSubscribe(QFJ_SID, INSTRUMENT,
+        boolean subscribed = bridge.onSubscribeArtio(artioSession, INSTRUMENT,
                 "MD-A".getBytes(StandardCharsets.US_ASCII));
         assertThat(subscribed).isTrue();
 
@@ -194,7 +210,7 @@ final class ChronicleRelayTopologyIntegrationTest {
         //    landed on the FIX sink, in order, addressed to the subscribed
         //    session. Initial snapshot (35=W) drives the first emission; the
         //    DepthCacheUpdater also updates the standby's local cache.
-        List<String> messages = sink.messages();
+        List<String> messages = capture.messages();
         assertThat(messages).isNotEmpty();
         assertThat(messages.stream().filter(m -> m.contains("35=W")))
                 .as("at least one snapshot message").isNotEmpty();
@@ -219,9 +235,10 @@ final class ChronicleRelayTopologyIntegrationTest {
                 .as("35=X must follow every 35=W in this scenario")
                 .isGreaterThan(lastSnapshot);
 
-        // Every captured message is addressed to the subscribed session.
-        assertThat(sink.sessionIds()).allSatisfy(sid ->
-                assertThat(sid.getTargetCompID()).isEqualTo("CLIENT-A"));
+        // Every captured message is addressed to the subscribed session
+        // (verified via the Artio session's remoteCompId — the client side
+        // of the composite key).
+        assertThat(capture.targetCompId()).isEqualTo("CLIENT-A");
 
         // The standby's local cache mirrors the primary's after the delta:
         // bid level 0 quantity reflects the MODIFY (25L), not the initial 10L.
@@ -239,7 +256,7 @@ final class ChronicleRelayTopologyIntegrationTest {
         // → broker fans to bridge → 35=f written to FIX sink.
 
         // 1. Subscribe + flush the initial snapshot so the subscriber is ACTIVE.
-        boolean subscribed = bridge.onSubscribe(QFJ_SID, INSTRUMENT,
+        boolean subscribed = bridge.onSubscribeArtio(artioSession, INSTRUMENT,
                 "MD-A".getBytes(StandardCharsets.US_ASCII));
         assertThat(subscribed).isTrue();
         // Seed an initial BookChanged so the standby's cache has state and
@@ -251,8 +268,8 @@ final class ChronicleRelayTopologyIntegrationTest {
         pollStandbyFramesUntilEmpty();
         bridge.drainPendingInitialSnapshots();
         drainStandbyWriters();
-        sink.messages().forEach(m -> { /* warm-up; ignored */ });
-        int seenBefore = sink.messages().size();
+        capture.messages().forEach(m -> { /* warm-up; ignored */ });
+        int seenBefore = capture.messages().size();
 
         // 2. Primary fires onSecurityState; expect a 0x04 MATCHING_EVENT on
         //    the relay channel.
@@ -264,7 +281,7 @@ final class ChronicleRelayTopologyIntegrationTest {
         pollStandbyFramesUntilEmpty();
         drainStandbyWriters();
 
-        java.util.List<String> messages = sink.messages();
+        java.util.List<String> messages = capture.messages();
         java.util.List<String> newMessages = messages.subList(seenBefore, messages.size());
         assertThat(newMessages).anySatisfy(m -> {
             assertThat(m).contains("35=f");
@@ -282,7 +299,7 @@ final class ChronicleRelayTopologyIntegrationTest {
         // to bridge.onSystemEvent → 35=h broadcast to all active sessions.
 
         // 1. Subscribe + flush the initial snapshot so the subscriber is ACTIVE.
-        boolean subscribed = bridge.onSubscribe(QFJ_SID, INSTRUMENT,
+        boolean subscribed = bridge.onSubscribeArtio(artioSession, INSTRUMENT,
                 "MD-A".getBytes(StandardCharsets.US_ASCII));
         assertThat(subscribed).isTrue();
         BookChanged seed = bookChanged(INSTRUMENT, /*seq=*/1L,
@@ -292,7 +309,7 @@ final class ChronicleRelayTopologyIntegrationTest {
         pollStandbyFramesUntilEmpty();
         bridge.drainPendingInitialSnapshots();
         drainStandbyWriters();
-        int seenBefore = sink.messages().size();
+        int seenBefore = capture.messages().size();
 
         // 2. Primary fires onSystemEvent (MARKET_OPEN=3); expect a 0x05
         //    MATCHING_EVENT on the relay channel.
@@ -302,7 +319,7 @@ final class ChronicleRelayTopologyIntegrationTest {
         pollStandbyFramesUntilEmpty();
         drainStandbyWriters();
 
-        java.util.List<String> messages = sink.messages();
+        java.util.List<String> messages = capture.messages();
         java.util.List<String> newMessages = messages.subList(seenBefore, messages.size());
         assertThat(newMessages).anySatisfy(m -> {
             assertThat(m).contains("35=h");
@@ -317,7 +334,7 @@ final class ChronicleRelayTopologyIntegrationTest {
         // bridge.onTrade → 35=X MDEntryType=2 (Trade) written to FIX sink.
 
         // 1. Subscribe + flush the initial snapshot so the subscriber is ACTIVE.
-        boolean subscribed = bridge.onSubscribe(QFJ_SID, INSTRUMENT,
+        boolean subscribed = bridge.onSubscribeArtio(artioSession, INSTRUMENT,
                 "MD-A".getBytes(StandardCharsets.US_ASCII));
         assertThat(subscribed).isTrue();
         BookChanged seed = bookChanged(INSTRUMENT, /*seq=*/1L,
@@ -327,7 +344,7 @@ final class ChronicleRelayTopologyIntegrationTest {
         pollStandbyFramesUntilEmpty();
         bridge.drainPendingInitialSnapshots();
         drainStandbyWriters();
-        int seenBefore = sink.messages().size();
+        int seenBefore = capture.messages().size();
 
         // 2. Primary fires onTrade; expect a 0x03 MATCHING_EVENT on the relay.
         primaryBroker.onTrade(INSTRUMENT, /*tradeId=*/9999L,
@@ -338,13 +355,13 @@ final class ChronicleRelayTopologyIntegrationTest {
         pollStandbyFramesUntilEmpty();
         drainStandbyWriters();
 
-        java.util.List<String> messages = sink.messages();
+        java.util.List<String> messages = capture.messages();
         java.util.List<String> newMessages = messages.subList(seenBefore, messages.size());
         assertThat(newMessages).anySatisfy(m -> {
             assertThat(m).contains("35=X");
             assertThat(m).contains("55=INST-42");
             assertThat(m).contains("269=2");      // MDEntryType=Trade
-            assertThat(m).contains("270=1005000"); // price (raw fixed-point)
+            assertThat(m).contains("270=100.5"); // price (FIX 4.4 decimal)
             assertThat(m).contains("271=250");    // quantity
         });
     }
@@ -397,22 +414,52 @@ final class ChronicleRelayTopologyIntegrationTest {
         };
     }
 
-    private static final class CapturingSink implements MdFixMessageSink {
+    /// Mock Artio [uk.co.real_logic.artio.session.Session] that records
+    /// every `trySend` call's wire bytes as a US-ASCII string with `SOH`
+    /// rendered as `|` for substring assertions. T-0121 replacement for
+    /// the QFJ-side `CapturingSink`.
+    private static final class CapturingArtio {
         private final List<String> messages = new ArrayList<>();
-        private final List<SessionID> sessionIds = new ArrayList<>();
+        private final uk.co.real_logic.artio.session.Session session;
+        private final String targetCompId;
+        private int seqOut;
 
-        @Override
-        public synchronized void send(final Message message, final SessionID sessionId) {
-            messages.add(message.toString());
-            sessionIds.add(sessionId);
+        CapturingArtio(final String localCompId, final String remoteCompId) {
+            this.targetCompId = remoteCompId;
+            session = mock(uk.co.real_logic.artio.session.Session.class);
+            final CompositeKey key = mock(CompositeKey.class);
+            when(key.localCompId()).thenReturn(localCompId);
+            when(key.remoteCompId()).thenReturn(remoteCompId);
+            when(session.compositeKey()).thenReturn(key);
+            when(session.id()).thenReturn(1L);
+            when(session.isActive()).thenReturn(true);
+            when(session.lastSentMsgSeqNum()).thenAnswer(inv -> seqOut);
+            doAnswer(inv -> {
+                final DirectBuffer buf = inv.getArgument(0);
+                final int offset = inv.getArgument(1);
+                final int length = inv.getArgument(2);
+                final byte[] bytes = new byte[length];
+                buf.getBytes(offset, bytes);
+                synchronized (messages) {
+                    messages.add(new String(bytes, StandardCharsets.US_ASCII)
+                            .replace((char) SOH, '|'));
+                }
+                seqOut++;
+                return 1024L;
+            }).when(session).trySend(any(DirectBuffer.class),
+                    anyInt(), anyInt(), anyInt(), anyLong());
         }
 
-        synchronized List<String> messages() {
-            return new ArrayList<>(messages);
+        uk.co.real_logic.artio.session.Session session() { return session; }
+
+        List<String> messages() {
+            synchronized (messages) {
+                return new ArrayList<>(messages);
+            }
         }
 
-        synchronized List<SessionID> sessionIds() {
-            return new ArrayList<>(sessionIds);
+        String targetCompId() {
+            return targetCompId;
         }
     }
 

@@ -1,0 +1,284 @@
+package com.soliscode.market.app.config;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
+import com.soliscode.market.marketdata.MarketDataLeaseHolder;
+import com.soliscode.market.marketdata.fixmd.MdArtioFixWriterPool;
+import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
+
+import uk.co.real_logic.artio.engine.FixEngine;
+import uk.co.real_logic.artio.library.FixLibrary;
+import uk.co.real_logic.artio.library.LibraryConfiguration;
+import uk.co.real_logic.artio.library.LibraryConnectHandler;
+import uk.co.real_logic.artio.library.SessionAcquireHandler;
+import uk.co.real_logic.artio.library.SessionExistsHandler;
+
+/// T-0121 — `FixLibrary` infrastructure for the market-data role.
+///
+/// Only active when `market.artio.market-data.enabled=true`. Provides:
+///   - a `FixLibrary` bean connected to the venue's Artio engine via the
+///     `aeron:ipc` channel,
+///   - a no-op `SessionAcquireHandler` skeleton that accepts inbound
+///     sessions (logs the acquisition; doesn't process application
+///     messages yet — `35=V MarketDataRequest` handling lands in a later
+///     T-0121 commit),
+///   - a managed background thread that drives `library.poll(...)` so
+///     Artio can process inbound traffic.
+///
+/// **Migration shape.** T-0121 Wave 4 retired the legacy QFJ
+/// `MarketDataFIXAcceptor`. This configuration is now the only MD
+/// acceptor path; it activates whenever the F-038 plugin subsystem
+/// (`market.md-fix.enabled=true`) is on. The Artio engine binds to
+/// `market.market-data.port` (sourced via `MarketProperties`, not
+/// `market.artio.market-data.port`) so existing test configurations
+/// don't have to duplicate the port number.
+@Configuration
+@ConditionalOnProperty(name = "market.md-fix.enabled", havingValue = "true", matchIfMissing = true)
+public class MdArtioLibraryConfiguration {
+
+    private static final Logger LOG = LoggerFactory.getLogger(MdArtioLibraryConfiguration.class);
+
+    /// Creates the configuration class. Bean methods do the actual wiring.
+    public MdArtioLibraryConfiguration() { }
+
+    /// Production [MdRequestReceiver] — [MdArtioRequestAdapter] wires
+    /// the decoded `35=V` into [MdFixAcceptorBridge#onSubscribeArtio]
+    /// (and the unsubscribe / disconnect equivalents). Active only when
+    /// the bridge bean is present (i.e. `market.md-fix.enabled=true`);
+    /// without the bridge, falls back to [LoggingMdRequestReceiver]
+    /// (the integration-test path that does not boot the bridge).
+    ///
+    /// @param bridge          the F-038 acceptor bridge
+    /// @param depthCacheStore symbol → instrumentId source
+    /// @param properties      market properties tree
+    /// @return the adapter
+    @Bean
+    @ConditionalOnMissingBean(MdRequestReceiver.class)
+    public MdRequestReceiver mdArtioRequestReceiver(
+            final MdFixAcceptorBridge bridge,
+            final DepthCacheStore depthCacheStore,
+            final MarketProperties properties) {
+        final MarketProperties.MarketData.Incremental inc =
+                properties.marketData() != null
+                        && properties.marketData().incremental() != null
+                ? properties.marketData().incremental()
+                : null;
+        final boolean incrementalEnabled = inc != null && inc.enabled();
+        final Integer maxSubsPerSession = properties.marketData() != null
+                ? properties.marketData().maxSubscriptionsPerSession()
+                : null;
+        final Integer maxSymsPerReq = properties.marketData() != null
+                ? properties.marketData().maxSymbolsPerRequest()
+                : null;
+        return new MdArtioRequestAdapter(
+                bridge, depthCacheStore,
+                incrementalEnabled, maxSubsPerSession, maxSymsPerReq);
+    }
+
+    /// Per-session-affinity writer pool. Each writer drains its own
+    /// SPSC frame queue, frames the wire bytes via [com.soliscode.market.marketdata.fixmd.MdArtioFixFramer],
+    /// and sends via `Session.trySend(DirectBuffer)`. Pool sizing
+    /// matches the QFJ [com.soliscode.market.marketdata.fixmd.MdFixWriterPool]
+    /// defaults (writer count = 1, queue + slot capacity = 1024,
+    /// per-slot frame buffer = 8 KB) — Step 8 may revise after
+    /// `MarketDataLatencyIT` reports.
+    ///
+    /// The `bridge` parameter is an [ObjectProvider] because the wiring
+    /// graph is cyclic — dispatcher → writer-pool → bridge → dispatcher —
+    /// and `MdFixAcceptorBridge` is `final`, so Spring's CGLIB-based
+    /// `@Lazy` proxy can't subclass it. The writer-pool only reaches
+    /// into the bridge at send-time (via the captured resolver lambda),
+    /// not construction-time, so `ObjectProvider.getObject()` defers the
+    /// actual lookup until the cycle is broken.
+    ///
+    /// @param bridgeProvider  the F-038 acceptor bridge provider
+    /// @param metrics         the metrics holder
+    /// @return the writer pool (not yet started — the acceptor starts it)
+    @Bean
+    public MdArtioFixWriterPool mdArtioFixWriterPool(
+            final ObjectProvider<MdFixAcceptorBridge> bridgeProvider,
+            final MdFixMetrics metrics) {
+        return MdArtioFixWriterPool.create(
+                /*writerCount=*/ 1,
+                /*queueCapacity=*/ 1024,
+                /*poolCapacity=*/ 1024,
+                sub -> bridgeProvider.getObject().artioSessionResolver().resolve(sub),
+                metrics,
+                /*bodyBufferCapacity=*/ 8192);
+    }
+
+    /// Production [MarketDataArtioAcceptor] — owns the writer-pool
+    /// lifecycle and the synthetic-initial-snapshot drain thread.
+    /// Replaces [com.soliscode.market.marketdata.MarketDataFIXAcceptor]
+    /// on the Artio path; the QFJ acceptor bean is suppressed when
+    /// `market.artio.market-data.enabled=true`.
+    ///
+    /// @param writerPool   the Artio writer pool
+    /// @param bridge       the F-038 acceptor bridge
+    /// @param leaseHolder  market-data lease holder
+    /// @return the acceptor
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    public MarketDataArtioAcceptor marketDataArtioAcceptor(
+            final MdArtioFixWriterPool writerPool,
+            final MdFixAcceptorBridge bridge,
+            final MarketDataLeaseHolder leaseHolder) {
+        return new MarketDataArtioAcceptor(writerPool, bridge, leaseHolder);
+    }
+
+    /// `SessionAcquireHandler` that hands every acquired session a fresh
+    /// [MdArtioSessionHandler]. The handler decodes `35=V` via Artio's
+    /// [uk.co.real_logic.artio.otf.OtfParser] and dispatches the
+    /// subscribe / unsubscribe through the injected [MdRequestReceiver].
+    ///
+    /// @param receiver dispatch target for decoded `35=V`
+    /// @return the session-acquire handler
+    @Bean
+    public SessionAcquireHandler mdArtioSessionAcquireHandler(final MdRequestReceiver receiver) {
+        return (session, acquiredInfo) -> {
+            LOG.info("MD Artio session acquired: id={} compId={}/{}",
+                    session.id(), session.compositeKey().localCompId(), session.compositeKey().remoteCompId());
+            return new MdArtioSessionHandler(receiver);
+        };
+    }
+
+    /// `FixLibrary` connected to the venue's `FixEngine` over `aeron:ipc`.
+    /// Library poll happens on the [LibraryPoller] background thread; the
+    /// library itself is lifecycle-managed (close on Spring destroy).
+    ///
+    /// **Inbound session acquisition pattern.** Artio's engine fires
+    /// `sessionExistsHandler.onSessionExists` on every connected library
+    /// when an inbound Logon completes. The library must then explicitly
+    /// call `library.requestSession(sessionId, ...)` to take ownership —
+    /// `sessionAcquireHandler.onSessionAcquired` fires once the request
+    /// completes. The session-exists handler here issues that request
+    /// directly so all inbound MD sessions land at this library.
+    ///
+    /// @param engine               the venue's Artio engine
+    /// @param acquireHandler       session-acquire handler bean
+    /// @return the connected library
+    @Bean(destroyMethod = "close")
+    public FixLibrary mdArtioFixLibrary(
+            final FixEngine engine,
+            final SessionAcquireHandler acquireHandler) {
+        final FixLibrary[] libRef = new FixLibrary[1];
+        SessionExistsHandler existsHandler = (lib, sessionId, localCompId, localSubId, localLocId,
+                                              remoteCompId, remoteSubId, remoteLocId,
+                                              usernamePassword, logonReceivedSequenceNumber) -> {
+            LOG.info("MD Artio session exists at engine: id={} localCompId={} remoteCompId={}",
+                    sessionId, localCompId, remoteCompId);
+            FixLibrary current = libRef[0];
+            if (current != null) {
+                current.requestSession(
+                        sessionId,
+                        FixLibrary.NO_MESSAGE_REPLAY,
+                        FixLibrary.NO_MESSAGE_REPLAY,
+                        5_000L);
+            }
+        };
+        LibraryConfiguration cfg = new LibraryConfiguration()
+                .libraryAeronChannels(List.of("aeron:ipc"))
+                .sessionAcquireHandler(acquireHandler)
+                .sessionExistsHandler(existsHandler)
+                .libraryConnectHandler(new LibraryConnectHandler() {
+                    @Override
+                    public void onConnect(final FixLibrary library) {
+                        LOG.info("MD Artio FixLibrary connected: libraryId={}", library.libraryId());
+                    }
+
+                    @Override
+                    public void onDisconnect(final FixLibrary library) {
+                        LOG.info("MD Artio FixLibrary disconnected: libraryId={}", library.libraryId());
+                    }
+                });
+        cfg.aeronContext().aeronDirectoryName(engine.configuration().aeronContext().aeronDirectoryName());
+
+        FixLibrary library = FixLibrary.connect(cfg);
+        libRef[0] = library;
+        LOG.info("MD Artio FixLibrary launched: libraryId={}", library.libraryId());
+        return library;
+    }
+
+    /// Background thread that drives `library.poll(...)` so Artio can
+    /// process inbound traffic. Without this poll the library will time
+    /// out from the engine's perspective.
+    ///
+    /// @param library    library to poll
+    /// @param properties config for the idle-park duration
+    /// @return the running poller
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    public LibraryPoller mdArtioLibraryPoller(
+            final FixLibrary library,
+            final ArtioProperties properties) {
+        return new LibraryPoller(library, properties.marketData().libraryPollIdleMs());
+    }
+
+    /// Background-thread driver for `library.poll(int)`. Polls until the
+    /// library closes; managed lifecycle via Spring's
+    /// `initMethod="start"` / `destroyMethod="stop"`.
+    public static final class LibraryPoller {
+
+        private static final int POLL_FRAGMENT_LIMIT = 10;
+
+        private final FixLibrary library;
+        private final long idleParkNanos;
+        private final AtomicBoolean running = new AtomicBoolean(false);
+        private volatile @Nullable Thread thread;
+
+        LibraryPoller(final FixLibrary libraryArg, final int idleMs) {
+            this.library = libraryArg;
+            this.idleParkNanos = idleMs * 1_000_000L;
+        }
+
+        /// Starts the poll thread. Called by Spring on bean init.
+        public void start() {
+            if (!running.compareAndSet(false, true)) {
+                return;
+            }
+            thread = new Thread(this::pollLoop, "md-artio-library-poller");
+            thread.setDaemon(true);
+            thread.start();
+            LOG.info("MD Artio library poller started: idleParkNanos={}", idleParkNanos);
+        }
+
+        /// Signals the poll thread to stop and waits briefly for it to
+        /// exit. Called by Spring on bean destroy.
+        public void stop() {
+            running.set(false);
+            Thread t = thread;
+            if (t != null) {
+                t.interrupt();
+                try {
+                    t.join(2_000L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            LOG.info("MD Artio library poller stopped");
+        }
+
+        private void pollLoop() {
+            while (running.get() && !library.isClosed()) {
+                int work = library.poll(POLL_FRAGMENT_LIMIT);
+                if (work == 0 && idleParkNanos > 0L) {
+                    LockSupport.parkNanos(idleParkNanos);
+                }
+                // idleParkNanos == 0 ⇒ busy-spin (perf tuning).
+            }
+        }
+    }
+}

@@ -116,13 +116,13 @@ market:
     # subscriber set is multi-dialect.
     default-dialect: fix.4.4.standard
 
-  # T-0120 / ADR 032 — Artio FIX engine infrastructure. Disabled by default
-  # so adding the Artio + Aeron jars doesn't change the venue's boot
-  # behaviour. Tests that need the infrastructure enable it explicitly
-  # (e.g., ArtioInfrastructureSmokeTest). T-0121 (MD migration) flips this
-  # default to `true` for the venue.
+  # T-0120 / ADR 032 — Artio FIX engine infrastructure. T-0121 makes
+  # Artio the only MD acceptor, so the venue boots Aeron + Artio by
+  # default. Profile-specific overrides (e.g. tests that don't need MD)
+  # may still disable via `market.artio.enabled=false` AND
+  # `market.md-fix.enabled=false`.
   artio:
-    enabled: false
+    enabled: true
     # When true, skip the embedded Media Driver and connect to an
     # externally-launched driver via `aeron-directory`. Production
     # deployments typically externalise the driver so a driver crash
@@ -130,12 +130,27 @@ market:
     external-driver: false
     # Empty ⇒ Aeron picks its default temp directory.
     aeron-directory: ""
-    # SHARED (dev/test default) | DEDICATED (prod default for low latency).
-    media-driver-threading-mode: SHARED
+    # DEDICATED runs conductor / sender / receiver on three threads, the
+    # low-latency default. SHARED collapses them onto one thread (lower CPU,
+    # higher tail latency due to BackoffIdleStrategy parking up to ~1 ms per
+    # idle cycle) — switch only when CPU budget is tight.
+    media-driver-threading-mode: DEDICATED
     engine:
       acceptor-bind-host: 0.0.0.0
       # in-memory (T-0121 default) | aeron-archive (T-0123 warm-standby).
       message-store: in-memory
+    # T-0121: Market-data role. The Artio engine binds its acceptor to
+    # the venue's `market.market-data.port` (not duplicated here); a
+    # FixLibrary is brought up to acquire incoming sessions and
+    # `MdArtioRequestAdapter` dispatches `35=V MarketDataRequest`
+    # through the F-038 plugin bridge.
+    market-data:
+      enabled: true
+      # 0 = busy-spin (low-latency default). Set to a positive value (e.g. 1)
+      # to trade latency for CPU when the venue is consistently quiet — every
+      # idle library poll cycle adds the parked duration to inbound 35=V
+      # latency.
+      library-poll-idle-ms: 0
 
   transport:
     type: IN_PROCESS

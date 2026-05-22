@@ -121,6 +121,12 @@
             <groupId>uk.co.real-logic</groupId>
             <artifactId>artio-codecs</artifactId>
         </dependency>
+        <!-- T-0121: FIX 4.4 dictionary classes for Artio's engine
+             `lookupDefaultAcceptorfixDictionary=true`. -->
+        <dependency>
+            <groupId>uk.co.real-logic</groupId>
+            <artifactId>artio-session-codecs</artifactId>
+        </dependency>
         <dependency>
             <groupId>uk.co.real-logic</groupId>
             <artifactId>artio-system-tests</artifactId>

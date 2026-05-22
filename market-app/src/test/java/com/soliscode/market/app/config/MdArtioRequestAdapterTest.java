@@ -1,0 +1,204 @@
+package com.soliscode.market.app.config;
+
+import java.nio.charset.StandardCharsets;
+import java.util.EnumSet;
+
+import org.agrona.DirectBuffer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import com.soliscode.market.marketdata.DepthCacheEntry;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.FieldGroup;
+import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+
+import uk.co.real_logic.artio.session.CompositeKey;
+import uk.co.real_logic.artio.session.Session;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
+
+/// T-0121 — unit tests for [MdArtioRequestAdapter] covering admission
+/// gates (incremental-disabled, unknown-symbol, session-cap,
+/// symbols-per-request, dialect-binding), and the
+/// subscribe / unsubscribe / disconnect → bridge delegation.
+final class MdArtioRequestAdapterTest {
+
+    private static final byte SOH = 0x01;
+
+    private MdFixAcceptorBridge bridge;
+    private DepthCacheStore depthCacheStore;
+    private Session session;
+
+    @BeforeEach
+    void setUp() {
+        bridge = mock(MdFixAcceptorBridge.class);
+        depthCacheStore = new DepthCacheStore(2);
+        depthCacheStore.register(0,
+                new DepthCacheEntry(10, "AAPL", EnumSet.of(FieldGroup.DEPTH)));
+        depthCacheStore.register(1,
+                new DepthCacheEntry(10, "MSFT", EnumSet.of(FieldGroup.DEPTH)));
+
+        session = mock(Session.class);
+        when(session.id()).thenReturn(42L);
+        when(session.isActive()).thenReturn(true);
+        when(session.lastSentMsgSeqNum()).thenReturn(7);
+        when(session.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong()))
+                .thenReturn(1024L);
+        final CompositeKey key = mock(CompositeKey.class);
+        when(key.localCompId()).thenReturn("MARKET");
+        when(key.remoteCompId()).thenReturn("CLIENT-A");
+        when(session.compositeKey()).thenReturn(key);
+    }
+
+    @Test
+    void successfulSubscribeDelegatesToBridgeWithoutReject() {
+        when(bridge.onSubscribeArtio(eq(session), eq(0), any(byte[].class))).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        final boolean ok = adapter.onSubscribe(session,
+                ascii("AAPL"), 4, ascii("REQ-1"), 5, false, 1);
+
+        assertThat(ok).isTrue();
+        verify(bridge).onSubscribeArtio(eq(session), eq(0), any(byte[].class));
+        verify(session, never()).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
+        assertThat(adapter.activeSubscriptionCount()).isEqualTo(1);
+    }
+
+    @Test
+    void incrementalDisabledRejects() {
+        final MdArtioRequestAdapter adapter = newAdapter(false, null, null);
+
+        final boolean ok = adapter.onSubscribe(session,
+                ascii("AAPL"), 4, ascii("REQ-2"), 5, /*incremental=*/ true, 1);
+
+        assertThat(ok).isFalse();
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any());
+        final String wire = captureRejectWire();
+        assertThat(wire).contains("35=Y").contains("262=REQ-2").contains("281=99");
+    }
+
+    @Test
+    void unknownSymbolRejects() {
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        final boolean ok = adapter.onSubscribe(session,
+                ascii("UNKN"), 4, ascii("REQ-3"), 5, false, 1);
+
+        assertThat(ok).isFalse();
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any());
+        final String wire = captureRejectWire();
+        assertThat(wire).contains("35=Y").contains("262=REQ-3").contains("281=0");
+    }
+
+    @Test
+    void sessionLimitRejectsAfterCapReached() {
+        when(bridge.onSubscribeArtio(any(), anyInt(), any())).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, /*maxPerSession=*/ 1, null);
+
+        assertThat(adapter.onSubscribe(session,
+                ascii("AAPL"), 4, ascii("REQ-1"), 5, false, 1)).isTrue();
+        // Second distinct symbol triggers the cap.
+        final boolean second = adapter.onSubscribe(session,
+                ascii("MSFT"), 4, ascii("REQ-2"), 5, false, 1);
+
+        assertThat(second).isFalse();
+        verify(bridge, times(1)).onSubscribeArtio(any(), anyInt(), any());
+        final String wire = captureRejectWire();
+        assertThat(wire).contains("35=Y").contains("262=REQ-2").contains("281=99");
+    }
+
+    @Test
+    void symbolsPerRequestRejects() {
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, /*maxSymbols=*/ 5);
+
+        final boolean ok = adapter.onSubscribe(session,
+                ascii("AAPL"), 4, ascii("REQ-4"), 5, false, /*noRelatedSym=*/ 6);
+
+        assertThat(ok).isFalse();
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any());
+        final String wire = captureRejectWire();
+        assertThat(wire).contains("35=Y").contains("281=99");
+    }
+
+    @Test
+    void dialectBindingFailureRejects() {
+        when(bridge.onSubscribeArtio(eq(session), eq(0), any())).thenReturn(false);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        final boolean ok = adapter.onSubscribe(session,
+                ascii("AAPL"), 4, ascii("REQ-5"), 5, false, 1);
+
+        assertThat(ok).isFalse();
+        final String wire = captureRejectWire();
+        assertThat(wire).contains("35=Y").contains("262=REQ-5").contains("281=99");
+    }
+
+    @Test
+    void unsubscribeDelegatesToBridge() {
+        when(bridge.onSubscribeArtio(any(), anyInt(), any())).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+        adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-1"), 5, false, 1);
+
+        adapter.onUnsubscribe(session, ascii("AAPL"), 4, ascii("REQ-1"), 5);
+
+        verify(bridge).onUnsubscribeArtio(session, 0);
+        assertThat(adapter.activeSubscriptionCount()).isZero();
+    }
+
+    @Test
+    void sessionDisconnectDelegatesAndClearsCounter() {
+        when(bridge.onSubscribeArtio(any(), anyInt(), any())).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+        adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-1"), 5, false, 1);
+
+        adapter.onSessionDisconnect(session);
+
+        verify(bridge).onSessionDisconnectArtio(session);
+        assertThat(adapter.activeSubscriptionCount()).isZero();
+    }
+
+    @Test
+    void unsubscribeForUnknownSymbolIsNoop() {
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+        adapter.onUnsubscribe(session, ascii("AAPL"), 4, ascii("REQ-1"), 5);
+        verify(bridge, never()).onUnsubscribeArtio(any(), anyInt());
+        verifyNoMoreInteractions(bridge);
+    }
+
+    private MdArtioRequestAdapter newAdapter(final boolean incremental,
+                                              final Integer maxSubsPerSession,
+                                              final Integer maxSymbolsPerRequest) {
+        return new MdArtioRequestAdapter(bridge, depthCacheStore,
+                incremental, maxSubsPerSession, maxSymbolsPerRequest);
+    }
+
+    private String captureRejectWire() {
+        final ArgumentCaptor<DirectBuffer> bufCap = ArgumentCaptor.forClass(DirectBuffer.class);
+        final ArgumentCaptor<Integer> offCap = ArgumentCaptor.forClass(Integer.class);
+        final ArgumentCaptor<Integer> lenCap = ArgumentCaptor.forClass(Integer.class);
+        verify(session).trySend(bufCap.capture(), offCap.capture(), lenCap.capture(),
+                anyInt(), anyLong());
+        final byte[] bytes = new byte[lenCap.getValue()];
+        bufCap.getValue().getBytes(offCap.getValue(), bytes);
+        return new String(bytes, StandardCharsets.US_ASCII).replace((char) SOH, '|');
+    }
+
+    private static byte[] ascii(final String s) {
+        final byte[] src = s.getBytes(StandardCharsets.US_ASCII);
+        // Mimic the OTF acceptor's pre-sized buffer with trailing zeros.
+        final byte[] padded = new byte[64];
+        System.arraycopy(src, 0, padded, 0, src.length);
+        return padded;
+    }
+}

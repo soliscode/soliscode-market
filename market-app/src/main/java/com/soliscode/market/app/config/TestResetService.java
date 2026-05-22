@@ -16,7 +16,7 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.marketdata.DepthCacheStore;
-import com.soliscode.market.marketdata.MarketDataFIXAcceptor;
+import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.OrderContextStore;
@@ -35,7 +35,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 ///   counters, `TradePairingCoordinator` — see steps 3–5.
 /// - Matching engine state (order books, stop lists, AON registry, etc.)
 ///   via two `CommandType.RESET` commands — steps 6 + 8.
-/// - `DepthCacheStore`, `MarketDataFIXAcceptor` subscriptions and pending
+/// - `DepthCacheStore`, `MarketDataArtioAcceptor` subscriptions and pending
 ///   events — step 10 (skipped on topology-C primary; the relay owns MD
 ///   state independently).
 /// - `PositionStore`, `DailyVolumeStore` — step 11.
@@ -69,7 +69,7 @@ public class TestResetService {
             matchingTransport;
     private final Map<Integer, SessionHandler> activeSessions;
     private final DepthCacheStore depthCacheStore;
-    private final @Nullable MarketDataFIXAcceptor marketDataFIXAcceptor;
+    private final @Nullable MarketDataArtioAcceptor marketDataFIXAcceptor;
     private final PositionStore positionStore;
     private final DailyVolumeStore dailyVolumeStore;
     private final @Nullable TradePairingCoordinator
@@ -127,7 +127,7 @@ public class TestResetService {
                     matchingTransportArg,
             final Map<Integer, SessionHandler> activeSessionsArg,
             final DepthCacheStore depthCacheStoreArg,
-            final @Nullable MarketDataFIXAcceptor marketDataFIXAcceptorArg,
+            final @Nullable MarketDataArtioAcceptor marketDataFIXAcceptorArg,
             final PositionStore positionStoreArg,
             final DailyVolumeStore dailyVolumeStoreArg,
             final @Nullable TradePairingCoordinator
@@ -255,8 +255,13 @@ public class TestResetService {
         //     `previousBookSnapshot` baseline that the post-RESET BookChanged
         //     diff is computed against, masking the next legitimate update.
         if (marketDataFIXAcceptor != null) {
+            // T-0121 Wave 4: the Artio acceptor doesn't track per-session
+            // subscription counts (that state lives in `MdArtioRequestAdapter`
+            // and the bridge). Test isolation between system tests is
+            // achieved by FixLibrary session disconnect on initiator
+            // teardown; the bridge's `onSessionDisconnectArtio` clears
+            // its subscription / resolver maps.
             marketDataFIXAcceptor.drainPendingEvents();
-            marketDataFIXAcceptor.clearSubscriptions();
             depthCacheStore.reset();
         }
 

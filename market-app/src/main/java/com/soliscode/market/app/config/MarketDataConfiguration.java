@@ -1,13 +1,10 @@
 package com.soliscode.market.app.config;
 
 import java.util.EnumSet;
-import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-import org.jctools.queues.SpscArrayQueue;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
@@ -22,14 +19,12 @@ import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.DepthCacheUpdater;
 import com.soliscode.market.marketdata.FieldGroup;
-import com.soliscode.market.marketdata.MarketDataFIXAcceptor;
 import com.soliscode.market.marketdata.MarketDataLeaseHolder;
 import com.soliscode.market.marketdata.MarketDataStandbyLagMonitor;
 import com.soliscode.market.marketdata.MatchingEventBroker;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 import com.soliscode.market.marketdata.spi.MdSbeEventDispatcher;
 import com.soliscode.market.matching.BookChangedBuffer;
-import com.soliscode.market.matching.BookChangedBufferPool;
 
 /// Wires the market data broadcast layer beans for Topology A (single
 /// process) and the standby leg of B/C.
@@ -131,59 +126,12 @@ public class MarketDataConfiguration {
     // Helpers
     // -------------------------------------------------------------------------
 
-    /// Creates the FIX acceptor for market data sessions.
-    @Bean(initMethod = "start", destroyMethod = "stop")
-    public MarketDataFIXAcceptor marketDataFIXAcceptor(
-            final DepthCacheStore depthCacheStore,
-            final MdFixAcceptorBridge mdFixBridge,
-            final @Autowired(required = false)
-            SpscArrayQueue<BookChangedBuffer> bookChangedQueue,
-            final @Autowired(required = false)
-            BookChangedBufferPool bookChangedPool,
-            final MarketDataLeaseHolder marketDataLeaseHolder,
-            final MarketProperties properties) {
-        List<MarketDataFIXAcceptor.SessionEntry> sessions =
-                properties.allSessions().stream()
-                        .filter(s -> "MARKET_DATA".equalsIgnoreCase(s.sessionType()))
-                        .map(s -> new MarketDataFIXAcceptor.SessionEntry(
-                                Objects.requireNonNull(s.senderCompId()),
-                                s.targetCompId()))
-                        .toList();
-
-        MarketProperties.MarketData.Incremental inc =
-                properties.marketData() != null
-                        && properties.marketData().incremental() != null
-                ? properties.marketData().incremental()
-                : null;
-        boolean incrementalEnabled = inc != null && inc.enabled();
-
-        Integer maxSubscriptionsPerSession =
-                properties.marketData() != null
-                        ? properties.marketData().maxSubscriptionsPerSession()
-                        : null;
-        Integer maxSymbolsPerRequest =
-                properties.marketData() != null
-                        ? properties.marketData().maxSymbolsPerRequest()
-                        : null;
-
-        // bookChangedQueue + pool are unused now that BookChanged drains
-        // through the broker via BookChangeConsumer; arguments are kept so
-        // existing test wiring continues to autowire without changes.
-        if (bookChangedQueue != null && bookChangedPool == null) {
-            throw new IllegalStateException(
-                    "bookChangedQueue requires bookChangedPool");
-        }
-
-        return new MarketDataFIXAcceptor(
-                depthCacheStore,
-                mdFixBridge,
-                incrementalEnabled,
-                maxSubscriptionsPerSession,
-                maxSymbolsPerRequest,
-                marketDataLeaseHolder,
-                properties.marketData().port(),
-                sessions);
-    }
+    // T-0121 Wave 4: the QFJ `MarketDataFIXAcceptor` bean retired. The
+    // Artio-backed acceptor (`MarketDataArtioAcceptor`, wired by
+    // `MdArtioLibraryConfiguration`) is now the only MD path. The QFJ
+    // initiator in `MarketDataTestClient` continues to work because FIX 4.4
+    // over TCP is portable — Artio's `EngineConfiguration.bindTo(...)` on
+    // `market.market-data.port` answers the same Logon + 35=V flow.
 
     private Set<FieldGroup> resolveFieldGroups(final MarketProperties props) {
         if (props.marketData() == null || props.marketData().fields() == null

@@ -18,9 +18,8 @@ import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.MarketDataRelayApplication;
 import com.soliscode.market.marketdata.DepthCacheStore;
-import com.soliscode.market.marketdata.MarketDataFIXAcceptor;
+import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.marketdata.MarketDataLeaseHolder;
-import com.soliscode.market.marketdata.StandbyPromotionWatcher;
 import com.soliscode.market.test.fix.FixTestClient;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
 
@@ -201,21 +200,11 @@ public abstract class TopologyBHaSystemTest {
         return Objects.requireNonNull(standbyContext).getBean(DepthCacheStore.class);
     }
 
-    /// Returns the standby's `MarketDataFIXAcceptor`.
+    /// Returns the standby's `MarketDataArtioAcceptor`.
     ///
-    /// @return the standby FIX acceptor
-    protected static MarketDataFIXAcceptor standbyMarketDataFIXAcceptor() {
-        return Objects.requireNonNull(standbyContext).getBean(MarketDataFIXAcceptor.class);
-    }
-
-    /// Returns the standby's `StandbyPromotionWatcher`.
-    ///
-    /// Use this to call `notifyAcquired()` after manually acquiring the lease in
-    /// tests that use a large poll interval (i.e. auto-promotion is disabled).
-    ///
-    /// @return the standby promotion watcher
-    protected static StandbyPromotionWatcher standbyPromotionWatcher() {
-        return Objects.requireNonNull(standbyContext).getBean(StandbyPromotionWatcher.class);
+    /// @return the standby acceptor
+    protected static MarketDataArtioAcceptor standbyMarketDataAcceptor() {
+        return Objects.requireNonNull(standbyContext).getBean(MarketDataArtioAcceptor.class);
     }
 
     /// Returns the relay application context.

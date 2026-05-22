@@ -134,24 +134,30 @@ public class MarketDataSnapshotAssert
                                                       final BigDecimal price,
                                                       final BigDecimal size) {
         isNotNull();
+        StringBuilder actualEntries = new StringBuilder();
         try {
             int numEntries = actual.getInt(NoMDEntries.FIELD);
             for (int i = 1; i <= numEntries; i++) {
                 Group group = actual.getGroup(i, NoMDEntries.FIELD);
-                if (group.getChar(MDEntryType.FIELD) == mdEntryType) {
-                    double px = group.getDouble(MDEntryPx.FIELD);
-                    double sz = group.getDouble(MDEntrySize.FIELD);
-                    if (price.compareTo(BigDecimal.valueOf(px)) == 0
-                            && size.compareTo(BigDecimal.valueOf(sz)) == 0) {
-                        return this;
-                    }
+                char type = group.getChar(MDEntryType.FIELD);
+                double px = group.getDouble(MDEntryPx.FIELD);
+                double sz = group.getDouble(MDEntrySize.FIELD);
+                if (actualEntries.length() > 0) {
+                    actualEntries.append(", ");
+                }
+                actualEntries.append(type == '0' ? "bid" : type == '1' ? "ask" : Character.toString(type))
+                        .append("@").append(px).append("x").append(sz);
+                if (type == mdEntryType
+                        && price.compareTo(BigDecimal.valueOf(px)) == 0
+                        && size.compareTo(BigDecimal.valueOf(sz)) == 0) {
+                    return this;
                 }
             }
         } catch (FieldNotFound ignored) {
             // Fall through to failure
         }
-        failWithMessage("Expected %s entry at price=%s size=%s but not found",
-            mdEntryType == '0' ? "bid" : "ask", price, size);
+        failWithMessage("Expected %s entry at price=%s size=%s but not found. Actual entries: [%s]",
+            mdEntryType == '0' ? "bid" : "ask", price, size, actualEntries.toString());
         return this;
     }
 }
