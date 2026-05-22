@@ -242,11 +242,16 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
         final int seqNum = session.lastSentMsgSeqNum() + 1;
         final long sendingTimeEpochMs = System.currentTimeMillis();
 
+        // T-0126 tuning tip 2: CompIDs are pre-encoded as ASCII bytes on the
+        // SubscriberSnapshot at subscribe time; framer does a single bulk
+        // putBytes per CompID instead of a per-char copy on every message.
+        final byte[] senderCompIdBytes = subscriber.senderCompIdAscii();
+        final byte[] targetCompIdBytes = subscriber.targetCompIdAscii();
         framer.frame(
                 bodyBuf, slot.bodyOffset(), slot.bodyLength(),
                 mdReqId, 0, mdReqId.length, spliceOffset,
-                session.compositeKey().localCompId(),
-                session.compositeKey().remoteCompId(),
+                senderCompIdBytes, 0, senderCompIdBytes.length,
+                targetCompIdBytes, 0, targetCompIdBytes.length,
                 seqNum, sendingTimeEpochMs);
 
         final long position = session.trySend(

@@ -117,6 +117,13 @@
                     <include>application-topology-a-incremental.yml</include>
                     <include>application-topology-b.yml</include>
                     <include>application-topology-b-incremental.yml</include>
+                    <!-- T-0126 sub-scope A: relay-shape profiles for the
+                         MarketDataLatencyTopology{B-Relay,C}IT +
+                         MarketDataThroughputTopology{B-Relay,C}IT perf ITs. -->
+                    <include>application-topology-b-primary.yml</include>
+                    <include>application-topology-b-relay.yml</include>
+                    <include>application-topology-c-primary.yml</include>
+                    <include>application-topology-c-relay.yml</include>
                 </includes>
             </testResource>
         </testResources>
@@ -182,10 +189,18 @@
                         -XX:+UseZGC
                         -XX:+AlwaysPreTouch
                         -XX:+UseLargePages
+                        -Dagrona.disable.bounds.checks=true
                         --add-opens java.base/jdk.internal.misc=ALL-UNNAMED
                         --add-opens java.base/sun.nio.ch=ALL-UNNAMED
                         --add-opens java.base/java.lang.reflect=ALL-UNNAMED
                         --add-opens java.base/java.lang=ALL-UNNAMED</argLine>
+                    <!-- T-0126 tuning tip 3: disable Agrona DirectBuffer
+                         bounds checks for perf-IT runs. Bounds checks
+                         remain ON for unit tests / system tests (which
+                         build correctness on out-of-range detection); the
+                         perf path is allocation-free and the index
+                         arithmetic is unit-tested under
+                         MdArtioFixFramerTest. -->
                 </configuration>
                 <executions>
                     <execution>

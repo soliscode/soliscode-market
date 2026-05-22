@@ -1,5 +1,6 @@
 package com.soliscode.market.marketdata.fixmd;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -27,6 +28,12 @@ public final class SubscriberSnapshot {
     private final @Nullable Object pluginLocalState;
     private final byte[] mdReqId;
     private final long subscriptionEpoch;
+    /// T-0126 tuning tip 2: pre-encoded ASCII bytes for the FIX header's
+    /// 49=/56= fields. Caching here lets `MdArtioFixFramer` do a single
+    /// bulk `putBytes` per CompID instead of an O(n) `charAt`-per-byte
+    /// loop, removing the UTF-16 lookup cost on every framed message.
+    private final byte[] senderCompIdAscii;
+    private final byte[] targetCompIdAscii;
 
     /// In-flight FrameSlot count for this subscriber. Incremented by the
     /// matching dispatch thread after a successful `MdFixWriter.offer(slot)`;
@@ -55,6 +62,12 @@ public final class SubscriberSnapshot {
         this.pluginLocalState = pluginLocalStateArg;
         this.mdReqId = mdReqIdArg;
         this.subscriptionEpoch = subscriptionEpochArg;
+        // T-0126 tuning tip 2: pre-encode CompIDs once at subscription time.
+        // The venue Session's senderCompId == Artio compositeKey.localCompId,
+        // and targetCompId == Artio compositeKey.remoteCompId, for any
+        // session bound to this snapshot (both describe the same FIX session).
+        this.senderCompIdAscii = sessionArg.senderCompId().getBytes(StandardCharsets.US_ASCII);
+        this.targetCompIdAscii = sessionArg.targetCompId().getBytes(StandardCharsets.US_ASCII);
     }
 
     public Session session() {
@@ -84,6 +97,24 @@ public final class SubscriberSnapshot {
 
     public long subscriptionEpoch() {
         return subscriptionEpoch;
+    }
+
+    /// Returns the pre-encoded ASCII `SenderCompID` bytes (FIX `49=`).
+    /// Shared with the framer for bulk `putBytes` substitution on the hot
+    /// path; callers MUST NOT mutate the array.
+    ///
+    /// @return the SenderCompID bytes
+    public byte[] senderCompIdAscii() {
+        return senderCompIdAscii;
+    }
+
+    /// Returns the pre-encoded ASCII `TargetCompID` bytes (FIX `56=`).
+    /// Shared with the framer for bulk `putBytes` substitution on the hot
+    /// path; callers MUST NOT mutate the array.
+    ///
+    /// @return the TargetCompID bytes
+    public byte[] targetCompIdAscii() {
+        return targetCompIdAscii;
     }
 
     /// Returns the in-flight FrameSlot counter. Public for the dispatcher and

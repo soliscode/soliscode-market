@@ -71,7 +71,17 @@ public class MarketDataConfiguration {
     /// `DepthCacheUpdater` first (subsequent listeners see fresh cache
     /// state), then `MdFixAcceptorBridge` (F-038 FIX MD), then
     /// `MdSbeEventDispatcher` (F-037 SBE — when present).
+    ///
+    /// T-0126 regression fix: relay-shape profiles (`topology-b-relay`,
+    /// `topology-c-relay`, `topology-b-marketdata-standby`,
+    /// `topology-b-ha-relay`) include `market-data-primary` via their
+    /// profile group, so this class loads in the relay context too — but
+    /// the relay context defines its own `matchingEventBroker` in
+    /// `MarketDataRelayConfiguration`. Excluding the relay profiles here
+    /// prevents `BeanDefinitionOverrideException` on relay-context boot.
     @Bean
+    @Profile("!topology-b-relay & !topology-c-relay & !topology-b-marketdata-standby"
+            + " & !topology-b-ha-relay")
     public MatchingEventBroker matchingEventBroker(
             final DepthCacheStore depthCacheStore,
             final MdFixAcceptorBridge mdFixBridge,

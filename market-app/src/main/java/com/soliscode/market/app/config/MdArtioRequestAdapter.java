@@ -246,11 +246,18 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
             return;
         }
         final int seqNum = session.lastSentMsgSeqNum() + 1;
+        // T-0126 tuning tip 2: framer now takes byte[]/int/int CompID triples.
+        // This is the reject path (cold; allocation here is acceptable —
+        // the hot per-snapshot path uses the cached SubscriberSnapshot bytes).
+        final byte[] senderCompIdBytes = session.compositeKey().localCompId()
+                .getBytes(StandardCharsets.US_ASCII);
+        final byte[] targetCompIdBytes = session.compositeKey().remoteCompId()
+                .getBytes(StandardCharsets.US_ASCII);
         rejectFramer.frame(
                 rejectBodyBuffer, 0, bodyLen,
                 mdReqId, 0, mdReqId.length, /*spliceOffset=*/ -1,
-                session.compositeKey().localCompId(),
-                session.compositeKey().remoteCompId(),
+                senderCompIdBytes, 0, senderCompIdBytes.length,
+                targetCompIdBytes, 0, targetCompIdBytes.length,
                 seqNum, System.currentTimeMillis());
         final long position = session.trySend(
                 rejectFramer.buffer(), rejectFramer.frameOffset(), rejectFramer.frameLength(),

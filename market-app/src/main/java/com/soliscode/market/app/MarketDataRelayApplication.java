@@ -6,11 +6,14 @@ import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Import;
 
+import com.soliscode.market.app.config.ArtioInfrastructureConfiguration;
 import com.soliscode.market.app.config.ConfigBroadcastConfiguration;
 import com.soliscode.market.app.config.MarketDataConfiguration;
 import com.soliscode.market.app.config.MarketDataRelayAeronConfiguration;
 import com.soliscode.market.app.config.MarketDataRelayConfiguration;
 import com.soliscode.market.app.config.MarketDataStandbyConfiguration;
+import com.soliscode.market.app.config.MdArtioLibraryConfiguration;
+import com.soliscode.market.app.config.MdFixConfiguration;
 import com.soliscode.market.app.config.RelayConfigServiceSupport;
 import com.soliscode.market.app.membership.MembershipConfiguration;
 
@@ -51,7 +54,17 @@ import com.soliscode.market.app.membership.MembershipConfiguration;
         MarketDataRelayAeronConfiguration.class,
         RelayConfigServiceSupport.class,
         ConfigBroadcastConfiguration.class,
-        MembershipConfiguration.class
+        MembershipConfiguration.class,
+        // T-0126 regression fix #2: the relay context is the MD acceptor host
+        // in Topology B/C. Post-T-0121 Wave 4b the Artio MD stack was
+        // component-scanned only by `MarketApplication` (primary), leaving
+        // the relay context with no FIX engine, no FIX library, and no
+        // `MarketDataArtioAcceptor` — MD subscribers connected to
+        // `market.market-data.port` got connection-refused. Explicit @Import
+        // here re-introduces those configs into the relay context.
+        MdFixConfiguration.class,
+        ArtioInfrastructureConfiguration.class,
+        MdArtioLibraryConfiguration.class
 })
 // Not `final` — `MarketApplication`'s component-scan sweeps
 // `com.soliscode.market.app` and tries to CGLIB-enhance every

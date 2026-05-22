@@ -369,3 +369,54 @@ JIT compilation does not reach steady state immediately. Without warm-up, the fi
 ### CI / integration test warm-up
 
 Integration tests run in Topology A where N-01 does not apply. No warm-up is required for CI runs.
+
+## 9. Performance Testing Across Topologies (T-0126)
+
+**Going-forward rule: all future MD perf work measures latency *and* throughput on Topology A + Topology B-Relay + Topology C — not just Topology A.**
+
+### Why
+
+Topology A is a single-context in-process test harness. It is the fastest to boot, the easiest to debug, and **not production-representative**. Production runs Topology B (Chronicle Queue relay) or Topology C (Aeron IPC relay), each interposing a relay process between matching and the FIX acceptor. The relay-channel IPC hop is paid on every BookChanged event; it is the load-bearing cost the strategic engine-vs-engine comparisons must measure.
+
+A measurement that compares Engine X vs Engine Y on Topology A only is **apples-to-oranges relative to production**: the engine cost is the variable, but the wire path (no relay hop) is fictional. T-0125 surfaced this when its Topology-A-only Artio-vs-QFJ latency comparison (3 ms vs 8 ms p99) couldn't be projected to production. T-0126 closes the gap by measuring all three topologies.
+
+### What
+
+For any MD path change that touches latency or throughput characteristics — engine swap, dispatch path optimization, codec change, plugin SPI rework, etc. — the perf-IT matrix must include:
+
+| Topology | IT class (latency / throughput) | Driver | What it measures |
+|---|---|---|---|
+| A | `MarketDataLatencyIT` / `MarketDataThroughputIT` | bridge.onBookDelta (throughput) or end-to-end (latency) | Dispatch → wire path; no relay hop |
+| B-Persistence | `MarketDataLatencyTopologyBIT` / `MarketDataThroughputTopologyBIT` | bridge.onBookDelta (throughput) or end-to-end (latency) | Single context with Chronicle Queue durability; no relay hop |
+| B-Relay | `MarketDataLatencyTopologyBRelayIT` / `MarketDataThroughputTopologyBRelayIT` | end-to-end (orderEntryClient.send) | Two contexts, Chronicle Queue relay channel — **production-shape** |
+| C | `MarketDataLatencyTopologyCIT` / `MarketDataThroughputTopologyCIT` | end-to-end (orderEntryClient.send) | Two contexts, Aeron IPC relay channel — **production-shape** |
+
+The two "Persistence" / no-relay-hop rows are diagnostic — they isolate the dispatch-path cost from the relay-channel cost. The relay-shape rows are the production-comparable measurement.
+
+### How
+
+```bash
+# Single topology, single IT
+mvn -pl market-perf-tests -am verify -Dskip.perf.tests=false \
+    -Dit.test='MarketDataLatencyTopologyBRelayIT' \
+    -Djacoco.check.skip=true \
+    -Dmarket.perf.latency-taps=true
+
+# All five new T-0126 ITs in one run
+mvn -pl market-perf-tests -am verify -Dskip.perf.tests=false \
+    -Dit.test='MarketDataLatencyTopologyBRelayIT,MarketDataLatencyTopologyCIT,MarketDataThroughputTopologyBIT,MarketDataThroughputTopologyBRelayIT,MarketDataThroughputTopologyCIT' \
+    -Djacoco.check.skip=true \
+    -Dmarket.perf.latency-taps=true
+```
+
+The `PERF md.*` log lines are stable across runs and can be parsed out of `target/failsafe-reports/*.txt` for cross-topology tables. The perf-report template at `docs/tech-design/artio-migration/perf-report.md` includes a topology axis as of T-0126; reuse that table shape for future MD perf reports.
+
+### Strategic-decision artifacts
+
+Any perf-driven strategic re-decision (engine swap, dispatch-path change, plugin SPI rework) must show the **Topology A + Topology B-Relay + Topology C** numbers in its supporting ADR amendment. ADRs filed on Topology-A-only data risk repeating T-0125's mis-projection.
+
+### Limitations
+
+- Embedded Aeron MediaDriver in Topology C may not be representative of production Aeron-over-network. Production characterization needs external-driver re-measurement.
+- Single-IT-execution numbers carry significant jitter at short measurement windows (30 iters / 5 s). ≥ 3 runs per cell recommended for strategic decisions.
+- Throughput ceiling on relay-shape ITs is bounded by matching-engine cost (the driver submits orders through `orderEntryClient` to exercise the relay channel end-to-end). This is the production wire path but caps achievable aggregate rate below the bridge-driven Topology A baseline.

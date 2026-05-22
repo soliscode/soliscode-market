@@ -18,6 +18,7 @@ import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
 import uk.co.real_logic.artio.engine.EngineConfiguration;
 import uk.co.real_logic.artio.engine.FixEngine;
+import uk.co.real_logic.artio.validation.MessageValidationStrategy;
 
 /// T-0120 — shared Aeron Media Driver + Artio FIX Engine infrastructure.
 ///
@@ -125,6 +126,13 @@ public class ArtioInfrastructureConfiguration {
                 // `No FIX Dictionary specified` failure during context
                 // refresh.
                 .lookupDefaultAcceptorfixDictionary(true)
+                // T-0126 tuning tip 3: skip per-message validation. The
+                // MD path doesn't need session-level header validation
+                // (we run with our own ingress guards); switching to
+                // MessageValidationStrategy.none() removes a per-message
+                // CompID-lookup + reject-reason check from the inbound
+                // 35=V path.
+                .messageValidationStrategy(MessageValidationStrategy.none())
                 .printStartupWarnings(false);
 
         // T-0121: when the market-data Artio path is enabled, bind the

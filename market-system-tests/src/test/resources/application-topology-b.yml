@@ -16,7 +16,7 @@ market:
     enabled: false
   matching:
     thread-count: 1
-    order-state-pool-size: 1024
+    order-state-pool-size: 1000000  # T-0126 sub-scope B: throughput IT headroom
     cancel-replace-priority: RESET_ON_ANY_CHANGE
     self-match-prevention: CANCEL_BOTH
     market-order-no-liquidity: CANCEL
@@ -28,7 +28,7 @@ market:
     iceberg:
       display-priority-rule: SAME_PRIORITY
   pre-trade:
-    max-resting-orders: 512
+    max-resting-orders: 1000000  # T-0126 sub-scope B: throughput IT headroom
   market-data:
     port: 0
     depth: 5
