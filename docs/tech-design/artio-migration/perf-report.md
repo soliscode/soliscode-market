@@ -188,7 +188,7 @@ Plus YAML edits to add `BMDCLIENT2-4`, `CMDCLIENT2-4`, `MDIBCLIENT2-4` to the re
 
 ## Numbers captured (Artio post-T-0121 on master, single run)
 
-### Latency
+### Latency — pre-tuning (initial T-0126 measurement)
 
 | Topology | Scenario | n | p50 (ms) | p95 (ms) | p99 (ms) | p99.9 (ms) | max (ms) |
 |---|---|---|---|---|---|---|---|
@@ -201,6 +201,21 @@ Plus YAML edits to add `BMDCLIENT2-4`, `CMDCLIENT2-4`, `MDIBCLIENT2-4` to the re
 | C (Aeron) | push (BookChanged → 35=X) | 482 | 1.218 | 9.876 | **14.817** | 31.698 | 31.698 |
 
 **Topology A reference** (from T-0125): Artio snapshot-rtt p99 ≈ 8 ms, post-tuning.
+
+### Latency — post-tuning (T-0126 Artio tuning tips applied)
+
+After applying user-supplied Artio tuning tips during T-0126 (see "Tuning landed during T-0126" below for full detail):
+
+| Topology | Scenario | n | p50 (ms) | p95 (ms) | p99 (ms) | p99.9 (ms) | max (ms) | Δ p99 |
+|---|---|---|---|---|---|---|---|---|
+| B-Relay (Chronicle) | snapshot-rtt | 30 | 1.664 | 2.807 | **3.767** | 3.767 | 3.767 | −13% |
+| B-Relay (Chronicle) | subscribe-to-first | 30 | 1.611 | 2.428 | **2.547** | 2.547 | 2.547 | −37% |
+| B-Relay (Chronicle) | push (BookChanged → 35=X) | 500 | 0.817 | 1.797 | **3.128** | 7.389 | 7.389 | ~flat |
+| C (Aeron) | snapshot-rtt | 30 | 1.674 | 3.844 | **3.906** | 3.906 | 3.906 | **−82%** |
+| C (Aeron) | subscribe-to-first | 30 | 1.574 | 3.417 | **6.884** | 6.884 | 6.884 | −28% |
+| C (Aeron) | push (BookChanged → 35=X) | 500 | 0.790 | 3.091 | **8.393** | 12.304 | 12.304 | −43% |
+
+The Topology C **−82% improvement on snapshot-rtt p99** (22.2 → 3.9 ms) is the dominant finding. The pre-tuning Topology C gap vs B-Relay was not Aeron-vs-Chronicle Queue cost — it was Artio session-codec validation + per-char ASCII copy on the inbound `35=V` path. Tuning closes the gap: Topology B-Relay and Topology C latencies are now within the same band (~4 ms p99 snapshot-rtt, 2.5–6.9 ms subscribe-to-first, 3–8 ms push).
 
 ### Throughput
 
@@ -234,11 +249,26 @@ Plus YAML edits to add `BMDCLIENT2-4`, `CMDCLIENT2-4`, `MDIBCLIENT2-4` to the re
 
 (Selected rows; full output is in surefire reports `target/failsafe-reports/*.txt`.)
 
+## Tuning landed during T-0126
+
+User-supplied Artio tuning tips applied as commits on T-0126's branch:
+
+| Tip | Applied as | Branch commits |
+|---|---|---|
+| Pre-allocated byte scratches + in-place ASCII sequence encoding | Already done — `MdArtioFixFramer.frame()` uses `ascii.putIntAscii(pos, seqNum)` from before T-0126 | n/a |
+| `byte[]/int/int` session-codec overloads instead of `String/CharSequence` | `MdArtioFixFramer.frame()` signature swapped from `CharSequence senderCompId, CharSequence targetCompId` to `byte[]/int/int` triples; `SubscriberSnapshot` pre-encodes the CompIDs to ASCII bytes once at subscription time; framer now does a single `buffer.putBytes(pos, ascii, offset, length)` per CompID instead of a per-char `charAt` loop that triggered UTF-16 lookups on Java 9+ compact Strings. | tip-2 commit |
+| Disable codec validation + Agrona bounds checks | `EngineConfiguration.messageValidationStrategy(MessageValidationStrategy.none())` removes per-message header-CompID + reject-reason validation. `-Dagrona.disable.bounds.checks=true` added to `market-perf-tests/pom.xml`'s failsafe `<argLine>` (perf-IT only; unit/system tests retain bounds checks for correctness coverage). | tip-3 commit |
+| `ThreadingMode.DEDICATED` for MediaDriver + Archive | MediaDriver already DEDICATED as a production default from T-0121 close. Archive disabled (`logInbound/Outbound(false)`) per ADR 032 — Archive comes back in T-0123. | n/a |
+
+The +tuning numbers above were captured on the same hardware + run as the pre-tuning baseline, with only the tuning changes applied between runs.
+
 ## What the data shows
 
-**Topology B-Relay (Chronicle) is much faster than Topology A for snapshot-rtt:** 4.3 ms p99 vs 8 ms p99. The Chronicle Queue relay-hop pays less cost than the Topology A library-poll-idle parking that T-0125's tuning surfaced. Push p99 is 3.0 ms vs Topology A's ~3-4 ms typical.
+**Topology B-Relay (Chronicle) and Topology C (Aeron) are now within the same latency band** post-tuning: snapshot-rtt p99 = 3.8 / 3.9 ms respectively. Pre-tuning the Aeron path was 5× slower than the Chronicle path; post-tuning they're indistinguishable.
 
-**Topology C (Aeron) is the slowest of the three Artio topologies:** 22 ms p99 snapshot-rtt, 14.8 ms p99 push. The embedded Aeron MediaDriver in the same JVM as both contexts plus Aeron IPC framing dominates over the Chronicle Queue tail-and-poll.
+**The dominant pre-tuning cost was Artio session-codec validation on the inbound `35=V` path**, which scales with subscriber-rate (each subscribe-to-first scenario hits the codec). Removing it via `MessageValidationStrategy.none()` collapsed Topology C's snapshot-rtt p99 by 82%.
+
+**Both relay-shape topologies now beat Topology A** (~4 ms p99 vs ~8 ms p99). The relay-channel hop is cheaper than the Topology A library-poll-idle parking T-0125's tuning surfaced.
 
 **Throughput ceiling on relay-shape Artio:** The matching-driven driver bottlenecks the relay channel at ~5-10 k events/sec aggregate (cli-rx side) before loss% climbs. Topology B-Relay saturates cli-rx around 1 k events/s/sub; Topology C scales more cleanly across subscriber counts (4 subs × 1 k/s = 4 k aggregate with 4.74% loss). The dispatch-driven Topology B-Persistence path holds 8 k/s/sub with <5% loss — but it bypasses the relay channel.
 

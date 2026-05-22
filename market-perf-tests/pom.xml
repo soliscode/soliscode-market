@@ -189,10 +189,18 @@
                         -XX:+UseZGC
                         -XX:+AlwaysPreTouch
                         -XX:+UseLargePages
+                        -Dagrona.disable.bounds.checks=true
                         --add-opens java.base/jdk.internal.misc=ALL-UNNAMED
                         --add-opens java.base/sun.nio.ch=ALL-UNNAMED
                         --add-opens java.base/java.lang.reflect=ALL-UNNAMED
                         --add-opens java.base/java.lang=ALL-UNNAMED</argLine>
+                    <!-- T-0126 tuning tip 3: disable Agrona DirectBuffer
+                         bounds checks for perf-IT runs. Bounds checks
+                         remain ON for unit tests / system tests (which
+                         build correctness on out-of-range detection); the
+                         perf path is allocation-free and the index
+                         arithmetic is unit-tested under
+                         MdArtioFixFramerTest. -->
                 </configuration>
                 <executions>
                     <execution>

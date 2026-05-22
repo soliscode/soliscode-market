@@ -103,7 +103,10 @@ public final class MdArtioFixFramer {
     public int frame(final byte[] pluginBody, final int bodyOffset, final int bodyLength,
                      final byte[] mdReqIdAscii, final int mdReqIdOffset, final int mdReqIdLength,
                      final int spliceOffset,
-                     final CharSequence senderCompId, final CharSequence targetCompId,
+                     final byte[] senderCompIdAscii,
+                     final int senderCompIdOffset, final int senderCompIdLength,
+                     final byte[] targetCompIdAscii,
+                     final int targetCompIdOffset, final int targetCompIdLength,
                      final int seqNum, final long sendingTimeEpochMillis) {
 
         final int msgTypePrefixLen = findMsgTypePrefixLength(pluginBody, bodyOffset, bodyLength);
@@ -115,16 +118,20 @@ public final class MdArtioFixFramer {
         buffer.putBytes(pos, pluginBody, bodyOffset, msgTypePrefixLen);
         pos += msgTypePrefixLen;
 
-        // 34=<seqNum><SOH>
+        // 34=<seqNum><SOH> — in-place ASCII encode via Agrona's putIntAscii.
         buffer.putBytes(pos, SEQ_NUM_PREFIX);
         pos += SEQ_NUM_PREFIX.length;
         pos += ascii.putIntAscii(pos, seqNum);
         buffer.putByte(pos++, SOH);
 
-        // 49=<senderCompId><SOH>
+        // 49=<senderCompId><SOH> — bulk putBytes of pre-encoded ASCII bytes
+        // cached on SubscriberSnapshot per T-0126 tuning tip 2 (replaces the
+        // per-char `CharSequence.charAt` loop that triggered UTF-16 lookups
+        // on Java 9+ compact Strings).
         buffer.putBytes(pos, SENDER_COMP_PREFIX);
         pos += SENDER_COMP_PREFIX.length;
-        pos += writeAscii(pos, senderCompId);
+        buffer.putBytes(pos, senderCompIdAscii, senderCompIdOffset, senderCompIdLength);
+        pos += senderCompIdLength;
         buffer.putByte(pos++, SOH);
 
         // 52=<sendingTime><SOH> — QFJ's serializer emits 52 before 56, so
@@ -137,10 +144,11 @@ public final class MdArtioFixFramer {
         pos += timestampLen;
         buffer.putByte(pos++, SOH);
 
-        // 56=<targetCompId><SOH>
+        // 56=<targetCompId><SOH> — same bulk putBytes treatment.
         buffer.putBytes(pos, TARGET_COMP_PREFIX);
         pos += TARGET_COMP_PREFIX.length;
-        pos += writeAscii(pos, targetCompId);
+        buffer.putBytes(pos, targetCompIdAscii, targetCompIdOffset, targetCompIdLength);
+        pos += targetCompIdLength;
         buffer.putByte(pos++, SOH);
 
         // Plugin body after the stripped `35=<MsgType><SOH>` prefix,
@@ -197,14 +205,6 @@ public final class MdArtioFixFramer {
 
     /// Length in bytes of the most recently framed message.
     public int frameLength() { return frameLength; }
-
-    private int writeAscii(final int posIn, final CharSequence s) {
-        final int len = s.length();
-        for (int i = 0; i < len; i++) {
-            buffer.putByte(posIn + i, (byte) s.charAt(i));
-        }
-        return len;
-    }
 
     private int writePluginBodyWithSplice(final int posIn, final byte[] pluginBody,
                                           final int bodyOffset, final int bodyLength,
