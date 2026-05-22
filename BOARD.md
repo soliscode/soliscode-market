@@ -67,6 +67,14 @@ blocked-by: []
 created: 2026-05-22
 updated: 2026-05-22
 
+**In-progress status (2026-05-22):**
+- Sub-scope A (latency + throughput ITs ship): **done**. 5 new ITs in `market-perf-tests`; full reactor `mvn validate compile test-compile` green; supporting YAML edits (BMDCLIENT2-4 / CMDCLIENT2-4 / MDIBCLIENT2-4 + max-resting-orders + order-state-pool-size bumps) committed.
+- Sub-scope B Artio: **done**. Artio numbers captured for Topology B-Relay + Topology C latency + throughput; populated into `docs/tech-design/artio-migration/perf-report.md`.
+- Sub-scope B QFJ: **pending**. Requires sibling branch off `122def2^` AND porting the new ITs from `MdArtioFixWriter.THROUGHPUT_*` to the pre-T-0121 QFJ writer's counters — substantial port, not a cherry-pick. Estimated 1–2 dedicated sessions.
+- Sub-scope C strategic re-decision: **pending**. Cannot file proceed/pause/rollback honestly until QFJ relay-shape data lands.
+- Sub-scope D ("all three topologies" policy): **done**. New §9 in `docs/tech-design/reference/build-and-test.md`.
+- Discovered + fixed during sub-scope B execution: two pre-existing regressions introduced by T-0121 Wave 4b (commit `122def2`) that broke both relay-shape system tests on master — `matchingEventBroker` bean override + missing Artio MD configs in `MarketDataRelayApplication.@Import`. Both fixes are part of T-0126's branch (commits `206de5c` + `9dff63a`); the relay-shape system tests now pass end-to-end. See `perf-report.md` "Pre-existing regression discovered + fixed" section.
+
 **Origin.** T-0125 captured Topology A throughput + latency numbers for the Artio MD path and surfaced the critical limitation: Topology A is not production. Production = Topology B (Chronicle Queue relay) or Topology C (Aeron relay), each interposing a relay process between matching and the MD acceptor. That relay-channel IPC hop is paid by both engines on B/C — meaning the Topology A latency comparison (QFJ 3 ms p99 vs Artio 8 ms p99) is apples-to-oranges relative to production. The strategic re-decision (proceed Phase 2 / pause / rollback) **cannot be made on Topology A data alone**. T-0126 captures the production-topology numbers.
 
 **Scope**
