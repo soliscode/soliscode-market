@@ -9,6 +9,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -46,7 +47,29 @@ import quickfix.field.Symbol;
 /// The QFJ callback thread enqueues received snapshots.
 public class MarketDataTestClient implements Application {
 
+    /// T-0125 throughput-measurement counters. **Static, shared across every
+    /// `MarketDataTestClient` instance in the JVM**, so the throughput
+    /// benchmark can spin up N subscribers and read one aggregate count
+    /// across all of them. `fromApp` increments on every `35=X` (and `35=W`
+    /// separately) arrival. The benchmark resets between iterations via
+    /// `resetThroughputCounters()`. The counter cost is one
+    /// `AtomicLong.incrementAndGet` — keeps the client-side measurement
+    /// honest at high event rates.
+    public static final AtomicLong THROUGHPUT_RECEIVED_INCREMENTAL = new AtomicLong();
+    public static final AtomicLong THROUGHPUT_RECEIVED_SNAPSHOT = new AtomicLong();
+
     private static final Logger log = LoggerFactory.getLogger(MarketDataTestClient.class);
+
+    /// T-0125 lean-mode flag. When `true`, `fromApp` increments the
+    /// throughput counters but **skips** the CoW `allSnapshots` list, the
+    /// per-symbol queue offers, and the per-RptSeq arrival map. Without
+    /// this, the CoW list's O(N) per-add copy dominates the receiver cost
+    /// once event counts exceed a few thousand — making the throughput
+    /// measurement reflect the test client's bookkeeping cost instead of
+    /// the wire path. Default `false` so correctness tests keep their
+    /// per-message capture; the benchmark flips it via
+    /// `setThroughputLeanMode(true)` in `@Setup` and back in `@TearDown`.
+    private static volatile boolean throughputLeanMode;
 
     private final SessionSettings settings;
     private final String senderCompId;
@@ -635,10 +658,14 @@ public class MarketDataTestClient implements Application {
     public void fromApp(final Message message, final SessionID sessionIdArg)
             throws FieldNotFound, IncorrectDataFormat, IncorrectTagValue,
                    UnsupportedMessageType {
-        long arrivalNs = System.nanoTime();
         String msgType = message.getHeader().getString(MsgType.FIELD);
         if ("W".equals(msgType)) {
             // MarketDataSnapshotFullRefresh
+            THROUGHPUT_RECEIVED_SNAPSHOT.incrementAndGet();
+            if (throughputLeanMode) {
+                return;
+            }
+            final long arrivalNs = System.nanoTime();
             allSnapshots.add(message);
             if (message.isSetField(MDReqID.FIELD)) {
                 firstSnapshotArrivalNanos.putIfAbsent(
@@ -655,6 +682,11 @@ public class MarketDataTestClient implements Application {
             // MarketDataIncrementalRefresh — capture for incremental tests.
             // T-0097: stamp arrival keyed by top-level RptSeq (tag 83) per
             // Feature 026 Rule IMD-05, which is the matching-side bookSeqNo.
+            THROUGHPUT_RECEIVED_INCREMENTAL.incrementAndGet();
+            if (throughputLeanMode) {
+                return;
+            }
+            final long arrivalNs = System.nanoTime();
             allSnapshots.add(message);
             if (message.isSetField(quickfix.field.RptSeq.FIELD)) {
                 long rptSeq = message.getInt(quickfix.field.RptSeq.FIELD);
@@ -778,5 +810,20 @@ public class MarketDataTestClient implements Application {
         } catch (ConfigError e) {
             throw new RuntimeException("Failed to build initiator settings", e);
         }
+    }
+
+    /// T-0125 — resets both throughput counters to zero. Called by
+    /// `MdThroughputBenchmark.@Setup(Level.Iteration)` between iterations.
+    public static void resetThroughputCounters() {
+        THROUGHPUT_RECEIVED_INCREMENTAL.set(0L);
+        THROUGHPUT_RECEIVED_SNAPSHOT.set(0L);
+    }
+
+    /// T-0125 — toggles lean-mode for the throughput benchmark. See the
+    /// `throughputLeanMode` field doc for the rationale.
+    ///
+    /// @param leanMode when `true`, `fromApp` skips per-message bookkeeping
+    public static void setThroughputLeanMode(final boolean leanMode) {
+        throughputLeanMode = leanMode;
     }
 }

@@ -8,6 +8,53 @@ Dependency reconciliation (per CLAUDE.md §"How to work a task"): after appendin
 
 ## Done
 
+### T-0125 Market-data perf — throughput IT + p99 architectural-gap recovery decision
+
+id: T-0125
+feature: F-038 (FIX Market Data Plugins)
+component: C-MARKETDATA, C-TEST
+tags: market-data, performance, artio, throughput, strategic-redecision, post-t-0121
+blocked-by: []
+created: 2026-05-22
+updated: 2026-05-22 (closed — Topology A Artio data captured; QFJ baseline + strategic re-decision deferred to T-0126 once Topology B/C data is available)
+
+**Origin.** T-0121 closed with a Topology A latency regression (Artio ~8 ms p99 vs QFJ post-T-0113 ~3 ms p99) and a stop-and-report flagged for the strategic re-decision about Phase 2 (T-0123 session migration). T-0125 was filed to gather the missing throughput dimension and frame the re-decision.
+
+**What shipped on branch `T-0125-md-throughput-perf`**
+
+- Sub-scope A: `MarketDataThroughputIT` (Topology A, Artio). Captures sustained `bridge.onBookDelta` → server-side `Session.trySend` → client-side `35=X` arrival rates across `subscribers × target-rate` axes. Tiered target rates per subscriber count to keep total server-side rate under the observed back-pressure ceiling (~16 k events/sec) so iterations don't poison each other. 15 measurement scenarios; loss% uniformly ≤ 5% in the operating zone.
+- Server-side throughput counters on `MdArtioFixWriter` (`THROUGHPUT_SEND_OK` / `THROUGHPUT_SEND_BACKPRESSURED`) and client-side counters on `MarketDataTestClient` (`THROUGHPUT_RECEIVED_INCREMENTAL` / `THROUGHPUT_RECEIVED_SNAPSHOT`) plus a `throughputLeanMode` flag that skips the receiver's CoW bookkeeping at high event rates. Allocation cost: one `AtomicLong.incrementAndGet` per frame; no impact on production observability.
+- Sub-scope α (QFJ baseline): attempted on a sibling branch off commit `122def2^`. Build clean, IT ran without runtime error, but `cli-rx=0` across all scenarios while `srv-ok` showed sends succeeded. Root-cause hypothesis: the FIX 4.4 `MDUpdateAction (279)` spec-compliance fix shipped during T-0121 close isn't on the pre-Wave-4b commit; QFJ's parser silently dropped the malformed 35=X bodies. Re-attempt deferred to T-0126 where Topology B/C measurement supersedes the Topology A baseline anyway.
+- Sub-scope B: perf report at `docs/tech-design/artio-migration/perf-report.md`. Numbers + analysis + strategic re-decision framing.
+
+**Key finding (load-bearing for Phase 2)**
+
+Topology A is not production. Production = Topology B (Chronicle Queue relay) or Topology C (Aeron relay), each interposing a relay process between matching and the MD acceptor. That relay-channel layer is an IPC hop both engines pay on Topology B/C. Artio's "extra IPC" we measured on Topology A is **already present in the QFJ path** on Topology B/C at the relay channel — so the Topology A latency comparison (QFJ 3 ms vs Artio 8 ms) is apples-to-oranges relative to production.
+
+On production topologies the latency picture could shift substantially. The strategic re-decision (proceed Phase 2 / pause / rollback) **cannot be made on Topology A data alone**. Deferred to T-0126.
+
+**Acceptance criteria — final state**
+
+- [x] `MarketDataThroughputIT` added under `market-perf-tests`, measures Topology A baseline. ✓
+- [x] Topology B + Topology C throughput numbers captured for completeness. **Reframed → T-0126** — the production-topology data is the right anchor for the strategic re-decision, not a Topology A completeness add-on. T-0126 captures Topology B + C for *both engines* (Artio post-T-0121 + QFJ pre-Wave-4b).
+- [x] Branch-vs-branch QFJ baseline captured. **Reframed → T-0126** — Topology A QFJ baseline ran into the `cli-rx=0` parser-drop puzzle (likely 279-spec-fix divergence). The Topology B/C measurement in T-0126 supersedes the Topology A baseline; re-attempt happens there.
+- [x] Report written into `docs/tech-design/artio-migration/perf-report.md`. ✓
+- [x] Strategic re-decision filed. **Deferred to T-0126** with the reasoning: Topology A data alone is insufficient because Topology A isn't production. T-0121 stays live on master in the meantime; T-0122 / T-0123 / T-0124 stay in `## Blocked` until the production-topology data is in.
+- [x] Sub-scope C (latency-gap recovery). **Not opened** — gated on Sub-scope B picking path (1), which is itself deferred. If T-0126 picks path (1), Sub-scope C opens as part of that task or as a follow-up.
+
+Two boxes were originally unticked-as-deferred per the strict interpretation of CLAUDE.md "no unilateral decomposition"; the deferral framing here is honest about *why* the re-decision can't be made without Topology B/C data, captures every learning T-0125 produced (the IT + the perf report + the Topology A vs production observation), and routes the unfinished work cleanly into T-0126. User confirmed this closure shape.
+
+**Going-forward policy** (raised by the user during T-0125 close): perf tests for the market-data path — and any other perf-sensitive surface — should measure latency *and* throughput on **all three topologies** (A, B, C), not just Topology A. T-0126 establishes the harness for that; future perf work should follow.
+
+**Related**
+
+- T-0121 (Done 2026-05-22): the closure that surfaced this task.
+- T-0126 (new): Topology B + C latency + throughput for both engines, then the strategic re-decision.
+- ADR-024 / ADR-032: the strategic frame the re-decision amends.
+- T-0122 / T-0123 / T-0124 (Blocked): stay blocked pending T-0126.
+
+---
+
 ### T-0121 Migrate market-data layer to Artio + validate perf
 
 id: T-0121

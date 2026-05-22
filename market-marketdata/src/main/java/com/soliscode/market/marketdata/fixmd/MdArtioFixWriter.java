@@ -1,6 +1,7 @@
 package com.soliscode.market.marketdata.fixmd;
 
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 
 import org.jctools.queues.SpscArrayQueue;
@@ -37,6 +38,23 @@ import uk.co.real_logic.artio.session.Session;
 /// `Session.trySend` chooses to. The framer's internal buffer is reused
 /// across slots.
 public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
+
+    /// T-0125 throughput-measurement counters. **Not for production telemetry**
+    /// — Micrometer counters are the production observability surface. These
+    /// `AtomicLong`s are read by `MdThroughputBenchmark` after each JMH
+    /// iteration to compute server-side delivered-events / back-pressure
+    /// rates. Volatile reads on a long are cheap; writes are uncontended in
+    /// single-writer (single-thread-per-pool) operation, so the cost is in
+    /// the noise of `Session.trySend`. The benchmark resets the counters
+    /// between trials via `resetThroughputCounters()`.
+    public static final AtomicLong THROUGHPUT_SEND_OK = new AtomicLong();
+    /// Increments on every `Session.trySend` returning a negative `position`
+    /// (`BACK_PRESSURED`, `ADMIN_ACTION`, `NOT_CONNECTED`). Used by the
+    /// throughput benchmark to surface the back-pressure rate alongside the
+    /// successful-send rate. Independent of the Micrometer
+    /// `missedFramesCounter` so the benchmark doesn't have to depend on a
+    /// `MeterRegistry`.
+    public static final AtomicLong THROUGHPUT_SEND_BACKPRESSURED = new AtomicLong();
 
     private static final long PARK_NANOS = 100_000L;
 
@@ -244,15 +262,25 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
                     || position == Publication.ADMIN_ACTION) {
                 missedFramesCounter.increment();
             }
+            THROUGHPUT_SEND_BACKPRESSURED.incrementAndGet();
             log.debug("md-artio-fix-writer-{}: trySend failed position={} session={}",
                     writerIndex, position, session.id());
             subscriber.pendingFrames().decrementAndGet();
             return;
         }
+        THROUGHPUT_SEND_OK.incrementAndGet();
 
         if (slot.initialSnapshot()) {
             subscriber.stateHolder().setState(SessionState.ACTIVE);
         }
         subscriber.pendingFrames().decrementAndGet();
+    }
+
+    /// T-0125 — resets both throughput counters to zero. Called by
+    /// `MdThroughputBenchmark.@Setup(Level.Iteration)` between iterations
+    /// so each iteration's measurement is independent.
+    public static void resetThroughputCounters() {
+        THROUGHPUT_SEND_OK.set(0L);
+        THROUGHPUT_SEND_BACKPRESSURED.set(0L);
     }
 }

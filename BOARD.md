@@ -1,7 +1,8 @@
 # BOARD
 
-Next task ID: T-0126
-Last reconciled: 2026-05-22 — thirtieth pass: **T-0121 closed → BOARD-DONE.md; T-0125 filed under `## Planned`.** Phase 1 Artio MD migration shipped on branch `T-0121-marketdata-artio-migration` (~20 commits ahead of master at close). The migration code is in (zero `quickfix.*` in `market-marketdata/src/main`; 319/319 unit tests; Topology-A MD system tests pass end-to-end; perf-IT triad green within their in-source dev SLOs). The original task perf bar (`MarketDataLatencyIT.md.snapshot-rtt` p99 ≤ 1.0 ms) was **NOT met** — measured tuned p99 ≈ 8 ms vs pre-Artio QFJ post-T-0113 p99 = 3.195 ms. Stop-and-report condition triggered and reported. Closing-session investigation isolated three latency sources (1 ms default library-poll-idle parking; SHARED Aeron media-driver threading; writer thread polling without unpark) and recovered ~5 ms of the regression via tuning; the remaining ~5 ms p99 gap vs the QFJ baseline is architectural (Aeron IPC's per-message framing overhead exceeds QFJ's direct socket write for single-message-per-RTT workloads). **The empirical finding invalidates ADR-024's premise that QFJ was the latency bottleneck on this path.** T-0125 filed to capture (a) the production-required throughput measurement that latency alone doesn't show (Aeron's intended strength) and (b) the strategic re-decision for Phase 2 (T-0123 session migration) — Phase 2 proceeds, pauses, or T-0121 rolls back. T-0122 / T-0123 / T-0124 stay in `## Blocked` pending the T-0125 outcome. Closing session also fixed three pre-existing bugs surfaced by the end-to-end perf verification: `Fix44StandardPlugin` was emitting raw fixed-point integers for `MDEntryPx (270)` instead of FIX 4.4 standard decimal; the incremental refresh body was missing the FIX 4.4 required `MDUpdateAction (279)` first field of each `NoMDEntries` group; the Aeron MediaDriver shared the user-scoped temp directory, causing CnC collisions when two `@SpringBootTest` contexts spin up in the same JVM (now per-context UUID-suffixed). Tuning landed as production defaults in application.yml + `ArtioProperties` (`media-driver-threading-mode: DEDICATED`, `library-poll-idle-ms: 0` busy-spin). No tasks promoted from `## Blocked`. Next task ID bumped to T-0126.
+Next task ID: T-0127
+Last reconciled: 2026-05-22 — thirty-first pass: **T-0125 closed → BOARD-DONE.md; T-0126 filed under `## Planned`.** T-0125's Topology A measurement on the Artio MD path landed cleanly (sustained ceiling ~16 k events/sec, loss% ≤ 5% in the operating zone, allocation gates green) but exposed a load-bearing limitation: Topology A is not production. Production = Topology B (Chronicle Queue relay) or Topology C (Aeron relay), each interposing a relay process between matching and the MD acceptor. That relay-channel IPC hop is paid by *both* engines on B/C — meaning the Topology A latency comparison (QFJ 3 ms p99 vs Artio 8 ms p99) is apples-to-oranges relative to production. Sub-scope B's strategic re-decision (proceed/pause/rollback Phase 2) was deferred for that reason. T-0126 picks it up with explicit Topology B + C latency + throughput measurement for both engines (Artio on master + QFJ on a sibling branch off `122def2^` with the FIX 4.4 spec-compliance fixes — `MDUpdateAction (279)`, `writePriceField (270)` — cherry-picked). Sub-scope α (QFJ Topology A baseline) was attempted on a sibling branch but hit a `cli-rx=0` parser-drop puzzle attributable to the missing 279 fix on that commit; re-attempt happens in T-0126 against the cherry-picked branch where the comparison is clean. **Going-forward policy** raised by the user during close: future MD perf work measures latency *and* throughput on **all three topologies** (A + B + C), not just A; T-0126 establishes the harness for that and documents the rule in build-and-test.md. T-0122 / T-0123 / T-0124 stay in `## Blocked` pending T-0126's outcome. T-0121 stays live on master as the forward bet during the comparison window. Production-default tuning landed during T-0121 close (DEDICATED Aeron threading, busy-spin library poll, writer-unpark-on-offer) carries forward unchanged. No tasks promoted from `## Blocked`. Next task ID bumped to T-0127.
+Previous reconcile: 2026-05-22 — thirtieth pass: **T-0121 closed → BOARD-DONE.md; T-0125 filed under `## Planned`.** Phase 1 Artio MD migration shipped on branch `T-0121-marketdata-artio-migration` (~20 commits ahead of master at close). The migration code is in (zero `quickfix.*` in `market-marketdata/src/main`; 319/319 unit tests; Topology-A MD system tests pass end-to-end; perf-IT triad green within their in-source dev SLOs). The original task perf bar (`MarketDataLatencyIT.md.snapshot-rtt` p99 ≤ 1.0 ms) was **NOT met** — measured tuned p99 ≈ 8 ms vs pre-Artio QFJ post-T-0113 p99 = 3.195 ms. Stop-and-report condition triggered and reported. Closing-session investigation isolated three latency sources (1 ms default library-poll-idle parking; SHARED Aeron media-driver threading; writer thread polling without unpark) and recovered ~5 ms of the regression via tuning; the remaining ~5 ms p99 gap vs the QFJ baseline is architectural (Aeron IPC's per-message framing overhead exceeds QFJ's direct socket write for single-message-per-RTT workloads). **The empirical finding invalidates ADR-024's premise that QFJ was the latency bottleneck on this path.** T-0125 filed to capture (a) the production-required throughput measurement that latency alone doesn't show (Aeron's intended strength) and (b) the strategic re-decision for Phase 2 (T-0123 session migration) — Phase 2 proceeds, pauses, or T-0121 rolls back. T-0122 / T-0123 / T-0124 stay in `## Blocked` pending the T-0125 outcome. Closing session also fixed three pre-existing bugs surfaced by the end-to-end perf verification: `Fix44StandardPlugin` was emitting raw fixed-point integers for `MDEntryPx (270)` instead of FIX 4.4 standard decimal; the incremental refresh body was missing the FIX 4.4 required `MDUpdateAction (279)` first field of each `NoMDEntries` group; the Aeron MediaDriver shared the user-scoped temp directory, causing CnC collisions when two `@SpringBootTest` contexts spin up in the same JVM (now per-context UUID-suffixed). Tuning landed as production defaults in application.yml + `ArtioProperties` (`media-driver-threading-mode: DEDICATED`, `library-poll-idle-ms: 0` busy-spin). No tasks promoted from `## Blocked`. Next task ID bumped to T-0126.
 Previous reconcile: 2026-05-21 — twenty-ninth pass: **T-0120 closed → BOARD-DONE.md; T-0121 promoted Blocked → Planned.** First implementation task of the QFJ → Artio migration shipped end-to-end on branch `T-0120-artio-aeron-infrastructure` (four commits, merged to master) per the per-task git-branching rule in CLAUDE.md. (a) Maven dependencies: pinned `artio.version=0.168` (matches our Aeron 1.47.5 line; Artio 0.168 targets Aeron 1.47.4 upstream and is binary-compatible at the minor-version boundary); added `artio-core` + `artio-codecs` to compile scope in `market-app` plus `aeron-driver` (embedded Media Driver needs the driver jar, not just the client); `artio-system-tests` to test scope; `dependency-management.md` reference doc updated. (b) `ArtioProperties` — `@ConfigurationProperties` record bound to `market.artio.*` with nested `Engine` record. (c) `ArtioInfrastructureConfiguration` — Spring `@Configuration` gated by `market.artio.enabled=true`; provides embedded `MediaDriver` bean (lifecycle-managed; conditional on `external-driver=false`) and `FixEngine` bean (lifecycle-managed; ties to driver's `aeronDirectory`; in-memory persistence per ADR 032 Q2 — `logInbound`/`logOutbound` off to suppress Aeron Archive initialisation). (d) `application.yml` — `market.artio.*` defaults; `enabled: false` so adding the jars doesn't change boot behaviour until T-0121 flips the default. (e) `ArtioInfrastructureSmokeTest` — plain `@Test` boots `MediaDriver` + `FixEngine` bound to an ephemeral port, sends a hand-crafted FIX 4.4 Logon over raw TCP, asserts the engine responds with `35=A`. 3.2 seconds end-to-end. Full reactor `mvn install` + `mvn test` BUILD SUCCESS across all 18 modules with Checkstyle + ErrorProne + NullAway green; no QFJ regression. All 5 acceptance boxes ticked. **Open question flagged for T-0121's first session**: ADR 032 Q1 "single engine, four FIX session configs" needs validation against Artio's `bindTo()` semantics — three possible resolutions captured in the T-0121 task body. No tasks promoted from `## Blocked` other than T-0121 itself. T-0122 / T-0123 / T-0124 chain still intact. Next task ID stays T-0125.
 Previous reconcile: 2026-05-21 — twenty-eighth pass: **T-0119 closed → BOARD-DONE.md; T-0120 promoted Blocked → Planned.** Design-only task shipped end-to-end in a single session: (a) ADR-024 amended from "deferred" to "superseded by ADR 032" with refreshed surface inventory (187→215 files, 40-45k→53k LoC, 84→115 system tests, 660→293 tag-access sites recounted under stricter methodology). (b) **ADR 032 — Artio migration** (`docs/system-design/system/decisions/032-artio-migration.md`) — phased two-phase plan; four open questions resolved with rationale: single Artio engine with four FIX session configs (Q1), in-memory `MessageStore` for T-0121 with Aeron Archive deferred to T-0123 (Q2), relay-channel-driven standby for T-0121 with Library/Engine virtual-IP handoff for T-0123 (Q3), field-level parity not byte parity with `Fix44StandardPluginWireParityTest` retiring (Q4). F-038 plugin-contract preservation appendix folded in — external plugin authors do not need their own Artio codegen pipeline; outbound bytes pass through unchanged; inbound custom tags use Artio's `OtfFix` decoder via the existing `parseDialectMdReqExtensions` SPI; `frameForSession` + `PreEncodedRaw*Message` family retire as net deletions. (c) **System-design doc** (`docs/system-design/system/artio-migration.md`) — operational topology, dictionary codegen pipeline, dual-engine window strategy, observability. (d) **Tech-design folder** (`docs/tech-design/artio-migration/`) — eight files including per-task file-level commit lists, test plan with stop-and-report triggers, external-plugin migration note, and metric/log/dashboard transition plan. **ADR numbering note**: started as ADR 031 (next free slot); discovered mid-task that 031-fix-md-strangler-fig.md already existed; renumbered to ADR 032 before publication; all cross-references updated. T-0120 (Artio + Aeron infrastructure scaffolding) promoted from Blocked → Planned since its only blocker (T-0119) is now Done. Linear blocked-by chain still holds: T-0121 → [T-0120]; T-0122 → [T-0121]; T-0123 → [T-0121, T-0122]; T-0124 → [T-0123]. No code changes in this pass. Next task ID stays T-0125.
 Previous reconcile: 2026-05-21 — twenty-seventh pass: **QFJ → Artio migration spec filed (T-0119 through T-0124).** ADR-024 promoted from "deferred" to "active" — the HA-topology re-open trigger and the T-0115 latency anchor combine to make migration the right next step rather than continuing to shave the QFJ send path. Two-phase plan: **Phase 1 (T-0120 → T-0121 → T-0122) migrates the market-data layer first** (lowest blast radius, best perf proof point: validate the binary-venue 50–200 µs anchor on `MarketDataLatencyIT` before committing the session-layer rewrite). **Phase 2 (T-0123 → T-0124) migrates the session layer (OE + Admin + DropCopy) all-at-once** per ADR-024's "Why big-bang, not gradual" guidance — the warning is against permanent partial migration, not against phased risk-managed sequencing. T-0119 (design / ADR) ships first as the prerequisite for everything else; it includes an external-plugin-support appendix documenting that F-038's `MdFixFormatPlugin` SPI survives the migration with two net simplifications (`frameForSession` and the `PreEncodedRaw*Message` family retire — Artio owns framing) and that external plugin authors do not need their own Artio codegen pipeline (outbound bytes pass through; inbound custom tags use Artio's `OtfFix` on-the-fly decoder via the existing `parseDialectMdReqExtensions` SPI). T-0115 (QFJ writer-thread shave) stays in `## Planned` as a fallback — to be deprioritised or descoped on T-0121 close based on whether the Artio path delivers the latency win. Total estimate: ~21–28 focused sessions, consistent with ADR-024's 19–25 week guidance. T-0120–T-0124 filed under `## Blocked` with linear blocked-by chain. No tasks promoted from `## Blocked` in this pass. Next task ID bumped to T-0125.
@@ -197,77 +198,72 @@ Implementation is a follow-on task, blocked on completed and reviewed design doc
 
 ---
 
-### T-0125 Market-data perf — throughput IT + p99 architectural-gap recovery decision
+### T-0126 MD perf — Topology B + C latency + throughput for both engines + Phase 2 re-decision
 
-id: T-0125
+id: T-0126
 feature: F-038 (FIX Market Data Plugins)
 component: C-MARKETDATA, C-TEST
-tags: market-data, performance, artio, throughput, strategic-redecision, post-t-0121
+tags: market-data, performance, artio, throughput, latency, strategic-redecision, topology-b, topology-c, post-t-0125
 blocked-by: []
 created: 2026-05-22
 updated: 2026-05-22
 
-**Origin.** T-0121 closed with the Artio MD path live but the perf bar (p99 ≤ 1.0 ms) not met. Measured tuned p99 is ~8 ms vs pre-Artio QFJ post-T-0113 p99 of 3.195 ms. Investigation determined ~5 ms of the gap is architectural — Aeron IPC framing on per-RTT small-message workloads is structurally heavier than QFJ's direct socket write. Aeron is designed to optimize **sustained throughput**, not single-shot RTT, so the latency-only measurement isn't a complete picture. Throughput needs measuring before any strategic rollback decision is made; the close-out also captured an explicit user ask for production-grade throughput coverage.
+**Origin.** T-0125 captured Topology A throughput + latency numbers for the Artio MD path and surfaced the critical limitation: Topology A is not production. Production = Topology B (Chronicle Queue relay) or Topology C (Aeron relay), each interposing a relay process between matching and the MD acceptor. That relay-channel IPC hop is paid by both engines on B/C — meaning the Topology A latency comparison (QFJ 3 ms p99 vs Artio 8 ms p99) is apples-to-oranges relative to production. The strategic re-decision (proceed Phase 2 / pause / rollback) **cannot be made on Topology A data alone**. T-0126 captures the production-topology numbers.
 
-**Why both sub-scopes in one task**
+**Scope**
 
-The throughput measurement and the strategic re-decision are coupled. If Artio throughput crushes QFJ (the design intent), the latency gap may be acceptable given the throughput win, and Phase 2 (T-0123) proceeds with refined expectations. If Artio throughput is also worse or only marginally better, the strategic premise of ADR-024 is invalidated and we either roll back T-0121 or escalate to a different solution. Splitting throughput from the re-decision would mean making the re-decision without the data; coupling them avoids that.
+Measure latency *and* throughput on **Topology B and Topology C** for **both engines** (Artio post-T-0121 on master + QFJ pre-Wave-4b on a sibling branch off `122def2^`). The full 2 × 2 grid (engine × topology) plus the latency + throughput axes per cell. Topology A numbers from T-0125 are the baseline reference; not re-measured unless something changes there too.
 
-**Sub-scope A: MarketDataThroughputIT**
+**Sub-scope A: extend MarketDataLatencyIT + MarketDataThroughputIT to Topology B + C**
 
-Add a perf IT that measures sustained outbound message rate from the Artio MD acceptor under load. Variables:
-- Subscriber count: 1, 10, 50, 100 (find the knee where per-subscriber throughput degrades).
-- Event type mix: 35=W snapshots only, 35=X incrementals only, mixed 35=W+35=X+35=f+35=h (steady-state production).
-- Event rate: increase by powers of 2 until back-pressure / frame drops / queue overflow appear.
-- Measure: sustained delivered events/sec per subscriber, p50/p99/p999 inter-event latency, allocation rate under load, missed-frame counter on overflow.
-- Comparison anchor: capture a parallel measurement against the (pre-T-0121) QFJ acceptor — for the throughput dimension specifically, the comparison should be branch-vs-branch, since the QFJ path was deleted in Wave 4b.
-- Topology: Topology A in-process is the simplest. Topology B (relay-driven) is the second test (different transport, different perf profile). Topology C (separate relay process) third.
+The Topology A versions of both ITs extend `IncrementalTopologyASystemTest` — Spring + engine + library + initiator booted in-process. The Topology B and C variants live in sibling base classes (`IncrementalTopologyBSystemTest` exists; Topology C uses a multi-process orchestrator). Extend the existing ITs (or add `TopologyBMarketDataLatencyIT` / `TopologyCMarketDataLatencyIT` siblings) so the same `PERF md.snapshot-rtt` and `PERF md.throughput` lines come out for every topology.
 
-Report format: same `PERF <scenario> n=NN p50=... p99=... rate=...evt/s subs=NN` line scheme `MarketDataLatencyIT` uses, plus a `THROUGHPUT` summary.
+**Sub-scope B: capture data for both engines on B + C**
 
-**Sub-scope B: Strategic re-decision — Phase 2 ready or roll back?**
+Two-axis data collection:
+- Engine = {Artio (master HEAD), QFJ (sibling branch off `122def2^` with the FIX 4.4 `MDUpdateAction (279)` and `writePriceField (270)` spec-compliance fixes cherry-picked, since they're spec correctness, not perf optimization)}.
+- Topology = {B, C}.
 
-After throughput data arrives, three possible paths captured here so the decision is structured:
+Four scenarios total: Artio-B, Artio-C, QFJ-B, QFJ-C. Each scenario produces latency p50/p95/p99 + throughput at the same subscriber-count axis as T-0125's Topology A run.
 
-1. **Phase 2 proceeds (T-0123 session migration starts)** — Artio's throughput is decisively better than QFJ in production-relevant scenarios, and the ~5 ms latency gap is acceptable given the throughput win. ADR-024 amended with the empirical data; T-0123 acceptance criteria updated to set realistic latency expectations.
-2. **Phase 2 paused** — Artio throughput is comparable to QFJ but not decisively better. The HA-topology re-open trigger from ADR-024 is the only remaining motivation. T-0123 stays in `## Blocked` until/unless an HA driver materialises. T-0121's Artio MD path stays in production as a forward bet on future HA work.
-3. **T-0121 rolled back** — both throughput and latency are regressions, and there's no clear path to recover. Roll back the Artio MD path to QFJ. ADR-024 marked rejected with the empirical record. T-0115 (QFJ writer-thread shave) becomes the primary perf-recovery path again.
+**Sub-scope C: strategic re-decision**
 
-The decision is the user's. This task's role is to deliver the data and the structured framing.
+With Topology A + B + C data for both engines, the proceed/pause/rollback re-decision becomes possible. Same three paths captured in T-0125's task body, restated here:
 
-**Sub-scope C (optional, decided after Sub-scope A data arrives): Recover the ~5 ms latency gap**
+1. **Phase 2 proceeds (T-0123 starts)** — Artio's production-topology perf is at-or-better than QFJ's. ADR-024 amended with the empirical record; T-0123 acceptance criteria updated to reflect realistic latency expectations.
+2. **Phase 2 paused** — Artio is comparable but not decisively better in production. HA-topology re-open trigger from ADR-024 is the only remaining motivation. T-0123 stays in `## Blocked`. T-0121 stays in production as a forward bet.
+3. **T-0121 rolled back** — Artio is a clear regression in production. Roll back the Artio MD path to QFJ. ADR-024 marked rejected; T-0115 (QFJ writer-thread shave) becomes the primary perf-recovery path.
 
-If Sub-scope B picks path (1) and the team wants to chase the latency gap, this sub-scope opens. Candidate optimisations:
-- Investigate whether `Session.trySend` can be inlined into the matching-dispatch thread (skip the writer-pool SPSC hop) without violating Artio invariants.
-- Profile the Aeron publication → engine conductor → socket-driver path for unnecessary hops on small messages.
-- Consider Aeron `Publication` direct binding instead of going through the FixLibrary abstraction.
-- If unrecoverable inside the Artio architecture, the gap is permanent; ADR-024 stays in path (1) with the documented gap.
+**Sub-scope D (going-forward policy)**
+
+User-stated direction during T-0125 close: **all future MD perf work should measure latency and throughput on all three topologies, not just Topology A.** Capture this rule in `docs/tech-design/reference/build-and-test.md` (or equivalent) so it persists past this task. Also add a `topology` axis to the existing perf-report template at `docs/tech-design/artio-migration/perf-report.md` so the structure is reusable for future engine swaps / hot-path changes.
 
 **Acceptance**
 
-- [ ] `MarketDataThroughputIT` added under `market-perf-tests`, measures Topology A baseline.
-- [ ] Topology B + Topology C throughput numbers captured for completeness (may be deferred sub-scope if Topology A data alone settles the strategic re-decision).
-- [ ] Branch-vs-branch QFJ baseline captured by checking out commit `122def2^` (pre-Wave-4b) for the comparison.
-- [ ] Report written into a new section of `docs/tech-design/artio-migration/perf-report.md` (new file): scenarios, methodology, numbers, conclusions.
+- [ ] Topology B + C variants of `MarketDataLatencyIT` and `MarketDataThroughputIT` ship and run cleanly on master (Artio).
+- [ ] Artio-B + Artio-C latency + throughput numbers captured.
+- [ ] QFJ-B + QFJ-C latency + throughput numbers captured on a sibling branch off `122def2^` with the 279 + 270 spec-compliance fixes cherry-picked (they are spec correctness, not perf optimization, so the comparison stays honest).
+- [ ] `docs/tech-design/artio-migration/perf-report.md` extended with the Topology B + C section (one table per topology × engine).
 - [ ] Strategic re-decision filed (path 1, 2, or 3) with user sign-off; ADR-024 amended accordingly.
-- [ ] If path (1) + Sub-scope C in scope: latency recovery investigation report appended; gap either recovered or documented as permanent.
+- [ ] Going-forward "all three topologies" rule documented in `docs/tech-design/reference/build-and-test.md` (or wherever the perf-test policy lives).
+- [ ] T-0122 / T-0123 / T-0124's `blocked-by` updated to reflect this task's outcome (e.g. promoted to `## Planned` if path 1; stay `## Blocked` if path 2; closed/cancelled if path 3).
 
 **Out of scope**
 
-- Actually rolling back T-0121 if path (3) wins — that's the next task after the decision.
-- Phase 2 implementation work (T-0123 / T-0124) — strictly the re-decision input, not the implementation.
+- Actually rolling back T-0121 if path (3) wins — separate follow-up task after the decision.
+- Phase 2 implementation work (T-0123 / T-0124) — strictly the re-decision input.
+- Sub-scope C of T-0125 (latency-gap recovery investigation) — re-opens here if T-0126 picks path (1).
 
 **Estimate**
 
-~2–4 sessions for the throughput IT + report; +1–3 sessions for Sub-scope C if it opens.
+~3–5 sessions for the IT extensions + branch-vs-branch run + report + re-decision.
 
 **Related**
 
-- T-0121 (Done 2026-05-22): the closure that surfaced this.
-- ADR-024 / ADR-032: the strategic frame this task amends.
-- T-0122 (Blocked): unblocks once this task's strategic re-decision is settled.
-- T-0123 / T-0124 (Blocked): same gate.
-- T-0115 (Planned): re-scoped depending on this task's outcome.
+- T-0121 (Done): the closure that started the perf-validation chain.
+- T-0125 (Done): Topology A measurement; surfaced the topology-completeness gap this task closes.
+- ADR-024 / ADR-032: the strategic frame the re-decision amends.
+- T-0122 / T-0123 / T-0124 (Blocked): unblock state depends on this task's outcome.
 
 ---
 
