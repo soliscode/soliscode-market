@@ -65,16 +65,10 @@
             <artifactId>aeron-driver</artifactId>
             <scope>test</scope>
         </dependency>
-        <dependency>
-            <groupId>org.quickfixj</groupId>
-            <artifactId>quickfixj-core</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.quickfixj</groupId>
-            <artifactId>quickfixj-messages-fix44</artifactId>
-        </dependency>
         <!-- T-0121: Artio outbound — Session.trySend(DirectBuffer) and the
-             UtcTimestampEncoder used by MdArtioFixFramer. -->
+             UtcTimestampEncoder used by MdArtioFixFramer. T-0122 retired
+             the last `quickfix.*` import from this module, so QFJ is no
+             longer a compile dependency. -->
         <dependency>
             <groupId>uk.co.real-logic</groupId>
             <artifactId>artio-core</artifactId>
@@ -82,6 +76,15 @@
         <dependency>
             <groupId>uk.co.real-logic</groupId>
             <artifactId>artio-codecs</artifactId>
+        </dependency>
+        <!-- T-0122: test-only QFJ dictionary jar — `FixMdRegistryBootFailureTest`
+             loads `FIX44.xml` from the QFJ messages classpath resource to
+             exercise dictionary-merge boot validation. No `quickfix.*` import
+             in test code; only the dictionary resource is used. -->
+        <dependency>
+            <groupId>org.quickfixj</groupId>
+            <artifactId>quickfixj-messages-fix44</artifactId>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.slf4j</groupId>

@@ -6,10 +6,10 @@ import java.util.Objects;
 /// Internal value carrier produced by [DictionaryMerger].
 ///
 /// Carries the merged FIX dictionary XML bytes plus diagnostic provenance for boot
-/// logging. The bytes are fed into `new quickfix.DataDictionary(InputStream)` for
-/// the platform's QFJ session binding, and wrapped in [QfjMergedFixDictionary] to
-/// expose the [com.soliscode.market.api.fixmd.spi.MergedFixDictionary] view to
-/// plugins.
+/// logging. The bytes are validated for XML well-formedness at boot
+/// (`DocumentBuilder` in [MdFixPluginRegistry] — T-0122 replaced the QFJ
+/// `DataDictionary` parse), then wrapped in [MergedFixDictionaryImpl] to expose
+/// the [com.soliscode.market.api.fixmd.spi.MergedFixDictionary] view to plugins.
 ///
 /// Modelled as a final class rather than a `record` because the payload is a
 /// `byte[]` and record-component arrays compare by reference identity — and we

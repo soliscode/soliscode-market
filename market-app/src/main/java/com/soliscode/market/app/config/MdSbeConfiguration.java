@@ -1,10 +1,17 @@
 package com.soliscode.market.app.config;
 
+import java.io.File;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -19,7 +26,7 @@ import com.soliscode.market.marketdata.DepthCacheSnapshotProvider;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.sbe.AeronChannelBinding;
 import com.soliscode.market.marketdata.sbe.FixControlPlane;
-import com.soliscode.market.marketdata.sbe.MdSbeFixControlPlaneAcceptor;
+import com.soliscode.market.marketdata.sbe.MdSbeArtioFixControlPlaneAcceptor;
 import com.soliscode.market.marketdata.sbe.MembershipServiceEntitlements;
 import com.soliscode.market.marketdata.sbe.RingBufferRetransmissionStore;
 import com.soliscode.market.marketdata.sbe.SbeDefaultPlugin;
@@ -34,6 +41,15 @@ import com.soliscode.market.marketdata.spi.MdSbeTransportKind;
 
 import io.aeron.Aeron;
 import io.aeron.ExclusivePublication;
+import io.aeron.driver.MediaDriver;
+import uk.co.real_logic.artio.engine.EngineConfiguration;
+import uk.co.real_logic.artio.engine.FixEngine;
+import uk.co.real_logic.artio.library.FixLibrary;
+import uk.co.real_logic.artio.library.LibraryConfiguration;
+import uk.co.real_logic.artio.library.LibraryConnectHandler;
+import uk.co.real_logic.artio.library.SessionAcquireHandler;
+import uk.co.real_logic.artio.library.SessionExistsHandler;
+import uk.co.real_logic.artio.validation.MessageValidationStrategy;
 
 /// Spring bridge for the F-037 MD SBE subsystem.
 ///
@@ -59,6 +75,15 @@ import io.aeron.ExclusivePublication;
 @EnableConfigurationProperties(MdSbeProperties.class)
 @ConditionalOnProperty(prefix = "market.md-sbe", name = "enabled", havingValue = "true")
 public class MdSbeConfiguration {
+
+    private static final Logger LOG = LoggerFactory.getLogger(MdSbeConfiguration.class);
+
+    /// Distinct Aeron stream IDs for the control-plane engine + library
+    /// pair so they don't collide with the F-038 MD engine's default
+    /// streams (1/2). Values 11/12 are arbitrary but unused elsewhere in
+    /// the venue.
+    private static final int CONTROL_PLANE_INBOUND_STREAM_ID = 11;
+    private static final int CONTROL_PLANE_OUTBOUND_STREAM_ID = 12;
 
     /// Default constructor required by Spring.
     public MdSbeConfiguration() { }
@@ -393,42 +418,232 @@ public class MdSbeConfiguration {
         return new MembershipServiceEntitlements(membership);
     }
 
-    /// T-0101 — QFJ-FIX acceptor for the SBE MD control plane.
+    /// T-0122 — Artio-FIX acceptor for the SBE MD control plane.
     ///
+    /// Replaces the QFJ-based `ThreadedSocketAcceptor` shipped with T-0101.
     /// Active when `market.md-sbe.control-plane.type=FIX` (same gate as
     /// the `FixControlPlane` bean — both are needed to serve subscribers
-    /// over the wire). Started lazily via the `initMethod`/`destroyMethod`
-    /// Spring lifecycle hooks so the QFJ acceptor binds its port only
-    /// after every required dependency is constructed and stops cleanly
-    /// on context teardown.
+    /// over the wire). The bean itself is just the `SessionHandler` — the
+    /// dedicated control-plane {@link FixEngine} and {@link FixLibrary}
+    /// bind the port and pump messages; see [#mdSbeControlPlaneFixEngine]
+    /// + [#mdSbeControlPlaneFixLibrary].
     ///
     /// The acceptor reads the venue's depth cache for symbol → instrument
-    /// resolution (matches the F-026 acceptor's behavior so operators see
+    /// resolution (matches the F-026 acceptor's behaviour so operators see
     /// identical UX on both ports) and delegates every authorisation /
     /// channel-resolution decision to {@link FixControlPlane}.
     ///
     /// @param fixControlPlane the in-tree control plane bean
     /// @param depthCacheStore symbol-resolution backing store
     /// @param props           MD-SBE configuration tree
-    /// @return the acceptor; Spring calls `start` on init and `stop` on
-    ///         context destroy
-    @Bean(initMethod = "start", destroyMethod = "stop")
+    /// @return the acceptor
+    @Bean
     @ConditionalOnProperty(prefix = "market.md-sbe.control-plane",
             name = "type", havingValue = "FIX", matchIfMissing = true)
-    public MdSbeFixControlPlaneAcceptor mdSbeFixControlPlaneAcceptor(
+    public MdSbeArtioFixControlPlaneAcceptor mdSbeFixControlPlaneAcceptor(
             final FixControlPlane fixControlPlane,
             final DepthCacheStore depthCacheStore,
             final MdSbeProperties props) {
         final MdSbeProperties.ControlPlane.Fix fix = props.controlPlane().fix();
-        return new MdSbeFixControlPlaneAcceptor(
-                fixControlPlane,
-                depthCacheStore,
-                fix.port(),
-                fix.retransmissionPort(),
-                fix.sessions().stream()
-                        .map(s -> new MdSbeFixControlPlaneAcceptor.SessionEntry(
-                                s.senderCompId(), s.targetCompId()))
-                        .toList());
+        return new MdSbeArtioFixControlPlaneAcceptor(
+                fixControlPlane, depthCacheStore, fix.retransmissionPort());
+    }
+
+    /// T-0122 — dedicated Artio {@link FixEngine} for the SBE MD control
+    /// plane. Bound to `market.md-sbe.control-plane.fix.port` (default
+    /// 9580). A separate engine instance is required because
+    /// {@link EngineConfiguration#bindTo} owns one host+port per engine;
+    /// the F-038 MD engine binds the MD acceptor port and cannot also
+    /// listen on the control-plane port.
+    ///
+    /// The engine shares the venue's {@link MediaDriver} and Aeron
+    /// directory with the F-038 MD engine; distinct inbound/outbound
+    /// library Aeron stream IDs and a dedicated monitoring file directory
+    /// prevent collisions between the two co-resident Artio runtimes.
+    ///
+    /// @param mediaDriver the venue's embedded media driver (required)
+    /// @param artioProperties the Artio infrastructure tree (for bind host)
+    /// @param mdSbeProperties the SBE configuration tree (for the port)
+    /// @return the engine
+    @Bean(name = "mdSbeControlPlaneFixEngine", destroyMethod = "close")
+    @ConditionalOnBean(MediaDriver.class)
+    @ConditionalOnProperty(prefix = "market.md-sbe.control-plane",
+            name = "type", havingValue = "FIX", matchIfMissing = true)
+    public FixEngine mdSbeControlPlaneFixEngine(
+            final MediaDriver mediaDriver,
+            final ArtioProperties artioProperties,
+            final MdSbeProperties mdSbeProperties) {
+        final Path logDir = controlPlaneLogDir();
+        logDir.toFile().mkdirs();
+        final int port = mdSbeProperties.controlPlane().fix().port();
+        final EngineConfiguration cfg = new EngineConfiguration()
+                .libraryAeronChannel("aeron:ipc")
+                .logFileDir(logDir.toString())
+                .deleteLogFileDirOnStart(true)
+                .logInboundMessages(false)
+                .logOutboundMessages(false)
+                .lookupDefaultAcceptorfixDictionary(true)
+                .messageValidationStrategy(MessageValidationStrategy.none())
+                .printStartupWarnings(false)
+                .monitoringFile(controlPlaneMonitoringFile())
+                .inboundLibraryStream(CONTROL_PLANE_INBOUND_STREAM_ID)
+                .outboundLibraryStream(CONTROL_PLANE_OUTBOUND_STREAM_ID)
+                .bindTo(artioProperties.engine().acceptorBindHost(), port);
+        cfg.aeronContext().aeronDirectoryName(mediaDriver.aeronDirectoryName());
+        final FixEngine engine = FixEngine.launch(cfg);
+        LOG.info("SBE control-plane Artio FixEngine launched: port={} logDir={}", port, logDir);
+        return engine;
+    }
+
+    /// T-0122 — {@link SessionAcquireHandler} for the SBE control-plane
+    /// library. Every acquired session is handed the singleton
+    /// {@link MdSbeArtioFixControlPlaneAcceptor} bean as its handler.
+    ///
+    /// @param acceptor the control-plane acceptor bean
+    /// @return the session-acquire handler
+    @Bean
+    @ConditionalOnBean(name = "mdSbeControlPlaneFixEngine")
+    public SessionAcquireHandler mdSbeControlPlaneSessionAcquireHandler(
+            final MdSbeArtioFixControlPlaneAcceptor acceptor) {
+        return (session, acquiredInfo) -> {
+            LOG.info("SBE control-plane session acquired: id={} compId={}/{}",
+                    session.id(), session.compositeKey().localCompId(),
+                    session.compositeKey().remoteCompId());
+            return acceptor;
+        };
+    }
+
+    /// T-0122 — {@link FixLibrary} connected to the control-plane engine.
+    /// Mirrors `MdArtioLibraryConfiguration.mdArtioFixLibrary`: a
+    /// `SessionExistsHandler` immediately issues `requestSession` so each
+    /// inbound Logon lands at this library.
+    ///
+    /// @param engine               the control-plane engine
+    /// @param acquireHandler       session-acquire handler bean
+    /// @return the connected library
+    @Bean(name = "mdSbeControlPlaneFixLibrary", destroyMethod = "close")
+    @ConditionalOnBean(name = "mdSbeControlPlaneFixEngine")
+    public FixLibrary mdSbeControlPlaneFixLibrary(
+            @Qualifier("mdSbeControlPlaneFixEngine") final FixEngine engine,
+            @Qualifier("mdSbeControlPlaneSessionAcquireHandler")
+            final SessionAcquireHandler acquireHandler) {
+        final FixLibrary[] libRef = new FixLibrary[1];
+        final SessionExistsHandler existsHandler =
+                (lib, sessionId, localCompId, localSubId, localLocId,
+                        remoteCompId, remoteSubId, remoteLocId,
+                        usernamePassword, logonReceivedSequenceNumber) -> {
+                    LOG.info("SBE control-plane session exists at engine: id={} "
+                            + "localCompId={} remoteCompId={}",
+                            sessionId, localCompId, remoteCompId);
+                    final FixLibrary current = libRef[0];
+                    if (current != null) {
+                        current.requestSession(
+                                sessionId,
+                                FixLibrary.NO_MESSAGE_REPLAY,
+                                FixLibrary.NO_MESSAGE_REPLAY,
+                                5_000L);
+                    }
+                };
+        final LibraryConfiguration cfg = new LibraryConfiguration();
+        cfg.inboundLibraryStream(CONTROL_PLANE_INBOUND_STREAM_ID);
+        cfg.outboundLibraryStream(CONTROL_PLANE_OUTBOUND_STREAM_ID);
+        cfg.libraryAeronChannels(List.of("aeron:ipc"))
+                .sessionAcquireHandler(acquireHandler)
+                .sessionExistsHandler(existsHandler)
+                .libraryConnectHandler(new LibraryConnectHandler() {
+                    @Override
+                    public void onConnect(final FixLibrary library) {
+                        LOG.info("SBE control-plane FixLibrary connected: libraryId={}",
+                                library.libraryId());
+                    }
+
+                    @Override
+                    public void onDisconnect(final FixLibrary library) {
+                        LOG.info("SBE control-plane FixLibrary disconnected: libraryId={}",
+                                library.libraryId());
+                    }
+                });
+        cfg.aeronContext().aeronDirectoryName(
+                engine.configuration().aeronContext().aeronDirectoryName());
+        final FixLibrary library = FixLibrary.connect(cfg);
+        libRef[0] = library;
+        LOG.info("SBE control-plane FixLibrary launched: libraryId={}", library.libraryId());
+        return library;
+    }
+
+    /// T-0122 — background poller driving `library.poll(...)` for the
+    /// control-plane library. Same pattern as
+    /// `MdArtioLibraryConfiguration.LibraryPoller`.
+    ///
+    /// @param library the control-plane library
+    /// @return the running poller
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    @ConditionalOnBean(name = "mdSbeControlPlaneFixLibrary")
+    public ControlPlaneLibraryPoller mdSbeControlPlaneFixLibraryPoller(
+            @Qualifier("mdSbeControlPlaneFixLibrary") final FixLibrary library) {
+        return new ControlPlaneLibraryPoller(library);
+    }
+
+    private static Path controlPlaneLogDir() {
+        final String tmp = System.getProperty("java.io.tmpdir", "/tmp");
+        return new File(tmp, "artio-engine-cp-" + UUID.randomUUID()).toPath();
+    }
+
+    private static String controlPlaneMonitoringFile() {
+        final String tmp = System.getProperty("java.io.tmpdir", "/tmp");
+        return new File(tmp, "artio-engine-cp-" + UUID.randomUUID() + "-monitoring")
+                .getAbsolutePath();
+    }
+
+    /// Background-thread driver for `library.poll(int)` on the control-plane
+    /// library. Lifecycle-managed via Spring's `initMethod`/`destroyMethod`.
+    public static final class ControlPlaneLibraryPoller {
+
+        private static final int POLL_FRAGMENT_LIMIT = 10;
+        private static final long IDLE_PARK_NANOS = 1_000_000L;
+
+        private final FixLibrary library;
+        private final AtomicBoolean running = new AtomicBoolean(false);
+        private volatile @Nullable Thread thread;
+
+        ControlPlaneLibraryPoller(final FixLibrary libraryArg) {
+            this.library = libraryArg;
+        }
+
+        /// Starts the poll thread.
+        public void start() {
+            if (!running.compareAndSet(false, true)) {
+                return;
+            }
+            thread = new Thread(this::pollLoop, "md-sbe-control-plane-poller");
+            thread.setDaemon(true);
+            thread.start();
+            LOG.info("SBE control-plane library poller started");
+        }
+
+        /// Signals the poll thread to stop and waits briefly for it to exit.
+        public void stop() {
+            running.set(false);
+            final Thread t = thread;
+            if (t != null) {
+                t.interrupt();
+                try {
+                    t.join(2_000L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            LOG.info("SBE control-plane library poller stopped");
+        }
+
+        private void pollLoop() {
+            while (running.get() && !library.isClosed()) {
+                final int work = library.poll(POLL_FRAGMENT_LIMIT);
+                if (work == 0) {
+                    LockSupport.parkNanos(IDLE_PARK_NANOS);
+                }
+            }
+        }
     }
 
     /// T-0099 N5 — periodic snapshot refresh service.

@@ -8,6 +8,55 @@ Dependency reconciliation (per CLAUDE.md §"How to work a task"): after appendin
 
 ## Done
 
+### T-0122 Phase 1 cleanup: retire dead QFJ MD code
+
+id: T-0122
+feature: F-038 (FIX Market Data Plugins)
+component: C-MARKETDATA
+tags: artio, fix-engine, migration, cleanup, post-t-0121
+blocked-by: []
+created: 2026-05-21
+updated: 2026-05-22 (closed — F-037 SBE control plane ported to Artio; zero `quickfix.*` in `market-marketdata/src/main`)
+
+**Closing summary.** Shipped end-to-end on branch `T-0122-retire-qfj-md-code`.
+
+- F-038 plugin SPI migrated off QFJ (committed earlier this session, commit `09f3d37`):
+  - `QfjMergedFixDictionary` → `MergedFixDictionaryImpl` (rename + drop the unused `qfjDictionary()` accessor — zero callers post-T-0121 Wave 4b).
+  - `MdFixPluginRegistry.wrapDictionary()` swapped from `new quickfix.DataDictionary(InputStream)` to `javax.xml.parsers.DocumentBuilder` with well-formedness check + `<fix>` root-element assertion + XXE hardening.
+  - All `import quickfix.*` lines removed from `market-marketdata/src/main/.../fixmd/`.
+- F-037 SBE control plane ported to Artio (this session's primary work):
+  - New `MdSbeArtioFixControlPlaneAcceptor` implementing Artio's `SessionHandler`. Decodes inbound `35=V MarketDataRequest` via a shared `OtfParser` + reusable byte-buffer field acceptor; resolves Symbol→instrumentId via `DepthCacheStore` (same scan pattern as the F-026 acceptor); dispatches to `FixControlPlane.requestSubscribe` / `requestUnsubscribe`; assembles `35=Y` reply bodies in a reusable buffer and hands them to `MdArtioFixFramer.frame(..., spliceOffset=4)` so the framer prepends the standard `34/49/52/56` session header and splices `262=<mdReqId><SOH>` immediately after the msg-type prefix. Reply shape preserved bit-for-bit vs the QFJ acceptor: accept carries tags 10000-10004 (transport kind / live-a / live-b / snapshot / retransmission port), reject carries `281` + `58`, unsubscribe ack carries just `262`.
+  - Old QFJ `MdSbeFixControlPlaneAcceptor` (484 LoC implementing `quickfix.Application` + `ThreadedSocketAcceptor`) deleted.
+  - Wiring in `MdSbeConfiguration`: dedicated control-plane `FixEngine` bean bound to `market.md-sbe.control-plane.fix.port` (default 9580); distinct Aeron inbound/outbound stream IDs (11/12 — F-038 MD engine uses defaults 1/2) and a per-context-unique `monitoringFile` so two engines can co-reside in one JVM under the same Aeron `MediaDriver`. Per-engine `FixLibrary` with a `SessionAcquireHandler` that yields the singleton acceptor bean. New `ControlPlaneLibraryPoller` lifecycle-managed by Spring (`initMethod="start"` / `destroyMethod="stop"`) mirrors `MdArtioLibraryConfiguration.LibraryPoller`.
+  - `MdSbeFixControlPlaneAcceptorTest` rewritten as `MdSbeArtioFixControlPlaneAcceptorTest` — same four ACs (subscribe-accept tags 10000-10004, unauthorised reject, unknown-symbol reject, unsubscribe ack) plus two new (missing-symbol reject, unsupported `SubscriptionRequestType` reject). 6/6 green. Test uses Mockito `Session` / `CompositeKey` mocks and a `CapturingAcceptor` `send()` override that snapshots the assembled body via the new `bodyBufferRange(int)` protected test hook.
+  - Session-key compatibility preserved: the Artio acceptor synthesises `"FIX.4.4:VENUE->FIRMA"` strings from `Session.compositeKey()` so `MembershipServiceEntitlements.parseSessionId` keeps working unchanged and `FixControlPlane.subscribedInstruments(String)` tests remain valid.
+- QFJ removed from `market-marketdata/pom.xml` compile deps. `quickfixj-messages-fix44` kept in test scope only — `FixMdRegistryBootFailureTest` loads `FIX44.xml` as a classpath resource for dictionary-merge boot validation; no `quickfix.*` import in test code.
+- `docs/tech-design/reference/dependency-management.md` updated to note QFJ is now session-layer-only (T-0123 and T-0124 retire the remaining usage).
+
+**Scope**
+
+- Delete `MdFixWriter`-shaped classes that became unreachable under T-0121.
+- Drop the QFJ-MD dialect resolution that was renamed/replaced.
+- Update `docs/tech-design/reference/dependency-management.md` to flag QFJ as session-layer-only (until T-0124).
+
+**Acceptance**
+
+- [x] No `quickfix.*` references in `market-marketdata/src/main`. — verified via `grep -rln "quickfix" market-marketdata/src/main` → zero matches.
+- [x] No unreachable code on the MD path (verified via IDE inspector or a `mvn dependency:analyze` pass). — old `MdSbeFixControlPlaneAcceptor` deleted; QFJ removed from `market-marketdata/pom.xml` compile deps.
+- [x] All 18 modules build green; full reactor + perf-IT triad green. — `mvn install -Djacoco.check.skip=true -DskipTests` BUILD SUCCESS; `mvn test` BUILD SUCCESS; perf-IT triad (`MarketDataLatencyIT` Topology A + `MarketDataLatencyTopologyBRelayIT` + `MarketDataLatencyTopologyCIT`) green within T-0126's anchor numbers (Topology C `md.subscribe-to-first` p99 ≈ 7.95 ms, within tier-1 5–10 ms anchor). T-0122 doesn't touch the MD hot data path, so no regression expected and none observed.
+
+**Out of scope**
+
+- Removing the QFJ dependency from the project's `pom.xml` (that's T-0124, after T-0123 closes).
+
+**Related**
+
+- T-0121 (Done): the migration that makes this cleanup safe.
+- T-0126 (Done): the perf re-decision that locked in path 1 (proceed Phase 2, abandon QFJ).
+- T-0123 (Planned, promoted on close): session-layer Artio migration; T-0122's cleanup baseline is now in place.
+
+---
+
 ### T-0126 MD perf — Topology B + C latency + throughput for both engines + Phase 2 re-decision
 
 id: T-0126

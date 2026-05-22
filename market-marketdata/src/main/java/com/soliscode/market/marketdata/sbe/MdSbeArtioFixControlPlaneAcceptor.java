@@ -1,0 +1,639 @@
+package com.soliscode.market.marketdata.sbe;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Objects;
+
+import org.agrona.DirectBuffer;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.marketdata.DepthCacheEntry;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
+import com.soliscode.market.marketdata.spi.MdSbeChannelAccess;
+
+import io.aeron.Publication;
+import io.aeron.logbuffer.ControlledFragmentHandler.Action;
+import uk.co.real_logic.artio.ValidationError;
+import uk.co.real_logic.artio.dictionary.LongDictionary;
+import uk.co.real_logic.artio.fields.AsciiFieldFlyweight;
+import uk.co.real_logic.artio.library.OnMessageInfo;
+import uk.co.real_logic.artio.library.SessionHandler;
+import uk.co.real_logic.artio.messages.DisconnectReason;
+import uk.co.real_logic.artio.otf.MessageControl;
+import uk.co.real_logic.artio.otf.OtfMessageAcceptor;
+import uk.co.real_logic.artio.otf.OtfParser;
+import uk.co.real_logic.artio.session.Session;
+import uk.co.real_logic.artio.util.AsciiBuffer;
+
+/// T-0122 — Artio-backed acceptor for the F-037 SBE market-data control
+/// plane.
+///
+/// Replaces the QFJ {@code MdSbeFixControlPlaneAcceptor} that used a
+/// {@code ThreadedSocketAcceptor}. Under Artio the engine + library own
+/// the wire-level concerns: the engine binds the control-plane TCP port
+/// and the library invokes [#onMessage] for each application message. The
+/// acceptor's job is to decode the inbound `35=V MarketDataRequest`, ask
+/// {@link FixControlPlane} for the subscribe/unsubscribe outcome and then
+/// frame a `35=Y MarketDataRequestReject` reply via
+/// {@link MdArtioFixFramer} and send it via {@link Session#trySend}.
+///
+/// **Reply shapes** (same as the legacy QFJ acceptor — operators see no
+/// wire-level change):
+///
+/// * Accept — `35=Y` carrying `MDReqID (262)`, transport tag `10000`,
+///   channel tags `10001/10002/10003`, and `10004` for the venue
+///   retransmission port.
+/// * Reject — `35=Y` carrying `MDReqID (262)`, `MDReqRejReason (281)` and
+///   `Text (58)`.
+/// * Unsubscribe ack — `35=Y` carrying just `MDReqID (262)`.
+///
+/// **Symbol resolution.** Inbound requests carry `Symbol (55)`;
+/// `FixControlPlane.requestSubscribe` takes `int instrumentId`. The
+/// acceptor reuses F-026's pattern: scan `DepthCacheStore` for an entry
+/// whose `symbol()` matches.
+///
+/// **Session-key compatibility.** {@link FixControlPlane} keys
+/// subscriptions by an opaque session-id string and
+/// {@code MembershipServiceEntitlements} parses that string as
+/// `BeginString:SenderCompID->TargetCompID` (QuickFIX/J's `SessionID`
+/// shape). The Artio acceptor builds the same string from the
+/// {@code Session.compositeKey()} so the entitlement adapter and existing
+/// FixControlPlane unit tests keep working unchanged.
+///
+/// **Threading.** All callbacks fire on the FixLibrary poll thread; the
+/// shared {@link OtfParser}, {@link RequestParserAcceptor},
+/// {@link MdArtioFixFramer} and `bodyBuffer` are owned by that single
+/// thread.
+public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
+
+    /// Custom FIX tag carrying the common transport kind (one of
+    /// {@code MdSbeTransportKind}'s enum names).
+    public static final int TAG_TRANSPORT_KIND = 10000;
+    /// Custom FIX tag carrying the `live-a` channel descriptor.
+    public static final int TAG_LIVE_A = 10001;
+    /// Custom FIX tag carrying the `live-b` channel descriptor.
+    public static final int TAG_LIVE_B = 10002;
+    /// Custom FIX tag carrying the `snapshot` channel descriptor.
+    public static final int TAG_SNAPSHOT = 10003;
+    /// Custom FIX tag carrying the venue-wide retransmission port.
+    public static final int TAG_RETRANSMISSION_PORT = 10004;
+
+    /// Channel name the F-037 default plugin uses for the primary live
+    /// channel. Mapped to {@link #TAG_LIVE_A}.
+    public static final String CHANNEL_LIVE_A = "live-a";
+    /// Channel name for the redundant `B` live feed. Mapped to
+    /// {@link #TAG_LIVE_B}.
+    public static final String CHANNEL_LIVE_B = "live-b";
+    /// Channel name for the snapshot channel. Mapped to
+    /// {@link #TAG_SNAPSHOT}.
+    public static final String CHANNEL_SNAPSHOT = "snapshot";
+
+    private static final Logger LOG =
+            LoggerFactory.getLogger(MdSbeArtioFixControlPlaneAcceptor.class);
+
+    private static final byte SOH = 0x01;
+    private static final long MSG_TYPE_MARKET_DATA_REQUEST = 'V';
+    private static final long MSG_TYPE_MARKET_DATA_REQUEST_REJECT = 'Y';
+
+    /// FIX `MDReqRejReason` value (char `'0'`) — UnknownSymbol.
+    private static final int REJ_UNKNOWN_SYMBOL = 0;
+    /// FIX `MDReqRejReason` value (char `'4'`) — Unsupported
+    /// SubscriptionRequestType.
+    private static final int REJ_UNSUPPORTED_SUBSCRIPTION_REQUEST_TYPE = 4;
+
+    private static final byte[] MSG_TYPE_REPLY_PREFIX =
+            "35=Y".getBytes(StandardCharsets.US_ASCII);
+    private static final int MSG_TYPE_PREFIX_LEN = MSG_TYPE_REPLY_PREFIX.length + 1;
+
+    private final FixControlPlane controlPlane;
+    private final DepthCacheStore depthCacheStore;
+    private final int retransmissionPort;
+
+    private final OtfParser parser;
+    private final RequestParserAcceptor parserAcceptor;
+    private final MdArtioFixFramer framer;
+    private final byte[] bodyBuffer;
+    private final int bodyCapacity;
+
+    /// Constructs the acceptor.
+    ///
+    /// @param controlPlaneArg the F-037 control plane
+    /// @param depthCacheStoreArg symbol resolution backing store
+    /// @param retransmissionPortArg venue-wide retransmission port advertised
+    ///                               in accept replies (tag 10004); zero
+    ///                               omits the tag
+    public MdSbeArtioFixControlPlaneAcceptor(
+            final FixControlPlane controlPlaneArg,
+            final DepthCacheStore depthCacheStoreArg,
+            final int retransmissionPortArg) {
+        this.controlPlane = Objects.requireNonNull(controlPlaneArg, "controlPlane");
+        this.depthCacheStore = Objects.requireNonNull(depthCacheStoreArg, "depthCacheStore");
+        this.retransmissionPort = retransmissionPortArg;
+        this.parserAcceptor = new RequestParserAcceptor();
+        this.parser = new OtfParser(parserAcceptor, new LongDictionary());
+        this.bodyCapacity = 1024;
+        this.bodyBuffer = new byte[bodyCapacity];
+        this.framer = new MdArtioFixFramer(2048);
+    }
+
+    // ------------------------------------------------------------------
+    // SessionHandler callbacks
+    // ------------------------------------------------------------------
+
+    @Override
+    public Action onMessage(final DirectBuffer buffer, final int offset, final int length,
+                            final int libraryId, final Session session,
+                            final int sequenceIndex, final long messageType,
+                            final long timestampInNs, final long position,
+                            final OnMessageInfo messageInfo) {
+        if (messageType != MSG_TYPE_MARKET_DATA_REQUEST) {
+            return Action.CONTINUE;
+        }
+        parserAcceptor.reset();
+        parser.onMessage(buffer, offset, length);
+        try {
+            handleMarketDataRequest(session,
+                    parserAcceptor.symbolBuffer(), parserAcceptor.symbolLength(),
+                    parserAcceptor.mdReqIdBuffer(), parserAcceptor.mdReqIdLength(),
+                    parserAcceptor.subscriptionRequestType());
+        } catch (RuntimeException e) {
+            LOG.error("Error handling SBE MD control-plane request: {}",
+                    e.getMessage(), e);
+        }
+        return Action.CONTINUE;
+    }
+
+    @Override
+    public void onTimeout(final int libraryId, final Session session) {
+        LOG.debug("SBE control-plane session timeout: libraryId={} session={}",
+                libraryId, session.id());
+    }
+
+    @Override
+    public void onSlowStatus(final int libraryId, final Session session,
+                              final boolean hasBecomeSlow) {
+        LOG.debug("SBE control-plane session slow-status change: libraryId={} session={} slow={}",
+                libraryId, session.id(), hasBecomeSlow);
+    }
+
+    @Override
+    public Action onDisconnect(final int libraryId, final Session session,
+                                final DisconnectReason reason) {
+        // FixControlPlane retains the subscription map keyed by sessionId
+        // string; logout/disconnect doesn't tear it down explicitly. A
+        // re-logon with the same CompID pair re-uses the existing entries
+        // (parity with the legacy QFJ acceptor's onLogout behaviour).
+        LOG.info("SBE control-plane session disconnect: libraryId={} session={} reason={}",
+                libraryId, session.id(), reason);
+        return Action.CONTINUE;
+    }
+
+    @Override
+    public void onSessionStart(final Session session) {
+        LOG.info("SBE control-plane session start: id={} compId={}/{}",
+                session.id(), session.compositeKey().localCompId(),
+                session.compositeKey().remoteCompId());
+    }
+
+    // ------------------------------------------------------------------
+    // Request handling — package-private for unit tests
+    // ------------------------------------------------------------------
+
+    /// Handles a decoded `35=V MarketDataRequest`. Package-private so unit
+    /// tests can drive the handler directly without standing up an Artio
+    /// engine + library.
+    ///
+    /// @param session     the originating Artio session
+    /// @param symbol      `Symbol (55)` bytes (US-ASCII)
+    /// @param symbolLen   valid bytes in `symbol`
+    /// @param mdReqId     `MDReqID (262)` bytes (US-ASCII)
+    /// @param mdReqIdLen  valid bytes in `mdReqId`
+    /// @param subType     `SubscriptionRequestType (263)` byte
+    void handleMarketDataRequest(final Session session,
+                                  final byte[] symbol, final int symbolLen,
+                                  final byte[] mdReqId, final int mdReqIdLen,
+                                  final byte subType) {
+        if (mdReqIdLen == 0) {
+            LOG.warn("SBE control plane: discarding 35=V with no MDReqID, session={}",
+                    session.id());
+            return;
+        }
+        if (subType == (byte) '1') {
+            handleSubscribe(session, symbol, symbolLen, mdReqId, mdReqIdLen);
+        } else if (subType == (byte) '2') {
+            handleUnsubscribe(session, symbol, symbolLen, mdReqId, mdReqIdLen);
+        } else {
+            LOG.info("SBE control plane: ignoring SubscriptionRequestType=0x{} session={}",
+                    Integer.toHexString(subType & 0xFF), session.id());
+            sendReject(session, mdReqId, mdReqIdLen,
+                    REJ_UNSUPPORTED_SUBSCRIPTION_REQUEST_TYPE,
+                    "Unsupported SubscriptionRequestType");
+        }
+    }
+
+    private void handleSubscribe(final Session session,
+                                  final byte[] symbolAscii, final int symbolLen,
+                                  final byte[] mdReqId, final int mdReqIdLen) {
+        if (symbolLen == 0) {
+            LOG.info("SBE control plane reject (missing symbol): session={}", session.id());
+            sendReject(session, mdReqId, mdReqIdLen, REJ_UNKNOWN_SYMBOL,
+                    "Symbol (tag 55) absent");
+            return;
+        }
+        final String symbol = new String(symbolAscii, 0, symbolLen, StandardCharsets.US_ASCII);
+        final int instrumentId = resolveInstrumentId(symbol);
+        if (instrumentId < 0) {
+            LOG.info("SBE control plane reject (unknown symbol): session={} symbol={}",
+                    session.id(), symbol);
+            sendReject(session, mdReqId, mdReqIdLen, REJ_UNKNOWN_SYMBOL,
+                    "Unknown symbol: " + symbol);
+            return;
+        }
+        final String sessionKey = sessionKey(session);
+        final FixControlPlane.SubscribeOutcome outcome =
+                controlPlane.requestSubscribe(sessionKey, instrumentId);
+        if (outcome instanceof FixControlPlane.SubscribeRejection rejection) {
+            final int reasonCode = rejection.mdReqRejReason();
+            final String reasonText = rejection.reasonText() != null
+                    ? rejection.reasonText() : "Subscribe rejected";
+            LOG.info("SBE control plane reject: session={} symbol={} reason={} text={}",
+                    session.id(), symbol, reasonCode, reasonText);
+            sendReject(session, mdReqId, mdReqIdLen, reasonCode, reasonText);
+            return;
+        }
+        final FixControlPlane.SubscribeAcceptance accept =
+                (FixControlPlane.SubscribeAcceptance) outcome;
+        LOG.info("SBE control plane accept: session={} symbol={} channels={}",
+                session.id(), symbol, accept.channels().size());
+        sendAccept(session, mdReqId, mdReqIdLen, accept.channels());
+    }
+
+    private void handleUnsubscribe(final Session session,
+                                    final byte[] symbolAscii, final int symbolLen,
+                                    final byte[] mdReqId, final int mdReqIdLen) {
+        if (symbolLen == 0) {
+            sendReject(session, mdReqId, mdReqIdLen, REJ_UNKNOWN_SYMBOL,
+                    "Symbol (tag 55) absent");
+            return;
+        }
+        final String symbol = new String(symbolAscii, 0, symbolLen, StandardCharsets.US_ASCII);
+        final int instrumentId = resolveInstrumentId(symbol);
+        if (instrumentId < 0) {
+            sendReject(session, mdReqId, mdReqIdLen, REJ_UNKNOWN_SYMBOL,
+                    "Unknown symbol: " + symbol);
+            return;
+        }
+        controlPlane.requestUnsubscribe(sessionKey(session), instrumentId);
+        LOG.info("SBE control plane unsubscribe: session={} symbol={}",
+                session.id(), symbol);
+        sendUnsubscribeAck(session, mdReqId, mdReqIdLen);
+    }
+
+    // ------------------------------------------------------------------
+    // Reply builders
+    // ------------------------------------------------------------------
+
+    private void sendAccept(final Session session, final byte[] mdReqId, final int mdReqIdLen,
+                             final List<MdSbeChannelAccess> channels) {
+        int pos = writeReplyPrefix();
+        final String transportKind = pickTransportKind(channels);
+        if (transportKind != null) {
+            pos = writeStringField(pos, TAG_TRANSPORT_KIND, transportKind);
+        }
+        final String liveA = endpointFor(channels, CHANNEL_LIVE_A);
+        if (liveA != null) {
+            pos = writeStringField(pos, TAG_LIVE_A, liveA);
+        }
+        final String liveB = endpointFor(channels, CHANNEL_LIVE_B);
+        if (liveB != null) {
+            pos = writeStringField(pos, TAG_LIVE_B, liveB);
+        }
+        final String snapshot = endpointFor(channels, CHANNEL_SNAPSHOT);
+        if (snapshot != null) {
+            pos = writeStringField(pos, TAG_SNAPSHOT, snapshot);
+        }
+        if (retransmissionPort > 0) {
+            pos = writeIntField(pos, TAG_RETRANSMISSION_PORT, retransmissionPort);
+        }
+        send(session, mdReqId, mdReqIdLen, pos);
+    }
+
+    private void sendReject(final Session session, final byte[] mdReqId, final int mdReqIdLen,
+                             final int reasonCode, final String reasonText) {
+        int pos = writeReplyPrefix();
+        pos = writeIntField(pos, 281, reasonCode);
+        pos = writeStringField(pos, 58, reasonText);
+        send(session, mdReqId, mdReqIdLen, pos);
+    }
+
+    private void sendUnsubscribeAck(final Session session, final byte[] mdReqId, final int mdReqIdLen) {
+        final int pos = writeReplyPrefix();
+        send(session, mdReqId, mdReqIdLen, pos);
+    }
+
+    private int writeReplyPrefix() {
+        System.arraycopy(MSG_TYPE_REPLY_PREFIX, 0, bodyBuffer, 0, MSG_TYPE_REPLY_PREFIX.length);
+        bodyBuffer[MSG_TYPE_REPLY_PREFIX.length] = SOH;
+        return MSG_TYPE_PREFIX_LEN;
+    }
+
+    private int writeStringField(final int posIn, final int tag, final String value) {
+        final byte[] valueBytes = value.getBytes(StandardCharsets.US_ASCII);
+        final int needed = tagWidth(tag) + 1 + valueBytes.length + 1;
+        if (posIn + needed > bodyCapacity) {
+            throw new IllegalStateException(
+                    "SBE control-plane reply overflow at tag " + tag);
+        }
+        int pos = posIn;
+        pos = writeTagPrefix(pos, tag);
+        System.arraycopy(valueBytes, 0, bodyBuffer, pos, valueBytes.length);
+        pos += valueBytes.length;
+        bodyBuffer[pos++] = SOH;
+        return pos;
+    }
+
+    private int writeIntField(final int posIn, final int tag, final int value) {
+        final int width = intWidth(value);
+        final int needed = tagWidth(tag) + 1 + width + 1;
+        if (posIn + needed > bodyCapacity) {
+            throw new IllegalStateException(
+                    "SBE control-plane reply overflow at tag " + tag);
+        }
+        int pos = posIn;
+        pos = writeTagPrefix(pos, tag);
+        pos = writeIntAscii(pos, value);
+        bodyBuffer[pos++] = SOH;
+        return pos;
+    }
+
+    private int writeTagPrefix(final int posIn, final int tag) {
+        int pos = writeIntAscii(posIn, tag);
+        bodyBuffer[pos++] = '=';
+        return pos;
+    }
+
+    private int writeIntAscii(final int posIn, final int value) {
+        if (value == 0) {
+            bodyBuffer[posIn] = '0';
+            return posIn + 1;
+        }
+        int v = value;
+        if (v < 0) {
+            bodyBuffer[posIn] = '-';
+            v = -v;
+        }
+        final int width = intWidth(value);
+        int p = posIn + width - 1;
+        while (v > 0) {
+            bodyBuffer[p--] = (byte) ('0' + v % 10);
+            v /= 10;
+        }
+        return posIn + width;
+    }
+
+    private static int tagWidth(final int tag) {
+        return intWidth(tag);
+    }
+
+    private static int intWidth(final int value) {
+        if (value < 0) {
+            return 1 + intWidth(-value);
+        }
+        if (value < 10) {
+            return 1;
+        }
+        if (value < 100) {
+            return 2;
+        }
+        if (value < 1000) {
+            return 3;
+        }
+        if (value < 10_000) {
+            return 4;
+        }
+        if (value < 100_000) {
+            return 5;
+        }
+        if (value < 1_000_000) {
+            return 6;
+        }
+        if (value < 10_000_000) {
+            return 7;
+        }
+        if (value < 100_000_000) {
+            return 8;
+        }
+        if (value < 1_000_000_000) {
+            return 9;
+        }
+        return 10;
+    }
+
+    /// Frames the assembled body and dispatches via {@link Session#trySend}.
+    /// Overridable hook so unit tests can capture the framed wire bytes
+    /// without a real Artio session.
+    ///
+    /// @param session    the destination session
+    /// @param mdReqId    the subscriber's `MDReqID` bytes
+    /// @param mdReqIdLen valid bytes in `mdReqId`
+    /// @param bodyLen    the assembled body length in {@link #bodyBuffer}
+    protected void send(final Session session, final byte[] mdReqId, final int mdReqIdLen,
+                         final int bodyLen) {
+        if (!session.isActive()) {
+            LOG.debug("SBE control-plane send skipped (session inactive): session={}",
+                    session.id());
+            return;
+        }
+        final int seqNum = session.lastSentMsgSeqNum() + 1;
+        final byte[] senderCompIdBytes = session.compositeKey().localCompId()
+                .getBytes(StandardCharsets.US_ASCII);
+        final byte[] targetCompIdBytes = session.compositeKey().remoteCompId()
+                .getBytes(StandardCharsets.US_ASCII);
+        framer.frame(
+                bodyBuffer, 0, bodyLen,
+                mdReqId, 0, mdReqIdLen, MSG_TYPE_PREFIX_LEN,
+                senderCompIdBytes, 0, senderCompIdBytes.length,
+                targetCompIdBytes, 0, targetCompIdBytes.length,
+                seqNum, System.currentTimeMillis());
+        final long position = session.trySend(
+                framer.buffer(), framer.frameOffset(), framer.frameLength(),
+                seqNum, MSG_TYPE_MARKET_DATA_REQUEST_REJECT);
+        if (position < 0L) {
+            final boolean isBackPressure = position == Publication.BACK_PRESSURED
+                    || position == Publication.ADMIN_ACTION;
+            LOG.warn("SBE control-plane trySend failed (position={}{}): session={}",
+                    position, isBackPressure ? ", back-pressured" : "", session.id());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+
+    /// Builds the QuickFIX/J-style session-id string consumed by
+    /// {@link FixControlPlane.Entitlements} via
+    /// {@code MembershipServiceEntitlements.parseSessionId}.
+    static String sessionKey(final Session session) {
+        return "FIX.4.4:" + session.compositeKey().localCompId() + "->"
+                + session.compositeKey().remoteCompId();
+    }
+
+    private int resolveInstrumentId(final String symbol) {
+        for (final int id : depthCacheStore.instrumentIds()) {
+            final DepthCacheEntry entry = depthCacheStore.get(id);
+            if (entry != null && symbol.equals(entry.symbol())) {
+                return id;
+            }
+        }
+        return -1;
+    }
+
+    private static @Nullable String pickTransportKind(final List<MdSbeChannelAccess> channels) {
+        for (final MdSbeChannelAccess c : channels) {
+            if (c.transportKind() != null) {
+                return c.transportKind().name();
+            }
+        }
+        return null;
+    }
+
+    private static @Nullable String endpointFor(final List<MdSbeChannelAccess> channels,
+                                                  final String channelName) {
+        for (final MdSbeChannelAccess c : channels) {
+            if (channelName.equals(c.channelName())) {
+                if (!c.transportDetails().isEmpty()) {
+                    return c.transportDetails().get(0);
+                }
+                return c.channelName();
+            }
+        }
+        return null;
+    }
+
+    /// Visible for tests — exposes the accumulated `35=V` field state from
+    /// the most recent parse.
+    RequestParserAcceptor parserAcceptor() {
+        return parserAcceptor;
+    }
+
+    /// Visible for tests — snapshot of the assembled reply body bytes.
+    /// Used by `MdSbeArtioFixControlPlaneAcceptorTest` to inspect the
+    /// pre-framed body of the most recently constructed reply without
+    /// driving the Artio framer + Session.trySend collaborators.
+    ///
+    /// @param bodyLen the body length recorded by the reply builders
+    /// @return a defensive copy of `bodyBuffer[0..bodyLen]`
+    protected byte[] bodyBufferRange(final int bodyLen) {
+        final byte[] copy = new byte[bodyLen];
+        System.arraycopy(bodyBuffer, 0, copy, 0, bodyLen);
+        return copy;
+    }
+
+    // ------------------------------------------------------------------
+    // OTF acceptor — collects the four `35=V` fields we care about
+    // ------------------------------------------------------------------
+
+    /// Accumulates the fields from one inbound `35=V` into pre-sized
+    /// reusable buffers. The handler resets state between messages.
+    static final class RequestParserAcceptor implements OtfMessageAcceptor {
+
+        private static final int FIELD_BUFFER_SIZE = 64;
+        private static final int TAG_SYMBOL = 55;
+        private static final int TAG_MD_REQ_ID = 262;
+        private static final int TAG_SUBSCRIPTION_REQUEST_TYPE = 263;
+
+        private final byte[] symbolBuffer = new byte[FIELD_BUFFER_SIZE];
+        private final byte[] mdReqIdBuffer = new byte[FIELD_BUFFER_SIZE];
+        private int symbolLength;
+        private int mdReqIdLength;
+        private byte subscriptionRequestType;
+
+        RequestParserAcceptor() { }
+
+        void reset() {
+            symbolLength = 0;
+            mdReqIdLength = 0;
+            subscriptionRequestType = 0;
+        }
+
+        byte[] symbolBuffer() {
+            return symbolBuffer;
+        }
+
+        int symbolLength() {
+            return symbolLength;
+        }
+
+        byte[] mdReqIdBuffer() {
+            return mdReqIdBuffer;
+        }
+
+        int mdReqIdLength() {
+            return mdReqIdLength;
+        }
+
+        byte subscriptionRequestType() {
+            return subscriptionRequestType;
+        }
+
+        @Override
+        public MessageControl onNext() {
+            return MessageControl.CONTINUE;
+        }
+
+        @Override
+        public MessageControl onComplete() {
+            return MessageControl.CONTINUE;
+        }
+
+        @Override
+        public MessageControl onField(final int tag, final AsciiBuffer buffer,
+                                       final int offset, final int length) {
+            switch (tag) {
+                case TAG_SYMBOL -> {
+                    final int copy = Math.min(length, symbolBuffer.length);
+                    buffer.getBytes(symbolBuffer, offset, copy);
+                    symbolLength = copy;
+                }
+                case TAG_MD_REQ_ID -> {
+                    final int copy = Math.min(length, mdReqIdBuffer.length);
+                    buffer.getBytes(mdReqIdBuffer, offset, copy);
+                    mdReqIdLength = copy;
+                }
+                case TAG_SUBSCRIPTION_REQUEST_TYPE -> {
+                    if (length > 0) {
+                        subscriptionRequestType = buffer.getByte(offset);
+                    }
+                }
+                default -> {
+                    // ignored
+                }
+            }
+            return MessageControl.CONTINUE;
+        }
+
+        @Override
+        public MessageControl onGroupHeader(final int tag, final int numInGroup) {
+            return MessageControl.CONTINUE;
+        }
+
+        @Override
+        public MessageControl onGroupBegin(final int tag, final int numInGroup, final int index) {
+            return MessageControl.CONTINUE;
+        }
+
+        @Override
+        public MessageControl onGroupEnd(final int tag, final int numInGroup, final int index) {
+            return MessageControl.CONTINUE;
+        }
+
+        @Override
+        public boolean onError(final ValidationError error, final long messageType,
+                                final int tagNumber, final AsciiFieldFlyweight value) {
+            return false;
+        }
+    }
+}
