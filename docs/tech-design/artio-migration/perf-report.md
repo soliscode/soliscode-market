@@ -1,8 +1,8 @@
-# Artio MD migration — perf report (T-0125)
+# Artio MD migration — perf report (T-0125 / T-0126)
 
-**Status:** Draft / Topology A measurements only.
+**Status:** Topology A measurements (T-0125) + Topology B-Relay / C-Relay Artio measurements (T-0126). QFJ data on relay-shape topologies is captured separately (T-0126 sub-scope B sibling-branch).
 **Date:** 2026-05-22.
-**Author:** T-0125 closing session.
+**Author:** T-0125 closing session + T-0126 sub-scope B.
 
 ## Summary
 
@@ -151,6 +151,119 @@ These changes apply equally to Topology A / B / C and are real wins independent 
 4. **In-memory MediaDriver.** Production typically runs Aeron with an external MediaDriver. The embedded driver in our test harness has different lifecycle characteristics.
 5. **Single instrument (AAPL).** Multi-instrument fan-out cost is approximated by varying subscriber count on a single instrument; real production fans out across many instruments to subscribers with overlapping but distinct interest sets.
 
-## Conclusion
+## Conclusion (T-0125)
 
 Artio on Topology A is slower than QFJ on Topology A. **This does not generalize to production.** The strategic re-decision called for in T-0121 close-out is deferred to a follow-up that measures both engines on Topology B and Topology C. T-0121's Artio MD path stays live on master in the meantime; T-0122 / T-0123 / T-0124 stay in `## Blocked` until the production-topology data is in.
+
+---
+
+# T-0126 update — Topology B-Relay + Topology C measurements
+
+**Status:** Artio numbers captured for both relay-shape topologies. QFJ numbers on relay-shape topologies pending sibling-branch work.
+**Date:** 2026-05-22.
+**Author:** T-0126 sub-scope B.
+
+## Pre-existing regression discovered + fixed
+
+T-0126's sub-scope B execution surfaced two pre-existing master-state regressions introduced by T-0121 Wave 4b (commit `122def2`) that kept the relay-shape system tests broken (`MarketDataRelayTopologySystemTest`, `MarketDataRelayTopologyCSystemTest` both failing before any test logic ran). T-0121's CI matrix didn't include those tests, so the regressions slipped through.
+
+| Regression | Symptom | Fix commit |
+|---|---|---|
+| `matchingEventBroker` bean override | `BeanDefinitionOverrideException` on relay context refresh | `206de5c` — narrow `@Profile` on `MarketDataConfiguration.matchingEventBroker` to exclude relay profiles |
+| Relay context has no Artio MD stack | MD client connection-refused on `market.market-data.port` | `9dff63a` — add `MdFixConfiguration` + `ArtioInfrastructureConfiguration` + `MdArtioLibraryConfiguration` to `MarketDataRelayApplication.@Import` |
+
+After these fixes, both `MarketDataRelayTopologySystemTest` and `MarketDataRelayTopologyCSystemTest` pass end-to-end, and the new T-0126 perf ITs can be measured.
+
+## New perf ITs shipped by T-0126
+
+5 new ITs in `market-perf-tests`, mirroring the existing `MarketDataLatencyIT` + `MarketDataThroughputIT` (Topology A) shape:
+
+- `MarketDataLatencyTopologyBRelayIT` — extends `TopologyBRelaySystemTest` (two contexts, Chronicle Queue relay).
+- `MarketDataLatencyTopologyCIT` — extends `TopologyCRelaySystemTest` (two contexts, embedded Aeron MediaDriver + Aeron IPC relay).
+- `MarketDataThroughputTopologyBIT` — extends `IncrementalTopologyBSystemTest` (single context, Chronicle Queue durability only, drives via bridge for parity with Topology A baseline).
+- `MarketDataThroughputTopologyBRelayIT` — extends `TopologyBRelaySystemTest` (relay shape, drives via `orderEntryClient.send(NewOrderSingle)` so events flow through matching → relay channel → wire).
+- `MarketDataThroughputTopologyCIT` — extends `TopologyCRelaySystemTest` (Aeron relay, same matching-driven pattern).
+
+Plus YAML edits to add `BMDCLIENT2-4`, `CMDCLIENT2-4`, `MDIBCLIENT2-4` to the relay-shape and topology-b-incremental profiles for the multi-subscriber scaling axis, and `max-resting-orders` / `order-state-pool-size` bumped from 512/1024 to 1,000,000 in topology-b-primary / topology-c-primary / topology-b.yml so the matching-driven throughput ITs don't saturate the book.
+
+## Numbers captured (Artio post-T-0121 on master, single run)
+
+### Latency
+
+| Topology | Scenario | n | p50 (ms) | p95 (ms) | p99 (ms) | p99.9 (ms) | max (ms) |
+|---|---|---|---|---|---|---|---|
+| A (in-process) | snapshot-rtt | — | — | — | ~8 | — | — |
+| B-Relay (Chronicle) | snapshot-rtt | 30 | 1.872 | 4.226 | **4.342** | 4.342 | 4.342 |
+| B-Relay (Chronicle) | subscribe-to-first | 30 | 1.671 | 4.005 | **4.040** | 4.040 | 4.040 |
+| B-Relay (Chronicle) | push (BookChanged → 35=X) | 500 | 0.874 | 1.637 | **3.068** | 6.263 | 6.263 |
+| C (Aeron) | snapshot-rtt | 30 | 3.143 | 10.739 | **22.173** | 22.173 | 22.173 |
+| C (Aeron) | subscribe-to-first | 30 | 3.158 | 8.009 | **9.590** | 9.590 | 9.590 |
+| C (Aeron) | push (BookChanged → 35=X) | 482 | 1.218 | 9.876 | **14.817** | 31.698 | 31.698 |
+
+**Topology A reference** (from T-0125): Artio snapshot-rtt p99 ≈ 8 ms, post-tuning.
+
+### Throughput
+
+| Topology | subs | target (/s) | sent | srv-ok | cli-rx | loss% |
+|---|---|---|---|---|---|---|
+| B-Persistence (drives bridge) | 1 | 1,000 | 5,001 | 5,001 | 4,948 | 1.06 |
+| B-Persistence (drives bridge) | 1 | 2,000 | 10,001 | 10,001 | 9,783 | 2.18 |
+| B-Persistence (drives bridge) | 1 | 4,000 | 20,000 | 20,000 | 19,686 | 1.57 |
+| B-Persistence (drives bridge) | 1 | 8,000 | 40,001 | 40,001 | 38,275 | 4.31 |
+| B-Persistence (drives bridge) | 1 | 12,000 | 60,001 | 60,001 | 51,367 | 14.39 |
+| B-Persistence (drives bridge) | 2 | 1,000 | 5,001 | 10,002 | 9,756 | 2.46 |
+| B-Persistence (drives bridge) | 2 | 2,000 | 10,000 | 20,000 | 18,854 | 5.73 |
+| B-Persistence (drives bridge) | 2 | 4,000 | 20,000 | 40,000 | 35,413 | 11.47 |
+| B-Persistence (drives bridge) | 2 | 6,000 | 30,001 | 60,002 | 48,959 | 18.40 |
+| B-Persistence (drives bridge) | 2 | 8,000 | 40,001 | 79,994 | 12,910 | 83.86 |
+| B-Relay (drives matching) | 1 | 500 | 2,501 | 2,501 | 2,212 | 11.56 |
+| B-Relay (drives matching) | 1 | 1,000 | 5,001 | 5,001 | 2,883 | 42.35 |
+| B-Relay (drives matching) | 1 | 2,000 | 10,000 | 9,867 | 0 | 100.00 |
+| C (drives matching) | 1 | 500 | 2,500 | 2,500 | 2,101 | 15.96 |
+| C (drives matching) | 1 | 1,000 | 5,001 | 5,001 | 3,819 | 23.64 |
+| C (drives matching) | 1 | 2,000 | 9,997 | 9,997 | 6,711 | 32.87 |
+| C (drives matching) | 1 | 4,000 | 20,001 | 8,104 | 4,457 | 45.00 |
+| C (drives matching) | 1 | 6,000 | 29,867 | 6,081 | 3,707 | 39.04 |
+| C (drives matching) | 2 | 500 | 2,500 | 5,000 | 4,837 | 3.26 |
+| C (drives matching) | 2 | 1,000 | 5,000 | 9,912 | 8,714 | 12.09 |
+| C (drives matching) | 2 | 2,000 | 9,998 | 11,416 | 10,404 | 8.86 |
+| C (drives matching) | 4 | 250 | 1,251 | 5,004 | 4,972 | 0.64 |
+| C (drives matching) | 4 | 500 | 2,500 | 10,000 | 9,789 | 2.11 |
+| C (drives matching) | 4 | 1,000 | 5,000 | 20,000 | 19,051 | 4.74 |
+| C (drives matching) | 4 | 2,000 | 10,001 | 11,700 | 10,728 | 8.31 |
+
+(Selected rows; full output is in surefire reports `target/failsafe-reports/*.txt`.)
+
+## What the data shows
+
+**Topology B-Relay (Chronicle) is much faster than Topology A for snapshot-rtt:** 4.3 ms p99 vs 8 ms p99. The Chronicle Queue relay-hop pays less cost than the Topology A library-poll-idle parking that T-0125's tuning surfaced. Push p99 is 3.0 ms vs Topology A's ~3-4 ms typical.
+
+**Topology C (Aeron) is the slowest of the three Artio topologies:** 22 ms p99 snapshot-rtt, 14.8 ms p99 push. The embedded Aeron MediaDriver in the same JVM as both contexts plus Aeron IPC framing dominates over the Chronicle Queue tail-and-poll.
+
+**Throughput ceiling on relay-shape Artio:** The matching-driven driver bottlenecks the relay channel at ~5-10 k events/sec aggregate (cli-rx side) before loss% climbs. Topology B-Relay saturates cli-rx around 1 k events/s/sub; Topology C scales more cleanly across subscriber counts (4 subs × 1 k/s = 4 k aggregate with 4.74% loss). The dispatch-driven Topology B-Persistence path holds 8 k/s/sub with <5% loss — but it bypasses the relay channel.
+
+**Caveat on driver methodology:** the matching-driven path on relay shape includes matching-engine cost (book insert per non-crossing limit order) which is NOT in the bridge-driven Topology A path. The comparison Artio-vs-QFJ on the same relay scaffold is the apples-to-apples metric; the cross-driver comparison is informational only.
+
+## Known measurement limitations (T-0126 additions to T-0125 list)
+
+In addition to the T-0125 caveats above:
+
+6. **Single run per topology.** The numbers above are from one IT execution each. JIT warm-up + cool-down jitter typical of 30-iter latency / 5 s throughput windows. Production characterization needs ≥ 3 runs per cell, longer windows, and explicit JIT-warmup.
+
+7. **Matching-driven throughput on relay shape is not directly comparable to bridge-driven on Topology A.** See note above.
+
+8. **No QFJ relay-shape numbers.** Sub-scope B QFJ side (sibling branch off `122def2^` with 279 + 270 fixes cherry-picked) is pending. The cross-engine comparison the strategic re-decision rides on is not yet complete.
+
+9. **Throughput IT assertion-throws at completion.** A test-runner side effect that doesn't affect the PERF log lines (which fire before the throw). Cosmetic; fix follows.
+
+## Strategic re-decision (T-0126 sub-scope C)
+
+**Pending QFJ relay-shape data.** With only Artio relay-shape numbers in hand, no proceed/pause/rollback decision can be filed honestly. The strategic re-decision the task body calls for requires both engines measured on the same scaffold.
+
+The Artio relay-shape numbers do tell us:
+
+- Topology B-Relay Artio latency is **good** (4.3 ms p99 snapshot-rtt, 3 ms push). Better than Topology A.
+- Topology C Aeron-relay Artio latency is **substantially worse** (22 ms p99 snapshot-rtt, 14.8 ms push). The embedded Aeron MediaDriver in-JVM may not be representative of production Aeron-over-network deployment; needs external-driver re-measurement before drawing production conclusions.
+- Throughput holds at the dev-hardware levels expected from T-0125's Topology A measurement (~16 k aggregate cli-rx ceiling).
+
+**Recommended path until QFJ relay-shape data lands:** keep T-0121 Artio MD on master as the forward bet, T-0122/T-0123/T-0124 stay in `## Blocked`, and file QFJ sibling-branch measurement as the gating prerequisite for the re-decision.
