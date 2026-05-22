@@ -1,6 +1,7 @@
 package com.soliscode.market.marketdata.fixmd;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -13,8 +14,15 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.xml.sax.SAXException;
 
 import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
 import com.soliscode.market.api.fixmd.spi.PluginManifest;
@@ -23,17 +31,16 @@ import com.soliscode.market.marketdata.fixmd.admin.AdminEventQueue;
 import com.soliscode.market.marketdata.fixmd.admin.AdminEventWriterThread;
 import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
 
-import quickfix.ConfigError;
-import quickfix.DataDictionary;
-
 /// Catalogue of loaded FIX market-data plugins.
 ///
 /// Responsibilities:
 ///   - boot-time identity validation (FMP-3 uniqueness of `(formatId, schemaVersion)`);
 ///   - overlay resolution (EXT-2 base-existence — DIA-7 enforcement lives in
 ///     configuration validators);
-///   - dictionary merging via [DictionaryMerger] and pre-parsed `DataDictionary`
-///     instantiation (Decision 8);
+///   - dictionary merging via [DictionaryMerger] + boot-time XML
+///     well-formedness validation (Decision 8 — historical: was a
+///     `quickfix.DataDictionary` parse; T-0122 swapped it for
+///     [DocumentBuilder] so QFJ stays off the F-038 plugin SPI surface);
 ///   - wrapping every plugin in a [SafePluginProxy];
 ///   - sequential lifecycle (`start` / `stop`) in load order.
 ///
@@ -53,7 +60,7 @@ public final class MdFixPluginRegistry {
 
     private final List<SafePluginProxy> proxies = new ArrayList<>();
     private final Map<String, SafePluginProxy> byFormatId = new HashMap<>();
-    private final Map<String, QfjMergedFixDictionary> dictByFormatId = new HashMap<>();
+    private final Map<String, MergedFixDictionaryImpl> dictByFormatId = new HashMap<>();
     private final Map<String, Integer> formatIdToIndex = new HashMap<>();
     private final List<Long> loadDurationsNanos = new ArrayList<>();
     private final List<PluginManifest> manifests = new ArrayList<>();
@@ -95,7 +102,7 @@ public final class MdFixPluginRegistry {
                 throw new IllegalStateException(
                         "No merged dictionary for plugin '" + mf.formatId() + "' (internal error)");
             }
-            final QfjMergedFixDictionary effective = wrapDictionary(mergedForPlugin);
+            final MergedFixDictionaryImpl effective = wrapDictionary(mergedForPlugin);
             dictByFormatId.put(mf.formatId(), effective);
 
             final AdminEventPool pool = new AdminEventPool(config.adminEventPoolCapacity());
@@ -155,17 +162,18 @@ public final class MdFixPluginRegistry {
         return p;
     }
 
-    public QfjMergedFixDictionary effectiveDictionary(final String formatId) {
-        final QfjMergedFixDictionary d = dictByFormatId.get(formatId);
+    public MergedFixDictionaryImpl effectiveDictionary(final String formatId) {
+        final MergedFixDictionaryImpl d = dictByFormatId.get(formatId);
         if (d == null) {
             throw new IllegalArgumentException("No dictionary loaded for formatId='" + formatId + "'");
         }
         return d;
     }
 
-    public DataDictionary qfjDictionary(final String formatId) {
-        return effectiveDictionary(formatId).qfjDictionary();
-    }
+    // T-0122: `qfjDictionary(String)` accessor retired. The pre-T-0121 caller
+    // was `MarketDataFIXAcceptor.onLogon` (`Session.setDataDictionary`); T-0121
+    // Wave 4b deleted that acceptor. Grep confirmed zero remaining callers
+    // before this removal.
 
     public Collection<PluginManifest> loadedManifests() {
         return Collections.unmodifiableList(manifests);
@@ -249,11 +257,38 @@ public final class MdFixPluginRegistry {
         return result;
     }
 
-    private QfjMergedFixDictionary wrapDictionary(final MergedDictionaryXml merged) {
+    private MergedFixDictionaryImpl wrapDictionary(final MergedDictionaryXml merged) {
+        // T-0122: was `new DataDictionary(InputStream)` (QFJ) — replaced with
+        // a `DocumentBuilder` well-formedness + root-element check so QFJ
+        // stays off the F-038 plugin SPI surface. QFJ's parse also built a
+        // typed field/message model which we never consumed (the only caller,
+        // `qfjDictionary()`, has no remaining callers since T-0121 Wave 4b);
+        // an XML well-formedness gate is what the plugin contract actually
+        // needed — catching malformed dictionaries at boot rather than at
+        // first-message-parse time. DIC-2 error code preserved.
         try {
-            final DataDictionary qfj = new DataDictionary(new ByteArrayInputStream(merged.mergedXml()));
-            return new QfjMergedFixDictionary(merged, qfj);
-        } catch (ConfigError ex) {
+            final DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+            factory.setNamespaceAware(false);
+            // Defensive XXE hardening: external entities are never required
+            // for a FIX dictionary; disabling them prevents a malicious plugin
+            // dictionary from triggering network fetches or local-file reads
+            // during boot.
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            final DocumentBuilder builder = factory.newDocumentBuilder();
+            try (InputStream stream = new ByteArrayInputStream(merged.mergedXml())) {
+                final Document doc = builder.parse(stream);
+                final Element root = doc.getDocumentElement();
+                if (root == null || !"fix".equals(root.getTagName())) {
+                    throw new IllegalStateException(
+                            "Plugin '" + merged.formatId() + "' produced an invalid FIX dictionary (DIC-2):"
+                                    + " expected root element <fix>, got "
+                                    + (root == null ? "null" : "<" + root.getTagName() + ">"));
+                }
+            }
+            return new MergedFixDictionaryImpl(merged);
+        } catch (ParserConfigurationException | SAXException | IOException ex) {
             throw new IllegalStateException(
                     "Plugin '" + merged.formatId() + "' produced an invalid FIX dictionary (DIC-2)", ex);
         }
