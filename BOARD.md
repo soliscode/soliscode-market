@@ -57,6 +57,75 @@ Completed feature history is in git log and [`docs/tech-design/features/`](docs/
 
 ---
 
+### T-0126 MD perf — Topology B + C latency + throughput for both engines + Phase 2 re-decision
+
+id: T-0126
+feature: F-038 (FIX Market Data Plugins)
+component: C-MARKETDATA, C-TEST
+tags: market-data, performance, artio, throughput, latency, strategic-redecision, topology-b, topology-c, post-t-0125
+blocked-by: []
+created: 2026-05-22
+updated: 2026-05-22
+
+**Origin.** T-0125 captured Topology A throughput + latency numbers for the Artio MD path and surfaced the critical limitation: Topology A is not production. Production = Topology B (Chronicle Queue relay) or Topology C (Aeron relay), each interposing a relay process between matching and the MD acceptor. That relay-channel IPC hop is paid by both engines on B/C — meaning the Topology A latency comparison (QFJ 3 ms p99 vs Artio 8 ms p99) is apples-to-oranges relative to production. The strategic re-decision (proceed Phase 2 / pause / rollback) **cannot be made on Topology A data alone**. T-0126 captures the production-topology numbers.
+
+**Scope**
+
+Measure latency *and* throughput on **Topology B and Topology C** for **both engines** (Artio post-T-0121 on master + QFJ pre-Wave-4b on a sibling branch off `122def2^`). The full 2 × 2 grid (engine × topology) plus the latency + throughput axes per cell. Topology A numbers from T-0125 are the baseline reference; not re-measured unless something changes there too.
+
+**Sub-scope A: extend MarketDataLatencyIT + MarketDataThroughputIT to Topology B + C**
+
+The Topology A versions of both ITs extend `IncrementalTopologyASystemTest` — Spring + engine + library + initiator booted in-process. The Topology B and C variants live in sibling base classes (`IncrementalTopologyBSystemTest` exists; Topology C uses a multi-process orchestrator). Extend the existing ITs (or add `TopologyBMarketDataLatencyIT` / `TopologyCMarketDataLatencyIT` siblings) so the same `PERF md.snapshot-rtt` and `PERF md.throughput` lines come out for every topology.
+
+**Sub-scope B: capture data for both engines on B + C**
+
+Two-axis data collection:
+- Engine = {Artio (master HEAD), QFJ (sibling branch off `122def2^` with the FIX 4.4 `MDUpdateAction (279)` and `writePriceField (270)` spec-compliance fixes cherry-picked, since they're spec correctness, not perf optimization)}.
+- Topology = {B, C}.
+
+Four scenarios total: Artio-B, Artio-C, QFJ-B, QFJ-C. Each scenario produces latency p50/p95/p99 + throughput at the same subscriber-count axis as T-0125's Topology A run.
+
+**Sub-scope C: strategic re-decision**
+
+With Topology A + B + C data for both engines, the proceed/pause/rollback re-decision becomes possible. Same three paths captured in T-0125's task body, restated here:
+
+1. **Phase 2 proceeds (T-0123 starts)** — Artio's production-topology perf is at-or-better than QFJ's. ADR-024 amended with the empirical record; T-0123 acceptance criteria updated to reflect realistic latency expectations.
+2. **Phase 2 paused** — Artio is comparable but not decisively better in production. HA-topology re-open trigger from ADR-024 is the only remaining motivation. T-0123 stays in `## Blocked`. T-0121 stays in production as a forward bet.
+3. **T-0121 rolled back** — Artio is a clear regression in production. Roll back the Artio MD path to QFJ. ADR-024 marked rejected; T-0115 (QFJ writer-thread shave) becomes the primary perf-recovery path.
+
+**Sub-scope D (going-forward policy)**
+
+User-stated direction during T-0125 close: **all future MD perf work should measure latency and throughput on all three topologies, not just Topology A.** Capture this rule in `docs/tech-design/reference/build-and-test.md` (or equivalent) so it persists past this task. Also add a `topology` axis to the existing perf-report template at `docs/tech-design/artio-migration/perf-report.md` so the structure is reusable for future engine swaps / hot-path changes.
+
+**Acceptance**
+
+- [ ] Topology B + C variants of `MarketDataLatencyIT` and `MarketDataThroughputIT` ship and run cleanly on master (Artio).
+- [ ] Artio-B + Artio-C latency + throughput numbers captured.
+- [ ] QFJ-B + QFJ-C latency + throughput numbers captured on a sibling branch off `122def2^` with the 279 + 270 spec-compliance fixes cherry-picked (they are spec correctness, not perf optimization, so the comparison stays honest).
+- [ ] `docs/tech-design/artio-migration/perf-report.md` extended with the Topology B + C section (one table per topology × engine).
+- [ ] Strategic re-decision filed (path 1, 2, or 3) with user sign-off; ADR-024 amended accordingly.
+- [ ] Going-forward "all three topologies" rule documented in `docs/tech-design/reference/build-and-test.md` (or wherever the perf-test policy lives).
+- [ ] T-0122 / T-0123 / T-0124's `blocked-by` updated to reflect this task's outcome (e.g. promoted to `## Planned` if path 1; stay `## Blocked` if path 2; closed/cancelled if path 3).
+
+**Out of scope**
+
+- Actually rolling back T-0121 if path (3) wins — separate follow-up task after the decision.
+- Phase 2 implementation work (T-0123 / T-0124) — strictly the re-decision input.
+- Sub-scope C of T-0125 (latency-gap recovery investigation) — re-opens here if T-0126 picks path (1).
+
+**Estimate**
+
+~3–5 sessions for the IT extensions + branch-vs-branch run + report + re-decision.
+
+**Related**
+
+- T-0121 (Done): the closure that started the perf-validation chain.
+- T-0125 (Done): Topology A measurement; surfaced the topology-completeness gap this task closes.
+- ADR-024 / ADR-032: the strategic frame the re-decision amends.
+- T-0122 / T-0123 / T-0124 (Blocked): unblock state depends on this task's outcome.
+
+---
+
 ### T-0018 RFS (Request for Stream) market model — design and feature definition
 
 id: T-0018
@@ -195,75 +264,6 @@ Implementation is a follow-on task, blocked on completed and reviewed design doc
 ---
 
 ## Planned
-
----
-
-### T-0126 MD perf — Topology B + C latency + throughput for both engines + Phase 2 re-decision
-
-id: T-0126
-feature: F-038 (FIX Market Data Plugins)
-component: C-MARKETDATA, C-TEST
-tags: market-data, performance, artio, throughput, latency, strategic-redecision, topology-b, topology-c, post-t-0125
-blocked-by: []
-created: 2026-05-22
-updated: 2026-05-22
-
-**Origin.** T-0125 captured Topology A throughput + latency numbers for the Artio MD path and surfaced the critical limitation: Topology A is not production. Production = Topology B (Chronicle Queue relay) or Topology C (Aeron relay), each interposing a relay process between matching and the MD acceptor. That relay-channel IPC hop is paid by both engines on B/C — meaning the Topology A latency comparison (QFJ 3 ms p99 vs Artio 8 ms p99) is apples-to-oranges relative to production. The strategic re-decision (proceed Phase 2 / pause / rollback) **cannot be made on Topology A data alone**. T-0126 captures the production-topology numbers.
-
-**Scope**
-
-Measure latency *and* throughput on **Topology B and Topology C** for **both engines** (Artio post-T-0121 on master + QFJ pre-Wave-4b on a sibling branch off `122def2^`). The full 2 × 2 grid (engine × topology) plus the latency + throughput axes per cell. Topology A numbers from T-0125 are the baseline reference; not re-measured unless something changes there too.
-
-**Sub-scope A: extend MarketDataLatencyIT + MarketDataThroughputIT to Topology B + C**
-
-The Topology A versions of both ITs extend `IncrementalTopologyASystemTest` — Spring + engine + library + initiator booted in-process. The Topology B and C variants live in sibling base classes (`IncrementalTopologyBSystemTest` exists; Topology C uses a multi-process orchestrator). Extend the existing ITs (or add `TopologyBMarketDataLatencyIT` / `TopologyCMarketDataLatencyIT` siblings) so the same `PERF md.snapshot-rtt` and `PERF md.throughput` lines come out for every topology.
-
-**Sub-scope B: capture data for both engines on B + C**
-
-Two-axis data collection:
-- Engine = {Artio (master HEAD), QFJ (sibling branch off `122def2^` with the FIX 4.4 `MDUpdateAction (279)` and `writePriceField (270)` spec-compliance fixes cherry-picked, since they're spec correctness, not perf optimization)}.
-- Topology = {B, C}.
-
-Four scenarios total: Artio-B, Artio-C, QFJ-B, QFJ-C. Each scenario produces latency p50/p95/p99 + throughput at the same subscriber-count axis as T-0125's Topology A run.
-
-**Sub-scope C: strategic re-decision**
-
-With Topology A + B + C data for both engines, the proceed/pause/rollback re-decision becomes possible. Same three paths captured in T-0125's task body, restated here:
-
-1. **Phase 2 proceeds (T-0123 starts)** — Artio's production-topology perf is at-or-better than QFJ's. ADR-024 amended with the empirical record; T-0123 acceptance criteria updated to reflect realistic latency expectations.
-2. **Phase 2 paused** — Artio is comparable but not decisively better in production. HA-topology re-open trigger from ADR-024 is the only remaining motivation. T-0123 stays in `## Blocked`. T-0121 stays in production as a forward bet.
-3. **T-0121 rolled back** — Artio is a clear regression in production. Roll back the Artio MD path to QFJ. ADR-024 marked rejected; T-0115 (QFJ writer-thread shave) becomes the primary perf-recovery path.
-
-**Sub-scope D (going-forward policy)**
-
-User-stated direction during T-0125 close: **all future MD perf work should measure latency and throughput on all three topologies, not just Topology A.** Capture this rule in `docs/tech-design/reference/build-and-test.md` (or equivalent) so it persists past this task. Also add a `topology` axis to the existing perf-report template at `docs/tech-design/artio-migration/perf-report.md` so the structure is reusable for future engine swaps / hot-path changes.
-
-**Acceptance**
-
-- [ ] Topology B + C variants of `MarketDataLatencyIT` and `MarketDataThroughputIT` ship and run cleanly on master (Artio).
-- [ ] Artio-B + Artio-C latency + throughput numbers captured.
-- [ ] QFJ-B + QFJ-C latency + throughput numbers captured on a sibling branch off `122def2^` with the 279 + 270 spec-compliance fixes cherry-picked (they are spec correctness, not perf optimization, so the comparison stays honest).
-- [ ] `docs/tech-design/artio-migration/perf-report.md` extended with the Topology B + C section (one table per topology × engine).
-- [ ] Strategic re-decision filed (path 1, 2, or 3) with user sign-off; ADR-024 amended accordingly.
-- [ ] Going-forward "all three topologies" rule documented in `docs/tech-design/reference/build-and-test.md` (or wherever the perf-test policy lives).
-- [ ] T-0122 / T-0123 / T-0124's `blocked-by` updated to reflect this task's outcome (e.g. promoted to `## Planned` if path 1; stay `## Blocked` if path 2; closed/cancelled if path 3).
-
-**Out of scope**
-
-- Actually rolling back T-0121 if path (3) wins — separate follow-up task after the decision.
-- Phase 2 implementation work (T-0123 / T-0124) — strictly the re-decision input.
-- Sub-scope C of T-0125 (latency-gap recovery investigation) — re-opens here if T-0126 picks path (1).
-
-**Estimate**
-
-~3–5 sessions for the IT extensions + branch-vs-branch run + report + re-decision.
-
-**Related**
-
-- T-0121 (Done): the closure that started the perf-validation chain.
-- T-0125 (Done): Topology A measurement; surfaced the topology-completeness gap this task closes.
-- ADR-024 / ADR-032: the strategic frame the re-decision amends.
-- T-0122 / T-0123 / T-0124 (Blocked): unblock state depends on this task's outcome.
 
 ---
 
