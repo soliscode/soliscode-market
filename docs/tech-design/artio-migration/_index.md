@@ -9,7 +9,9 @@ Per-task file-level commit lists for the QFJ → Artio migration. The decision r
 | [phase-1-infrastructure.md](phase-1-infrastructure.md) | T-0120 | Aeron Media Driver + Artio engine scaffolding |
 | [phase-1-marketdata.md](phase-1-marketdata.md) | T-0121 | Market-data layer migration + perf validation |
 | [phase-1-cleanup.md](phase-1-cleanup.md) | T-0122 | Retire dead QFJ MD code |
-| [phase-2-session.md](phase-2-session.md) | T-0123 | OE + Admin + DropCopy migration + HA-topology smoke test |
+| [phase-2-session.md](phase-2-session.md) | T-0123 | OE + Admin + DropCopy migration + HA-topology smoke test (umbrella) |
+| [test-support-coexistence.md](test-support-coexistence.md) | T-0127 | Artio TestKit ↔ `FixTestClient` mapping + stop-and-report decision |
+| [session-coexistence-shim.md](session-coexistence-shim.md) | T-0127 | QFJ↔Artio source-level coexistence strategy for T-0128 → T-0129 |
 | [phase-2-dependency-drop.md](phase-2-dependency-drop.md) | T-0124 | Drop QFJ from `pom.xml`; ADR 024 formally retired |
 | [test-plan.md](test-plan.md) | All phases | Parity tests, perf-IT acceptance bars, regression-chase strategy |
 | [external-plugin-migration-note.md](external-plugin-migration-note.md) | T-0124 | Guidance for external `MdFixFormatPlugin` authors |
@@ -33,6 +35,11 @@ These hold across all phases; deviation triggers stop-and-report:
 | T-0120 (infra scaffolding) | ~2–3 |
 | T-0121 (MD migration + perf) | ~4–6 |
 | T-0122 (MD cleanup) | ~1 |
-| T-0123 (session + HA topology) | ~12–16 |
+| T-0123 (session + HA topology — umbrella, decomposed 2026-05-22) | ~12–16 |
+| ↳ T-0127 (TestKit spike + coexistence design) | ~1–2 |
+| ↳ T-0128 (translator + builders + SecurityStatus) | ~2–3 |
+| ↳ T-0129 (acceptors + RFQ + FixTestClient + 84 system tests) | ~6–8 |
+| ↳ T-0130 (HA-topology warm-standby + sub-second RTO) | ~2–3 |
+| ↳ T-0131 (final perf gate + zero-QFJ scan + ADR sunset) | ~1–2 |
 | T-0124 (drop QFJ + final cleanup) | ~1 |
 | **Total** | **~21–28 sessions** |

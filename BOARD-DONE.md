@@ -8,6 +8,42 @@ Dependency reconciliation (per CLAUDE.md §"How to work a task"): after appendin
 
 ## Done
 
+### T-0127 Artio TestKit spike + QFJ↔Artio session-layer coexistence-shim design
+
+id: T-0127
+feature: none (cross-cutting infrastructure)
+component: C-SESSION, C-TEST, C-APP
+tags: artio, fix-engine, migration, session, spike, test-support, design, t-0123-sub-1
+blocked-by: []
+created: 2026-05-22
+updated: 2026-05-22 (closed — risk-assessment session ships two design docs; no separate test-support task needed)
+
+**Outcome.** First sub-task of the T-0123 decomposition closed end-to-end in a single session on branch `T-0127-artio-testkit-spike`. Two design notes published under `docs/tech-design/artio-migration/`:
+
+- **`test-support-coexistence.md`** — Artio TestKit ↔ `FixTestClient` mapping. Full FixTestClient public-API surface inventoried (lifecycle / send / await / inspection / latency taps / static factory — ~30 methods across 9 method groups); 1:1 mapping table to Artio's `FixLibrary.initiate(SessionConfiguration)` + `Reply<Session>` + `SessionHandler.onMessage` API; load-bearing analysis of the captured-message element-type question (three options weighed: per-type Artio decoders, `FixView` tag-based adapter, neutral `FixMessage` value type — **Option B `FixView` recommended** for lowest blast radius — sed-replacable `quickfix.Message` → `FixView` + `ExecType.FIELD` → `FixTags.EXEC_TYPE` rewrite across 84 system tests); side-effecting patterns flagged (`disconnect()` auto-reconnect, `Thread.sleep(1000)` in `stop()`, `SocketReuseAddress`); stop-and-report decision recorded (§7).
+
+- **`session-coexistence-shim.md`** — Production-side QFJ↔Artio coexistence strategy. **The shim is not a runtime feature-flag** — T-0128 lands Artio-side classes as package-private new-class siblings (e.g. `ArtioFixTranslator` alongside `FIXTranslator`) with unit tests but NO production bean wiring; T-0129 then performs the big-bang per-layer switch in `market-app/SessionConfiguration.java`. Three properties make this correct: (1) data classes have no socket dependency, (2) `market-app` is the only module that imports both QFJ and Artio (others see exactly one), (3) the big-bang lives in `market-app`'s Spring config, not in `market-session`. `SessionRegistry` cross-engine state question resolved via string-projection (`"FIX.4.4:SENDER->TARGET"`) — same approach the F-037 SBE control plane already uses. `ForceLogoutIoFilter` replacement charted (Artio `AuthenticationStrategy` already used by T-0121's MD engine). Exit criteria for shim retirement enumerated (§7); risks for T-0129 to watch recorded (§9 — two-engine coexistence stream-ID allocation, `activeSessions` external map view, single-file review gate on `SessionConfiguration.java`).
+
+**Stop-and-report decision.** Test-support migration cost estimated at ~5.5 sessions (FixView skeleton 0.5 + FixTestClient rewrite 1.5 + 84-system-test sweep 2.5 + regression chase 1.0) — fits inside T-0129's ~6–8 session envelope. **No separate task filed** before T-0129 starts. The Option-B `FixView` adapter is the load-bearing simplification — Option-A typed decoders would push the system-test sweep to ~5 sessions on its own and would have tripped the >6-session stop-and-report threshold.
+
+**Optional PoC.** Skipped with rationale (test-support-coexistence.md §6). T-0121 already exercises `FixLibrary` end-to-end on the acceptor side; the symmetric initiator API is exercised by Artio's `artio-system-tests` jar already on our test classpath; a one-off PoC would duplicate existing coverage without retiring any of the load-bearing risks (`FixView` adapter choice, `ForceLogoutIoFilter` replacement, two-engine coexistence — none are PoC-able with a `library.initiate` smoke test).
+
+**Cross-references.** Both new docs are cross-referenced from `docs/tech-design/artio-migration/_index.md`. The index's estimated-effort table was extended to show the T-0123 sub-task chain (T-0127 ~1–2, T-0128 ~2–3, T-0129 ~6–8, T-0130 ~2–3, T-0131 ~1–2) so the total ~21–28-session footprint of ADR 024 is preserved.
+
+**Gates.** No production code changed in T-0127 — only Markdown under `docs/`. Full reactor `mvn install -DskipTests -Djacoco.check.skip=true` BUILD SUCCESS across all 18 modules in 1:52 min (Checkstyle + ErrorProne + NullAway green; nothing in scope changed). Full reactor `mvn test` BUILD SUCCESS in 3:48 min — all module test suites pass.
+
+**T-0128 promotion.** T-0128 (Migrate FIXTranslator + outbound builders + SecurityStatus to Artio) is the next sub-task in the umbrella chain. Its only blocker was T-0127, now in BOARD-DONE — promoted Blocked → Planned. T-0123 umbrella's `blocked-by` updated from `[T-0127, T-0128, T-0129, T-0130, T-0131]` to `[T-0128, T-0129, T-0130, T-0131]`.
+
+**Acceptance**
+
+- [x] `docs/tech-design/artio-migration/test-support-coexistence.md` published, cross-referenced from the artio-migration index.
+- [x] `docs/tech-design/artio-migration/session-coexistence-shim.md` published, cross-referenced.
+- [x] Stop-and-report decision recorded — see test-support-coexistence.md §7. Decision: proceed in T-0129, no separate task filed.
+- [x] PoC decision recorded — test-support-coexistence.md §6 — skipped with rationale.
+- [x] Full reactor `mvn install` + `mvn test` green.
+
+---
+
 ### T-0122 Phase 1 cleanup: retire dead QFJ MD code
 
 id: T-0122
