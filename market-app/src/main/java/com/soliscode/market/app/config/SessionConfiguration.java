@@ -32,7 +32,7 @@ import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.DepthCacheStore;
-import com.soliscode.market.marketdata.MarketDataFIXAcceptor;
+import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.session.BestPriceCache;
 import com.soliscode.market.session.CancelOnDisconnectHandler;
 import com.soliscode.market.session.CinbBestPriceMonitor;
@@ -809,7 +809,7 @@ public class SessionConfiguration {
     /// @param matchingTransport matching transport
     /// @param marketAcceptor market acceptor
     /// @param depthCacheStore depth cache store
-    /// @param marketDataFIXAcceptor market data FIX acceptor
+    /// @param marketDataAcceptor market data acceptor
     /// @param positionStore position store
     /// @param dailyVolumeStore daily volume store
     /// @param tradePairingCoordinator drop-copy pairing
@@ -830,8 +830,8 @@ public class SessionConfiguration {
             final DepthCacheStore
                     depthCacheStore,
             final @Autowired(required = false)
-            MarketDataFIXAcceptor
-                    marketDataFIXAcceptor,
+            MarketDataArtioAcceptor
+                    marketDataAcceptor,
             final PositionStore
                     positionStore,
             final DailyVolumeStore
@@ -854,7 +854,7 @@ public class SessionConfiguration {
                 pendingCancelAllRegistry,
                 matchingTransport,
                 marketAcceptor.activeSessions(),
-                depthCacheStore, marketDataFIXAcceptor,
+                depthCacheStore, marketDataAcceptor,
                 positionStore, dailyVolumeStore,
                 tradePairingCoordinator,
                 sessionResponsePoller,

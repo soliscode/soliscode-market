@@ -40,15 +40,15 @@ import uk.co.real_logic.artio.library.SessionExistsHandler;
 ///   - a managed background thread that drives `library.poll(...)` so
 ///     Artio can process inbound traffic.
 ///
-/// **Migration shape.** This configuration runs in parallel with the
-/// legacy QFJ `MarketDataFIXAcceptor` (on the same `market.market-data.port`
-/// in production until the swap-over). Today's wiring keeps QFJ on while
-/// Artio is in development; future commits on the T-0121 branch wire the
-/// MD-specific session handler, retire the QFJ acceptor, and migrate
-/// `MdFixWriter` / `MdFixWriterPool` / `MdFixAcceptorBridge` against
-/// Artio's `Session.trySend(DirectBuffer)` outbound path.
+/// **Migration shape.** T-0121 Wave 4 retired the legacy QFJ
+/// `MarketDataFIXAcceptor`. This configuration is now the only MD
+/// acceptor path; it activates whenever the F-038 plugin subsystem
+/// (`market.md-fix.enabled=true`) is on. The Artio engine binds to
+/// `market.market-data.port` (sourced via `MarketProperties`, not
+/// `market.artio.market-data.port`) so existing test configurations
+/// don't have to duplicate the port number.
 @Configuration
-@ConditionalOnProperty(name = "market.artio.market-data.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "market.md-fix.enabled", havingValue = "true", matchIfMissing = true)
 public class MdArtioLibraryConfiguration {
 
     private static final Logger LOG = LoggerFactory.getLogger(MdArtioLibraryConfiguration.class);

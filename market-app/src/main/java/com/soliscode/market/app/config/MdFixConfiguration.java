@@ -17,14 +17,12 @@ import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
 import com.soliscode.market.api.fixmd.spi.PluginManifest;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.fixmd.DictionaryMerger;
+import com.soliscode.market.marketdata.fixmd.FrameSlotWriterPool;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 import com.soliscode.market.marketdata.fixmd.MdFixEventDispatcher;
-import com.soliscode.market.marketdata.fixmd.MdFixMessageSink;
 import com.soliscode.market.marketdata.fixmd.MdFixPluginRegistry;
 import com.soliscode.market.marketdata.fixmd.MdFixSubscriber;
 import com.soliscode.market.marketdata.fixmd.MdFixSubscriptionRegistry;
-import com.soliscode.market.marketdata.fixmd.MdFixWriterPool;
-import com.soliscode.market.marketdata.fixmd.QfjMessageSink;
 import com.soliscode.market.marketdata.fixmd.admin.AdminEventQueue;
 import com.soliscode.market.marketdata.fixmd.admin.AdminEventSink;
 import com.soliscode.market.marketdata.fixmd.admin.AdminEventWriterThread;
@@ -147,7 +145,7 @@ public class MdFixConfiguration {
     public MdFixEventDispatcher mdFixEventDispatcher(
             final MdFixPluginRegistry registry,
             final MdFixSubscriptionRegistry subscriptions,
-            final MdFixWriterPool writerPool) {
+            final FrameSlotWriterPool writerPool) {
         return new MdFixEventDispatcher(registry, subscriptions, writerPool);
     }
 
@@ -196,40 +194,12 @@ public class MdFixConfiguration {
                 pluginRegistry, subscriptionRegistry, dialectResolver::resolveFormatId);
     }
 
-    /// Production [MdFixMessageSink] backed by QuickFIX/J — delegates to
-    /// `Session.sendToTarget`. Stateless and thread-safe; a single instance
-    /// serves every writer in the pool.
-    ///
-    /// @return the QFJ-backed sink
-    @Bean
-    public MdFixMessageSink mdFixMessageSink() {
-        return new QfjMessageSink();
-    }
-
-    /// Per-session-affinity writer pool. Each writer drains its own SPSC frame
-    /// queue, assembles the body via `PreEncodedRawBody*Message`, and sends via
-    /// the [MdFixMessageSink]. Sizing defaults match the design budget
-    /// (writer count = 1, queue + slot capacity = 1024, per-slot body buffer =
-    /// 8 KB) and will be made configurable in a follow-up sub-scope.
-    ///
-    /// @param registry the plugin registry
-    /// @param sink     the message sink
-    /// @param metrics  the metrics holder
-    /// @return the writer pool (not yet started — boot lifecycle starts it)
-    @Bean
-    public MdFixWriterPool mdFixWriterPool(
-            final MdFixPluginRegistry registry,
-            final MdFixMessageSink sink,
-            final MdFixMetrics metrics) {
-        final MdFixWriterPool pool = MdFixWriterPool.create(
-                /*writerCount=*/ 1,
-                /*queueCapacity=*/ 1024,
-                /*poolCapacity=*/ 1024,
-                registry, sink, metrics,
-                /*bodyBufferCapacity=*/ 8192);
-        pool.start();
-        return pool;
-    }
+    // T-0121 Wave 4: `mdFixMessageSink` (QfjMessageSink) and
+    // `mdFixWriterPool` (the QFJ MdFixWriterPool) beans retired. The
+    // dispatcher now autowires a `FrameSlotWriterPool` from
+    // `MdArtioLibraryConfiguration#mdArtioFixWriterPool` — Artio's
+    // `Session.trySend(DirectBuffer)` replaces the QFJ
+    // `Session.sendToTarget` outbound path.
 
     /// SenderCompID → formatId dialect resolver, seeded from
     /// `market.md-fix.dialects.*` and `market.md-fix.migration.*`. The mapping

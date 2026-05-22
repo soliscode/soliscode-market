@@ -116,13 +116,13 @@ market:
     # subscriber set is multi-dialect.
     default-dialect: fix.4.4.standard
 
-  # T-0120 / ADR 032 — Artio FIX engine infrastructure. Disabled by default
-  # so adding the Artio + Aeron jars doesn't change the venue's boot
-  # behaviour. Tests that need the infrastructure enable it explicitly
-  # (e.g., ArtioInfrastructureSmokeTest). T-0121 (MD migration) flips this
-  # default to `true` for the venue.
+  # T-0120 / ADR 032 — Artio FIX engine infrastructure. T-0121 makes
+  # Artio the only MD acceptor, so the venue boots Aeron + Artio by
+  # default. Profile-specific overrides (e.g. tests that don't need MD)
+  # may still disable via `market.artio.enabled=false` AND
+  # `market.md-fix.enabled=false`.
   artio:
-    enabled: false
+    enabled: true
     # When true, skip the embedded Media Driver and connect to an
     # externally-launched driver via `aeron-directory`. Production
     # deployments typically externalise the driver so a driver crash
@@ -136,14 +136,13 @@ market:
       acceptor-bind-host: 0.0.0.0
       # in-memory (T-0121 default) | aeron-archive (T-0123 warm-standby).
       message-store: in-memory
-    # T-0121: Market-data role. When enabled, the engine binds its
-    # acceptor to `port` and a FixLibrary is brought up to acquire
-    # incoming sessions. Today the no-op SessionAcquireHandler logs but
-    # doesn't process app messages; the real MD handler lands in
-    # subsequent commits on the T-0121 branch.
+    # T-0121: Market-data role. The Artio engine binds its acceptor to
+    # the venue's `market.market-data.port` (not duplicated here); a
+    # FixLibrary is brought up to acquire incoming sessions and
+    # `MdArtioRequestAdapter` dispatches `35=V MarketDataRequest`
+    # through the F-038 plugin bridge.
     market-data:
-      enabled: false
-      port: 9877
+      enabled: true
       library-poll-idle-ms: 1
 
   transport:
