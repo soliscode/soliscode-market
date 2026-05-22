@@ -68,6 +68,22 @@ blocked-by: []
 created: 2026-05-21
 updated: 2026-05-22
 
+**In-progress status (2026-05-22):**
+
+User-confirmed scope (during audit): strictly meet the original acceptance line `Zero quickfix.* references in market-marketdata/src/main`. The audit found T-0121 Wave 4b's deletions were already complete — no `MdFixWriter`-shaped unreachable classes remain. Three legitimately-live `quickfix.*` imports surfaced: F-038 plugin SPI dictionary parsing (2 files) + F-037 SBE control plane (1 file). User opted to retire all three (option 3 of the scope question).
+
+**Done this session (committed on branch `T-0122-retire-qfj-md-code`):**
+- F-038 plugin SPI migrated off QFJ (commit `09f3d37`):
+  - `QfjMergedFixDictionary` → `MergedFixDictionaryImpl` (rename + drop the unused `qfjDictionary()` accessor — zero callers post-T-0121 Wave 4b)
+  - `MdFixPluginRegistry.wrapDictionary()` swapped from `new quickfix.DataDictionary(InputStream)` to `javax.xml.parsers.DocumentBuilder` with well-formedness check + `<fix>` root-element assertion + XXE hardening
+  - All `import quickfix.*` lines removed from `market-marketdata/src/main/.../fixmd/`
+  - market-marketdata + perf-tests compile green with Checkstyle + ErrorProne + NullAway
+
+**Remaining (~2 focused sessions of work):**
+- F-037 SBE control plane port: `market-marketdata/src/main/.../sbe/MdSbeFixControlPlaneAcceptor.java` (484 LoC, implements `quickfix.Application`, spins its own `ThreadedSocketAcceptor`). Artio port shape: new `MdSbeArtioFixControlPlaneAcceptor` implementing Artio's `SessionHandler` + a dedicated `FixEngine` bound to F-037's control-plane port (since `EngineConfiguration.bindTo` is one host+port per engine; F-038's MD engine is on a different port). Wiring in `market-app/.../MdSbeConfiguration.java` updates; `MdSbeFixControlPlaneAcceptorTest` ports to Artio TestKit. F-037 system tests need re-verification.
+- `docs/tech-design/reference/dependency-management.md` update flagging QFJ as session-layer-only (until T-0124 retires it).
+- Full reactor `mvn install` + perf-IT triad after the F-037 port lands.
+
 **Origin.** Phase 1 / step 3. After T-0121 is stable, delete anything in `market-marketdata` that became unreachable under the Artio path. Run after a stable build cycle (or 1+ weeks of T-0121 in main) so the deletions are clearly safe.
 
 **Scope**
