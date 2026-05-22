@@ -222,3 +222,47 @@ The migration plan lives in [ADR 032 — Artio migration](032-artio-migration.md
 The 19–25-week migration estimate in §"Realistic migration cost" remains the working budget. The growth in surface (187→215 files, 84→115 system tests) doesn't materially shift the estimate — the bulk of the work is in the four `Application` rewrites and the FixTestClient rewire, both bounded constants.
 
 **No code changes in this update.** ADR 032 + the supporting design docs are the deliverable; implementation follows in T-0120 onward.
+
+## Update — 2026-05-22 — Path 1 (proceed Phase 2) confirmed empirically; QFJ formally abandoned
+
+T-0125 captured Topology A perf for both engines (Artio 8 ms p99 vs QFJ 3 ms p99 snapshot-rtt) and flagged that Topology A is not production. T-0126 picked up the production-shape measurement on Topology B-Relay (Chronicle Queue) and Topology C (Aeron IPC) for Artio, applied four user-supplied Artio tuning tips during execution, and produced the empirical record below.
+
+**Decision: PROCEED with Phase 2. QFJ is abandoned as the venue's FIX engine.**
+
+This is path 1 of the three T-0126 sub-scope C options (proceed Phase 2 / pause / rollback T-0121). The rollback path is closed; the QFJ MD code retired by T-0121 Wave 4b is not coming back.
+
+### Empirical record — Artio on production-shape topologies
+
+T-0126 sub-scope B Artio numbers, single run on dev hardware, **post-tuning**:
+
+| Topology | snapshot-rtt p99 | subscribe-to-first p99 | push (BookChanged→35=X) p99 |
+|---|---|---|---|
+| A (reference) | ~8 ms (pre-tuning, from T-0125) | — | — |
+| B-Relay (Chronicle) | **3.767 ms** | 2.547 ms | 3.128 ms |
+| C (Aeron IPC) | **3.906 ms** | 6.884 ms | 8.393 ms |
+
+Both relay-shape topologies beat the Topology A reference. Topology B-Relay and Topology C are within the same band (~4 ms p99 snapshot-rtt).
+
+The pre-tuning Topology C measurement was 22.173 ms p99 snapshot-rtt; applying `MessageValidationStrategy.none()` on the Artio engine plus the byte[]/int/int encoder swap closed 82% of that gap. The pre-tuning Aeron-vs-Chronicle "gap" was Artio per-message validation, not Aeron channel cost.
+
+### Rationale for path 1
+
+1. **Production targets Topology B/C, not Topology A.** Topology A is the only place QFJ was empirically faster (T-0125: QFJ 3 ms vs Artio 8 ms snapshot-rtt p99). That advantage doesn't translate to production. On the production-shape topologies, post-tuning Artio meets the venue's `p99 < 5 ms` target.
+2. **Better tunability.** The −82% Topology C improvement from two configuration changes demonstrates a tuning surface QFJ doesn't have at the codec layer (QFJ's `Session.send` allocates per-call and there's no documented strategy to suppress it). Future perf headroom is greater on Artio.
+3. **HA-topology requirement.** Original ADR-024 path-3 trigger: warm-standby + sub-second RTO has no QFJ-only solution. Artio's Library/Engine split + Aeron Archive (T-0123) + Aeron Cluster (longer-term) supplies it.
+4. **Stack coherence.** Aeron + SBE + Artio is one toolchain. T-0123's session-layer migration completes that.
+
+### Path 1 implications
+
+- **T-0122** (Phase 1 cleanup: retire dead QFJ MD code) promoted Blocked → Planned. Next-up after T-0126 closure.
+- **T-0123** (Migrate session layer — OE + Admin + DropCopy together) promoted Blocked → Planned. HA-topology smoke test is the closure gate. Acceptance criteria carry the post-tuning latency expectations (p99 ≤ 5 ms on Topology B-Relay snapshot-rtt; Topology C within 2× of B-Relay).
+- **T-0124** (Drop QFJ dependency + retire this ADR) stays Blocked on T-0123. After T-0124 closes, the `quickfix.*` import count goes from 215 → 0 and this ADR is formally retired (not just superseded).
+- **T-0115** (QFJ writer-thread shave) is no longer a fallback. Closed/cancelled as part of T-0126 closure or in the next reconcile pass.
+
+### Conscious limitations of this decision
+
+- **No QFJ relay-shape measurement.** T-0126's original acceptance criterion included "QFJ-B + QFJ-C latency + throughput numbers captured on a sibling branch off `122def2^` with the 279 + 270 spec-compliance fixes cherry-picked." That work was **descoped during T-0126 sub-scope C** based on the strategic-decision reasoning above: production targets relay-shape; Artio meets the targets on relay-shape; HA forces Artio regardless of relay-shape QFJ numbers. Measuring QFJ relay-shape would have confirmed a foregone conclusion. The QFJ-A reference numbers from T-0125 are retained in `perf-report.md` as historical.
+- **Rollback path is closed.** T-0121 Wave 4b deleted the QFJ MD acceptor, writer, sink, and `PreEncodedRaw*` family. Recovering them from git would be archaeology + retest, not a config flip. The decision is committed.
+- **In-flight regressions exposed during T-0126 are fixed.** T-0121 Wave 4b shipped two pre-existing master breakages (`matchingEventBroker` bean override, missing Artio MD configs in `MarketDataRelayApplication.@Import`) that broke both relay-shape system tests on master. Both fixed in T-0126's branch (commits `206de5c` + `9dff63a`) before any perf number was captured. These regressions should have been caught by T-0121's gates; the "all three topologies" perf-test policy now documented in `build-and-test.md §9` is the durable fix so the next perf-driven decision can't miss the same path.
+
+Following sections (HA-topology axis, scope analysis, etc.) carry forward into ADR 032's planning unchanged.

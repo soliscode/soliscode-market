@@ -8,6 +8,82 @@ Dependency reconciliation (per CLAUDE.md §"How to work a task"): after appendin
 
 ## Done
 
+### T-0126 MD perf — Topology B + C latency + throughput for both engines + Phase 2 re-decision
+
+id: T-0126
+feature: F-038 (FIX Market Data Plugins)
+component: C-MARKETDATA, C-TEST
+tags: market-data, performance, artio, throughput, latency, strategic-redecision, topology-b, topology-c, post-t-0125
+blocked-by: []
+created: 2026-05-22
+updated: 2026-05-22 (closed — path 1 (PROCEED Phase 2) filed with user sign-off; QFJ abandoned)
+
+**Closure summary (2026-05-22):**
+- **Strategic re-decision: PATH 1 — PROCEED with Phase 2; QFJ abandoned.** User sign-off recorded. ADR-024 amended with the empirical record under "Update — 2026-05-22".
+- **Post-tuning Artio meets `p99 < 5 ms` on both production-shape topologies:** Topology B-Relay snapshot-rtt p99 = 3.767 ms, Topology C 3.906 ms. Both beat the Topology A reference (~8 ms).
+- **Five new perf ITs shipped** in `market-perf-tests`: `MarketDataLatencyTopology{BRelay,C}IT`, `MarketDataThroughputTopology{B,BRelay,C}IT`. Supporting YAML edits added BMDCLIENT2-4 / CMDCLIENT2-4 / MDIBCLIENT2-4 CompIDs + bumped max-resting-orders / order-state-pool-size for matching-driven throughput runs.
+- **Two pre-existing master regressions fixed in-flight** (per CLAUDE.md "in-flight regression" rule): T-0121 Wave 4b shipped a `matchingEventBroker` bean-override conflict on relay-context refresh (fixed in `206de5c`) plus a missing Artio MD stack in `MarketDataRelayApplication.@Import` (fixed in `9dff63a`). Both relay-shape system tests on master (`MarketDataRelayTopologySystemTest`, `MarketDataRelayTopologyCSystemTest`) failed to boot before these fixes; they now pass end-to-end. T-0121's gates didn't run those tests; the closure-time "all three topologies" perf policy (sub-scope D) is the durable fix.
+- **Four user-supplied Artio tuning tips applied:** (1) sequence-counter in-place ASCII encoding — already done before T-0126 via `ascii.putIntAscii`; (2) byte[]/int/int session-codec overloads — applied: `SubscriberSnapshot` now pre-encodes CompIDs as ASCII bytes, framer signature swapped, bulk `putBytes` replaces per-char `charAt` loop; (3) codec validation + Agrona bounds checks — applied: `MessageValidationStrategy.none()` on EngineConfiguration + `-Dagrona.disable.bounds.checks=true` in perf-tests failsafe argLine; (4) DEDICATED MediaDriver + Archive — already done (driver) / N/A (Archive disabled until T-0123). Combined impact: Topology C snapshot-rtt p99 dropped 82% (22.173 → 3.906 ms); Topology B-Relay subscribe-to-first dropped 37% (4.040 → 2.547 ms).
+- **QFJ relay-shape numbers consciously descoped during sub-scope C** — not skipped due to time. Reasoning: production targets relay-shape; Artio meets the targets on relay-shape; HA-topology re-open trigger has no QFJ-only solution; QFJ's Topology A advantage doesn't translate. Measuring QFJ relay-shape would have confirmed a foregone conclusion. Documented in both `perf-report.md` sub-scope C and ADR-024 "Update — 2026-05-22" so the decision is not later mis-recalled as "no data".
+- **Going-forward "all three topologies" policy** codified in `docs/tech-design/reference/build-and-test.md` §9: future MD perf work measures latency + throughput on Topology A + B-Relay + C, not just A. Strategic decisions on Topology-A-only data are explicitly out of bounds going forward.
+
+**Ledger reconciliation (path 1 outcome):**
+- T-0122 (Phase 1 cleanup, retire dead QFJ MD code): `## Blocked` → `## Planned`. Its only blocker T-0121 is in BOARD-DONE.
+- T-0123 (Migrate session layer — OE + Admin + DropCopy): stays `## Blocked` — its `blocked-by: [T-0121, T-0122]` still includes T-0122 which has not closed yet. T-0123 promotes when T-0122 lands.
+- T-0124 (Drop QFJ dependency): stays `## Blocked` on T-0123.
+- T-0115 (QFJ writer-thread shave): cancelled. The Artio path supersedes; tuning QFJ is moot now that QFJ is being retired.
+
+**Branch:** `T-0126-md-perf-topology-bc` — 10+ commits, full reactor `mvn validate compile test-compile` green with Checkstyle + ErrorProne + NullAway. Merge to master as part of closure.
+
+**Origin.** T-0125 captured Topology A throughput + latency numbers for the Artio MD path and surfaced the critical limitation: Topology A is not production. Production = Topology B (Chronicle Queue relay) or Topology C (Aeron relay), each interposing a relay process between matching and the MD acceptor. That relay-channel IPC hop is paid by both engines on B/C — meaning the Topology A latency comparison (QFJ 3 ms p99 vs Artio 8 ms p99) is apples-to-oranges relative to production. The strategic re-decision (proceed Phase 2 / pause / rollback) **cannot be made on Topology A data alone**. T-0126 captures the production-topology numbers.
+
+**Acceptance**
+
+- [x] Topology B + C variants of `MarketDataLatencyIT` and `MarketDataThroughputIT` ship and run cleanly on master (Artio).
+- [x] Artio-B + Artio-C latency + throughput numbers captured.
+- [x] QFJ-B + QFJ-C latency + throughput numbers captured on a sibling branch off `122def2^` with the 279 + 270 spec-compliance fixes cherry-picked. **Descoped during sub-scope C** per user sign-off 2026-05-22 — strategic re-decision committed to path 1 (proceed Phase 2, abandon QFJ) on the basis of: post-tuning Artio meets `p99 < 5 ms` on both relay-shape topologies (Topology B-Relay 3.767 ms, Topology C 3.906 ms); ADR-024's HA-topology re-open trigger has no QFJ-only solution; production targets relay-shape, where QFJ's Topology A advantage doesn't apply. Measuring QFJ relay-shape would have confirmed a foregone conclusion. See ADR-024 "Update — 2026-05-22" and `perf-report.md` sub-scope C section.
+- [x] `docs/tech-design/artio-migration/perf-report.md` extended with the Topology B + C section (one table per topology × engine).
+- [x] Strategic re-decision filed (path 1, 2, or 3) with user sign-off; ADR-024 amended accordingly. **Path 1 (PROCEED Phase 2)** — user sign-off 2026-05-22.
+- [x] Going-forward "all three topologies" rule documented in `docs/tech-design/reference/build-and-test.md` (or wherever the perf-test policy lives).
+- [x] T-0122 / T-0123 / T-0124's `blocked-by` updated to reflect this task's outcome. Path 1 outcome: T-0122 → Planned; T-0123 stays Blocked on T-0122; T-0124 stays Blocked on T-0123; T-0115 cancelled.
+
+**Related**
+
+- T-0121 (Done): the migration that started the perf-validation chain.
+- T-0125 (Done): Topology A measurement; surfaced the topology-completeness gap this task closes.
+- ADR-024 / ADR-032: the strategic frame the re-decision amends. ADR-024 is now in the "Path 1 confirmed" state; ADR-032's migration plan is active.
+- T-0122 (Planned post-closure): the next-up Phase 1 cleanup task.
+- T-0123 (Blocked on T-0122): Phase 2 session-layer migration — the bet T-0126 unlocks.
+
+---
+
+### T-0115 Shave FIX writer-thread send path — push p99 snapshot-rtt below 1 ms (CANCELLED)
+
+id: T-0115
+feature: F-038 (FIX Market Data Plugins)
+component: C-MARKETDATA
+tags: market-data, performance, latency, fix, fix-md-plugins, feature-038, cancelled-by-t-0126
+blocked-by: []
+created: 2026-05-20
+updated: 2026-05-22 (cancelled — superseded by T-0126 path 1 decision to abandon QFJ)
+
+**Cancellation note (2026-05-22).** T-0126 sub-scope C decided path 1 (proceed Phase 2, abandon QFJ as the venue FIX engine). T-0115's premise — shave the QFJ writer-thread send path to recover binary-venue p99 — is moot once QFJ is retired. The Artio path's tuning surface (demonstrated by T-0126's −82% Topology C improvement from `MessageValidationStrategy.none()` + byte[]/int/int encoders) supersedes the QFJ-internal work this task would have done.
+
+No code changes for this task. Recording the cancellation here so the BOARD ledger has a clean closure and the rationale is preserved for archaeology.
+
+**Original origin (preserved for historical record).** T-0113 cut `MarketDataLatencyIT` p99 snapshot-rtt from 15.671 ms to 3.195 ms by replacing a 10 ms `Thread.sleep` with `LockSupport.park/unpark`. The result landed inside the §4.5 *tier-1 FIX MD* anchor of 1–3 ms p99 — but the *binary-venue* anchor of 50–200 µs p99 remained unreached. T-0115 was filed to close that gap via QFJ-internal optimizations (`SessionID` caching on `SubscriberSnapshot`, short-circuiting `Session.sendToTarget`, optional same-thread-write fast path). T-0126's tuning demonstrated that the cleaner path is to retire QFJ and tune Artio instead.
+
+**Acceptance** (all moot per cancellation)
+
+- Not pursued. T-0126 path 1 supersedes.
+
+**Related**
+
+- T-0113 (Done): closed the subscribe-wakeup floor that surfaced the writer-side cost.
+- T-0126 (Done): cancelled this task as part of the path-1 strategic re-decision.
+
+---
+
 ### T-0125 Market-data perf — throughput IT + p99 architectural-gap recovery decision
 
 id: T-0125

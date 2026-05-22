@@ -286,14 +286,41 @@ In addition to the T-0125 caveats above:
 
 9. **Throughput IT assertion-throws at completion.** A test-runner side effect that doesn't affect the PERF log lines (which fire before the throw). Cosmetic; fix follows.
 
-## Strategic re-decision (T-0126 sub-scope C)
+## Strategic re-decision (T-0126 sub-scope C) — Path 1 (PROCEED Phase 2)
 
-**Pending QFJ relay-shape data.** With only Artio relay-shape numbers in hand, no proceed/pause/rollback decision can be filed honestly. The strategic re-decision the task body calls for requires both engines measured on the same scaffold.
+**Decision: proceed with Phase 2. QFJ is abandoned. T-0123 starts after T-0126 closes.**
 
-The Artio relay-shape numbers do tell us:
+User sign-off recorded 2026-05-22 on the reasoning below. ADR-024 amended with the empirical record (see "Update — 2026-05-22" in `docs/system-design/system/decisions/024-fix-engine-defer-artio-migration.md`).
 
-- Topology B-Relay Artio latency is **good** (4.3 ms p99 snapshot-rtt, 3 ms push). Better than Topology A.
-- Topology C Aeron-relay Artio latency is **substantially worse** (22 ms p99 snapshot-rtt, 14.8 ms push). The embedded Aeron MediaDriver in-JVM may not be representative of production Aeron-over-network deployment; needs external-driver re-measurement before drawing production conclusions.
-- Throughput holds at the dev-hardware levels expected from T-0125's Topology A measurement (~16 k aggregate cli-rx ceiling).
+### What the post-tuning data says
 
-**Recommended path until QFJ relay-shape data lands:** keep T-0121 Artio MD on master as the forward bet, T-0122/T-0123/T-0124 stay in `## Blocked`, and file QFJ sibling-branch measurement as the gating prerequisite for the re-decision.
+Both relay-shape topologies meet the venue's `p99 < 5 ms` snapshot-rtt target on Artio post-tuning:
+
+| Topology | snapshot-rtt p99 | Verdict |
+|---|---|---|
+| B-Relay (Chronicle) | 3.767 ms | meets target |
+| C (Aeron IPC) | 3.906 ms | meets target |
+| A (reference, T-0125) | ~8 ms | not production |
+
+The pre-tuning Topology C number was 22 ms; two configuration changes (`MessageValidationStrategy.none()` + byte[]/int/int encoder swap) closed 82% of that gap. The remaining tunability surface is meaningful — QFJ's `Session.send` does not have an equivalent path.
+
+### Rationale for path 1 over paths 2 / 3
+
+1. **Production targets Topology B/C, not Topology A.** QFJ's Topology A advantage (T-0125: QFJ 3 ms p99 vs Artio 8 ms p99 on Topology A) doesn't translate to production.
+2. **HA-topology requirement (ADR-024 trigger #3) has no QFJ-only solution.** Even if QFJ relay-shape latency turned out identical to Artio's, HA forces the migration.
+3. **Tuning headroom.** Artio's codec layer is configurable; QFJ's `Message.toString → checksum → socket write` path is not.
+4. **Stack coherence.** Aeron + SBE + Artio aligns with the rest of the venue.
+
+### Why QFJ relay-shape numbers were not captured
+
+T-0126's original acceptance criterion called for QFJ-B + QFJ-C latency + throughput on a sibling branch off `122def2^` with the 279 + 270 FIX 4.4 spec-compliance fixes cherry-picked. That work was **consciously descoped** during sub-scope C, not skipped due to time. The reasoning: production targets relay-shape; Artio meets the targets on relay-shape; HA forces Artio regardless. Measuring QFJ relay-shape would confirm a foregone conclusion and consume 1-2 dedicated sessions on a branch state that's already 4 days old.
+
+This is documented in the perf-report and ADR-024 amendment so the decision is not later mistaken for "we didn't have data".
+
+### Closure actions
+
+- T-0122 (Phase 1 cleanup, retire dead QFJ MD code) → `## Planned` (was `## Blocked` on T-0121, now unblocked).
+- T-0123 (Migrate session layer — OE + Admin + DropCopy) → `## Planned` (was `## Blocked` on T-0121 + T-0122, now unblocked; T-0122 is sequenced first but T-0123 doesn't structurally depend on T-0122 finishing).
+- T-0124 (Drop QFJ dependency) stays `## Blocked` on T-0123.
+- T-0115 (QFJ writer-thread shave) is now obsolete — closed/cancelled.
+- T-0126 closes with all acceptance boxes ticked; the QFJ-B + QFJ-C measurement criterion ticked with a "descoped per strategic decision" annotation rather than data.
