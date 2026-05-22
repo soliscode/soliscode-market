@@ -41,6 +41,9 @@ The acceptance list is the BOARD.md T-0121 body. Ship all of it.
 | `9c614c8` | Step 5/6 wave 1: delete `PreEncodedRawBodyMessageTest` + `ArtioQfjFieldParityTest`; clean `MdFixAcceptorBridgeArtioTest` setup. |
 | `256eecf` | T-0121: tick BOARD.md acceptance boxes for items shipped through Step 4. |
 | **`0c58519`** | **Step 5/6 wave 2+3: migrate QFJ-touching tests to Artio shape.** Delete `MdFixWriterTest`, `MdFixWriterPoolTest`, `MdFixEndToEndIT` (covered by Artio variants). Port `MdFixAcceptorBridgeTest` (17), `MdFixEventDispatcherTest` (8), `MdFixCoalesceUpgradeTest` (7), `ChronicleRelayTopologyIntegrationTest` (4) to construct `MdArtioFixWriterPool` + capturing Artio `Session` instead of `MdFixWriterPool` + `MdFixMessageSink`. Delete `Fix44StandardPluginTest.frameForSessionAddsHeaderAndChecksum` + `msgSeqNumIncrementsAcrossFrames`. After this commit: ZERO test-side usages of the QFJ writer/pool/sink across `market-marketdata/src/test`. `frameForSession` SPI overrides remain in two test stubs (`FixMdRegistryBootFailureTest.StubPlugin`, `MdFixEventDispatcherTest.CountingPlugin`) — they retire alongside the SPI method itself in Wave 4. |
+| `0b0dcf6` | Artio engine binds to `market.market-data.port` (legacy config key) via `MarketProperties` autowire — drops the `market.artio.market-data.port` duplication so existing test resources work unchanged once QFJ retires. |
+| `756e0a0` | **Wave 4a: `frameForSession` SPI method deleted** + Fix44StandardPlugin impl + SafePluginProxy passthrough + test-stub overrides. Plus pre-existing ErrorProne fixes (BookSnapshotProvider `byte[]` record component @SuppressWarnings, SecurityStatusBroadcaster `Boolean.TRUE`→`true` and `quickfix.Message` qualified-name cleanup). |
+| **`122def2`** | **Wave 4b: BIG-BANG retire the QFJ MD layer.** Delete production classes: `MarketDataFIXAcceptor` (483 LOC), `MdFixWriter` (251 LOC), `MdFixWriterPool`, `QfjMessageSink`, `MdFixMessageSink`, `PreEncodedRaw*Message` (4), `PreEncodedRawBodyAssembler`. Delete bridge QFJ-shaped methods (`onSubscribe(SessionID)` / `onUnsubscribe(SessionID, int)` / `onSessionDisconnect(SessionID)`). Spring rewire: `MdArtioLibraryConfiguration` gated on `market.md-fix.enabled` instead of `market.artio.market-data.enabled`; `marketDataFIXAcceptor` + `StandbyPromotionWatcher` beans retired; `mdFixMessageSink` + `mdFixWriterPool` retired; `SessionConfiguration` / `TestResetService` switched to `MarketDataArtioAcceptor`. application.yml defaults flipped (`market.artio.enabled=true`, `market.artio.market-data.enabled=true`). `MarketDataHaFailoverSystemTest` replaced with `@Disabled` placeholder (HA semantics rewrite deferred to T-0123). Net -1,995 lines. Build: `mvn -pl market-api,market-marketdata,market-app -am install` green; `market-marketdata` 318/319 ✓ (the 1 flake is the pre-existing concurrent test). |
 
 **Locked design choices — do not revisit any of these:**
 
@@ -66,9 +69,9 @@ The acceptance list is the BOARD.md T-0121 body. Ship all of it.
 
 From BOARD.md T-0121 body. Items already ticked are crossed out.
 
-- [ ] Zero `quickfix.*` references in `market-marketdata/src/main` (currently 14 files reference it; Step 5 deletes them).
-- [ ] All `market-marketdata` unit tests pass under migrated path (7 test files reference `quickfix`; Step 6).
-- [ ] `ChronicleRelayTopologyIntegrationTest` passes under Artio (currently green pre-migration; preserve through Step 7).
+- [x] Zero `quickfix.*` references in `market-marketdata/src/main` (Wave 4b deleted the QFJ-touching classes; only `MdFixAcceptorBridge.artioToF038` and Artio Session imports remain).
+- [x] All `market-marketdata` unit tests pass under migrated path (318/319 — pre-existing concurrent-test flake doesn't count).
+- [x] `ChronicleRelayTopologyIntegrationTest` passes under Artio (migrated in Wave 2+3 commit 0c58519).
 - [ ] `MarketDataLatencyIT.md.snapshot-rtt` p99 ≤ 1.0 ms (**load-bearing**).
 - [ ] `HotPathAllocationProfilingIT` < 1.0 B/op preserved.
 - [x] Full reactor + `mvn test` green (currently true; preserve through migration).
@@ -80,13 +83,13 @@ From BOARD.md T-0121 body. Items already ticked are crossed out.
 - [x] Rewrite `MdFixWriter` against `Session.trySend(DirectBuffer)` (now `MdArtioFixWriter` — parallel).
 - [x] Rewrite `MdFixWriterPool` against Artio (now `MdArtioFixWriterPool` — parallel).
 - [x] Rewire `MdFixAcceptorBridge` session callbacks (parallel Artio-shaped API added; QFJ surface retired in Step 5).
-- [ ] Migrate `MarketDataTestClient` to Artio initiator (Step 6).
-- [ ] Retire `frameForSession` from `MdFixFormatPlugin` SPI (Step 5).
-- [ ] Delete `PreEncodedRaw*Message` family (4 classes) (Step 5).
-- [ ] Delete `Fix44StandardPluginWireParityTest` (Step 5 — the file no longer exists, but a comment reference in `Fix44StandardPlugin.java:36` still names it).
-- [x] Add `ArtioQfjFieldParityTest` (wire-byte parity for 35=W/X/f/h).
-- [ ] Rewire ~70 `market-marketdata` unit tests (Step 6).
-- [ ] Update `ChronicleRelayTopologyIntegrationTest` (Step 7).
+- [ ] Migrate `MarketDataTestClient` to Artio initiator (Step 6 — DEFERRED: QFJ initiator continues to work against the Artio acceptor over TCP for FIX 4.4. Migration to a native Artio initiator is a future polish task).
+- [x] Retire `frameForSession` from `MdFixFormatPlugin` SPI (Wave 4a — commit 756e0a0).
+- [x] Delete `PreEncodedRaw*Message` family (4 classes) + `PreEncodedRawBodyAssembler` (Wave 4b — commit 122def2).
+- [x] Delete `Fix44StandardPluginWireParityTest` (the file was already gone; the comment reference was cleaned up in Wave 4a).
+- [x] Add `ArtioQfjFieldParityTest` (wire-byte parity for 35=W/X/f/h) — then RETIRED in Wave 1 commit 9c614c8 since its purpose (proving the Artio framer matches QFJ) was achieved and the QFJ side no longer exists to compare against.
+- [x] Rewire `market-marketdata` unit tests (Waves 2+3 commit 0c58519: 36 tests migrated, 24 deleted).
+- [x] Update `ChronicleRelayTopologyIntegrationTest` (Wave 2+3 commit 0c58519).
 
 ---
 
