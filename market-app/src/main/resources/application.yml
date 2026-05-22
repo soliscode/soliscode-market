@@ -130,8 +130,11 @@ market:
     external-driver: false
     # Empty ⇒ Aeron picks its default temp directory.
     aeron-directory: ""
-    # SHARED (dev/test default) | DEDICATED (prod default for low latency).
-    media-driver-threading-mode: SHARED
+    # DEDICATED runs conductor / sender / receiver on three threads, the
+    # low-latency default. SHARED collapses them onto one thread (lower CPU,
+    # higher tail latency due to BackoffIdleStrategy parking up to ~1 ms per
+    # idle cycle) — switch only when CPU budget is tight.
+    media-driver-threading-mode: DEDICATED
     engine:
       acceptor-bind-host: 0.0.0.0
       # in-memory (T-0121 default) | aeron-archive (T-0123 warm-standby).
@@ -143,7 +146,11 @@ market:
     # through the F-038 plugin bridge.
     market-data:
       enabled: true
-      library-poll-idle-ms: 1
+      # 0 = busy-spin (low-latency default). Set to a positive value (e.g. 1)
+      # to trade latency for CPU when the venue is consistently quiet — every
+      # idle library poll cycle adds the parked duration to inbound 35=V
+      # latency.
+      library-poll-idle-ms: 0
 
   transport:
     type: IN_PROCESS

@@ -66,6 +66,12 @@ public class ArtioInfrastructureConfiguration {
                 .dirDeleteOnShutdown(true);
         if (!properties.aeronDirectory().isBlank()) {
             ctx.aeronDirectoryName(properties.aeronDirectory());
+        } else {
+            // Per-context unique directory: two Spring contexts in the same
+            // JVM (e.g. successive @SpringBootTest classes) collide on the
+            // default user-scoped Aeron dir. Suffixing with a UUID keeps each
+            // context isolated.
+            ctx.aeronDirectoryName(defaultAeronDir());
         }
         MediaDriver driver = MediaDriver.launch(ctx);
         LOG.info("Aeron MediaDriver launched: aeronDirectory={} threadingMode={}",
@@ -166,5 +172,13 @@ public class ArtioInfrastructureConfiguration {
     private static Path defaultLogFileDir() {
         final String tmp = System.getProperty("java.io.tmpdir", "/tmp");
         return new File(tmp, "artio-engine-" + UUID.randomUUID()).toPath();
+    }
+
+    /// Builds a unique Aeron directory under `java.io.tmpdir`. Per-context
+    /// suffix prevents collisions when multiple Spring contexts share a JVM
+    /// (e.g. consecutive `@SpringBootTest` classes).
+    private static String defaultAeronDir() {
+        final String tmp = System.getProperty("java.io.tmpdir", "/tmp");
+        return new File(tmp, "aeron-market-" + UUID.randomUUID()).toString();
     }
 }

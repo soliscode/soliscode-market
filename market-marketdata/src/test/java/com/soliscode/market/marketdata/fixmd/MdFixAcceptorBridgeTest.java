@@ -216,7 +216,7 @@ final class MdFixAcceptorBridgeTest {
         assertThat(capture.messages.get(0)).contains("35=X");
         assertThat(capture.messages.get(0)).contains("55=INST-42");
         assertThat(capture.messages.get(0)).contains("269=2");      // MDEntryType=Trade
-        assertThat(capture.messages.get(0)).contains("270=1005000"); // price (raw fixed-point)
+        assertThat(capture.messages.get(0)).contains("270=100.5");  // price (FIX 4.4 decimal)
         assertThat(capture.messages.get(0)).contains("271=250");    // quantity
     }
 

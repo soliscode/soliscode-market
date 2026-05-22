@@ -274,9 +274,10 @@ public class MdArtioLibraryConfiguration {
         private void pollLoop() {
             while (running.get() && !library.isClosed()) {
                 int work = library.poll(POLL_FRAGMENT_LIMIT);
-                if (work == 0) {
+                if (work == 0 && idleParkNanos > 0L) {
                     LockSupport.parkNanos(idleParkNanos);
                 }
+                // idleParkNanos == 0 ⇒ busy-spin (perf tuning).
             }
         }
     }

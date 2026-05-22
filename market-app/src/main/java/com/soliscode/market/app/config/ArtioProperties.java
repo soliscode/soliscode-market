@@ -34,7 +34,7 @@ public record ArtioProperties(
             aeronDirectory = "";
         }
         if (mediaDriverThreadingMode == null || mediaDriverThreadingMode.isBlank()) {
-            mediaDriverThreadingMode = "SHARED";
+            mediaDriverThreadingMode = "DEDICATED";
         }
         if (engine == null) {
             engine = Engine.defaults();
@@ -48,7 +48,7 @@ public record ArtioProperties(
     /// by default so adding the infrastructure jars doesn't change the venue's
     /// boot behaviour until an operator opts in via `application.yml`.
     public ArtioProperties() {
-        this(false, false, "", "SHARED", Engine.defaults(), MarketData.defaults());
+        this(false, false, "", "DEDICATED", Engine.defaults(), MarketData.defaults());
     }
 
     /// Engine-level configuration. T-0120 ships an empty engine (no FIX
@@ -99,14 +99,17 @@ public record ArtioProperties(
             if (port <= 0) {
                 port = 9877;
             }
-            if (libraryPollIdleMs <= 0) {
-                libraryPollIdleMs = 1;
+            if (libraryPollIdleMs < 0) {
+                libraryPollIdleMs = 0;
             }
+            // libraryPollIdleMs == 0 selects busy-spin (no parkNanos between
+            // polls) — the low-latency default. Operators can set a positive
+            // value to trade latency for CPU under low-volume conditions.
         }
 
         /// Returns an all-defaults `MarketData` instance (off).
         public static MarketData defaults() {
-            return new MarketData(false, 9877, 1);
+            return new MarketData(false, 9877, 0);
         }
     }
 }

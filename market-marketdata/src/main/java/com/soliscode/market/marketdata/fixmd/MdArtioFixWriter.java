@@ -90,11 +90,18 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
 
     /// Offers a populated slot to this writer's SPSC queue. Returns
     /// `false` and increments the missed-frames counter on overflow.
+    /// On success, unparks the worker thread so a newly-offered slot
+    /// is processed within a thread-wakeup round-trip rather than
+    /// waiting up to `PARK_NANOS` for the next poll iteration.
     ///
     /// @param slot the populated slot
     /// @return `true` if accepted; `false` on overflow
     public boolean offer(final FrameSlot slot) {
         if (frameQueue.offer(slot)) {
+            final Thread t = worker;
+            if (t != null) {
+                LockSupport.unpark(t);
+            }
             return true;
         }
         missedFramesCounter.increment();

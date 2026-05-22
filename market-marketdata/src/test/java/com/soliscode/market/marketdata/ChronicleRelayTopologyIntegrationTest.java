@@ -361,7 +361,7 @@ final class ChronicleRelayTopologyIntegrationTest {
             assertThat(m).contains("35=X");
             assertThat(m).contains("55=INST-42");
             assertThat(m).contains("269=2");      // MDEntryType=Trade
-            assertThat(m).contains("270=1005000"); // price (raw fixed-point)
+            assertThat(m).contains("270=100.5"); // price (FIX 4.4 decimal)
             assertThat(m).contains("271=250");    // quantity
         });
     }

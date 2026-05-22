@@ -27,18 +27,19 @@ import com.soliscode.market.marketdata.fixmd.reject.MdRejectReasonValues;
 ///
 /// Strangler-fig extraction of F-026's `SnapshotEncoder` / `DepthWriter` /
 /// `DeltaEncoder` — produces the same body tag set, same field ordering, and
-/// same numeric formatting (raw fixed-point prices, no decimal point) as the
-/// pre-migration F-026 wire output. Wire-byte equivalence to QFJ's
-/// `Session.sendToTarget` was historically verified by
-/// `Fix44StandardPluginWireParityTest` (retired in T-0121 — Artio's
-/// `MdArtioFixFramer` now owns wire framing; see `MdArtioProductionWiringIT`).
+/// FIX 4.4 standard wire format: `MDEntryPx (270)` is emitted as a decimal
+/// price (e.g. `270=96` or `270=99.5`) per the FIX 4.4 `Price` type, even
+/// though the internal representation is a `long` scaled by `10_000`. The
+/// `FixTagWriter.writePriceField` helper performs the scaled-int → decimal
+/// conversion on the hot path without allocation. Wire framing is owned by
+/// Artio's `MdArtioFixFramer` (see `MdArtioProductionWiringIT`).
 ///
-/// **FIX body shape (per F-026):**
+/// **FIX body shape:**
 ///   - `83=<RptSeq>` (when `rptSeq > 0`)
 ///   - `55=<Symbol>` — string symbol; never SecurityID
 ///   - `268=<NoMDEntries>` — bid count + ask count combined
-///   - per bid: `269=0 | 270=<rawFixedPointPrice> | 271=<qty>`
-///   - per ask: `269=1 | 270=<rawFixedPointPrice> | 271=<qty>`
+///   - per bid: `269=0 | 270=<decimalPrice> | 271=<qty>`
+///   - per ask: `269=1 | 270=<decimalPrice> | 271=<qty>`
 ///
 /// Trade and security-status bodies use the analogous structure. `MsgType (35)`
 /// IS emitted by the body encoders as the first field; `MdArtioFixFramer`
@@ -64,6 +65,7 @@ public final class Fix44StandardPlugin implements MdFixFormatPlugin {
     private static final int TAG_MD_ENTRY_TYPE = 269;
     private static final int TAG_MD_ENTRY_PX = 270;
     private static final int TAG_MD_ENTRY_SIZE = 271;
+    private static final int TAG_MD_UPDATE_ACTION = 279;
     private static final int TAG_SECURITY_TRADING_STATUS = 326;
     private static final int TAG_HALT_REASON_INT = 327;
     private static final int TAG_TRAD_SES_STATUS = 340;
@@ -145,8 +147,12 @@ public final class Fix44StandardPlugin implements MdFixFormatPlugin {
         pos = FixTagWriter.writeIntField(buf, pos, TAG_NO_MD_ENTRIES, count);
         for (int i = 0; i < count; i++) {
             final char entryType = delta.side(i) == 0 ? MD_ENTRY_TYPE_BID : MD_ENTRY_TYPE_OFFER;
+            // FIX 4.4 requires MDUpdateAction (279) as the first field of each
+            // NoMDEntries entry on MarketDataIncrementalRefresh.
+            pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_UPDATE_ACTION,
+                    (char) ('0' + delta.updateAction(i)));
             pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, entryType);
-            pos = FixTagWriter.writeRawLongField(buf, pos, TAG_MD_ENTRY_PX, delta.price(i));
+            pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, delta.price(i));
             pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, delta.quantity(i));
         }
         return pos - offset;
@@ -176,12 +182,12 @@ public final class Fix44StandardPlugin implements MdFixFormatPlugin {
 
         for (int i = 0; i < bidCount; i++) {
             pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, MD_ENTRY_TYPE_BID);
-            pos = FixTagWriter.writeRawLongField(buf, pos, TAG_MD_ENTRY_PX, depth.bidPrice(i));
+            pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, depth.bidPrice(i));
             pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, depth.bidQuantity(i));
         }
         for (int i = 0; i < askCount; i++) {
             pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, MD_ENTRY_TYPE_OFFER);
-            pos = FixTagWriter.writeRawLongField(buf, pos, TAG_MD_ENTRY_PX, depth.askPrice(i));
+            pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, depth.askPrice(i));
             pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, depth.askQuantity(i));
         }
         if (appendTradingStatus) {
@@ -211,7 +217,7 @@ public final class Fix44StandardPlugin implements MdFixFormatPlugin {
         // dispatch thread. Default impls on `TradePrintEvent` delegate to
         // `fill()` for legacy implementers (tests).
         pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, MD_ENTRY_TYPE_TRADE);
-        pos = FixTagWriter.writeRawLongField(buf, pos, TAG_MD_ENTRY_PX, event.price());
+        pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, event.price());
         pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, event.quantity());
         return pos - offset;
     }

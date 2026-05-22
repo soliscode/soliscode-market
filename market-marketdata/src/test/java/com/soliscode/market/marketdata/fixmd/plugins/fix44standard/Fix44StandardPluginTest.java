@@ -48,7 +48,7 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
-    void incrementalRefreshBodyEmitsSymbolAndRawFixedPointPrice() {
+    void incrementalRefreshBodyEmitsSymbolAndDecimalPrice() {
         final int len = plugin.encodeIncrementalRefreshBody(
                 event(42, 100L, new int[][] {
                         { 0, 0, 100_5000, 50 },
@@ -60,7 +60,10 @@ final class Fix44StandardPluginTest {
         assertThat(tags).containsEntry("55", "INST-42");
         assertThat(tags).containsEntry("83", "100");
         assertThat(tags).containsEntry("268", "2");
-        assertThat(tags).containsEntry("270", "1005000");
+        assertThat(tags).containsEntry("270", "100.5");
+        // Per FIX 4.4, each NoMDEntries entry on 35=X starts with MDUpdateAction (279).
+        // parseTags keeps the first occurrence — the test data's first entry has updateAction=0.
+        assertThat(tags).containsEntry("279", "0");
     }
 
     @Test
@@ -75,7 +78,7 @@ final class Fix44StandardPluginTest {
         assertThat(tags).containsEntry("55", "INST-7");
         assertThat(tags).containsEntry("83", "200");
         assertThat(tags).containsEntry("268", "3");
-        assertThat(tags).containsEntry("270", "995000");
+        assertThat(tags).containsEntry("270", "99.5");
     }
 
     @Test
@@ -90,7 +93,7 @@ final class Fix44StandardPluginTest {
         assertThat(tags).containsEntry("55", "INST-7");
         assertThat(tags).containsEntry("268", "1");
         assertThat(tags).containsEntry("269", "2");
-        assertThat(tags).containsEntry("270", "1005000");
+        assertThat(tags).containsEntry("270", "100.5");
         assertThat(tags).containsEntry("271", "10");
     }
 
