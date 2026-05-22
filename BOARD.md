@@ -58,6 +58,46 @@ Completed feature history is in git log and [`docs/tech-design/features/`](docs/
 
 ---
 
+### T-0122 Phase 1 cleanup: retire dead QFJ MD code
+
+id: T-0122
+feature: F-038 (FIX Market Data Plugins)
+component: C-MARKETDATA
+tags: artio, fix-engine, migration, cleanup, post-t-0121
+blocked-by: []
+created: 2026-05-21
+updated: 2026-05-22
+
+**Origin.** Phase 1 / step 3. After T-0121 is stable, delete anything in `market-marketdata` that became unreachable under the Artio path. Run after a stable build cycle (or 1+ weeks of T-0121 in main) so the deletions are clearly safe.
+
+**Scope**
+
+- Delete `MdFixWriter`-shaped classes that became unreachable under T-0121.
+- Drop the QFJ-MD dialect resolution that was renamed/replaced.
+- Update `docs/tech-design/reference/dependency-management.md` to flag QFJ as session-layer-only (until T-0124).
+
+**Acceptance**
+
+- [ ] No `quickfix.*` references in `market-marketdata/src/main`.
+- [ ] No unreachable code on the MD path (verified via IDE inspector or a `mvn dependency:analyze` pass).
+- [ ] All 18 modules build green; full reactor + perf-IT triad green.
+
+**Out of scope**
+
+- Removing the QFJ dependency from the project's `pom.xml` (that's T-0124, after T-0123 closes).
+
+**Estimate**
+
+~1 session.
+
+**Related**
+
+- T-0121 (Done): the migration that makes this cleanup safe.
+- T-0126 (Done): the perf re-decision that locked in path 1 (proceed Phase 2, abandon QFJ); promoting this task to Planned.
+- T-0123 (Blocked on T-0122): parallel migration on the session layer; T-0122 runs first so the cleanup baseline is established before session work piles on.
+
+---
+
 ### T-0018 RFS (Request for Stream) market model — design and feature definition
 
 id: T-0018
@@ -196,46 +236,6 @@ Implementation is a follow-on task, blocked on completed and reviewed design doc
 ---
 
 ## Planned
-
----
-
-### T-0122 Phase 1 cleanup: retire dead QFJ MD code
-
-id: T-0122
-feature: F-038 (FIX Market Data Plugins)
-component: C-MARKETDATA
-tags: artio, fix-engine, migration, cleanup, post-t-0121
-blocked-by: []
-created: 2026-05-21
-updated: 2026-05-22 (promoted Blocked → Planned per T-0126 path 1 outcome — T-0121 is in BOARD-DONE; T-0126 closure unblocks this)
-
-**Origin.** Phase 1 / step 3. After T-0121 is stable, delete anything in `market-marketdata` that became unreachable under the Artio path. Run after a stable build cycle (or 1+ weeks of T-0121 in main) so the deletions are clearly safe.
-
-**Scope**
-
-- Delete `MdFixWriter`-shaped classes that became unreachable under T-0121.
-- Drop the QFJ-MD dialect resolution that was renamed/replaced.
-- Update `docs/tech-design/reference/dependency-management.md` to flag QFJ as session-layer-only (until T-0124).
-
-**Acceptance**
-
-- [ ] No `quickfix.*` references in `market-marketdata/src/main`.
-- [ ] No unreachable code on the MD path (verified via IDE inspector or a `mvn dependency:analyze` pass).
-- [ ] All 18 modules build green; full reactor + perf-IT triad green.
-
-**Out of scope**
-
-- Removing the QFJ dependency from the project's `pom.xml` (that's T-0124, after T-0123 closes).
-
-**Estimate**
-
-~1 session.
-
-**Related**
-
-- T-0121 (Done): the migration that makes this cleanup safe.
-- T-0126 (Done): the perf re-decision that locked in path 1 (proceed Phase 2, abandon QFJ); promoting this task to Planned.
-- T-0123 (Blocked on T-0122): parallel migration on the session layer; T-0122 runs first so the cleanup baseline is established before session work piles on.
 
 ---
 
