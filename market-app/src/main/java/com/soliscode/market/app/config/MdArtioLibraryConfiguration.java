@@ -7,11 +7,11 @@ import java.util.concurrent.locks.LockSupport;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Lazy;
 
 import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.DepthCacheStore;
@@ -98,25 +98,26 @@ public class MdArtioLibraryConfiguration {
     /// per-slot frame buffer = 8 KB) — Step 8 may revise after
     /// `MarketDataLatencyIT` reports.
     ///
-    /// The `bridge` parameter is `@Lazy` because the wiring graph is
-    /// cyclic — dispatcher → writer-pool → bridge → dispatcher — and
-    /// the bridge is the right place to break the cycle since the
-    /// writer-pool only reaches into the bridge at send-time (via the
-    /// captured resolver lambda), not construction-time.
+    /// The `bridge` parameter is an [ObjectProvider] because the wiring
+    /// graph is cyclic — dispatcher → writer-pool → bridge → dispatcher —
+    /// and `MdFixAcceptorBridge` is `final`, so Spring's CGLIB-based
+    /// `@Lazy` proxy can't subclass it. The writer-pool only reaches
+    /// into the bridge at send-time (via the captured resolver lambda),
+    /// not construction-time, so `ObjectProvider.getObject()` defers the
+    /// actual lookup until the cycle is broken.
     ///
-    /// @param bridge  the F-038 acceptor bridge (supplies the
-    ///                `F-038 Session → Artio Session` resolver lazily)
-    /// @param metrics the metrics holder
+    /// @param bridgeProvider  the F-038 acceptor bridge provider
+    /// @param metrics         the metrics holder
     /// @return the writer pool (not yet started — the acceptor starts it)
     @Bean
     public MdArtioFixWriterPool mdArtioFixWriterPool(
-            final @Lazy MdFixAcceptorBridge bridge,
+            final ObjectProvider<MdFixAcceptorBridge> bridgeProvider,
             final MdFixMetrics metrics) {
         return MdArtioFixWriterPool.create(
                 /*writerCount=*/ 1,
                 /*queueCapacity=*/ 1024,
                 /*poolCapacity=*/ 1024,
-                sub -> bridge.artioSessionResolver().resolve(sub),
+                sub -> bridgeProvider.getObject().artioSessionResolver().resolve(sub),
                 metrics,
                 /*bodyBufferCapacity=*/ 8192);
     }

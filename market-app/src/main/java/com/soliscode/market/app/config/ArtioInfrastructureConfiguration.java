@@ -112,6 +112,13 @@ public class ArtioInfrastructureConfiguration {
                 // which otherwise fails fast on missing Archive context.
                 .logInboundMessages(false)
                 .logOutboundMessages(false)
+                // T-0121: Artio requires a default FIX dictionary on the
+                // classpath when no per-session dictionary is supplied;
+                // `artio-session-codecs` ships `FixDictionaryImpl` for FIX
+                // 4.4. Asking the engine to look it up at boot avoids the
+                // `No FIX Dictionary specified` failure during context
+                // refresh.
+                .lookupDefaultAcceptorfixDictionary(true)
                 .printStartupWarnings(false);
 
         // T-0121: when the market-data Artio path is enabled, bind the

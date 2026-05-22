@@ -245,6 +245,18 @@
                 <artifactId>artio-codecs</artifactId>
                 <version>${artio.version}</version>
             </dependency>
+            <!-- T-0121: artio-session-codecs provides the generated FIX 4.4
+                 codecs (notably `FixDictionaryImpl`) that Artio's engine
+                 looks up at `EngineConfiguration.conclude()` time when
+                 `lookupDefaultAcceptorfixDictionary=true`. Without this
+                 jar on the runtime classpath the engine fails to boot
+                 with `No FIX Dictionary specified and default found on
+                 the classpath`. -->
+            <dependency>
+                <groupId>uk.co.real-logic</groupId>
+                <artifactId>artio-session-codecs</artifactId>
+                <version>${artio.version}</version>
+            </dependency>
             <dependency>
                 <groupId>uk.co.real-logic</groupId>
                 <artifactId>artio-system-tests</artifactId>
