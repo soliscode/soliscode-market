@@ -76,6 +76,22 @@ market:
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA
+      # T-0126 sub-scope A — additional MD CompIDs for the subscriber-count
+      # scaling axis in `MarketDataThroughputTopologyBRelayIT`. Other
+      # Topology B-Relay tests use BMDCLIENT1 only; BMDCLIENT2 / 3 / 4 are
+      # spawned only during the throughput IT's scaling run.
+      - target-comp-id: BMDCLIENT2
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      - target-comp-id: BMDCLIENT3
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      - target-comp-id: BMDCLIENT4
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
   session:
     store-type: MEMORY
     reference-price:

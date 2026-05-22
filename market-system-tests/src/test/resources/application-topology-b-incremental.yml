@@ -44,5 +44,22 @@ market:
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA
+      # T-0126 sub-scope A — additional MD CompIDs for the subscriber-count
+      # scaling axis in `MarketDataThroughputTopologyBIT` (persistence-only
+      # Topology B). Other Topology B tests use MDIBCLIENT1 only;
+      # MDIBCLIENT2 / 3 / 4 are spawned only during the throughput IT's
+      # scaling run.
+      - target-comp-id: MDIBCLIENT2
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      - target-comp-id: MDIBCLIENT3
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      - target-comp-id: MDIBCLIENT4
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
   drop-copy:
     enabled: false
