@@ -69,7 +69,7 @@ Key files:
 
 ## Task Tracking
 
-All outstanding work lives in [`BOARD.md`](BOARD.md) at the repo root. It is the single source of truth for what needs to be done, what is in flight, and what is blocked. Completed tasks are archived in [`BOARD-DONE.md`](BOARD-DONE.md) (see below).
+All outstanding work lives in [`BOARD.md`](BOARD.md) at the repo root. It is the single source of truth for what needs to be done, what is in flight, and what is blocked. Completed tasks are archived in [`BOARD-DONE.md`](BOARD-DONE.md) (see below); per-session reconcile-history paragraphs are appended to [`BOARD-CHANGELOG.md`](BOARD-CHANGELOG.md) (newest at the top) so `BOARD.md` itself stays scannable.
 
 ### Structure
 
@@ -101,6 +101,7 @@ updated: YYYY-MM-DD
 1. **Starting work** — create a git branch for the task (see "Git branching per task" below); move the task block from `## Planned` to `## In Progress` in `BOARD.md`; update the `updated:` date.
 2. **Finishing work** — **append** the block at the top of `BOARD-DONE.md`'s `## Done` section (newest completion first); tick every acceptance-criteria checkbox (`- [x]`); update `updated:`; remove the block from `BOARD.md`.
 3. **Dependency reconciliation** — after appending a task to `BOARD-DONE.md`, scan `BOARD.md`'s `## Blocked` for tasks whose entire `blocked-by:` list is now in `BOARD-DONE.md` and promote them to `## Planned` in `BOARD.md`.
+4. **Reconcile-history paragraph** — prepend a single paragraph to [`BOARD-CHANGELOG.md`](BOARD-CHANGELOG.md) (newest at the top) summarising the move: which tasks closed / promoted / filed, which `blocked-by` chains shrunk, gates green, branch name, anything that future-you would want to recover at a glance. Lead the paragraph with `Last reconciled: <YYYY-MM-DD> — Nth pass: ...` (and demote the previous file-top entry's prefix to `Previous reconcile:` if you want the newest-at-top ordering to read fluently — or just leave prior prefixes alone since they're historical). Do **not** add reconcile paragraphs to `BOARD.md`.
 
 ### Git branching per task
 
