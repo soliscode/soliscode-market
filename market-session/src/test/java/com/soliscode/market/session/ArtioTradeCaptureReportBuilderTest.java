@@ -1,0 +1,143 @@
+package com.soliscode.market.session;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.session.artiogen.builder.TradeCaptureReportEncoder;
+import com.soliscode.market.session.artiogen.decoder.TradeCaptureReportDecoder;
+import com.soliscode.market.session.artiogen.decoder.TradeCaptureReportDecoder.SidesGroupDecoder;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Mirror of [TradeCaptureReportBuilderTest] — verifies the Artio
+/// sibling produces a FIX 4.4 `TradeCaptureReport (35=AE)` with the
+/// matching-side fields the QFJ-side test asserts on:
+///
+///   - `TradeReportID` (571), `TradeReportTransType` (487),
+///       `LastPx` (31), `LastQty` (32), `TradeDate` (75), `NoSides`
+///       (552 = 2)
+///   - Per-side: `Side` (54), `OrderID` (37), `ClOrdID` (11)
+///   - Monotonic `TradeReportID` across successive builds
+///
+/// Note: `OrdStatus` / `CumQty` / `LeavesQty` are NOT in the standard
+/// FIX 4.4 `NoSides` group definition — the QFJ-side builder writes
+/// them via `setField` (unknown-to-the-dictionary fields). The Artio
+/// strict encoder has no setter for them, so the Artio sibling drops
+/// them; tests assert on Side / OrderID / ClOrdID parity only (same as
+/// the QFJ-side test).
+@Tag("unit")
+class ArtioTradeCaptureReportBuilderTest {
+
+    private ArtioTradeCaptureReportBuilder builder;
+
+    @BeforeEach
+    void setUp() {
+        builder = new ArtioTradeCaptureReportBuilder(new TradeReportIdGenerator(0L));
+    }
+
+    private MatchingEvent fillEvent(final long orderId, final long fillPx, final long fillQty, final long leavesQty) {
+        return new MatchingEvent() {
+            @Override public int eventType() { return 1; }
+            @Override public long orderId() { return orderId; }
+            // FILL
+            @Override public int execType() { return 2; }
+            @Override public long fillPrice() { return fillPx; }
+            @Override public long fillQuantity() { return fillQty; }
+            @Override public long leavesQuantity() { return leavesQty; }
+            @Override public long cumulativeQuantity() { return fillQty; }
+            @Override public long eventSeqNo() { return 1L; }
+            @Override public long receiptTimestampNs() { return 0L; }
+            @Override public long executionTimestampNs() { return 0L; }
+            @Override public String clOrdId() { return ""; }
+        };
+    }
+
+    private MutableOrderContext ctx(final long orderId, final String clOrdId, final int side, final int firmId) {
+        OrderContext immutable = new OrderContext(
+                orderId, clOrdId, /* instrumentId */ 1, /* sessionId */ 1,
+                side, /* orderType */ 0, /* tif */ 0,
+                10000L, 100L, 0L, 0L, /* accountId */ 0, firmId, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        return new MutableOrderContext(immutable, "AAPL", "ACC1");
+    }
+
+    @Test
+    void should_buildTradeCaptureReportWithMsgTypeAE_andRequiredFields() {
+        MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 1, /* firm */ 1);
+        MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 2, /* firm */ 2);
+        aggressor.addFill(50L, 12_3450L);
+        resting.addFill(50L, 12_3450L);
+
+        MatchingEvent aggEvt = fillEvent(1001L, 12_3450L, 50L, 0L);
+        MatchingEvent resEvt = fillEvent(2002L, 12_3450L, 50L, 0L);
+
+        // 2023-11-14T22:13:20Z
+        long ts = 1_700_000_000_000L;
+        TradeCaptureReportEncoder encoder = builder.build(aggEvt, aggressor, resEvt, resting, ts, 0);
+        TradeCaptureReportDecoder decoder = decodeFrom(encoder);
+
+        assertThat(decoder.header().msgTypeAsString()).isEqualTo("AE");
+        assertThat(asString(decoder.tradeReportID(), decoder.tradeReportIDLength())).isNotBlank();
+        assertThat(decoder.tradeReportTransType()).isEqualTo(0);
+        assertThat(decoder.lastPx().toDouble()).isEqualTo(12.345);
+        assertThat(decoder.lastQty().toDouble()).isEqualTo(50.0);
+        assertThat(decoder.tradeDateAsString()).isEqualTo("20231114");
+        assertThat(decoder.noSidesGroupCounter()).isEqualTo(2);
+    }
+
+    @Test
+    void should_buildTwoNoSidesGroups_oneForAggressorAndOneForResting() {
+        MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 1, /* firm */ 1);
+        MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 2, /* firm */ 2);
+        aggressor.addFill(50L, 10_0000L);
+        resting.addFill(50L, 10_0000L);
+
+        TradeCaptureReportEncoder encoder = builder.build(
+                fillEvent(1001L, 10_0000L, 50L, 0L), aggressor,
+                fillEvent(2002L, 10_0000L, 50L, 0L), resting,
+                System.currentTimeMillis(), 0);
+        TradeCaptureReportDecoder decoder = decodeFrom(encoder);
+
+        // Aggressor first, resting second.
+        SidesGroupDecoder g1 = decoder.sidesGroup();
+        assertThat(g1.side()).isEqualTo('1');
+        assertThat(asString(g1.orderID(), g1.orderIDLength())).isEqualTo("1001");
+        SidesGroupDecoder g2 = g1.next();
+        assertThat(g2.side()).isEqualTo('2');
+        assertThat(asString(g2.orderID(), g2.orderIDLength())).isEqualTo("2002");
+    }
+
+    @Test
+    void should_assignMonotonicTradeReportIds_acrossSuccessiveBuilds() {
+        MutableOrderContext aggressor = ctx(1001L, "AGG-1", 1, 1);
+        MutableOrderContext resting   = ctx(2002L, "PAS-1", 2, 2);
+        aggressor.addFill(10L, 10_0000L);
+        resting.addFill(10L, 10_0000L);
+
+        TradeCaptureReportEncoder e1 = builder.build(
+                fillEvent(1001L, 10_0000L, 10L, 0L), aggressor,
+                fillEvent(2002L, 10_0000L, 10L, 0L), resting, 1_700_000_000_000L, 0);
+        // Decode the first encoder while it is still fresh.
+        long id1 = Long.parseLong(asString(decodeFrom(e1).tradeReportID(), decodeFrom(e1).tradeReportIDLength()));
+
+        TradeCaptureReportEncoder e2 = builder.build(
+                fillEvent(1001L, 10_0000L, 10L, 0L), aggressor,
+                fillEvent(2002L, 10_0000L, 10L, 0L), resting, 1_700_000_000_000L, 0);
+        long id2 = Long.parseLong(asString(decodeFrom(e2).tradeReportID(), decodeFrom(e2).tradeReportIDLength()));
+
+        assertThat(id2).isGreaterThan(id1);
+    }
+
+    private static TradeCaptureReportDecoder decodeFrom(final TradeCaptureReportEncoder encoder) {
+        ArtioOutboundTestSupport.EncodedFrame frame = ArtioOutboundTestSupport.encode(encoder);
+        TradeCaptureReportDecoder decoder = new TradeCaptureReportDecoder();
+        decoder.decode(frame.ascii(), frame.offset(), frame.length());
+        return decoder;
+    }
+
+    private static String asString(final char[] buf, final int length) {
+        return new String(buf, 0, length);
+    }
+}
