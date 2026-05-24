@@ -70,6 +70,69 @@ Completed feature history is in git log and [`docs/tech-design/features/`](docs/
 
 ---
 
+### T-0132 Add ArtioFixTranslator sibling class
+
+id: T-0132
+feature: none (cross-cutting infrastructure)
+component: C-SESSION, C-APP
+tags: artio, fix-engine, migration, session, codec, translator, t-0128-sub-1, t-0123-sub-2
+blocked-by: []
+created: 2026-05-24
+updated: 2026-05-24
+
+**Origin.** First sub-task of the T-0128 decomposition. On 2026-05-24, T-0128's filed scope (~2,646 LoC production + ~3,140 LoC test mirror across 6 classes) was assessed as too large for one session at execution start; the user authorised the split per CLAUDE.md §"No unilateral decomposition". T-0132 isolates the `FIXTranslator` mirror — the largest single piece (1,618 LoC production + ~2,150 LoC tests across 7 sibling test files).
+
+**Scope**
+
+- Add `ArtioFixTranslator` to `market-session/src/main/java/com/soliscode/market/session/` as a package-private new-class sibling to `FIXTranslator` (per `docs/tech-design/artio-migration/session-coexistence-shim.md` §3.1).
+- Mirror all 8 `translate*` methods:
+  - `translateNewOrder` (35=D) — heaviest; OrdType derivation, TimeInForce normalisation, ExecInst handling, auction-window suspend logic, peg-price-type mapping.
+  - `translateCancel` (35=F).
+  - `translateCancelReplace` (35=G).
+  - `translateMassCancelRequest` (35=q) → `MassCancelRequestDescriptor`.
+  - `translateQuoteRequest` (35=R) → `RfqCommand`.
+  - `translateQuote` (35=S) → `RfqCommand`.
+  - `translateQuoteCancel` (35=Z) → `RfqCommand`.
+  - `translateQuoteResponse` (35=AJ) → `RfqCommand`.
+- Mirror the static helpers (`parseFixOrdType`, `deriveOrderType`, `toFixedPoint`, `mapPegPriceType`, `mapAuctionOrdTypeAndTifToInternal`, …) — pure functions reused by the translate methods.
+- Mirror the `RejectionCallback` interface usage — Artio side uses the same interface.
+- Mirror the `buildCancel` and `clearRfqMapping` public helpers.
+- Add mirror test classes under `market-session/src/test/java/.../`:
+  - `ArtioFixTranslatorNewOrderTest` (mirror of `FIXTranslatorNewOrderTest`, ~335 LoC).
+  - `ArtioFixTranslatorCancelReplaceTest` (~322 LoC).
+  - `ArtioFixTranslatorExecInstTest` (~422 LoC).
+  - `ArtioFixTranslatorMassCancelTest` (~139 LoC).
+  - `ArtioFixTranslatorRfqTest` (~330 LoC).
+  - `ArtioFixTranslatorAuctionTifTest` (~278 LoC).
+  - `ArtioFixTranslatorSuspendTest` (~274 LoC).
+- The mirror tests exercise the same scenarios, swapping the test-input construction from `quickfix.Message` → Artio decoders fed with byte buffers (use the `quickfix.fix44.*` message-builder helpers to *produce* the bytes, then feed those bytes into the Artio decoder — keeps the test scenario coverage 1:1).
+
+**Acceptance**
+
+- [ ] `ArtioFixTranslator` ships as a package-private sibling class to `FIXTranslator`; same package, same javadoc style; no Spring annotations.
+- [ ] All 7 mirror test classes ship and pass; each scenario in the QFJ-side test has a matching scenario in the Artio-side test.
+- [ ] No production wiring changes at acceptor / session level — `MarketAcceptor` continues to inject the QFJ `FIXTranslator`.
+- [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules.
+- [ ] `mvn test` green across all 18 modules.
+
+**Out of scope**
+
+- Outbound builders (`ExecutionReportBuilder`, `TradeCaptureReportBuilder`, `KillSwitchNotifier`) and SecurityStatus pair — T-0133.
+- Acceptor wiring — T-0129.
+
+**Estimate**
+
+~2–3 sessions.
+
+**Related**
+
+- T-0128 (umbrella, Blocked on this + T-0133): the parent decomposition.
+- T-0123 (grand-umbrella, Blocked).
+- T-0127 (Done): `session-coexistence-shim.md` defines the sibling-class pattern.
+- T-0133 (Blocked on this): sibling task for the outbound builders + SecurityStatus pair.
+
+---
+
 ### T-0018 RFS (Request for Stream) market model — design and feature definition
 
 id: T-0018
@@ -208,69 +271,6 @@ Implementation is a follow-on task, blocked on completed and reviewed design doc
 ---
 
 ## Planned
-
----
-
-### T-0132 Add ArtioFixTranslator sibling class
-
-id: T-0132
-feature: none (cross-cutting infrastructure)
-component: C-SESSION, C-APP
-tags: artio, fix-engine, migration, session, codec, translator, t-0128-sub-1, t-0123-sub-2
-blocked-by: []
-created: 2026-05-24
-updated: 2026-05-24
-
-**Origin.** First sub-task of the T-0128 decomposition. On 2026-05-24, T-0128's filed scope (~2,646 LoC production + ~3,140 LoC test mirror across 6 classes) was assessed as too large for one session at execution start; the user authorised the split per CLAUDE.md §"No unilateral decomposition". T-0132 isolates the `FIXTranslator` mirror — the largest single piece (1,618 LoC production + ~2,150 LoC tests across 7 sibling test files).
-
-**Scope**
-
-- Add `ArtioFixTranslator` to `market-session/src/main/java/com/soliscode/market/session/` as a package-private new-class sibling to `FIXTranslator` (per `docs/tech-design/artio-migration/session-coexistence-shim.md` §3.1).
-- Mirror all 8 `translate*` methods:
-  - `translateNewOrder` (35=D) — heaviest; OrdType derivation, TimeInForce normalisation, ExecInst handling, auction-window suspend logic, peg-price-type mapping.
-  - `translateCancel` (35=F).
-  - `translateCancelReplace` (35=G).
-  - `translateMassCancelRequest` (35=q) → `MassCancelRequestDescriptor`.
-  - `translateQuoteRequest` (35=R) → `RfqCommand`.
-  - `translateQuote` (35=S) → `RfqCommand`.
-  - `translateQuoteCancel` (35=Z) → `RfqCommand`.
-  - `translateQuoteResponse` (35=AJ) → `RfqCommand`.
-- Mirror the static helpers (`parseFixOrdType`, `deriveOrderType`, `toFixedPoint`, `mapPegPriceType`, `mapAuctionOrdTypeAndTifToInternal`, …) — pure functions reused by the translate methods.
-- Mirror the `RejectionCallback` interface usage — Artio side uses the same interface.
-- Mirror the `buildCancel` and `clearRfqMapping` public helpers.
-- Add mirror test classes under `market-session/src/test/java/.../`:
-  - `ArtioFixTranslatorNewOrderTest` (mirror of `FIXTranslatorNewOrderTest`, ~335 LoC).
-  - `ArtioFixTranslatorCancelReplaceTest` (~322 LoC).
-  - `ArtioFixTranslatorExecInstTest` (~422 LoC).
-  - `ArtioFixTranslatorMassCancelTest` (~139 LoC).
-  - `ArtioFixTranslatorRfqTest` (~330 LoC).
-  - `ArtioFixTranslatorAuctionTifTest` (~278 LoC).
-  - `ArtioFixTranslatorSuspendTest` (~274 LoC).
-- The mirror tests exercise the same scenarios, swapping the test-input construction from `quickfix.Message` → Artio decoders fed with byte buffers (use the `quickfix.fix44.*` message-builder helpers to *produce* the bytes, then feed those bytes into the Artio decoder — keeps the test scenario coverage 1:1).
-
-**Acceptance**
-
-- [ ] `ArtioFixTranslator` ships as a package-private sibling class to `FIXTranslator`; same package, same javadoc style; no Spring annotations.
-- [ ] All 7 mirror test classes ship and pass; each scenario in the QFJ-side test has a matching scenario in the Artio-side test.
-- [ ] No production wiring changes at acceptor / session level — `MarketAcceptor` continues to inject the QFJ `FIXTranslator`.
-- [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules.
-- [ ] `mvn test` green across all 18 modules.
-
-**Out of scope**
-
-- Outbound builders (`ExecutionReportBuilder`, `TradeCaptureReportBuilder`, `KillSwitchNotifier`) and SecurityStatus pair — T-0133.
-- Acceptor wiring — T-0129.
-
-**Estimate**
-
-~2–3 sessions.
-
-**Related**
-
-- T-0128 (umbrella, Blocked on this + T-0133): the parent decomposition.
-- T-0123 (grand-umbrella, Blocked).
-- T-0127 (Done): `session-coexistence-shim.md` defines the sibling-class pattern.
-- T-0133 (Blocked on this): sibling task for the outbound builders + SecurityStatus pair.
 
 ---
 
