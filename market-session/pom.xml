@@ -82,6 +82,16 @@
             <groupId>org.quickfixj</groupId>
             <artifactId>quickfixj-messages-fix44</artifactId>
         </dependency>
+        <!-- T-0132: Artio codecs for the inbound-decoder path used by
+             `ArtioFixTranslator` (sibling to the QFJ-based `FIXTranslator`).
+             Only the `OtfParser` + `OtfMessageAcceptor` types from
+             `artio-codecs` are needed at this stage; `artio-core` (engine +
+             library) lands in `market-app` per ADR 032's layer plan and is
+             pulled in by T-0129 when the acceptor wiring flips. -->
+        <dependency>
+            <groupId>uk.co.real-logic</groupId>
+            <artifactId>artio-codecs</artifactId>
+        </dependency>
         <dependency>
             <groupId>net.openhft</groupId>
             <artifactId>chronicle-queue</artifactId>

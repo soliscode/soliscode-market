@@ -8,6 +8,59 @@ Dependency reconciliation (per CLAUDE.md §"How to work a task"): after appendin
 
 ## Done
 
+### T-0132 Add ArtioFixTranslator sibling class
+
+id: T-0132
+feature: none (cross-cutting infrastructure)
+component: C-SESSION, C-APP
+tags: artio, fix-engine, migration, session, codec, translator, t-0128-sub-1, t-0123-sub-2
+blocked-by: []
+created: 2026-05-24
+updated: 2026-05-24 (closed — ArtioFixTranslator sibling lands + 7 mirror test classes pass 64/64)
+
+**Outcome.** First sub-task of the T-0128 decomposition shipped end-to-end on branch `T-0132-artio-fix-translator`. The Artio-side inbound translator sibling to `FIXTranslator` is in place, exercised by full-mirror unit tests, with the QFJ-based `FIXTranslator` continuing to drive production wiring unchanged.
+
+**Production code added** (under `market-session/src/main/java/com/soliscode/market/session/`):
+
+- **`ArtioFixTranslator.java`** (~1,000 LoC) — package-private new-class sibling to `FIXTranslator`. All 8 `translate*` methods mirrored: `translateNewOrder` (35=D), `translateCancel` (35=F), `translateCancelReplace` (35=G), `translateMassCancelRequest` (35=q), `translateQuoteRequest` (35=R), `translateQuote` (35=S), `translateQuoteCancel` (35=Z), `translateQuoteResponse` (35=AJ). Same constructor variants (full / no-policy / no-mapper / convenience-permissive). Same `MassCancelRequestDescriptor` record + `buildCancel` + `clearRfqMapping` public helpers. Nested `MatchingCommandFactory` and `RejectionCallback` interfaces mirror `FIXTranslator`'s but with `(DirectBuffer, int offset, int length)` triplet parameters instead of `quickfix.Message`, and the `RejectionCallback` drops the `Message original` parameter that no future `ArtioSessionHandler` will hand back (per `docs/tech-design/artio-migration/test-support-coexistence.md` §3).
+- **`ArtioFixDecoders.java`** (~700 LoC) — package-private support class extracted from `ArtioFixTranslator` to satisfy the 2,000-line `FileLength` checkstyle cap. Holds the per-message `OtfMessageAcceptor` snapshot classes (`NewOrderAcceptor`, `CancelAcceptor`, `CancelReplaceAcceptor`, `MassCancelAcceptor`, `QuoteRequestAcceptor`, `QuoteAcceptor`, `QuoteCancelAcceptor`, `QuoteResponseAcceptor`), the `AbstractAcceptor` base, the FIX 4.4 tag constants used by the translator, and the parsing helpers (`parseOrdType` for legacy `'M'`/`'C'` handling, `parseDouble`, `toFixedPoint` with mantissa/scale rescaling to fixed-point × 10,000). Each acceptor follows the F-037 `MdSbeArtioFixControlPlaneAcceptor` pattern: byte-buffer fields for strings, primitive fields + `xxxSet` flags for optional numerics, `reset()` called before each parser run for reusability.
+
+**Dependency change**: `market-session/pom.xml` gains `uk.co.real-logic:artio-codecs` (compile scope) — only the `OtfParser` + `OtfMessageAcceptor` + `AsciiBuffer` + `DecimalFloat` types are pulled in; `artio-core` (engine + library) stays in `market-app` where T-0120 placed it. The session module's layer rule (no Spring) is preserved.
+
+**Tests added** (under `market-session/src/test/java/com/soliscode/market/session/`):
+
+- **`ArtioFixTranslatorTestSupport.java`** — `Frame toBuffer(quickfix.Message)` helper: serialises a QFJ-built `Message` via `msg.toString()`, wraps the bytes in an Agrona `UnsafeBuffer`, returns `(buffer, length)`. The serialised bytes include FIX 4.4 framing fields (8/9/35/10); the translator's per-message acceptors ignore tags outside their per-message switch so framing is harmless.
+- **`ArtioStubMatchingCommandFactory.java`** — parallel to the QFJ-side `StubMatchingCommandFactory`; returns `null` for all command types. Used by tests that exercise translator-only paths.
+- **Seven mirror test classes** — same scenario coverage as their QFJ-side siblings, only the translator type + buffer wrap change:
+  - `ArtioFixTranslatorNewOrderTest` (11 tests; happy path, unknown symbol, HandlInst, Stop+IOC/FOK, duplicate ClOrdID, buy/sell side mapping, cancel scenarios).
+  - `ArtioFixTranslatorCancelReplaceTest` (9 tests; valid replace, pending-replace flag, ClOrdID index, symbol mismatch, terminal/pending/unknown-orig rejections, side-change rejection, duplicate-ClOrdID).
+  - `ArtioFixTranslatorExecInstTest` (14 tests; catalog gate for unsupported flag, unrecognised flag, PDI buy/sell aggression rules, DNI/DNR cancel-replace constraints, all 3 cancel-replace policies (REJECT_ON_CHANGE / ALLOW_CHANGE / PRESERVE_ORIGINAL), default-policy behaviour).
+  - `ArtioFixTranslatorMassCancelTest` (5 tests; per-security scope with resolved/unknown instrumentId, cancel-all scope, missing-symbol reject, unsupported scope passthrough).
+  - `ArtioFixTranslatorRfqTest` (13 tests; QuoteRequest happy path + unknown symbol + side mapping, Quote happy + unknown QuoteReqID, QuoteCancel happy + unknown, QuoteResponse Hit/Lift + Counter + unknown, clearRfqMapping, numeric-echo-back resolution for dealers).
+  - `ArtioFixTranslatorAuctionTifTest` (8 tests; legacy `'M'`/`'C'` + modern `1`/`2` × OPG/CLO combinations → MOO/LOO/MOC/LOC, incoherent-pair reject, GTC pass-through).
+  - `ArtioFixTranslatorSuspendTest` (4 tests; SUSPEND parks order + fires `onOrderSuspended`, cancel-on-suspended fires `onSuspendedCancel`, cancel/replace-on-suspended rejects, non-suspend path doesn't fire callbacks).
+- **Total: 64 mirror tests across 7 classes, all green.**
+
+**Test fixture strategy**: each mirror test reuses the QFJ-side test's `buildXxx` helpers verbatim (same `quickfix.Message` constructions), then serialises to bytes via `Message.toString()` and feeds those bytes to the Artio translator. Same scenarios, same FIX wire bytes, only the decoder changes — which is exactly the parity property T-0128 cares about for T-0129 to safely flip production wiring.
+
+**Coexistence-shim disposition**: No production wiring changes. `MarketAcceptor` continues to inject the QFJ `FIXTranslator`; the Artio sibling lives as a package-private new-class sibling in the same package per `docs/tech-design/artio-migration/session-coexistence-shim.md` §3.1. Compile-time both classes coexist in `market-session`; runtime exactly one is wired.
+
+**Gates**: Full reactor `mvn install -DskipTests -Djacoco.check.skip=true` BUILD SUCCESS in 1:29 min across all 18 modules with Checkstyle + ErrorProne + NullAway green. Full reactor `mvn test` BUILD SUCCESS in 2:43 min — all module test suites pass including the 64 new Artio mirror tests.
+
+**Checkstyle restructuring noted**: initial ArtioFixTranslator landed at 2,115 LoC, tripping the `FileLength` cap (2,000-line limit). Extracted the per-message acceptors + parsing helpers into `ArtioFixDecoders.java` to bring the translator under the cap; this is the same logical split applied across multiple existing files in the repo. Final ArtioFixTranslator is ~1,000 LoC; ArtioFixDecoders is ~700 LoC.
+
+**T-0133 promotion.** T-0133 (Artio outbound builders + SecurityStatus pair) is the next sub-task in the T-0128 chain. Its only blocker was T-0132, now in BOARD-DONE — promoted Blocked → Planned. T-0128 umbrella's `blocked-by` updated from `[T-0132, T-0133]` to `[T-0133]`.
+
+**Acceptance**
+
+- [x] `ArtioFixTranslator` ships as a package-private sibling class to `FIXTranslator`; same package, same javadoc style; no Spring annotations.
+- [x] All 7 mirror test classes ship and pass; each scenario in the QFJ-side test has a matching scenario in the Artio-side test (64/64 mirror tests green).
+- [x] No production wiring changes at acceptor / session level — `MarketAcceptor` continues to inject the QFJ `FIXTranslator`.
+- [x] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules.
+- [x] `mvn test` green across all 18 modules.
+
+---
+
 ### T-0127 Artio TestKit spike + QFJ↔Artio session-layer coexistence-shim design
 
 id: T-0127
