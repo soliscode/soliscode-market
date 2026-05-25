@@ -309,10 +309,17 @@ public final class ArtioExecutionReportBuilder {
         }
         // PegOffsetValue (211) is in the FIX 4.4 dictionary via the
         // PegInstructions component. PegPriceType (1094) and
-        // PegLimitPrice (1096) are FIX 5.0 and dropped here — the
-        // QFJ-side writes them via unknown-field paths.
-        if (ctx.pegType() != PegType.NONE.wireValue() && ctx.pegOffset() != 0) {
-            encoder.pegInstructions().pegOffsetValue(ctx.pegOffset(), 0);
+        // PegLimitPrice (1096) are FIX 5.0 extensions added to our
+        // FIX44.xml dialect (T-0129 slice 4c2f) so the venue can echo
+        // peg state back to clients — matching QFJ-side behavior.
+        if (ctx.pegType() != PegType.NONE.wireValue()) {
+            encoder.pegPriceType(toFixPegPriceType(ctx.pegType(), ctx.side()));
+            if (ctx.pegOffset() != 0) {
+                encoder.pegInstructions().pegOffsetValue(ctx.pegOffset(), 0);
+            }
+            if (ctx.pegLimitPrice() != 0L) {
+                encoder.pegLimitPrice(ctx.pegLimitPrice(), PRICE_SCALE);
+            }
         }
     }
 
@@ -335,6 +342,20 @@ public final class ArtioExecutionReportBuilder {
     /// for Sell.
     private static char domainSideToFixSide(final int domainSide) {
         return domainSide == 0 ? '1' : '2';
+    }
+
+    /// Maps domain `PegType` + side to FIX `PegPriceType` (tag 1094).
+    /// Mirrors `ExecutionReportBuilder#toFixPegPriceType` so the
+    /// Artio-side ER carries the same enum values clients already
+    /// validate against.
+    private static int toFixPegPriceType(final byte pegType, final int side) {
+        return switch (PegType.fromWire(pegType)) {
+            case BID_PEG    -> 5;
+            case ASK_PEG    -> 4;
+            case MID_PEG    -> 2;
+            case MARKET_PEG -> side == 0 ? 4 : 5;
+            default         -> 0;
+        };
     }
 
     private static char domainToFixOrdType(final int domainType) {

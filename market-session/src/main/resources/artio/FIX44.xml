@@ -562,13 +562,13 @@
     <message name="QuoteStatusReport" msgtype="AI" msgcat="app">
       <field name="QuoteStatusReqID" required="N"/>
       <field name="QuoteReqID" required="N"/>
-      <field name="QuoteID" required="Y"/>
+      <field name="QuoteID" required="N"/>
       <field name="QuoteRespID" required="N"/>
       <field name="QuoteType" required="N"/>
       <component name="Parties" required="N"/>
       <field name="TradingSessionID" required="N"/>
       <field name="TradingSessionSubID" required="N"/>
-      <component name="Instrument" required="Y"/>
+      <component name="Instrument" required="N"/>
       <component name="FinancingDetails" required="N"/>
       <group name="NoUnderlyings" required="N">
         <component name="UnderlyingInstrument" required="N"/>
@@ -1311,6 +1311,11 @@
          echoes on execution reports. Standard FIX 4.4 tag (the QFJ
          side wrote it via the non-standard tag 1003 alias). -->
     <field name="TradeReportID" required="N"/>
+    <!-- T-0129 slice 4c2f: PegPriceType (1094) and PegLimitPrice (1096)
+         are FIX 5.0 fields the venue uses to echo peg state back to
+         clients. The QFJ side wrote them via setString(1094, ...). -->
+    <field name="PegPriceType" required="N"/>
+    <field name="PegLimitPrice" required="N"/>
     <field name="EndAccruedInterestAmt" required="N"/>
     <field name="StartCash" required="N"/>
     <field name="EndCash" required="N"/>
@@ -3672,7 +3677,7 @@
   </messages>
   <components>
     <component name="Instrument">
-      <field name="Symbol" required="Y"/>
+      <field name="Symbol" required="N"/>
       <field name="SymbolSfx" required="N"/>
       <field name="SecurityID" required="N"/>
       <field name="SecurityIDSource" required="N"/>
@@ -5888,6 +5893,8 @@
     </field>
     <field number="570" name="PreviouslyReported" type="BOOLEAN"/>
     <field number="571" name="TradeReportID" type="STRING"/>
+    <field number="1094" name="PegPriceType" type="INT"/>
+    <field number="1096" name="PegLimitPrice" type="PRICE"/>
     <field number="572" name="TradeReportRefID" type="STRING"/>
     <field number="573" name="MatchStatus" type="CHAR">
       <value enum="0" description="COMPARED_MATCHED_OR_AFFIRMED"/>
