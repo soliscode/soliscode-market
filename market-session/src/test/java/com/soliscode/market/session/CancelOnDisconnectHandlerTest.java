@@ -159,4 +159,30 @@ class CancelOnDisconnectHandlerTest {
         handler.onDisconnect(42, fixSessionId());
         assertThat(dispatchedCommands).isEmpty();
     }
+
+    // Artio overload: senderCompId / targetCompId form mirrors the
+    // SessionID-taking overload byte-for-byte.
+    @Test
+    void artioOverload_dispatchesCancelAll_when_codEnabledAndOpenOrders() {
+        registerSession(true);
+        addOpenOrder(1L, 42);
+        addOpenOrder(2L, 42);
+
+        handler.onDisconnect(42, "SENDER", "TARGET");
+
+        assertThat(dispatchedCommands).hasSize(1);
+        assertThat(dispatchedCommands.get(0).commandType()).isEqualTo(CommandType.CANCEL_ALL.wireValue());
+        assertThat(dispatchedCommands.get(0).sessionId()).isEqualTo(42);
+        assertThat(pendingCancelAllRegistry.contains("SENDER", "TARGET")).isTrue();
+    }
+
+    @Test
+    void artioOverload_noOp_when_codDisabled() {
+        registerSession(false);
+        addOpenOrder(1L, 42);
+
+        handler.onDisconnect(42, "SENDER", "TARGET");
+
+        assertThat(dispatchedCommands).isEmpty();
+    }
 }

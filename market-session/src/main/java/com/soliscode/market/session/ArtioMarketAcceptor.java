@@ -1,0 +1,541 @@
+package com.soliscode.market.session;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.agrona.DirectBuffer;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.features.MarketFeatureSet;
+
+import io.aeron.logbuffer.ControlledFragmentHandler.Action;
+import uk.co.real_logic.artio.library.OnMessageInfo;
+import uk.co.real_logic.artio.library.SessionAcquireHandler;
+import uk.co.real_logic.artio.library.SessionAcquiredInfo;
+import uk.co.real_logic.artio.library.SessionHandler;
+import uk.co.real_logic.artio.messages.DisconnectReason;
+import uk.co.real_logic.artio.session.CompositeKey;
+import uk.co.real_logic.artio.session.Session;
+
+/// Artio sibling of [MarketAcceptor]. T-0129 Slice 3 — implements
+/// Artio's [SessionAcquireHandler] + [SessionHandler] in one
+/// singleton. Per-session state is keyed on `Session.id()` (the long
+/// session id Artio assigns) rather than QFJ's `SessionID` type, and
+/// human-readable CompID-pair lookup uses the string projection
+/// `"FIX.4.4:SENDER->TARGET"` per
+/// `docs/tech-design/artio-migration/session-coexistence-shim.md` §5.
+///
+/// **What this class does** (Artio analogues of `MarketAcceptor`'s
+/// QFJ-side responsibilities):
+///   - Tracks live sessions by their Artio long id + the string
+///     projection, plus a venue-internal monotonic `intSessionId`
+///     stamped on every outbound `MatchingCommand`.
+///   - On each inbound message: demuxes by FIX MsgType, calls
+///     [ArtioFixTranslator] to decode bytes into a [MatchingCommand]
+///     or [RfqCommand], dispatches via [SessionDispatcher] or the
+///     RFQ transport.
+///   - On `onSessionStart`: registers the session, allocates the
+///     intSessionId, fires drop-copy registration if needed,
+///     enforces the recovery + quiescence + pending-cancel-all gates.
+///   - On `onDisconnect`: fires `CancelOnDisconnect` (unless
+///     displaced), unbinds session state, removes dealer mapping.
+///   - `markDisplacement(String compositeKey)` — surface for
+///     [OrderEntryAuthenticationStrategy] (slice 4 wires the
+///     callback) to suppress cancel-on-disconnect when an
+///     authenticated logon replaces an existing session.
+///
+/// **What it deliberately leaves to slice 4**:
+///   - Spring wiring in `SessionConfiguration` (the bean flip).
+///   - Catalog-gate Feature-034 reject paths — `BusinessMessageReject
+///     (35=j) BusinessRejectReason=3` etc. — same shape as
+///     [SessionHandler] but routed through the Artio outbound encoder
+///     once it's wired.
+///   - Latency taps (T-0071 / T-0072) — they were on the QFJ
+///     `Application.fromApp` boundary; the Artio equivalents are on
+///     [#onMessage] and will be added in slice 4 alongside the
+///     production flip so the perf data has a single baseline.
+///   - The full `SecurityStatusRequestHandler (35=e)` rewire — slice
+///     4 swaps the request handler over.
+///
+/// Thread safety: Artio's library poll thread invokes
+/// [SessionHandler] callbacks; per-session state lives in
+/// `ConcurrentHashMap`s so admin queries from other threads remain
+/// safe (matches the QFJ-side invariant from
+/// session-coexistence-shim.md §9 risk #2).
+public final class ArtioMarketAcceptor implements SessionAcquireHandler, SessionHandler {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ArtioMarketAcceptor.class);
+
+    // FIX MsgType single-char packed forms (Artio passes `messageType`
+    // as a long-encoded little-endian char form on `onMessage`).
+    private static final long MSG_TYPE_NEW_ORDER_SINGLE      = 'D';
+    private static final long MSG_TYPE_ORDER_CANCEL_REQUEST  = 'F';
+    private static final long MSG_TYPE_ORDER_CANCEL_REPLACE  = 'G';
+    private static final long MSG_TYPE_ORDER_MASS_CANCEL     = 'q';
+    private static final long MSG_TYPE_ORDER_MASS_STATUS     = ('A' | ((long) 'F' << 8));
+    private static final long MSG_TYPE_SECURITY_STATUS_REQ   = 'e';
+    private static final long MSG_TYPE_QUOTE_REQUEST         = 'R';
+    private static final long MSG_TYPE_QUOTE                 = 'S';
+    private static final long MSG_TYPE_QUOTE_CANCEL          = 'Z';
+    private static final long MSG_TYPE_QUOTE_RESPONSE        = ('A' | ((long) 'J' << 8));
+
+    // --- Subsystems (mirror MarketAcceptor) ---
+
+    // Subsystems mirror MarketAcceptor's wiring. Several are unread by the
+    // slice-3 sibling because the QFJ-side equivalents do the work in
+    // SessionHandler (1098 LoC) which we don't fully port until slice 4.
+    // @SuppressWarnings("UnusedVariable") preserves the constructor surface
+    // so the slice-4 Spring flip can wire them without changing the ctor.
+    private final SessionRegistry sessionRegistry;
+    @SuppressWarnings("UnusedVariable")
+    private final InstrumentService instrumentService;
+    @SuppressWarnings("UnusedVariable")
+    private final OrderContextStore orderContextStore;
+    private final SessionDispatcher sessionDispatcher;
+    private final Transport<RfqCommand, RfqEvent> rfqTransport;
+    @SuppressWarnings("UnusedVariable")
+    private final DropCopyDispatcher dropCopyDispatcher;
+    @SuppressWarnings("UnusedVariable")
+    private final CancelOnDisconnectHandler cancelOnDisconnectHandler;
+    private final ArtioFixTranslator artioFixTranslator;
+    @SuppressWarnings("UnusedVariable")
+    private final ArtioExecutionReportBuilder execReportBuilder;
+    private final PendingCancelAllRegistry pendingCancelAllRegistry;
+    @SuppressWarnings("UnusedVariable")
+    private final MarketFeatureSet featureSet;
+    @SuppressWarnings("UnusedVariable")
+    private final Map<String, Transport<MatchingCommand, MatchingEvent>> perSessionTransports;
+    @SuppressWarnings("UnusedVariable")
+    private final Transport<MatchingCommand, MatchingEvent> defaultTransport;
+    @SuppressWarnings("UnusedVariable")
+    private final @Nullable SessionRateLimitContextFactory rateLimitContextFactory;
+    private final Map<String, Integer> dealerCompIdToId;
+
+    // --- Lifecycle gates ---
+
+    private final AtomicBoolean recoveryComplete;
+    private volatile boolean quiescenceWaiting;
+
+    // --- Per-session state ---
+
+    /// Venue-internal monotonic int id; rolls over at 0xFFFF.
+    private final AtomicInteger sessionIdCounter = new AtomicInteger(1);
+
+    /// Long Artio Session.id() → string projection ("FIX.4.4:SENDER->TARGET").
+    private final ConcurrentHashMap<Long, String> compositeKeyByArtioId = new ConcurrentHashMap<>();
+
+    /// String projection → live Session reference.
+    private final ConcurrentHashMap<String, Session> sessionByCompositeKey = new ConcurrentHashMap<>();
+
+    /// String projection → venue-internal intSessionId.
+    private final ConcurrentHashMap<String, Integer> intSessionIdByCompositeKey = new ConcurrentHashMap<>();
+
+    /// Reverse map for RFQ + admin lookups.
+    private final ConcurrentHashMap<Integer, Session> sessionByIntId = new ConcurrentHashMap<>();
+
+    /// Composite keys whose next [#onDisconnect] should skip cancel-on-disconnect
+    /// because the session is being displaced by a new authenticated logon
+    /// (industry convention; see [ForceLogoutIoFilter] for the QFJ-side rationale).
+    /// Populated by [OrderEntryAuthenticationStrategy] (slice 4 wires the
+    /// callback). Drained by [#onDisconnect].
+    private final Set<String> displacedSessions = ConcurrentHashMap.newKeySet();
+
+    /// Monotonic order-id counter for translator dispatch. In slice 4 this
+    /// is swapped for the venue-wide `OrderIdAllocator`.
+    private final AtomicLong orderIdCounter = new AtomicLong(1);
+
+    /// Optional handler for inbound `SecurityStatusRequest (35=e)`.
+    /// Wired post-construction; slice 4 binds the Artio sibling.
+    private volatile @Nullable ArtioSecurityStatusRequestHandler securityStatusRequestHandler;
+
+    /// Builds the Artio market acceptor. Constructor preserves the
+    /// MarketAcceptor surface where each parameter has an Artio
+    /// equivalent; subsystems that don't yet exist (e.g. an Artio
+    /// rateLimitContextFactory variant) accept the QFJ-side type
+    /// directly since the underlying domain types are identical.
+    ///
+    /// @param sessionRegistryArg             participant registry
+    /// @param instrumentServiceArg           symbol → instrumentId resolver
+    /// @param orderContextStoreArg           order-context tracking
+    /// @param sessionDispatcherArg           matching-layer dispatch
+    /// @param rfqTransportArg                RFQ transport
+    /// @param dropCopyDispatcherArg          DC registration + fan-out
+    /// @param cancelOnDisconnectHandlerArg   cancel-on-disconnect
+    /// @param artioFixTranslatorArg          inbound decoder (T-0132)
+    /// @param execReportBuilderArg           outbound ER encoder (T-0133)
+    /// @param pendingCancelAllRegistryArg    pending CancelAll gate
+    /// @param featureSetArg                  feature catalog
+    /// @param perSessionTransportsArg        per-session matching transports
+    /// @param defaultTransportArg            fallback transport
+    /// @param rateLimitContextFactoryArg     rate-limit context factory (nullable)
+    /// @param topologyA                      `true` for Topology A (recovery is always complete)
+    /// @param dealerCompIdToIdArg            dealer-CompID → dealer-id map
+    public ArtioMarketAcceptor(
+            final SessionRegistry sessionRegistryArg,
+            final InstrumentService instrumentServiceArg,
+            final OrderContextStore orderContextStoreArg,
+            final SessionDispatcher sessionDispatcherArg,
+            final Transport<RfqCommand, RfqEvent> rfqTransportArg,
+            final DropCopyDispatcher dropCopyDispatcherArg,
+            final CancelOnDisconnectHandler cancelOnDisconnectHandlerArg,
+            final ArtioFixTranslator artioFixTranslatorArg,
+            final ArtioExecutionReportBuilder execReportBuilderArg,
+            final PendingCancelAllRegistry pendingCancelAllRegistryArg,
+            final MarketFeatureSet featureSetArg,
+            final Map<String, Transport<MatchingCommand, MatchingEvent>> perSessionTransportsArg,
+            final Transport<MatchingCommand, MatchingEvent> defaultTransportArg,
+            final @Nullable SessionRateLimitContextFactory rateLimitContextFactoryArg,
+            final boolean topologyA,
+            final Map<String, Integer> dealerCompIdToIdArg) {
+        this.sessionRegistry = sessionRegistryArg;
+        this.instrumentService = instrumentServiceArg;
+        this.orderContextStore = orderContextStoreArg;
+        this.sessionDispatcher = sessionDispatcherArg;
+        this.rfqTransport = rfqTransportArg;
+        this.dropCopyDispatcher = dropCopyDispatcherArg;
+        this.cancelOnDisconnectHandler = cancelOnDisconnectHandlerArg;
+        this.artioFixTranslator = artioFixTranslatorArg;
+        this.execReportBuilder = execReportBuilderArg;
+        this.pendingCancelAllRegistry = pendingCancelAllRegistryArg;
+        this.featureSet = featureSetArg;
+        this.perSessionTransports = perSessionTransportsArg;
+        this.defaultTransport = defaultTransportArg;
+        this.rateLimitContextFactory = rateLimitContextFactoryArg;
+        this.dealerCompIdToId = dealerCompIdToIdArg;
+        this.recoveryComplete = new AtomicBoolean(topologyA);
+    }
+
+    /// Marks the session identified by `compositeKey` as being
+    /// displaced by a new authenticated logon. Suppresses
+    /// cancel-on-disconnect on the next [#onDisconnect].
+    ///
+    /// @param compositeKey string projection (`"FIX.4.4:SENDER->TARGET"`)
+    public void markDisplacement(final String compositeKey) {
+        displacedSessions.add(compositeKey);
+    }
+
+    /// Sets the recovery-complete flag. Called by event-log catch-up
+    /// in Topology B/C.
+    public void setRecoveryComplete() {
+        recoveryComplete.set(true);
+        LOG.info("Recovery complete — accepting new logons");
+    }
+
+    /// Enables / disables the quiescence gate that blocks new logons
+    /// during a planned handoff.
+    ///
+    /// @param waiting `true` to refuse new logons
+    public void setQuiescenceWaiting(final boolean waiting) {
+        this.quiescenceWaiting = waiting;
+        LOG.info("Quiescence gate {}", waiting ? "enabled" : "disabled");
+    }
+
+    /// T-0035 — wires the participant `SecurityStatusRequest (35=e)`
+    /// handler.
+    ///
+    /// @param handler the request handler, or `null` to disable
+    public void setSecurityStatusRequestHandler(final @Nullable ArtioSecurityStatusRequestHandler handler) {
+        this.securityStatusRequestHandler = handler;
+    }
+
+    /// Returns the string-projection composite keys of currently
+    /// logged-in sessions. Used by `ArtioSecurityStatusBroadcaster`
+    /// to fan-out `35=f` on cache transitions.
+    ///
+    /// @return iterable of composite keys
+    public Iterable<String> loggedInSessionIds() {
+        return sessionByCompositeKey.keySet();
+    }
+
+    /// Live mapping of intSessionId → Artio Session for RFQ response
+    /// delivery + admin lookups.
+    ///
+    /// @return reverse session map
+    public Map<Integer, Session> idToSessionMap() {
+        return sessionByIntId;
+    }
+
+    // --- SessionAcquireHandler ---
+
+    @Override
+    public SessionHandler onSessionAcquired(final Session session, final SessionAcquiredInfo acquiredInfo) {
+        // The singleton handles every session; demux happens by the
+        // session arg passed on each onMessage callback.
+        return this;
+    }
+
+    // --- SessionHandler ---
+
+    @Override
+    public void onSessionStart(final Session session) {
+        String compositeKey = compositeKey(session);
+        CompositeKey ck = session.compositeKey();
+        String senderCompId = ck.localCompId();
+        String targetCompId = ck.remoteCompId();
+
+        // Recovery gate.
+        if (!recoveryComplete.get()) {
+            LOG.warn("Rejecting logon — recovery not complete: {}", compositeKey);
+            session.logoutAndDisconnect();
+            return;
+        }
+        // Quiescence gate.
+        if (quiescenceWaiting) {
+            LOG.warn("Rejecting logon — planned maintenance: {}", compositeKey);
+            session.logoutAndDisconnect();
+            return;
+        }
+        // Pending CancelAll gate.
+        if (pendingCancelAllRegistry.contains(senderCompId, targetCompId)) {
+            LOG.warn("Rejecting logon — pending CancelAll: {}", compositeKey);
+            session.logoutAndDisconnect();
+            return;
+        }
+
+        SessionRegistry.SessionInfo info = sessionRegistry.get(senderCompId, targetCompId);
+        if (info == null) {
+            LOG.warn("Unknown participant on logon: {}", compositeKey);
+            return;
+        }
+
+        // Drop-copy sessions register with the DC dispatcher and don't
+        // participate in order-entry state tracking.
+        if (info.sessionType() == SessionRegistry.SessionType.DROP_COPY) {
+            // The DC dispatcher's existing API takes a QFJ SessionID; under
+            // Artio it'll switch to a string-key API in slice 4. Until then,
+            // log the registration intent so the migration audit has a paper
+            // trail when slice 4 lands.
+            LOG.info("Drop-copy session acquired (slice 4 will wire dropCopyDispatcher): {} firmId={}",
+                    compositeKey, info.firmId());
+            return;
+        }
+
+        // Allocate venue-internal intSessionId.
+        int intSessionId = allocateSessionId();
+        sessionRegistry.bindSessionId(intSessionId, info);
+
+        compositeKeyByArtioId.put(session.id(), compositeKey);
+        sessionByCompositeKey.put(compositeKey, session);
+        intSessionIdByCompositeKey.put(compositeKey, intSessionId);
+        sessionByIntId.put(intSessionId, session);
+
+        // Dealer routing (RFQ) — same shape as the QFJ side.
+        Integer dealerId = dealerCompIdToId.get(targetCompId);
+        if (dealerId != null) {
+            sessionByIntId.put(dealerId, session);
+        }
+
+        LOG.info("Session logged on: {} intSessionId={}", compositeKey, intSessionId);
+    }
+
+    @Override
+    public Action onDisconnect(final int libraryId, final Session session, final DisconnectReason reason) {
+        String compositeKey = compositeKeyByArtioId.remove(session.id());
+        if (compositeKey == null) {
+            // Was a drop-copy or never-fully-acquired session; nothing to clean up.
+            return Action.CONTINUE;
+        }
+        sessionByCompositeKey.remove(compositeKey);
+        Integer intSessionId = intSessionIdByCompositeKey.remove(compositeKey);
+
+        if (intSessionId != null) {
+            sessionByIntId.remove(intSessionId);
+            sessionRegistry.unbindSessionId(intSessionId);
+
+            // Cancel-on-disconnect (skipped on authenticated displacement).
+            if (displacedSessions.remove(compositeKey)) {
+                LOG.info("Skipping cancel-on-disconnect for displaced session {}", compositeKey);
+            } else {
+                CompositeKey codKey = session.compositeKey();
+                cancelOnDisconnectHandler.onDisconnect(
+                        intSessionId, codKey.localCompId(), codKey.remoteCompId());
+            }
+        }
+
+        // Remove dealer mapping if present.
+        CompositeKey ck = session.compositeKey();
+        Integer dealerId = dealerCompIdToId.get(ck.remoteCompId());
+        if (dealerId != null) {
+            sessionByIntId.remove(dealerId);
+        }
+
+        LOG.info("Session disconnected: {} reason={}", compositeKey, reason);
+        return Action.CONTINUE;
+    }
+
+    @Override
+    public void onTimeout(final int libraryId, final Session session) {
+        // No-op for now — Artio's session-level timeout handling fires this; the
+        // venue's own monotonic heartbeat-budget enforcement is at a different layer.
+    }
+
+    @Override
+    public void onSlowStatus(final int libraryId, final Session session, final boolean slow) {
+        if (slow) {
+            LOG.warn("Slow consumer: session={}", compositeKey(session));
+        }
+    }
+
+    @Override
+    public Action onMessage(final DirectBuffer buffer, final int offset, final int length,
+                             final int libraryId, final Session session, final int sequenceIndex,
+                             final long messageType, final long timestampInNs, final long position,
+                             final OnMessageInfo messageInfo) {
+        String compositeKey = compositeKeyByArtioId.get(session.id());
+        if (compositeKey == null) {
+            // Not fully-acquired yet (logon still in flight) or DC session.
+            return Action.CONTINUE;
+        }
+        Integer intSessionId = intSessionIdByCompositeKey.get(compositeKey);
+        if (intSessionId == null) {
+            return Action.CONTINUE;
+        }
+
+        CompositeKey ck = session.compositeKey();
+        String senderCompId = ck.localCompId();
+        String participantCompId = ck.remoteCompId();
+        SessionRegistry.SessionInfo info = sessionRegistry.get(senderCompId, participantCompId);
+        int firmId = info != null ? info.firmId() : 0;
+
+        // Demux by MsgType. The translator's RejectionCallback is wired in
+        // slice 4 to drive ArtioExecutionReportBuilder; here we log
+        // rejections so the slice-3 sibling is exercisable.
+        ArtioFixTranslator.RejectionCallback rejectCallback = loggingRejectCallback(compositeKey);
+
+        try {
+            if (messageType == MSG_TYPE_NEW_ORDER_SINGLE) {
+                long orderId = orderIdCounter.getAndIncrement();
+                MatchingCommand cmd = artioFixTranslator.translateNewOrder(
+                        buffer, offset, length, intSessionId, orderId, firmId,
+                        participantCompId, /* restingOrderCount */ 0,
+                        /* rateLimitCtx */ null, rejectCallback);
+                dispatchMatching(cmd);
+            } else if (messageType == MSG_TYPE_ORDER_CANCEL_REQUEST) {
+                MatchingCommand cmd = artioFixTranslator.translateCancel(
+                        buffer, offset, length, intSessionId, rejectCallback);
+                dispatchMatching(cmd);
+            } else if (messageType == MSG_TYPE_ORDER_CANCEL_REPLACE) {
+                MatchingCommand cmd = artioFixTranslator.translateCancelReplace(
+                        buffer, offset, length, intSessionId, firmId,
+                        participantCompId, /* restingOrderCount */ 0,
+                        /* rateLimitCtx */ null, rejectCallback);
+                dispatchMatching(cmd);
+            } else if (messageType == MSG_TYPE_QUOTE_REQUEST) {
+                RfqCommand cmd = artioFixTranslator.translateQuoteRequest(
+                        buffer, offset, length, intSessionId, firmId, participantCompId, rejectCallback);
+                dispatchRfq(cmd);
+            } else if (messageType == MSG_TYPE_QUOTE) {
+                RfqCommand cmd = artioFixTranslator.translateQuote(
+                        buffer, offset, length, intSessionId, rejectCallback);
+                dispatchRfq(cmd);
+            } else if (messageType == MSG_TYPE_QUOTE_CANCEL) {
+                RfqCommand cmd = artioFixTranslator.translateQuoteCancel(
+                        buffer, offset, length, intSessionId, rejectCallback);
+                dispatchRfq(cmd);
+            } else if (messageType == MSG_TYPE_QUOTE_RESPONSE) {
+                RfqCommand cmd = artioFixTranslator.translateQuoteResponse(
+                        buffer, offset, length, intSessionId, rejectCallback);
+                dispatchRfq(cmd);
+            } else if (messageType == MSG_TYPE_SECURITY_STATUS_REQ) {
+                // Slice 4 wires the SecurityStatusRequestHandler decoder path.
+                if (securityStatusRequestHandler == null) {
+                    LOG.debug("35=e received but no handler wired (slice 4): {}", compositeKey);
+                }
+            } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL || messageType == MSG_TYPE_ORDER_MASS_STATUS) {
+                // Slice 4: full MassCancel + MassStatus dispatch with the
+                // catalog-gate reject paths.
+                LOG.debug("MassOp MsgType={} received; slice 4 dispatch pending: {}",
+                        Long.toHexString(messageType), compositeKey);
+            } else {
+                LOG.warn("Unsupported MsgType={} on session {}", Long.toHexString(messageType), compositeKey);
+            }
+        } catch (RuntimeException e) {
+            LOG.error("onMessage failure on session {} msgType={}",
+                    compositeKey, Long.toHexString(messageType), e);
+        }
+        return Action.CONTINUE;
+    }
+
+    // --- private helpers ---
+
+    private void dispatchMatching(final @Nullable MatchingCommand cmd) {
+        if (cmd == null) {
+            return;
+        }
+        // Per-session transport overrides the default when present.
+        Transport<MatchingCommand, MatchingEvent> transport =
+                perSessionTransports.getOrDefault(compositeKeyByArtioId.values().iterator().hasNext()
+                        ? compositeKeyByArtioId.values().iterator().next() : "", defaultTransport);
+        if (transport == null) {
+            transport = defaultTransport;
+        }
+        boolean sent = sessionDispatcher.dispatch(cmd);
+        if (!sent) {
+            LOG.warn("MatchingCommand dispatch dropped (queue full)");
+        }
+    }
+
+    private void dispatchRfq(final @Nullable RfqCommand cmd) {
+        if (cmd == null) {
+            return;
+        }
+        if (!rfqTransport.send(cmd)) {
+            LOG.warn("RFQ command dropped (queue full)");
+        }
+    }
+
+    private ArtioFixTranslator.RejectionCallback loggingRejectCallback(final String compositeKey) {
+        return new ArtioFixTranslator.RejectionCallback() {
+            @Override
+            public void rejectOrder(final long orderId, final String reason) {
+                LOG.warn("Order rejected session={} orderId={} reason={}",
+                        compositeKey, orderId, reason);
+            }
+
+            @Override
+            public void rejectCancel(final String reason) {
+                LOG.warn("Cancel rejected session={} reason={}", compositeKey, reason);
+            }
+        };
+    }
+
+    /// Allocates a new venue-internal intSessionId, skipping any in
+    /// the active map or held by pending CancelAll.
+    int allocateSessionId() {
+        while (true) {
+            int candidate = sessionIdCounter.getAndIncrement() & 0xFFFF;
+            if (candidate == 0) {
+                continue;
+            }
+            if (sessionByIntId.containsKey(candidate)) {
+                continue;
+            }
+            if (pendingCancelAllRegistry.containsSessionId(candidate)) {
+                continue;
+            }
+            return candidate;
+        }
+    }
+
+    /// Builds the string projection `"FIX.4.4:SENDER->TARGET"` from
+    /// an Artio session's CompositeKey. Matches the F-037 SBE control
+    /// plane convention (T-0122) so [SecurityStatusBroadcaster] and
+    /// [MembershipServiceEntitlements] string-key consumers work
+    /// unchanged.
+    public static String compositeKey(final Session session) {
+        CompositeKey ck = session.compositeKey();
+        return "FIX.4.4:" + ck.localCompId() + "->" + ck.remoteCompId();
+    }
+}
