@@ -1,0 +1,382 @@
+package com.soliscode.market.session;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.PegType;
+import com.soliscode.market.api.features.ExecInstFlags;
+import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
+
+/// Artio sibling of [ExecutionReportBuilder] — builds
+/// `ExecutionReport (35=8)` messages without depending on QuickFIX/J.
+/// Package-private new-class sibling per
+/// `docs/tech-design/artio-migration/session-coexistence-shim.md` §3.1;
+/// no production bean wiring during T-0133 (the QFJ
+/// [ExecutionReportBuilder] remains the live builder until T-0129's
+/// acceptor flip).
+///
+/// **Output shape.** Each `build*` method returns a populated
+/// [ExecutionReportEncoder] ready for the future `ArtioSessionHandler`
+/// to serialise via [uk.co.real_logic.artio.session.Session#send].
+/// Returns `@Nullable` from [#build] on duplicate-event-filter rejects,
+/// matching the QFJ-side contract.
+///
+/// **Field set parity.** Mirrors [ExecutionReportBuilder] byte-for-byte
+/// for fields declared in the FIX 4.4 dictionary:
+///   - Standard fields: OrderID (37), ExecID (17), ExecType (150),
+///     OrdStatus (39), ClOrdID (11), OrigClOrdID (41), Symbol (55),
+///     Side (54), HandlInst (21), OrdType (40), OrderQty (38),
+///     Price (44), TimeInForce (59), StopPx (99), ExpireDate (432),
+///     TransactTime (60), CumQty (14), LeavesQty (151), LastPx (31),
+///     LastQty (32), AvgPx (6), Account (1), ExecInst (18), Text (58),
+///     ExecRefID (19), MassStatusReqID (584).
+///
+/// **Behavioural divergences from the QFJ-side (FIX 4.4 dictionary
+/// limits):**
+///   - Tag 1094 (PegPriceType) and 1096 (PegLimitPrice) were
+///     introduced in FIX 5.0 and are not in the FIX 4.4 dictionary;
+///     the Artio strict encoder has no setter for them. The QFJ-side
+///     writes them via `setString(1094, ...)` / `setDouble(1096, ...)`
+///     (unknown-to-the-dictionary fields). PegOffsetValue (211) is in
+///     FIX 4.4 via the `PegInstructions` component and IS set on the
+///     Artio side. T-0027/T-0030 may revisit when the peg path lands.
+///   - Tag 1003 (TradeReportID echoed on ER for bust/correct lookup)
+///     is non-standard FIX 4.4; QFJ writes it via `setString(1003, ...)`.
+///     The Artio sibling drops it; bust/correct lookup happens via
+///     ExecRefID (19) instead, which is in FIX 4.4.
+///
+/// Thread safety: session thread (T1) only — no synchronization.
+final class ArtioExecutionReportBuilder {
+
+    // SBE ExecType wire values (mirror com.soliscode.market.api.ExecType)
+    private static final int EXEC_NEW           = 0;
+    private static final int EXEC_PARTIAL_FILL  = 1;
+    private static final int EXEC_FILL          = 2;
+    private static final int EXEC_CANCELLED     = 3;
+    private static final int EXEC_REJECTED      = 4;
+    private static final int EXEC_REPLACE       = 5;
+    private static final int EXEC_EXPIRED       = 6;
+    private static final int EXEC_BUST_CANCEL   = 7;
+    private static final int EXEC_BUST_CORRECT  = 8;
+
+    // FIX 4.4 ExecType chars
+    private static final char FIX_EXEC_NEW            = '0';
+    private static final char FIX_EXEC_TRADE          = 'F';
+    private static final char FIX_EXEC_CANCELLED      = '4';
+    private static final char FIX_EXEC_REJECTED       = '8';
+    private static final char FIX_EXEC_REPLACE        = '5';
+    private static final char FIX_EXEC_EXPIRED        = 'C';
+    private static final char FIX_EXEC_TRADE_CANCEL   = 'H';
+    private static final char FIX_EXEC_TRADE_CORRECT  = 'G';
+    /// T-0045 — `ExecType=9 (Suspended)` for session-side parked orders.
+    private static final char FIX_EXEC_SUSPENDED      = '9';
+
+    // FIX 4.4 OrdStatus chars
+    private static final char FIX_ORDSTATUS_NEW           = '0';
+    private static final char FIX_ORDSTATUS_PARTIAL       = '1';
+    private static final char FIX_ORDSTATUS_FILLED        = '2';
+    private static final char FIX_ORDSTATUS_CANCELLED     = '4';
+    private static final char FIX_ORDSTATUS_REJECTED      = '8';
+    private static final char FIX_ORDSTATUS_REPLACED      = '5';
+    private static final char FIX_ORDSTATUS_EXPIRED       = 'C';
+    /// T-0045 — `OrdStatus=9 (Suspended)`.
+    private static final char FIX_ORDSTATUS_SUSPENDED     = '9';
+
+    // Fixed-point scale for price conversion (matches QFJ-side
+    // PRICE_SCALE = 10_000 → 4 decimal places).
+    private static final int PRICE_SCALE = 4;
+
+    private final ExecIdGenerator execIdGenerator;
+    private final DuplicateEventFilter duplicateEventFilter;
+    private final InstrumentService instrumentService;
+    private final LastTradePriceCache lastTradePriceCache;
+
+    // Per-session rate-limit context — set by the session handler at Logon.
+    private @Nullable SessionRateLimitContext sessionRateLimitCtx;
+
+    /// Creates a builder wired to the given session-layer components.
+    ///
+    /// @param execIdGeneratorArg     generator for assigning ExecID values
+    /// @param duplicateEventFilterArg filter for detecting duplicate events
+    /// @param instrumentServiceArg   registry for instrument lookups
+    /// @param lastTradePriceCacheArg cache for recording last trade prices
+    ArtioExecutionReportBuilder(
+            final ExecIdGenerator execIdGeneratorArg,
+            final DuplicateEventFilter duplicateEventFilterArg,
+            final InstrumentService instrumentServiceArg,
+            final LastTradePriceCache lastTradePriceCacheArg) {
+        this.execIdGenerator = execIdGeneratorArg;
+        this.duplicateEventFilter = duplicateEventFilterArg;
+        this.instrumentService = instrumentServiceArg;
+        this.lastTradePriceCache = lastTradePriceCacheArg;
+    }
+
+    /// Sets the per-session rate-limit context. Called by the session
+    /// handler at Logon.
+    ///
+    /// @param ctx the rate-limit context, or `null` to clear
+    void setSessionRateLimitCtx(final @Nullable SessionRateLimitContext ctx) {
+        this.sessionRateLimitCtx = ctx;
+    }
+
+    /// Builds an `ExecutionReport` from the given event + order
+    /// context. Returns `null` on duplicate-filter reject, matching the
+    /// QFJ-side contract.
+    ///
+    /// @param event   the matching event
+    /// @param ctx     the order context
+    /// @param shardId the matching shard that produced this event
+    /// @return populated encoder, or `null` for a duplicate event
+    @Nullable
+    ExecutionReportEncoder build(final MatchingEvent event, final MutableOrderContext ctx, final int shardId) {
+        if (!duplicateEventFilter.accept(event, shardId)) {
+            return null;
+        }
+
+        final int execType = event.execType();
+        final boolean isBustCancel  = execType == EXEC_BUST_CANCEL;
+        final boolean isBustCorrect = execType == EXEC_BUST_CORRECT;
+        final boolean isBustOrCorrect = isBustCancel || isBustCorrect;
+
+        // Update fill tracking (identical to QFJ-side).
+        if (event.fillQuantity() > 0) {
+            if (isBustCancel) {
+                ctx.reverseFill(event.fillQuantity(), event.fillPrice());
+            } else if (!isBustCorrect) {
+                ctx.addFill(event.fillQuantity(), event.fillPrice());
+                Instrument instCfg =
+                        instrumentService.findInstrument(ctx.instrumentId()).orElse(null);
+                if (instCfg != null) {
+                    lastTradePriceCache.updateClob(instCfg.id(), event.fillPrice());
+                }
+                if (sessionRateLimitCtx != null && sessionRateLimitCtx.otrMonitor() != null) {
+                    sessionRateLimitCtx.otrMonitor().recordTrade();
+                }
+            }
+        }
+
+        final boolean isResolution = execType == EXEC_FILL
+                || execType == EXEC_CANCELLED
+                || execType == EXEC_REJECTED
+                || execType == EXEC_REPLACE
+                || execType == EXEC_EXPIRED;
+        if (isResolution) {
+            ctx.setPendingReplace(false);
+        }
+
+        final long leavesQty = isBustOrCorrect ? ctx.leavesQty() : event.leavesQuantity();
+
+        ExecutionReportEncoder encoder = new ExecutionReportEncoder();
+        encoder.orderID(Long.toString(ctx.orderId()));
+        encoder.execID(execIdGenerator.next());
+        encoder.execType(mapExecType(execType));
+        encoder.ordStatus(deriveOrdStatus(execType, leavesQty, ctx.cumQty()));
+        encoder.clOrdID(ctx.clOrdId());
+        if (execType == EXEC_REPLACE && ctx.prevClOrdId() != null) {
+            encoder.origClOrdID(ctx.prevClOrdId());
+        }
+        if (isBustOrCorrect) {
+            encoder.execRefID(Long.toString(event.fillId()));
+        }
+        populateInstrumentAndOrderShape(encoder, ctx, leavesQty);
+
+        if (event.fillQuantity() > 0) {
+            encoder.lastPx(event.fillPrice(), PRICE_SCALE);
+            encoder.lastQty(event.fillQuantity(), 0);
+            encoder.avgPx(computeAvgPxFixed(ctx), PRICE_SCALE);
+            // TradeReportID (1003) is non-standard FIX 4.4 — dropped.
+        } else {
+            encoder.avgPx(0, PRICE_SCALE);
+        }
+
+        // T-0046: stamp the session-originated cancel text (e.g.
+        // "CINB: no longer at best") on the terminal ER ExecType=4.
+        if (execType == EXEC_CANCELLED && ctx.cancelText() != null) {
+            encoder.text(ctx.cancelText());
+            ctx.setCancelText(null);
+        }
+
+        return encoder;
+    }
+
+    /// Builds an `ExecutionReport ExecType=I (OrderStatus)` snapshot
+    /// from a live `MutableOrderContext` — the 35=AF (MassStatusRequest)
+    /// response path. Matches [ExecutionReportBuilder#buildOrderStatus]:
+    /// no mutation, no fill tracking, no duplicate filter.
+    ///
+    /// @param ctx             the live order context (`leavesQty > 0`)
+    /// @param massStatusReqId echoed `MassStatusReqID (584)` from the request
+    /// @return the populated encoder
+    ExecutionReportEncoder buildOrderStatus(final MutableOrderContext ctx, final String massStatusReqId) {
+        final long leavesQty = ctx.leavesQty();
+        final long cumQty = ctx.cumQty();
+
+        ExecutionReportEncoder encoder = new ExecutionReportEncoder();
+        encoder.orderID(Long.toString(ctx.orderId()));
+        encoder.execID(execIdGenerator.next());
+        encoder.execType('I');
+        encoder.ordStatus(ctx.isSuspended()
+                ? FIX_ORDSTATUS_SUSPENDED
+                : deriveOrderStatusForStatus(leavesQty, cumQty));
+        encoder.clOrdID(ctx.clOrdId());
+        populateInstrumentAndOrderShape(encoder, ctx, leavesQty);
+        encoder.avgPx(cumQty > 0 ? computeAvgPxFixed(ctx) : 0, PRICE_SCALE);
+        encoder.massStatusReqID(massStatusReqId);
+        return encoder;
+    }
+
+    /// T-0045 — Builds the `ExecutionReport ExecType=9 (Suspended)`
+    /// emitted when an inbound `35=D` carrying `ExecInst='S'` passes
+    /// pre-trade validation.
+    ///
+    /// @param ctx the freshly-stored, suspended order context
+    /// @return populated encoder carrying `ExecType=9`
+    ExecutionReportEncoder buildSuspended(final MutableOrderContext ctx) {
+        return buildSuspendedReport(ctx, FIX_EXEC_SUSPENDED, FIX_ORDSTATUS_SUSPENDED);
+    }
+
+    /// T-0045 — Builds the `ExecutionReport ExecType=4 (Cancelled)`
+    /// emitted when a participant cancels a suspended order.
+    ///
+    /// @param ctx the suspended order context being cancelled
+    /// @return populated encoder carrying `ExecType=4`
+    ExecutionReportEncoder buildSuspendedCancel(final MutableOrderContext ctx) {
+        return buildSuspendedReport(ctx, FIX_EXEC_CANCELLED, FIX_ORDSTATUS_CANCELLED);
+    }
+
+    private ExecutionReportEncoder buildSuspendedReport(final MutableOrderContext ctx,
+                                                         final char execType, final char ordStatus) {
+        final long leavesQty = ctx.leavesQty();
+        final long cumQty = ctx.cumQty();
+
+        ExecutionReportEncoder encoder = new ExecutionReportEncoder();
+        encoder.orderID(Long.toString(ctx.orderId()));
+        encoder.execID(execIdGenerator.next());
+        encoder.execType(execType);
+        encoder.ordStatus(ordStatus);
+        encoder.clOrdID(ctx.clOrdId());
+        // For cancel-of-suspended, LeavesQty is 0 (terminal).
+        populateInstrumentAndOrderShape(encoder, ctx,
+                execType == FIX_EXEC_CANCELLED ? 0L : leavesQty);
+        encoder.avgPx(cumQty > 0 ? computeAvgPxFixed(ctx) : 0, PRICE_SCALE);
+        return encoder;
+    }
+
+    /// Shared "all the order-shape fields" populator — Symbol, Side,
+    /// HandlInst, OrdType, OrderQty, Price, TimeInForce, StopPx,
+    /// ExpireDate, TransactTime, CumQty, LeavesQty, Account, ExecInst,
+    /// PegOffsetValue.
+    private static void populateInstrumentAndOrderShape(final ExecutionReportEncoder encoder,
+                                                        final MutableOrderContext ctx,
+                                                        final long leavesQty) {
+        encoder.instrument().symbol(ctx.symbol());
+        encoder.side((char) ('0' + ctx.side()));
+        encoder.handlInst('1');
+        encoder.ordType(domainToFixOrdType(ctx.orderType()));
+        encoder.orderQtyData().orderQty(ctx.quantity(), 0);
+        if (ctx.price() > 0) {
+            encoder.price(ctx.price(), PRICE_SCALE);
+        }
+        encoder.timeInForce((char) ('0' + ctx.timeInForce()));
+        if (ctx.stopPx() > 0) {
+            encoder.stopPx(ctx.stopPx(), PRICE_SCALE);
+        }
+        if (ctx.expireDate() != null) {
+            encoder.expireDate(ctx.expireDate().getBytes(StandardCharsets.US_ASCII));
+        }
+        encoder.transactTime(currentUtcTimestamp().getBytes(StandardCharsets.US_ASCII));
+        encoder.cumQty(ctx.cumQty(), 0);
+        encoder.leavesQty(leavesQty, 0);
+
+        if (ctx.account() != null && !ctx.account().isEmpty()) {
+            encoder.account(ctx.account());
+        }
+        if (ctx.execInst() != ExecInstFlags.NONE) {
+            encoder.execInst(ExecInstFlags.toFixString(ctx.execInst()));
+        }
+        // PegOffsetValue (211) is in the FIX 4.4 dictionary via the
+        // PegInstructions component. PegPriceType (1094) and
+        // PegLimitPrice (1096) are FIX 5.0 and dropped here — the
+        // QFJ-side writes them via unknown-field paths.
+        if (ctx.pegType() != PegType.NONE.wireValue() && ctx.pegOffset() != 0) {
+            encoder.pegInstructions().pegOffsetValue(ctx.pegOffset(), 0);
+        }
+    }
+
+    /// Derives `OrdStatus` for the 35=AF status snapshot from cumQty
+    /// / leavesQty.
+    private static char deriveOrderStatusForStatus(final long leavesQty, final long cumQty) {
+        if (cumQty == 0) {
+            return '0';
+        }
+        if (leavesQty > 0) {
+            return '1';
+        }
+        return '2';
+    }
+
+    private static char domainToFixOrdType(final int domainType) {
+        return switch (domainType) {
+            case 1  -> '1'; // Market
+            case 4  -> '3'; // Stop
+            case 5  -> '4'; // StopLimit
+            default -> '2'; // Limit, IOC, FOK
+        };
+    }
+
+    private static char mapExecType(final int sbeExecType) {
+        return switch (sbeExecType) {
+            case EXEC_NEW          -> FIX_EXEC_NEW;
+            case EXEC_PARTIAL_FILL -> FIX_EXEC_TRADE;
+            case EXEC_FILL         -> FIX_EXEC_TRADE;
+            case EXEC_CANCELLED    -> FIX_EXEC_CANCELLED;
+            case EXEC_REJECTED     -> FIX_EXEC_REJECTED;
+            case EXEC_REPLACE      -> FIX_EXEC_REPLACE;
+            case EXEC_EXPIRED      -> FIX_EXEC_EXPIRED;
+            case EXEC_BUST_CANCEL  -> FIX_EXEC_TRADE_CANCEL;
+            case EXEC_BUST_CORRECT -> FIX_EXEC_TRADE_CORRECT;
+            default                -> FIX_EXEC_NEW;
+        };
+    }
+
+    private static char deriveOrdStatus(final int execType, final long leavesQty, final long cumQty) {
+        return switch (execType) {
+            case EXEC_NEW          -> FIX_ORDSTATUS_NEW;
+            case EXEC_PARTIAL_FILL -> FIX_ORDSTATUS_PARTIAL;
+            case EXEC_FILL         -> FIX_ORDSTATUS_FILLED;
+            case EXEC_CANCELLED    -> FIX_ORDSTATUS_CANCELLED;
+            case EXEC_REJECTED     -> FIX_ORDSTATUS_REJECTED;
+            case EXEC_REPLACE      -> leavesQty > 0 ? FIX_ORDSTATUS_REPLACED : FIX_ORDSTATUS_FILLED;
+            case EXEC_EXPIRED      -> FIX_ORDSTATUS_EXPIRED;
+            case EXEC_BUST_CANCEL,
+                 EXEC_BUST_CORRECT -> leavesQty > 0 && cumQty > 0
+                                      ? FIX_ORDSTATUS_PARTIAL : FIX_ORDSTATUS_NEW;
+            default                -> FIX_ORDSTATUS_NEW;
+        };
+    }
+
+    private static long computeAvgPxFixed(final MutableOrderContext ctx) {
+        if (ctx.cumQty() == 0) {
+            return 0L;
+        }
+        return ctx.cumNotional() / ctx.cumQty();
+    }
+
+    /// Current wall-clock as FIX UTC timestamp ASCII
+    /// (`YYYYMMDD-HH:mm:ss.SSS`). Equivalent to the QFJ-side's
+    /// `LocalDateTime.now(ZoneOffset.UTC)` formatting.
+    private static String currentUtcTimestamp() {
+        LocalDateTime ldt = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC);
+        return String.format("%04d%02d%02d-%02d:%02d:%02d.%03d",
+                ldt.getYear(), ldt.getMonthValue(), ldt.getDayOfMonth(),
+                ldt.getHour(), ldt.getMinute(), ldt.getSecond(),
+                ldt.getNano() / 1_000_000);
+    }
+}

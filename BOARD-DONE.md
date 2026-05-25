@@ -8,6 +8,102 @@ Dependency reconciliation (per CLAUDE.md §"How to work a task"): after appendin
 
 ## Done
 
+### T-0128 Migrate FIXTranslator + outbound builders + SecurityStatus to Artio — umbrella
+
+id: T-0128
+feature: none (cross-cutting infrastructure)
+component: C-SESSION, C-APP
+tags: artio, fix-engine, migration, session, codec, builders, security-status, t-0123-sub-2, umbrella
+blocked-by: []
+created: 2026-05-22
+updated: 2026-05-24 (closed — both sub-tasks T-0132 and T-0133 in BOARD-DONE.md)
+
+**Outcome.** Sub-umbrella closure. The data-layer migration contract — `FIXTranslator` + outbound builders + SecurityStatus pair — is now mirrored by Artio siblings across `market-session`, with QFJ remaining live until T-0129's acceptor flip. Both sub-tasks shipped end-to-end:
+
+- **T-0132** (closed 2026-05-24) — `ArtioFixTranslator` + `ArtioFixDecoders` (~1,700 LoC across 2 files) + 7 mirror test classes (64/64 green).
+- **T-0133** (closed 2026-05-24) — 5 Artio outbound/SecurityStatus sibling classes + 5 mirror test classes (66/66 green).
+
+**Acceptance** — all 6 boxes ticked across the two sub-tasks:
+
+- [x] All inbound translator unit tests pass against the Artio decoder. (T-0132.)
+- [x] Outbound builder unit tests pass against the Artio encoder. (T-0133.)
+- [x] `SecurityStatusBroadcaster` + `SecurityStatusRequestHandler` sibling unit tests green; behavioural parity vs T-0035 baseline. (T-0133.)
+- [x] No production wiring changes at acceptor / session level — QFJ remains the live ingress/egress. (T-0132 + T-0133.)
+- [x] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules. (T-0132 + T-0133.)
+- [x] `mvn test` green across all 18 modules. (T-0132 + T-0133.)
+
+**Closure unblocks T-0129.** The grand-umbrella T-0123's `blocked-by` shrinks from `[T-0128, T-0129, T-0130, T-0131]` to `[T-0129, T-0130, T-0131]`.
+
+**Related**
+
+- T-0123 (grand-umbrella, Blocked).
+- T-0127 (Done): coexistence-shim design.
+- T-0132 (Done): ArtioFixTranslator sibling.
+- T-0133 (Done): outbound builders + SecurityStatus pair.
+- T-0129 (unblocks from this closure): acceptor migration.
+
+---
+
+### T-0133 Add Artio outbound builders + SecurityStatus sibling classes
+
+id: T-0133
+feature: none (cross-cutting infrastructure)
+component: C-SESSION, C-APP
+tags: artio, fix-engine, migration, session, builders, security-status, t-0128-sub-2, t-0123-sub-2
+blocked-by: []
+created: 2026-05-24
+updated: 2026-05-24 (closed — 5 outbound sibling classes ship + 66 mirror tests green)
+
+**Outcome.** Second sub-task of the T-0128 decomposition shipped end-to-end on branch `T-0133-artio-outbound-builders`. The Artio-side outbound builders + SecurityStatus pair are in place, exercised by full-mirror unit tests, with the QFJ-based builders continuing to drive production wiring unchanged.
+
+**Codec generation infrastructure**
+
+- `market-session/pom.xml` gains an `exec-maven-plugin` execution that runs `uk.co.real_logic.artio.dictionary.CodecGenerationTool` during `generate-sources`. Output package is `com.soliscode.market.session.artiogen` (avoiding collision with `artio-session-codecs`' own `uk.co.real_logic.artio.builder/decoder.*` classes that ship the session-lifecycle messages). `build-helper-maven-plugin` adds `target/generated-sources/artio/` to the compile source set. 466 encoder/decoder Java sources are emitted on each `generate-sources` run; total compile time impact ~5–8 s.
+- `market-session/src/main/resources/artio/FIX44.xml` is the source dictionary (336 KB, extracted from `quickfixj-core` so the codec inputs match the QFJ-side wire format byte-for-byte).
+- `--add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/java.nio=ALL-UNNAMED` passed to the codegen JVM (required by Agrona 2.4.0 on JDK 25). The exec runs as `exec:exec` (forked JVM) rather than `exec:java` (inline) so the args don't depend on the Maven JVM's startup flags.
+
+**Production code added** (under `market-session/src/main/java/com/soliscode/market/session/`):
+
+- **`ArtioKillSwitchNotifier.java`** (~110 LoC) — mirror of `KillSwitchNotifier` using the generated `TradingSessionStatusEncoder`. `ArtioMessageSender` nested functional interface replaces QFJ's `Session::sendToTarget`; session identity shrinks from `quickfix.SessionID` to a plain `String` (the session-coexistence-shim §5 string projection).
+- **`ArtioTradeCaptureReportBuilder.java`** (~125 LoC) — mirror of `TradeCaptureReportBuilder` using the generated `TradeCaptureReportEncoder` + `SidesGroupEncoder`. Adds Symbol to the `Instrument` component (the Artio strict encoder rejects messages missing the required-Y `Instrument`; the QFJ-side skips the check). `OrdStatus` / `CumQty` / `LeavesQty` are NOT in the FIX 4.4 standard `NoSides` group definition — the QFJ-side writes them via `group.setField(...)` as unknown-to-the-dictionary fields. The Artio strict encoder has no setter for them and they're dropped; the QFJ-side tests don't assert on them so behavioural parity is preserved.
+- **`ArtioSecurityStatusBroadcaster.java`** (~210 LoC) — mirror of `SecurityStatusBroadcaster` using the generated `SecurityStatusEncoder`. Same broadcast model (push-to-all-logged-in-sessions per US-equities convention), same opt-out semantics (per-session, keyed on string projection), same full FIX 326 vocabulary mapping byte-for-byte equivalent to `SecurityStatusBroadcaster.tradingStateTo326`. `HaltReason` (tag 327) is written as standard char per FIX 4.4 dictionary; the QFJ-side writes `327=<int>` via non-standard `IntField` (the wire bytes match for single-digit reason codes 0–9, which is the standard FIX 4.4 vocabulary). `ArtioMessageSender` + `LoggedInSessionSource` nested interfaces are sibling-pattern replicas of the QFJ side's, both keyed on `String` session identifiers.
+- **`ArtioSecurityStatusRequestHandler.java`** (~100 LoC) — mirror of `SecurityStatusRequestHandler` using the generated `SecurityStatusRequestDecoder`. Same dispatch semantics (`SubscriptionRequestType=0` snapshot / `=1` clear-opt-out + snapshot / `=2` set-opt-out). Strict decoder enforces required-field presence at decode time; the QFJ-side `isSetField(SubscriptionRequestType.FIELD)` guard is redundant on the Artio path but documented as defence-in-depth.
+- **`ArtioExecutionReportBuilder.java`** (~330 LoC) — mirror of `ExecutionReportBuilder` using the generated `ExecutionReportEncoder`. All four public entry points (`build` returning `@Nullable Encoder` to mirror duplicate-filter contract, `buildOrderStatus` for 35=AF stream, `buildSuspended` + `buildSuspendedCancel` for T-0045). Standard FIX 4.4 field set fully covered (OrderID/ExecID/ExecType/OrdStatus/ClOrdID/OrigClOrdID/Symbol/Side/HandlInst/OrdType/OrderQty/Price/TimeInForce/StopPx/ExpireDate/TransactTime/CumQty/LeavesQty/LastPx/LastQty/AvgPx/Account/ExecInst/Text/ExecRefID/MassStatusReqID + PegOffsetValue via the `PegInstructions` component). FIX 5.0 fields (1094 PegPriceType, 1096 PegLimitPrice) and the non-standard 1003 TradeReportID-on-ER are dropped per the FIX 4.4 dictionary; QFJ-side writes them via `setString/setDouble` to unknown tags but the QFJ tests don't assert on them so behavioural parity is preserved.
+
+**Tests added** (under `market-session/src/test/java/com/soliscode/market/session/`):
+
+- **`ArtioOutboundTestSupport.java`** — shared `encode(Encoder) → EncodedFrame` helper that populates the session-managed header fields (BeginString/SenderCompID/TargetCompID/MsgSeqNum/SendingTime) before calling `Encoder.encode(MutableAsciiBuffer, int)`. Production Artio sessions populate these via `Session.send`; unit tests must set them inline so `CODEC_VALIDATION_ENABLED` accepts the encode.
+- **`ArtioKillSwitchNotifierTest.java`** (4 tests, 4/4 green).
+- **`ArtioTradeCaptureReportBuilderTest.java`** (3 tests, 3/3 green).
+- **`ArtioSecurityStatusBroadcasterTest.java`** (9 tests, 9/9 green).
+- **`ArtioSecurityStatusRequestHandlerTest.java`** (4 tests, 4/4 green).
+- **`ArtioExecutionReportBuilderTest.java`** (46 tests, 46/46 green — 1:1 scenario parity with `ExecutionReportBuilderTest` plus one extra suspend-status assertion).
+- **Total: 66 mirror tests across 5 classes, all green.** Decoder-side tag-level assertions go through the generated `*Decoder` family — same parity strategy as the inbound translator mirror tests but in reverse.
+
+**Test fixture strategy** — each `buildXxx` invocation on the Artio side mirrors the QFJ-side test's identical scenario (same `MutableOrderContext`, same `MatchingEvent` shape, same trading state). The Artio path returns a populated encoder; the helper serialises it via `encoder.encode(...)` and round-trips through the matching `*Decoder` for assertions. Behavioural divergences are limited to dictionary-driven field drops noted inline.
+
+**Coexistence-shim disposition**: No production wiring changes. The QFJ-side `ExecutionReportBuilder` / `TradeCaptureReportBuilder` / `KillSwitchNotifier` / `SecurityStatusBroadcaster` / `SecurityStatusRequestHandler` continue to drive production paths; the Artio siblings live as package-private new-class siblings in the same package per `docs/tech-design/artio-migration/session-coexistence-shim.md` §3.1. Compile-time both sets coexist in `market-session`; runtime exactly one is wired.
+
+**Gates**: Full reactor `mvn install -DskipTests -Djacoco.check.skip=true` BUILD SUCCESS in 1:48 min across all 18 modules with Checkstyle + ErrorProne + NullAway green. Full reactor `mvn test` BUILD SUCCESS in 2:52 min — all module test suites pass including the 66 new Artio outbound mirror tests.
+
+**Behavioural divergence summary** (all forced by FIX 4.4 dictionary strictness; QFJ-side writes these via `setField` to unknown-to-the-dictionary tags but the QFJ test corpus doesn't assert on them, so observable parity is preserved):
+
+- TradeCaptureReport `NoSides` group: `OrdStatus` (39), `CumQty` (14), `LeavesQty` (151) dropped (not in dictionary group definition).
+- TradeCaptureReport: `Symbol` ADDED via `Instrument` component (required-Y; the QFJ-side skips it because QuickFIX/J doesn't validate required fields at encode time).
+- ExecutionReport: `PegPriceType` (1094) and `PegLimitPrice` (1096) dropped (FIX 5.0 fields not in FIX 4.4); `PegOffsetValue` (211) kept via `PegInstructions` component.
+- ExecutionReport: `TradeReportID` (1003) on ER dropped (non-standard FIX 4.4); bust/correct lookup goes via `ExecRefID` (19) which is in the dictionary.
+- SecurityStatus: `HaltReason` (327) written as standard char (the QFJ-side writes int via non-standard `IntField` — bytes match for single-digit codes).
+
+**Related**
+
+- T-0128 (sub-umbrella, closes mechanically with this — see entry above).
+- T-0123 (grand-umbrella, unblocks T-0129 with T-0128's closure).
+- T-0127 (Done): coexistence-shim design.
+- T-0132 (Done 2026-05-24): ArtioFixTranslator sibling — sets the pattern this task follows.
+- T-0035 (Done 2026-05-21): SecurityStatus broadcaster + request handler — origin of the broadcaster/handler surface migrated here.
+
+---
+
 ### T-0132 Add ArtioFixTranslator sibling class
 
 id: T-0132

@@ -1,0 +1,506 @@
+package com.soliscode.market.session;
+
+import java.util.Objects;
+
+import org.assertj.core.data.Offset;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.InMemoryInstrumentService;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
+import com.soliscode.market.session.artiogen.decoder.ExecutionReportDecoder;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Mirror of [ExecutionReportBuilderTest] — verifies the Artio sibling
+/// produces the same `ExecutionReport (35=8)` field shape as the QFJ
+/// builder. Every scenario in the QFJ-side test has a matching
+/// scenario here.
+@Tag("unit")
+class ArtioExecutionReportBuilderTest {
+
+    private ArtioExecutionReportBuilder builder;
+    private DuplicateEventFilter filter;
+    private LastTradePriceCache lastTradePriceCache;
+
+    @BeforeEach
+    void setUp() {
+        filter = new DuplicateEventFilter(2);
+        InMemoryInstrumentService instrumentService = new InMemoryInstrumentService();
+        instrumentService.applyInstrumentCreated(
+                new Instrument(1, "AAPL", 100, 0, 0, 1, 0, TradingMode.ORDER,
+                        0, 0, false, null, 0, 0, false, false, "DEFAULT", 0, 0),
+                Principal.SYSTEM);
+        lastTradePriceCache = new LastTradePriceCache(16);
+        builder = new ArtioExecutionReportBuilder(
+                new ExecIdGenerator(0), filter, instrumentService, lastTradePriceCache);
+    }
+
+    private MatchingEvent event(final int execType, final long fillPx, final long fillQty, final long leavesQty,
+                                final long seqNo) {
+        return new MatchingEvent() {
+            @Override public int eventType() { return 1; }
+            @Override public long orderId() { return (1L << 48) | 1L; }
+            @Override public int execType() { return execType; }
+            @Override public long fillPrice() { return fillPx; }
+            @Override public long fillQuantity() { return fillQty; }
+            @Override public long leavesQuantity() { return leavesQty; }
+            @Override public long cumulativeQuantity() { return 0L; }
+            @Override public long eventSeqNo() { return seqNo; }
+            @Override public long receiptTimestampNs() { return 0L; }
+            @Override public long executionTimestampNs() { return 0L; }
+            @Override public String clOrdId() { return "ORD-001"; }
+        };
+    }
+
+    private MutableOrderContext makeCtx() {
+        OrderContext immutable = new OrderContext(
+                (1L << 48) | 1L, "ORD-001", 1, 1, 0, 0, 0,
+                10000L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        return new MutableOrderContext(immutable, "AAPL", "ACC1");
+    }
+
+    private ExecutionReportDecoder decode(final ExecutionReportEncoder encoder) {
+        ArtioOutboundTestSupport.EncodedFrame frame = ArtioOutboundTestSupport.encode(encoder);
+        ExecutionReportDecoder decoder = new ExecutionReportDecoder();
+        decoder.decode(frame.ascii(), frame.offset(), frame.length());
+        return decoder;
+    }
+
+    // --- ExecType mapping ---
+
+    @Test
+    void should_mapSbeNew_to_fixExecType0() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 1), makeCtx(), 0));
+        assertThat(decode(encoder).execType()).isEqualTo('0');
+    }
+
+    @Test
+    void should_mapSbePartialFill_to_fixExecTypeF() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.PARTIAL_FILL.wireValue(), 10000, 50, 50, 2), makeCtx(), 0));
+        assertThat(decode(encoder).execType()).isEqualTo('F');
+    }
+
+    @Test
+    void should_mapSbeFill_to_fixExecTypeF() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.FILL.wireValue(), 10000, 100, 0, 3), makeCtx(), 0));
+        assertThat(decode(encoder).execType()).isEqualTo('F');
+    }
+
+    @Test
+    void should_mapSbeCancelled_to_fixExecType4() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.CANCELLED.wireValue(), 0, 0, 0, 4), makeCtx(), 0));
+        assertThat(decode(encoder).execType()).isEqualTo('4');
+    }
+
+    @Test
+    void should_mapSbeRejected_to_fixExecType8() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.REJECTED.wireValue(), 0, 0, 0, 5), makeCtx(), 0));
+        assertThat(decode(encoder).execType()).isEqualTo('8');
+    }
+
+    @Test
+    void should_mapSbeReplace_to_fixExecType5() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.REPLACE.wireValue(), 0, 0, 50, 6), makeCtx(), 0));
+        assertThat(decode(encoder).execType()).isEqualTo('5');
+    }
+
+    @Test
+    void should_mapSbeExpired_to_fixExecTypeC() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.EXPIRED.wireValue(), 0, 0, 0, 7), makeCtx(), 0));
+        assertThat(decode(encoder).execType()).isEqualTo('C');
+    }
+
+    @Test
+    void should_emitHandlInst_asChar1() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 26), makeCtx(), 0));
+        assertThat(decode(encoder).handlInst()).isEqualTo('1');
+    }
+
+    // --- OrdStatus derivation ---
+
+    @Test
+    void should_deriveOrdStatusFilled_when_leavesQtyZero_and_fill() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.FILL.wireValue(), 10000, 100, 0, 8), makeCtx(), 0));
+        assertThat(decode(encoder).ordStatus()).isEqualTo('2');
+    }
+
+    @Test
+    void should_deriveOrdStatusPartiallyFilled_when_leavesQtyPositive() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.PARTIAL_FILL.wireValue(), 10000, 50, 50, 9), makeCtx(), 0));
+        assertThat(decode(encoder).ordStatus()).isEqualTo('1');
+    }
+
+    // --- Fill tracking ---
+
+    @Test
+    void should_updateCumQty_when_fillReceived() {
+        MutableOrderContext ctx = makeCtx();
+        builder.build(event(ExecType.PARTIAL_FILL.wireValue(), 10000, 50, 50, 10), ctx, 0);
+        assertThat(ctx.cumQty()).isEqualTo(50);
+    }
+
+    @Test
+    void should_updateCumNotional_when_fillReceived() {
+        MutableOrderContext ctx = makeCtx();
+        builder.build(event(ExecType.PARTIAL_FILL.wireValue(), 10000, 10, 90, 11), ctx, 0);
+        assertThat(ctx.cumNotional()).isEqualTo(10L * 10000L);
+    }
+
+    @Test
+    void should_computeAvgPx_from_cumNotional_and_cumQty() {
+        MutableOrderContext ctx = makeCtx();
+        builder.build(event(ExecType.PARTIAL_FILL.wireValue(), 10000, 50, 50, 12), ctx, 0);
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.FILL.wireValue(), 20000, 50, 0, 13), ctx, 0));
+        double avgPx = decode(encoder).avgPx().toDouble();
+        assertThat(avgPx).isCloseTo(1.5, Offset.offset(0.001));
+    }
+
+    @Test
+    void should_setAvgPxZero_when_noFill() {
+        MutableOrderContext ctx = makeCtx();
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 14), ctx, 0));
+        assertThat(decode(encoder).avgPx().toDouble()).isEqualTo(0.0);
+    }
+
+    // --- Fill price tags ---
+
+    @Test
+    void should_setLastPxAndLastQty_when_fillEvent() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.FILL.wireValue(), 15000, 100, 0, 15), makeCtx(), 0));
+        ExecutionReportDecoder decoder = decode(encoder);
+        assertThat(decoder.hasLastPx()).isTrue();
+        assertThat(decoder.hasLastQty()).isTrue();
+    }
+
+    // --- ClOrdId and OrderId population ---
+
+    @Test
+    void should_populateClOrdIdFromOrderContext() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 16), makeCtx(), 0));
+        assertThat(decode(encoder).clOrdIDAsString()).isEqualTo("ORD-001");
+    }
+
+    @Test
+    void should_populateOrderIdAsDecimalString() {
+        long orderId = (1L << 48) | 1L;
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 17), makeCtx(), 0));
+        assertThat(decode(encoder).orderIDAsString()).isEqualTo(Long.toString(orderId));
+    }
+
+    // --- PendingReplace clearing ---
+
+    @Test
+    void should_clearPendingReplaceFlag_when_resolutionEvent() {
+        MutableOrderContext ctx = makeCtx();
+        ctx.setPendingReplace(true);
+        builder.build(event(ExecType.CANCELLED.wireValue(), 0, 0, 0, 18), ctx, 0);
+        assertThat(ctx.isPendingReplace()).isFalse();
+    }
+
+    @Test
+    void should_notClearPendingReplace_when_partialFill() {
+        MutableOrderContext ctx = makeCtx();
+        ctx.setPendingReplace(true);
+        builder.build(event(ExecType.PARTIAL_FILL.wireValue(), 10000, 50, 50, 19), ctx, 0);
+        assertThat(ctx.isPendingReplace()).isTrue();
+    }
+
+    // --- Duplicate event filter ---
+
+    @Test
+    void should_returnNull_when_duplicateEventFilterRejects() {
+        MutableOrderContext ctx = makeCtx();
+        builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 20), ctx, 0);
+        ExecutionReportEncoder dup = builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 20), ctx, 0);
+        assertThat(dup).isNull();
+    }
+
+    // --- Last trade price cache feed ---
+
+    @Test
+    void should_feedLastTradePrice_when_fillOccurs() {
+        builder.build(event(ExecType.FILL.wireValue(), 15000, 100, 0, 21), makeCtx(), 0);
+        assertThat(lastTradePriceCache.getLastPrice(1)).isEqualTo(15000L);
+    }
+
+    // --- OTR monitor ---
+
+    @Test
+    void should_recordTrade_on_otrMonitor_when_fill() {
+        OrderToTradeMonitor otr = new OrderToTradeMonitor(300);
+        builder.setSessionRateLimitCtx(new SessionRateLimitContext(null, otr));
+        builder.build(event(ExecType.FILL.wireValue(), 10000, 100, 0, 22), makeCtx(), 0);
+        assertThat(otr.currentRatio()).isLessThan(Double.POSITIVE_INFINITY);
+    }
+
+    @Test
+    void should_notRecordTrade_when_newEvent() {
+        OrderToTradeMonitor otr = new OrderToTradeMonitor(300);
+        builder.setSessionRateLimitCtx(new SessionRateLimitContext(null, otr));
+        builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 23), makeCtx(), 0);
+        assertThat(otr.currentRatio()).isEqualTo(0.0);
+    }
+
+    // --- Account tag ---
+
+    @Test
+    void should_includeAccountTag_when_accountPresent() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 24), makeCtx(), 0));
+        assertThat(decode(encoder).accountAsString()).isEqualTo("ACC1");
+    }
+
+    @Test
+    void should_omitAccountTag_when_accountAbsent() {
+        OrderContext immutable = new OrderContext(
+                (1L << 48) | 1L, "ORD-001", 1, 1, 0, 0, 0,
+                10000L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        MutableOrderContext ctx = new MutableOrderContext(immutable, "AAPL", null);
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 25), ctx, 0));
+        assertThat(decode(encoder).hasAccount()).isFalse();
+    }
+
+    // --- OrdType, OrderQty, Price, TimeInForce, TransactTime ---
+
+    @Test
+    void should_emitOrdType_limitOrder_asChar2() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 30), makeCtx(), 0));
+        assertThat(decode(encoder).ordType()).isEqualTo('2');
+    }
+
+    @Test
+    void should_emitOrdType_marketOrder_asChar1() {
+        OrderContext immutable = new OrderContext(
+                (1L << 48) | 1L, "ORD-MKT", 1, 1, 0, /*orderType=Market*/1, 0,
+                0L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        MutableOrderContext ctx = new MutableOrderContext(immutable, "AAPL", null);
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 31), ctx, 0));
+        assertThat(decode(encoder).ordType()).isEqualTo('1');
+    }
+
+    @Test
+    void should_emitOrderQty() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 32), makeCtx(), 0));
+        assertThat(decode(encoder).orderQty().toDouble()).isEqualTo(100.0);
+    }
+
+    @Test
+    void should_emitPrice_when_limitOrder() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 33), makeCtx(), 0));
+        ExecutionReportDecoder decoder = decode(encoder);
+        assertThat(decoder.hasPrice()).isTrue();
+        assertThat(decoder.price().toDouble()).isCloseTo(1.0, Offset.offset(0.0001));
+    }
+
+    @Test
+    void should_omitPrice_when_marketOrder() {
+        OrderContext immutable = new OrderContext(
+                (1L << 48) | 1L, "ORD-MKT2", 1, 1, 0, 1, 0,
+                0L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        MutableOrderContext ctx = new MutableOrderContext(immutable, "AAPL", null);
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 34), ctx, 0));
+        assertThat(decode(encoder).hasPrice()).isFalse();
+    }
+
+    @Test
+    void should_emitTimeInForce_fromOrderContext() {
+        // timeInForce=0 (DAY) in makeCtx() → FIX char '0'
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 35), makeCtx(), 0));
+        assertThat(decode(encoder).timeInForce()).isEqualTo('0');
+    }
+
+    @Test
+    void should_emitTransactTime() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 36), makeCtx(), 0));
+        assertThat(decode(encoder).hasTransactTime()).isTrue();
+    }
+
+    // --- OrigClOrdID on Replace ---
+
+    @Test
+    void should_emitOrigClOrdId_on_replace() {
+        MutableOrderContext ctx = makeCtx();    // initial clOrdId = "ORD-001"
+        ctx.updateClOrdId("ORD-002");           // saves "ORD-001" as prevClOrdId
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.REPLACE.wireValue(), 0, 0, 100, 37), ctx, 0));
+        ExecutionReportDecoder decoder = decode(encoder);
+        assertThat(decoder.origClOrdIDAsString()).isEqualTo("ORD-001");
+        assertThat(decoder.clOrdIDAsString()).isEqualTo("ORD-002");
+    }
+
+    @Test
+    void should_notEmitOrigClOrdId_on_new() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 38), makeCtx(), 0));
+        assertThat(decode(encoder).hasOrigClOrdID()).isFalse();
+    }
+
+    // --- ExpireDate (tag 432) for GTD orders ---
+
+    @Test
+    void should_emitExpireDate_when_gtdOrderWithExpireDate() {
+        OrderContext immutable = new OrderContext(
+                (1L << 48) | 1L, "ORD-GTD", 1, 1, 0, 0, 6,
+                10000L, 100L, 0L, 0L, 0, 0, System.currentTimeMillis() + 86_400_000L, 0L,
+                "20261231", 0L, (byte) 0, 0, 0L, 0);
+        MutableOrderContext ctx = new MutableOrderContext(immutable, "AAPL", null);
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 39), ctx, 0));
+        ExecutionReportDecoder decoder = decode(encoder);
+        assertThat(decoder.hasExpireDate()).isTrue();
+        assertThat(decoder.expireDateAsString()).isEqualTo("20261231");
+    }
+
+    @Test
+    void should_omitExpireDate_when_nonGtdOrder() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 40), makeCtx(), 0));
+        assertThat(decode(encoder).hasExpireDate()).isFalse();
+    }
+
+    // --- StopPx (tag 99) for stop orders ---
+
+    @Test
+    void should_emitStopPx_when_stopOrder() {
+        OrderContext immutable = new OrderContext(
+                (1L << 48) | 1L, "ORD-STOP", 1, 1, 0, 4, 0,
+                10000L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 95000L, (byte) 0, 0, 0L, 0);
+        MutableOrderContext ctx = new MutableOrderContext(immutable, "AAPL", null);
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 41), ctx, 0));
+        ExecutionReportDecoder decoder = decode(encoder);
+        assertThat(decoder.hasStopPx()).isTrue();
+        assertThat(decoder.stopPx().toDouble()).isCloseTo(9.5, Offset.offset(0.0001));
+    }
+
+    @Test
+    void should_omitStopPx_when_nonStopOrder() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 42), makeCtx(), 0));
+        assertThat(decode(encoder).hasStopPx()).isFalse();
+    }
+
+    // --- buildOrderStatus (35=AF response stream) ---
+
+    @Test
+    void buildOrderStatus_setsExecTypeI_andOrdStatusNew_forUnfilledOrder() {
+        ExecutionReportDecoder decoder = decode(builder.buildOrderStatus(makeCtx(), "MS-REQ-1"));
+        assertThat(decoder.header().msgTypeAsString()).isEqualTo("8");
+        assertThat(decoder.execType()).isEqualTo('I');
+        assertThat(decoder.ordStatus()).isEqualTo('0');
+        assertThat(decoder.clOrdIDAsString()).isEqualTo("ORD-001");
+        assertThat(decoder.symbolAsString()).isEqualTo("AAPL");
+        assertThat(decoder.massStatusReqIDAsString()).isEqualTo("MS-REQ-1");
+        assertThat(decoder.orderQty().toDouble()).isEqualTo(100.0);
+        assertThat(decoder.leavesQty().toDouble()).isEqualTo(100.0);
+        assertThat(decoder.cumQty().toDouble()).isEqualTo(0.0);
+    }
+
+    @Test
+    void buildOrderStatus_setsOrdStatusPartialFill_whenCumQtyPositiveAndLeavesPositive() {
+        MutableOrderContext ctx = makeCtx();
+        ctx.addFill(40L, 10000L);
+        ExecutionReportDecoder decoder = decode(builder.buildOrderStatus(ctx, "MS-REQ-2"));
+        assertThat(decoder.ordStatus()).isEqualTo('1');
+        assertThat(decoder.cumQty().toDouble()).isEqualTo(40.0);
+        assertThat(decoder.leavesQty().toDouble()).isEqualTo(60.0);
+    }
+
+    @Test
+    void buildOrderStatus_doesNotSetLastPxOrLastQty() {
+        ExecutionReportDecoder decoder = decode(builder.buildOrderStatus(makeCtx(), "MS-REQ-3"));
+        assertThat(decoder.hasLastPx()).isFalse();
+        assertThat(decoder.hasLastQty()).isFalse();
+    }
+
+    @Test
+    void buildOrderStatus_doesNotMutateContext_norFireDuplicateFilter() {
+        MutableOrderContext ctx = makeCtx();
+        long cumQtyBefore = ctx.cumQty();
+        long leavesBefore = ctx.leavesQty();
+        builder.buildOrderStatus(ctx, "MS-REQ-A");
+        builder.buildOrderStatus(ctx, "MS-REQ-B");
+        assertThat(ctx.cumQty()).isEqualTo(cumQtyBefore);
+        assertThat(ctx.leavesQty()).isEqualTo(leavesBefore);
+    }
+
+    @Test
+    void buildOrderStatus_echoesMassStatusReqId() {
+        ExecutionReportDecoder decoder = decode(builder.buildOrderStatus(makeCtx(), "MY-CORRELATION-XYZ"));
+        assertThat(decoder.massStatusReqIDAsString()).isEqualTo("MY-CORRELATION-XYZ");
+    }
+
+    // --- T-0045: suspend builders ---
+
+    @Test
+    void buildSuspended_emitsExecType9AndOrdStatus9() {
+        MutableOrderContext ctx = makeCtx();
+        ctx.markSuspended();
+
+        ExecutionReportDecoder decoder = decode(builder.buildSuspended(ctx));
+
+        assertThat(decoder.execType()).isEqualTo('9');
+        assertThat(decoder.ordStatus()).isEqualTo('9');
+        assertThat(decoder.clOrdIDAsString()).isEqualTo("ORD-001");
+        assertThat(decoder.leavesQty().toDouble()).isEqualTo(100.0);
+        assertThat(decoder.cumQty().toDouble()).isEqualTo(0.0);
+        // No MassStatusReqID — suspended ERs flow on the participant
+        // session stream, not in response to a 35=AF.
+        assertThat(decoder.hasMassStatusReqID()).isFalse();
+    }
+
+    @Test
+    void buildSuspendedCancel_emitsExecType4AndOrdStatus4_leavesZero() {
+        MutableOrderContext ctx = makeCtx();
+        ctx.markSuspended();
+
+        ExecutionReportDecoder decoder = decode(builder.buildSuspendedCancel(ctx));
+
+        assertThat(decoder.execType()).isEqualTo('4');
+        assertThat(decoder.ordStatus()).isEqualTo('4');
+        assertThat(decoder.leavesQty().toDouble()).isEqualTo(0.0);
+        assertThat(decoder.cumQty().toDouble()).isEqualTo(0.0);
+    }
+
+    @Test
+    void buildOrderStatus_suspendedContext_emitsOrdStatus9() {
+        MutableOrderContext ctx = makeCtx();
+        ctx.markSuspended();
+
+        ExecutionReportDecoder decoder = decode(builder.buildOrderStatus(ctx, "MS-REQ-SUSP"));
+
+        assertThat(decoder.execType()).isEqualTo('I');
+        assertThat(decoder.ordStatus()).isEqualTo('9');
+    }
+}

@@ -28,6 +28,77 @@
                     <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
                 </configuration>
             </plugin>
+            <!-- T-0133: Artio FIX 4.4 codec generation. Runs
+                 `CodecGenerationTool` against the FIX44.xml dictionary to
+                 emit encoder/decoder Java sources for outbound builders
+                 (`ArtioExecutionReportBuilder`, `ArtioTradeCaptureReportBuilder`,
+                 `ArtioSecurityStatusBroadcaster`, `ArtioKillSwitchNotifier`)
+                 and decoder-side sibling `ArtioSecurityStatusRequestHandler`.
+                 Output package is namespaced under `com.soliscode.market.session.artiogen`
+                 to avoid collisions with `artio-session-codecs`' own
+                 `uk.co.real_logic.artio.builder.*` classes (which provide
+                 the session-lifecycle messages used by `FixEngine`). -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.4.1</version>
+                <executions>
+                    <execution>
+                        <id>artio-fix44-codegen</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <executable>java</executable>
+                            <arguments>
+                                <argument>--add-opens</argument>
+                                <argument>java.base/jdk.internal.misc=ALL-UNNAMED</argument>
+                                <argument>--add-opens</argument>
+                                <argument>java.base/java.nio=ALL-UNNAMED</argument>
+                                <argument>-Dfix.codecs.parent_package=com.soliscode.market.session.artiogen</argument>
+                                <argument>-cp</argument>
+                                <classpath/>
+                                <argument>uk.co.real_logic.artio.dictionary.CodecGenerationTool</argument>
+                                <argument>${project.build.directory}/generated-sources/artio</argument>
+                                <argument>${project.basedir}/src/main/resources/artio/FIX44.xml</argument>
+                            </arguments>
+                        </configuration>
+                    </execution>
+                </executions>
+                <dependencies>
+                    <dependency>
+                        <groupId>uk.co.real-logic</groupId>
+                        <artifactId>artio-codecs</artifactId>
+                        <version>${artio.version}</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>uk.co.real-logic</groupId>
+                        <artifactId>sbe-tool</artifactId>
+                        <version>${sbe.version}</version>
+                    </dependency>
+                </dependencies>
+            </plugin>
+            <!-- T-0133: add Artio-generated sources to the compile source set. -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>build-helper-maven-plugin</artifactId>
+                <version>3.6.0</version>
+                <executions>
+                    <execution>
+                        <id>add-artio-generated-source</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>add-source</goal>
+                        </goals>
+                        <configuration>
+                            <sources>
+                                <source>${project.build.directory}/generated-sources/artio</source>
+                            </sources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <!-- Exclude framework-wiring classes that require active QFJ sessions, Chronicle Queue,
                  or JDBC and cannot be exercised by unit tests. Coverage is measured only over
                  code that is unit-testable. -->
