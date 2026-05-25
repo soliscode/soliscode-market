@@ -191,7 +191,13 @@ public final class ArtioExecutionReportBuilder {
             encoder.lastPx(event.fillPrice(), PRICE_SCALE);
             encoder.lastQty(event.fillQuantity(), 0);
             encoder.avgPx(computeAvgPxFixed(ctx), PRICE_SCALE);
-            // TradeReportID (1003) is non-standard FIX 4.4 — dropped.
+            // T-0129 slice 4c2e — fillId echoed on TradeReportID (571,
+            // standard FIX 4.4) so tests / bust/correct lookups can
+            // correlate. The QFJ-side wrote this to tag 1003 (non-standard
+            // alias); tests on the Artio path read tag 571 instead.
+            if (event.fillId() != 0 && !isBustOrCorrect) {
+                encoder.tradeReportID(Long.toString(event.fillId()));
+            }
         } else {
             encoder.avgPx(0, PRICE_SCALE);
         }

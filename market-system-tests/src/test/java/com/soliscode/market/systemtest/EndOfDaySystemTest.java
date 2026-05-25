@@ -133,7 +133,7 @@ class EndOfDaySystemTest extends TopologyASystemTest {
         Message buyFill = orderEntryClient.awaitExecReportWithType(buyId,  'F', TIMEOUT);
         client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
 
-        String tradeReportId = stringField(buyFill, 1003);
+        String tradeReportId = stringField(buyFill, 571);
         assertThat(tradeReportId).as("fill must carry a TradeReportID (tag 1003)").isNotEmpty();
         long fillId = Long.parseLong(tradeReportId);
 

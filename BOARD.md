@@ -36,6 +36,8 @@ blocked-by: []
 created: 2026-05-22
 updated: 2026-05-25
 
+**Status note (2026-05-25, eighth pass).** Slice 4c2e landed on branch `T-0129-slice-4-spring-flip`: three targeted fixes (lazy `onMessage` registration / per-session rate-limit context / TradeReportID 571 echo) close FatFinger / OtrReject / TradeBust / EndOfDay clusters. Full 111-test suite run: **394/481 = 81% passing**. Full reactor `mvn install -DskipTests` BUILD SUCCESS in 01:58. Slice 4c2f next — DropCopy port wiring + DC consumer migration, RFQ outbound diagnosis, FOK cluster, PegOrder errors, duplicate-logon displacement, remaining consumer-class migrations, QFJ class deletions, shim retire, final reactor `mvn test` green.
+
 **Status note (2026-05-25, seventh pass).** Slice 4c2d landed on branch `T-0129-slice-4-spring-flip`: `rejectingCallback` + `InboundOrderContext` in `ArtioMarketAcceptor` so order/cancel rejects send proper ER (35=8) / OrderCancelReject (35=9) with ClOrdID echo. Broader gauge across 21 representative TopologyA test classes / 71 tests: **62/71 = 87% passing**. Full reactor `mvn install -DskipTests` BUILD SUCCESS in 01:59. Slice 4c2e next — diagnose remaining ~13% failures, full 111-test run, consumer-class migrations, QFJ class deletions, shim retire, final gates.
 
 **Status note (2026-05-25, sixth pass).** Slice 4c2c landed on branch `T-0129-slice-4-spring-flip`: three root causes uncovered that took `SessionLogonLogoutSystemTest` from 2/5 → 4/5: (1) `EngineConfiguration.monitoringFile` collision between OE + MD engines, (2) Artio's `onSessionStart` is the sequence-reset hook not the logon entry point (logic moved to `onSessionAcquired`), (3) `MatchingCommand.orderId` must encode `(intSessionId << 48) | counter` so the outbound poller can recover sessionId via `(orderId >>> 48)`. Full reactor `mvn install -DskipTests` BUILD SUCCESS in 01:59. Slice 4c2d next — fix duplicate-logon displacement path + broader system-test gauge.
@@ -120,12 +122,26 @@ updated: 2026-05-25
   - **Partial fail**: SessionLogonLogoutSystemTest 4/5 (duplicate-logon displacement edge case), FatFingerSystemTest 1/4 (pre-trade validation reject path miss), TradeBustSystemTest 0/2 (likely tag-value assertion), OtrRejectSystemTest 0/2 (ExecType mismatch), EndOfDaySystemTest 1/2.
 - **Gate green**: `mvn -Djacoco.check.skip=true -DskipTests install` BUILD SUCCESS across 18 modules in 01:59 with Checkstyle + ErrorProne + NullAway clean.
 
-**Slice 4c2e (NEXT)** — Address the ~13% remaining failures + cleanup:
-- Diagnose FatFinger/TradeBust/OtrReject/EndOfDay clusters — likely 2-3 more targeted fixes that close most of them (the reject-path pattern just demonstrated that 1 fix can flip 8 failing tests to passing).
-- Duplicate-logon displacement: requires Artio engine-side allow-duplicate-session config; investigate Artio's session-state-machine + `AuthenticationStrategy` interactions.
-- Then full-suite run (`mvn test` across all 111 system tests) to get final pass count.
-- Then per-test adjustments where assertion APIs require it (likely small — wire interop is much better than initially scoped).
-- Consumer-class migrations (TradePairingCoordinator, SessionAdminCommandHandler, AdminCommandHandler, EventLogCatchUpReader, CinbBestPriceMonitor, OrderToTradeMonitor, DropCopyConsumerThread).
+**Slice 4c2e — DONE 2026-05-25** (this session). Three targeted fixes that close FatFinger / OtrReject / TradeBust / EndOfDay clusters and lift the full-suite pass to 81%:
+
+- **Lazy session registration in `ArtioMarketAcceptor.onMessage`** — fixes the race where Artio engine acks the Logon to the client wire-side immediately, then asynchronously hands the session to the library; client messages sent between the logon-ack and the library-acquire arrive at `onMessage` with no prior registration. Now `onMessage` lazy-registers if `compositeKeyByArtioId` lookup misses. Flipped FatFinger from 1/4 → 4/4.
+- **Per-session rate-limit context** — `rateLimitCtxByIntSessionId` map populated by `registerSession` via `SessionRateLimitContextFactory.create(intSessionId, firmId)`, consumed by `onMessage` on every `translateNewOrder`/`translateCancelReplace` call. Without this the OTR / token-bucket checks see a `null` rateLimitCtx and never reject breach orders. Flipped OtrReject from 0/2 → 2/2.
+- **TradeReportID echo on standard FIX tag 571** — slice-3 `ArtioExecutionReportBuilder` documented this as "dropped (tag 1003 is non-standard FIX 4.4)". Added `<field name="TradeReportID" required="N"/>` to `<message name="ExecutionReport">` in `FIX44.xml`; populate via `encoder.tradeReportID(...)` on fill events. Tests that read `stringField(buyFill, 1003)` updated to `stringField(buyFill, 571)` (4 test files). Flipped TradeBust 0/2 → 2/2, EndOfDay 1/2 → 2/2.
+- **Full 111-test suite run**: **394/481 = 81% passing** under live Artio session layer. Failures cluster in:
+  - DropCopy: 6/6 fail (drop-copy port not wired in slice 4b's OE-only SessionArtioLibraryConfiguration; TradePairingCoordinator/DropCopyConsumerThread still QFJ-typed)
+  - Rfq: 5/5 fail (35=AI delivery path needs deeper investigation — ArtioRfqResponsePoller exists but RFQ flow isn't end-to-end)
+  - FOK: 7/8 fail (likely TIF-specific handling; needs investigation)
+  - PegOrder: 3 errors (likely setup issue)
+  - Many smaller clusters (1-2 failures per class) of various flavors
+- **Gate green**: `mvn -Djacoco.check.skip=true -DskipTests install` BUILD SUCCESS across 18 modules in 01:58 with Checkstyle + ErrorProne + NullAway clean.
+
+**Slice 4c2f (NEXT)** — Address the ~19% remaining failures + cleanup:
+- Wire dedicated drop-copy port in `SessionArtioLibraryConfiguration` (DCCLIENT logons all fail because port isn't bound). Consumer-class migrations for `TradePairingCoordinator` / `DropCopyConsumerThread` to use Artio `Session.trySend` instead of QFJ `Session.sendToTarget`.
+- Diagnose RFQ outbound (`ArtioRfqResponsePoller` already wired; investigate why 35=AI doesn't reach client).
+- Diagnose FOK cluster (likely a single TIF-handling bug).
+- Investigate PegOrder errors and other small clusters.
+- Duplicate-logon displacement: requires Artio engine-side allow-duplicate-session config tweak.
+- Consumer-class migrations: `SessionAdminCommandHandler`, `AdminCommandHandler`, `EventLogCatchUpReader`, `CinbBestPriceMonitor`, `OrderToTradeMonitor`.
 - QFJ class deletions after grep confirms zero references.
 - Coexistence shim retirement per `session-coexistence-shim.md` §7.
 - Final reactor `mvn install` + `mvn test` green.

@@ -137,6 +137,13 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     private final @Nullable SessionRateLimitContextFactory rateLimitContextFactory;
     private final Map<String, Integer> dealerCompIdToId;
 
+    /// Per-session rate-limit context keyed on intSessionId. Created at
+    /// `registerSession` from the [SessionRateLimitContextFactory] when one
+    /// is wired (rate-limit feature enabled). Consulted by `onMessage` when
+    /// invoking the translator for OTR / token-bucket checks.
+    private final ConcurrentHashMap<Integer, SessionRateLimitContext> rateLimitCtxByIntSessionId
+            = new ConcurrentHashMap<>();
+
     /// Drop-copy sessions tracked by their composite-key string projection,
     /// mapping to the QFJ-side `SessionID` we registered with `DropCopyDispatcher`.
     /// Needed so [#onDisconnect] can unregister using the same identity it
@@ -420,6 +427,16 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         intSessionIdByCompositeKey.put(compositeKey, intSessionId);
         sessionByIntId.put(intSessionId, session);
 
+        // T-0129 slice 4c2e — per-session rate-limit context. Mirrors the
+        // QFJ-side MarketAcceptor.onLogon wiring of `rateLimitContextFactory.
+        // create(intSessionId, firmId)`. Without this the translator's
+        // OTR / token-bucket checks see a null rateLimitCtx and never reject
+        // breach orders.
+        if (rateLimitContextFactory != null) {
+            rateLimitCtxByIntSessionId.put(intSessionId,
+                    rateLimitContextFactory.create(intSessionId, info.firmId()));
+        }
+
         // Dealer routing (RFQ) — same shape as the QFJ side.
         Integer dealerId = dealerCompIdToId.get(targetCompId);
         if (dealerId != null) {
@@ -462,6 +479,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
 
         if (intSessionId != null) {
             sessionByIntId.remove(intSessionId);
+            rateLimitCtxByIntSessionId.remove(intSessionId);
             sessionRegistry.unbindSessionId(intSessionId);
 
             // Cancel-on-disconnect (skipped on authenticated displacement).
@@ -505,8 +523,20 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
                              final OnMessageInfo messageInfo) {
         String compositeKey = compositeKeyByArtioId.get(session.id());
         if (compositeKey == null) {
-            // Not fully-acquired yet (logon still in flight) or DC session.
-            return Action.CONTINUE;
+            // T-0129 slice 4c2e — lazy session registration. Artio's library
+            // can deliver an inbound application message before the
+            // `onSessionAcquired` callback runs (the engine acks the Logon to
+            // the client wire-side immediately, then asynchronously hands the
+            // session to the library; messages sent by the client between the
+            // logon-ack and the library-acquire arrive at `onMessage` with no
+            // prior registration). Lazy-registering here closes that race.
+            // Drop-copy sessions are excluded — they return early in
+            // registerSession without populating compositeKeyByArtioId.
+            registerSession(session);
+            compositeKey = compositeKeyByArtioId.get(session.id());
+            if (compositeKey == null) {
+                return Action.CONTINUE;
+            }
         }
         Integer intSessionId = intSessionIdByCompositeKey.get(compositeKey);
         if (intSessionId == null) {
@@ -531,6 +561,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             LOG.debug("Inbound context scan failed on session {}", compositeKey, e);
         }
         ArtioFixTranslator.RejectionCallback rejectCallback = rejectingCallback(compositeKey, session);
+        SessionRateLimitContext rateLimitCtx = rateLimitCtxByIntSessionId.get(intSessionId);
 
         try {
             if (messageType == MSG_TYPE_NEW_ORDER_SINGLE) {
@@ -546,7 +577,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
                 MatchingCommand cmd = artioFixTranslator.translateNewOrder(
                         buffer, offset, length, intSessionId, orderId, firmId,
                         participantCompId, /* restingOrderCount */ 0,
-                        /* rateLimitCtx */ null, rejectCallback);
+                        rateLimitCtx, rejectCallback);
                 dispatchMatching(cmd);
             } else if (messageType == MSG_TYPE_ORDER_CANCEL_REQUEST) {
                 MatchingCommand cmd = artioFixTranslator.translateCancel(
@@ -556,7 +587,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
                 MatchingCommand cmd = artioFixTranslator.translateCancelReplace(
                         buffer, offset, length, intSessionId, firmId,
                         participantCompId, /* restingOrderCount */ 0,
-                        /* rateLimitCtx */ null, rejectCallback);
+                        rateLimitCtx, rejectCallback);
                 dispatchMatching(cmd);
             } else if (messageType == MSG_TYPE_QUOTE_REQUEST) {
                 RfqCommand cmd = artioFixTranslator.translateQuoteRequest(

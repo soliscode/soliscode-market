@@ -1307,6 +1307,10 @@
     <field name="AccruedInterestRate" required="N"/>
     <field name="AccruedInterestAmt" required="N"/>
     <field name="InterestAtMaturity" required="N"/>
+    <!-- T-0129 slice 4c2e: add TradeReportID (571) for fillId
+         echoes on execution reports. Standard FIX 4.4 tag (the QFJ
+         side wrote it via the non-standard tag 1003 alias). -->
+    <field name="TradeReportID" required="N"/>
     <field name="EndAccruedInterestAmt" required="N"/>
     <field name="StartCash" required="N"/>
     <field name="EndCash" required="N"/>

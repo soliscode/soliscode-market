@@ -58,12 +58,12 @@ class TopologyCTradeBustSystemTest extends TopologyCRelaySystemTest {
         Message buyFill  = orderEntryClient.awaitExecReportWithType(buyId,  'F', TIMEOUT);
         Message sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
 
-        String tradeReportId = stringField(buyFill, 1003);
+        String tradeReportId = stringField(buyFill, 571);
         assertThat(tradeReportId)
                 .as("buy fill must carry a TradeReportID")
                 .isNotEmpty();
         long fillId = Long.parseLong(tradeReportId);
-        assertThat(stringField(sellFill, 1003))
+        assertThat(stringField(sellFill, 571))
                 .as("sell fill TradeReportID must match buy fill")
                 .isEqualTo(tradeReportId);
 
@@ -111,7 +111,7 @@ class TopologyCTradeBustSystemTest extends TopologyCRelaySystemTest {
         Message buyFill = orderEntryClient.awaitExecReportWithType(buyId,  'F', TIMEOUT);
         client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
 
-        String tradeReportId = stringField(buyFill, 1003);
+        String tradeReportId = stringField(buyFill, 571);
         assertThat(tradeReportId)
                 .as("buy fill must carry a TradeReportID")
                 .isNotEmpty();
