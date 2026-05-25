@@ -55,6 +55,14 @@ public class SessionArtioLibraryConfiguration {
 
     private static final Logger LOG = LoggerFactory.getLogger(SessionArtioLibraryConfiguration.class);
 
+    // T-0129 slice 4c2b — distinct Aeron stream IDs for the OE engine + library.
+    // Multiple FixEngines in the same JVM share a single Media Driver and must
+    // use disjoint stream IDs or they cross-talk. Default Artio streams are
+    // 1/2 (used by the MD engine). The F-037 SBE control plane uses 11/12
+    // (see MdSbeConfiguration). OE gets 13/14.
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
+
     /// Creates the configuration class. Bean methods do the actual wiring.
     public SessionArtioLibraryConfiguration() { }
 
@@ -138,6 +146,8 @@ public class SessionArtioLibraryConfiguration {
                 .messageValidationStrategy(MessageValidationStrategy.none())
                 .printStartupWarnings(false)
                 .authenticationStrategy(authStrategy)
+                .inboundLibraryStream(OE_INBOUND_STREAM_ID)
+                .outboundLibraryStream(OE_OUTBOUND_STREAM_ID)
                 .bindTo(bindHost, port);
 
         if (!aeronDirectory.isBlank()) {
@@ -181,9 +191,12 @@ public class SessionArtioLibraryConfiguration {
             }
         };
         LibraryConfiguration cfg = new LibraryConfiguration()
-                .libraryAeronChannels(List.of("aeron:ipc"))
                 .sessionAcquireHandler(acquireHandler)
                 .sessionExistsHandler(existsHandler)
+                .libraryAeronChannels(List.of("aeron:ipc"));
+        cfg.inboundLibraryStream(OE_INBOUND_STREAM_ID);
+        cfg.outboundLibraryStream(OE_OUTBOUND_STREAM_ID);
+        cfg
                 .libraryConnectHandler(new LibraryConnectHandler() {
                     @Override
                     public void onConnect(final FixLibrary library) {

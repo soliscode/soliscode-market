@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.EventLogTailerSupplier;
@@ -31,6 +32,7 @@ import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.session.ArtioExecutionReportBuilder;
 import com.soliscode.market.session.ArtioFixTranslator;
 import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.ArtioSecurityStatusBroadcaster;
 import com.soliscode.market.session.ArtioSecurityStatusRequestHandler;
 import com.soliscode.market.session.BestPriceCache;
@@ -640,6 +642,7 @@ public class SessionConfiguration {
     /// rate-limit context wiring carry over from the QFJ bean shape;
     /// some are slice-3-deferred behaviour that slice 4c finalises.
     @Bean
+    @Primary
     public ArtioMarketAcceptor artioMarketAcceptor(
             final SessionRegistry sessionRegistry,
             final InstrumentService instrumentService,
@@ -693,16 +696,16 @@ public class SessionConfiguration {
         return new OrderEntryAuthenticationStrategy(passwordAuthenticator);
     }
 
-    /// T-0129 slice 4b — qualifier bean for the OE library's
-    /// [SessionAcquireHandler]. Delegates to the [ArtioMarketAcceptor]
-    /// singleton (it implements [SessionAcquireHandler]). Wrapped in a
-    /// lambda rather than returned directly so Spring's autowire
-    /// resolution doesn't see two [ArtioMarketAcceptor] candidates
-    /// when other beans request the acceptor by type.
+    /// T-0129 slice 4c2b — qualifier bean for the OE library's
+    /// [SessionAcquireHandler]. Returns the [ArtioMarketAcceptor]
+    /// singleton directly (it implements [SessionAcquireHandler] +
+    /// [uk.co.real_logic.artio.library.SessionHandler]). The acceptor
+    /// bean above is `@Primary` so downstream beans that request
+    /// `ArtioMarketAcceptor` by type resolve to it deterministically.
     @Bean
     @Qualifier("artioOeSessionAcquireHandler")
     public SessionAcquireHandler artioOeSessionAcquireHandler(final ArtioMarketAcceptor acceptor) {
-        return acceptor::onSessionAcquired;
+        return acceptor;
     }
 
     /// T-0129 slice 4b — Artio `35=f SecurityStatus` broadcaster. Fans
@@ -789,12 +792,35 @@ public class SessionConfiguration {
         return new PositionFillHandler(positionStore, dailyVolumeStore, orderContextStore);
     }
 
-    /// T-0129 slice 4b — the `sessionResponsePoller` bean is removed
-    /// from the Artio path. Outbound delivery moves to per-channel
-    /// pollers (RFQ → [com.soliscode.market.session.ArtioRfqResponsePoller];
-    /// drop-copy → ArtioDropCopyConsumerThread when slice 4c lands).
-    /// Inbound MatchingCommand dispatch happens directly on the Artio
-    /// library poll thread via [ArtioMarketAcceptor].
+    /// T-0129 slice 4c2b — Artio outbound event poller (replaces the
+    /// deleted QFJ `sessionResponsePoller`). Drains the shared outbound
+    /// [com.soliscode.market.api.MatchingEvent] queue from the matching
+    /// engine, builds an `ExecutionReport` via
+    /// [ArtioExecutionReportBuilder], and sends it through the Artio
+    /// [uk.co.real_logic.artio.session.Session] resolved via
+    /// [ArtioMarketAcceptor#idToSessionMap].
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    public ArtioOutboundEventPoller artioOutboundEventPoller(
+            final Transport<MatchingCommand, MatchingEvent> matchingTransport,
+            final OrderContextStore orderContextStore,
+            final ArtioExecutionReportBuilder artioExecutionReportBuilder,
+            final @Qualifier("artioMarketAcceptor") ArtioMarketAcceptor acceptor,
+            final PendingCancelAllRegistry pendingCancelAllRegistry,
+            final @Autowired(required = false) TradePairingCoordinator tradePairingCoordinator,
+            final ExposureReleaseHandler exposureReleaseHandler,
+            final PositionFillHandler positionFillHandler,
+            final SessionTradingStateCache sessionTradingStateCache) {
+        return new ArtioOutboundEventPoller(
+                matchingTransport,
+                orderContextStore,
+                artioExecutionReportBuilder,
+                acceptor.idToSessionMap(),
+                pendingCancelAllRegistry,
+                tradePairingCoordinator,
+                exposureReleaseHandler,
+                positionFillHandler,
+                sessionTradingStateCache);
+    }
 
     /// Creates the test reset service for integration test isolation.
     ///

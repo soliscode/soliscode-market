@@ -1,0 +1,237 @@
+package com.soliscode.market.session;
+
+import java.util.Map;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
+
+import uk.co.real_logic.artio.session.Session;
+
+/// Artio sibling of [SessionResponsePoller]. T-0129 slice 4c2b.
+///
+/// Background daemon thread that drains [MatchingEvent] responses from the
+/// shared outbound transport, builds [ExecutionReportEncoder] via
+/// [ArtioExecutionReportBuilder], and dispatches each ER through the
+/// originating Artio [Session] resolved via
+/// [ArtioMarketAcceptor#idToSessionMap].
+///
+/// **Why a sibling.** The QFJ-side [SessionResponsePoller] looks up
+/// per-session [SessionHandler] instances in an `activeSessions` map and
+/// calls `handler.processExecReport(event)` which builds + sends per-handler.
+/// Artio has no per-session handler — there is one singleton
+/// [ArtioMarketAcceptor] that handles every inbound. So this poller takes on
+/// the ER-build responsibility itself.
+///
+/// **Side effects parity with the QFJ poller**:
+///   - `PHASE_CHANGE` events update [SessionTradingStateCache] (Feature 035).
+///   - When the encoded sessionId resolves to no live session AND the event
+///     is a CANCEL, decrement [PendingCancelAllRegistry] so disconnected
+///     sessions can reconnect (mass-cancel CancelAll gate).
+///   - Downstream listeners fire in QFJ order: trade-pairing (drop copy),
+///     exposure release, position fills.
+///
+/// **Deferred to a later sub-slice**:
+///   - T-0041 mass-cancel `CONFIRMED` semantics — the QFJ-side fires the
+///     deferred 35=r summary from inside `processExecReport`. The Artio
+///     analog needs an outbound `OrderMassCancelReport` encoder (no Artio
+///     sibling exists yet) so the gate is intentionally pass-through for now.
+///   - ADR-020 cross-process restart fallback — resolves the live
+///     `senderCompID` from `OrderContextStore` when the orderId's encoded
+///     sessionId is stale (Topology B/C). Not needed for Topology A which is
+///     where slice-4c functional tests live.
+public final class ArtioOutboundEventPoller implements Runnable {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ArtioOutboundEventPoller.class);
+
+    private final Transport<MatchingCommand, MatchingEvent> sharedTransport;
+    private final OrderContextStore orderContextStore;
+    private final ArtioExecutionReportBuilder execReportBuilder;
+    private final Map<Integer, Session> idToSessionMap;
+    private final PendingCancelAllRegistry pendingCancelAllRegistry;
+    private final @Nullable TradePairingCoordinator tradePairingCoordinator;
+    private final @Nullable ExposureReleaseHandler exposureReleaseHandler;
+    private final @Nullable PositionFillHandler positionFillHandler;
+    private final @Nullable SessionTradingStateCache sessionTradingStateCache;
+
+    private volatile boolean running = true;
+    private volatile boolean paused;
+    private @Nullable Thread thread;
+
+    /// Creates the poller with all collaborators.
+    ///
+    /// @param sharedTransportArg          outbound matching-event transport to drain
+    /// @param orderContextStoreArg        store resolving orderId → ctx for ER build
+    /// @param execReportBuilderArg        Artio ER encoder builder
+    /// @param idToSessionMapArg           live `intSessionId` → Artio [Session]
+    ///                                    (sourced from [ArtioMarketAcceptor])
+    /// @param pendingCancelAllRegistryArg pending-CancelAll gate
+    /// @param tradePairingCoordinatorArg  drop-copy pairing (nullable)
+    /// @param exposureReleaseHandlerArg   exposure release on terminal events (nullable)
+    /// @param positionFillHandlerArg      position-store updater (nullable)
+    /// @param sessionTradingStateCacheArg phase-change cache (nullable)
+    public ArtioOutboundEventPoller(
+            final Transport<MatchingCommand, MatchingEvent> sharedTransportArg,
+            final OrderContextStore orderContextStoreArg,
+            final ArtioExecutionReportBuilder execReportBuilderArg,
+            final Map<Integer, Session> idToSessionMapArg,
+            final PendingCancelAllRegistry pendingCancelAllRegistryArg,
+            final @Nullable TradePairingCoordinator tradePairingCoordinatorArg,
+            final @Nullable ExposureReleaseHandler exposureReleaseHandlerArg,
+            final @Nullable PositionFillHandler positionFillHandlerArg,
+            final @Nullable SessionTradingStateCache sessionTradingStateCacheArg) {
+        this.sharedTransport = sharedTransportArg;
+        this.orderContextStore = orderContextStoreArg;
+        this.execReportBuilder = execReportBuilderArg;
+        this.idToSessionMap = idToSessionMapArg;
+        this.pendingCancelAllRegistry = pendingCancelAllRegistryArg;
+        this.tradePairingCoordinator = tradePairingCoordinatorArg;
+        this.exposureReleaseHandler = exposureReleaseHandlerArg;
+        this.positionFillHandler = positionFillHandlerArg;
+        this.sessionTradingStateCache = sessionTradingStateCacheArg;
+    }
+
+    /// Starts the background poll thread.
+    public void start() {
+        thread = new Thread(this, "artio-outbound-event-poller");
+        thread.setDaemon(true);
+        thread.start();
+        LOG.info("ArtioOutboundEventPoller started");
+    }
+
+    /// Stops the poll thread and waits briefly for termination.
+    public void stop() {
+        running = false;
+        if (thread != null) {
+            thread.interrupt();
+            try {
+                thread.join(5_000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            thread = null;
+        }
+        LOG.info("ArtioOutboundEventPoller stopped");
+    }
+
+    /// Pauses event processing — the poll thread spins idle until [#resume]
+    /// is called. Used by `TestResetService` to clear state without racing
+    /// event delivery.
+    public void pause() {
+        paused = true;
+    }
+
+    /// Resumes event processing after [#pause].
+    public void resume() {
+        paused = false;
+    }
+
+    @Override
+    public void run() {
+        while (running) {
+            try {
+                if (paused) {
+                    Thread.onSpinWait();
+                    continue;
+                }
+                MatchingEvent event = sharedTransport.poll();
+                if (event != null) {
+                    route(event);
+                } else {
+                    Thread.onSpinWait();
+                }
+            } catch (RuntimeException e) {
+                LOG.warn("Error processing outbound event", e);
+            }
+        }
+    }
+
+    /// Package-private for direct unit-test access without spinning the
+    /// poll thread.
+    void route(final MatchingEvent event) {
+        // Feature 035 / TD-20 — PHASE_CHANGE updates the session-side cache
+        // (decoder pattern lifted from SessionResponsePoller#handlePhaseChange).
+        if (event.eventType() == EventType.PHASE_CHANGE.wireValue()) {
+            handlePhaseChange(event);
+            return;
+        }
+
+        int sessionId = (int) (event.orderId() >>> 48);
+        Session session = idToSessionMap.get(sessionId);
+
+        MutableOrderContext ctx = orderContextStore.get(event.orderId());
+        if (ctx == null) {
+            LOG.debug("No context for orderId={} — dropping event", event.orderId());
+            // Still fire the CancelAll-gate decrement for disconnected sessions.
+            if (event.execType() == ExecType.CANCELLED.wireValue()) {
+                pendingCancelAllRegistry.decrementBySessionId(sessionId);
+            }
+            fireDownstream(event);
+            return;
+        }
+
+        if (session != null) {
+            ExecutionReportEncoder enc = execReportBuilder.build(event, ctx, 0);
+            if (enc != null) {
+                long pos = session.trySend(enc);
+                if (pos < 0L) {
+                    LOG.warn("Artio backpressure on outbound ER rc={} session={}",
+                            pos, session.compositeKey());
+                }
+            }
+        } else if (event.execType() == ExecType.CANCELLED.wireValue()) {
+            // Session disconnected; if this is a CancelAll-driven cancel,
+            // clear the pending gate so the participant can reconnect.
+            pendingCancelAllRegistry.decrementBySessionId(sessionId);
+        }
+
+        fireDownstream(event);
+    }
+
+    private void fireDownstream(final MatchingEvent event) {
+        if (tradePairingCoordinator != null) {
+            tradePairingCoordinator.onEvent(event);
+        }
+        if (exposureReleaseHandler != null) {
+            exposureReleaseHandler.onEvent(event);
+        }
+        if (positionFillHandler != null) {
+            positionFillHandler.onEvent(event);
+        }
+    }
+
+    /// PHASE_CHANGE decoding — encoding matches
+    /// `InstrumentProcessor.emitPhaseChange` and the QFJ-side
+    /// `SessionResponsePoller#handlePhaseChange`.
+    private void handlePhaseChange(final MatchingEvent event) {
+        if (sessionTradingStateCache == null) {
+            return;
+        }
+        int instrumentId = (int) (event.orderId() & 0xFFFF_FFFFL);
+        int stateOrdinal = event.execType();
+        int subPhaseOrdinal = (int) event.fillPrice();
+        long deadlineNanos = event.fillQuantity();
+        long transitionNanos = event.executionTimestampNs();
+        TradingState state = TradingState.fromWireValue(stateOrdinal);
+        if (state == null) {
+            LOG.warn("PHASE_CHANGE invalid TradingState wire value {}", stateOrdinal);
+            return;
+        }
+        AuctionSubPhase subPhase = AuctionSubPhase.fromWireValue(subPhaseOrdinal);
+        if (subPhase == null) {
+            LOG.warn("PHASE_CHANGE invalid AuctionSubPhase wire value {}", subPhaseOrdinal);
+            return;
+        }
+        sessionTradingStateCache.updateFromPhaseChange(
+                instrumentId, state, subPhase, deadlineNanos, transitionNanos);
+    }
+}
