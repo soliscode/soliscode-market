@@ -81,7 +81,11 @@ final class ArtioTradeCaptureReportBuilder {
     private static void populateSideGroup(final SidesGroupEncoder group,
                                           final MutableOrderContext ctx,
                                           final MatchingEvent event) {
-        group.side((char) ('0' + ctx.side()));
+        // T-0134: emit FIX 4.4 Side wire value ('1'=Buy, '2'=Sell) from
+        // the market's 0-based domainSide (0=Buy, 1=Sell). Previously
+        // emitted `54=0` for Buy (undefined in FIX 4.4) and `54=1` for
+        // Sell (means Buy to a compliant decoder).
+        group.side(ctx.side() == 0 ? '1' : '2');
         group.orderID(Long.toString(ctx.orderId()));
         group.clOrdID(ctx.clOrdId() != null ? ctx.clOrdId() : "");
         if (ctx.account() != null && !ctx.account().isEmpty()) {

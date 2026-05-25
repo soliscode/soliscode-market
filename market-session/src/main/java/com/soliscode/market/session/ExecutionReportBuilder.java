@@ -196,7 +196,7 @@ public class ExecutionReportBuilder {
             er.setString(ExecRefID.FIELD, Long.toString(event.fillId()));
         }
         er.setString(Symbol.FIELD, ctx.symbol());
-        er.setChar(Side.FIELD, (char) ('0' + ctx.side()));
+        er.setChar(Side.FIELD, ctx.side() == 0 ? Side.BUY : Side.SELL);
         er.setChar(HandlInst.FIELD, '1');
         er.setChar(OrdType.FIELD, domainToFixOrdType(ctx.orderType()));
         er.setDouble(OrderQty.FIELD, (double) ctx.quantity());
@@ -304,7 +304,7 @@ public class ExecutionReportBuilder {
                 : deriveOrderStatusForStatus(leavesQty, cumQty));
         er.setString(ClOrdID.FIELD, ctx.clOrdId());
         er.setString(Symbol.FIELD, ctx.symbol());
-        er.setChar(Side.FIELD, (char) ('0' + ctx.side()));
+        er.setChar(Side.FIELD, ctx.side() == 0 ? Side.BUY : Side.SELL);
         er.setChar(HandlInst.FIELD, '1');
         er.setChar(OrdType.FIELD, domainToFixOrdType(ctx.orderType()));
         er.setDouble(OrderQty.FIELD, (double) ctx.quantity());
@@ -392,7 +392,7 @@ public class ExecutionReportBuilder {
         er.setChar(OrdStatus.FIELD, ordStatus);
         er.setString(ClOrdID.FIELD, ctx.clOrdId());
         er.setString(Symbol.FIELD, ctx.symbol());
-        er.setChar(Side.FIELD, (char) ('0' + ctx.side()));
+        er.setChar(Side.FIELD, ctx.side() == 0 ? Side.BUY : Side.SELL);
         er.setChar(HandlInst.FIELD, '1');
         er.setChar(OrdType.FIELD, domainToFixOrdType(ctx.orderType()));
         er.setDouble(OrderQty.FIELD, (double) ctx.quantity());

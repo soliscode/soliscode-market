@@ -277,7 +277,7 @@ final class ArtioExecutionReportBuilder {
                                                         final MutableOrderContext ctx,
                                                         final long leavesQty) {
         encoder.instrument().symbol(ctx.symbol());
-        encoder.side((char) ('0' + ctx.side()));
+        encoder.side(domainSideToFixSide(ctx.side()));
         encoder.handlInst('1');
         encoder.ordType(domainToFixOrdType(ctx.orderType()));
         encoder.orderQtyData().orderQty(ctx.quantity(), 0);
@@ -320,6 +320,15 @@ final class ArtioExecutionReportBuilder {
             return '1';
         }
         return '2';
+    }
+
+    /// Maps the market's 0-based `domainSide` (`0=Buy, 1=Sell`) to the
+    /// FIX 4.4 `Side (54)` 1-based wire form (`'1'=Buy, '2'=Sell`).
+    /// T-0134 — fixes the off-by-one wire encoding that previously
+    /// emitted `54=0` (undefined in FIX 4.4) for Buy and `54=1` (Buy)
+    /// for Sell.
+    private static char domainSideToFixSide(final int domainSide) {
+        return domainSide == 0 ? '1' : '2';
     }
 
     private static char domainToFixOrdType(final int domainType) {

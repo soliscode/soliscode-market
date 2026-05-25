@@ -503,4 +503,55 @@ class ArtioExecutionReportBuilderTest {
         assertThat(decoder.execType()).isEqualTo('I');
         assertThat(decoder.ordStatus()).isEqualTo('9');
     }
+
+    // --- T-0134: FIX Side (tag 54) wire-value regression ---
+    //
+    // 0-based domainSide → 1-based FIX wire form ('1'=Buy, '2'=Sell).
+
+    private MutableOrderContext makeCtxWithSide(final int domainSide) {
+        OrderContext immutable = new OrderContext(
+                (1L << 48) | 1L, "ORD-001", 1, 1, domainSide, 0, 0,
+                10000L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        return new MutableOrderContext(immutable, "AAPL", "ACC1");
+    }
+
+    @Test
+    void build_emitsFix54Buy_forDomainSide0() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 100), makeCtxWithSide(0), 0));
+        assertThat(decode(encoder).side()).isEqualTo('1');
+    }
+
+    @Test
+    void build_emitsFix54Sell_forDomainSide1() {
+        ExecutionReportEncoder encoder = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 101), makeCtxWithSide(1), 0));
+        assertThat(decode(encoder).side()).isEqualTo('2');
+    }
+
+    @Test
+    void buildOrderStatus_emitsFix54Buy_forDomainSide0() {
+        ExecutionReportEncoder encoder = builder.buildOrderStatus(makeCtxWithSide(0), "MS-REQ-SIDE-BUY");
+        assertThat(decode(encoder).side()).isEqualTo('1');
+    }
+
+    @Test
+    void buildOrderStatus_emitsFix54Sell_forDomainSide1() {
+        ExecutionReportEncoder encoder = builder.buildOrderStatus(makeCtxWithSide(1), "MS-REQ-SIDE-SELL");
+        assertThat(decode(encoder).side()).isEqualTo('2');
+    }
+
+    @Test
+    void buildSuspended_emitsFix54Buy_forDomainSide0() {
+        MutableOrderContext ctx = makeCtxWithSide(0);
+        ctx.markSuspended();
+        assertThat(decode(builder.buildSuspended(ctx)).side()).isEqualTo('1');
+    }
+
+    @Test
+    void buildSuspended_emitsFix54Sell_forDomainSide1() {
+        MutableOrderContext ctx = makeCtxWithSide(1);
+        ctx.markSuspended();
+        assertThat(decode(builder.buildSuspended(ctx)).side()).isEqualTo('2');
+    }
 }

@@ -71,8 +71,8 @@ class TradeCaptureReportBuilderTest {
 
     @Test
     void should_buildTradeCaptureReportWithMsgTypeAE_andRequiredFields() throws Exception {
-        MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 1, /* firm */ 1);
-        MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 2, /* firm */ 2);
+        MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 0, /* firm */ 1);
+        MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 1, /* firm */ 2);
         aggressor.addFill(50L, 12_3450L);
         resting.addFill(50L, 12_3450L);
 
@@ -96,8 +96,8 @@ class TradeCaptureReportBuilderTest {
 
     @Test
     void should_buildTwoNoSidesGroups_oneForAggressorAndOneForResting() throws Exception {
-        MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 1, /* firm */ 1);
-        MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 2, /* firm */ 2);
+        MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 0, /* firm */ 1);
+        MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 1, /* firm */ 2);
         aggressor.addFill(50L, 10_0000L);
         resting.addFill(50L, 10_0000L);
 
@@ -120,8 +120,8 @@ class TradeCaptureReportBuilderTest {
 
     @Test
     void should_assignMonotonicTradeReportIds_acrossSuccessiveBuilds() throws Exception {
-        MutableOrderContext aggressor = ctx(1001L, "AGG-1", 1, 1);
-        MutableOrderContext resting   = ctx(2002L, "PAS-1", 2, 2);
+        MutableOrderContext aggressor = ctx(1001L, "AGG-1", 0, 1);
+        MutableOrderContext resting   = ctx(2002L, "PAS-1", 1, 2);
         aggressor.addFill(10L, 10_0000L);
         resting.addFill(10L, 10_0000L);
 
@@ -135,5 +135,30 @@ class TradeCaptureReportBuilderTest {
         long id1 = Long.parseLong(m1.getString(TradeReportID.FIELD));
         long id2 = Long.parseLong(m2.getString(TradeReportID.FIELD));
         assertThat(id2).isGreaterThan(id1);
+    }
+
+    // T-0134: per-side group emits FIX 4.4 Side wire value
+    // ('1'=Buy, '2'=Sell) from 0-based domain side. Previously
+    // emitted `54=0` for Buy (undefined) and `54=1` for Sell
+    // (means Buy to a compliant decoder).
+    @Test
+    void should_emitFix54BuyAndSell_inNoSidesGroups_perDomainSide() throws Exception {
+        MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 0, /* firm */ 1);
+        MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 1, /* firm */ 2);
+        aggressor.addFill(10L, 10_0000L);
+        resting.addFill(10L, 10_0000L);
+
+        Message msg = builder.build(
+                fillEvent(1001L, 10_0000L, 10L, 0L), aggressor,
+                fillEvent(2002L, 10_0000L, 10L, 0L), resting,
+                1_700_000_000_000L, 0);
+
+        TradeCaptureReport.NoSides g1 = new TradeCaptureReport.NoSides();
+        TradeCaptureReport.NoSides g2 = new TradeCaptureReport.NoSides();
+        msg.getGroup(1, g1);
+        msg.getGroup(2, g2);
+
+        assertThat(g1.getChar(Side.FIELD)).isEqualTo(Side.BUY);
+        assertThat(g2.getChar(Side.FIELD)).isEqualTo(Side.SELL);
     }
 }
