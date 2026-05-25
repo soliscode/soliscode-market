@@ -1,5 +1,7 @@
 package com.soliscode.market.session;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -19,7 +21,10 @@ import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
+
+import quickfix.SessionID;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.library.OnMessageInfo;
@@ -103,16 +108,13 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     private final SessionRegistry sessionRegistry;
     @SuppressWarnings("UnusedVariable")
     private final InstrumentService instrumentService;
-    @SuppressWarnings("UnusedVariable")
     private final OrderContextStore orderContextStore;
     private final SessionDispatcher sessionDispatcher;
     private final Transport<RfqCommand, RfqEvent> rfqTransport;
-    @SuppressWarnings("UnusedVariable")
-    private final DropCopyDispatcher dropCopyDispatcher;
+    private final @Nullable DropCopyDispatcher dropCopyDispatcher;
     @SuppressWarnings("UnusedVariable")
     private final CancelOnDisconnectHandler cancelOnDisconnectHandler;
     private final ArtioFixTranslator artioFixTranslator;
-    @SuppressWarnings("UnusedVariable")
     private final ArtioExecutionReportBuilder execReportBuilder;
     private final PendingCancelAllRegistry pendingCancelAllRegistry;
     @SuppressWarnings("UnusedVariable")
@@ -124,6 +126,13 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     @SuppressWarnings("UnusedVariable")
     private final @Nullable SessionRateLimitContextFactory rateLimitContextFactory;
     private final Map<String, Integer> dealerCompIdToId;
+
+    /// Drop-copy sessions tracked by their composite-key string projection,
+    /// mapping to the QFJ-side `SessionID` we registered with `DropCopyDispatcher`.
+    /// Needed so [#onDisconnect] can unregister using the same identity it
+    /// registered with. T-0129 slice 4c1 wiring; the DC fanout side migrates
+    /// to Artio in a later sub-pass.
+    private final ConcurrentHashMap<String, SessionID> dropCopySessions = new ConcurrentHashMap<>();
 
     // --- Lifecycle gates ---
 
@@ -167,6 +176,9 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     /// poll thread that owns [SessionHandler] callbacks.
     private final SecurityStatusRequestDecoder securityStatusRequestDecoder = new SecurityStatusRequestDecoder();
 
+    /// Reusable decoder for inbound `OrderMassStatusRequest (35=AF)`.
+    private final OrderMassStatusRequestDecoder massStatusRequestDecoder = new OrderMassStatusRequestDecoder();
+
     /// Builds the Artio market acceptor. Constructor preserves the
     /// MarketAcceptor surface where each parameter has an Artio
     /// equivalent; subsystems that don't yet exist (e.g. an Artio
@@ -195,7 +207,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             final OrderContextStore orderContextStoreArg,
             final SessionDispatcher sessionDispatcherArg,
             final Transport<RfqCommand, RfqEvent> rfqTransportArg,
-            final DropCopyDispatcher dropCopyDispatcherArg,
+            final @Nullable DropCopyDispatcher dropCopyDispatcherArg,
             final CancelOnDisconnectHandler cancelOnDisconnectHandlerArg,
             final ArtioFixTranslator artioFixTranslatorArg,
             final ArtioExecutionReportBuilder execReportBuilderArg,
@@ -274,6 +286,20 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         return sessionByIntId;
     }
 
+    /// Resolves a composite-key string projection back to the live
+    /// Artio [Session]. Returns `null` when no session is currently
+    /// logged in for that key.
+    ///
+    /// Used by outbound dispatchers (e.g. [ArtioSecurityStatusBroadcaster])
+    /// that key on the string projection rather than the venue-internal
+    /// intSessionId.
+    ///
+    /// @param compositeKey string projection (`"FIX.4.4:SENDER->TARGET"`)
+    /// @return the live Session or `null`
+    public @Nullable Session sessionFor(final String compositeKey) {
+        return sessionByCompositeKey.get(compositeKey);
+    }
+
     // --- SessionAcquireHandler ---
 
     @Override
@@ -318,14 +344,21 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         }
 
         // Drop-copy sessions register with the DC dispatcher and don't
-        // participate in order-entry state tracking.
+        // participate in order-entry state tracking. The DC dispatcher's
+        // existing register/unregister API takes a QFJ SessionID; we
+        // construct one from the composite key. The downstream fanout
+        // path (TradePairingCoordinator → DropCopyConsumerThread) is
+        // migrated to Artio Session.trySend in a later slice 4c sub-pass.
         if (info.sessionType() == SessionRegistry.SessionType.DROP_COPY) {
-            // The DC dispatcher's existing API takes a QFJ SessionID; under
-            // Artio it'll switch to a string-key API in slice 4. Until then,
-            // log the registration intent so the migration audit has a paper
-            // trail when slice 4 lands.
-            LOG.info("Drop-copy session acquired (slice 4 will wire dropCopyDispatcher): {} firmId={}",
-                    compositeKey, info.firmId());
+            if (dropCopyDispatcher != null) {
+                SessionID dcSessionId = new SessionID(
+                        "FIX.4.4", senderCompId, targetCompId);
+                dropCopyDispatcher.register(dcSessionId, info.firmId());
+                dropCopySessions.put(compositeKey, dcSessionId);
+                LOG.info("Drop-copy session registered: {} firmId={}", compositeKey, info.firmId());
+            } else {
+                LOG.warn("Drop-copy session acquired but no DropCopyDispatcher wired: {}", compositeKey);
+            }
             return;
         }
 
@@ -351,7 +384,17 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     public Action onDisconnect(final int libraryId, final Session session, final DisconnectReason reason) {
         String compositeKey = compositeKeyByArtioId.remove(session.id());
         if (compositeKey == null) {
-            // Was a drop-copy or never-fully-acquired session; nothing to clean up.
+            // Was a drop-copy session or never-fully-acquired. Unregister
+            // from the DC dispatcher if it was a DC session we tracked.
+            CompositeKey ck = session.compositeKey();
+            String dcKey = "FIX.4.4:" + ck.localCompId() + "->" + ck.remoteCompId();
+            SessionID dcSessionId = dropCopySessions.remove(dcKey);
+            if (dcSessionId != null && dropCopyDispatcher != null) {
+                SessionRegistry.SessionInfo dcInfo = sessionRegistry.get(ck.localCompId(), ck.remoteCompId());
+                int firmId = dcInfo != null ? dcInfo.firmId() : 0;
+                dropCopyDispatcher.unregister(dcSessionId, firmId);
+                LOG.info("Drop-copy session unregistered: {} firmId={}", dcKey, firmId);
+            }
             return Action.CONTINUE;
         }
         sessionByCompositeKey.remove(compositeKey);
@@ -457,13 +500,10 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
                 dispatchRfq(cmd);
             } else if (messageType == MSG_TYPE_SECURITY_STATUS_REQ) {
                 handleSecurityStatusRequest(buffer, offset, length, compositeKey);
-            } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL || messageType == MSG_TYPE_ORDER_MASS_STATUS) {
-                // T-0129 slice 4c will wire MassCancel + MassStatus dispatch with the
-                // catalog-gate reject paths. ArtioFixTranslator.translateMassCancelRequest
-                // already exists; the dispatch side needs the SessionHandler-equivalent
-                // logic from the QFJ SessionHandler.
-                LOG.debug("MassOp MsgType={} received; slice 4c dispatch pending: {}",
-                        Long.toHexString(messageType), compositeKey);
+            } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL) {
+                handleMassCancel(buffer, offset, length, intSessionId, rejectCallback);
+            } else if (messageType == MSG_TYPE_ORDER_MASS_STATUS) {
+                handleMassStatus(buffer, offset, length, intSessionId, session);
             } else {
                 LOG.warn("Unsupported MsgType={} on session {}", Long.toHexString(messageType), compositeKey);
             }
@@ -488,6 +528,88 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         if (!sessionDispatcher.dispatch(cmd)) {
             LOG.warn("MatchingCommand dispatch dropped (queue full)");
         }
+    }
+
+    /// T-0129 slice 4c1 — Dispatches an `OrderMassCancelRequest (35=q)`
+    /// to the matching layer. Per-instrument scope (`MassCancelRequestType=1`)
+    /// enumerates open orders for this session matching the symbol and
+    /// dispatches a Cancel command per order. `CancelAll` scope (`=7`)
+    /// dispatches across every open order owned by this session.
+    ///
+    /// The `35=r OrderMassCancelReport` reply path is intentionally
+    /// deferred — `OrderMassCancelReportBuilder` has no Artio sibling
+    /// yet. System tests that assert on 35=r reply will fail until the
+    /// follow-up sub-slice lands that builder; tests that simply expect
+    /// per-order ER=4 confirmations will pass.
+    private void handleMassCancel(final DirectBuffer buffer, final int offset,
+                                   final int length, final int intSessionId,
+                                   final ArtioFixTranslator.RejectionCallback rejectCallback) {
+        var descriptor = artioFixTranslator.translateMassCancelRequest(
+                buffer, offset, length, rejectCallback);
+        if (descriptor == null) {
+            return;
+        }
+        char scope = descriptor.massCancelRequestType();
+        if (scope == '7') {
+            // CancelAll — every open order owned by this session.
+            List<long[]> dispatched = new ArrayList<>();
+            orderContextStore.enumerateOpenOrders(intSessionId, ctx ->
+                    dispatched.add(new long[] { ctx.instrumentId(), ctx.orderId() }));
+            for (long[] entry : dispatched) {
+                MatchingCommand cancelCmd = artioFixTranslator.buildCancel(
+                        intSessionId, (int) entry[0], entry[1]);
+                dispatchMatching(cancelCmd);
+            }
+        } else if (scope == '1') {
+            // CancelOrdersForASecurity — restrict by symbol/instrumentId.
+            Integer instrumentIdBox = descriptor.instrumentId();
+            if (instrumentIdBox == null) {
+                LOG.warn("MassCancel scope=1 with unknown symbol: {}", descriptor.symbol());
+                return;
+            }
+            int instrumentId = instrumentIdBox;
+            String symbol = descriptor.symbol();
+            List<Long> dispatched = new ArrayList<>();
+            orderContextStore.enumerateOpenOrders(intSessionId, ctx -> {
+                if (symbol != null && symbol.equals(ctx.symbol())) {
+                    dispatched.add(ctx.orderId());
+                }
+            });
+            for (long orderId : dispatched) {
+                MatchingCommand cancelCmd = artioFixTranslator.buildCancel(
+                        intSessionId, instrumentId, orderId);
+                dispatchMatching(cancelCmd);
+            }
+        } else {
+            LOG.warn("MassCancel scope={} not supported in slice 4c1", scope);
+        }
+    }
+
+    /// T-0129 slice 4c1 — Handles `OrderMassStatusRequest (35=AF)`.
+    /// Streams an `ExecutionReport ExecType=I (OrderStatus)` per
+    /// non-terminal order owned by this session. Honors the optional
+    /// `Symbol (55)` filter. No 35=8 end-of-stream marker is emitted
+    /// (FIX 4.4 §6.5b doesn't require one).
+    private void handleMassStatus(final DirectBuffer buffer, final int offset,
+                                   final int length, final int intSessionId,
+                                   final Session session) {
+        massStatusRequestDecoder.reset();
+        massStatusRequestDecoder.decode(new MutableAsciiBuffer(buffer), offset, length);
+        final String massStatusReqId = massStatusRequestDecoder.massStatusReqIDAsString();
+        // Instrument is optional on 35=AF — decoder leaves symbolLength==0 when absent.
+        final @Nullable String symbolFilter = massStatusRequestDecoder.symbolLength() > 0
+                ? massStatusRequestDecoder.symbolAsString() : null;
+
+        orderContextStore.enumerateOpenOrders(intSessionId, ctx -> {
+            if (symbolFilter != null && !symbolFilter.equals(ctx.symbol())) {
+                return;
+            }
+            var encoder = execReportBuilder.buildOrderStatus(ctx, massStatusReqId);
+            long pos = session.trySend(encoder);
+            if (pos < 0L) {
+                LOG.warn("Artio backpressure on MassStatus ER rc={} session={}", pos, session.compositeKey());
+            }
+        });
     }
 
     /// Decodes the inbound `SecurityStatusRequest (35=e)` bytes and hands

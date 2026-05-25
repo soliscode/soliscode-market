@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -12,6 +13,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
+import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
 
 import uk.co.real_logic.artio.engine.EngineConfiguration;
@@ -74,12 +76,16 @@ public class SessionArtioLibraryConfiguration {
     ///
     /// @param engine OE engine (must be created first)
     /// @param acquireHandler OE session-acquire handler (`ArtioMarketAcceptor`)
+    /// @param acceptor OE acceptor — used by the SessionExistsHandler to mark
+    ///                 displaced sessions when an authenticated re-logon
+    ///                 arrives for an existing composite key
     /// @return connected library
     @Bean(destroyMethod = "close")
     public FixLibrary artioOeLibrary(
             @Qualifier("artioOeEngine") final FixEngine engine,
-            @Qualifier("artioOeSessionAcquireHandler") final SessionAcquireHandler acquireHandler) {
-        return connectLibrary("oe", engine, acquireHandler);
+            @Qualifier("artioOeSessionAcquireHandler") final SessionAcquireHandler acquireHandler,
+            final ArtioMarketAcceptor acceptor) {
+        return connectLibrary("oe", engine, acquireHandler, acceptor);
     }
 
     /// Background poll thread driving the OE library.
@@ -127,13 +133,26 @@ public class SessionArtioLibraryConfiguration {
     }
 
     private static FixLibrary connectLibrary(final String roleTag, final FixEngine engine,
-                                              final SessionAcquireHandler acquireHandler) {
+                                              final SessionAcquireHandler acquireHandler,
+                                              final @Nullable ArtioMarketAcceptor displacementSink) {
         final FixLibrary[] libRef = new FixLibrary[1];
         SessionExistsHandler existsHandler = (lib, sessionId, localCompId, localSubId, localLocId,
                                               remoteCompId, remoteSubId, remoteLocId,
                                               usernamePassword, logonReceivedSequenceNumber) -> {
             LOG.info("Session-layer Artio[{}] session exists at engine: id={} {}->{}",
                     roleTag, sessionId, localCompId, remoteCompId);
+            // T-0129 slice 4c1 — displacement detection. When a re-logon
+            // arrives for a composite key that already has a live session
+            // in the acceptor's map, mark the existing one displaced so
+            // its impending onDisconnect skips cancel-on-disconnect (parity
+            // with QFJ ForceLogoutIoFilter behaviour).
+            if (displacementSink != null) {
+                String compositeKey = "FIX.4.4:" + localCompId + "->" + remoteCompId;
+                if (displacementSink.sessionFor(compositeKey) != null) {
+                    displacementSink.markDisplacement(compositeKey);
+                    LOG.info("Session-layer Artio[{}] marked displaced: {}", roleTag, compositeKey);
+                }
+            }
             FixLibrary current = libRef[0];
             if (current != null) {
                 current.requestSession(

@@ -724,11 +724,15 @@ public class SessionConfiguration {
                 acceptor::loggedInSessionIds,
                 featureSet,
                 (encoder, sessionId) -> {
-                    // T-0129 slice 4c will wire this to `Session.trySend(encoder)`
-                    // via the per-session map kept by [ArtioMarketAcceptor]. For
-                    // slice 4b the broadcaster sends are no-ops (system tests that
-                    // assert 35=f delivery fail until slice 4c).
-                    return true;
+                    // T-0129 slice 4c1 — resolve the live Session by composite
+                    // key and send via Artio's typed encoder path. Returns false
+                    // when the session has disconnected between the broadcast
+                    // decision and the send call.
+                    var session = acceptor.sessionFor(sessionId);
+                    if (session == null) {
+                        return false;
+                    }
+                    return session.trySend(encoder) >= 0L;
                 });
     }
 
