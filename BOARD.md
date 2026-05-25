@@ -26,6 +26,61 @@ Completed feature history is in git log and [`docs/tech-design/features/`](docs/
 
 ---
 
+### T-0129 Migrate session acceptors (OE + Admin + DropCopy + RFQ) + lifecycle + FixTestClient + 84 system tests
+
+id: T-0129
+feature: none (cross-cutting infrastructure)
+component: C-SESSION, C-APP, C-TEST
+tags: artio, fix-engine, migration, session, order-entry, admin, dropcopy, rfq, lifecycle, test-support, system-tests, t-0123-sub-3
+blocked-by: []
+created: 2026-05-22
+updated: 2026-05-24
+
+**Status note (2026-05-24).** Moved Planned → In Progress on branch `T-0129-session-acceptor-artio-migration`. Scope-attempt-in-one-stretch authorised by the user after a stop-and-report (CLAUDE.md §"No unilateral decomposition" §(c) "attempt the full scope anyway"). Working through phases sequentially: design review → call-graph survey → Artio acceptor scaffolding in market-app → SessionRegistry string-projection migration → MarketAcceptor/AdminFIXHandler/DropCopyFIXAcceptor/RfqResponsePoller production rewire → ForceLogoutIoFilter + CancelOnDisconnect replacement → FixTestClient rewire → 119-system-test sweep → coexistence-shim retirement → full reactor gates. If closure won't fit, will stop-and-report before forcing mixed-state acceptance per the rule in this task body.
+
+**Origin.** Third sub-task of the T-0123 decomposition. The big-bang per-layer acceptor switch per ADR-024 §"Why big-bang, not gradual" — all three acceptors (OE / Admin / DropCopy) migrate together. RFQ session wiring + lifecycle + test-support rewire ship in the same task because they share the underlying `FixLibrary` / `SessionRegistry` surface; splitting them would extend the coexistence-shim lifetime and trade one big task for two-and-a-half.
+
+**Scope**
+
+- Replace `MarketAcceptor` (OE) with Artio session acceptor + handler. Inbound `35=D`/`F`/`G`/`H`/`q`/`AF` dispatch routes via the T-0128-migrated `FIXTranslator`.
+- Replace `AdminFIXHandler` with Artio's `MessageCracker` equivalent.
+- Replace `DropCopyFIXAcceptor` with Artio acceptor; trade fan-out (`35=8` Trade → DC `35=AE`) flows through the Artio session-write API.
+- Replace `RfqResponsePoller` / RFQ-session wiring with Artio; quote-collection + selection + anonymisation paths re-target.
+- Migrate `SessionRegistry`, `MarketAcceptor.loggedInSessionIds()`, `onLogon`/`onLogout` lifecycle, `ForceLogoutIoFilter` equivalent (Artio), `CancelOnDisconnectHandler`, recovery hooks, pending-cancel-all gating.
+- Rewire the ~660 inbound tag-access sites from `quickfix.Message.getField` to Artio decoder accessors. (Per ADR-024 inventory.)
+- Migrate `FixTestClient` (test-support) per the T-0127 design.
+- Rewire all 84 system tests; chase regressions.
+- Retire the coexistence shim landed in T-0127 — the system is single-engine (Artio) at the session layer when this task closes.
+- Swap production wiring so the T-0128 builders + translator are the live path; QFJ acceptors and their helpers go to deletion candidates (final deletion sweep in T-0131).
+
+**Acceptance**
+
+- [ ] All 84 system tests pass under Artio.
+- [ ] `MarketAcceptor`, `AdminFIXHandler`, `DropCopyFIXAcceptor`, `RfqResponsePoller`, `SessionRegistry`, `ForceLogoutIoFilter`, `CancelOnDisconnectHandler`, `FixTestClient` — all using Artio APIs in production wiring; QFJ-side classes either deleted or marked for deletion in T-0131.
+- [ ] Coexistence shim retired (per the T-0127 design's exit criteria).
+- [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules.
+- [ ] `mvn test` green across all 18 modules.
+
+**Out of scope**
+
+- HA-topology smoke test — T-0130.
+- Performance gates (`BrokerPathLatencyIT`, `HotPathAllocationProfilingIT`) — T-0131.
+- Zero-QFJ-reference scan across all 5 modules + dependency removal — T-0131 / T-0124.
+
+**Estimate**
+
+~6–8 sessions. Largest sub-task; test churn dominates (half the budget is the 84-system-test rewire + regression chase, half is production-code work). If the regression chase blows budget, file a follow-up "system-test fix-up" task before declaring closure — do NOT mark this task done with mixed-state acceptance boxes (CLAUDE.md §"No unilateral decomposition").
+
+**Related**
+
+- T-0123 (umbrella).
+- T-0127 (Done): coexistence-shim design that lets this task land.
+- T-0128 (Done 2026-05-24): pure-data layer this task wires into production.
+- T-0130 (Blocked on this): HA-topology smoke test.
+- T-0131 (Blocked on this): final perf + cleanup gate.
+
+---
+
 ### T-0018 RFS (Request for Stream) market model — design and feature definition
 
 id: T-0018
@@ -167,58 +222,6 @@ Implementation is a follow-on task, blocked on completed and reviewed design doc
 
 ---
 
-### T-0129 Migrate session acceptors (OE + Admin + DropCopy + RFQ) + lifecycle + FixTestClient + 84 system tests
-
-id: T-0129
-feature: none (cross-cutting infrastructure)
-component: C-SESSION, C-APP, C-TEST
-tags: artio, fix-engine, migration, session, order-entry, admin, dropcopy, rfq, lifecycle, test-support, system-tests, t-0123-sub-3
-blocked-by: []
-created: 2026-05-22
-updated: 2026-05-24
-
-**Origin.** Third sub-task of the T-0123 decomposition. The big-bang per-layer acceptor switch per ADR-024 §"Why big-bang, not gradual" — all three acceptors (OE / Admin / DropCopy) migrate together. RFQ session wiring + lifecycle + test-support rewire ship in the same task because they share the underlying `FixLibrary` / `SessionRegistry` surface; splitting them would extend the coexistence-shim lifetime and trade one big task for two-and-a-half.
-
-**Scope**
-
-- Replace `MarketAcceptor` (OE) with Artio session acceptor + handler. Inbound `35=D`/`F`/`G`/`H`/`q`/`AF` dispatch routes via the T-0128-migrated `FIXTranslator`.
-- Replace `AdminFIXHandler` with Artio's `MessageCracker` equivalent.
-- Replace `DropCopyFIXAcceptor` with Artio acceptor; trade fan-out (`35=8` Trade → DC `35=AE`) flows through the Artio session-write API.
-- Replace `RfqResponsePoller` / RFQ-session wiring with Artio; quote-collection + selection + anonymisation paths re-target.
-- Migrate `SessionRegistry`, `MarketAcceptor.loggedInSessionIds()`, `onLogon`/`onLogout` lifecycle, `ForceLogoutIoFilter` equivalent (Artio), `CancelOnDisconnectHandler`, recovery hooks, pending-cancel-all gating.
-- Rewire the ~660 inbound tag-access sites from `quickfix.Message.getField` to Artio decoder accessors. (Per ADR-024 inventory.)
-- Migrate `FixTestClient` (test-support) per the T-0127 design.
-- Rewire all 84 system tests; chase regressions.
-- Retire the coexistence shim landed in T-0127 — the system is single-engine (Artio) at the session layer when this task closes.
-- Swap production wiring so the T-0128 builders + translator are the live path; QFJ acceptors and their helpers go to deletion candidates (final deletion sweep in T-0131).
-
-**Acceptance**
-
-- [ ] All 84 system tests pass under Artio.
-- [ ] `MarketAcceptor`, `AdminFIXHandler`, `DropCopyFIXAcceptor`, `RfqResponsePoller`, `SessionRegistry`, `ForceLogoutIoFilter`, `CancelOnDisconnectHandler`, `FixTestClient` — all using Artio APIs in production wiring; QFJ-side classes either deleted or marked for deletion in T-0131.
-- [ ] Coexistence shim retired (per the T-0127 design's exit criteria).
-- [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules.
-- [ ] `mvn test` green across all 18 modules.
-
-**Out of scope**
-
-- HA-topology smoke test — T-0130.
-- Performance gates (`BrokerPathLatencyIT`, `HotPathAllocationProfilingIT`) — T-0131.
-- Zero-QFJ-reference scan across all 5 modules + dependency removal — T-0131 / T-0124.
-
-**Estimate**
-
-~6–8 sessions. Largest sub-task; test churn dominates (half the budget is the 84-system-test rewire + regression chase, half is production-code work). If the regression chase blows budget, file a follow-up "system-test fix-up" task before declaring closure — do NOT mark this task done with mixed-state acceptance boxes (CLAUDE.md §"No unilateral decomposition").
-
-**Related**
-
-- T-0123 (umbrella).
-- T-0127 (Done): coexistence-shim design that lets this task land.
-- T-0128 (Done 2026-05-24): pure-data layer this task wires into production.
-- T-0130 (Blocked on this): HA-topology smoke test.
-- T-0131 (Blocked on this): final perf + cleanup gate.
-
----
 
 ### T-0114 BrokerPathBenchmark — full broker → bridge → MdFixWriterPool JMH coverage
 
