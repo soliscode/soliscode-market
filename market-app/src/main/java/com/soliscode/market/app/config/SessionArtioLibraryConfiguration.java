@@ -135,6 +135,17 @@ public class SessionArtioLibraryConfiguration {
                                           final OrderEntryAuthenticationStrategy authStrategy) {
         final Path logDir = uniqueLogDir(roleTag);
         logDir.toFile().mkdirs();
+        // T-0129 slice 4c2c — per-engine monitoring file. Multiple Artio
+        // engines in one JVM collide on the default `monitoring` filename
+        // inside their shared logFileDir; the SBE control-plane engine
+        // configures the same monitoring path explicitly (see
+        // MdSbeConfiguration.controlPlaneMonitoringFile). Without this
+        // override, the second-launched engine silently fails to connect
+        // its library — sessionExists fires but onSessionAcquired never does.
+        final String monitoringFile = new File(
+                System.getProperty("java.io.tmpdir", "/tmp"),
+                "artio-engine-" + roleTag + "-" + UUID.randomUUID() + "-monitoring")
+                .getAbsolutePath();
 
         EngineConfiguration cfg = new EngineConfiguration()
                 .libraryAeronChannel("aeron:ipc")
@@ -146,6 +157,7 @@ public class SessionArtioLibraryConfiguration {
                 .messageValidationStrategy(MessageValidationStrategy.none())
                 .printStartupWarnings(false)
                 .authenticationStrategy(authStrategy)
+                .monitoringFile(monitoringFile)
                 .inboundLibraryStream(OE_INBOUND_STREAM_ID)
                 .outboundLibraryStream(OE_OUTBOUND_STREAM_ID)
                 .bindTo(bindHost, port);

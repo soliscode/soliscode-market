@@ -325,19 +325,31 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
 
     @Override
     public SessionHandler onSessionAcquired(final Session session, final SessionAcquiredInfo acquiredInfo) {
-        // The singleton handles every session; demux happens by the
-        // session arg passed on each onMessage callback.
+        // T-0129 slice 4c2c — session-registration logic moved here from
+        // onSessionStart. Artio's `onSessionStart` is the sequence-reset
+        // callback (invoked when a client resets via Logon while still
+        // connected); `onSessionAcquired` is the post-logon, pre-message
+        // entry point — the actual analog of QFJ's `onLogon`.
+        LOG.debug("onSessionAcquired: id={} {}", session.id(), compositeKey(session));
+        registerSession(session);
         return this;
     }
 
-    // --- SessionHandler ---
-
-    @Override
-    public void onSessionStart(final Session session) {
+    /// Per-session registration shared between `onSessionAcquired` (initial
+    /// logon) and `onSessionStart` (sequence-reset while connected). Idempotent
+    /// for the same composite key.
+    private void registerSession(final Session session) {
         String compositeKey = compositeKey(session);
         CompositeKey ck = session.compositeKey();
         String senderCompId = ck.localCompId();
         String targetCompId = ck.remoteCompId();
+
+        // Skip re-registration if the session is already tracked (sequence
+        // reset path — onSessionStart fires after onSessionAcquired had
+        // already registered).
+        if (compositeKeyByArtioId.containsKey(session.id())) {
+            return;
+        }
 
         // Recovery gate.
         if (!recoveryComplete.get()) {
@@ -399,6 +411,17 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         }
 
         LOG.info("Session logged on: {} intSessionId={}", compositeKey, intSessionId);
+    }
+
+    // --- SessionHandler ---
+
+    @Override
+    public void onSessionStart(final Session session) {
+        // Artio invokes this on sequence-reset-via-logon-while-connected
+        // (NOT initial session start — that's `onSessionAcquired`). Re-run
+        // registerSession in case the reset has effectively given us a
+        // fresh session (idempotent if already registered).
+        registerSession(session);
     }
 
     @Override
@@ -487,7 +510,15 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
 
         try {
             if (messageType == MSG_TYPE_NEW_ORDER_SINGLE) {
-                long orderId = orderIdCounter.getAndIncrement();
+                // T-0129 slice 4c2c — orderId must encode sessionId in the
+                // upper 16 bits so the outbound `ArtioOutboundEventPoller`
+                // (mirrors the QFJ SessionResponsePoller fallback) can
+                // recover sessionId from the event via
+                // `(int)(orderId >>> 48)`. Without the encoding the poller
+                // sees sessionId=0 and the ER never routes back to the
+                // originating session.
+                long counter = orderIdCounter.getAndIncrement();
+                long orderId = ((long) intSessionId << 48) | (counter & 0x0000_FFFF_FFFF_FFFFL);
                 MatchingCommand cmd = artioFixTranslator.translateNewOrder(
                         buffer, offset, length, intSessionId, orderId, firmId,
                         participantCompId, /* restingOrderCount */ 0,
