@@ -1,6 +1,6 @@
 # BOARD
 
-Next task ID: T-0134
+Next task ID: T-0135
 Reconcile history: see [BOARD-CHANGELOG.md](BOARD-CHANGELOG.md)
 
 Outstanding tasks for the market trading platform. Each task is one heading block — column membership (Planned / In Progress / Blocked / Done) is determined by which `##` heading a task appears under, not by a status field.
@@ -23,6 +23,56 @@ Completed feature history is in git log and [`docs/tech-design/features/`](docs/
 ---
 
 ## In Progress
+
+---
+
+### T-0134 Fix off-by-one Side (tag 54) wire-encoding in outbound builders
+
+id: T-0134
+feature: none (cross-cutting session-layer bugfix)
+component: C-SESSION
+tags: bug, fix-encoding, side, execution-report, trade-capture-report, drop-copy, simulator-discovered
+blocked-by: []
+created: 2026-05-24
+updated: 2026-05-24
+
+**Origin.** Surfaced in the sibling simulator project's T-0019 Topology-A smoke test: the simulator's Artio FIX 4.4 decoder rejected outbound `35=8 ExecutionReport` messages with `IllegalArgumentException: Unknown Side wire value: 0`. Root cause: the market's outbound builders encode FIX `Side (54)` as `(char) ('0' + ctx.side())` — fine if the market's internal `domainSide` were 1-based, but the convention is **0-based** (`0=Buy, 1=Sell`, see `FIXTranslator.domainSide(...)`). The off-by-one wire form is `54=0` for Buy (undefined in FIX 4.4 — counterparties either reject outright or treat as Unknown) and `54=1` for Sell (means Buy to any FIX-compliant decoder).
+
+**Severity.** Silent data corruption, not just a noisy reject. A FIX-compliant counterparty receiving `54=1` on what the market intended as a Sell will book it as a Buy; downstream position/fill views diverge. The bug ships on **both** outbound 35=8 (ExecutionReport, OE + cancel/replace + suspend paths) and 35=AE (TradeCaptureReport, drop-copy fan-out).
+
+**Bug surface (six call sites across four builders)**
+
+- `market-session/.../ExecutionReportBuilder.java:199, 307, 395` (QFJ ER builder — `build`, `buildOrderStatus`, `buildSuspendedReport`).
+- `market-session/.../TradeCaptureReportBuilder.java:92` (QFJ TCR builder, `buildSideGroup`).
+- `market-session/.../ArtioExecutionReportBuilder.java:280` (Artio sibling, `populateInstrumentAndOrderShape` — copied through from the QFJ-side pattern during T-0133).
+- `market-session/.../ArtioTradeCaptureReportBuilder.java:84` (Artio sibling, `populateSideGroup` — same).
+
+The same `(char) ('0' + ctx.timeInForce())` pattern at `ExecutionReportBuilder.java:207, 311` (and the Artio analogue) is **correct**: FIX 4.4 TimeInForce is 0-based (`'0'=DAY, '1'=GTC, ...`) so the offset matches. Out of scope.
+
+**Scope**
+
+- Replace the six `(char) ('0' + ctx.side())` expressions with `Side.BUY` / `Side.SELL` constants (or the Artio-encoder char equivalents `'1'` / `'2'`); add a small helper if the conversion repeats.
+- Do **not** change the market's 0-based internal `domainSide` convention — it's load-bearing across `FIXTranslator`, `MutableOrderContext`, the matching engine, `PreTradeValidator`, `PositionFillHandler`, `RfqResponsePoller`. The fix is purely in the wire-encoding step.
+- Regression tests: add tag-54 assertions to `ExecutionReportBuilderTest`, `TradeCaptureReportBuilderTest`, `ArtioExecutionReportBuilderTest`, `ArtioTradeCaptureReportBuilderTest` — one per builder, covering both Buy and Sell at minimum one path so a regression on any call site breaks the test.
+
+**Acceptance**
+
+- [ ] All six call sites emit `Side.BUY ('1')` for domain `side()=0` and `Side.SELL ('2')` for domain `side()=1`.
+- [ ] Regression tests cover tag-54 emission for both domain sides on each of the four builders (`ExecutionReportBuilder`, `TradeCaptureReportBuilder`, `ArtioExecutionReportBuilder`, `ArtioTradeCaptureReportBuilder`).
+- [ ] Pre-existing tests (`ExecutionReportBuilderTest`, `ArtioExecutionReportBuilderTest`, `TradeCaptureReportBuilderTest`, `ArtioTradeCaptureReportBuilderTest`, `PegExecutionReportEchoTest` if present) all still pass — confirms no other test silently asserted the wrong Side wire value.
+- [ ] Full reactor `mvn clean install` BUILD SUCCESS across all 18 modules with Checkstyle + ErrorProne + NullAway green.
+- [ ] `mvn install` artifact published locally so the sibling simulator's Maven repo picks up the fixed `market-app-1.0-SNAPSHOT.jar`.
+
+**Out of scope**
+
+- The TimeInForce pattern (`(char) ('0' + ctx.timeInForce())`) — that one is correct; FIX 4.4 TIF is 0-based.
+- Reworking the market's internal `domainSide` convention.
+- Cross-repo simulator verification (recommended in the handoff but tracked separately; runs after this lands + `mvn install`).
+
+**Related**
+
+- Sibling-repo handoff: simulator T-0019 close (Topology-A embedded-market smoke tightening) raised the issue.
+- T-0133 (Done 2026-05-24): added the two Artio siblings that inherited the bug pattern from the QFJ side; this task closes the wire-encoding bug across all four builders in one pass.
 
 ---
 
