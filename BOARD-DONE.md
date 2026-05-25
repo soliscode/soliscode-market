@@ -8,6 +8,53 @@ Dependency reconciliation (per CLAUDE.md §"How to work a task"): after appendin
 
 ## Done
 
+### T-0134 Fix off-by-one Side (tag 54) wire-encoding in outbound builders
+
+id: T-0134
+feature: none (cross-cutting session-layer bugfix)
+component: C-SESSION
+tags: bug, fix-encoding, side, execution-report, trade-capture-report, drop-copy, simulator-discovered
+blocked-by: []
+created: 2026-05-24
+updated: 2026-05-24 (closed — six call sites patched + 14 regression tests across 4 builders)
+
+**Outcome.** Silent data-corruption bug on every outbound `35=8 ExecutionReport` and `35=AE TradeCaptureReport` fixed end-to-end on branch `T-0134-er-builder-side-wire-fix`. Surfaced by sibling simulator T-0019's Topology-A smoke test (Artio FIX 4.4 decoder rejected ER messages with `IllegalArgumentException: Unknown Side wire value: 0`). Root cause: outbound builders encoded `Side (54)` via `(char) ('0' + ctx.side())` — fine if `domainSide` were 1-based, but the market's convention is **0-based** (`0=Buy, 1=Sell`). Emitted wire form was `54=0` for domain Buy (undefined in FIX 4.4) and `54=1` for domain Sell (means Buy to a compliant counterparty).
+
+**Production fixes — six call sites across four builders**
+
+- `market-session/.../ExecutionReportBuilder.java:199, 307, 395` — replaced `(char) ('0' + ctx.side())` with `ctx.side() == 0 ? Side.BUY : Side.SELL` (the QFJ `quickfix.field.Side.BUY` / `Side.SELL` constants were already imported at line 35).
+- `market-session/.../TradeCaptureReportBuilder.java:92` — same shape, inside `buildSideGroup`.
+- `market-session/.../ArtioExecutionReportBuilder.java:280` — new private static helper `domainSideToFixSide(int)` that maps `0 → '1'`, anything-else → `'2'`. Helper keeps the conversion named/searchable; the Artio path doesn't have an obvious `Side.BUY`-style constant on hand without adding another import.
+- `market-session/.../ArtioTradeCaptureReportBuilder.java:84` — inline `ctx.side() == 0 ? '1' : '2'` with a T-0134 reference comment; single call site so no helper.
+
+The same `(char) ('0' + ctx.timeInForce())` pattern at `ExecutionReportBuilder.java:207, 311` (and the Artio analogue) was intentionally NOT touched — FIX 4.4 TimeInForce is 0-based (`'0'=DAY, '1'=GTC, ...`) so the offset matches. Confirmed via grep — no other outbound builder uses the buggy expression after this commit.
+
+**Regression tests — 14 new across the four mirror test classes**
+
+- `ExecutionReportBuilderTest` — six new tests under `// --- T-0134: FIX Side (tag 54) wire-value regression ---`. Each pairs a Buy / Sell domain side against the expected `Side.BUY` / `Side.SELL` wire constant, covering each of the three `build*` entry points so a regression at any single call site breaks the test. New private `makeCtxWithSide(int)` helper parameterises the existing `makeCtx()` shape on `domainSide`.
+- `TradeCaptureReportBuilderTest` — one new test `should_emitFix54BuyAndSell_inNoSidesGroups_perDomainSide` asserting wire-side parity on both `NoSides` groups.
+- `ArtioExecutionReportBuilderTest` — six new tests mirroring the QFJ-side ER suite; assertions go through the generated `ExecutionReportDecoder.side()` returning `char`.
+- `ArtioTradeCaptureReportBuilderTest` — one new test `should_emitFix54BuyAndSell_inSidesGroups_perDomainSide` against the generated `SidesGroupDecoder.side()`.
+
+**Existing-test fixture corrections** — the QFJ-side and Artio-side `TradeCaptureReportBuilderTest` previously built test fixtures with `side=1` (commented `BUY`) and `side=2` (commented `SELL`). The comments were wrong relative to the market's domain convention (`1` is actually Sell, `2` doesn't exist), and the test passed by accident because the buggy `'0' + side` formula happened to map `1 → '1'` and `2 → '2'` — which were the asserted wire values. Three test methods in each TCR test file updated to use the correct domain values (`0` for Buy, `1` for Sell). This is exactly the masked-by-wrong-test failure mode the T-0134 handoff warned about — the existing tests would have continued to silently agree with the bug if the fixture values hadn't been corrected.
+
+**Acceptance — all 5 boxes ticked**
+
+- [x] All six call sites emit `Side.BUY ('1')` for domain `side()=0` and `Side.SELL ('2')` for domain `side()=1`.
+- [x] Regression tests cover tag-54 emission for both domain sides on each of the four builders.
+- [x] Pre-existing tests (`ExecutionReportBuilderTest`, `ArtioExecutionReportBuilderTest`, `TradeCaptureReportBuilderTest`, `ArtioTradeCaptureReportBuilderTest`, `PegExecutionReportEchoTest`) all still pass after the fixture corrections — `PegExecutionReportEchoTest` doesn't assert on Side wire and was unaffected by the patch.
+- [x] Full reactor `mvn clean install -Djacoco.check.skip=true` BUILD SUCCESS in 3:31 min across all 18 modules with Checkstyle + ErrorProne + NullAway green.
+- [x] `mvn install` artifact published locally so the sibling simulator's Maven repo picks up the fixed `market-app-1.0-SNAPSHOT.jar`.
+
+**Cross-repo verification (deferred to the sibling repo)** — recommended in the handoff but tracked separately: `cd /Users/evanbergstrom/aidev/simulator && mvn -pl simulator-integration-test test`. After this task lands + `mvn install`, the simulator's smoke-test surefire output should no longer show `Failed to decode/dispatch ExecutionReport ... Unknown Side wire value: 0` and the buys/sells counter should reflect the random Side distribution.
+
+**Related**
+
+- Sibling-repo simulator T-0019 close raised the issue.
+- T-0133 (Done 2026-05-24): added the two Artio siblings that inherited the bug pattern from the QFJ side; T-0134 closes the wire-encoding bug across all four builders in one pass.
+
+---
+
 ### T-0128 Migrate FIXTranslator + outbound builders + SecurityStatus to Artio — umbrella
 
 id: T-0128
