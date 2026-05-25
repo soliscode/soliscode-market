@@ -22,6 +22,21 @@
         <jacoco.check.skip>true</jacoco.check.skip>
     </properties>
 
+    <build>
+        <plugins>
+            <!-- T-0129: Agrona requires the jdk.internal.misc opens flag
+                 to initialize BufferUtil; needed by ArtioFixView tests
+                 (and any subsequent Artio decoder tests in this module). -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
     <dependencies>
         <!-- Internal modules -->
         <dependency>
