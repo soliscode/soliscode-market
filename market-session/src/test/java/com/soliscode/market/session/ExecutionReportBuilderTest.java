@@ -523,4 +523,64 @@ class ExecutionReportBuilderTest {
         assertThat(status.getChar(quickfix.field.ExecType.FIELD)).isEqualTo('I');
         assertThat(status.getChar(OrdStatus.FIELD)).isEqualTo('9');
     }
+
+    // --- T-0134: FIX Side (tag 54) wire-value regression ---
+    //
+    // The market's internal domainSide is 0-based (0=Buy, 1=Sell).
+    // FIX 4.4 Side (tag 54) wire form is 1-based ('1'=Buy, '2'=Sell).
+    // A previous off-by-one encoding emitted `54=0` for Buy (undefined
+    // in FIX 4.4) and `54=1` for Sell (means Buy to a compliant
+    // decoder) — silent data corruption on every outbound ER. These
+    // tests assert the correct wire form at each of the three
+    // `build*` entry points so a regression at any single call site
+    // (build, buildOrderStatus, buildSuspendedReport) breaks the test.
+
+    private MutableOrderContext makeCtxWithSide(final int domainSide) {
+        OrderContext immutable = new OrderContext(
+                (1L << 48) | 1L, "ORD-001", 1, 1, domainSide, 0, 0,
+                10000L, 100L, 0L, 0L, 0, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        return new MutableOrderContext(immutable, "AAPL", "ACC1");
+    }
+
+    @Test
+    void build_emitsFix54Buy_forDomainSide0() throws Exception {
+        Message msg = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 100), makeCtxWithSide(0), 0));
+        assertThat(msg.getChar(quickfix.field.Side.FIELD)).isEqualTo(quickfix.field.Side.BUY);
+    }
+
+    @Test
+    void build_emitsFix54Sell_forDomainSide1() throws Exception {
+        Message msg = Objects.requireNonNull(
+                builder.build(event(ExecType.NEW.wireValue(), 0, 0, 100, 101), makeCtxWithSide(1), 0));
+        assertThat(msg.getChar(quickfix.field.Side.FIELD)).isEqualTo(quickfix.field.Side.SELL);
+    }
+
+    @Test
+    void buildOrderStatus_emitsFix54Buy_forDomainSide0() throws Exception {
+        Message status = builder.buildOrderStatus(makeCtxWithSide(0), "MS-REQ-SIDE-BUY");
+        assertThat(status.getChar(quickfix.field.Side.FIELD)).isEqualTo(quickfix.field.Side.BUY);
+    }
+
+    @Test
+    void buildOrderStatus_emitsFix54Sell_forDomainSide1() throws Exception {
+        Message status = builder.buildOrderStatus(makeCtxWithSide(1), "MS-REQ-SIDE-SELL");
+        assertThat(status.getChar(quickfix.field.Side.FIELD)).isEqualTo(quickfix.field.Side.SELL);
+    }
+
+    @Test
+    void buildSuspended_emitsFix54Buy_forDomainSide0() throws Exception {
+        MutableOrderContext ctx = makeCtxWithSide(0);
+        ctx.markSuspended();
+        Message er = Objects.requireNonNull(builder.buildSuspended(ctx));
+        assertThat(er.getChar(quickfix.field.Side.FIELD)).isEqualTo(quickfix.field.Side.BUY);
+    }
+
+    @Test
+    void buildSuspended_emitsFix54Sell_forDomainSide1() throws Exception {
+        MutableOrderContext ctx = makeCtxWithSide(1);
+        ctx.markSuspended();
+        Message er = Objects.requireNonNull(builder.buildSuspended(ctx));
+        assertThat(er.getChar(quickfix.field.Side.FIELD)).isEqualTo(quickfix.field.Side.SELL);
+    }
 }

@@ -89,7 +89,7 @@ public final class TradeCaptureReportBuilder {
     private TradeCaptureReport.NoSides buildSideGroup(
             final MutableOrderContext ctx, final MatchingEvent event) {
         TradeCaptureReport.NoSides group = new TradeCaptureReport.NoSides();
-        group.set(new Side((char) ('0' + ctx.side())));
+        group.set(new Side(ctx.side() == 0 ? Side.BUY : Side.SELL));
         group.set(new OrderID(Long.toString(ctx.orderId())));
         group.set(new ClOrdID(ctx.clOrdId() != null ? ctx.clOrdId() : ""));
         group.setField(new CumQty(ctx.cumQty()));

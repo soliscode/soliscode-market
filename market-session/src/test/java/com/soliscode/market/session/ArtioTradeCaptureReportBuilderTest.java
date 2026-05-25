@@ -65,8 +65,8 @@ class ArtioTradeCaptureReportBuilderTest {
 
     @Test
     void should_buildTradeCaptureReportWithMsgTypeAE_andRequiredFields() {
-        MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 1, /* firm */ 1);
-        MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 2, /* firm */ 2);
+        MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 0, /* firm */ 1);
+        MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 1, /* firm */ 2);
         aggressor.addFill(50L, 12_3450L);
         resting.addFill(50L, 12_3450L);
 
@@ -89,8 +89,8 @@ class ArtioTradeCaptureReportBuilderTest {
 
     @Test
     void should_buildTwoNoSidesGroups_oneForAggressorAndOneForResting() {
-        MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 1, /* firm */ 1);
-        MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 2, /* firm */ 2);
+        MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 0, /* firm */ 1);
+        MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 1, /* firm */ 2);
         aggressor.addFill(50L, 10_0000L);
         resting.addFill(50L, 10_0000L);
 
@@ -111,8 +111,8 @@ class ArtioTradeCaptureReportBuilderTest {
 
     @Test
     void should_assignMonotonicTradeReportIds_acrossSuccessiveBuilds() {
-        MutableOrderContext aggressor = ctx(1001L, "AGG-1", 1, 1);
-        MutableOrderContext resting   = ctx(2002L, "PAS-1", 2, 2);
+        MutableOrderContext aggressor = ctx(1001L, "AGG-1", 0, 1);
+        MutableOrderContext resting   = ctx(2002L, "PAS-1", 1, 2);
         aggressor.addFill(10L, 10_0000L);
         resting.addFill(10L, 10_0000L);
 
@@ -128,6 +128,27 @@ class ArtioTradeCaptureReportBuilderTest {
         long id2 = Long.parseLong(asString(decodeFrom(e2).tradeReportID(), decodeFrom(e2).tradeReportIDLength()));
 
         assertThat(id2).isGreaterThan(id1);
+    }
+
+    // T-0134: per-side group emits FIX 4.4 Side wire value
+    // ('1'=Buy, '2'=Sell) from 0-based domain side.
+    @Test
+    void should_emitFix54BuyAndSell_inSidesGroups_perDomainSide() {
+        MutableOrderContext aggressor = ctx(1001L, "AGG-1", /* BUY  */ 0, /* firm */ 1);
+        MutableOrderContext resting   = ctx(2002L, "PAS-1", /* SELL */ 1, /* firm */ 2);
+        aggressor.addFill(10L, 10_0000L);
+        resting.addFill(10L, 10_0000L);
+
+        TradeCaptureReportEncoder encoder = builder.build(
+                fillEvent(1001L, 10_0000L, 10L, 0L), aggressor,
+                fillEvent(2002L, 10_0000L, 10L, 0L), resting,
+                1_700_000_000_000L, 0);
+        TradeCaptureReportDecoder decoder = decodeFrom(encoder);
+
+        SidesGroupDecoder g1 = decoder.sidesGroup();
+        assertThat(g1.side()).isEqualTo('1');
+        SidesGroupDecoder g2 = g1.next();
+        assertThat(g2.side()).isEqualTo('2');
     }
 
     private static TradeCaptureReportDecoder decodeFrom(final TradeCaptureReportEncoder encoder) {

@@ -1,6 +1,6 @@
 # BOARD
 
-Next task ID: T-0134
+Next task ID: T-0135
 Reconcile history: see [BOARD-CHANGELOG.md](BOARD-CHANGELOG.md)
 
 Outstanding tasks for the market trading platform. Each task is one heading block — column membership (Planned / In Progress / Blocked / Done) is determined by which `##` heading a task appears under, not by a status field.
