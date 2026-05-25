@@ -358,13 +358,9 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             if (displacedSessions.remove(compositeKey)) {
                 LOG.info("Skipping cancel-on-disconnect for displaced session {}", compositeKey);
             } else {
-                // CancelOnDisconnectHandler.onDisconnect(int, SessionID)
-                // takes a QFJ SessionID. Slice 4 adds an Artio overload
-                // (or rewrites the handler) so we can call it from here.
-                // Until then, log the intent so the migration audit has
-                // a paper trail.
-                LOG.info("Cancel-on-disconnect deferred to slice 4 wiring: intSessionId={}",
-                        intSessionId);
+                CompositeKey codKey = session.compositeKey();
+                cancelOnDisconnectHandler.onDisconnect(
+                        intSessionId, codKey.localCompId(), codKey.remoteCompId());
             }
         }
 

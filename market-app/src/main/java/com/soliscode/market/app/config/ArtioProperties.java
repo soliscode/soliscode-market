@@ -24,7 +24,8 @@ public record ArtioProperties(
         String aeronDirectory,
         String mediaDriverThreadingMode,
         Engine engine,
-        MarketData marketData) {
+        MarketData marketData,
+        Session session) {
 
     /// Canonical constructor — `@ConstructorBinding` selects this constructor.
     @ConstructorBinding
@@ -42,13 +43,16 @@ public record ArtioProperties(
         if (marketData == null) {
             marketData = MarketData.defaults();
         }
+        if (session == null) {
+            session = Session.defaults();
+        }
     }
 
     /// Convenience constructor producing an all-defaults instance. `enabled=false`
     /// by default so adding the infrastructure jars doesn't change the venue's
     /// boot behaviour until an operator opts in via `application.yml`.
     public ArtioProperties() {
-        this(false, false, "", "DEDICATED", Engine.defaults(), MarketData.defaults());
+        this(false, false, "", "DEDICATED", Engine.defaults(), MarketData.defaults(), Session.defaults());
     }
 
     /// Engine-level configuration. T-0120 ships an empty engine (no FIX
@@ -110,6 +114,60 @@ public record ArtioProperties(
         /// Returns an all-defaults `MarketData` instance (off).
         public static MarketData defaults() {
             return new MarketData(false, 9877, 0);
+        }
+    }
+
+    /// T-0129 — Session-layer role configuration (Order Entry, Admin,
+    /// Drop Copy, RFQ). When `enabled=true`, the Artio path supplies
+    /// per-role engines + libraries and the sibling
+    /// [com.soliscode.market.session.ArtioMarketAcceptor]
+    /// becomes the active acceptor in lieu of the QFJ
+    /// `MarketAcceptor`. Defaults off so the QFJ acceptor remains live
+    /// until slice 4 of T-0129 atomically flips the wire.
+    ///
+    /// Each role binds to its own port through a separate FixEngine —
+    /// Artio binds one engine to one port (empirical finding from
+    /// T-0121).
+    ///
+    /// @param enabled              true to bring up the session-layer
+    ///                             Artio infrastructure
+    /// @param orderEntryPort       TCP port for the OE acceptor
+    /// @param adminPort            TCP port for the Admin acceptor
+    /// @param dropCopyPort         TCP port for the Drop Copy acceptor
+    /// @param rfqPort              TCP port for the RFQ acceptor
+    /// @param libraryPollIdleMs    idle-strategy park duration on the
+    ///                             library poll threads; 0 selects
+    ///                             busy-spin
+    public record Session(
+            boolean enabled,
+            int orderEntryPort,
+            int adminPort,
+            int dropCopyPort,
+            int rfqPort,
+            int libraryPollIdleMs) {
+
+        @ConstructorBinding
+        public Session {
+            if (orderEntryPort <= 0) {
+                orderEntryPort = 9876;
+            }
+            if (adminPort <= 0) {
+                adminPort = 9878;
+            }
+            if (dropCopyPort <= 0) {
+                dropCopyPort = 9879;
+            }
+            if (rfqPort <= 0) {
+                rfqPort = 9880;
+            }
+            if (libraryPollIdleMs < 0) {
+                libraryPollIdleMs = 0;
+            }
+        }
+
+        /// Returns an all-defaults `Session` instance (off).
+        public static Session defaults() {
+            return new Session(false, 9876, 9878, 9879, 9880, 0);
         }
     }
 }

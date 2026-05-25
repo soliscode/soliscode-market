@@ -1,0 +1,352 @@
+package com.soliscode.market.admin.fix;
+
+import java.nio.charset.StandardCharsets;
+import java.util.EnumSet;
+
+import org.agrona.concurrent.UnsafeBuffer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import com.soliscode.market.admin.AdminCommandRouter;
+import com.soliscode.market.admin.AdminCorrelationIdGenerator;
+import com.soliscode.market.admin.AdminInstrumentResolver;
+import com.soliscode.market.admin.SimpleAdminCommand;
+import com.soliscode.market.admin.SimpleAdminResponse;
+import com.soliscode.market.api.AdminCommand;
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.features.AuxChannelFeature;
+import com.soliscode.market.api.features.CrossMultilegFeature;
+import com.soliscode.market.api.features.ExecInstFeature;
+import com.soliscode.market.api.features.MarketDataFeature;
+import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.api.features.MassOpFeature;
+import com.soliscode.market.api.features.OrderTypeFeature;
+import com.soliscode.market.api.features.PegTypeFeature;
+import com.soliscode.market.api.features.PostTradeFeature;
+import com.soliscode.market.api.features.PreTradeFeature;
+import com.soliscode.market.api.features.QuoteFeature;
+import com.soliscode.market.api.features.SessionLayerFeature;
+import com.soliscode.market.api.features.SideFeature;
+import com.soliscode.market.api.features.TifFeature;
+
+import io.aeron.logbuffer.ControlledFragmentHandler.Action;
+import uk.co.real_logic.artio.library.OnMessageInfo;
+import uk.co.real_logic.artio.library.SessionAcquiredInfo;
+import uk.co.real_logic.artio.library.SessionHandler;
+import uk.co.real_logic.artio.messages.DisconnectReason;
+import uk.co.real_logic.artio.session.CompositeKey;
+import uk.co.real_logic.artio.session.Session;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/// Mockito-driven coverage of [ArtioAdminHandler]'s SessionAcquireHandler +
+/// SessionHandler dispatch, MsgType demux, feature-catalog gate, and
+/// inbound tag parsing via [OtfParser]. Outbound encoding is deferred
+/// to slice 4, so the assertions stop at "command routed through
+/// `AdminCommandRouter`".
+@Tag("unit")
+class ArtioAdminHandlerTest {
+
+    // Long-packed MsgTypes (little-endian char bytes — matches the
+    // private constants inside ArtioAdminHandler).
+    private static final long MSG_TYPE_SECURITY_STATUS_REQ        = 'e';
+    private static final long MSG_TYPE_TRADING_SESSION_STATUS_REQ = 'g';
+    private static final long MSG_TYPE_USER_REQUEST               = ('B' | ((long) 'E' << 8));
+    private static final long MSG_TYPE_ORDER_MASS_ACTION_REQ      = ('C' | ((long) 'A' << 8));
+
+    @SuppressWarnings("NullAway")
+    private AdminCommandRouter router;
+    @SuppressWarnings("NullAway")
+    private AdminInstrumentResolver instrumentResolver;
+    @SuppressWarnings("NullAway")
+    private AdminFIXTranslator translator;
+    @SuppressWarnings("NullAway")
+    private AdminCorrelationIdGenerator correlationIdGenerator;
+    @SuppressWarnings("NullAway")
+    private ArtioAdminHandler handler;
+    @SuppressWarnings("NullAway")
+    private Session session;
+
+    @BeforeEach
+    void setUp() {
+        router = mock(AdminCommandRouter.class);
+        instrumentResolver = mock(AdminInstrumentResolver.class);
+        translator = mock(AdminFIXTranslator.class);
+        correlationIdGenerator = mock(AdminCorrelationIdGenerator.class);
+        handler = new ArtioAdminHandler(router, instrumentResolver, translator, correlationIdGenerator);
+
+        when(correlationIdGenerator.next()).thenReturn(1L);
+        when(router.route(any(), anyString())).thenReturn(SimpleAdminResponse.ok(1L, 0L));
+        when(translator.isConfigCommand(anyInt())).thenReturn(false);
+
+        session = mockSession("MARKET", "ADMIN1");
+    }
+
+    // ------------------------------------------------------------------
+    // Constructor surface
+    // ------------------------------------------------------------------
+
+    @Test
+    void constructor_fourArg_defaultsFeatureCatalogAndConfigService() {
+        ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator, correlationIdGenerator);
+        assertThat(h).isNotNull();
+    }
+
+    @Test
+    void constructor_fiveArg_acceptsConfigService() {
+        ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator,
+                correlationIdGenerator, /* systemConfigService */ null);
+        assertThat(h).isNotNull();
+    }
+
+    @Test
+    void constructor_sixArg_acceptsFeatureCatalog() {
+        ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator,
+                correlationIdGenerator, null, MarketFeatureSet.empty());
+        assertThat(h).isNotNull();
+    }
+
+    // ------------------------------------------------------------------
+    // SessionAcquireHandler / SessionHandler lifecycle
+    // ------------------------------------------------------------------
+
+    @Test
+    void onSessionAcquired_returnsThisAsSessionHandler() {
+        SessionHandler acquired = handler.onSessionAcquired(session, mock(SessionAcquiredInfo.class));
+        assertThat(acquired).isSameAs(handler);
+    }
+
+    @Test
+    void onSessionStart_logsOperator_doesNotThrow() {
+        handler.onSessionStart(session);
+        // Pure log path — nothing to assert beyond no exception.
+    }
+
+    @Test
+    void onDisconnect_returnsContinue() {
+        Action result = handler.onDisconnect(/* libraryId */ 0, session, DisconnectReason.LOGOUT);
+        assertThat(result).isEqualTo(Action.CONTINUE);
+    }
+
+    @Test
+    void onTimeout_noOp() {
+        handler.onTimeout(0, session);
+    }
+
+    @Test
+    void onSlowStatus_slowLogsWarn_doesNotThrow() {
+        handler.onSlowStatus(0, session, /* slow */ true);
+        handler.onSlowStatus(0, session, /* slow */ false);
+    }
+
+    // ------------------------------------------------------------------
+    // MsgType demux — 35=g TradingSessionStatusRequest (no body parse)
+    // ------------------------------------------------------------------
+
+    @Test
+    void onMessage_tradingSessionStatusRequest_routesQuerySystemHealth() {
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=12|35=g|10=000|");
+        Action a = handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_TRADING_SESSION_STATUS_REQ, 0L, 0L, mock(OnMessageInfo.class));
+
+        assertThat(a).isEqualTo(Action.CONTINUE);
+        SimpleAdminCommand cmd = captureRoutedCommand();
+        assertThat(cmd.commandType()).isEqualTo(AdminCommandType.QUERY_SYSTEM_HEALTH.wireValue());
+    }
+
+    // ------------------------------------------------------------------
+    // MsgType demux — 35=e SecurityStatusRequest
+    // ------------------------------------------------------------------
+
+    @Test
+    void onMessage_securityStatusRequest_knownSymbol_routesHaltInstrument() {
+        when(translator.fromSecurityTradingStatus(anyInt(), anyInt()))
+                .thenReturn(AdminCommandType.HALT_INSTRUMENT.wireValue());
+        when(instrumentResolver.isKnownSymbol("AAPL")).thenReturn(true);
+        when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(7);
+
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=30|35=e|55=AAPL|263=1|326=2|10=000|");
+        Action a = handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_SECURITY_STATUS_REQ, 0L, 0L, mock(OnMessageInfo.class));
+
+        assertThat(a).isEqualTo(Action.CONTINUE);
+        SimpleAdminCommand cmd = captureRoutedCommand();
+        assertThat(cmd.commandType()).isEqualTo(AdminCommandType.HALT_INSTRUMENT.wireValue());
+        assertThat(cmd.instrumentId()).isEqualTo(7);
+    }
+
+    @Test
+    void onMessage_securityStatusRequest_unknownSymbol_instrumentIdMinusOne() {
+        when(translator.fromSecurityTradingStatus(anyInt(), anyInt()))
+                .thenReturn(AdminCommandType.HALT_INSTRUMENT.wireValue());
+        when(instrumentResolver.isKnownSymbol(anyString())).thenReturn(false);
+
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=30|35=e|55=XXXX|263=1|326=2|10=000|");
+        handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_SECURITY_STATUS_REQ, 0L, 0L, mock(OnMessageInfo.class));
+
+        SimpleAdminCommand cmd = captureRoutedCommand();
+        assertThat(cmd.instrumentId()).isEqualTo(-1);
+    }
+
+    // ------------------------------------------------------------------
+    // MsgType demux — 35=BE UserRequest
+    // ------------------------------------------------------------------
+
+    @Test
+    void onMessage_userRequest_killSwitch_routesCommand() {
+        when(translator.fromUserRequestType(4))
+                .thenReturn(AdminCommandType.KILL_SWITCH_SESSION.wireValue());
+
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=20|35=BE|924=4|10=000|");
+        handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_USER_REQUEST, 0L, 0L, mock(OnMessageInfo.class));
+
+        SimpleAdminCommand cmd = captureRoutedCommand();
+        assertThat(cmd.commandType()).isEqualTo(AdminCommandType.KILL_SWITCH_SESSION.wireValue());
+    }
+
+    @Test
+    void onMessage_userRequest_configCommand_deferredToSliceFour() {
+        when(translator.fromUserRequestType(12))
+                .thenReturn(AdminCommandType.UPDATE_CONFIG_TYPED.wireValue());
+        when(translator.isConfigCommand(AdminCommandType.UPDATE_CONFIG_TYPED.wireValue()))
+                .thenReturn(true);
+
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=21|35=BE|924=12|10=000|");
+        handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_USER_REQUEST, 0L, 0L, mock(OnMessageInfo.class));
+
+        // Config-command path bails before AdminCommandRouter — slice 4
+        // wires the SystemConfigService leg.
+        verify(router, never()).route(any(), anyString());
+    }
+
+    // ------------------------------------------------------------------
+    // MsgType demux — 35=CA OrderMassActionRequest
+    // ------------------------------------------------------------------
+
+    @Test
+    void onMessage_massAction_routesCommand() {
+        when(translator.fromMassActionType(3))
+                .thenReturn(AdminCommandType.SUSPEND_PARTICIPANT.wireValue());
+
+        ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator,
+                correlationIdGenerator, null, featureSetWithMassAction());
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=30|35=CA|11=MA-001|1373=3|1374=1|10=000|");
+        h.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_ORDER_MASS_ACTION_REQ, 0L, 0L, mock(OnMessageInfo.class));
+
+        SimpleAdminCommand cmd = captureRoutedCommand();
+        assertThat(cmd.commandType()).isEqualTo(AdminCommandType.SUSPEND_PARTICIPANT.wireValue());
+    }
+
+    @Test
+    void onMessage_massAction_missingClOrdId_doesNotRoute() {
+        ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator,
+                correlationIdGenerator, null, featureSetWithMassAction());
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=20|35=CA|1373=3|1374=1|10=000|");
+        h.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_ORDER_MASS_ACTION_REQ, 0L, 0L, mock(OnMessageInfo.class));
+
+        verify(router, never()).route(any(), anyString());
+    }
+
+    @Test
+    void onMessage_massAction_featureGateRejects_doesNotRoute() {
+        // Default handler uses MarketFeatureSet.empty() — MASS_ACTION
+        // not supported, so 35=CA is rejected before dispatch.
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=30|35=CA|11=MA-001|1373=3|1374=1|10=000|");
+        handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_ORDER_MASS_ACTION_REQ, 0L, 0L, mock(OnMessageInfo.class));
+
+        verify(router, never()).route(any(), anyString());
+    }
+
+    // ------------------------------------------------------------------
+    // Unsupported MsgType — silently logged
+    // ------------------------------------------------------------------
+
+    @Test
+    void onMessage_unknownMsgType_doesNotRoute() {
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=10|35=Z|10=000|");
+        Action a = handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                'Z', 0L, 0L, mock(OnMessageInfo.class));
+
+        assertThat(a).isEqualTo(Action.CONTINUE);
+        verify(router, never()).route(any(), anyString());
+    }
+
+    // ------------------------------------------------------------------
+    // Static helpers
+    // ------------------------------------------------------------------
+
+    @Test
+    void msgTypeToString_singleCharMsgType() {
+        assertThat(ArtioAdminHandler.msgTypeToString('e')).isEqualTo("e");
+        assertThat(ArtioAdminHandler.msgTypeToString('g')).isEqualTo("g");
+    }
+
+    @Test
+    void msgTypeToString_twoCharMsgType() {
+        long be = 'B' | ((long) 'E' << 8);
+        long ca = 'C' | ((long) 'A' << 8);
+        assertThat(ArtioAdminHandler.msgTypeToString(be)).isEqualTo("BE");
+        assertThat(ArtioAdminHandler.msgTypeToString(ca)).isEqualTo("CA");
+    }
+
+    @Test
+    void operatorId_buildsFromCompositeKey() {
+        assertThat(ArtioAdminHandler.operatorId(session)).isEqualTo("MARKET/ADMIN1");
+    }
+
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+
+    private static MarketFeatureSet featureSetWithMassAction() {
+        return new MarketFeatureSet(
+                EnumSet.noneOf(OrderTypeFeature.class),
+                EnumSet.noneOf(TifFeature.class),
+                EnumSet.noneOf(SideFeature.class),
+                EnumSet.noneOf(PegTypeFeature.class),
+                EnumSet.noneOf(ExecInstFeature.class),
+                EnumSet.of(MassOpFeature.MASS_ACTION),
+                EnumSet.noneOf(QuoteFeature.class),
+                EnumSet.noneOf(CrossMultilegFeature.class),
+                EnumSet.noneOf(PostTradeFeature.class),
+                EnumSet.noneOf(MarketDataFeature.class),
+                EnumSet.noneOf(PreTradeFeature.class),
+                EnumSet.noneOf(SessionLayerFeature.class),
+                EnumSet.noneOf(AuxChannelFeature.class));
+    }
+
+    private SimpleAdminCommand captureRoutedCommand() {
+        ArgumentCaptor<AdminCommand> captor = ArgumentCaptor.forClass(AdminCommand.class);
+        verify(router).route(captor.capture(), anyString());
+        return (SimpleAdminCommand) captor.getValue();
+    }
+
+    private static UnsafeBuffer fixBytes(final String body) {
+        byte[] bytes = body.replace('|', (char) 0x01).getBytes(StandardCharsets.US_ASCII);
+        return new UnsafeBuffer(bytes);
+    }
+
+    private static Session mockSession(final String sender, final String target) {
+        CompositeKey key = mock(CompositeKey.class);
+        when(key.localCompId()).thenReturn(sender);
+        when(key.remoteCompId()).thenReturn(target);
+        Session s = mock(Session.class);
+        when(s.compositeKey()).thenReturn(key);
+        return s;
+    }
+}

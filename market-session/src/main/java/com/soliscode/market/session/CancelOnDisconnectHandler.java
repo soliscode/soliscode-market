@@ -74,9 +74,18 @@ public final class CancelOnDisconnectHandler {
     /// @param sessionId the integer sessionId of the disconnecting session
     /// @param fixSessionId the QFJ session identity for registry keying
     public void onDisconnect(final int sessionId, final SessionID fixSessionId) {
-        String senderCompId = fixSessionId.getSenderCompID();
-        String targetCompId = fixSessionId.getTargetCompID();
+        onDisconnect(sessionId, fixSessionId.getSenderCompID(), fixSessionId.getTargetCompID());
+    }
 
+    /// Artio-side overload — accepts `senderCompId` / `targetCompId`
+    /// directly so [ArtioMarketAcceptor.onDisconnect] can invoke CoD
+    /// without first wrapping into a QFJ [SessionID]. Behaviour matches
+    /// the SessionID-taking overload byte-for-byte.
+    ///
+    /// @param sessionId the integer sessionId of the disconnecting session
+    /// @param senderCompId the venue (acceptor) CompID
+    /// @param targetCompId the participant CompID
+    public void onDisconnect(final int sessionId, final String senderCompId, final String targetCompId) {
         SessionRegistry.SessionInfo info = sessionRegistry.get(senderCompId, targetCompId);
         if (info == null || !info.cancelOnDisconnect()) {
             // CoD not configured for this session

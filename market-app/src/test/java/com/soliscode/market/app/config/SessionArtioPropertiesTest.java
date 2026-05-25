@@ -1,0 +1,70 @@
+package com.soliscode.market.app.config;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Verifies [ArtioProperties.Session] binding defaults and clamping.
+/// The session-layer Artio infrastructure ([SessionArtioLibraryConfiguration])
+/// activates only when `market.artio.session.enabled=true`; defaults
+/// must keep it off and the per-role ports must be non-zero so the
+/// `bindTo` call doesn't fail on `EngineConfiguration`.
+@Tag("unit")
+class SessionArtioPropertiesTest {
+
+    @Test
+    void defaults_offWithSensiblePorts() {
+        ArtioProperties.Session s = ArtioProperties.Session.defaults();
+        assertThat(s.enabled()).isFalse();
+        assertThat(s.orderEntryPort()).isEqualTo(9876);
+        assertThat(s.adminPort()).isEqualTo(9878);
+        assertThat(s.dropCopyPort()).isEqualTo(9879);
+        assertThat(s.rfqPort()).isEqualTo(9880);
+        assertThat(s.libraryPollIdleMs()).isZero();
+    }
+
+    @Test
+    void canonicalConstructor_clampsNegativePorts() {
+        ArtioProperties.Session s = new ArtioProperties.Session(
+                /* enabled */ true,
+                /* orderEntryPort */ -1,
+                /* adminPort */ 0,
+                /* dropCopyPort */ -100,
+                /* rfqPort */ 0,
+                /* libraryPollIdleMs */ -5);
+        assertThat(s.orderEntryPort()).isEqualTo(9876);
+        assertThat(s.adminPort()).isEqualTo(9878);
+        assertThat(s.dropCopyPort()).isEqualTo(9879);
+        assertThat(s.rfqPort()).isEqualTo(9880);
+        assertThat(s.libraryPollIdleMs()).isZero();
+    }
+
+    @Test
+    void canonicalConstructor_preservesValidValues() {
+        ArtioProperties.Session s = new ArtioProperties.Session(
+                true, 11111, 11112, 11113, 11114, 7);
+        assertThat(s.enabled()).isTrue();
+        assertThat(s.orderEntryPort()).isEqualTo(11111);
+        assertThat(s.adminPort()).isEqualTo(11112);
+        assertThat(s.dropCopyPort()).isEqualTo(11113);
+        assertThat(s.rfqPort()).isEqualTo(11114);
+        assertThat(s.libraryPollIdleMs()).isEqualTo(7);
+    }
+
+    @Test
+    void artioProperties_defaultsHaveSessionTree() {
+        ArtioProperties p = new ArtioProperties();
+        assertThat(p.session()).isNotNull();
+        assertThat(p.session().enabled()).isFalse();
+    }
+
+    @Test
+    void artioProperties_canonicalConstructor_handlesNullSession() {
+        ArtioProperties p = new ArtioProperties(
+                /* enabled */ false, /* externalDriver */ false,
+                /* aeronDirectory */ "", /* mediaDriverThreadingMode */ "",
+                /* engine */ null, /* marketData */ null, /* session */ null);
+        assertThat(p.session()).isEqualTo(ArtioProperties.Session.defaults());
+    }
+}
