@@ -8,14 +8,17 @@ import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
+import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
 
+import io.aeron.driver.MediaDriver;
 import uk.co.real_logic.artio.engine.EngineConfiguration;
 import uk.co.real_logic.artio.engine.FixEngine;
 import uk.co.real_logic.artio.library.FixLibrary;
@@ -66,10 +69,25 @@ public class SessionArtioLibraryConfiguration {
     /// @return launched FixEngine
     @Bean(destroyMethod = "close")
     public FixEngine artioOeEngine(final ArtioProperties properties,
-                                    final OrderEntryAuthenticationStrategy authStrategy) {
+                                    final MarketProperties marketProperties,
+                                    final OrderEntryAuthenticationStrategy authStrategy,
+                                    final @Autowired(required = false) MediaDriver mediaDriver) {
+        // Bind the OE engine to the embedded driver's aeronDirectory when present
+        // (shared with the MD engine — multiple FixEngines may share a single Media
+        // Driver per the F-038 setup pattern). Falls back to the configured value
+        // for external-driver deployments.
+        final String aeronDir = mediaDriver != null
+                ? mediaDriver.aeronDirectoryName()
+                : properties.aeronDirectory();
+        // T-0129 slice 4c2 — OE port comes from the legacy `market.order-entry.port`
+        // property (the test infrastructure sets it via SharedPortAllocator), not
+        // from `market.artio.session.order-entry-port`. Mirrors the MD engine pattern
+        // in ArtioInfrastructureConfiguration which reads `market.market-data.port`.
+        final int oePort = marketProperties.orderEntry() != null
+                ? marketProperties.orderEntry().port()
+                : properties.session().orderEntryPort();
         return launchEngine("oe", properties.engine().acceptorBindHost(),
-                properties.session().orderEntryPort(), properties.aeronDirectory(),
-                authStrategy);
+                oePort, aeronDir, authStrategy);
     }
 
     /// OE `FixLibrary` connected to the OE engine over `aeron:ipc`.
@@ -84,7 +102,7 @@ public class SessionArtioLibraryConfiguration {
     public FixLibrary artioOeLibrary(
             @Qualifier("artioOeEngine") final FixEngine engine,
             @Qualifier("artioOeSessionAcquireHandler") final SessionAcquireHandler acquireHandler,
-            final ArtioMarketAcceptor acceptor) {
+            @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor) {
         return connectLibrary("oe", engine, acquireHandler, acceptor);
     }
 

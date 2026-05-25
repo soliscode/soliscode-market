@@ -1,19 +1,13 @@
 package com.soliscode.market.app.config;
 
-import java.util.List;
-import java.util.Objects;
-
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
-import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.DropCopyConsumerThread;
 import com.soliscode.market.session.DropCopyDispatcher;
-import com.soliscode.market.session.DropCopyFIXAcceptor;
-import com.soliscode.market.session.MarketAcceptor;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.TradeCaptureReportBuilder;
 import com.soliscode.market.session.TradePairingCoordinator;
@@ -89,30 +83,13 @@ public class DropCopyConfiguration {
         return new DropCopyConsumerThread(dispatcher);
     }
 
-    /// Dedicated FIX acceptor for drop-copy sessions (port C). Filters the
-    /// session list for entries with `session-type: DROP_COPY` and
-    /// registers them on a separate QFJ acceptor.
-    ///
-    /// @param marketAcceptor main market acceptor
-    /// @param properties market properties
-    /// @return drop copy FIX acceptor
-    @Bean(initMethod = "start", destroyMethod = "stop")
-    public DropCopyFIXAcceptor dropCopyFIXAcceptor(
-            final MarketAcceptor marketAcceptor,
-            final MarketProperties properties,
-            final MembershipService membershipService) {
-        List<DropCopyFIXAcceptor.SessionConfig> dcSessions =
-                properties.allSessions().stream()
-                        .filter(s -> "DROP_COPY".equalsIgnoreCase(s.sessionType()))
-                        .map(s -> new DropCopyFIXAcceptor.SessionConfig(
-                                Objects.requireNonNull(s.senderCompId()),
-                                s.targetCompId(),
-                                s.heartbeatInterval()))
-                        .toList();
-        int port = properties.dropCopy() != null ? properties.dropCopy().port() : 0;
-        String storePath = properties.dropCopy() != null
-                ? properties.dropCopy().storePath() : null;
-        return new DropCopyFIXAcceptor(
-                marketAcceptor, port, dcSessions, storePath, membershipService);
-    }
+    // T-0129 slice 4c2a — the QFJ-side `dropCopyFIXAcceptor` bean is
+    // removed: the production Artio path routes drop-copy sessions
+    // through the OE engine (via `ArtioMarketAcceptor.onSessionStart`'s
+    // DC branch which calls `dropCopyDispatcher.register(...)`). A
+    // dedicated Artio engine on a separate DC port is deferred to
+    // T-0131 (slice-4b reduction; SessionArtioLibraryConfiguration is
+    // OE-only this slice). The `dropCopyConsumerThread` bean above
+    // continues to deliver TradeCaptureReports via QFJ
+    // `Session.sendToTarget`; slice-4c2b migrates that to Artio.
 }

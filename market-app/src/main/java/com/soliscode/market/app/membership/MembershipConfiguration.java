@@ -21,7 +21,7 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
 import com.soliscode.market.app.MarketProperties;
-import com.soliscode.market.session.MarketAcceptor;
+import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
@@ -129,7 +129,7 @@ public class MembershipConfiguration {
             final @Autowired(required = false)
                     SessionRegistry sessionRegistry,
             final @Autowired(required = false)
-                    MarketAcceptor marketAcceptor,
+                    ArtioMarketAcceptor marketAcceptor,
             final MarketProperties props) {
         return new MembershipBootstrap(overlay, sessionRegistry, marketAcceptor, props);
     }
@@ -142,7 +142,7 @@ public class MembershipConfiguration {
 
         private final InMemoryMembershipService overlay;
         private final @Nullable SessionRegistry sessionRegistry;
-        private final @Nullable MarketAcceptor marketAcceptor;
+        private final @Nullable ArtioMarketAcceptor marketAcceptor;
         private final MarketProperties props;
 
         /// Creates the bootstrap runner.
@@ -155,7 +155,7 @@ public class MembershipConfiguration {
         /// @param propsArg           market properties
         public MembershipBootstrap(final InMemoryMembershipService overlayArg,
                                    final @Nullable SessionRegistry sessionRegistryArg,
-                                   final @Nullable MarketAcceptor marketAcceptorArg,
+                                   final @Nullable ArtioMarketAcceptor marketAcceptorArg,
                                    final MarketProperties propsArg) {
             this.overlay = overlayArg;
             this.sessionRegistry = sessionRegistryArg;

@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -173,8 +174,9 @@ public class MdArtioLibraryConfiguration {
     /// @return the connected library
     @Bean(destroyMethod = "close")
     public FixLibrary mdArtioFixLibrary(
-            final FixEngine engine,
-            final SessionAcquireHandler acquireHandler) {
+            @Qualifier("artioFixEngine") final FixEngine engine,
+            @Qualifier("mdArtioSessionAcquireHandler")
+                    final SessionAcquireHandler acquireHandler) {
         final FixLibrary[] libRef = new FixLibrary[1];
         SessionExistsHandler existsHandler = (lib, sessionId, localCompId, localSubId, localLocId,
                                               remoteCompId, remoteSubId, remoteLocId,
@@ -222,7 +224,7 @@ public class MdArtioLibraryConfiguration {
     /// @return the running poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public LibraryPoller mdArtioLibraryPoller(
-            final FixLibrary library,
+            @Qualifier("mdArtioFixLibrary") final FixLibrary library,
             final ArtioProperties properties) {
         return new LibraryPoller(library, properties.marketData().libraryPollIdleMs());
     }

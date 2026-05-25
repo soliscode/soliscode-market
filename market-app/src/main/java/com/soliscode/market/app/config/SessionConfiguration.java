@@ -694,12 +694,15 @@ public class SessionConfiguration {
     }
 
     /// T-0129 slice 4b — qualifier bean for the OE library's
-    /// [SessionAcquireHandler]. Returns the [ArtioMarketAcceptor]
-    /// singleton (it implements both interfaces).
+    /// [SessionAcquireHandler]. Delegates to the [ArtioMarketAcceptor]
+    /// singleton (it implements [SessionAcquireHandler]). Wrapped in a
+    /// lambda rather than returned directly so Spring's autowire
+    /// resolution doesn't see two [ArtioMarketAcceptor] candidates
+    /// when other beans request the acceptor by type.
     @Bean
     @Qualifier("artioOeSessionAcquireHandler")
     public SessionAcquireHandler artioOeSessionAcquireHandler(final ArtioMarketAcceptor acceptor) {
-        return acceptor;
+        return acceptor::onSessionAcquired;
     }
 
     /// T-0129 slice 4b — Artio `35=f SecurityStatus` broadcaster. Fans

@@ -286,6 +286,27 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         return sessionByIntId;
     }
 
+    /// Disconnects the active session identified by `senderCompId` /
+    /// `targetCompId` (if any), marking it displaced first so the
+    /// resulting [#onDisconnect] skips cancel-on-disconnect. Used by
+    /// the membership layer's session-removed listener.
+    ///
+    /// @param senderCompId venue acceptor compID (local side)
+    /// @param targetCompId client compID (remote side)
+    /// @param reason       human-readable reason for the disconnect
+    /// @return `true` if an active session was found and disconnected
+    public boolean disconnectSession(final String senderCompId, final String targetCompId, final String reason) {
+        String compositeKey = "FIX.4.4:" + senderCompId + "->" + targetCompId;
+        Session session = sessionByCompositeKey.get(compositeKey);
+        if (session == null) {
+            return false;
+        }
+        markDisplacement(compositeKey);
+        LOG.info("Disconnecting session {} reason='{}'", compositeKey, reason);
+        session.logoutAndDisconnect();
+        return true;
+    }
+
     /// Resolves a composite-key string projection back to the live
     /// Artio [Session]. Returns `null` when no session is currently
     /// logged in for that key.
