@@ -3,20 +3,15 @@ package com.soliscode.market.app.config;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.EventLogTailerSupplier;
@@ -33,6 +28,11 @@ import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
+import com.soliscode.market.session.ArtioExecutionReportBuilder;
+import com.soliscode.market.session.ArtioFixTranslator;
+import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.session.ArtioSecurityStatusBroadcaster;
+import com.soliscode.market.session.ArtioSecurityStatusRequestHandler;
 import com.soliscode.market.session.BestPriceCache;
 import com.soliscode.market.session.CancelOnDisconnectHandler;
 import com.soliscode.market.session.CinbBestPriceMonitor;
@@ -50,13 +50,11 @@ import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.KillSwitchNotifier;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
-import com.soliscode.market.session.MarketAcceptor;
 import com.soliscode.market.session.MarketStateManager;
-import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
 import com.soliscode.market.session.OpenOrderTracker;
 import com.soliscode.market.session.OrderContextLogWriter;
 import com.soliscode.market.session.OrderContextStore;
-import com.soliscode.market.session.OrderEntryFIXAcceptor;
+import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
 import com.soliscode.market.session.OrderIdAllocator;
 import com.soliscode.market.session.ParticipantIdAllocator;
 import com.soliscode.market.session.PasswordAuthenticator;
@@ -68,21 +66,17 @@ import com.soliscode.market.session.PresetRejectCodeMapper;
 import com.soliscode.market.session.ReferencePriceStore;
 import com.soliscode.market.session.RejectCodeMapper;
 import com.soliscode.market.session.RejectCodePreset;
-import com.soliscode.market.session.SecurityStatusBroadcaster;
-import com.soliscode.market.session.SecurityStatusRequestHandler;
 import com.soliscode.market.session.SessionAdminCommandHandler;
 import com.soliscode.market.session.SessionDispatcher;
 import com.soliscode.market.session.SessionEventLogWatermark;
 import com.soliscode.market.session.SessionRateLimitContextFactory;
 import com.soliscode.market.session.SessionRegistry;
-import com.soliscode.market.session.SessionResponsePoller;
 import com.soliscode.market.session.SessionTradingStateCache;
-import com.soliscode.market.session.TradeCaptureReportBuilder;
 import com.soliscode.market.session.TradePairingCoordinator;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
-import quickfix.SessionID;
+import uk.co.real_logic.artio.library.SessionAcquireHandler;
 
 /// Wires the FIX session layer beans.
 ///
@@ -520,219 +514,244 @@ public class SessionConfiguration {
     /// sessionLayerAdminCommandHandler bean is defined in AdminConfiguration
     /// (canonical location) — do not duplicate here.
 
-    /// Creates the market acceptor that handles FIX session lifecycle.
+    /// T-0129 slice 4b — Artio FIX translator used by [ArtioMarketAcceptor]
+    /// to decode inbound participant orders / cancels / replaces / quotes
+    /// into [MatchingCommand] / [RfqCommand] values.
     ///
-    /// @param sessionRegistry participant registry
-    /// @param instrumentService instrument service
-    /// @param orderContextStore order context store
-    /// @param sessionDispatcher session dispatcher
-    /// @param rfqTransport RFQ transport (optional)
-    /// @param marketStateManager market state manager
-    /// @param lastTradePriceCache last trade price cache
-    /// @param bestPriceCache best price cache
-    /// @param gtdExpiryMonitor GTD expiry monitor
-    /// @param pendingCancelAllRegistry pending cancel-all registry
-    /// @param dropCopyDispatcher drop copy dispatcher (optional)
-    /// @param execIdGenerator exec ID generator
-    /// @param cancelOnDisconnectHandler cancel-on-disconnect handler
-    /// @param fixTranslator FIX translator
-    /// @param executionReportBuilder execution report builder
-    /// @param tradeCaptureReportBuilder trade capture report builder (optional)
-    /// @param matchingTransport matching transport
-    /// @param rateLimitContextFactory rate limit context factory (optional)
-    /// @return market acceptor
+    /// Mirrors the legacy QFJ `fixTranslator` bean ctor surface (same
+    /// upstream beans). Slice 4c deletes the legacy bean.
     @Bean
-    public MarketAcceptor marketAcceptor(
+    public ArtioFixTranslator artioFixTranslator(
+            final InstrumentService instrumentService,
+            final MembershipService membershipService,
+            final SessionRegistry sessionRegistry,
+            final OrderContextStore orderContextStore,
+            final PreTradeValidator preTradeValidator,
+            final MarketFeatureSet featureSet,
+            final RejectCodeMapper rejectCodeMapper,
+            final MarketProperties props) {
+
+        ArtioFixTranslator.MatchingCommandFactory commandFactory =
+                new ArtioFixTranslator.MatchingCommandFactory() {
+                    @Override
+                    public MatchingCommand newOrder(final int sessionId, final int instrumentId, final long orderId,
+                            final int side, final int orderType, final int accountId, final int firmId,
+                            final long price, final long stopPrice, final long qty, final long displayQty,
+                            final long minQty, final int timeInForce,
+                            final long receiptTimestampNs, final String clOrdId,
+                            final byte pegType, final int pegOffset, final long pegLimitPrice,
+                            final int execInstFlags) {
+                        return new MutableMatchingCommand()
+                                .commandType(1)
+                                .sessionId(sessionId)
+                                .instrumentId(instrumentId)
+                                .orderId(orderId)
+                                .side(side)
+                                .orderType(orderType)
+                                .accountId(accountId)
+                                .firmId(firmId)
+                                .price(price)
+                                .stopPrice(stopPrice)
+                                .quantity(qty)
+                                .displayQuantity(displayQty)
+                                .minQuantity(minQty)
+                                .timeInForce(timeInForce)
+                                .receiptTimestampNs(receiptTimestampNs)
+                                .clOrdId(clOrdId)
+                                .pegType(pegType)
+                                .pegOffset(pegOffset)
+                                .pegLimitPrice(pegLimitPrice)
+                                .execInstFlags(execInstFlags);
+                    }
+
+                    @Override
+                    public MatchingCommand cancel(final int sessionId, final int instrumentId, final long orderId) {
+                        return new MutableMatchingCommand()
+                                .commandType(2)
+                                .sessionId(sessionId)
+                                .instrumentId(instrumentId)
+                                .orderId(orderId);
+                    }
+
+                    @Override
+                    public MatchingCommand cancelReplace(final int sessionId, final int instrumentId,
+                            final long orderId, final int side, final int orderType, final int accountId,
+                            final int firmId,
+                            final long price, final long stopPrice, final long qty, final long displayQty,
+                            final long minQty, final int timeInForce,
+                            final long receiptTimestampNs, final String clOrdId,
+                            final byte pegType, final int pegOffset, final long pegLimitPrice,
+                            final int execInstFlags) {
+                        return new MutableMatchingCommand()
+                                .commandType(3)
+                                .sessionId(sessionId)
+                                .instrumentId(instrumentId)
+                                .orderId(orderId)
+                                .side(side)
+                                .orderType(orderType)
+                                .accountId(accountId)
+                                .firmId(firmId)
+                                .price(price)
+                                .stopPrice(stopPrice)
+                                .quantity(qty)
+                                .displayQuantity(displayQty)
+                                .minQuantity(minQty)
+                                .timeInForce(timeInForce)
+                                .receiptTimestampNs(receiptTimestampNs)
+                                .clOrdId(clOrdId)
+                                .pegType(pegType)
+                                .pegOffset(pegOffset)
+                                .pegLimitPrice(pegLimitPrice)
+                                .execInstFlags(execInstFlags);
+                    }
+                };
+
+        ExecInstCancelReplacePolicy policy = ExecInstCancelReplacePolicy.REJECT_ON_CHANGE;
+        if (props.session() != null && props.session().execInst() != null
+                && props.session().execInst().cancelReplacePolicy() != null) {
+            policy = props.session().execInst().cancelReplacePolicy();
+        }
+
+        return new ArtioFixTranslator(
+                instrumentService, membershipService, sessionRegistry,
+                orderContextStore, preTradeValidator, commandFactory, featureSet,
+                policy, rejectCodeMapper);
+    }
+
+    /// T-0129 slice 4b — Artio execution-report builder. Mirrors the
+    /// legacy QFJ `executionReportBuilder` bean; slice 4c deletes the
+    /// QFJ-side builder once `EventLogCatchUpReader` migrates.
+    @Bean
+    public ArtioExecutionReportBuilder artioExecutionReportBuilder(
+            final ExecIdGenerator execIdGenerator,
+            final DuplicateEventFilter duplicateEventFilter,
+            final InstrumentService instrumentService,
+            final LastTradePriceCache lastTradePriceCache) {
+        return new ArtioExecutionReportBuilder(execIdGenerator, duplicateEventFilter,
+                instrumentService, lastTradePriceCache);
+    }
+
+    /// T-0129 slice 4b — Artio market acceptor (replaces the QFJ
+    /// `MarketAcceptor` bean). Implements Artio's
+    /// [SessionAcquireHandler] + per-session `SessionHandler` in one
+    /// singleton.
+    ///
+    /// Per-session-transport map, drop-copy dispatch, and per-session
+    /// rate-limit context wiring carry over from the QFJ bean shape;
+    /// some are slice-3-deferred behaviour that slice 4c finalises.
+    @Bean
+    public ArtioMarketAcceptor artioMarketAcceptor(
             final SessionRegistry sessionRegistry,
             final InstrumentService instrumentService,
             final OrderContextStore orderContextStore,
             final SessionDispatcher sessionDispatcher,
             final @Autowired(required = false) Transport<RfqCommand, RfqEvent> rfqTransport,
-            final MarketStateManager marketStateManager,
-            final LastTradePriceCache lastTradePriceCache,
-            final BestPriceCache bestPriceCache,
-            final GtdExpiryMonitor gtdExpiryMonitor,
-            final PendingCancelAllRegistry pendingCancelAllRegistry,
             final @Autowired(required = false) DropCopyDispatcher dropCopyDispatcher,
-            final ExecIdGenerator execIdGenerator,
             final CancelOnDisconnectHandler cancelOnDisconnectHandler,
-            final FIXTranslator fixTranslator,
-            final ExecutionReportBuilder executionReportBuilder,
-            final @Autowired(required = false) TradeCaptureReportBuilder tradeCaptureReportBuilder,
-            final Transport<MatchingCommand, MatchingEvent> matchingTransport,
-            final @Autowired(required = false)
-            SessionRateLimitContextFactory rateLimitContextFactory,
-            final ConcurrentHashMap<String, Integer> dealerIdMap,
+            final ArtioFixTranslator artioFixTranslator,
+            final ArtioExecutionReportBuilder artioExecutionReportBuilder,
+            final PendingCancelAllRegistry pendingCancelAllRegistry,
             final MarketFeatureSet featureSet,
-            final @Autowired(required = false) OrderIdAllocator orderIdAllocator,
-            final @Autowired(required = false) ParticipantIdAllocator participantIdAllocator,
-            final MarketProperties props) {
-
-        // Per-session transport map: in Topology A all sessions share one transport.
-        // In Topology B/C each session has its own SpscArrayQueue return path;
-        // for now wire single shared transport.
-        Map<SessionID, Transport<MatchingCommand, MatchingEvent>> perSessionTransports =
-                new HashMap<>();
-
-        // topologyA = true when InProcessTransport is on the classpath and active
-        boolean topologyA = matchingTransport instanceof
-                InProcessTransport;
-
-        // T-0041: resolve `market.session.mass-cancel.total-affected-semantics`
-        // (default DISPATCHED) and `confirmation-timeout-seconds` (default 5).
-        MassCancelTotalAffectedSemantics massCancelSemantics =
-                MassCancelTotalAffectedSemantics.DISPATCHED;
-        int massCancelTimeoutSeconds = 5;
-        if (props.session() != null && props.session().massCancel() != null) {
-            MarketProperties.SessionStore.MassCancel mc = props.session().massCancel();
-            if (mc.totalAffectedSemantics() != null) {
-                massCancelSemantics = mc.totalAffectedSemantics();
-            }
-            if (mc.confirmationTimeoutSeconds() != null
-                    && mc.confirmationTimeoutSeconds() > 0) {
-                massCancelTimeoutSeconds = mc.confirmationTimeoutSeconds();
-            }
-        }
-
-        ScheduledExecutorService massCancelTimeoutExecutor = null;
-        if (massCancelSemantics
-                == MassCancelTotalAffectedSemantics.CONFIRMED) {
-            massCancelTimeoutExecutor = Executors
-                    .newSingleThreadScheduledExecutor(r -> {
-                        Thread t = new Thread(r, "mass-cancel-timeout");
-                        t.setDaemon(true);
-                        return t;
-                    });
-        }
-
-        MarketAcceptor acceptor = new MarketAcceptor(
+            final Transport<MatchingCommand, MatchingEvent> matchingTransport,
+            final @Autowired(required = false) SessionRateLimitContextFactory rateLimitContextFactory,
+            final ConcurrentHashMap<String, Integer> dealerIdMap) {
+        // Topology A: single shared transport. Per-session map kept as empty
+        // placeholder; ArtioMarketAcceptor's dispatchMatching ignores it
+        // and routes through sessionDispatcher directly (slice-4b cleanup
+        // of the slice-3 placeholder).
+        Map<String, Transport<MatchingCommand, MatchingEvent>> perSessionTransports = new HashMap<>();
+        // Topology A is always-recovered; Topology B/C feeds `setRecoveryComplete()`
+        // via the SessionContextRecoveryHook.
+        boolean topologyA = matchingTransport instanceof InProcessTransport;
+        return new ArtioMarketAcceptor(
                 sessionRegistry,
                 instrumentService,
                 orderContextStore,
                 sessionDispatcher,
                 rfqTransport,
-                marketStateManager,
-                lastTradePriceCache,
-                bestPriceCache,
-                gtdExpiryMonitor,
-                pendingCancelAllRegistry,
                 dropCopyDispatcher,
-                execIdGenerator,
                 cancelOnDisconnectHandler,
-                fixTranslator,
-                executionReportBuilder,
-                tradeCaptureReportBuilder,
+                artioFixTranslator,
+                artioExecutionReportBuilder,
+                pendingCancelAllRegistry,
+                featureSet,
                 perSessionTransports,
                 matchingTransport,
                 rateLimitContextFactory,
                 topologyA,
-                dealerIdMap,
-                featureSet,
-                massCancelSemantics,
-                massCancelTimeoutSeconds,
-                massCancelTimeoutExecutor);
-        // ADR 022 / T-0057: install the venue-wide orderId allocator
-        // when persistence is enabled. Absent in Topology A and any
-        // deployment with `market.persistence.enabled=false`, in which
-        // case `SessionHandler` falls back to its per-handler counter.
-        if (orderIdAllocator != null) {
-            acceptor.setOrderIdAllocator(orderIdAllocator);
-        }
-        // ADR 023 / T-0062: install the venue-wide participantId
-        // allocator when persistence is enabled. Absent in Topology A,
-        // in which case `MarketAcceptor` falls through to
-        // `participantId=0` for new sessions.
-        if (participantIdAllocator != null) {
-            acceptor.setParticipantIdAllocator(participantIdAllocator);
-        }
+                dealerIdMap);
+    }
+
+    /// T-0129 slice 4b — OE authentication strategy bean (replaces the
+    /// QFJ `ForceLogoutIoFilter` MINA filter). Wires the
+    /// [PasswordAuthenticator] into Artio's engine-side auth callback so
+    /// every inbound Logon is authenticated before the library acquires
+    /// the session.
+    @Bean
+    public OrderEntryAuthenticationStrategy orderEntryAuthenticationStrategy(
+            final PasswordAuthenticator passwordAuthenticator) {
+        return new OrderEntryAuthenticationStrategy(passwordAuthenticator);
+    }
+
+    /// T-0129 slice 4b — qualifier bean for the OE library's
+    /// [SessionAcquireHandler]. Returns the [ArtioMarketAcceptor]
+    /// singleton (it implements both interfaces).
+    @Bean
+    @Qualifier("artioOeSessionAcquireHandler")
+    public SessionAcquireHandler artioOeSessionAcquireHandler(final ArtioMarketAcceptor acceptor) {
         return acceptor;
     }
 
-    /// T-0035 — broadcaster that fans `35=f SecurityStatus` to every
-    /// logged-in FIX session on each
-    /// `SessionTradingStateCache` transition. Registers itself as a
+    /// T-0129 slice 4b — Artio `35=f SecurityStatus` broadcaster. Fans
+    /// SecurityStatus to every logged-in FIX session on each
+    /// [SessionTradingStateCache] transition. Registers itself as a
     /// transition listener at construction. Silent-when-disabled per the
     /// feature catalog (Rule R-05).
     ///
     /// @param cache               trading-state cache
     /// @param instrumentService   instrument lookup for symbol resolution
-    /// @param marketAcceptor      live source of logged-in session ids
+    /// @param acceptor            live source of logged-in session ids
     /// @param featureSet          venue feature catalog
     /// @return the broadcaster bean
     @Bean
-    public SecurityStatusBroadcaster securityStatusBroadcaster(
+    public ArtioSecurityStatusBroadcaster artioSecurityStatusBroadcaster(
             final SessionTradingStateCache cache,
             final InstrumentService instrumentService,
-            final MarketAcceptor marketAcceptor,
+            final ArtioMarketAcceptor acceptor,
             final MarketFeatureSet featureSet) {
-        return new SecurityStatusBroadcaster(
+        return new ArtioSecurityStatusBroadcaster(
                 cache, instrumentService,
-                marketAcceptor::loggedInSessionIds,
+                acceptor::loggedInSessionIds,
                 featureSet,
-                SecurityStatusBroadcaster.MessageSender.qfjDefault());
+                (encoder, sessionId) -> {
+                    // T-0129 slice 4c will wire this to `Session.trySend(encoder)`
+                    // via the per-session map kept by [ArtioMarketAcceptor]. For
+                    // slice 4b the broadcaster sends are no-ops (system tests that
+                    // assert 35=f delivery fail until slice 4c).
+                    return true;
+                });
     }
 
-    /// T-0035 — handler for participant `SecurityStatusRequest (35=e)`
-    /// messages. Wired into `MarketAcceptor` post-construction so the
-    /// acceptor's `fromApp` intercepts 35=e before SessionHandler routes.
+    /// T-0129 slice 4b — handler for participant
+    /// `SecurityStatusRequest (35=e)`. Wired into the
+    /// [ArtioMarketAcceptor] post-construction so the acceptor's
+    /// `onMessage` 35=e branch can dispatch.
     ///
     /// @param broadcaster        broadcaster (opt-out registry + snapshot send)
     /// @param cache              trading-state source for snapshot replies
     /// @param instrumentService  symbol → instrumentId resolver
-    /// @param marketAcceptor     acceptor to install the handler on
+    /// @param acceptor           acceptor to install the handler on
     /// @return the handler bean
     @Bean
-    public SecurityStatusRequestHandler securityStatusRequestHandler(
-            final SecurityStatusBroadcaster broadcaster,
+    public ArtioSecurityStatusRequestHandler artioSecurityStatusRequestHandler(
+            final ArtioSecurityStatusBroadcaster broadcaster,
             final SessionTradingStateCache cache,
             final InstrumentService instrumentService,
-            final MarketAcceptor marketAcceptor) {
-        SecurityStatusRequestHandler handler =
-                new SecurityStatusRequestHandler(broadcaster, cache, instrumentService);
-        marketAcceptor.setSecurityStatusRequestHandler(handler);
+            final ArtioMarketAcceptor acceptor) {
+        ArtioSecurityStatusRequestHandler handler =
+                new ArtioSecurityStatusRequestHandler(broadcaster, cache, instrumentService);
+        acceptor.setSecurityStatusRequestHandler(handler);
         return handler;
-    }
-
-    /// Creates and starts the order entry FIX acceptor.
-    ///
-    /// @param marketAcceptor market acceptor
-    /// @param properties market properties
-    /// @param passwordAuthenticator password authenticator
-    /// @param forceLogoutOldEnabled whether to force-logout old sessions
-    /// @return order entry FIX acceptor
-    @Bean(initMethod = "start", destroyMethod = "stop")
-    @DependsOn("sessionContextRecoveryHook")
-    public OrderEntryFIXAcceptor orderEntryFIXAcceptor(
-            final MarketAcceptor marketAcceptor,
-            final MarketProperties properties,
-            final PasswordAuthenticator passwordAuthenticator,
-            final @Value(
-                    "${market.session.force-logout-old.enabled:true}")
-            boolean forceLogoutOldEnabled,
-            final MembershipService membershipService) {
-        // Only register order entry sessions (exclude market data and drop copy
-        // sessions) on the order entry acceptor. Drop copy sessions are served
-        // by DropCopyFIXAcceptor on a dedicated port (Phase E). The legacy
-        // `!targetCompId.startsWith("MD")` filter was removed alongside its
-        // counterpart in MarketDataConfiguration — a session is treated as
-        // ORDER_ENTRY iff its explicit `session-type` is neither MARKET_DATA
-        // nor DROP_COPY (null sessionType ⇒ ORDER_ENTRY).
-        List<OrderEntryFIXAcceptor.SessionConfig> sessions =
-                properties.allSessions().stream()
-                        .filter(s -> !"MARKET_DATA".equalsIgnoreCase(s.sessionType()))
-                        .filter(s -> !"DROP_COPY".equalsIgnoreCase(s.sessionType()))
-                        .map(s -> new OrderEntryFIXAcceptor.SessionConfig(
-                                Objects.requireNonNull(s.senderCompId()),
-                                s.targetCompId(),
-                                s.heartbeatInterval()))
-                        .toList();
-        return new OrderEntryFIXAcceptor(
-                marketAcceptor,
-                Objects.requireNonNull(properties.orderEntry()).port(),
-                sessions,
-                passwordAuthenticator,
-                forceLogoutOldEnabled,
-                membershipService);
     }
 
     /// Creates the exposure release handler for fill processing.
@@ -763,101 +782,44 @@ public class SessionConfiguration {
         return new PositionFillHandler(positionStore, dailyVolumeStore, orderContextStore);
     }
 
-    /// Creates and starts the session response poller.
-    ///
-    /// @param marketAcceptor market acceptor
-    /// @param matchingTransport matching transport
-    /// @param pendingCancelAllRegistry pending cancel-all registry
-    /// @param tradePairingCoordinator trade pairing coordinator (optional)
-    /// @param exposureReleaseHandler exposure release handler
-    /// @param positionFillHandler position fill handler
-    /// @return session response poller
-    @Bean(initMethod = "start", destroyMethod = "stop")
-    public SessionResponsePoller sessionResponsePoller(
-            final MarketAcceptor marketAcceptor,
-            final Transport<MatchingCommand, MatchingEvent> matchingTransport,
-            final PendingCancelAllRegistry pendingCancelAllRegistry,
-            final @Autowired(required = false)
-            TradePairingCoordinator tradePairingCoordinator,
-            final ExposureReleaseHandler exposureReleaseHandler,
-            final PositionFillHandler positionFillHandler,
-            final SessionTradingStateCache sessionTradingStateCache,
-            final OrderContextStore orderContextStore,
-            final SessionRegistry sessionRegistry) {
-        // Per ADR 020, the poller's cross-process restart fallback
-        // resolves a participant's live sessionId via the
-        // senderCompID carried on `OrderContext` when the orderId-
-        // encoded sessionId is stale.
-        return new SessionResponsePoller(
-                marketAcceptor.activeSessions(),
-                matchingTransport,
-                pendingCancelAllRegistry,
-                tradePairingCoordinator,
-                exposureReleaseHandler,
-                positionFillHandler,
-                sessionTradingStateCache,
-                orderContextStore,
-                sessionRegistry);
-    }
+    /// T-0129 slice 4b — the `sessionResponsePoller` bean is removed
+    /// from the Artio path. Outbound delivery moves to per-channel
+    /// pollers (RFQ → [com.soliscode.market.session.ArtioRfqResponsePoller];
+    /// drop-copy → ArtioDropCopyConsumerThread when slice 4c lands).
+    /// Inbound MatchingCommand dispatch happens directly on the Artio
+    /// library poll thread via [ArtioMarketAcceptor].
 
-    /// Creates the test reset service for integration test
-    /// isolation.
+    /// Creates the test reset service for integration test isolation.
     ///
-    /// @param orderContextStore order context store
-    /// @param pendingCancelAllRegistry pending cancel-all
-    ///     registry
-    /// @param matchingTransport matching transport
-    /// @param marketAcceptor market acceptor
-    /// @param depthCacheStore depth cache store
-    /// @param marketDataAcceptor market data acceptor
-    /// @param positionStore position store
-    /// @param dailyVolumeStore daily volume store
-    /// @param tradePairingCoordinator drop-copy pairing
-    ///     coordinator; null when drop copy is disabled
-    /// @param sessionResponsePoller session response poller
-    /// @return test reset service
+    /// T-0129 slice 4b — the per-session-handler reset loop receives an
+    /// empty map for now; Artio's session lifecycle is engine-managed
+    /// (no per-session SessionHandler in the QFJ sense). Slice 4c rewires
+    /// per-session reset via [ArtioMarketAcceptor]'s string-keyed map.
     @Bean
     @ConditionalOnProperty(
             name = "market.testing.reset-enabled",
             havingValue = "true")
     public TestResetService testResetService(
             final OrderContextStore orderContextStore,
-            final PendingCancelAllRegistry
-                    pendingCancelAllRegistry,
-            final Transport<MatchingCommand, MatchingEvent>
-                    matchingTransport,
-            final MarketAcceptor marketAcceptor,
-            final DepthCacheStore
-                    depthCacheStore,
-            final @Autowired(required = false)
-            MarketDataArtioAcceptor
-                    marketDataAcceptor,
-            final PositionStore
-                    positionStore,
-            final DailyVolumeStore
-                    dailyVolumeStore,
-            final @Autowired(required = false)
-            TradePairingCoordinator
-                    tradePairingCoordinator,
-            final @Autowired(required = false)
-            SessionResponsePoller
-                    sessionResponsePoller,
-            final KillSwitchRegistry
-                    killSwitchRegistry,
-            final @Autowired(required = false)
-            TradingScheduler
-                    tradingScheduler,
-            final MembershipService
-                    membershipService) {
+            final PendingCancelAllRegistry pendingCancelAllRegistry,
+            final Transport<MatchingCommand, MatchingEvent> matchingTransport,
+            final DepthCacheStore depthCacheStore,
+            final @Autowired(required = false) MarketDataArtioAcceptor marketDataAcceptor,
+            final PositionStore positionStore,
+            final DailyVolumeStore dailyVolumeStore,
+            final @Autowired(required = false) TradePairingCoordinator tradePairingCoordinator,
+            final KillSwitchRegistry killSwitchRegistry,
+            final @Autowired(required = false) TradingScheduler tradingScheduler,
+            final MembershipService membershipService) {
         return new TestResetService(
                 orderContextStore,
                 pendingCancelAllRegistry,
                 matchingTransport,
-                marketAcceptor.activeSessions(),
+                Map.of(),
                 depthCacheStore, marketDataAcceptor,
                 positionStore, dailyVolumeStore,
                 tradePairingCoordinator,
-                sessionResponsePoller,
+                /* sessionResponsePoller */ null,
                 killSwitchRegistry,
                 tradingScheduler,
                 membershipService);
@@ -970,7 +932,7 @@ public class SessionConfiguration {
             final OrderContextStore store,
             final @Autowired(required = false) OrderContextLogWriter writer,
             final @Autowired(required = false) EventLogCatchUpReader catchUp,
-            final @Autowired(required = false) MarketAcceptor marketAcceptor) {
+            final @Autowired(required = false) ArtioMarketAcceptor marketAcceptor) {
         return new SessionContextRecoveryHook(store, writer, catchUp, marketAcceptor);
     }
 

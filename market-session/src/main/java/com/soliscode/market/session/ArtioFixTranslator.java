@@ -69,7 +69,7 @@ import uk.co.real_logic.artio.otf.OtfParser;
 /// callback shape minus the QFJ-specific parameter.
 ///
 /// Thread safety: session thread (T1) only — one instance per session.
-final class ArtioFixTranslator {
+public final class ArtioFixTranslator {
 
     private static final Logger log = LoggerFactory.getLogger(ArtioFixTranslator.class);
 
@@ -144,7 +144,7 @@ final class ArtioFixTranslator {
     /// @param featureSetArg the venue feature catalog
     /// @param execInstCancelReplacePolicyArg how to react to ExecInst on 35=G
     /// @param rejectCodeMapperArg resolves `OrdRejReason` from `RejectCause`
-    ArtioFixTranslator(
+    public ArtioFixTranslator(
             final InstrumentService instrumentServiceArg,
             final MembershipService membershipServiceArg,
             final SessionRegistry sessionRegistryArg,

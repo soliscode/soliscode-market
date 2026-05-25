@@ -22,7 +22,6 @@ import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.AnonymizationStrategy;
 import com.soliscode.market.api.InstrumentEffectiveConfigResolver;
-import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.QuoteWindowStrategy;
@@ -50,10 +49,10 @@ import com.soliscode.market.rfq.strategy.PostTradeDisclosureStrategy;
 import com.soliscode.market.rfq.strategy.RequesterControlledStrategy;
 import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
 import com.soliscode.market.rfq.strategy.WeightedStrategy;
+import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.session.ArtioRfqResponsePoller;
 import com.soliscode.market.session.DealerListLoader;
 import com.soliscode.market.session.FirmConfigLoader;
-import com.soliscode.market.session.MarketAcceptor;
-import com.soliscode.market.session.RfqResponsePoller;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
 
@@ -322,22 +321,22 @@ public class RfqConfiguration {
         return t;
     }
 
-    /// Daemon thread draining the RFQ outbound queue and delivering FIX messages.
+    /// Daemon thread draining the RFQ outbound queue and delivering FIX
+    /// messages via Artio. T-0129 slice 4b — wires
+    /// [ArtioRfqResponsePoller] against
+    /// [ArtioMarketAcceptor#idToSessionMap].
     ///
     /// @param rfqOutboundQueue outbound event queue
-    /// @param marketAcceptor market acceptor
-    /// @param instrumentService instrument service
+    /// @param acceptor Artio market acceptor (source of the live `Session` map)
     /// @param sessionRegistry participant registry
     /// @return RFQ response poller
     @Bean(initMethod = "start", destroyMethod = "stop")
-    public RfqResponsePoller rfqResponsePoller(
+    public ArtioRfqResponsePoller rfqResponsePoller(
             final MpscArrayQueue<RfqEvent> rfqOutboundQueue,
-            final MarketAcceptor marketAcceptor,
-            final InstrumentService instrumentService,
+            final ArtioMarketAcceptor acceptor,
             final SessionRegistry sessionRegistry) {
-        return new RfqResponsePoller(
-                rfqOutboundQueue, marketAcceptor.idToFixSessionMap(),
-                instrumentService, sessionRegistry);
+        return new ArtioRfqResponsePoller(
+                rfqOutboundQueue, acceptor.idToSessionMap(), sessionRegistry);
     }
 
     /// -------------------------------------------------------------------------

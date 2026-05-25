@@ -8,9 +8,11 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+
+import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
 
 import uk.co.real_logic.artio.engine.EngineConfiguration;
 import uk.co.real_logic.artio.engine.FixEngine;
@@ -21,35 +23,29 @@ import uk.co.real_logic.artio.library.SessionAcquireHandler;
 import uk.co.real_logic.artio.library.SessionExistsHandler;
 import uk.co.real_logic.artio.validation.MessageValidationStrategy;
 
-/// T-0129 Slice 3 — Session-layer Artio infrastructure (sibling to
-/// [MdArtioLibraryConfiguration]).
+/// T-0129 slice 4b — session-layer Artio infrastructure for the OE role.
 ///
-/// Provisions per-role Artio `FixEngine` + `FixLibrary` pairs for the
-/// session-layer FIX roles:
-///   - Order Entry (OE) — accepts client order traffic
-///   - Admin — accepts venue-operator admin sessions
-///   - Drop Copy (DC) — fan-out of trade reports
-///   - RFQ — quote workflow
+/// Provisions the `FixEngine` + `FixLibrary` + `LibraryPoller` triple for
+/// the Order Entry FIX acceptor. RFQ traffic flows over the same OE port
+/// in the venue's current production topology (35=R / 35=S / 35=Z / 35=AJ
+/// are accepted on the OE engine and demuxed by
+/// [com.soliscode.market.session.ArtioMarketAcceptor#onMessage]).
 ///
-/// Each role gets its own engine because Artio binds one engine to one
-/// TCP port (empirical finding logged with T-0121). Per-role
-/// `SessionAcquireHandler` beans are expected to be supplied by slice 4
-/// of T-0129 (the atomic Spring bean flip that retires the QFJ
-/// acceptor); the bean names are `artioOeSessionAcquireHandler`,
-/// `artioAdminSessionAcquireHandler`, etc. — wired by name via
-/// `@Qualifier`.
+/// **Admin / Drop Copy / dedicated RFQ engines.** The slice-3 design
+/// envisioned per-role engines for Admin / DC / RFQ on dedicated ports.
+/// Those are out of scope for slice 4b — production today has no Admin
+/// FIX or Drop Copy FIX wiring at all (Admin is REST-only;
+/// Drop Copy in the current topology rides the OE feedback path). When
+/// those roles get production wiring (T-0130 / T-0131), this
+/// configuration extends to add per-role engine beans.
 ///
-/// **Active only when `market.artio.session.enabled=true`.** Default is
-/// `false` so adding this class to the classpath doesn't change the
-/// venue's boot behaviour; slice 4 of T-0129 flips the property + adds
-/// the handler beans atomically.
-///
-/// **Why a sibling configuration.** Mirrors the slice-1/2/3 pattern
-/// from `session-coexistence-shim.md`: build new wiring beside the
-/// existing QFJ path, never change live behaviour until slice 4. This
-/// lets the master branch stay green through every intermediate commit.
+/// **Shim retirement.** The `@ConditionalOnProperty` gate that the
+/// slice-3 sibling carried has been removed: under the `session-active`
+/// profile this is the only acceptor path. The legacy QFJ-side
+/// `OrderEntryFIXAcceptor` bean is no longer registered in
+/// `SessionConfiguration`.
 @Configuration
-@ConditionalOnProperty(name = "market.artio.session.enabled", havingValue = "true")
+@Profile("session-active")
 public class SessionArtioLibraryConfiguration {
 
     private static final Logger LOG = LoggerFactory.getLogger(SessionArtioLibraryConfiguration.class);
@@ -62,13 +58,23 @@ public class SessionArtioLibraryConfiguration {
     // -------------------------------------------------------------------
 
     /// Per-role Artio `FixEngine` bound to the OE port.
+    ///
+    /// @param properties Artio properties tree
+    /// @param authStrategy OE authentication strategy bean
+    /// @return launched FixEngine
     @Bean(destroyMethod = "close")
-    public FixEngine artioOeEngine(final ArtioProperties properties) {
+    public FixEngine artioOeEngine(final ArtioProperties properties,
+                                    final OrderEntryAuthenticationStrategy authStrategy) {
         return launchEngine("oe", properties.engine().acceptorBindHost(),
-                properties.session().orderEntryPort(), properties.aeronDirectory());
+                properties.session().orderEntryPort(), properties.aeronDirectory(),
+                authStrategy);
     }
 
     /// OE `FixLibrary` connected to the OE engine over `aeron:ipc`.
+    ///
+    /// @param engine OE engine (must be created first)
+    /// @param acquireHandler OE session-acquire handler (`ArtioMarketAcceptor`)
+    /// @return connected library
     @Bean(destroyMethod = "close")
     public FixLibrary artioOeLibrary(
             @Qualifier("artioOeEngine") final FixEngine engine,
@@ -77,90 +83,13 @@ public class SessionArtioLibraryConfiguration {
     }
 
     /// Background poll thread driving the OE library.
+    ///
+    /// @param library OE library
+    /// @param properties properties tree (idle-park duration source)
+    /// @return started poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public MdArtioLibraryConfiguration.LibraryPoller artioOeLibraryPoller(
             @Qualifier("artioOeLibrary") final FixLibrary library,
-            final ArtioProperties properties) {
-        return new MdArtioLibraryConfiguration.LibraryPoller(library, properties.session().libraryPollIdleMs());
-    }
-
-    // -------------------------------------------------------------------
-    // Admin
-    // -------------------------------------------------------------------
-
-    /// Per-role Artio `FixEngine` bound to the Admin port.
-    @Bean(destroyMethod = "close")
-    public FixEngine artioAdminEngine(final ArtioProperties properties) {
-        return launchEngine("admin", properties.engine().acceptorBindHost(),
-                properties.session().adminPort(), properties.aeronDirectory());
-    }
-
-    /// Admin `FixLibrary`.
-    @Bean(destroyMethod = "close")
-    public FixLibrary artioAdminLibrary(
-            @Qualifier("artioAdminEngine") final FixEngine engine,
-            @Qualifier("artioAdminSessionAcquireHandler") final SessionAcquireHandler acquireHandler) {
-        return connectLibrary("admin", engine, acquireHandler);
-    }
-
-    /// Background poll thread driving the Admin library.
-    @Bean(initMethod = "start", destroyMethod = "stop")
-    public MdArtioLibraryConfiguration.LibraryPoller artioAdminLibraryPoller(
-            @Qualifier("artioAdminLibrary") final FixLibrary library,
-            final ArtioProperties properties) {
-        return new MdArtioLibraryConfiguration.LibraryPoller(library, properties.session().libraryPollIdleMs());
-    }
-
-    // -------------------------------------------------------------------
-    // Drop Copy (DC)
-    // -------------------------------------------------------------------
-
-    /// Per-role Artio `FixEngine` bound to the DC port.
-    @Bean(destroyMethod = "close")
-    public FixEngine artioDcEngine(final ArtioProperties properties) {
-        return launchEngine("dc", properties.engine().acceptorBindHost(),
-                properties.session().dropCopyPort(), properties.aeronDirectory());
-    }
-
-    /// DC `FixLibrary`.
-    @Bean(destroyMethod = "close")
-    public FixLibrary artioDcLibrary(
-            @Qualifier("artioDcEngine") final FixEngine engine,
-            @Qualifier("artioDcSessionAcquireHandler") final SessionAcquireHandler acquireHandler) {
-        return connectLibrary("dc", engine, acquireHandler);
-    }
-
-    /// Background poll thread driving the DC library.
-    @Bean(initMethod = "start", destroyMethod = "stop")
-    public MdArtioLibraryConfiguration.LibraryPoller artioDcLibraryPoller(
-            @Qualifier("artioDcLibrary") final FixLibrary library,
-            final ArtioProperties properties) {
-        return new MdArtioLibraryConfiguration.LibraryPoller(library, properties.session().libraryPollIdleMs());
-    }
-
-    // -------------------------------------------------------------------
-    // RFQ
-    // -------------------------------------------------------------------
-
-    /// Per-role Artio `FixEngine` bound to the RFQ port.
-    @Bean(destroyMethod = "close")
-    public FixEngine artioRfqEngine(final ArtioProperties properties) {
-        return launchEngine("rfq", properties.engine().acceptorBindHost(),
-                properties.session().rfqPort(), properties.aeronDirectory());
-    }
-
-    /// RFQ `FixLibrary`.
-    @Bean(destroyMethod = "close")
-    public FixLibrary artioRfqLibrary(
-            @Qualifier("artioRfqEngine") final FixEngine engine,
-            @Qualifier("artioRfqSessionAcquireHandler") final SessionAcquireHandler acquireHandler) {
-        return connectLibrary("rfq", engine, acquireHandler);
-    }
-
-    /// Background poll thread driving the RFQ library.
-    @Bean(initMethod = "start", destroyMethod = "stop")
-    public MdArtioLibraryConfiguration.LibraryPoller artioRfqLibraryPoller(
-            @Qualifier("artioRfqLibrary") final FixLibrary library,
             final ArtioProperties properties) {
         return new MdArtioLibraryConfiguration.LibraryPoller(library, properties.session().libraryPollIdleMs());
     }
@@ -170,7 +99,8 @@ public class SessionArtioLibraryConfiguration {
     // -------------------------------------------------------------------
 
     private static FixEngine launchEngine(final String roleTag, final String bindHost, final int port,
-                                          final String aeronDirectory) {
+                                          final String aeronDirectory,
+                                          final OrderEntryAuthenticationStrategy authStrategy) {
         final Path logDir = uniqueLogDir(roleTag);
         logDir.toFile().mkdirs();
 
@@ -183,6 +113,7 @@ public class SessionArtioLibraryConfiguration {
                 .lookupDefaultAcceptorfixDictionary(true)
                 .messageValidationStrategy(MessageValidationStrategy.none())
                 .printStartupWarnings(false)
+                .authenticationStrategy(authStrategy)
                 .bindTo(bindHost, port);
 
         if (!aeronDirectory.isBlank()) {

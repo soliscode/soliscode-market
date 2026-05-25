@@ -26,7 +26,7 @@ import com.soliscode.market.session.artiogen.builder.TradeCaptureReportEncoder.S
 /// 552 + per-side 54 / 37 / 11 / 14 / 151 / 1 / 18 / 39).
 ///
 /// Thread safety: session thread (T1) only — no synchronization.
-final class ArtioTradeCaptureReportBuilder {
+public final class ArtioTradeCaptureReportBuilder {
 
     @SuppressWarnings("UnusedVariable") // fixed-point scale, reachable once price conversion lands
     private static final long PRICE_SCALE = 10_000L;
@@ -36,7 +36,7 @@ final class ArtioTradeCaptureReportBuilder {
     /// Creates a builder backed by the given ID generator.
     ///
     /// @param tradeReportIdGeneratorArg the trade report ID source
-    ArtioTradeCaptureReportBuilder(final TradeReportIdGenerator tradeReportIdGeneratorArg) {
+    public ArtioTradeCaptureReportBuilder(final TradeReportIdGenerator tradeReportIdGeneratorArg) {
         this.tradeReportIdGenerator = tradeReportIdGeneratorArg;
     }
 

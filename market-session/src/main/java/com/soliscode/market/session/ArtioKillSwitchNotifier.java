@@ -31,7 +31,7 @@ import uk.co.real_logic.artio.builder.Encoder;
 ///
 /// Thread safety: same as [KillSwitchNotifier] — admin command-listener
 /// thread.
-final class ArtioKillSwitchNotifier {
+public final class ArtioKillSwitchNotifier {
 
     private static final Logger log = LoggerFactory.getLogger(ArtioKillSwitchNotifier.class);
 
@@ -54,7 +54,7 @@ final class ArtioKillSwitchNotifier {
     /// @param serverSessionIdArg the string-projection session id to
     ///     send notifications from; `null` defers until a session attaches
     /// @param senderArg          message sender (Artio session adapter)
-    ArtioKillSwitchNotifier(final @Nullable String serverSessionIdArg, final ArtioMessageSender senderArg) {
+    public ArtioKillSwitchNotifier(final @Nullable String serverSessionIdArg, final ArtioMessageSender senderArg) {
         this.serverSessionId = serverSessionIdArg;
         this.sender = senderArg;
     }
@@ -105,7 +105,7 @@ final class ArtioKillSwitchNotifier {
     /// `uk.co.real_logic.artio.session.Session#send` via the future
     /// `ArtioMarketAcceptor` (T-0129); tests inject a capture stub.
     @FunctionalInterface
-    interface ArtioMessageSender {
+    public interface ArtioMessageSender {
         /// @param encoder   populated Artio encoder
         /// @param sessionId target session (string projection)
         /// @return `true` on successful enqueue; `false` if the session

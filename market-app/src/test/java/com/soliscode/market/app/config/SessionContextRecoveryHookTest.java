@@ -44,8 +44,8 @@ class SessionContextRecoveryHookTest {
     @Test
     void persistenceDisabled_marksAcceptorRecoveryComplete() {
         OrderContextStore store = new OrderContextStore();
-        com.soliscode.market.session.MarketAcceptor acceptor =
-                mock(com.soliscode.market.session.MarketAcceptor.class);
+        com.soliscode.market.session.ArtioMarketAcceptor acceptor =
+                mock(com.soliscode.market.session.ArtioMarketAcceptor.class);
 
         new SessionContextRecoveryHook(store, null, null, acceptor);
 

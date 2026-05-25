@@ -151,6 +151,21 @@ market:
       # idle library poll cycle adds the parked duration to inbound 35=V
       # latency.
       library-poll-idle-ms: 0
+    # T-0129 slice 4b — session-layer Artio path is the only active OE
+    # acceptor. `session.enabled=true` brings up the OE engine + library.
+    # Admin / Drop Copy / dedicated RFQ ports are not wired in this slice
+    # (production today has no admin-FIX or drop-copy-FIX wiring; RFQ
+    # rides the OE port via ArtioMarketAcceptor's MsgType demux). The
+    # OE port mirrors the legacy `market.order-entry.port` default.
+    session:
+      enabled: true
+      order-entry-port: 9876
+      # Admin/DC/RFQ ports reserved for slice 4c / T-0131 — not yet bound.
+      admin-port: 9878
+      drop-copy-port: 9879
+      rfq-port: 9880
+      # 0 = busy-spin; positive value trades latency for CPU.
+      library-poll-idle-ms: 0
 
   transport:
     type: IN_PROCESS

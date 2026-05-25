@@ -19,6 +19,7 @@ import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.library.OnMessageInfo;
@@ -28,6 +29,7 @@ import uk.co.real_logic.artio.library.SessionHandler;
 import uk.co.real_logic.artio.messages.DisconnectReason;
 import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
+import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 
 /// Artio sibling of [MarketAcceptor]. T-0129 Slice 3 — implements
 /// Artio's [SessionAcquireHandler] + [SessionHandler] in one
@@ -159,6 +161,11 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     /// Optional handler for inbound `SecurityStatusRequest (35=e)`.
     /// Wired post-construction; slice 4 binds the Artio sibling.
     private volatile @Nullable ArtioSecurityStatusRequestHandler securityStatusRequestHandler;
+
+    /// Reusable decoder for inbound `SecurityStatusRequest (35=e)`. Reset
+    /// before each decode. Thread-safe in the single-threaded library
+    /// poll thread that owns [SessionHandler] callbacks.
+    private final SecurityStatusRequestDecoder securityStatusRequestDecoder = new SecurityStatusRequestDecoder();
 
     /// Builds the Artio market acceptor. Constructor preserves the
     /// MarketAcceptor surface where each parameter has an Artio
@@ -449,14 +456,13 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
                         buffer, offset, length, intSessionId, rejectCallback);
                 dispatchRfq(cmd);
             } else if (messageType == MSG_TYPE_SECURITY_STATUS_REQ) {
-                // Slice 4 wires the SecurityStatusRequestHandler decoder path.
-                if (securityStatusRequestHandler == null) {
-                    LOG.debug("35=e received but no handler wired (slice 4): {}", compositeKey);
-                }
+                handleSecurityStatusRequest(buffer, offset, length, compositeKey);
             } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL || messageType == MSG_TYPE_ORDER_MASS_STATUS) {
-                // Slice 4: full MassCancel + MassStatus dispatch with the
-                // catalog-gate reject paths.
-                LOG.debug("MassOp MsgType={} received; slice 4 dispatch pending: {}",
+                // T-0129 slice 4c will wire MassCancel + MassStatus dispatch with the
+                // catalog-gate reject paths. ArtioFixTranslator.translateMassCancelRequest
+                // already exists; the dispatch side needs the SessionHandler-equivalent
+                // logic from the QFJ SessionHandler.
+                LOG.debug("MassOp MsgType={} received; slice 4c dispatch pending: {}",
                         Long.toHexString(messageType), compositeKey);
             } else {
                 LOG.warn("Unsupported MsgType={} on session {}", Long.toHexString(messageType), compositeKey);
@@ -474,16 +480,32 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         if (cmd == null) {
             return;
         }
-        // Per-session transport overrides the default when present.
-        Transport<MatchingCommand, MatchingEvent> transport =
-                perSessionTransports.getOrDefault(compositeKeyByArtioId.values().iterator().hasNext()
-                        ? compositeKeyByArtioId.values().iterator().next() : "", defaultTransport);
-        if (transport == null) {
-            transport = defaultTransport;
-        }
-        boolean sent = sessionDispatcher.dispatch(cmd);
-        if (!sent) {
+        // T-0129 slice 4b — drop the broken per-session transport lookup that
+        // was placeholdered in slice 3 (it dereferenced a random entry from
+        // compositeKeyByArtioId and the result was never consulted anyway).
+        // Per-session transports are a Topology B/C optimisation deferred to
+        // T-0131 — sessionDispatcher's shard mapping is the live routing path.
+        if (!sessionDispatcher.dispatch(cmd)) {
             LOG.warn("MatchingCommand dispatch dropped (queue full)");
+        }
+    }
+
+    /// Decodes the inbound `SecurityStatusRequest (35=e)` bytes and hands
+    /// the populated decoder to the registered handler. No-op if no
+    /// handler has been wired (slice-3 install pattern).
+    private void handleSecurityStatusRequest(final DirectBuffer buffer, final int offset,
+                                              final int length, final String compositeKey) {
+        ArtioSecurityStatusRequestHandler handler = securityStatusRequestHandler;
+        if (handler == null) {
+            LOG.debug("35=e received but no handler wired: {}", compositeKey);
+            return;
+        }
+        try {
+            securityStatusRequestDecoder.reset();
+            securityStatusRequestDecoder.decode(new MutableAsciiBuffer(buffer), offset, length);
+            handler.onSecurityStatusRequest(securityStatusRequestDecoder, compositeKey);
+        } catch (RuntimeException e) {
+            LOG.warn("Failed to decode 35=e on session {}", compositeKey, e);
         }
     }
 

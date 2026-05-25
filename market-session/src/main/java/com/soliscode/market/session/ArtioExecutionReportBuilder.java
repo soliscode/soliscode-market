@@ -53,7 +53,7 @@ import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 ///     ExecRefID (19) instead, which is in FIX 4.4.
 ///
 /// Thread safety: session thread (T1) only — no synchronization.
-final class ArtioExecutionReportBuilder {
+public final class ArtioExecutionReportBuilder {
 
     // SBE ExecType wire values (mirror com.soliscode.market.api.ExecType)
     private static final int EXEC_NEW           = 0;
@@ -107,7 +107,7 @@ final class ArtioExecutionReportBuilder {
     /// @param duplicateEventFilterArg filter for detecting duplicate events
     /// @param instrumentServiceArg   registry for instrument lookups
     /// @param lastTradePriceCacheArg cache for recording last trade prices
-    ArtioExecutionReportBuilder(
+    public ArtioExecutionReportBuilder(
             final ExecIdGenerator execIdGeneratorArg,
             final DuplicateEventFilter duplicateEventFilterArg,
             final InstrumentService instrumentServiceArg,

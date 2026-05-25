@@ -4,8 +4,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.EventLogCatchUpReader;
-import com.soliscode.market.session.MarketAcceptor;
 import com.soliscode.market.session.OrderContextLogWriter;
 import com.soliscode.market.session.OrderContextStore;
 
@@ -54,7 +54,7 @@ public final class SessionContextRecoveryHook {
             final OrderContextStore store,
             final @Nullable OrderContextLogWriter writer,
             final @Nullable EventLogCatchUpReader eventLogCatchUp,
-            final @Nullable MarketAcceptor marketAcceptor) {
+            final @Nullable ArtioMarketAcceptor marketAcceptor) {
         this.persistenceEnabled = (writer != null && eventLogCatchUp != null);
         if (writer != null && eventLogCatchUp != null) {
             store.replay();

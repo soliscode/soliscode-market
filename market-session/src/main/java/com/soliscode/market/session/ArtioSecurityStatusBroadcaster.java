@@ -43,7 +43,7 @@ import uk.co.real_logic.artio.builder.Encoder;
 /// type. For reason codes 0–9 the wire bytes are identical (`327=4`
 /// either way). Reason codes ≥ 10 are not in the FIX 4.4 spec for
 /// tag 327 and are skipped here.
-final class ArtioSecurityStatusBroadcaster
+public final class ArtioSecurityStatusBroadcaster
         implements SessionTradingStateCache.TransitionListener {
 
     private static final Logger log = LoggerFactory.getLogger(ArtioSecurityStatusBroadcaster.class);
@@ -67,7 +67,7 @@ final class ArtioSecurityStatusBroadcaster
     /// @param loggedInSessionsArg   source of logged-in session ids (string projection)
     /// @param featureSet            venue feature catalog (silent-disable gate)
     /// @param senderArg             Artio session adapter (test-injectable)
-    ArtioSecurityStatusBroadcaster(
+    public ArtioSecurityStatusBroadcaster(
             final SessionTradingStateCache cache,
             final InstrumentService instrumentServiceArg,
             final LoggedInSessionSource loggedInSessionsArg,
@@ -85,7 +85,7 @@ final class ArtioSecurityStatusBroadcaster
     ///
     /// @param sessionId target session (string projection)
     /// @param optedOutArg `true` to suppress broadcasts; `false` to resume
-    void setOptOut(final String sessionId, final boolean optedOutArg) {
+    public void setOptOut(final String sessionId, final boolean optedOutArg) {
         if (optedOutArg) {
             optedOut.put(sessionId, true);
         } else {
@@ -108,7 +108,7 @@ final class ArtioSecurityStatusBroadcaster
     /// @param sessionId    target session (string projection)
     /// @param instrumentId instrument to report
     /// @param state        current trading state
-    void sendSnapshotTo(final String sessionId, final int instrumentId,
+    public void sendSnapshotTo(final String sessionId, final int instrumentId,
                         final TradingState state) {
         if (!featureEnabled) {
             return;
@@ -187,7 +187,7 @@ final class ArtioSecurityStatusBroadcaster
     /// Production wires the Artio `MarketAcceptor` equivalent; tests
     /// inject a snapshot list.
     @FunctionalInterface
-    interface LoggedInSessionSource {
+    public interface LoggedInSessionSource {
         /// @return iterable of currently-logged-in session ids (string projection)
         Iterable<String> loggedInSessionIds();
     }
@@ -198,7 +198,7 @@ final class ArtioSecurityStatusBroadcaster
     /// SecurityStatus through the broker pipeline (35=f is broadcast
     /// at MD-snapshot scope, not session-thread scope).
     @FunctionalInterface
-    interface ArtioMessageSender {
+    public interface ArtioMessageSender {
         /// @param encoder   populated Artio encoder
         /// @param sessionId target session (string projection)
         /// @return `true` on successful enqueue; `false` if session is unreachable
