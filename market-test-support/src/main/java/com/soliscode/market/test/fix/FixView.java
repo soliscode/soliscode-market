@@ -1,0 +1,51 @@
+package com.soliscode.market.test.fix;
+
+/// Read-only tag-based view of a captured FIX 4.4 message, used by
+/// system tests as a `quickfix.Message`-free replacement.
+///
+/// **Origin.** T-0129 / T-0127 design — see
+/// `docs/tech-design/artio-migration/test-support-coexistence.md` §4
+/// (Option B `FixView` tag-based adapter). The goal is to retire
+/// `quickfix.Message` from `market-test-support` and the ~111
+/// system-test files in `market-system-tests` while preserving the
+/// existing test assertion shape (`m.getString(tag)`,
+/// `m.getInt(tag)`, …). Concrete impl is [ArtioFixView] wrapping a
+/// captured byte[] + `OtfParser`-backed tag lookups.
+///
+/// **Semantics.** A `FixView` is a snapshot — the underlying bytes are
+/// copied at capture time so the view is safe to hold across
+/// subsequent FIX traffic on the same session. Accessors are O(n) over
+/// the message body (~50 fields max); negligible at test scale.
+///
+/// **Field presence.** [#isSetField] returns `true` only for tags
+/// physically present in the captured bytes. Repeating-group fields
+/// are accessible via the top-level accessors when uniquely-tagged;
+/// duplicated tag values inside groups return the **last** occurrence
+/// (matches QFJ `Message.getString(tag)` semantics for the same case).
+public interface FixView {
+
+    /// The FIX MsgType (tag 35) of this captured message as a `String`
+    /// (single-char types as their character — `"D"`, `"8"`, `"9"` —
+    /// multi-char types as their concatenation — `"AB"`, `"AJ"`).
+    String msgType();
+
+    /// Returns the value of `tag` as a `String`, or throws if the tag
+    /// is not present. Use [#isSetField] to guard optional tags.
+    String getString(int tag);
+
+    /// Returns the value of `tag` parsed as `int`.
+    int getInt(int tag);
+
+    /// Returns the value of `tag` parsed as `long`.
+    long getLong(int tag);
+
+    /// Returns the value of `tag` parsed as a single `char` (the first
+    /// byte of the value).
+    char getChar(int tag);
+
+    /// Returns the value of `tag` parsed as `double` (FIX decimal form).
+    double getDouble(int tag);
+
+    /// `true` when `tag` is present in the captured bytes.
+    boolean isSetField(int tag);
+}
