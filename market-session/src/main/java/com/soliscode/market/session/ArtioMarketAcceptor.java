@@ -1,5 +1,6 @@
 package com.soliscode.market.session;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -21,19 +22,28 @@ import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
+import com.soliscode.market.session.artiogen.builder.OrderCancelRejectEncoder;
 import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
 
 import quickfix.SessionID;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
+import uk.co.real_logic.artio.ValidationError;
+import uk.co.real_logic.artio.dictionary.LongDictionary;
+import uk.co.real_logic.artio.fields.AsciiFieldFlyweight;
 import uk.co.real_logic.artio.library.OnMessageInfo;
 import uk.co.real_logic.artio.library.SessionAcquireHandler;
 import uk.co.real_logic.artio.library.SessionAcquiredInfo;
 import uk.co.real_logic.artio.library.SessionHandler;
 import uk.co.real_logic.artio.messages.DisconnectReason;
+import uk.co.real_logic.artio.otf.MessageControl;
+import uk.co.real_logic.artio.otf.OtfMessageAcceptor;
+import uk.co.real_logic.artio.otf.OtfParser;
 import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
+import uk.co.real_logic.artio.util.AsciiBuffer;
 import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 
 /// Artio sibling of [MarketAcceptor]. T-0129 Slice 3 — implements
@@ -178,6 +188,12 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
 
     /// Reusable decoder for inbound `OrderMassStatusRequest (35=AF)`.
     private final OrderMassStatusRequestDecoder massStatusRequestDecoder = new OrderMassStatusRequestDecoder();
+
+    /// Reusable inbound-tag scanner — extracts ClOrdID / OrigClOrdID /
+    /// Symbol / Side from inbound order messages so the rejection callback
+    /// can echo them on the reject ER. Single-threaded (library poll thread).
+    private final InboundOrderContext inboundContext = new InboundOrderContext();
+    private final OtfParser inboundContextParser = new OtfParser(inboundContext, new LongDictionary());
 
     /// Builds the Artio market acceptor. Constructor preserves the
     /// MarketAcceptor surface where each parameter has an Artio
@@ -503,10 +519,18 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         SessionRegistry.SessionInfo info = sessionRegistry.get(senderCompId, participantCompId);
         int firmId = info != null ? info.firmId() : 0;
 
-        // Demux by MsgType. The translator's RejectionCallback is wired in
-        // slice 4 to drive ArtioExecutionReportBuilder; here we log
-        // rejections so the slice-3 sibling is exercisable.
-        ArtioFixTranslator.RejectionCallback rejectCallback = loggingRejectCallback(compositeKey);
+        // T-0129 slice 4c2d — pre-scan the inbound for ClOrdID / OrigClOrdID /
+        // Symbol / Side so the rejection callback can echo them on a proper
+        // ExecutionReport (35=8 ExecType=8) or OrderCancelReject (35=9). The
+        // translator's RejectionCallback API only carries (orderId, reason);
+        // additional context is fetched from this single-threaded snapshot.
+        inboundContext.reset();
+        try {
+            inboundContextParser.onMessage(buffer, offset, length);
+        } catch (RuntimeException e) {
+            LOG.debug("Inbound context scan failed on session {}", compositeKey, e);
+        }
+        ArtioFixTranslator.RejectionCallback rejectCallback = rejectingCallback(compositeKey, session);
 
         try {
             if (messageType == MSG_TYPE_NEW_ORDER_SINGLE) {
@@ -692,19 +716,109 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         }
     }
 
-    private ArtioFixTranslator.RejectionCallback loggingRejectCallback(final String compositeKey) {
+    /// T-0129 slice 4c2d — RejectionCallback that builds + sends a proper
+    /// `ExecutionReport (35=8) ExecType=8 (Rejected)` for order rejects and
+    /// `OrderCancelReject (35=9)` for cancel rejects. Echoes the inbound
+    /// `ClOrdID`/`OrigClOrdID`/`Symbol`/`Side` snapshotted by
+    /// [InboundOrderContext] so tests can correlate the reject by ClOrdID.
+    ///
+    /// Mirrors the QFJ-side `SessionHandler.sendExecutionReportReject`
+    /// + `sendOrderCancelReject` shape.
+    private ArtioFixTranslator.RejectionCallback rejectingCallback(
+            final String compositeKey, final Session session) {
         return new ArtioFixTranslator.RejectionCallback() {
             @Override
             public void rejectOrder(final long orderId, final String reason) {
                 LOG.warn("Order rejected session={} orderId={} reason={}",
                         compositeKey, orderId, reason);
+                sendOrderReject(session, orderId, 0, reason, inboundContext);
+            }
+
+            @Override
+            public void rejectOrderWithReason(final long orderId, final int ordRejReason,
+                                               final String reason) {
+                LOG.warn("Order rejected session={} orderId={} ordRejReason={} reason={}",
+                        compositeKey, orderId, ordRejReason, reason);
+                sendOrderReject(session, orderId, ordRejReason, reason, inboundContext);
             }
 
             @Override
             public void rejectCancel(final String reason) {
                 LOG.warn("Cancel rejected session={} reason={}", compositeKey, reason);
+                sendCancelReject(session, reason, inboundContext);
             }
         };
+    }
+
+    /// Builds + sends `ExecutionReport ExecType=8 (Rejected)` echoing the
+    /// inbound order's identifying fields. Allocates a new encoder per call
+    /// (reject path is off the hot path; allocation cost is acceptable).
+    private static void sendOrderReject(final Session session, final long orderId,
+                                         final int ordRejReason, final String reason,
+                                         final InboundOrderContext ctx) {
+        try {
+            ExecutionReportEncoder er = new ExecutionReportEncoder();
+            er.orderID(Long.toString(orderId));
+            er.execID("0");
+            er.execType('8');
+            er.ordStatus('8');
+            if (ctx.clOrdId != null) {
+                er.clOrdID(ctx.clOrdId);
+            }
+            if (ctx.symbol != null) {
+                er.instrument().symbol(ctx.symbol);
+            }
+            if (ctx.side != 0) {
+                er.side((char) ctx.side);
+            }
+            er.leavesQty(0L, 0);
+            er.cumQty(0L, 0);
+            er.avgPx(0L, 0);
+            if (reason != null && !reason.isEmpty()) {
+                er.text(reason);
+            }
+            if (ordRejReason > 0) {
+                er.ordRejReason(ordRejReason);
+            }
+            long pos = session.trySend(er);
+            if (pos < 0L) {
+                LOG.warn("Artio backpressure on reject ER rc={} session={}",
+                        pos, session.compositeKey());
+            }
+        } catch (RuntimeException e) {
+            LOG.error("Failed to send order reject session={} orderId={}",
+                    session.compositeKey(), orderId, e);
+        }
+    }
+
+    /// Builds + sends `OrderCancelReject (35=9)` echoing the inbound cancel's
+    /// `OrigClOrdID` / `ClOrdID`. Mirrors the QFJ
+    /// `SessionHandler.sendOrderCancelReject`.
+    private static void sendCancelReject(final Session session, final String reason,
+                                          final InboundOrderContext ctx) {
+        try {
+            OrderCancelRejectEncoder ocr = new OrderCancelRejectEncoder();
+            ocr.orderID("NONE");
+            ocr.ordStatus('8');
+            ocr.cxlRejResponseTo('1');
+            ocr.cxlRejReason(99);
+            if (ctx.clOrdId != null) {
+                ocr.clOrdID(ctx.clOrdId);
+            }
+            if (ctx.origClOrdId != null) {
+                ocr.origClOrdID(ctx.origClOrdId);
+            }
+            if (reason != null && !reason.isEmpty()) {
+                ocr.text(reason);
+            }
+            long pos = session.trySend(ocr);
+            if (pos < 0L) {
+                LOG.warn("Artio backpressure on cancel reject rc={} session={}",
+                        pos, session.compositeKey());
+            }
+        } catch (RuntimeException e) {
+            LOG.error("Failed to send cancel reject session={}", session.compositeKey(), e);
+        }
     }
 
     /// Allocates a new venue-internal intSessionId, skipping any in
@@ -733,5 +847,78 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     public static String compositeKey(final Session session) {
         CompositeKey ck = session.compositeKey();
         return "FIX.4.4:" + ck.localCompId() + "->" + ck.remoteCompId();
+    }
+
+    /// Reusable [OtfMessageAcceptor] that snapshots the inbound order
+    /// message's ClOrdID / OrigClOrdID / Symbol / Side. Used by
+    /// [#rejectingCallback] to echo these on the synthesized reject ER /
+    /// OrderCancelReject. Single-threaded (library poll thread).
+    private static final class InboundOrderContext implements OtfMessageAcceptor {
+        static final int TAG_CL_ORD_ID = 11;
+        static final int TAG_ORIG_CL_ORD_ID = 41;
+        static final int TAG_SIDE = 54;
+        static final int TAG_SYMBOL = 55;
+
+        @Nullable String clOrdId;
+        @Nullable String origClOrdId;
+        @Nullable String symbol;
+        int side;
+
+        void reset() {
+            clOrdId = null;
+            origClOrdId = null;
+            symbol = null;
+            side = 0;
+        }
+
+        @Override
+        public MessageControl onNext() { return MessageControl.CONTINUE; }
+
+        @Override
+        public MessageControl onComplete() { return MessageControl.CONTINUE; }
+
+        @Override
+        public boolean onError(final ValidationError error, final long messageType,
+                                final int tagNumber, final AsciiFieldFlyweight field) {
+            return false;
+        }
+
+        @Override
+        public MessageControl onGroupHeader(final int tag, final int numInGroup) {
+            return MessageControl.CONTINUE;
+        }
+
+        @Override
+        public MessageControl onGroupBegin(final int tag, final int numInGroup, final int index) {
+            return MessageControl.CONTINUE;
+        }
+
+        @Override
+        public MessageControl onGroupEnd(final int tag, final int numInGroup, final int index) {
+            return MessageControl.CONTINUE;
+        }
+
+        @Override
+        public MessageControl onField(final int tag, final AsciiBuffer buffer,
+                                       final int offset, final int length) {
+            switch (tag) {
+                case TAG_CL_ORD_ID -> clOrdId = readString(buffer, offset, length);
+                case TAG_ORIG_CL_ORD_ID -> origClOrdId = readString(buffer, offset, length);
+                case TAG_SYMBOL -> symbol = readString(buffer, offset, length);
+                case TAG_SIDE -> {
+                    if (length > 0) {
+                        side = buffer.getByte(offset);
+                    }
+                }
+                default -> { /* ignored */ }
+            }
+            return MessageControl.CONTINUE;
+        }
+
+        private static String readString(final AsciiBuffer buf, final int offset, final int length) {
+            byte[] copy = new byte[length];
+            buf.getBytes(copy, offset, length);
+            return new String(copy, StandardCharsets.US_ASCII);
+        }
     }
 }
