@@ -62,6 +62,7 @@ public final class MarketAcceptor implements Application {
     @SuppressWarnings("UnusedVariable") // wired for future GTD/GTT expiry registration
     private final GtdExpiryMonitor gtdExpiryMonitor;
     private final PendingCancelAllRegistry pendingCancelAllRegistry;
+    @SuppressWarnings("UnusedVariable") // T-0129 4c2g — DC branch is dead; field retained for ctor surface
     private final DropCopyDispatcher dropCopyDispatcher;
     @SuppressWarnings("UnusedVariable") // wired for future ExecID generation on outbound reports
     private final ExecIdGenerator execIdGenerator;
@@ -387,8 +388,13 @@ public final class MarketAcceptor implements Application {
 
         if (info.sessionType()
                 == SessionRegistry.SessionType.DROP_COPY) {
-            dropCopyDispatcher.register(sessionId, info.firmId());
-            log.info("Drop copy session registered: {} firmId={}", sessionId, info.firmId());
+            // T-0129 slice 4c2g — DropCopyDispatcher now takes Artio
+            // Session refs; this QFJ acceptor is no longer the live
+            // path (ArtioMarketAcceptor handles all OE + DC logons).
+            // Class kept on the classpath only because legacy tests
+            // import its static helpers; the DC branch is dead.
+            log.warn("QFJ MarketAcceptor.onLogon DC branch is dead — Artio acceptor handles drop-copy: {}",
+                    sessionId);
             return;
         }
 

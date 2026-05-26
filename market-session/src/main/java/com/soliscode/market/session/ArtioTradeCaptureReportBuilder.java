@@ -127,4 +127,45 @@ public final class ArtioTradeCaptureReportBuilder {
                 ldt.getHour(), ldt.getMinute(), ldt.getSecond(),
                 ldt.getNano() / 1_000_000);
     }
+
+    /// Builds a `TradeCaptureReport` from a pre-paired immutable
+    /// [DropCopyTradeRecord]. Called from `DropCopyConsumerThread` on
+    /// the consumer thread (Artio encoders carry their own backing
+    /// buffer and are not safe to share across threads).
+    ///
+    /// T-0129 slice 4c2g — replaces the QFJ-side `Session.sendToTarget`
+    /// path with `Session.trySend(encoder)`.
+    ///
+    /// @param record the paired trade record
+    /// @return populated encoder ready for `Session.trySend`
+    public TradeCaptureReportEncoder build(final DropCopyTradeRecord record) {
+        TradeCaptureReportEncoder encoder = new TradeCaptureReportEncoder();
+        encoder.tradeReportID(tradeReportIdGenerator.next());
+        encoder.tradeReportTransType(record.transType());
+        encoder.lastPx(record.lastPrice(), 4);
+        encoder.lastQty(record.lastQuantity(), 0);
+        encoder.tradeDate(toTradeDate(record.transactTimeMs()).getBytes(StandardCharsets.US_ASCII));
+        encoder.transactTime(toUtcTimestamp(record.transactTimeMs()).getBytes(StandardCharsets.US_ASCII));
+        encoder.previouslyReported(false);
+        encoder.instrument().symbol(record.symbol());
+
+        SidesGroupEncoder aggressorGroup = encoder.sidesGroup(2);
+        populateSideGroup(aggressorGroup, record.aggressorSide());
+        SidesGroupEncoder restingGroup = aggressorGroup.next();
+        populateSideGroup(restingGroup, record.passiveSide());
+        return encoder;
+    }
+
+    private static void populateSideGroup(final SidesGroupEncoder group,
+                                          final DropCopyTradeRecord.DropCopySideSnapshot side) {
+        group.side(side.side() == 0 ? '1' : '2');
+        group.orderID(Long.toString(side.orderId()));
+        group.clOrdID(side.clOrdId() != null ? side.clOrdId() : "");
+        if (side.account() != null && !side.account().isEmpty()) {
+            group.account(side.account());
+        }
+        if (side.execInstFlags() != ExecInstFlags.NONE) {
+            group.execInst(ExecInstFlags.toFixString(side.execInstFlags()));
+        }
+    }
 }

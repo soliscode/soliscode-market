@@ -5,16 +5,19 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.jctools.queues.MpscArrayQueue;
 
-import quickfix.Message;
-import quickfix.SessionID;
+import uk.co.real_logic.artio.session.Session;
 
-/// Routes `TradeCaptureReport` messages to all active drop copy sessions for each relevant
-/// firm.
+/// Routes paired trade records to all active drop copy sessions for each relevant firm.
 ///
 /// Thread model: `.fanOut` is called from session threads (T1); `.register` and
-/// `.unregister` are called from the QFJ acceptor thread. Multiple session threads may offer
+/// `.unregister` are called from the Artio acceptor thread. Multiple session threads may offer
 /// to the same DC session's MPSC queue concurrently — hence each `DropCopySessionState` uses
 /// `MpscArrayQueue`.
+///
+/// T-0129 slice 4c2g — migrated from QFJ `SessionID` + `quickfix.Message`
+/// queues to Artio `Session` + [DropCopyTradeRecord] queues. The
+/// consumer thread builds the `TradeCaptureReportEncoder` from the
+/// record before calling `Session.trySend`.
 public final class DropCopyDispatcher {
 
     private final int queueCapacity;
@@ -35,42 +38,43 @@ public final class DropCopyDispatcher {
         this.queueCapacity = queueCapacityArg;
     }
 
-    /// Called from `MarketAcceptor.onLogon()` when a DROP_COPY session connects.
+    /// Called from `ArtioMarketAcceptor.onSessionAcquired` when a
+    /// DROP_COPY session connects.
     ///
-    /// @param sessionId the QFJ session identity
+    /// @param session the live Artio session
     /// @param firmId the firm identifier for the connecting session
-    public void register(final SessionID sessionId, final int firmId) {
-        MpscArrayQueue<Message> queue = new MpscArrayQueue<>(queueCapacity);
-        DropCopySessionState state = new DropCopySessionState(sessionId, firmId, queue);
+    public void register(final Session session, final int firmId) {
+        MpscArrayQueue<DropCopyTradeRecord> queue = new MpscArrayQueue<>(queueCapacity);
+        DropCopySessionState state = new DropCopySessionState(session, firmId, queue);
         allSessions.add(state);
         firmIndex.computeIfAbsent(firmId, k -> new CopyOnWriteArrayList<>()).add(state);
     }
 
-    /// Called from `MarketAcceptor.onLogout()` when a DROP_COPY session disconnects.
+    /// Called from `ArtioMarketAcceptor.onSessionDisconnected` when a
+    /// DROP_COPY session disconnects.
     ///
-    /// @param sessionId the QFJ session identity
+    /// @param session the Artio session being removed
     /// @param firmId the firm identifier for the disconnecting session
-    public void unregister(final SessionID sessionId, final int firmId) {
+    public void unregister(final Session session, final int firmId) {
         CopyOnWriteArrayList<DropCopySessionState> firmSessions = firmIndex.get(firmId);
         if (firmSessions != null) {
-            firmSessions.removeIf(s -> s.sessionId().equals(sessionId));
+            firmSessions.removeIf(s -> s.session() == session);
         }
-        allSessions.removeIf(s -> s.sessionId().equals(sessionId));
+        allSessions.removeIf(s -> s.session() == session);
     }
 
-    /// Routes a `TradeCaptureReport` to all active DC sessions for the given firms.
-    /// Deduplicates when both firms are the same (self-trade).
+    /// Routes a paired trade record to all active DC sessions for the
+    /// given firms. Deduplicates when both firms are the same
+    /// (self-trade).
     ///
-    /// Non-blocking: uses `MpscArrayQueue.offer()`. Silently drops if queue is full
-    /// (metrics tracked separately).
+    /// Non-blocking: uses `MpscArrayQueue.offer()`. Silently drops if
+    /// queue is full (metrics tracked separately).
     ///
-    /// @param aggressiveFirmId firm of the aggressor side
-    /// @param passiveFirmId firm of the passive side; may equal `aggressiveFirmId`
-    /// @param tradeCaptureReport the FIX message to deliver
-    public void fanOut(final int aggressiveFirmId, final int passiveFirmId, final Message tradeCaptureReport) {
-        deliverToFirm(aggressiveFirmId, tradeCaptureReport);
-        if (passiveFirmId != aggressiveFirmId && passiveFirmId > 0) {
-            deliverToFirm(passiveFirmId, tradeCaptureReport);
+    /// @param record the paired trade record; carries both firm IDs
+    public void fanOut(final DropCopyTradeRecord record) {
+        deliverToFirm(record.aggressorFirmId(), record);
+        if (record.passiveFirmId() != record.aggressorFirmId() && record.passiveFirmId() > 0) {
+            deliverToFirm(record.passiveFirmId(), record);
         }
     }
 
@@ -83,13 +87,13 @@ public final class DropCopyDispatcher {
 
     // --- private helpers ---
 
-    private void deliverToFirm(final int firmId, final Message msg) {
+    private void deliverToFirm(final int firmId, final DropCopyTradeRecord record) {
         CopyOnWriteArrayList<DropCopySessionState> firmSessions = firmIndex.get(firmId);
         if (firmSessions == null) {
             return;
         }
         for (DropCopySessionState dc : firmSessions) {
-            dc.queue().offer(msg);
+            dc.queue().offer(record);
         }
     }
 }

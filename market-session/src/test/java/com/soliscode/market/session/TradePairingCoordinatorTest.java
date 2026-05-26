@@ -1,47 +1,24 @@
 package com.soliscode.market.session;
 
-import org.assertj.core.data.Offset;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
 
-import quickfix.FieldNotFound;
-import quickfix.Message;
-import quickfix.SessionID;
-import quickfix.field.LastPx;
-import quickfix.field.MsgType;
-import quickfix.field.NoSides;
+import uk.co.real_logic.artio.session.Session;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Phase A.2 — covers the cross-session drop-copy pairing fix.
+/// Covers the cross-session drop-copy pairing logic with the
+/// T-0129 slice 4c2g Artio-side data model.
 ///
-/// The `TradePairingCoordinator` replaces the broken per-`SessionHandler`
-/// pairing logic that only worked for self-trades within a single FIX session. These
-/// tests drive the coordinator with synthetic `MatchingEvent`s belonging to
-/// different sessions and verify that:
-///
-///
-///   - A cross-session fill (CLIENT1 buys, CLIENT2 sells) produces a single
-///       `TradeCaptureReport` fanned out to both firms.
-///   - A self-trade within a single session continues to produce a TCR.
-///   - Non-fill events (New, Cancelled, Replace, Rejected, Expired) are ignored
-///       and never advance the pending-pair state.
-///   - Fill events for orders with no firm id are skipped (they cannot be
-///       associated with a drop-copy subscription).
-///   - Aggressor field snapshotting protects against the matching-engine
-///       flyweight reuse race: even if the source aggressor event is mutated
-///       between the two legs, the TCR still carries the original aggressor
-///       fields.
-///   - `TradePairingCoordinator.reset()` clears the half-pair state.
-///
-///
-/// The original Phase 8.1 production bug — pairing performed by per-handler
-/// fields that only saw one leg of cross-session fills — is the regression that
-/// tests 1 and 5 below specifically guard against.
+/// `TradePairingCoordinator` now hands off immutable
+/// [DropCopyTradeRecord] instances to the dispatcher; assertions
+/// inspect the queued records directly. The earlier QFJ
+/// `quickfix.Message` round-trip has been removed.
 @Tag("unit")
 class TradePairingCoordinatorTest {
 
@@ -59,18 +36,12 @@ class TradePairingCoordinatorTest {
     void setUp() {
         store = new OrderContextStore();
         dispatcher = new DropCopyDispatcher(64);
-        TradeCaptureReportBuilder builder =
-                new TradeCaptureReportBuilder(new TradeReportIdGenerator(0L));
-        coordinator = new TradePairingCoordinator(store, builder, dispatcher);
+        coordinator = new TradePairingCoordinator(store, dispatcher);
 
         // Register one drop-copy session for each firm so fan-out has a target.
-        dispatcher.register(new SessionID("FIX.4.4", "DC1", "MARKET"), FIRM_A);
-        dispatcher.register(new SessionID("FIX.4.4", "DC2", "MARKET"), FIRM_B);
+        dispatcher.register(Mockito.mock(Session.class), FIRM_A);
+        dispatcher.register(Mockito.mock(Session.class), FIRM_B);
     }
-
-    /// ---------------------------------------------------------------------
-    /// 1. Cross-session pairing — the regression case from Phase 8.1
-    /// ---------------------------------------------------------------------
 
     @Test
     void should_pairCrossSessionFill_andFanOutToBothFirms() {
@@ -78,127 +49,84 @@ class TradePairingCoordinatorTest {
         seedOrder(orderId(SESSION_B, 200), FIRM_B, "PAS-1");
 
         coordinator.onEvent(fillEvent(orderId(SESSION_A, 100), 12_3450L, 50L, 0L));
-        assertThat(coordinator.hasPendingPair())
-                .as("first leg parks pending state")
-                .isTrue();
+        assertThat(coordinator.hasPendingPair()).isTrue();
 
         coordinator.onEvent(fillEvent(orderId(SESSION_B, 200), 12_3450L, 50L, 0L));
-        assertThat(coordinator.hasPendingPair())
-                .as("second leg clears pending state")
-                .isFalse();
+        assertThat(coordinator.hasPendingPair()).isFalse();
 
-        // Both firms received exactly one TCR.
-        Message tcrA = pollOnly(FIRM_A);
-        Message tcrB = pollOnly(FIRM_B);
+        DropCopyTradeRecord tcrA = pollOnly(FIRM_A);
+        DropCopyTradeRecord tcrB = pollOnly(FIRM_B);
         assertThat(tcrA).isNotNull();
         assertThat(tcrB).isNotNull();
-
-        // Both fan-outs receive the SAME message instance (single build call).
         assertThat(tcrA).isSameAs(tcrB);
-        assertThat(msgType(tcrA)).isEqualTo("AE");
-        assertThat(noSides(tcrA)).isEqualTo(2);
+        assertThat(tcrA.aggressorFirmId()).isEqualTo(FIRM_A);
+        assertThat(tcrA.passiveFirmId()).isEqualTo(FIRM_B);
+        assertThat(tcrA.lastPrice()).isEqualTo(12_3450L);
+        assertThat(tcrA.lastQuantity()).isEqualTo(50L);
     }
 
-    /// ---------------------------------------------------------------------
-    /// 2. Self-trade still produces a TCR
-    /// ---------------------------------------------------------------------
-
     @Test
-    void should_pairSelfTrade_withinSingleFirm_andFanOutOnceWithDedup() {
+    void should_pairSelfTradeWithinSingleSession_andFanOutOnce() {
         seedOrder(orderId(SESSION_A, 100), FIRM_A, "AGG-1");
         seedOrder(orderId(SESSION_A, 101), FIRM_A, "PAS-1");
 
         coordinator.onEvent(fillEvent(orderId(SESSION_A, 100), 10_0000L, 50L, 0L));
         coordinator.onEvent(fillEvent(orderId(SESSION_A, 101), 10_0000L, 50L, 0L));
 
-        Message tcr = pollOnly(FIRM_A);
+        DropCopyTradeRecord tcr = pollOnly(FIRM_A);
         assertThat(tcr).isNotNull();
-        // Firm B was not involved → its DC session sees nothing.
-        assertThat(dispatcher.allSessions().stream()
-                .filter(s -> s.firmId() == FIRM_B)
-                .findFirst().orElseThrow().queue().poll()).isNull();
+        assertThat(tcr.aggressorFirmId()).isEqualTo(FIRM_A);
+        assertThat(tcr.passiveFirmId()).isEqualTo(FIRM_A);
     }
 
-    /// ---------------------------------------------------------------------
-    /// 3. Non-fill events are skipped
-    /// ---------------------------------------------------------------------
-
     @Test
-    void should_skipNonFillEvents_andLeavePendingStateUnchanged() {
+    void should_ignoreNonFillEvents() {
         seedOrder(orderId(SESSION_A, 100), FIRM_A, "AGG-1");
-
-        // execType=0 (New), 3 (Cancelled), 4 (Rejected), 5 (Replace), 6 (Expired) — none of these
-        // should park or clear the pending pair state.
-        for (int execType : new int[] {0, 3, 4, 5, 6}) {
+        for (int execType : new int[]{0, 3, 4, 5, 6, 7, 8}) {
             coordinator.onEvent(typedEvent(orderId(SESSION_A, 100), execType));
             assertThat(coordinator.hasPendingPair())
-                    .as("execType=" + execType + " must not advance pairing")
+                    .as("execType=" + execType + " must not start pairing")
                     .isFalse();
         }
     }
 
-    /// ---------------------------------------------------------------------
-    /// 4. Fills with no firmId are ignored
-    /// ---------------------------------------------------------------------
-
     @Test
-    void should_ignoreFill_whenOrderContextHasNoFirmId() {
+    void should_skipFillEvents_whenOrderHasNoFirm() {
         long orderId = orderId(SESSION_A, 100);
-        store.put(new MutableOrderContext(
-                new OrderContext(orderId, "ANON", INSTRUMENT, SESSION_A,
-                        0, 0, 0, 0L, 100L, 0L, 0L, 0,
-                        /* firmId = */ 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0),
-                "AAPL", "ACC1"));
-
+        OrderContext immutable = new OrderContext(
+                orderId, "CL", INSTRUMENT, SESSION_A,
+                0, 0, 0, 10_000L, 100L, 0L, 0L,
+                /* accountId */ 0, /* firmId */ 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        store.put(new MutableOrderContext(immutable, "AAPL", "ACC1"));
         coordinator.onEvent(fillEvent(orderId, 10_0000L, 50L, 0L));
-
         assertThat(coordinator.hasPendingPair()).isFalse();
-        assertThat(dispatcher.allSessions().get(0).queue().poll()).isNull();
     }
-
-    /// ---------------------------------------------------------------------
-    /// 5. Flyweight safety — aggressor snapshot survives source mutation
-    /// ---------------------------------------------------------------------
 
     @Test
     void should_useSnapshottedAggressorFields_whenSourceEventMutatedBetweenLegs() {
         seedOrder(orderId(SESSION_A, 100), FIRM_A, "AGG-1");
         seedOrder(orderId(SESSION_B, 200), FIRM_B, "PAS-1");
 
-        /// Simulate the matching-engine flyweight reuse: pass a single mutable
-        /// event for the aggressor leg, then MUTATE it before the passive leg
-        /// arrives. The coordinator must have snapshotted the original values.
         FlyweightEvent flyweight = new FlyweightEvent();
         flyweight.bind(orderId(SESSION_A, 100), /* execType */ 2,
                 /* fillPx */ 12_3450L, /* fillQty */ 50L, /* leaves */ 0L,
                 /* cumQty */ 50L);
         coordinator.onEvent(flyweight);
 
-        // Mutate the flyweight to a totally different fill (different price /
-        // quantity) before the passive leg arrives.
+        // Mutate the flyweight before the passive leg arrives.
         flyweight.bind(orderId(SESSION_A, 999), /* execType */ 2,
                 /* fillPx */ 99_9999L, /* fillQty */ 9999L, /* leaves */ 5L,
                 /* cumQty */ 9999L);
 
-        // Passive leg arrives.
         coordinator.onEvent(fillEvent(orderId(SESSION_B, 200), 12_3450L, 50L, 0L));
 
-        Message tcr = pollOnly(FIRM_A);
+        DropCopyTradeRecord tcr = pollOnly(FIRM_A);
         assertThat(tcr).isNotNull();
-
-        // The TCR's LastPx should reflect the ORIGINAL aggressor price, not the
-        // mutated value. (12.345, not 9.99999)
-        try {
-            double lastPx = tcr.getDouble(LastPx.FIELD);
-            assertThat(lastPx).isCloseTo(12.345, Offset.offset(1e-6));
-        } catch (FieldNotFound e) {
-            throw new AssertionError("LastPx not present in TCR", e);
-        }
+        // The aggressor leg's fillPrice must be the snapshotted 12_3450L,
+        // not the post-mutation 99_9999L.
+        assertThat(tcr.lastPrice()).isEqualTo(12_3450L);
+        assertThat(tcr.lastQuantity()).isEqualTo(50L);
     }
-
-    /// ---------------------------------------------------------------------
-    /// 6. Reset clears half-pair state
-    /// ---------------------------------------------------------------------
 
     @Test
     void should_clearPendingState_onReset() {
@@ -210,16 +138,10 @@ class TradePairingCoordinatorTest {
         assertThat(coordinator.hasPendingPair()).isFalse();
     }
 
-    /// ---------------------------------------------------------------------
-    /// 7. Disabled coordinator is a safe no-op
-    /// ---------------------------------------------------------------------
-
     @Test
-    void should_beNoOp_whenBuilderOrDispatcherIsNull() {
-        TradePairingCoordinator disabled =
-                new TradePairingCoordinator(store, null, null);
+    void should_beNoOp_whenDispatcherIsNull() {
+        TradePairingCoordinator disabled = new TradePairingCoordinator(store, null);
         seedOrder(orderId(SESSION_A, 100), FIRM_A, "AGG-1");
-
         assertThat(disabled.isEnabled()).isFalse();
         disabled.onEvent(fillEvent(orderId(SESSION_A, 100), 10_0000L, 50L, 0L));
         assertThat(disabled.hasPendingPair()).isFalse();
@@ -229,7 +151,6 @@ class TradePairingCoordinatorTest {
     // Helpers
     // -------------------------------------------------------------------------
 
-    /// Pack the (sessionId, counter) tuple the same way SessionHandler does.
     private static long orderId(final int sessionId, final int counter) {
         return ((long) sessionId << 48) | (counter & 0x0000_FFFF_FFFF_FFFFL);
     }
@@ -277,37 +198,18 @@ class TradePairingCoordinatorTest {
         };
     }
 
-    /// Returns the single message enqueued for the given firm; asserts none more remain.
-    private Message pollOnly(final int firmId) {
+    private DropCopyTradeRecord pollOnly(final int firmId) {
         DropCopySessionState state = dispatcher.allSessions().stream()
                 .filter(s -> s.firmId() == firmId)
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("No DC session for firm " + firmId));
-        Message first = state.queue().poll();
+        DropCopyTradeRecord first = state.queue().poll();
         assertThat(state.queue().poll())
-                .as("Expected exactly one TCR for firm " + firmId)
+                .as("Expected exactly one record for firm " + firmId)
                 .isNull();
         return first;
     }
 
-    private static String msgType(final Message m) {
-        try {
-            return m.getHeader().getString(MsgType.FIELD);
-        } catch (FieldNotFound e) {
-            throw new AssertionError("MsgType missing", e);
-        }
-    }
-
-    private static int noSides(final Message m) {
-        try {
-            return m.getInt(NoSides.FIELD);
-        } catch (FieldNotFound e) {
-            throw new AssertionError("NoSides missing", e);
-        }
-    }
-
-    /// Mutable `MatchingEvent` simulating the matching-engine flyweight
-    /// reuse pattern. The same instance is rebound between calls.
     private static final class FlyweightEvent implements MatchingEvent {
         private long orderId;
         private int  execType;

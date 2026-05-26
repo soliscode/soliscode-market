@@ -22,12 +22,12 @@ import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.session.artiogen.builder.BusinessMessageRejectEncoder;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 import com.soliscode.market.session.artiogen.builder.OrderCancelRejectEncoder;
 import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
 
-import quickfix.SessionID;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.ValidationError;
@@ -145,11 +145,11 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             = new ConcurrentHashMap<>();
 
     /// Drop-copy sessions tracked by their composite-key string projection,
-    /// mapping to the QFJ-side `SessionID` we registered with `DropCopyDispatcher`.
-    /// Needed so [#onDisconnect] can unregister using the same identity it
-    /// registered with. T-0129 slice 4c1 wiring; the DC fanout side migrates
-    /// to Artio in a later sub-pass.
-    private final ConcurrentHashMap<String, SessionID> dropCopySessions = new ConcurrentHashMap<>();
+    /// mapping to the live Artio `Session` we registered with `DropCopyDispatcher`.
+    /// Needed so [#onDisconnect] can unregister using the same Session
+    /// reference it registered with. T-0129 slice 4c2g — fully migrated
+    /// to Artio (`Session.trySend` consumer path).
+    private final ConcurrentHashMap<String, Session> dropCopySessions = new ConcurrentHashMap<>();
 
     // --- Lifecycle gates ---
 
@@ -400,17 +400,14 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         }
 
         // Drop-copy sessions register with the DC dispatcher and don't
-        // participate in order-entry state tracking. The DC dispatcher's
-        // existing register/unregister API takes a QFJ SessionID; we
-        // construct one from the composite key. The downstream fanout
-        // path (TradePairingCoordinator → DropCopyConsumerThread) is
-        // migrated to Artio Session.trySend in a later slice 4c sub-pass.
+        // participate in order-entry state tracking. T-0129 slice 4c2g —
+        // registers the live Artio Session directly; the downstream
+        // DropCopyConsumerThread reads the Session reference to call
+        // Session.trySend(TradeCaptureReportEncoder).
         if (info.sessionType() == SessionRegistry.SessionType.DROP_COPY) {
             if (dropCopyDispatcher != null) {
-                SessionID dcSessionId = new SessionID(
-                        "FIX.4.4", senderCompId, targetCompId);
-                dropCopyDispatcher.register(dcSessionId, info.firmId());
-                dropCopySessions.put(compositeKey, dcSessionId);
+                dropCopyDispatcher.register(session, info.firmId());
+                dropCopySessions.put(compositeKey, session);
                 LOG.info("Drop-copy session registered: {} firmId={}", compositeKey, info.firmId());
             } else {
                 LOG.warn("Drop-copy session acquired but no DropCopyDispatcher wired: {}", compositeKey);
@@ -465,11 +462,11 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             // from the DC dispatcher if it was a DC session we tracked.
             CompositeKey ck = session.compositeKey();
             String dcKey = "FIX.4.4:" + ck.localCompId() + "->" + ck.remoteCompId();
-            SessionID dcSessionId = dropCopySessions.remove(dcKey);
-            if (dcSessionId != null && dropCopyDispatcher != null) {
+            Session dcSession = dropCopySessions.remove(dcKey);
+            if (dcSession != null && dropCopyDispatcher != null) {
                 SessionRegistry.SessionInfo dcInfo = sessionRegistry.get(ck.localCompId(), ck.remoteCompId());
                 int firmId = dcInfo != null ? dcInfo.firmId() : 0;
-                dropCopyDispatcher.unregister(dcSessionId, firmId);
+                dropCopyDispatcher.unregister(dcSession, firmId);
                 LOG.info("Drop-copy session unregistered: {} firmId={}", dcKey, firmId);
             }
             return Action.CONTINUE;
@@ -521,6 +518,17 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
                              final int libraryId, final Session session, final int sequenceIndex,
                              final long messageType, final long timestampInNs, final long position,
                              final OnMessageInfo messageInfo) {
+        // T-0129 slice 4c2g — drop-copy sessions accept admin traffic
+        // only; reject all application messages with 35=j
+        // (BusinessMessageReject). Mirrors the QFJ-side
+        // `DropCopyFIXAcceptor` behaviour (AC-DC-01 / AC-DC-03).
+        CompositeKey dcCk = session.compositeKey();
+        String dcCompositeKey = "FIX.4.4:" + dcCk.localCompId() + "->" + dcCk.remoteCompId();
+        if (dropCopySessions.containsKey(dcCompositeKey)) {
+            sendBusinessMessageReject(session, messageType,
+                    "Order-entry messages not accepted on drop-copy session");
+            return Action.CONTINUE;
+        }
         String compositeKey = compositeKeyByArtioId.get(session.id());
         if (compositeKey == null) {
             // T-0129 slice 4c2e — lazy session registration. Artio's library
@@ -950,6 +958,27 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             byte[] copy = new byte[length];
             buf.getBytes(copy, offset, length);
             return new String(copy, StandardCharsets.US_ASCII);
+        }
+    }
+
+    /// Sends a `BusinessMessageReject (35=j)` on the given session.
+    /// T-0129 slice 4c2g — used when an application message arrives on
+    /// a drop-copy session. RefMsgType (372) carries the rejected
+    /// message type (single ASCII char form, e.g. "D" for
+    /// NewOrderSingle); BusinessRejectReason (380) = 3
+    /// (UNSUPPORTED_MESSAGE_TYPE).
+    private void sendBusinessMessageReject(final Session session, final long messageType,
+                                            final String reason) {
+        BusinessMessageRejectEncoder enc = new BusinessMessageRejectEncoder();
+        // messageType is the long-encoded ASCII form Artio passes through;
+        // for single-char types like 'D' the low byte is the char.
+        enc.refMsgType(Character.toString((char) (messageType & 0xFF)));
+        enc.businessRejectReason(3);
+        enc.text(reason);
+        long pos = session.trySend(enc);
+        if (pos < 0L) {
+            LOG.warn("Backpressure sending BusinessMessageReject rc={} session={}",
+                    pos, session.compositeKey());
         }
     }
 }
