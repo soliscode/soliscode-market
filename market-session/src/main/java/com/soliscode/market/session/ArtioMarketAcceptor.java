@@ -995,9 +995,12 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             if (ctx.symbol != null) {
                 er.instrument().symbol(ctx.symbol);
             }
-            if (ctx.side != 0) {
-                er.side((char) ctx.side);
-            }
+            // Side (54) is required on ExecutionReport; the Artio encoder
+            // throws "Missing Field: Side" otherwise. Echo the inbound's
+            // side when parsed, else default to Buy ('1') so a reject for
+            // a side-less inbound (e.g. a QuoteRequest mis-sent to the OE
+            // port) still encodes and reaches the participant.
+            er.side(ctx.side != 0 ? (char) ctx.side : '1');
             er.leavesQty(0L, 0);
             er.cumQty(0L, 0);
             er.avgPx(0L, 0);
