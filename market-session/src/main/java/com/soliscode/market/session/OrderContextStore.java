@@ -52,6 +52,26 @@ public final class OrderContextStore {
         }
     }
 
+    /// Returns the maximum orderId-counter (low 48 bits of the encoded
+    /// `(intSessionId << 48) | counter` orderId) across all stored
+    /// contexts, or 0 when empty. After a recovery replay this lets the
+    /// session layer re-seed its orderId allocator past every recovered
+    /// order so freshly-issued orderIds cannot collide with recovered
+    /// ones (the post-restart counter + session-id both reset to their
+    /// initial values otherwise).
+    ///
+    /// @return the highest recovered orderId counter, or 0 if the store is empty
+    public long maxOrderIdCounter() {
+        long max = 0L;
+        for (long orderId : byOrderId.keySet()) {
+            long counter = orderId & 0x0000_FFFF_FFFF_FFFFL;
+            if (counter > max) {
+                max = counter;
+            }
+        }
+        return max;
+    }
+
     /// Stores the given `MutableOrderContext`. Overwrites any existing
     /// entry for the same orderId.
     ///

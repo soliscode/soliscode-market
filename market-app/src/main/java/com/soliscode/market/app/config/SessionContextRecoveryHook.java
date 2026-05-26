@@ -74,6 +74,11 @@ public final class SessionContextRecoveryHook {
         // matching-only profile narrowing — in that case there is no
         // FIX listener to unblock.
         if (marketAcceptor != null) {
+            // Re-seed the orderId allocator past every recovered order so
+            // the first post-restart order cannot reuse a recovered
+            // order's orderId (both intSessionId and the counter otherwise
+            // reset to their initial values on restart — T-0056).
+            marketAcceptor.seedOrderIdCounter(store.maxOrderIdCounter() + 1);
             marketAcceptor.setRecoveryComplete();
             log.info("MarketAcceptor recovery flag set; FIX logons now accepted");
         }

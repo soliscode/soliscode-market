@@ -305,6 +305,20 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         LOG.info("Recovery complete — accepting new logons");
     }
 
+    /// Advances the orderId counter so newly-issued orderIds cannot
+    /// collide with recovered ones. After a process restart both the
+    /// `intSessionId` and this counter otherwise reset to their initial
+    /// values, so the first post-restart order would reuse a recovered
+    /// order's `(intSessionId << 48) | counter` orderId — corrupting the
+    /// book and order-context store (T-0056 recovery). The recovery hook
+    /// calls this with `OrderContextStore.maxOrderIdCounter() + 1`.
+    ///
+    /// @param minNextCounter the smallest counter value safe to issue next
+    public void seedOrderIdCounter(final long minNextCounter) {
+        orderIdCounter.updateAndGet(current -> Math.max(current, minNextCounter));
+        LOG.info("orderId counter seeded to >= {} after recovery", minNextCounter);
+    }
+
     /// Enables / disables the quiescence gate that blocks new logons
     /// during a planned handoff.
     ///
