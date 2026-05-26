@@ -1007,9 +1007,13 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             if (reason != null && !reason.isEmpty()) {
                 er.text(reason);
             }
-            if (ordRejReason > 0) {
-                er.ordRejReason(ordRejReason);
-            }
+            // OrdRejReason (103) is always emitted on a reject ER: a value of
+            // 0 is the FIX "Broker / Exchange option" generic reason, which
+            // is the correct code when the session-side check (e.g. qty
+            // bounds in PreTradeValidator) carries only a Text reason. Tests
+            // assert the tag is present, so the prior `> 0` guard wrongly
+            // omitted it for generic rejects.
+            er.ordRejReason(ordRejReason);
             long pos = session.trySend(er);
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on reject ER rc={} session={}",
