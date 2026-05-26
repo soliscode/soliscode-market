@@ -26,6 +26,8 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.features.CatalogValue;
+import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.session.artiogen.builder.BusinessMessageRejectEncoder;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
@@ -33,6 +35,7 @@ import com.soliscode.market.session.artiogen.builder.OrderCancelRejectEncoder;
 import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
 import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
+import com.soliscode.market.session.features.SessionMsgTypeFeatureMap;
 
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
@@ -615,6 +618,17 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         SessionRateLimitContext rateLimitCtx = rateLimitCtxByIntSessionId.get(intSessionId);
 
         try {
+            // Feature-034 catalog gate (parity with QFJ SessionHandler): an
+            // inbound MsgType the venue catalog tracks but does not enable is
+            // rejected with 35=j (UnsupportedMessageType) carrying the
+            // FeatureRejectText vocabulary, before any dispatch. e.g. a
+            // QuoteRequest (35=R) at a venue with QUOTE_MANAGEMENT.RFQ disabled.
+            final String msgTypeStr = msgTypeToString(messageType);
+            final CatalogValue gated = SessionMsgTypeFeatureMap.lookup(msgTypeStr);
+            if (gated != null && !featureSet.supports(gated)) {
+                sendBusinessMessageReject(session, msgTypeStr, FeatureRejectText.forValue(gated));
+                return Action.CONTINUE;
+            }
             if (messageType == MSG_TYPE_NEW_ORDER_SINGLE) {
                 // T-0129 slice 4c2c — orderId must encode sessionId in the
                 // upper 16 bits so the outbound `ArtioOutboundEventPoller`
@@ -1164,10 +1178,15 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     /// (UNSUPPORTED_MESSAGE_TYPE).
     private void sendBusinessMessageReject(final Session session, final long messageType,
                                             final String reason) {
+        sendBusinessMessageReject(session, msgTypeToString(messageType), reason);
+    }
+
+    /// Sends a `BusinessMessageReject (35=j)` echoing `refMsgType` (372)
+    /// with `BusinessRejectReason (380) = 3 (UnsupportedMessageType)`.
+    private void sendBusinessMessageReject(final Session session, final String refMsgType,
+                                            final String reason) {
         BusinessMessageRejectEncoder enc = new BusinessMessageRejectEncoder();
-        // messageType is the long-encoded ASCII form Artio passes through;
-        // for single-char types like 'D' the low byte is the char.
-        enc.refMsgType(Character.toString((char) (messageType & 0xFF)));
+        enc.refMsgType(refMsgType);
         enc.businessRejectReason(3);
         enc.text(reason);
         long pos = session.trySend(enc);
@@ -1175,6 +1194,18 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             LOG.warn("Backpressure sending BusinessMessageReject rc={} session={}",
                     pos, session.compositeKey());
         }
+    }
+
+    /// Reconstructs the FIX `MsgType` string from the long-encoded form
+    /// Artio passes through: single-byte types (`'D'`) round-trip via the
+    /// low byte, two-byte types (`'AF'` = `'A' | ('F' << 8)`) via both.
+    private static String msgTypeToString(final long messageType) {
+        char first = (char) (messageType & 0xFF);
+        if (messageType <= 0xFFL) {
+            return String.valueOf(first);
+        }
+        char second = (char) ((messageType >> 8) & 0xFF);
+        return new String(new char[] { first, second });
     }
 
     /// Current wall-clock as FIX UTC timestamp ASCII

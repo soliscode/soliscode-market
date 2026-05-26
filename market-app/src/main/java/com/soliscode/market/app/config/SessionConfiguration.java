@@ -878,7 +878,8 @@ public class SessionConfiguration {
             final @Autowired(required = false) TradePairingCoordinator tradePairingCoordinator,
             final KillSwitchRegistry killSwitchRegistry,
             final @Autowired(required = false) TradingScheduler tradingScheduler,
-            final MembershipService membershipService) {
+            final MembershipService membershipService,
+            final @Autowired(required = false) ArtioOutboundEventPoller artioOutboundEventPoller) {
         return new TestResetService(
                 orderContextStore,
                 pendingCancelAllRegistry,
@@ -888,6 +889,7 @@ public class SessionConfiguration {
                 positionStore, dailyVolumeStore,
                 tradePairingCoordinator,
                 /* sessionResponsePoller */ null,
+                artioOutboundEventPoller,
                 killSwitchRegistry,
                 tradingScheduler,
                 membershipService);

@@ -17,6 +17,7 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
+import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.OrderContextStore;
@@ -76,6 +77,13 @@ public class TestResetService {
             tradePairingCoordinator;
     private final @Nullable SessionResponsePoller
             sessionResponsePoller;
+    /// T-0129 — the live Artio outbound poller (replaces the QFJ
+    /// `sessionResponsePoller`). Paused during reset so the reset-drain
+    /// is the SOLE consumer of the SPSC matching-event queue; otherwise
+    /// the poller thread and the reset drain race the same queue, losing
+    /// or misrouting events (a flaky "No ExecutionReport" source).
+    private final @Nullable ArtioOutboundEventPoller
+            artioOutboundEventPoller;
     /// T-0048: drops kill-switch entries set by admin commands so they
     /// don't leak between tests. Always present; reset is unconditional.
     private final KillSwitchRegistry killSwitchRegistry;
@@ -134,6 +142,8 @@ public class TestResetService {
                     tradePairingCoordinatorArg,
             final @Nullable SessionResponsePoller
                     sessionResponsePollerArg,
+            final @Nullable ArtioOutboundEventPoller
+                    artioOutboundEventPollerArg,
             final KillSwitchRegistry killSwitchRegistryArg,
             final @Nullable TradingScheduler
                     tradingSchedulerArg,
@@ -149,6 +159,7 @@ public class TestResetService {
         this.dailyVolumeStore = dailyVolumeStoreArg;
         this.tradePairingCoordinator = tradePairingCoordinatorArg;
         this.sessionResponsePoller = sessionResponsePollerArg;
+        this.artioOutboundEventPoller = artioOutboundEventPollerArg;
         this.killSwitchRegistry = killSwitchRegistryArg;
         this.tradingScheduler = tradingSchedulerArg;
         this.membershipService = membershipServiceArg;
@@ -168,6 +179,13 @@ public class TestResetService {
         //    outbound queue — we drain them in step 7.
         if (sessionResponsePoller != null) {
             sessionResponsePoller.pause();
+        }
+        // T-0129 — pause the Artio outbound poller too. It is the live
+        // consumer of the SPSC matching-event queue; leaving it running
+        // while step 7/9 drain the same queue races two consumers on a
+        // single-consumer structure (lost / misrouted events).
+        if (artioOutboundEventPoller != null) {
+            artioOutboundEventPoller.pause();
         }
 
         // 2. Wait for any in-flight poller iteration to finish
@@ -301,6 +319,9 @@ public class TestResetService {
         //     queue and clean session state.
         if (sessionResponsePoller != null) {
             sessionResponsePoller.resume();
+        }
+        if (artioOutboundEventPoller != null) {
+            artioOutboundEventPoller.resume();
         }
 
         log.debug("Test reset complete");
