@@ -5,6 +5,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -53,6 +55,7 @@ import com.soliscode.market.session.KillSwitchNotifier;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
 import com.soliscode.market.session.OpenOrderTracker;
 import com.soliscode.market.session.OrderContextLogWriter;
 import com.soliscode.market.session.OrderContextStore;
@@ -657,7 +660,9 @@ public class SessionConfiguration {
             final MarketFeatureSet featureSet,
             final Transport<MatchingCommand, MatchingEvent> matchingTransport,
             final @Autowired(required = false) SessionRateLimitContextFactory rateLimitContextFactory,
-            final ConcurrentHashMap<String, Integer> dealerIdMap) {
+            final ConcurrentHashMap<String, Integer> dealerIdMap,
+            final MarketProperties props,
+            final ScheduledExecutorService massCancelTimeoutExecutor) {
         // Topology A: single shared transport. Per-session map kept as empty
         // placeholder; ArtioMarketAcceptor's dispatchMatching ignores it
         // and routes through sessionDispatcher directly (slice-4b cleanup
@@ -666,6 +671,19 @@ public class SessionConfiguration {
         // Topology A is always-recovered; Topology B/C feeds `setRecoveryComplete()`
         // via the SessionContextRecoveryHook.
         boolean topologyA = matchingTransport instanceof InProcessTransport;
+        // T-0041 mass-cancel TotalAffectedOrders semantics. Nested-record
+        // binding can yield null under mixed config sources, so default
+        // defensively to DISPATCHED / 5s.
+        MarketProperties.SessionStore.@Nullable MassCancel massCancel =
+                props.session() != null ? props.session().massCancel() : null;
+        MassCancelTotalAffectedSemantics massCancelSemantics =
+                massCancel != null && massCancel.totalAffectedSemantics() != null
+                        ? massCancel.totalAffectedSemantics()
+                        : MassCancelTotalAffectedSemantics.DISPATCHED;
+        int massCancelTimeoutSeconds =
+                massCancel != null && massCancel.confirmationTimeoutSeconds() != null
+                        ? massCancel.confirmationTimeoutSeconds()
+                        : 5;
         return new ArtioMarketAcceptor(
                 sessionRegistry,
                 instrumentService,
@@ -682,7 +700,23 @@ public class SessionConfiguration {
                 matchingTransport,
                 rateLimitContextFactory,
                 topologyA,
-                dealerIdMap);
+                dealerIdMap,
+                massCancelSemantics,
+                massCancelTimeoutSeconds,
+                massCancelTimeoutExecutor);
+    }
+
+    /// T-0041 — single daemon scheduler that fires the `CONFIRMED`
+    /// mass-cancel timeout fallback (emits a partial 35=r when not every
+    /// per-order ER=4 arrives in time). Shared by [ArtioMarketAcceptor];
+    /// idle under `DISPATCHED`.
+    @Bean(destroyMethod = "shutdownNow")
+    public ScheduledExecutorService massCancelTimeoutExecutor() {
+        return Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "mass-cancel-timeout");
+            t.setDaemon(true);
+            return t;
+        });
     }
 
     /// T-0129 slice 4b — OE authentication strategy bean (replaces the
@@ -819,7 +853,8 @@ public class SessionConfiguration {
                 tradePairingCoordinator,
                 exposureReleaseHandler,
                 positionFillHandler,
-                sessionTradingStateCache);
+                sessionTradingStateCache,
+                acceptor);
     }
 
     /// Creates the test reset service for integration test isolation.

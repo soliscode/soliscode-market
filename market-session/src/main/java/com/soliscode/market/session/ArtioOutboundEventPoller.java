@@ -62,6 +62,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
     private final @Nullable ExposureReleaseHandler exposureReleaseHandler;
     private final @Nullable PositionFillHandler positionFillHandler;
     private final @Nullable SessionTradingStateCache sessionTradingStateCache;
+    /// T-0041 — sink for per-order Cancel (ER=4) confirmations under
+    /// `CONFIRMED` mass-cancel semantics. The acceptor emits the deferred
+    /// 35=r once a mass-cancel's confirmations are complete.
+    private final ArtioMarketAcceptor massCancelConfirmationSink;
 
     private volatile boolean running = true;
     private volatile boolean paused;
@@ -79,6 +83,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// @param exposureReleaseHandlerArg   exposure release on terminal events (nullable)
     /// @param positionFillHandlerArg      position-store updater (nullable)
     /// @param sessionTradingStateCacheArg phase-change cache (nullable)
+    /// @param massCancelConfirmationSinkArg acceptor that owns the T-0041
+    ///                                    CONFIRMED mass-cancel registry
     public ArtioOutboundEventPoller(
             final Transport<MatchingCommand, MatchingEvent> sharedTransportArg,
             final OrderContextStore orderContextStoreArg,
@@ -88,7 +94,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
             final @Nullable TradePairingCoordinator tradePairingCoordinatorArg,
             final @Nullable ExposureReleaseHandler exposureReleaseHandlerArg,
             final @Nullable PositionFillHandler positionFillHandlerArg,
-            final @Nullable SessionTradingStateCache sessionTradingStateCacheArg) {
+            final @Nullable SessionTradingStateCache sessionTradingStateCacheArg,
+            final ArtioMarketAcceptor massCancelConfirmationSinkArg) {
         this.sharedTransport = sharedTransportArg;
         this.orderContextStore = orderContextStoreArg;
         this.execReportBuilder = execReportBuilderArg;
@@ -98,6 +105,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
         this.exposureReleaseHandler = exposureReleaseHandlerArg;
         this.positionFillHandler = positionFillHandlerArg;
         this.sessionTradingStateCache = sessionTradingStateCacheArg;
+        this.massCancelConfirmationSink = massCancelConfirmationSinkArg;
     }
 
     /// Starts the background poll thread.
@@ -187,6 +195,13 @@ public final class ArtioOutboundEventPoller implements Runnable {
                     LOG.warn("Artio backpressure on outbound ER rc={} session={}",
                             pos, session.compositeKey());
                 }
+            }
+            // T-0041 — after the per-order ER=4 is on the wire, record the
+            // confirmation. Under CONFIRMED semantics the acceptor emits
+            // the deferred 35=r once the mass-cancel completes (no-op under
+            // DISPATCHED, or when this orderId is not part of a mass-cancel).
+            if (event.execType() == ExecType.CANCELLED.wireValue()) {
+                massCancelConfirmationSink.recordMassCancelConfirmation(event.orderId());
             }
         } else if (event.execType() == ExecType.CANCELLED.wireValue()) {
             // Session disconnected; if this is a CancelAll-driven cancel,

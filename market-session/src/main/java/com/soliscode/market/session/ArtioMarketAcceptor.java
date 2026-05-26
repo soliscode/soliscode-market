@@ -1,11 +1,16 @@
 package com.soliscode.market.session;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -25,6 +30,7 @@ import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.session.artiogen.builder.BusinessMessageRejectEncoder;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 import com.soliscode.market.session.artiogen.builder.OrderCancelRejectEncoder;
+import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
 import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
 
@@ -137,6 +143,21 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     private final @Nullable SessionRateLimitContextFactory rateLimitContextFactory;
     private final Map<String, Integer> dealerCompIdToId;
 
+    // --- T-0041 mass-cancel TotalAffectedOrders semantics ---
+    private final MassCancelTotalAffectedSemantics massCancelSemantics;
+    private final int massCancelConfirmationTimeoutSeconds;
+    private final @Nullable ScheduledExecutorService massCancelTimeoutExecutor;
+    /// In-flight `CONFIRMED` mass-cancels awaiting per-order ER=4
+    /// confirmations. Registered on the inbound (library) thread,
+    /// drained from the outbound poller thread + timeout scheduler.
+    private final PendingMassCancelRegistry pendingMassCancelRegistry =
+            new PendingMassCancelRegistry();
+    /// ClOrdID of an in-flight mass-cancel → the requester's intSessionId,
+    /// so the deferred 35=r can resolve its session at emit time (the
+    /// shared registry does not carry the session).
+    private final ConcurrentHashMap<String, Integer> massCancelRequesterSessionId =
+            new ConcurrentHashMap<>();
+
     /// Per-session rate-limit context keyed on intSessionId. Created at
     /// `registerSession` from the [SessionRateLimitContextFactory] when one
     /// is wired (rate-limit feature enabled). Consulted by `onMessage` when
@@ -240,7 +261,10 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             final Transport<MatchingCommand, MatchingEvent> defaultTransportArg,
             final @Nullable SessionRateLimitContextFactory rateLimitContextFactoryArg,
             final boolean topologyA,
-            final Map<String, Integer> dealerCompIdToIdArg) {
+            final Map<String, Integer> dealerCompIdToIdArg,
+            final MassCancelTotalAffectedSemantics massCancelSemanticsArg,
+            final int massCancelConfirmationTimeoutSecondsArg,
+            final @Nullable ScheduledExecutorService massCancelTimeoutExecutorArg) {
         this.sessionRegistry = sessionRegistryArg;
         this.instrumentService = instrumentServiceArg;
         this.orderContextStore = orderContextStoreArg;
@@ -257,6 +281,9 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         this.rateLimitContextFactory = rateLimitContextFactoryArg;
         this.dealerCompIdToId = dealerCompIdToIdArg;
         this.recoveryComplete = new AtomicBoolean(topologyA);
+        this.massCancelSemantics = massCancelSemanticsArg;
+        this.massCancelConfirmationTimeoutSeconds = massCancelConfirmationTimeoutSecondsArg;
+        this.massCancelTimeoutExecutor = massCancelTimeoutExecutorArg;
     }
 
     /// Marks the session identified by `compositeKey` as being
@@ -632,7 +659,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             } else if (messageType == MSG_TYPE_SECURITY_STATUS_REQ) {
                 handleSecurityStatusRequest(buffer, offset, length, compositeKey);
             } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL) {
-                handleMassCancel(buffer, offset, length, intSessionId, rejectCallback);
+                handleMassCancel(buffer, offset, length, intSessionId, session, rejectCallback);
             } else if (messageType == MSG_TYPE_ORDER_MASS_STATUS) {
                 handleMassStatus(buffer, offset, length, intSessionId, session);
             } else {
@@ -667,13 +694,21 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     /// dispatches a Cancel command per order. `CancelAll` scope (`=7`)
     /// dispatches across every open order owned by this session.
     ///
-    /// The `35=r OrderMassCancelReport` reply path is intentionally
-    /// deferred — `OrderMassCancelReportBuilder` has no Artio sibling
-    /// yet. System tests that assert on 35=r reply will fail until the
-    /// follow-up sub-slice lands that builder; tests that simply expect
-    /// per-order ER=4 confirmations will pass.
+    /// Dispatches per-order Cancel commands to the matching engine and
+    /// emits an `OrderMassCancelReport (35=r)` summary back to the
+    /// requester (T-0129 slice 4c2i, T-0041 semantics).
+    ///
+    /// Under `DISPATCHED` (the default) the 35=r is emitted IMMEDIATELY,
+    /// before the per-order Cancels are dispatched — guaranteeing it
+    /// reaches the wire ahead of any per-order `ExecType=4` report that
+    /// races back from the matching engine on the outbound poller
+    /// thread. Under `CONFIRMED` the 35=r is deferred: a pending entry
+    /// is registered and the summary is emitted by
+    /// [#recordMassCancelConfirmation] once every dispatched Cancel has
+    /// confirmed (or by the scheduled timeout fallback).
     private void handleMassCancel(final DirectBuffer buffer, final int offset,
                                    final int length, final int intSessionId,
+                                   final Session session,
                                    final ArtioFixTranslator.RejectionCallback rejectCallback) {
         var descriptor = artioFixTranslator.translateMassCancelRequest(
                 buffer, offset, length, rejectCallback);
@@ -681,16 +716,16 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             return;
         }
         char scope = descriptor.massCancelRequestType();
+
+        // Collect the (instrumentId, orderId) of every open order this
+        // mass-cancel targets, before dispatching anything.
+        final List<long[]> matched = new ArrayList<>();
+        final String symbol;
         if (scope == '7') {
             // CancelAll — every open order owned by this session.
-            List<long[]> dispatched = new ArrayList<>();
+            symbol = null;
             orderContextStore.enumerateOpenOrders(intSessionId, ctx ->
-                    dispatched.add(new long[] { ctx.instrumentId(), ctx.orderId() }));
-            for (long[] entry : dispatched) {
-                MatchingCommand cancelCmd = artioFixTranslator.buildCancel(
-                        intSessionId, (int) entry[0], entry[1]);
-                dispatchMatching(cancelCmd);
-            }
+                    matched.add(new long[] { ctx.instrumentId(), ctx.orderId() }));
         } else if (scope == '1') {
             // CancelOrdersForASecurity — restrict by symbol/instrumentId.
             Integer instrumentIdBox = descriptor.instrumentId();
@@ -698,22 +733,159 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
                 LOG.warn("MassCancel scope=1 with unknown symbol: {}", descriptor.symbol());
                 return;
             }
-            int instrumentId = instrumentIdBox;
-            String symbol = descriptor.symbol();
-            List<Long> dispatched = new ArrayList<>();
+            final int instrumentId = instrumentIdBox;
+            symbol = descriptor.symbol();
+            final String filterSymbol = symbol;
             orderContextStore.enumerateOpenOrders(intSessionId, ctx -> {
-                if (symbol != null && symbol.equals(ctx.symbol())) {
-                    dispatched.add(ctx.orderId());
+                if (filterSymbol != null && filterSymbol.equals(ctx.symbol())) {
+                    matched.add(new long[] { instrumentId, ctx.orderId() });
                 }
             });
-            for (long orderId : dispatched) {
-                MatchingCommand cancelCmd = artioFixTranslator.buildCancel(
-                        intSessionId, instrumentId, orderId);
-                dispatchMatching(cancelCmd);
-            }
         } else {
-            LOG.warn("MassCancel scope={} not supported in slice 4c1", scope);
+            LOG.warn("MassCancel scope={} not supported", scope);
+            return;
         }
+
+        final String clOrdId = descriptor.clOrdId();
+
+        // CONFIRMED: register the pending mass-cancel and schedule the
+        // timeout BEFORE dispatching, so a fast per-order ER=4 cannot
+        // race ahead of the registration. The deferred 35=r is emitted
+        // from recordMassCancelConfirmation (or the timeout task).
+        if (massCancelSemantics == MassCancelTotalAffectedSemantics.CONFIRMED
+                && !matched.isEmpty()) {
+            registerPendingMassCancel(clOrdId, intSessionId, scope, symbol, matched);
+            dispatchMassCancels(intSessionId, matched);
+            return;
+        }
+
+        // DISPATCHED (and CONFIRMED-with-nothing-to-cancel): emit the
+        // 35=r FIRST, then dispatch — guaranteeing the summary precedes
+        // the per-order ER=4 reports on the wire.
+        sendMassCancelReport(session, clOrdId, scope, matched.size(), symbol);
+        dispatchMassCancels(intSessionId, matched);
+    }
+
+    /// Dispatches a Cancel command for each `(instrumentId, orderId)`
+    /// entry in `matched`.
+    private void dispatchMassCancels(final int intSessionId, final List<long[]> matched) {
+        for (long[] entry : matched) {
+            MatchingCommand cancelCmd = artioFixTranslator.buildCancel(
+                    intSessionId, (int) entry[0], entry[1]);
+            dispatchMatching(cancelCmd);
+        }
+    }
+
+    /// Builds and sends an `OrderMassCancelReport (35=r)` summary.
+    private void sendMassCancelReport(final Session session, final String clOrdId,
+                                       final char scope, final int totalAffected,
+                                       final @Nullable String symbol) {
+        sendMassCancelReport(session, clOrdId, scope, totalAffected, symbol, null);
+    }
+
+    /// Builds and sends an `OrderMassCancelReport (35=r)` summary, with an
+    /// optional `Text (58)` note used by the `CONFIRMED` timeout fallback.
+    private void sendMassCancelReport(final Session session, final String clOrdId,
+                                       final char scope, final int totalAffected,
+                                       final @Nullable String symbol,
+                                       final @Nullable String text) {
+        OrderMassCancelReportEncoder enc = new OrderMassCancelReportEncoder();
+        // OrderID (37) is required by FIX 4.4 even on the report; emit "NONE"
+        // per common venue practice (matches the QFJ-side builder).
+        enc.orderID("NONE");
+        enc.clOrdID(clOrdId);
+        enc.massCancelRequestType(scope);
+        enc.massCancelResponse(scope);
+        enc.totalAffectedOrders(totalAffected);
+        if (symbol != null) {
+            enc.instrument().symbol(symbol);
+        }
+        if (text != null) {
+            enc.text(text);
+        }
+        enc.transactTime(currentUtcTimestamp().getBytes(StandardCharsets.US_ASCII));
+        long pos = session.trySend(enc);
+        if (pos < 0L) {
+            LOG.warn("Backpressure sending OrderMassCancelReport rc={} session={}",
+                    pos, session.compositeKey());
+        }
+    }
+
+    /// The configured `TotalAffectedOrders` semantics (T-0041). The
+    /// outbound poller consults this to decide whether to drive
+    /// per-order confirmation accounting.
+    MassCancelTotalAffectedSemantics massCancelSemantics() {
+        return massCancelSemantics;
+    }
+
+    /// T-0041 — registers an in-flight `CONFIRMED` mass-cancel keyed by
+    /// the inbound 35=q ClOrdID and schedules the timeout fallback. The
+    /// deferred 35=r is emitted by [#recordMassCancelConfirmation] on the
+    /// last expected ER=4, or by the timeout task — whichever fires
+    /// first (the per-entry `emitted` guard makes it exactly-once).
+    private void registerPendingMassCancel(final String clOrdId, final int intSessionId,
+                                            final char scope, final @Nullable String symbol,
+                                            final List<long[]> matched) {
+        final List<Long> orderIds = new ArrayList<>(matched.size());
+        for (long[] entry : matched) {
+            orderIds.add(entry[1]);
+        }
+        massCancelRequesterSessionId.put(clOrdId, intSessionId);
+        PendingMassCancelRegistry.PendingEntry entry = pendingMassCancelRegistry.register(
+                clOrdId, scope, symbol, orderIds, orderIds.size());
+        ScheduledExecutorService exec = massCancelTimeoutExecutor;
+        if (exec != null) {
+            entry.timeoutFuture = exec.schedule(
+                    () -> emitDeferredMassCancelReport(clOrdId, /* timedOut */ true),
+                    massCancelConfirmationTimeoutSeconds, TimeUnit.SECONDS);
+        }
+    }
+
+    /// T-0041 — records confirmation of one per-order Cancel (ER=4) under
+    /// `CONFIRMED` semantics and, once every expected confirmation has
+    /// arrived, emits the deferred 35=r summary. Called by
+    /// [ArtioOutboundEventPoller] AFTER the per-order ExecutionReport has
+    /// been written to the wire, so the summary follows its triggering
+    /// ER. No-op under `DISPATCHED` or for orderIds not owned by a
+    /// pending mass-cancel.
+    void recordMassCancelConfirmation(final long orderId) {
+        if (massCancelSemantics != MassCancelTotalAffectedSemantics.CONFIRMED) {
+            return;
+        }
+        PendingMassCancelRegistry.PendingEntry entry =
+                pendingMassCancelRegistry.recordConfirmation(orderId);
+        if (entry != null && entry.confirmedCount >= entry.expectedCount) {
+            emitDeferredMassCancelReport(entry.clOrdId, /* timedOut */ false);
+        }
+    }
+
+    /// T-0041 — emits the deferred 35=r for `clOrdId` exactly once,
+    /// resolving the requester's live session from the stored
+    /// intSessionId. `timedOut` adds a `Text (58)` note warning the count
+    /// may be partial.
+    private void emitDeferredMassCancelReport(final String clOrdId, final boolean timedOut) {
+        PendingMassCancelRegistry.PendingEntry entry = pendingMassCancelRegistry.get(clOrdId);
+        if (entry == null) {
+            return;
+        }
+        if (!entry.emitted.compareAndSet(false, true)) {
+            return;
+        }
+        if (!timedOut && entry.timeoutFuture != null) {
+            entry.timeoutFuture.cancel(false);
+        }
+        Integer sid = massCancelRequesterSessionId.get(clOrdId);
+        Session session = sid != null ? sessionByIntId.get(sid) : null;
+        if (session != null) {
+            String text = timedOut
+                    ? "TotalAffectedOrders may be incomplete (timeout after "
+                            + massCancelConfirmationTimeoutSeconds + "s)"
+                    : null;
+            sendMassCancelReport(session, entry.clOrdId, entry.massCancelResponse,
+                    entry.confirmedCount, entry.symbol, text);
+        }
+        pendingMassCancelRegistry.clear(clOrdId);
+        massCancelRequesterSessionId.remove(clOrdId);
     }
 
     /// T-0129 slice 4c1 — Handles `OrderMassStatusRequest (35=AF)`.
@@ -996,5 +1168,15 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             LOG.warn("Backpressure sending BusinessMessageReject rc={} session={}",
                     pos, session.compositeKey());
         }
+    }
+
+    /// Current wall-clock as FIX UTC timestamp ASCII
+    /// (`YYYYMMDD-HH:mm:ss.SSS`).
+    private static String currentUtcTimestamp() {
+        LocalDateTime ldt = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC);
+        return String.format("%04d%02d%02d-%02d:%02d:%02d.%03d",
+                ldt.getYear(), ldt.getMonthValue(), ldt.getDayOfMonth(),
+                ldt.getHour(), ldt.getMinute(), ldt.getSecond(),
+                ldt.getNano() / 1_000_000);
     }
 }

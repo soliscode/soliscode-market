@@ -1584,7 +1584,13 @@
     <field name="TradingSessionID" required="N"/>
     <field name="TradingSessionSubID" required="N"/>
     <component name="Instrument" required="N"/>
-    <component name="UnderlyingInstrument" required="N"/>
+    <!-- UnderlyingInstrument intentionally omitted: this is an equities
+         venue with no underlyings, and Artio's generated encoder calls
+         underlyingInstrument.encode() unconditionally for a direct
+         optional component. Because UnderlyingSymbol is required within
+         that component, the encode throws "Missing Field: UnderlyingSymbol"
+         on every 35=r we emit (T-0129 slice 4c2i). Instrument is kept —
+         its Symbol field encodes conditionally and never throws. -->
     <field name="Side" required="N"/>
     <field name="TransactTime" required="N"/>
     <field name="Text" required="N"/>
