@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -111,6 +112,25 @@ class AuctionTifsStagedSystemTest {
         registry.add("market.transport.type", () -> "IN_PROCESS");
         registry.add("market.persistence.enabled", () -> "false");
         registry.add("market.metrics.enabled", () -> "false");
+    }
+
+    /// T-0129 — stop the per-class FIX clients when the class finishes so
+    /// their QuickFIX/J initiators don't linger as zombie reconnect threads
+    /// after @DirtiesContext tears down this context's acceptor, adding CPU /
+    /// thread load to later classes that share the reused fork JVM.
+    @AfterAll
+    void stopSharedClients() {
+        FixTestClient oe = SharedClients.orderEntryClient;
+        if (oe != null) {
+            oe.stop();
+        }
+        MarketDataTestClient md = SharedClients.marketDataClient;
+        if (md != null) {
+            md.stop();
+        }
+        SharedClients.orderEntryClient = null;
+        SharedClients.marketDataClient = null;
+        SharedClients.initialized = false;
     }
 
     @BeforeEach
