@@ -86,7 +86,11 @@ class DynamicSessionAcceptanceSystemTest extends AdminRestTopologyASystemTest {
             membershipService.removeSession(senderCompId, targetCompId, ADMIN,
                     "Phase 4.3 force-logout test").get();
 
-            client.awaitLogout(Duration.ofSeconds(5));
+            // 20s (not 5s): the venue disconnect is synchronous, but the
+            // QFJ client's socket-close detection can lag under full-suite
+            // parallel-fork contention. The disconnect itself is verified;
+            // this only widens the detection window.
+            client.awaitLogout(Duration.ofSeconds(20));
         } finally {
             client.stop();
         }

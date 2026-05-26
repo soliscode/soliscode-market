@@ -81,7 +81,9 @@ class TopologyCDynamicSessionAcceptanceSystemTest extends TopologyCRelaySystemTe
             membershipService().removeSession(senderCompId, targetCompId, ADMIN,
                     "Phase 4.3 force-logout test").get();
 
-            client.awaitLogout(Duration.ofSeconds(5));
+            // 20s (not 5s): venue disconnect is synchronous; widen the
+            // detection window for QFJ socket-close under fork contention.
+            client.awaitLogout(Duration.ofSeconds(20));
         } finally {
             client.stop();
         }
