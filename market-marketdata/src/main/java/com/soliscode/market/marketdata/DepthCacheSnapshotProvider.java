@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.PollIdle;
 import com.soliscode.market.marketdata.spi.MdSbeSnapshotProvider;
 
 /// `MdSbeSnapshotProvider` implementation backed by `DepthCacheStore` (T-0104).
@@ -120,7 +121,7 @@ public final class DepthCacheSnapshotProvider implements MdSbeSnapshotProvider {
             for (int attempt = 0; attempt < maxRetries; attempt++) {
                 int g1 = entry.generation();
                 if ((g1 & 1) != 0) {
-                    Thread.onSpinWait();
+                    PollIdle.idle();
                     continue;
                 }
                 this.sequenceNumber = entry.lastSequenceNumber();
@@ -138,7 +139,7 @@ public final class DepthCacheSnapshotProvider implements MdSbeSnapshotProvider {
                 if (g1 == g2) {
                     return true;
                 }
-                Thread.onSpinWait();
+                PollIdle.idle();
             }
             return false;
         }

@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.api.PollIdle;
 
 /// Single-threaded sequencer event loop. One instance per matching shard. Runs in its own
 /// dedicated thread (Topology B/C only).
@@ -87,7 +88,7 @@ public final class SequencerProcessor implements Runnable {
         while (running) {
             int drained = drainBatch();
             if (drained == 0) {
-                Thread.onSpinWait();
+                PollIdle.idle();
             }
         }
         // Graceful shutdown: drain remaining commands

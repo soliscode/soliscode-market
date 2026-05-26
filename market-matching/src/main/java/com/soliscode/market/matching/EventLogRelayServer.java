@@ -15,6 +15,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.PollIdle;
+
 /// TCP relay server that streams matching-layer event log entries to
 /// remote consumers (session layer, audit consumer) in Topology C.
 ///
@@ -227,7 +229,7 @@ public final class EventLogRelayServer {
                 }
                 if (!found) {
                     for (int i = 0; i < SPIN_WAIT_ITERATIONS; i++) {
-                        Thread.onSpinWait();
+                        PollIdle.idle();
                     }
                 }
             }

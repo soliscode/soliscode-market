@@ -11,6 +11,7 @@ import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.PollIdle;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
@@ -148,14 +149,14 @@ public final class ArtioOutboundEventPoller implements Runnable {
         while (running) {
             try {
                 if (paused) {
-                    Thread.onSpinWait();
+                    PollIdle.idle();
                     continue;
                 }
                 MatchingEvent event = sharedTransport.poll();
                 if (event != null) {
                     route(event);
                 } else {
-                    Thread.onSpinWait();
+                    PollIdle.idle();
                 }
             } catch (RuntimeException e) {
                 LOG.warn("Error processing outbound event", e);
