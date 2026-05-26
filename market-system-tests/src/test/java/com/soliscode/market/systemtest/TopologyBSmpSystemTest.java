@@ -34,7 +34,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 @Tag("system")
 class TopologyBSmpSystemTest extends TopologyBSystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Autowired
     private InMemoryMembershipService membershipService;

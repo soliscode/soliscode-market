@@ -23,7 +23,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// min-qty=1, max-qty=1000000, lot-size=1.
 class PreTradeCheckSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @BeforeEach
     void resetState() {

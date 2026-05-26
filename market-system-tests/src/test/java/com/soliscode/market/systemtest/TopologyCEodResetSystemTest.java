@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("system")
 class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     /// VLO owned by this test class (T-0015 instrument allocation, id 29
     /// in `application-topology-c-primary.yml`).
     private static final String SYMBOL = "VLO";

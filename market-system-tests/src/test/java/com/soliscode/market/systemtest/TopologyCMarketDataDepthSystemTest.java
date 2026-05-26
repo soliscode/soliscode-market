@@ -34,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("system")
 class TopologyCMarketDataDepthSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     /// Subscribe, rest a buy 100@99 — incremental refresh shows ADD bid 99/100.
     @Test

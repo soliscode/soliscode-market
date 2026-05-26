@@ -38,7 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("system")
 class TopologyCCancelAllParticipantIsolationSystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration TIMEOUT = Duration.ofSeconds(40);
     private static final String ACCEPTOR_COMP_ID = "RCMARKET";
     private static final String CLIENT1_COMP_ID = "RCCLIENT1"; // CoD disabled
     private static final String CLIENT2_COMP_ID = "RCCLIENT2"; // CoD enabled

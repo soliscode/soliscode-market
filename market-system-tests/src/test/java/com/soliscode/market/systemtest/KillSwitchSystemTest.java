@@ -41,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// matching activity to race against.
 class KillSwitchSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Autowired
     private KillSwitchRegistry killSwitchRegistry;

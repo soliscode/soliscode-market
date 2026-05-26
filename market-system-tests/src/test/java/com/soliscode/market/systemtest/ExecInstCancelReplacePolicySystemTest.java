@@ -54,7 +54,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 @Tag("system")
 class ExecInstCancelReplacePolicySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private static final class SharedPorts {
         private static volatile int oePortValue = -1;

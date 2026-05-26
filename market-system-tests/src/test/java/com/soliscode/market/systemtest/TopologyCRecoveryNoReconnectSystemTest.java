@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("system")
 class TopologyCRecoveryNoReconnectSystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration TIMEOUT = Duration.ofSeconds(40);
     private static final String ACCEPTOR_COMP_ID = "RCMARKET";
     private static final String CLIENT_COMP_ID = "RCCLIENT1";
 

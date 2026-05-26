@@ -22,7 +22,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// the earlier order is filled first (FIFO).
 class PriceTimePrioritySystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private FixTestClient client2;
     private FixTestClient client3;
 

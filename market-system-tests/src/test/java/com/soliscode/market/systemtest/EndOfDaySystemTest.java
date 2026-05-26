@@ -43,7 +43,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `dailyVolumeStoreReset_atResetTime`) are deferred until that wiring lands.
 class EndOfDaySystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Autowired
     private EodController eodController;

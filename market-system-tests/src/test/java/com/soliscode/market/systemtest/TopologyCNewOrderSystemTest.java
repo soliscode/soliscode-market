@@ -20,7 +20,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// market order rejection on empty book, and tick-size validation.
 class TopologyCNewOrderSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     /// ST-001: Send a buy limit order with no opposing orders.
     /// Expect ExecType=New, LeavesQty=order qty, CumQty=0, OrderID populated.

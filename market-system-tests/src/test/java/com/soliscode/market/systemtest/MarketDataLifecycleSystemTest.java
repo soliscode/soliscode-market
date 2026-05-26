@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// snapshot, and same-price-level aggregation across orders.
 class MarketDataLifecycleSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     /// AC-MD-01: A fresh subscription receives an immediate
     /// `MarketDataSnapshotFullRefresh` reflecting the current

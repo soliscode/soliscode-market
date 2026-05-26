@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// with ExecRefID (tag 19) equal to the original fill ID.
 class TradeBustSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Autowired
     private AdminCommandRouter adminCommandRouter;

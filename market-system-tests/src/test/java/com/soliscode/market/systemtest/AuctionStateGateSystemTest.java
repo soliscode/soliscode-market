@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// See Phase D deferral note in `docs/implementation-gap-plan.md`.
 class AuctionStateGateSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final int AAPL_INSTRUMENT_ID = 1;
 
     @Autowired

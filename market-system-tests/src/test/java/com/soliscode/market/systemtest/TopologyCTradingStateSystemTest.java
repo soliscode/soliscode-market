@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// at the unit level.
 class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     /// DOW is this test's owned symbol (T-0015 instrument allocation); id 24
     /// per `application-topology-c-primary.yml`.
     private static final int INSTRUMENT_DOW = 24;

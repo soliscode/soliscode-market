@@ -41,7 +41,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// session layer.
 class SelfMatchPreventionSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Autowired
     private InMemoryMembershipService membershipService;

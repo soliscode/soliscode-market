@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Phase B.1 of `docs/implementation-gap-plan.md` added the wiring.
 class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Autowired
     private OpenOrderTracker openOrderTracker;

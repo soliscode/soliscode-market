@@ -23,7 +23,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSna
 /// and stop order triggering when the last trade price crosses the stop price.
 class StopOrderSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient client2;
 

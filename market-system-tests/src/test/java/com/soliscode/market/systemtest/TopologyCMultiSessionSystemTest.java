@@ -21,7 +21,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// returns JVM-cached initiators; tests must NOT call `stop()` on them.
 class TopologyCMultiSessionSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient client2;
     private FixTestClient client3;

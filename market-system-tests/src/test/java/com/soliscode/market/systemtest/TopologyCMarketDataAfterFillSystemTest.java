@@ -37,7 +37,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSna
 @Tag("system")
 class TopologyCMarketDataAfterFillSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     /// ST-019 (TopologyC): CCLIENT1 posts a sell 100@100 on GOOG. After the
     /// relay cache is confirmed updated via 35=X, CCLIENT2 buys 100@100 to

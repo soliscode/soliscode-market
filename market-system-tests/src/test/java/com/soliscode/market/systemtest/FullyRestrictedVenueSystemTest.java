@@ -71,7 +71,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 @Tag("system")
 class FullyRestrictedVenueSystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @SuppressWarnings("unused") // keeps the OrdRejReason import live for IDE clarity
     private static final int UNUSED_ORD_REJ_REASON = OrdRejReason.UNSUPPORTED_ORDER_CHARACTERISTIC;

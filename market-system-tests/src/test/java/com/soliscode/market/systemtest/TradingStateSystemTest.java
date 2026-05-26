@@ -32,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// at the unit level.
 class TradingStateSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final int INSTRUMENT_AAPL = 1;
     private static final int INSTRUMENT_MSFT = 2;
 

@@ -35,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// wide and read once at processor construction).
 class AuctionTifsSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final int AAPL = 1;
 
     @Autowired

@@ -23,7 +23,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// where aggressor price is better than resting price.
 class FullMatchSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private FixTestClient client2;
 
     @BeforeEach

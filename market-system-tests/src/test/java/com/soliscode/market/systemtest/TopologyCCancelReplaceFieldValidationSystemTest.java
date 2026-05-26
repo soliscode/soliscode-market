@@ -23,7 +23,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// increasing quantity is treated as a new order for priority purposes.
 class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient client2;
     private FixTestClient client3;

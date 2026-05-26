@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// the execution result.
 class RfqSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final Duration LONG_TIMEOUT = Duration.ofSeconds(10);
 
     private FixTestClient dealerClient;

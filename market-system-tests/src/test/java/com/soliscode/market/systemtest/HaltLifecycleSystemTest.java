@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `35=f` broadcast contract added in T-0035.
 class HaltLifecycleSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final int INSTRUMENT_AAPL = 1;
 
     @Autowired

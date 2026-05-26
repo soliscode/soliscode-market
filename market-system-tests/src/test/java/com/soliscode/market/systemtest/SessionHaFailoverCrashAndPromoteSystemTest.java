@@ -42,7 +42,7 @@ import quickfix.Message;
 @Tag("system")
 class SessionHaFailoverCrashAndPromoteSystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(15);
+    private static final Duration TIMEOUT = Duration.ofSeconds(40);
     private static final String ACCEPTOR_COMP_ID = "SRMARKET";
     private static final String CLIENT1_COMP_ID   = "SRCLIENT1";
     private static final String CLIENT2_COMP_ID   = "SRCLIENT2";

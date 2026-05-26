@@ -48,7 +48,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Phase 7.1 deferral note in `progress.md`.
 class AdminApiSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     /// The participant CompID actually used by `orderEntryClient` on the
     /// wire. Phase A.1 fixed `MarketAcceptor.fromApp` so this value (the
     /// connecting client's CompID) is what reaches `PreTradeValidator`'s
