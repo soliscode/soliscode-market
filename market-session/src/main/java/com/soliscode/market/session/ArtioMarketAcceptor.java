@@ -301,6 +301,22 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         return sessionByCompositeKey.keySet();
     }
 
+    /// T-0129 slice 4c2h — true when the venue-side `onSessionAcquired`
+    /// callback has completed for the given (local, remote) compID pair.
+    /// QFJ's `awaitLogon` returns when the wire-side Logon round-trip
+    /// completes, which happens BEFORE Artio's library asynchronously
+    /// acquires the session. Tests that send application messages
+    /// immediately after `awaitLogon` would otherwise race with
+    /// session registration. Used by `TopologyASystemTest.additional*`.
+    ///
+    /// @param senderCompId venue acceptor compID (local side)
+    /// @param targetCompId client compID (remote side)
+    /// @return `true` if the session is fully registered
+    public boolean isSessionRegistered(final String senderCompId, final String targetCompId) {
+        return sessionByCompositeKey.containsKey(
+                "FIX.4.4:" + senderCompId + "->" + targetCompId);
+    }
+
     /// Live mapping of intSessionId → Artio Session for RFQ response
     /// delivery + admin lookups.
     ///

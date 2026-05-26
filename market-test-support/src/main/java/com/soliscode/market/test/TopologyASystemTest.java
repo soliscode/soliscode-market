@@ -1,5 +1,6 @@
 package com.soliscode.market.test;
 
+import java.time.Duration;
 import java.util.Objects;
 
 import org.jspecify.annotations.Nullable;
@@ -12,6 +13,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.test.fix.FixTestClient;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
 
@@ -38,6 +40,13 @@ public abstract class TopologyASystemTest {
 
     /// The shared market data FIX test client.
     protected MarketDataTestClient marketDataClient;
+
+    /// T-0129 slice 4c2h — venue acceptor used to wait for the Artio
+    /// side's `onSessionAcquired` callback to complete before tests
+    /// fire any application messages on freshly-started additional
+    /// clients.
+    @Autowired(required = false)
+    private @Nullable ArtioMarketAcceptor artioMarketAcceptor;
 
     /// Creates a TopologyASystemTest.
     protected TopologyASystemTest() {}
@@ -137,6 +146,7 @@ public abstract class TopologyASystemTest {
                 FixTestClient.buildInitiatorSettings(SharedPorts.OE_PORT, senderCompId, "MARKET"),
                 senderCompId, "MARKET");
         client.start();
+        waitForVenueSessionRegistered("MARKET", senderCompId);
         return client;
     }
 
@@ -163,7 +173,36 @@ public abstract class TopologyASystemTest {
                         SharedPorts.DC_PORT, senderCompId, "MARKET", resetOnLogon),
                 senderCompId, "MARKET");
         client.start();
+        waitForVenueSessionRegistered("MARKET", senderCompId);
         return client;
+    }
+
+    /// T-0129 slice 4c2h — polls the venue's `ArtioMarketAcceptor`
+    /// until the session for (local, remote) has completed
+    /// `onSessionAcquired`. QFJ's `awaitLogon` returns when the wire
+    /// Logon round-trip completes, but Artio's library asynchronously
+    /// acquires the session a few ms later. Tests that fire
+    /// application messages immediately after `client.start()` would
+    /// otherwise race with venue-side registration.
+    private void waitForVenueSessionRegistered(final String senderCompId, final String targetCompId) {
+        if (artioMarketAcceptor == null) {
+            return;
+        }
+        Duration timeout = Duration.ofSeconds(5);
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (artioMarketAcceptor.isSessionRegistered(senderCompId, targetCompId)) {
+                return;
+            }
+            try {
+                Thread.sleep(5L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        // Timeout — proceed; the per-acceptor lazy-register in onMessage
+        // is a safety net for the first inbound.
     }
 
     /// Finds a free port by binding a server socket to port 0 and immediately closing it.
