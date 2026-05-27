@@ -3,9 +3,9 @@
 /// Holds the SenderCompID → `formatId` mapping table and the Logon-time validation
 /// path that issues `Logout (35=5)` for any of the four DIA-* failure modes
 /// (INVALID_DIALECT_CONFIG, DIALECT_NOT_LOADED, BEGINSTRING_MISMATCH,
-/// APPLVERID_MISMATCH). Also exposes the `QfjMdRequestView` adapter that wraps an
-/// inbound `quickfix.Message` so plugins can read both standard and dialect tags
-/// through the JDK-only [com.soliscode.market.api.fixmd.spi.MdRequestView] SPI.
+/// APPLVERID_MISMATCH). The market-data request views that plugins read through
+/// the JDK-only [com.soliscode.market.api.fixmd.spi.MdRequestView] SPI live in
+/// the `market-marketdata` FIX-MD plugin path.
 @NullMarked
 package com.soliscode.market.session.dialect;
 

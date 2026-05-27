@@ -5,11 +5,10 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.ParticipantIdWriter;
 
-import quickfix.SessionID;
-
-/// Encapsulates cancel-on-disconnect (CoD) logic invoked by `MarketAcceptor.onLogout()`.
+/// Encapsulates cancel-on-disconnect (CoD) logic invoked by
+/// [ArtioMarketAcceptor.onDisconnect].
 ///
-/// Thread safety: called from the QFJ acceptor thread only. No shared mutable state beyond
+/// Thread safety: called from the Artio library poll thread only. No shared mutable state beyond
 /// the injected dependencies (which are thread-safe by their own contracts).
 public final class CancelOnDisconnectHandler {
 
@@ -68,19 +67,8 @@ public final class CancelOnDisconnectHandler {
         return cancelAllCommandFactory;
     }
 
-    /// Invoked by `MarketAcceptor.onLogout()` for every disconnecting session.
-    /// No-op if cancel-on-disconnect is disabled for the session.
-    ///
-    /// @param sessionId the integer sessionId of the disconnecting session
-    /// @param fixSessionId the QFJ session identity for registry keying
-    public void onDisconnect(final int sessionId, final SessionID fixSessionId) {
-        onDisconnect(sessionId, fixSessionId.getSenderCompID(), fixSessionId.getTargetCompID());
-    }
-
-    /// Artio-side overload — accepts `senderCompId` / `targetCompId`
-    /// directly so [ArtioMarketAcceptor.onDisconnect] can invoke CoD
-    /// without first wrapping into a QFJ [SessionID]. Behaviour matches
-    /// the SessionID-taking overload byte-for-byte.
+    /// Invoked by [ArtioMarketAcceptor.onDisconnect] for every disconnecting
+    /// session. No-op if cancel-on-disconnect is disabled for the session.
     ///
     /// @param sessionId the integer sessionId of the disconnecting session
     /// @param senderCompId the venue (acceptor) CompID
