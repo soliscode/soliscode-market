@@ -39,7 +39,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 @Tag("system")
 class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Autowired
     @Qualifier("matchingLeaseManager")

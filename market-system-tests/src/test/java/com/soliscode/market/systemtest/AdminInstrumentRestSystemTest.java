@@ -42,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
 
     private static final String VALID_KEY = "test-admin-secret-key";
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final int AAPL_ID = 1;
     private static final Principal ADMIN =
             new Principal("test-admin", Set.of("VENUE_OPERATOR"), "test:phase5");

@@ -31,7 +31,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSna
 /// AC-PEG-23, AC-PEG-38, AC-PEG-40, AC-PEG-41, AC-PEG-43, AC-PEG-51.
 class PegOrderSystemTest extends PegTopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient client2;
 

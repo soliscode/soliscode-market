@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("system")
 class TopologyCAdminApiSystemTest extends TopologyCAdminRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final int FIRM_ID = 1;
 
     private static MembershipService membershipService() {

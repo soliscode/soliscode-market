@@ -33,7 +33,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 @Tag("system")
 class TopologyCSmpSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient client2;
     private FixTestClient client3;

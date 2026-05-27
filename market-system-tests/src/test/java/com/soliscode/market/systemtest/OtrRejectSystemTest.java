@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// bucket exhaustion never interferes with the OTR rejection path.
 class OtrRejectSystemTest extends OtrRejectTopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient client2;
 

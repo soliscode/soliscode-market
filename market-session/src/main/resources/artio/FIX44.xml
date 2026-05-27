@@ -562,13 +562,13 @@
     <message name="QuoteStatusReport" msgtype="AI" msgcat="app">
       <field name="QuoteStatusReqID" required="N"/>
       <field name="QuoteReqID" required="N"/>
-      <field name="QuoteID" required="Y"/>
+      <field name="QuoteID" required="N"/>
       <field name="QuoteRespID" required="N"/>
       <field name="QuoteType" required="N"/>
       <component name="Parties" required="N"/>
       <field name="TradingSessionID" required="N"/>
       <field name="TradingSessionSubID" required="N"/>
-      <component name="Instrument" required="Y"/>
+      <component name="Instrument" required="N"/>
       <component name="FinancingDetails" required="N"/>
       <group name="NoUnderlyings" required="N">
         <component name="UnderlyingInstrument" required="N"/>
@@ -1307,6 +1307,15 @@
     <field name="AccruedInterestRate" required="N"/>
     <field name="AccruedInterestAmt" required="N"/>
     <field name="InterestAtMaturity" required="N"/>
+    <!-- T-0129 slice 4c2e: add TradeReportID (571) for fillId
+         echoes on execution reports. Standard FIX 4.4 tag (the QFJ
+         side wrote it via the non-standard tag 1003 alias). -->
+    <field name="TradeReportID" required="N"/>
+    <!-- T-0129 slice 4c2f: PegPriceType (1094) and PegLimitPrice (1096)
+         are FIX 5.0 fields the venue uses to echo peg state back to
+         clients. The QFJ side wrote them via setString(1094, ...). -->
+    <field name="PegPriceType" required="N"/>
+    <field name="PegLimitPrice" required="N"/>
     <field name="EndAccruedInterestAmt" required="N"/>
     <field name="StartCash" required="N"/>
     <field name="EndCash" required="N"/>
@@ -1575,7 +1584,13 @@
     <field name="TradingSessionID" required="N"/>
     <field name="TradingSessionSubID" required="N"/>
     <component name="Instrument" required="N"/>
-    <component name="UnderlyingInstrument" required="N"/>
+    <!-- UnderlyingInstrument intentionally omitted: this is an equities
+         venue with no underlyings, and Artio's generated encoder calls
+         underlyingInstrument.encode() unconditionally for a direct
+         optional component. Because UnderlyingSymbol is required within
+         that component, the encode throws "Missing Field: UnderlyingSymbol"
+         on every 35=r we emit (T-0129 slice 4c2i). Instrument is kept —
+         its Symbol field encodes conditionally and never throws. -->
     <field name="Side" required="N"/>
     <field name="TransactTime" required="N"/>
     <field name="Text" required="N"/>
@@ -3655,10 +3670,20 @@
     <field name="EncodedTextLen" required="N"/>
     <field name="EncodedText" required="N"/>
   </message>
+  <message name="OrderMassActionReport" msgtype="BZ" msgcat="app">
+    <field name="ClOrdID" required="Y"/>
+    <field name="MassActionType" required="Y"/>
+    <field name="MassActionScope" required="Y"/>
+    <field name="MassActionResponse" required="Y"/>
+    <field name="MassActionRejectReason" required="N"/>
+    <field name="Symbol" required="N"/>
+    <field name="TransactTime" required="N"/>
+    <field name="Text" required="N"/>
+  </message>
   </messages>
   <components>
     <component name="Instrument">
-      <field name="Symbol" required="Y"/>
+      <field name="Symbol" required="N"/>
       <field name="SymbolSfx" required="N"/>
       <field name="SecurityID" required="N"/>
       <field name="SecurityIDSource" required="N"/>
@@ -5874,6 +5899,8 @@
     </field>
     <field number="570" name="PreviouslyReported" type="BOOLEAN"/>
     <field number="571" name="TradeReportID" type="STRING"/>
+    <field number="1094" name="PegPriceType" type="INT"/>
+    <field number="1096" name="PegLimitPrice" type="PRICE"/>
     <field number="572" name="TradeReportRefID" type="STRING"/>
     <field number="573" name="MatchStatus" type="CHAR">
       <value enum="0" description="COMPARED_MATCHED_OR_AFFIRMED"/>
@@ -6809,5 +6836,42 @@
     <field number="954" name="Nested3PartySubIDType" type="INT"/>
     <field number="955" name="LegContractSettlMonth" type="MONTHYEAR"/>
     <field number="956" name="LegInterestAccrualDate" type="LOCALMKTDATE"/>
+    <!-- T-0129 slice 4: FIX 4.4 SP1+ OrderMassActionRequest / OrderMassActionReport (T-0029)
+         field definitions. Required for the admin-port mass-action handler. -->
+    <field number="1373" name="MassActionType" type="INT">
+      <value enum="1" description="SUSPEND_ORDERS"/>
+      <value enum="2" description="RELEASE_ORDERS"/>
+      <value enum="3" description="CANCEL_ORDERS"/>
+    </field>
+    <field number="1374" name="MassActionScope" type="INT">
+      <value enum="1" description="ALL_ORDERS_FOR_A_SECURITY"/>
+      <value enum="2" description="ALL_ORDERS_FOR_AN_UNDERLYING_SECURITY"/>
+      <value enum="3" description="ALL_ORDERS_FOR_A_PRODUCT"/>
+      <value enum="4" description="ALL_ORDERS_FOR_A_CFICODE"/>
+      <value enum="5" description="ALL_ORDERS_FOR_A_SECURITYTYPE"/>
+      <value enum="6" description="ALL_ORDERS_FOR_A_TRADING_SESSION"/>
+      <value enum="7" description="ALL_ORDERS"/>
+      <value enum="8" description="ALL_ORDERS_FOR_A_MARKET"/>
+      <value enum="9" description="ALL_ORDERS_FOR_A_MARKET_SEGMENT"/>
+      <value enum="10" description="ALL_ORDERS_FOR_A_SECURITY_GROUP"/>
+    </field>
+    <field number="1375" name="MassActionResponse" type="CHAR">
+      <value enum="0" description="REJECTED"/>
+      <value enum="1" description="ACCEPTED"/>
+      <value enum="2" description="COMPLETED"/>
+    </field>
+    <field number="1376" name="MassActionRejectReason" type="INT">
+      <value enum="0" description="MASS_ACTION_NOT_SUPPORTED"/>
+      <value enum="1" description="INVALID_OR_UNKNOWN_SECURITY"/>
+      <value enum="2" description="INVALID_OR_UNKNOWN_UNDERLYING"/>
+      <value enum="3" description="INVALID_OR_UNKNOWN_PRODUCT"/>
+      <value enum="4" description="INVALID_OR_UNKNOWN_CFICODE"/>
+      <value enum="5" description="INVALID_OR_UNKNOWN_SECURITYTYPE"/>
+      <value enum="6" description="INVALID_OR_UNKNOWN_TRADING_SESSION"/>
+      <value enum="7" description="INVALID_OR_UNKNOWN_MARKET"/>
+      <value enum="8" description="INVALID_OR_UNKNOWN_MARKET_SEGMENT"/>
+      <value enum="9" description="INVALID_OR_UNKNOWN_SECURITY_GROUP"/>
+      <value enum="99" description="OTHER"/>
+    </field>
   </fields>
 </fix>

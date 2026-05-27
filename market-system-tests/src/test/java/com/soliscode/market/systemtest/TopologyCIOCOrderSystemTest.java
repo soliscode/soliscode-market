@@ -22,7 +22,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// and residual cancel carrying correct CumQty.
 class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient client2;
 

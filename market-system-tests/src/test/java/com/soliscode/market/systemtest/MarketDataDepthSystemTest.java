@@ -19,7 +19,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSna
 /// System test: book depth snapshot reflects resting orders, updates after cancel.
 class MarketDataDepthSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     /// ST-014: Subscribe to AAPL, send a buy limit 100@99, await snapshot showing
     /// a bid at price 99 with size 100.

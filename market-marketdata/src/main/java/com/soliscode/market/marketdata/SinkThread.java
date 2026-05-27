@@ -4,6 +4,8 @@ import org.jctools.queues.SpscArrayQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.PollIdle;
+
 /// Dedicated thread draining the SPSC queue between the market-data thread and BatchingTimeSeriesSink.
 ///
 /// Delegates batch writes to the wrapped sink.
@@ -32,7 +34,7 @@ public class SinkThread implements Runnable {
             if (point != null) {
                 sink.accept(point);
             } else {
-                Thread.onSpinWait();
+                PollIdle.idle();
             }
         }
         // Drain remaining on shutdown

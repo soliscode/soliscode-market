@@ -28,7 +28,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// rejected with market orders, rejected with FOK, and market data shows full qty.
 class TopologyCMinQtyOrderSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient client2;
 

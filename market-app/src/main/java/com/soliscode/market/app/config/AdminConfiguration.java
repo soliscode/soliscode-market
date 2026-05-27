@@ -42,7 +42,6 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.session.AdminCommandHandler;
-import com.soliscode.market.session.KillSwitchNotifier;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.SessionAdminCommandHandler;
 import com.soliscode.market.session.SessionRegistry;
@@ -131,19 +130,16 @@ public class AdminConfiguration {
     /// Session-layer admin command handler -- handles BLOCK_TARGET, kill-switch, etc.
     ///
     /// @param killSwitchRegistry kill switch registry
-    /// @param killSwitchNotifier kill switch notifier
     /// @param sessionAdminCommandHandler session admin command handler
     /// @param sessionRegistry participant registry
     /// @return admin command handler
     @Bean
     public AdminCommandHandler sessionLayerAdminCommandHandler(
             final KillSwitchRegistry killSwitchRegistry,
-            final KillSwitchNotifier killSwitchNotifier,
             final SessionAdminCommandHandler sessionAdminCommandHandler,
             final SessionRegistry sessionRegistry) {
         return new AdminCommandHandler(
                 killSwitchRegistry,
-                killSwitchNotifier,
                 sessionAdminCommandHandler,
                 sessionRegistry);
     }

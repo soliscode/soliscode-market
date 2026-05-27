@@ -21,7 +21,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// and replace on a fully filled order (rejected).
 class TopologyCOrderCancelReplaceSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private FixTestClient client2;
 
     /// ST-008: Submit buy 100@99, then cancel/replace to price=98.

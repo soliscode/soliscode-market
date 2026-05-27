@@ -6,8 +6,6 @@ import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.MatchingEvent;
 
-import quickfix.Message;
-
 /// Pairs aggressor and passive fill events into `TradeCaptureReport`
 /// messages for drop-copy fan-out.
 ///
@@ -58,7 +56,6 @@ import quickfix.Message;
 public final class TradePairingCoordinator {
 
     private final OrderContextStore orderContextStore;
-    private final @Nullable TradeCaptureReportBuilder tradeCaptureReportBuilder;
     private final @Nullable DropCopyDispatcher dropCopyDispatcher;
 
     /// Pending aggressor leg snapshot. Held in primitive fields (and a strong
@@ -73,25 +70,16 @@ public final class TradePairingCoordinator {
     private long pendingAggressorCumQty;
     private @Nullable MutableOrderContext pendingAggressorCtx;
 
-    /// Reusable `MatchingEvent` adapter that exposes the snapshotted
-    /// aggressor fields to `TradeCaptureReportBuilder.build`. Allocated
-    /// once at construction time so `.onEvent` is allocation-free on the
-    /// pairing path.
-    private final SnapshotMatchingEvent aggressorSnapshot = new SnapshotMatchingEvent();
-
     /// Creates a coordinator wired to the given stores and
     /// dispatcher.
     ///
     /// @param orderContextStoreArg order context store for lookups
-    /// @param tradeCaptureReportBuilderArg builds TradeCaptureReports
     /// @param dropCopyDispatcherArg fans out reports to drop-copy
     ///        sessions
     public TradePairingCoordinator(
             final OrderContextStore orderContextStoreArg,
-            final @Nullable TradeCaptureReportBuilder tradeCaptureReportBuilderArg,
             final @Nullable DropCopyDispatcher dropCopyDispatcherArg) {
         this.orderContextStore = orderContextStoreArg;
-        this.tradeCaptureReportBuilder = tradeCaptureReportBuilderArg;
         this.dropCopyDispatcher = dropCopyDispatcherArg;
     }
 
@@ -101,7 +89,7 @@ public final class TradePairingCoordinator {
     ///
     /// @return `true` if drop copy is enabled
     public boolean isEnabled() {
-        return tradeCaptureReportBuilder != null && dropCopyDispatcher != null;
+        return dropCopyDispatcher != null;
     }
 
     /// Called by `SessionResponsePoller` for every `MatchingEvent`
@@ -116,7 +104,7 @@ public final class TradePairingCoordinator {
     ///
     /// @param event the matching event to process
     public void onEvent(final MatchingEvent event) {
-        if (tradeCaptureReportBuilder == null || dropCopyDispatcher == null) {
+        if (dropCopyDispatcher == null) {
             return;
         }
         // ExecType wire values: 1=PartialFill, 2=Fill (see com.soliscode.market.api.ExecType)
@@ -143,28 +131,48 @@ public final class TradePairingCoordinator {
             return;
         }
 
-        /// Second leg: build TCR and fan out.
-        /// pendingAggressorCtx is guaranteed non-null when pendingValid==true
-        /// (set together in first-leg path above).
+        // Second leg: snapshot both sides into an immutable record and
+        // hand off to the dispatcher. The consumer thread builds the
+        // Artio TradeCaptureReportEncoder on its own thread (T-0129
+        // slice 4c2g — Artio encoders carry their own buffer and
+        // must not be shared across threads).
         MutableOrderContext aggressorCtx = Objects.requireNonNull(
                 pendingAggressorCtx, "pendingAggressorCtx must be set when pendingValid=true");
-        aggressorSnapshot.bind(
-                pendingAggressorOrderId,
+
+        DropCopyTradeRecord.DropCopySideSnapshot aggressorSide =
+                new DropCopyTradeRecord.DropCopySideSnapshot(
+                        aggressorCtx.side(),
+                        pendingAggressorOrderId,
+                        aggressorCtx.clOrdId(),
+                        pendingAggressorCumQty,
+                        pendingAggressorLeavesQty,
+                        aggressorCtx.account(),
+                        aggressorCtx.execInst(),
+                        pendingAggressorLeavesQty == 0 ? '2' : '1');
+
+        DropCopyTradeRecord.DropCopySideSnapshot passiveSide =
+                new DropCopyTradeRecord.DropCopySideSnapshot(
+                        ctx.side(),
+                        event.orderId(),
+                        ctx.clOrdId(),
+                        event.cumulativeQuantity(),
+                        event.leavesQuantity(),
+                        ctx.account(),
+                        ctx.execInst(),
+                        event.leavesQuantity() == 0 ? '2' : '1');
+
+        DropCopyTradeRecord record = new DropCopyTradeRecord(
+                /* transType = New */ 0,
                 pendingAggressorFillPrice,
                 pendingAggressorFillQty,
-                pendingAggressorLeavesQty,
-                pendingAggressorCumQty);
-
-        Message tcr = tradeCaptureReportBuilder.build(
-                aggressorSnapshot, aggressorCtx,
-                event,             ctx,
                 System.currentTimeMillis(),
-                /* transType = New */ 0);
-
-        dropCopyDispatcher.fanOut(
                 aggressorCtx.firmId(),
                 ctx.firmId(),
-                tcr);
+                aggressorCtx.symbol(),
+                aggressorSide,
+                passiveSide);
+
+        dropCopyDispatcher.fanOut(record);
 
         // Clear pending state.
         pendingValid              = false;
@@ -198,37 +206,4 @@ public final class TradePairingCoordinator {
     // Aggressor snapshot adapter
     // -------------------------------------------------------------------------
 
-    /// Mutable `MatchingEvent` that re-exposes the snapshotted aggressor
-    /// fields needed by `TradeCaptureReportBuilder.build`. Single instance
-    /// per coordinator; rebound on each pair completion. Other fields return
-    /// zero / empty values because the builder does not read them on the
-    /// aggressor side.
-    private static final class SnapshotMatchingEvent implements MatchingEvent {
-        private long orderId;
-        private long fillPrice;
-        private long fillQuantity;
-        private long leavesQuantity;
-        private long cumulativeQuantity;
-
-        void bind(final long orderIdArg, final long fillPriceArg, final long fillQuantityArg,
-                  final long leavesQuantityArg, final long cumulativeQuantityArg) {
-            this.orderId            = orderIdArg;
-            this.fillPrice          = fillPriceArg;
-            this.fillQuantity       = fillQuantityArg;
-            this.leavesQuantity     = leavesQuantityArg;
-            this.cumulativeQuantity = cumulativeQuantityArg;
-        }
-
-        @Override public int  eventType()           { return 1; /* ExecReport */ }
-        @Override public long orderId()             { return orderId; }
-        @Override public int  execType()            { return 2; /* Fill */ }
-        @Override public long fillPrice()           { return fillPrice; }
-        @Override public long fillQuantity()        { return fillQuantity; }
-        @Override public long leavesQuantity()      { return leavesQuantity; }
-        @Override public long cumulativeQuantity()  { return cumulativeQuantity; }
-        @Override public long eventSeqNo()          { return 0L; }
-        @Override public long receiptTimestampNs()  { return 0L; }
-        @Override public long executionTimestampNs() { return 0L; }
-        @Override public String clOrdId()           { return ""; }
-    }
 }

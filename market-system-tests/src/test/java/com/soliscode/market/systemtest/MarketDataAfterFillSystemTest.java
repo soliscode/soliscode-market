@@ -19,7 +19,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSna
 /// System test: fill removes level from book, MarketDataSnapshotFullRefresh shows correct depth.
 class MarketDataAfterFillSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient client2;
 

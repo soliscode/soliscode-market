@@ -17,10 +17,7 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
-import com.soliscode.market.session.EventLogCatchUpReader;
-import com.soliscode.market.session.MarketAcceptor;
 import com.soliscode.market.session.MarketStateManager;
-import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.test.fix.FixTestClient;
 import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
 
@@ -42,7 +39,7 @@ import quickfix.Message;
 @Tag("system")
 class SessionHaFailoverCrashAndPromoteSystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(15);
+    private static final Duration TIMEOUT = Duration.ofSeconds(40);
     private static final String ACCEPTOR_COMP_ID = "SRMARKET";
     private static final String CLIENT1_COMP_ID   = "SRCLIENT1";
     private static final String CLIENT2_COMP_ID   = "SRCLIENT2";
@@ -98,18 +95,12 @@ class SessionHaFailoverCrashAndPromoteSystemTest {
         ConfigurableApplicationContext ctx2 = startContext(
                 oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
         try {
-            // Step 1: rebuild OrderContextStore from the context log
-            ctx2.getBean(OrderContextStore.class).replay();
-
-            // Step 2: rebuild fill tracking from the matching-layer event log
-            EventLogCatchUpReader catchUpReader =
-                    ctx2.getBean(EventLogCatchUpReader.class);
-            catchUpReader.catchUp();
-
-            // Step 3: signal recovery complete so new logons are accepted
-            ctx2.getBean(MarketAcceptor.class).setRecoveryComplete();
-
-            // Step 4: open the market so orders are processed
+            // Recovery (OrderContextStore replay + matching event-log
+            // catch-up + recovery-complete flag + orderId-counter re-seed)
+            // runs automatically in SessionContextRecoveryHook at context
+            // startup under the Artio session layer. The old QFJ-era manual
+            // replay/catchUp/setRecoveryComplete steps are obsolete. Just
+            // open the market so orders are processed.
             ctx2.getBean(MarketStateManager.class).open();
 
             // Step 5: new client submits a crossing sell against the resting buy

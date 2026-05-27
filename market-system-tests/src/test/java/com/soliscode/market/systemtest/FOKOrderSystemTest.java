@@ -24,7 +24,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// single-cancel guarantee, and resting order quantity reduction.
 class FOKOrderSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient client2;
 

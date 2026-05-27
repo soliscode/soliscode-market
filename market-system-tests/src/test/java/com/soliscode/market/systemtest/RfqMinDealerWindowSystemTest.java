@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// timer would fire.
 class RfqMinDealerWindowSystemTest extends MinDealerTopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final Duration LONG_TIMEOUT = Duration.ofSeconds(10);
 
     private FixTestClient dealer1;

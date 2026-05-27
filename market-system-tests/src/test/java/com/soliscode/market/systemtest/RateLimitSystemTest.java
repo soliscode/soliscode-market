@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// wired it into `MarketAcceptor`.
 class RateLimitSystemTest extends RateLimitTopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient client2;
 

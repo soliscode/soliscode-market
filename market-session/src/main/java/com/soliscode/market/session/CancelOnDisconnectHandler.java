@@ -58,7 +58,7 @@ public final class CancelOnDisconnectHandler {
     }
 
     /// Returns the underlying [CancelAllCommandFactory] so other
-    /// components (e.g. [SessionHandler] for `35=q
+    /// components (e.g. [ArtioMarketAcceptor] for `35=q
     /// MassCancelRequestType=7`) can build CancelAll commands with the
     /// same shape as the CoD-driven path. Reusing the factory keeps
     /// the on-the-wire format consistent across cancel-all triggers.

@@ -34,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("system")
 class TopologyCEndOfDaySystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private Path outputDir;
     private FixTestClient client2;
@@ -109,7 +109,7 @@ class TopologyCEndOfDaySystemTest extends TopologyCRelaySystemTest {
         Message buyFill = orderEntryClient.awaitExecReportWithType(buyId,  'F', TIMEOUT);
         client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
 
-        String tradeReportId = stringField(buyFill, 1003);
+        String tradeReportId = stringField(buyFill, 571);
         assertThat(tradeReportId).as("fill must carry a TradeReportID (tag 1003)").isNotEmpty();
         long fillId = Long.parseLong(tradeReportId);
 

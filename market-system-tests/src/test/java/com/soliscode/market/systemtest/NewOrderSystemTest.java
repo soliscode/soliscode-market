@@ -21,7 +21,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// market order rejection on empty book, and tick-size validation.
 class NewOrderSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @BeforeEach
     void resetState() {

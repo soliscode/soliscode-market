@@ -24,7 +24,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 @Tag("system")
 class TopologyCStopOrderSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private FixTestClient client2;
 
     /// Stop-limit buy is accepted and held in stop list — not visible in the

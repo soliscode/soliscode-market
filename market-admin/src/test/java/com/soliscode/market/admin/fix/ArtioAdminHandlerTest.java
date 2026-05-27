@@ -216,7 +216,9 @@ class ArtioAdminHandlerTest {
     }
 
     @Test
-    void onMessage_userRequest_configCommand_deferredToSliceFour() {
+    void onMessage_userRequest_configCommand_withoutSystemConfigService_fallsThroughToRouter() {
+        // When no SystemConfigService is wired, the handler falls through
+        // to AdminCommandRouter (matches the QFJ AdminFIXHandler semantics).
         when(translator.fromUserRequestType(12))
                 .thenReturn(AdminCommandType.UPDATE_CONFIG_TYPED.wireValue());
         when(translator.isConfigCommand(AdminCommandType.UPDATE_CONFIG_TYPED.wireValue()))
@@ -226,9 +228,8 @@ class ArtioAdminHandlerTest {
         handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
                 MSG_TYPE_USER_REQUEST, 0L, 0L, mock(OnMessageInfo.class));
 
-        // Config-command path bails before AdminCommandRouter — slice 4
-        // wires the SystemConfigService leg.
-        verify(router, never()).route(any(), anyString());
+        SimpleAdminCommand cmd = captureRoutedCommand();
+        assertThat(cmd.commandType()).isEqualTo(AdminCommandType.UPDATE_CONFIG_TYPED.wireValue());
     }
 
     // ------------------------------------------------------------------
@@ -307,6 +308,83 @@ class ArtioAdminHandlerTest {
     @Test
     void operatorId_buildsFromCompositeKey() {
         assertThat(ArtioAdminHandler.operatorId(session)).isEqualTo("MARKET/ADMIN1");
+    }
+
+    // ------------------------------------------------------------------
+    // Outbound encoding — slice 4 (35=f / 35=BF / 35=h / 35=BZ / 35=j)
+    // ------------------------------------------------------------------
+
+    @Test
+    void onMessage_securityStatusRequest_emitsSecurityStatusOutbound() {
+        when(translator.fromSecurityTradingStatus(2, 1))
+                .thenReturn(AdminCommandType.HALT_INSTRUMENT.wireValue());
+        when(instrumentResolver.isKnownSymbol("AAPL")).thenReturn(true);
+        when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(42);
+
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=30|35=e|55=AAPL|263=1|326=2|10=000|");
+        handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_SECURITY_STATUS_REQ, 0L, 0L, mock(OnMessageInfo.class));
+
+        verify(session).trySend(any(uk.co.real_logic.artio.builder.Encoder.class));
+    }
+
+    @Test
+    void onMessage_userRequest_killSwitch_emitsUserResponseOutbound() {
+        when(translator.fromUserRequestType(4))
+                .thenReturn(AdminCommandType.KILL_SWITCH_SESSION.wireValue());
+
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=30|35=BE|923=REQ-1|924=4|553=user|10=000|");
+        handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_USER_REQUEST, 0L, 0L, mock(OnMessageInfo.class));
+
+        verify(session).trySend(any(uk.co.real_logic.artio.builder.Encoder.class));
+    }
+
+    @Test
+    void onMessage_tradingSessionStatus_emitsTradingSessionStatusOutbound() {
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=20|35=g|10=000|");
+        handler.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_TRADING_SESSION_STATUS_REQ, 0L, 0L, mock(OnMessageInfo.class));
+
+        verify(session).trySend(any(uk.co.real_logic.artio.builder.Encoder.class));
+    }
+
+    @Test
+    void onMessage_massAction_emitsMassActionReportOutbound() {
+        when(translator.fromMassActionType(3))
+                .thenReturn(AdminCommandType.KILL_SWITCH_SESSION.wireValue());
+        when(translator.fromMassActionScope(7))
+                .thenReturn(AdminCommandType.KILL_SWITCH_SESSION.wireValue());
+
+        ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator,
+                correlationIdGenerator, null, featureSetWithMassAction());
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=40|35=CA|11=MA-001|1373=3|1374=7|10=000|");
+        h.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_ORDER_MASS_ACTION_REQ, 0L, 0L, mock(OnMessageInfo.class));
+
+        verify(session).trySend(any(uk.co.real_logic.artio.builder.Encoder.class));
+    }
+
+    @Test
+    void onMessage_massAction_missingClOrdId_emitsRejectOutbound() {
+        ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator,
+                correlationIdGenerator, null, featureSetWithMassAction());
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=20|35=CA|1373=3|1374=7|10=000|");
+        h.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_ORDER_MASS_ACTION_REQ, 0L, 0L, mock(OnMessageInfo.class));
+
+        verify(session).trySend(any(uk.co.real_logic.artio.builder.Encoder.class));
+    }
+
+    @Test
+    void onMessage_catalogGatedMsgType_emitsBusinessMessageRejectOutbound() {
+        ArtioAdminHandler h = new ArtioAdminHandler(router, instrumentResolver, translator,
+                correlationIdGenerator, null, MarketFeatureSet.empty());
+        UnsafeBuffer buf = fixBytes("8=FIX.4.4|9=20|35=CA|11=X|1373=3|1374=7|10=000|");
+        h.onMessage(buf, 0, buf.capacity(), 0, session, 0,
+                MSG_TYPE_ORDER_MASS_ACTION_REQ, 0L, 0L, mock(OnMessageInfo.class));
+
+        verify(session).trySend(any(uk.co.real_logic.artio.builder.Encoder.class));
     }
 
     // ------------------------------------------------------------------

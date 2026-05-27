@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.AnonymizationStrategy;
+import com.soliscode.market.api.PollIdle;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqCommand;
@@ -129,7 +130,7 @@ public class RfqEngine {
         while (!Thread.currentThread().isInterrupted()) {
             int drained = commandConsumer.drain(this::onCommand, DRAIN_LIMIT);
             if (drained == 0) {
-                Thread.onSpinWait();
+                PollIdle.idle();
             }
         }
     }

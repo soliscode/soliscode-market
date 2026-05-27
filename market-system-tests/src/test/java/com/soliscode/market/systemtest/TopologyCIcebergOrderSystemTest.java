@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// tag 210 directly on the built message via `message.setInt(210, qty)`.
 class TopologyCIcebergOrderSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient client2;
 

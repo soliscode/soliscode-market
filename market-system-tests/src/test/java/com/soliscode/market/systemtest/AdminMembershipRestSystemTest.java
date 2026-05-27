@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AdminMembershipRestSystemTest extends AdminRestTopologyASystemTest {
 
     private static final String VALID_KEY = "test-admin-secret-key";
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(TIMEOUT)

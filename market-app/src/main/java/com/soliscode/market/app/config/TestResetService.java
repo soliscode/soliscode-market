@@ -1,7 +1,5 @@
 package com.soliscode.market.app.config;
 
-import java.util.Map;
-
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,13 +15,13 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
+import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.DailyVolumeStore;
+import com.soliscode.market.session.DropCopyDispatcher;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.PendingCancelAllRegistry;
 import com.soliscode.market.session.PositionStore;
-import com.soliscode.market.session.SessionHandler;
-import com.soliscode.market.session.SessionResponsePoller;
 import com.soliscode.market.session.TradePairingCoordinator;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
@@ -67,15 +65,23 @@ public class TestResetService {
             pendingCancelAllRegistry;
     private final Transport<MatchingCommand, MatchingEvent>
             matchingTransport;
-    private final Map<Integer, SessionHandler> activeSessions;
     private final DepthCacheStore depthCacheStore;
     private final @Nullable MarketDataArtioAcceptor marketDataFIXAcceptor;
     private final PositionStore positionStore;
     private final DailyVolumeStore dailyVolumeStore;
     private final @Nullable TradePairingCoordinator
             tradePairingCoordinator;
-    private final @Nullable SessionResponsePoller
-            sessionResponsePoller;
+    /// T-0129 slice 4c2m — cleared on reset so drop-copy subscriptions (which
+    /// are now retained across transient disconnects) do not leak between
+    /// system-test methods sharing one Spring context.
+    private final @Nullable DropCopyDispatcher dropCopyDispatcher;
+    /// T-0129 — the live Artio outbound poller (replaced the QFJ
+    /// session-response poller). Paused during reset so the reset-drain
+    /// is the SOLE consumer of the SPSC matching-event queue; otherwise
+    /// the poller thread and the reset drain race the same queue, losing
+    /// or misrouting events (a flaky "No ExecutionReport" source).
+    private final @Nullable ArtioOutboundEventPoller
+            artioOutboundEventPoller;
     /// T-0048: drops kill-switch entries set by admin commands so they
     /// don't leak between tests. Always present; reset is unconditional.
     private final KillSwitchRegistry killSwitchRegistry;
@@ -96,7 +102,6 @@ public class TestResetService {
     /// @param pendingCancelAllRegistryArg pending cancel-all
     ///     registry
     /// @param matchingTransportArg matching transport
-    /// @param activeSessionsArg active session map
     /// @param depthCacheStoreArg depth cache store
     /// @param marketDataFIXAcceptorArg market data FIX acceptor;
     ///     may be null on topology-C primary processes where the
@@ -110,8 +115,6 @@ public class TestResetService {
     /// @param dailyVolumeStoreArg daily volume store
     /// @param tradePairingCoordinatorArg drop-copy pairing
     ///     coordinator; null when drop copy is disabled
-    /// @param sessionResponsePollerArg session response poller;
-    ///     paused during reset to prevent races
     /// @param killSwitchRegistryArg T-0048: cleared in step 12; always
     ///     present
     /// @param tradingSchedulerArg T-0048: used in step 13 to bounce every
@@ -125,15 +128,16 @@ public class TestResetService {
                     pendingCancelAllRegistryArg,
             final Transport<MatchingCommand, MatchingEvent>
                     matchingTransportArg,
-            final Map<Integer, SessionHandler> activeSessionsArg,
             final DepthCacheStore depthCacheStoreArg,
             final @Nullable MarketDataArtioAcceptor marketDataFIXAcceptorArg,
             final PositionStore positionStoreArg,
             final DailyVolumeStore dailyVolumeStoreArg,
             final @Nullable TradePairingCoordinator
                     tradePairingCoordinatorArg,
-            final @Nullable SessionResponsePoller
-                    sessionResponsePollerArg,
+            final @Nullable DropCopyDispatcher
+                    dropCopyDispatcherArg,
+            final @Nullable ArtioOutboundEventPoller
+                    artioOutboundEventPollerArg,
             final KillSwitchRegistry killSwitchRegistryArg,
             final @Nullable TradingScheduler
                     tradingSchedulerArg,
@@ -142,13 +146,13 @@ public class TestResetService {
         this.pendingCancelAllRegistry =
                 pendingCancelAllRegistryArg;
         this.matchingTransport = matchingTransportArg;
-        this.activeSessions = activeSessionsArg;
         this.depthCacheStore = depthCacheStoreArg;
         this.marketDataFIXAcceptor = marketDataFIXAcceptorArg;
         this.positionStore = positionStoreArg;
         this.dailyVolumeStore = dailyVolumeStoreArg;
         this.tradePairingCoordinator = tradePairingCoordinatorArg;
-        this.sessionResponsePoller = sessionResponsePollerArg;
+        this.dropCopyDispatcher = dropCopyDispatcherArg;
+        this.artioOutboundEventPoller = artioOutboundEventPollerArg;
         this.killSwitchRegistry = killSwitchRegistryArg;
         this.tradingScheduler = tradingSchedulerArg;
         this.membershipService = membershipServiceArg;
@@ -162,12 +166,15 @@ public class TestResetService {
 
     /// Resets all system state to initial.
     public void resetAll() {
-        // 1. Pause the session response poller so it does not
-        //    race with our state clearing. While paused, stale
-        //    events from the matching engine accumulate in the
-        //    outbound queue — we drain them in step 7.
-        if (sessionResponsePoller != null) {
-            sessionResponsePoller.pause();
+        // 1. Pause the Artio outbound poller so it does not race with our
+        //    state clearing. It is the live consumer of the SPSC
+        //    matching-event queue; leaving it running while step 7/9 drain
+        //    the same queue races two consumers on a single-consumer
+        //    structure (lost / misrouted events). While paused, stale events
+        //    from the matching engine accumulate in the queue — drained in
+        //    step 7.
+        if (artioOutboundEventPoller != null) {
+            artioOutboundEventPoller.pause();
         }
 
         // 2. Wait for any in-flight poller iteration to finish
@@ -181,14 +188,16 @@ public class TestResetService {
         orderContextStore.reset();
         pendingCancelAllRegistry.reset();
 
-        // 4. Reset per-session counters
-        for (SessionHandler handler : activeSessions.values()) {
-            handler.resetState();
-        }
+        // 4. (Per-session counter reset removed with the QFJ session-handler
+        //    map — the Artio acceptor is a single shared SessionHandler with
+        //    no per-session reset surface.)
 
-        // 5. Reset trade pairing coordinator
+        // 5. Reset trade pairing coordinator + drop-copy subscriptions
         if (tradePairingCoordinator != null) {
             tradePairingCoordinator.reset();
+        }
+        if (dropCopyDispatcher != null) {
+            dropCopyDispatcher.reset();
         }
 
         // 6. Send RESET to matching engine and wait
@@ -299,8 +308,8 @@ public class TestResetService {
 
         // 15. Resume the poller — it starts with a clean
         //     queue and clean session state.
-        if (sessionResponsePoller != null) {
-            sessionResponsePoller.resume();
+        if (artioOutboundEventPoller != null) {
+            artioOutboundEventPoller.resume();
         }
 
         log.debug("Test reset complete");

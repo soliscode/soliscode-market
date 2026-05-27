@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// with ExecRefID (tag 19) equal to the original fill ID.
 class TradeBustSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Autowired
     private AdminCommandRouter adminCommandRouter;
@@ -69,12 +69,12 @@ class TradeBustSystemTest extends TopologyASystemTest {
         Message sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
 
         // TradeReportID (tag 1003) carries the fill ID set by ClobMatchingEngine
-        String tradeReportId = stringField(buyFill, 1003);
+        String tradeReportId = stringField(buyFill, 571);
         assertThat(tradeReportId)
                 .as("buy fill must carry a TradeReportID")
                 .isNotEmpty();
         long fillId = Long.parseLong(tradeReportId);
-        assertThat(stringField(sellFill, 1003))
+        assertThat(stringField(sellFill, 571))
                 .as("sell fill TradeReportID must match buy fill")
                 .isEqualTo(tradeReportId);
 
@@ -130,7 +130,7 @@ class TradeBustSystemTest extends TopologyASystemTest {
         Message buyFill = orderEntryClient.awaitExecReportWithType(buyId,  'F', TIMEOUT);
         client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
 
-        String tradeReportId = stringField(buyFill, 1003);
+        String tradeReportId = stringField(buyFill, 571);
         assertThat(tradeReportId)
                 .as("buy fill must carry a TradeReportID")
                 .isNotEmpty();

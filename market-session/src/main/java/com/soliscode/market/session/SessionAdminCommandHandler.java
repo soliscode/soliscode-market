@@ -40,9 +40,7 @@ public final class SessionAdminCommandHandler implements com.soliscode.market.ap
     private final MembershipService membershipService;
     private final SessionRegistry sessionRegistry;
     private final OrderContextStore orderContextStore;
-    @SuppressWarnings("UnusedVariable") // wired for future async kill-switch notifications
-    private final KillSwitchNotifier killSwitchNotifier;
-    /// sessionId -> SessionRateLimitContext; maintained by MarketAcceptor.
+    /// sessionId -> SessionRateLimitContext; maintained by the Artio acceptor.
     private final Map<Integer, SessionRateLimitContext> sessionRateLimitContexts;
 
     /// Creates a handler wired to the given session-layer
@@ -53,18 +51,15 @@ public final class SessionAdminCommandHandler implements com.soliscode.market.ap
     ///        `ParticipantSuspensionRegistry`)
     /// @param sessionRegistryArg session metadata
     /// @param orderContextStoreArg order context store
-    /// @param killSwitchNotifierArg kill-switch notifier
     /// @param sessionRateLimitContextsArg per-session rate contexts
     public SessionAdminCommandHandler(
             final MembershipService membershipServiceArg,
             final SessionRegistry sessionRegistryArg,
             final OrderContextStore orderContextStoreArg,
-            final KillSwitchNotifier killSwitchNotifierArg,
             final Map<Integer, SessionRateLimitContext> sessionRateLimitContextsArg) {
         this.membershipService = membershipServiceArg;
         this.sessionRegistry = sessionRegistryArg;
         this.orderContextStore = orderContextStoreArg;
-        this.killSwitchNotifier = killSwitchNotifierArg;
         this.sessionRateLimitContexts = sessionRateLimitContextsArg;
     }
 

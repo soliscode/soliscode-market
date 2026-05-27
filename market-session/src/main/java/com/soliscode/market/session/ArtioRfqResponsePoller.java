@@ -1,5 +1,8 @@
 package com.soliscode.market.session;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.locks.LockSupport;
 
@@ -14,7 +17,7 @@ import com.soliscode.market.session.artiogen.builder.QuoteStatusReportEncoder;
 
 import uk.co.real_logic.artio.session.Session;
 
-/// Artio sibling of [RfqResponsePoller]. T-0129 Slice 3 — drains the
+/// Artio replacement for the former QFJ `RfqResponsePoller`. T-0129 Slice 3 — drains the
 /// shared RFQ outbound queue and delivers FIX messages to Artio
 /// `Session` instances via [Session#trySend].
 ///
@@ -23,7 +26,7 @@ import uk.co.real_logic.artio.session.Session;
 /// reference returned by Artio's `SessionAcquireHandler`. The owner is
 /// the [ArtioMarketAcceptor]; this poller reads but does not mutate.
 ///
-/// **Field-set divergence from QFJ.** The QFJ-side [RfqResponsePoller]
+/// **Field-set divergence from QFJ.** The former QFJ-side `RfqResponsePoller`
 /// writes `Symbol (55)`, `OrderQty (38)`, `LastPx (31)`, `LastQty (32)`,
 /// and `Side (54)` onto `QuoteStatusReport (35=AI)` via
 /// `Message.setField`/`setDouble`/`setString` — bypassing the FIX 4.4
@@ -49,11 +52,20 @@ public final class ArtioRfqResponsePoller implements Runnable {
     private static final int QUOTE_STATUS_PENDING  = 10;
     private static final int QUOTE_STATUS_CANCELED = 17;
 
+    // T-0129 slice 4c2h — events older than PENDING_MAX_AGE_NANOS are
+    // dropped from the pending retry queue.
+    private static final long PENDING_MAX_AGE_NANOS = 5_000_000_000L; // 5s
+
     private final MpscArrayQueue<RfqEvent> outboundQueue;
     private final Map<Integer, Session> sessionIdToFixSession;
     private final SessionRegistry sessionRegistry;
     private volatile boolean running = true;
     private @Nullable Thread thread;
+
+    // Pending queue for events whose target session is not yet
+    // registered (race between RFQ broadcast and Artio's
+    // onSessionAcquired callback completing).
+    private final Deque<PendingEvent> pendingEvents = new ArrayDeque<>();
 
     /// Creates a poller for the given RFQ outbound queue.
     ///
@@ -95,7 +107,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
     @Override
     public void run() {
         while (running) {
+            // Drain newly arrived events first.
             RfqEvent event = outboundQueue.poll();
+            boolean didWork = false;
             if (event != null) {
                 try {
                     routeEvent(event);
@@ -103,8 +117,41 @@ public final class ArtioRfqResponsePoller implements Runnable {
                     LOG.warn("Error processing RFQ event type={} rfqId={}",
                             event.eventType(), event.rfqId(), e);
                 }
-            } else {
+                didWork = true;
+            }
+            // Retry pending events whose dealer session may now be registered.
+            if (!pendingEvents.isEmpty()) {
+                drainPending();
+                didWork = true;
+            }
+            if (!didWork) {
                 LockSupport.parkNanos(IDLE_PARK_NANOS);
+            }
+        }
+    }
+
+    private void drainPending() {
+        long now = System.nanoTime();
+        Iterator<PendingEvent> it = pendingEvents.iterator();
+        while (it.hasNext()) {
+            PendingEvent p = it.next();
+            Session fixSession = sessionIdToFixSession.get(p.targetId);
+            if (fixSession == null) {
+                fixSession = resolveByFirmId(p.targetId);
+            }
+            if (fixSession != null) {
+                it.remove();
+                try {
+                    dispatch(p.event, fixSession);
+                } catch (RuntimeException e) {
+                    LOG.warn("Error dispatching pending RFQ event type={} rfqId={}",
+                            p.event.eventType(), p.event.rfqId(), e);
+                }
+            } else if (now - p.enqueuedNanos > PENDING_MAX_AGE_NANOS) {
+                it.remove();
+                LOG.warn("Dropping RFQ event type={} rfqId={} — no FIX session for target {} after {}s",
+                        p.event.eventType(), p.event.rfqId(), p.targetId,
+                        (now - p.enqueuedNanos) / 1_000_000_000L);
             }
         }
     }
@@ -138,10 +185,26 @@ public final class ArtioRfqResponsePoller implements Runnable {
             fixSession = resolveByFirmId(targetId);
         }
         if (fixSession == null) {
-            LOG.debug("No FIX session for RFQ target id={}", targetId);
+            // T-0129 slice 4c2h — dealer session may not be registered
+            // yet (race between RFQ broadcast and Artio's
+            // onSessionAcquired completing). Stash for retry.
+            pendingEvents.addLast(new PendingEvent(event, targetId, System.nanoTime()));
             return;
         }
         dispatch(event, fixSession);
+    }
+
+    /// Pending RFQ event awaiting dealer session registration.
+    private static final class PendingEvent {
+        final RfqEvent event;
+        final int targetId;
+        final long enqueuedNanos;
+
+        PendingEvent(final RfqEvent eventArg, final int targetIdArg, final long enqueuedNanosArg) {
+            this.event = eventArg;
+            this.targetId = targetIdArg;
+            this.enqueuedNanos = enqueuedNanosArg;
+        }
     }
 
     /// Scans active sessions to find one whose firmId matches the target.

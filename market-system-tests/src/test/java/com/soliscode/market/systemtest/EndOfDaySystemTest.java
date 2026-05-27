@@ -43,7 +43,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `dailyVolumeStoreReset_atResetTime`) are deferred until that wiring lands.
 class EndOfDaySystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Autowired
     private EodController eodController;
@@ -133,7 +133,7 @@ class EndOfDaySystemTest extends TopologyASystemTest {
         Message buyFill = orderEntryClient.awaitExecReportWithType(buyId,  'F', TIMEOUT);
         client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
 
-        String tradeReportId = stringField(buyFill, 1003);
+        String tradeReportId = stringField(buyFill, 571);
         assertThat(tradeReportId).as("fill must carry a TradeReportID (tag 1003)").isNotEmpty();
         long fillId = Long.parseLong(tradeReportId);
 

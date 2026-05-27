@@ -53,7 +53,7 @@ import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 ///     ExecRefID (19) instead, which is in FIX 4.4.
 ///
 /// Thread safety: session thread (T1) only — no synchronization.
-final class ArtioExecutionReportBuilder {
+public final class ArtioExecutionReportBuilder {
 
     // SBE ExecType wire values (mirror com.soliscode.market.api.ExecType)
     private static final int EXEC_NEW           = 0;
@@ -107,7 +107,7 @@ final class ArtioExecutionReportBuilder {
     /// @param duplicateEventFilterArg filter for detecting duplicate events
     /// @param instrumentServiceArg   registry for instrument lookups
     /// @param lastTradePriceCacheArg cache for recording last trade prices
-    ArtioExecutionReportBuilder(
+    public ArtioExecutionReportBuilder(
             final ExecIdGenerator execIdGeneratorArg,
             final DuplicateEventFilter duplicateEventFilterArg,
             final InstrumentService instrumentServiceArg,
@@ -191,7 +191,13 @@ final class ArtioExecutionReportBuilder {
             encoder.lastPx(event.fillPrice(), PRICE_SCALE);
             encoder.lastQty(event.fillQuantity(), 0);
             encoder.avgPx(computeAvgPxFixed(ctx), PRICE_SCALE);
-            // TradeReportID (1003) is non-standard FIX 4.4 — dropped.
+            // T-0129 slice 4c2e — fillId echoed on TradeReportID (571,
+            // standard FIX 4.4) so tests / bust/correct lookups can
+            // correlate. The QFJ-side wrote this to tag 1003 (non-standard
+            // alias); tests on the Artio path read tag 571 instead.
+            if (event.fillId() != 0 && !isBustOrCorrect) {
+                encoder.tradeReportID(Long.toString(event.fillId()));
+            }
         } else {
             encoder.avgPx(0, PRICE_SCALE);
         }
@@ -303,10 +309,17 @@ final class ArtioExecutionReportBuilder {
         }
         // PegOffsetValue (211) is in the FIX 4.4 dictionary via the
         // PegInstructions component. PegPriceType (1094) and
-        // PegLimitPrice (1096) are FIX 5.0 and dropped here — the
-        // QFJ-side writes them via unknown-field paths.
-        if (ctx.pegType() != PegType.NONE.wireValue() && ctx.pegOffset() != 0) {
-            encoder.pegInstructions().pegOffsetValue(ctx.pegOffset(), 0);
+        // PegLimitPrice (1096) are FIX 5.0 extensions added to our
+        // FIX44.xml dialect (T-0129 slice 4c2f) so the venue can echo
+        // peg state back to clients — matching QFJ-side behavior.
+        if (ctx.pegType() != PegType.NONE.wireValue()) {
+            encoder.pegPriceType(toFixPegPriceType(ctx.pegType(), ctx.side()));
+            if (ctx.pegOffset() != 0) {
+                encoder.pegInstructions().pegOffsetValue(ctx.pegOffset(), 0);
+            }
+            if (ctx.pegLimitPrice() != 0L) {
+                encoder.pegLimitPrice(ctx.pegLimitPrice(), PRICE_SCALE);
+            }
         }
     }
 
@@ -329,6 +342,20 @@ final class ArtioExecutionReportBuilder {
     /// for Sell.
     private static char domainSideToFixSide(final int domainSide) {
         return domainSide == 0 ? '1' : '2';
+    }
+
+    /// Maps domain `PegType` + side to FIX `PegPriceType` (tag 1094).
+    /// Mirrors `ExecutionReportBuilder#toFixPegPriceType` so the
+    /// Artio-side ER carries the same enum values clients already
+    /// validate against.
+    private static int toFixPegPriceType(final byte pegType, final int side) {
+        return switch (PegType.fromWire(pegType)) {
+            case BID_PEG    -> 5;
+            case ASK_PEG    -> 4;
+            case MID_PEG    -> 2;
+            case MARKET_PEG -> side == 0 ? 4 : 5;
+            default         -> 0;
+        };
     }
 
     private static char domainToFixOrdType(final int domainType) {

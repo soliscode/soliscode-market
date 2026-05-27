@@ -30,6 +30,74 @@
                     <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
                 </configuration>
             </plugin>
+            <!-- T-0129 slice 4: Artio FIX 4.4 codec generation for the admin
+                 outbound encoders (SecurityStatus 35=f, UserResponse 35=BF,
+                 TradingSessionStatus 35=h, BusinessMessageReject 35=j).
+                 Mirrors market-session's codec-gen but writes into its own
+                 namespace `com.soliscode.market.admin.artiogen` so the two
+                 module artiogen trees stay isolated. Shares the single
+                 FIX44.xml dictionary that lives in market-session resources
+                 (avoids dictionary drift). -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.4.1</version>
+                <executions>
+                    <execution>
+                        <id>artio-fix44-codegen</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <executable>java</executable>
+                            <arguments>
+                                <argument>--add-opens</argument>
+                                <argument>java.base/jdk.internal.misc=ALL-UNNAMED</argument>
+                                <argument>--add-opens</argument>
+                                <argument>java.base/java.nio=ALL-UNNAMED</argument>
+                                <argument>-Dfix.codecs.parent_package=com.soliscode.market.admin.artiogen</argument>
+                                <argument>-cp</argument>
+                                <classpath/>
+                                <argument>uk.co.real_logic.artio.dictionary.CodecGenerationTool</argument>
+                                <argument>${project.build.directory}/generated-sources/artio</argument>
+                                <argument>${project.basedir}/../market-session/src/main/resources/artio/FIX44.xml</argument>
+                            </arguments>
+                        </configuration>
+                    </execution>
+                </executions>
+                <dependencies>
+                    <dependency>
+                        <groupId>uk.co.real-logic</groupId>
+                        <artifactId>artio-codecs</artifactId>
+                        <version>${artio.version}</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>uk.co.real-logic</groupId>
+                        <artifactId>sbe-tool</artifactId>
+                        <version>${sbe.version}</version>
+                    </dependency>
+                </dependencies>
+            </plugin>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>build-helper-maven-plugin</artifactId>
+                <version>3.6.0</version>
+                <executions>
+                    <execution>
+                        <id>add-artio-generated-source</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>add-source</goal>
+                        </goals>
+                        <configuration>
+                            <sources>
+                                <source>${project.build.directory}/generated-sources/artio</source>
+                            </sources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <!-- Exclude framework-wiring classes that require an active QFJ socket session
                  and cannot be exercised by unit tests. Coverage is measured only over
                  code that is unit-testable. -->
@@ -42,6 +110,7 @@
                         <configuration>
                             <excludes>
                                 <exclude>com/soliscode/market/admin/fix/AdminFIXAcceptor.class</exclude>
+                                <exclude>com/soliscode/market/admin/artiogen/**</exclude>
                             </excludes>
                         </configuration>
                     </execution>

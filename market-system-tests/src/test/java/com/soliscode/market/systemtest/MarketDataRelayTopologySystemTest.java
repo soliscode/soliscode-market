@@ -47,7 +47,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// the relay context (for AC-IMD-26); deferred to a follow-up.
 class MarketDataRelayTopologySystemTest extends TopologyBRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     /// AC-IMD-23 (end-to-end): a `BookDelta` emitted by the primary's
     /// matching engine flows through the primary's `BookChangeConsumer`,

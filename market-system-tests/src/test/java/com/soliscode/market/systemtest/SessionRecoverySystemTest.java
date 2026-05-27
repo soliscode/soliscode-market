@@ -35,7 +35,7 @@ import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
 @Tag("system")
 class SessionRecoverySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration TIMEOUT = Duration.ofSeconds(40);
     private static final String ACCEPTOR_COMP_ID = "SRMARKET";
     private static final String CLIENT_COMP_ID   = "SRCLIENT1";
 

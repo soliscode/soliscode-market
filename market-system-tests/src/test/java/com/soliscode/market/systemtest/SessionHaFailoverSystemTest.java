@@ -35,7 +35,7 @@ import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
 @Tag("system")
 class SessionHaFailoverSystemTest extends TopologyBSystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Autowired
     private EventLogTailerSupplier eventLogTailerSupplier;

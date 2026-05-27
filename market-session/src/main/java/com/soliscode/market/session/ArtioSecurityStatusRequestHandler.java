@@ -28,7 +28,7 @@ import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecode
 /// will run the decoder over the inbound buffer and hand it here —
 /// mirroring how QFJ's `Application.fromApp` hands a parsed
 /// [quickfix.Message].
-final class ArtioSecurityStatusRequestHandler {
+public final class ArtioSecurityStatusRequestHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ArtioSecurityStatusRequestHandler.class);
 
@@ -48,7 +48,7 @@ final class ArtioSecurityStatusRequestHandler {
     /// @param broadcasterArg       per-session opt-out + snapshot send target
     /// @param stateCacheArg        source of the current trading state
     /// @param instrumentServiceArg symbol → instrumentId resolver
-    ArtioSecurityStatusRequestHandler(
+    public ArtioSecurityStatusRequestHandler(
             final ArtioSecurityStatusBroadcaster broadcasterArg,
             final SessionTradingStateCache stateCacheArg,
             final InstrumentService instrumentServiceArg) {

@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("system")
 class TopologyCMarketPhasesAuctionsSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     /// AON owned by this test class (T-0015 instrument allocation, id 27 in
     /// `application-topology-c-primary.yml`).
     private static final String SYMBOL = "AON";

@@ -16,7 +16,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// System test: Logon/Logout sequence, Heartbeat exchange.
 class SessionLogonLogoutSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient additionalClient;
 

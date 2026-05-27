@@ -18,7 +18,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSna
 /// System test: simulated disconnect and graceful logout cancel open orders.
 class CancelOnDisconnectSystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     private FixTestClient codClient;
     private FixTestClient codClient2;

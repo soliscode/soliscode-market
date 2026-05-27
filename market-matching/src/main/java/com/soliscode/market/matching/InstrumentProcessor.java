@@ -26,6 +26,7 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.MatchingEventListener;
 import com.soliscode.market.api.OrderType;
 import com.soliscode.market.api.PegConfig;
+import com.soliscode.market.api.PollIdle;
 import com.soliscode.market.api.PostCloseMode;
 import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.api.TradingState;
@@ -585,7 +586,7 @@ public final class InstrumentProcessor implements Runnable {
             }
             int drained = inboundTransport.drain(rawHandler, 256);
             if (drained == 0) {
-                Thread.onSpinWait();
+                PollIdle.idle();
             }
         }
         inboundTransport.drain(rawHandler, Integer.MAX_VALUE);

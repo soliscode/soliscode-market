@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.PollIdle;
 
 /// Single-threaded buffer-recycling pump (T-0111).
 ///
@@ -109,7 +110,7 @@ public class BookChangeConsumer {
         while (running) {
             int work = processEvents();
             if (work == 0) {
-                Thread.onSpinWait();
+                PollIdle.idle();
             }
         }
     }

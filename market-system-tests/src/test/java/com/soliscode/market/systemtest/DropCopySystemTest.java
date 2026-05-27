@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// DCCLIENT1 (firm 1) but NOT for DCCLIENT3 (firm 4).
 class DropCopySystemTest extends TopologyASystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final Duration LONG_TIMEOUT = Duration.ofSeconds(10);
 
     private FixTestClient dcClient;

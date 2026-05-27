@@ -13,7 +13,8 @@ import org.jspecify.annotations.Nullable;
 ///
 /// Each pending entry is keyed by the inbound 35=q's `ClOrdID`. The
 /// registry maps each cancelled `orderId` back to its parent
-/// `ClOrdID` so [SessionHandler#processExecReport] can decrement the
+/// `ClOrdID` so the outbound-event path (`ArtioOutboundEventPoller` →
+/// [ArtioMarketAcceptor]) can decrement the
 /// expected count when a Cancel completion arrives. On hitting zero
 /// (or the timeout fallback), the registry's `emitted` guard ensures
 /// the 35=r summary is emitted exactly once.

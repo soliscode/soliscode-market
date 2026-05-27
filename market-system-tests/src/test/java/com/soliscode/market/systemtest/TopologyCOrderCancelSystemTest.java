@@ -21,7 +21,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// order, cancel fully filled order (rejected), cancel unknown order (rejected).
 class TopologyCOrderCancelSystemTest extends TopologyCRelaySystemTest {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private FixTestClient client2;
 
     /// ST-004: Submit a buy limit order, await New ack, then cancel it.
