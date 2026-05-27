@@ -46,12 +46,9 @@ import com.soliscode.market.session.DuplicateEventFilter;
 import com.soliscode.market.session.EventLogCatchUpReader;
 import com.soliscode.market.session.ExecIdGenerator;
 import com.soliscode.market.session.ExecInstCancelReplacePolicy;
-import com.soliscode.market.session.ExecutionReportBuilder;
 import com.soliscode.market.session.ExposureReleaseHandler;
-import com.soliscode.market.session.FIXTranslator;
 import com.soliscode.market.session.FirmOpenOrderTracker;
 import com.soliscode.market.session.GtdExpiryMonitor;
-import com.soliscode.market.session.KillSwitchNotifier;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.MarketStateManager;
@@ -167,15 +164,6 @@ public class SessionConfiguration {
         return new KillSwitchRegistry();
     }
 
-    /// Creates the kill switch notifier.
-    ///
-    /// @return kill switch notifier
-    @Bean
-    public KillSwitchNotifier killSwitchNotifier() {
-        // null sessionId — notifier defers until a session is attached
-        return new KillSwitchNotifier(null);
-    }
-
     /// Creates the pending cancel-all registry.
     ///
     /// @return pending cancel-all registry
@@ -206,134 +194,6 @@ public class SessionConfiguration {
         return new DuplicateEventFilter(shardCount);
     }
 
-    /// Creates the execution report builder.
-    ///
-    /// @param execIdGenerator exec ID generator
-    /// @param duplicateEventFilter duplicate event filter
-    /// @param instrumentService instrument service
-    /// @param lastTradePriceCache last trade price cache
-    /// @return execution report builder
-    @Bean
-    public ExecutionReportBuilder executionReportBuilder(
-            final ExecIdGenerator execIdGenerator,
-            final DuplicateEventFilter duplicateEventFilter,
-            final InstrumentService instrumentService,
-            final LastTradePriceCache lastTradePriceCache) {
-        return new ExecutionReportBuilder(
-                execIdGenerator, duplicateEventFilter,
-                instrumentService, lastTradePriceCache);
-    }
-
-    /// Creates the FIX message translator.
-    ///
-    /// @param instrumentService instrument service
-    /// @param membershipService membership service
-    /// @param sessionRegistry participant registry
-    /// @param orderContextStore order context store
-    /// @param preTradeValidator pre-trade validator
-    /// @return FIX translator
-    @Bean
-    public FIXTranslator fixTranslator(
-            final InstrumentService instrumentService,
-            final MembershipService membershipService,
-            final SessionRegistry sessionRegistry,
-            final OrderContextStore orderContextStore,
-            final PreTradeValidator preTradeValidator,
-            final MarketFeatureSet featureSet,
-            final RejectCodeMapper rejectCodeMapper,
-            final MarketProperties props) {
-
-        // MatchingCommandFactory: wraps MutableMatchingCommand for Topology A.
-        // In Topology B/C the same factory works since the transport handles encoding.
-        FIXTranslator.MatchingCommandFactory commandFactory =
-                new FIXTranslator.MatchingCommandFactory() {
-                    @Override
-                    public MatchingCommand newOrder(final int sessionId, final int instrumentId, final long orderId,
-                            final int side, final int orderType, final int accountId, final int firmId,
-                            final long price, final long stopPrice, final long qty, final long displayQty,
-                            final long minQty, final int timeInForce,
-                            final long receiptTimestampNs, final String clOrdId,
-                            final byte pegType, final int pegOffset, final long pegLimitPrice,
-                            final int execInstFlags) {
-                        return new MutableMatchingCommand()
-                                .commandType(1) // NEW_ORDER
-                                .sessionId(sessionId)
-                                .instrumentId(instrumentId)
-                                .orderId(orderId)
-                                .side(side)
-                                .orderType(orderType)
-                                .accountId(accountId)
-                                .firmId(firmId)
-                                .price(price)
-                                .stopPrice(stopPrice)
-                                .quantity(qty)
-                                .displayQuantity(displayQty)
-                                .minQuantity(minQty)
-                                .timeInForce(timeInForce)
-                                .receiptTimestampNs(receiptTimestampNs)
-                                .clOrdId(clOrdId)
-                                .pegType(pegType)
-                                .pegOffset(pegOffset)
-                                .pegLimitPrice(pegLimitPrice)
-                                .execInstFlags(execInstFlags);
-                    }
-
-                    @Override
-                    public MatchingCommand cancel(final int sessionId, final int instrumentId, final long orderId) {
-                        return new MutableMatchingCommand()
-                                .commandType(2) // CANCEL
-                                .sessionId(sessionId)
-                                .instrumentId(instrumentId)
-                                .orderId(orderId);
-                    }
-
-                    @Override
-                    public MatchingCommand cancelReplace(final int sessionId, final int instrumentId,
-                            final long orderId, final int side, final int orderType, final int accountId,
-                            final int firmId,
-                            final long price, final long stopPrice, final long qty, final long displayQty,
-                            final long minQty, final int timeInForce,
-                            final long receiptTimestampNs, final String clOrdId,
-                            final byte pegType, final int pegOffset, final long pegLimitPrice,
-                            final int execInstFlags) {
-                        return new MutableMatchingCommand()
-                                .commandType(3) // CANCEL_REPLACE
-                                .sessionId(sessionId)
-                                .instrumentId(instrumentId)
-                                .orderId(orderId)
-                                .side(side)
-                                .orderType(orderType)
-                                .accountId(accountId)
-                                .firmId(firmId)
-                                .price(price)
-                                .stopPrice(stopPrice)
-                                .quantity(qty)
-                                .displayQuantity(displayQty)
-                                .minQuantity(minQty)
-                                .timeInForce(timeInForce)
-                                .receiptTimestampNs(receiptTimestampNs)
-                                .clOrdId(clOrdId)
-                                .pegType(pegType)
-                                .pegOffset(pegOffset)
-                                .pegLimitPrice(pegLimitPrice)
-                                .execInstFlags(execInstFlags);
-                    }
-                };
-
-        // T-0043: resolve `market.session.exec-inst.cancel-replace-policy`,
-        // defaulting to REJECT_ON_CHANGE when absent.
-        ExecInstCancelReplacePolicy policy =
-                ExecInstCancelReplacePolicy.REJECT_ON_CHANGE;
-        if (props.session() != null && props.session().execInst() != null
-                && props.session().execInst().cancelReplacePolicy() != null) {
-            policy = props.session().execInst().cancelReplacePolicy();
-        }
-
-        return new FIXTranslator(
-                instrumentService, membershipService, sessionRegistry,
-                orderContextStore, preTradeValidator, commandFactory, featureSet,
-                policy, rejectCodeMapper);
-    }
 
     /// Per-venue `OrdRejReason` mapper (T-0054 / ADR 021). The
     /// preset comes from `market.session.reject-codes.preset` (one
@@ -425,18 +285,18 @@ public class SessionConfiguration {
     /// @param bestPriceCache   the singleton best-price cache
     /// @param orderContextStore shared order context store
     /// @param sessionDispatcher singleton dispatcher to the matching layer
-    /// @param fixTranslator     FIX translator (used for `buildCancel`)
+    /// @param artioFixTranslator Artio FIX translator (used for `buildCancel`)
     /// @return the wired monitor
     @Bean
     public CinbBestPriceMonitor cinbBestPriceMonitor(
             final BestPriceCache bestPriceCache,
             final OrderContextStore orderContextStore,
             final SessionDispatcher sessionDispatcher,
-            final FIXTranslator fixTranslator) {
+            final ArtioFixTranslator artioFixTranslator) {
         var monitor = new CinbBestPriceMonitor(
                 orderContextStore,
                 (sessionId, instrumentId, orderId) -> sessionDispatcher.dispatch(
-                        fixTranslator.buildCancel(sessionId, instrumentId, orderId)));
+                        artioFixTranslator.buildCancel(sessionId, instrumentId, orderId)));
         bestPriceCache.setListener(monitor);
         return monitor;
     }
@@ -500,19 +360,16 @@ public class SessionConfiguration {
     ///                          `ParticipantSuspensionRegistry`)
     /// @param sessionRegistry session registry
     /// @param orderContextStore order context store
-    /// @param killSwitchNotifier kill switch notifier
     /// @return session admin command handler
     @Bean
     public SessionAdminCommandHandler sessionAdminCommandHandler(
             final MembershipService membershipService,
             final SessionRegistry sessionRegistry,
-            final OrderContextStore orderContextStore,
-            final KillSwitchNotifier killSwitchNotifier) {
+            final OrderContextStore orderContextStore) {
         return new SessionAdminCommandHandler(
                 membershipService,
                 sessionRegistry,
                 orderContextStore,
-                killSwitchNotifier,
                 Collections.synchronizedMap(new HashMap<>()));
     }
 
@@ -1013,7 +870,7 @@ public class SessionConfiguration {
     ///
     /// @param watermark session event-log watermark
     /// @param orderContextStore order context store
-    /// @param executionReportBuilder execution report builder
+    /// @param artioExecutionReportBuilder execution report builder (Artio)
     /// @param duplicateEventFilter duplicate event filter
     /// @param tailerSupplier Chronicle Queue tailer supplier
     /// @param props market properties
@@ -1023,7 +880,7 @@ public class SessionConfiguration {
     public EventLogCatchUpReader eventLogCatchUpReader(
             final SessionEventLogWatermark watermark,
             final OrderContextStore orderContextStore,
-            final ExecutionReportBuilder executionReportBuilder,
+            final ArtioExecutionReportBuilder artioExecutionReportBuilder,
             final DuplicateEventFilter duplicateEventFilter,
             final @Autowired(required = false) EventLogTailerSupplier tailerSupplier,
             final MarketProperties props) {
@@ -1033,7 +890,7 @@ public class SessionConfiguration {
         }
         int shardCount = props.matching() != null ? props.matching().threadCount() : 1;
         return new EventLogCatchUpReader(
-                watermark, orderContextStore, executionReportBuilder,
+                watermark, orderContextStore, artioExecutionReportBuilder,
                 duplicateEventFilter, shardCount, tailerSupplier);
     }
 }

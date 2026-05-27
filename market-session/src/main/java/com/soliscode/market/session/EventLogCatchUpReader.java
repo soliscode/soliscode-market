@@ -38,7 +38,7 @@ public final class EventLogCatchUpReader {
 
     private final SessionEventLogWatermark watermark;
     private final OrderContextStore orderContextStore;
-    private final ExecutionReportBuilder execReportBuilder;
+    private final ArtioExecutionReportBuilder execReportBuilder;
     private final DuplicateEventFilter duplicateEventFilter;
     private final int shardCount;
 
@@ -57,7 +57,7 @@ public final class EventLogCatchUpReader {
     public EventLogCatchUpReader(
             final SessionEventLogWatermark watermarkArg,
             final OrderContextStore orderContextStoreArg,
-            final ExecutionReportBuilder execReportBuilderArg,
+            final ArtioExecutionReportBuilder execReportBuilderArg,
             final DuplicateEventFilter duplicateEventFilterArg,
             final int shardCountArg,
             final EventLogTailerSupplier tailerSupplierArg) {

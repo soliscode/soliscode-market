@@ -102,7 +102,6 @@ public class TestResetService {
     /// @param pendingCancelAllRegistryArg pending cancel-all
     ///     registry
     /// @param matchingTransportArg matching transport
-    /// @param activeSessionsArg active session map
     /// @param depthCacheStoreArg depth cache store
     /// @param marketDataFIXAcceptorArg market data FIX acceptor;
     ///     may be null on topology-C primary processes where the
@@ -116,8 +115,6 @@ public class TestResetService {
     /// @param dailyVolumeStoreArg daily volume store
     /// @param tradePairingCoordinatorArg drop-copy pairing
     ///     coordinator; null when drop copy is disabled
-    /// @param sessionResponsePollerArg session response poller;
-    ///     paused during reset to prevent races
     /// @param killSwitchRegistryArg T-0048: cleared in step 12; always
     ///     present
     /// @param tradingSchedulerArg T-0048: used in step 13 to bounce every

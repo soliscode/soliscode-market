@@ -19,8 +19,6 @@ public final class AdminCommandHandler implements com.soliscode.market.api.Admin
     private static final Logger log = LoggerFactory.getLogger(AdminCommandHandler.class);
 
     private final KillSwitchRegistry killSwitchRegistry;
-    @SuppressWarnings("UnusedVariable") // wired for future async kill-switch notifications
-    private final KillSwitchNotifier killSwitchNotifier;
     private final SessionAdminCommandHandler sessionAdminHandler;
     @SuppressWarnings("UnusedVariable") // wired for future participant lookup on admin commands
     private final SessionRegistry sessionRegistry;
@@ -28,16 +26,13 @@ public final class AdminCommandHandler implements com.soliscode.market.api.Admin
     /// Creates a handler wired to the kill-switch registry and session admin handler.
     ///
     /// @param killSwitchRegistryArg registry for session/firm/account kill switches
-    /// @param killSwitchNotifierArg notifier for async kill-switch events
     /// @param sessionAdminHandlerArg delegate for session-specific admin queries
     /// @param sessionRegistryArg participant lookup for admin commands
     public AdminCommandHandler(
             final KillSwitchRegistry killSwitchRegistryArg,
-            final KillSwitchNotifier killSwitchNotifierArg,
             final SessionAdminCommandHandler sessionAdminHandlerArg,
             final SessionRegistry sessionRegistryArg) {
         this.killSwitchRegistry = killSwitchRegistryArg;
-        this.killSwitchNotifier = killSwitchNotifierArg;
         this.sessionAdminHandler = sessionAdminHandlerArg;
         this.sessionRegistry = sessionRegistryArg;
     }

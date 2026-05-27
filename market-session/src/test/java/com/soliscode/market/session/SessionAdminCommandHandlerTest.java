@@ -26,7 +26,6 @@ class SessionAdminCommandHandlerTest {
     private InMemoryMembershipService membershipService;
     private SessionRegistry sessionRegistry;
     private OrderContextStore orderContextStore;
-    private KillSwitchNotifier killSwitchNotifier;
     private Map<Integer, SessionRateLimitContext> rateLimitContexts;
     private SessionAdminCommandHandler handler;
 
@@ -49,11 +48,10 @@ class SessionAdminCommandHandlerTest {
         sessionRegistry.bindSessionId(2, Objects.requireNonNull(sessionRegistry.get("MARKET", "INFRA")));
 
         orderContextStore = new OrderContextStore();
-        killSwitchNotifier = new KillSwitchNotifier(null);
         rateLimitContexts = new HashMap<>();
         handler = new SessionAdminCommandHandler(
                 membershipService, sessionRegistry, orderContextStore,
-                killSwitchNotifier, rateLimitContexts);
+                rateLimitContexts);
     }
 
     @Test
@@ -146,7 +144,7 @@ class SessionAdminCommandHandlerTest {
         };
         SessionAdminCommandHandler brokenHandler = new SessionAdminCommandHandler(
                 broken, sessionRegistry, orderContextStore,
-                killSwitchNotifier, rateLimitContexts);
+                rateLimitContexts);
 
         AdminResponse resp = brokenHandler.handle(
                 command(AdminCommandType.QUERY_ALL_SESSIONS.wireValue(), 0, 0, 99L));

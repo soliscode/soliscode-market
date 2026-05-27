@@ -40,10 +40,10 @@ class AdminCommandHandlerTest {
 
         sessionAdminHandler = new SessionAdminCommandHandler(
                 membershipService, sessionRegistry, new OrderContextStore(),
-                new KillSwitchNotifier(null), new HashMap<>());
+                new HashMap<>());
 
         handler = new AdminCommandHandler(
-                killSwitchRegistry, new KillSwitchNotifier(null), sessionAdminHandler, sessionRegistry);
+                killSwitchRegistry, sessionAdminHandler, sessionRegistry);
     }
 
     @Test
