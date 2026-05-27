@@ -1075,17 +1075,27 @@ updated: 2026-05-22
 id: T-0131
 feature: none (cross-cutting infrastructure)
 component: C-SESSION, C-APP, C-TEST
-tags: artio, fix-engine, migration, session, performance, cleanup, gate, adr-024, t-0123-sub-5
+tags: artio, fix-engine, migration, session, admin, performance, cleanup, gate, adr-024, t-0123-sub-5
 blocked-by: [T-0129, T-0130]
 created: 2026-05-22
-updated: 2026-05-22
+updated: 2026-05-27
 
 **Origin.** Fifth and final sub-task of the T-0123 decomposition. Closes the migration contract: performance gates, the zero-QFJ scan across all five session-layer modules, and the ADR sunset. Closure of this task mechanically closes the T-0123 umbrella; T-0124 (QFJ dependency removal) then unblocks.
+
+**T-0129 hand-off (2026-05-27).** T-0129 retired the **order-entry/session-layer** QFJ coexistence shim (commits `0480e09`, `e37be0e`, `29dfc03`): the QFJ acceptor cluster + the three QFJ data-layer beans (`FIXTranslator`, `ExecutionReportBuilder`, `KillSwitchNotifier`) are deleted and `market-app` + the OE/DropCopy/RFQ session runtime carry no `quickfix.*`. **What remains on the source surface for this task's zero-QFJ scan (concrete, identified during T-0129):**
+1. **Admin-FIX Artio acceptor-engine wiring (the big one).** `market-admin`'s standalone `AdminApplication` still runs the QFJ `AdminFIXAcceptor` → `AdminFIXHandler` → `OrderMassActionReportBuilder`. `ArtioAdminHandler` (the handler) + admin artiogen builders already exist (T-0129 slice 4a, `ArtioAdminHandlerTest` 26/26) but are **unwired** — there is no Artio `FixEngine`/`FixLibrary`/acceptor bound to the admin port. Stand up the admin Artio engine (mirror `SessionArtioLibraryConfiguration`'s OE pattern), wire `ArtioAdminHandler`, migrate `AdminApplication` off the QFJ acceptor, then delete `AdminFIXAcceptor` / `AdminFIXHandler` / `OrderMassActionReportBuilder` + their tests (`AdminFIXHandlerTest`, `OrderMassActionReportBuilderTest`).
+2. **DropCopy dedicated engine** — same deferral class as admin (T-0129 ran DC on the OE/relay path; a dedicated DC Artio engine for standalone deployments was deferred here).
+3. **MD-dialect `QfjMdRequestView`** (+ its test) and **`CancelOnDisconnectHandler`'s lone `quickfix.SessionID`** — the last `quickfix.*` in `market-session/src/main`. The MD-layer migration is a separate track; either fold `QfjMdRequestView` into the MD-migration work or replace `SessionID` with the venue's composite-key string. Until then `market-session` keeps the QFJ dep.
+4. **Test-message construction** — the kept `ArtioFixTranslator*Test` classes build input FIX via QFJ then feed bytes to the Artio decoder (`ArtioFixTranslatorTestSupport`); plus `FixTestClient`/`MarketDataTestClient`. Decide per `test-support-coexistence.md` whether these move to Artio-native construction or the QFJ dep stays test-scoped.
+
+The actual `quickfix` **jar** removal from the POMs is T-0124 (runs after this task's zero-source-scan is green).
 
 **Scope**
 
 - Run `BrokerPathLatencyIT` against the Artio-migrated OE hot path; verify p99 inbound-to-outbound improves or holds vs. T-0037 QFJ baseline. If regression, stop-and-report (do not mark this gate green silently).
 - Run `HotPathAllocationProfilingIT`; verify no allocation regression.
+- **Wire the admin-FIX (and DropCopy) Artio acceptor engine** and migrate `AdminApplication` off the QFJ `AdminFIXAcceptor`; delete `AdminFIXAcceptor` / `AdminFIXHandler` / `OrderMassActionReportBuilder` + tests (see the T-0129 hand-off note above for the full picture — `ArtioAdminHandler` is built and tested, only the engine wiring is missing).
+- Resolve the residual `market-session` `quickfix.*` (MD-dialect `QfjMdRequestView`, `CancelOnDisconnectHandler` `SessionID`, and the `ArtioFixTranslator*Test` QFJ message-construction) per the hand-off note.
 - Final QFJ deletion sweep: any classes / fields / config keys marked for deletion in T-0129's "deletion candidates" list get deleted here. `grep -r "quickfix" market-{session,admin,app,test-support,system-tests}/src` returns no matches.
 - Mark ADR-024 as superseded by ADR 032, pointing at this task as the closure record. (Distinct from T-0124's pom-level sunset.)
 - Full reactor `mvn install` + `mvn test` green across all 18 modules.
@@ -1094,6 +1104,8 @@ updated: 2026-05-22
 
 - [ ] `BrokerPathLatencyIT` p99 OE hot path improves or holds vs T-0037 QFJ baseline.
 - [ ] `HotPathAllocationProfilingIT` no regression.
+- [ ] Admin-FIX path runs on an Artio acceptor engine via `ArtioAdminHandler`; `AdminFIXAcceptor`/`AdminFIXHandler`/`OrderMassActionReportBuilder` + tests deleted.
+- [ ] Residual `market-session` `quickfix.*` (`QfjMdRequestView`, `CancelOnDisconnectHandler` `SessionID`, `ArtioFixTranslator*Test` construction) resolved or moved to the MD-migration track.
 - [ ] Zero `quickfix.*` references in `market-session`, `market-admin`, `market-app`, `market-test-support`, `market-system-tests`.
 - [ ] ADR-024 marked superseded (in-content; pom-level QFJ removal happens in T-0124).
 - [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules.
