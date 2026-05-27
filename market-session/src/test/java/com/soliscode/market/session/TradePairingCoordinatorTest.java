@@ -39,8 +39,8 @@ class TradePairingCoordinatorTest {
         coordinator = new TradePairingCoordinator(store, dispatcher);
 
         // Register one drop-copy session for each firm so fan-out has a target.
-        dispatcher.register(Mockito.mock(Session.class), FIRM_A);
-        dispatcher.register(Mockito.mock(Session.class), FIRM_B);
+        dispatcher.register("FIX.4.4:MARKET->DC-A", Mockito.mock(Session.class), FIRM_A);
+        dispatcher.register("FIX.4.4:MARKET->DC-B", Mockito.mock(Session.class), FIRM_B);
     }
 
     @Test

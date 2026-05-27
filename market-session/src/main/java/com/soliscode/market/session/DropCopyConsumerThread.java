@@ -56,20 +56,45 @@ public final class DropCopyConsumerThread implements Runnable {
         while (running) {
             boolean anyPolled = false;
             for (DropCopySessionState dc : dispatcher.allSessions()) {
-                DropCopyTradeRecord record = dc.queue().poll();
-                if (record != null) {
-                    try {
-                        TradeCaptureReportEncoder encoder = builder.build(record);
-                        long pos = dc.session().trySend(encoder);
-                        if (pos < 0L) {
-                            LOG.warn("Artio backpressure on TradeCaptureReport rc={} session={}",
-                                    pos, dc.session().compositeKey());
-                        }
-                    } catch (RuntimeException e) {
-                        LOG.warn("Error sending TradeCaptureReport to session={}",
-                                dc.session().compositeKey(), e);
-                    }
+                // Disconnected (transient drop, awaiting reconnect): leave the
+                // record queued so it is replayed once the client rebinds
+                // (AC-DC-06). Never trySend on a stale/recycled session.
+                if (!dc.connected()) {
+                    continue;
+                }
+                // Peek, not poll: only remove the record once it has actually
+                // been sent. On Artio backpressure (or a disconnect racing the
+                // connected flag) trySend returns a negative position and we
+                // retain the record to retry — the store-and-replay behaviour
+                // the drop-copy reconnect test relies on.
+                DropCopyTradeRecord record = dc.queue().peek();
+                if (record == null) {
+                    continue;
+                }
+                final TradeCaptureReportEncoder encoder;
+                try {
+                    encoder = builder.build(record);
+                } catch (RuntimeException e) {
+                    // Unbuildable record: drop it so it cannot wedge the queue.
+                    dc.queue().poll();
                     anyPolled = true;
+                    LOG.warn("Dropping unbuildable TradeCaptureReport firmId={}", dc.firmId(), e);
+                    continue;
+                }
+                final long pos;
+                try {
+                    pos = dc.session().trySend(encoder);
+                } catch (RuntimeException e) {
+                    LOG.warn("Error sending TradeCaptureReport firmId={} — will retry",
+                            dc.firmId(), e);
+                    continue;
+                }
+                if (pos >= 0L) {
+                    dc.queue().poll();
+                    anyPolled = true;
+                } else {
+                    LOG.warn("Artio backpressure on TradeCaptureReport rc={} firmId={} — will retry",
+                            pos, dc.firmId());
                 }
             }
             if (!anyPolled) {

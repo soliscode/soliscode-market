@@ -19,6 +19,7 @@ import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.DailyVolumeStore;
+import com.soliscode.market.session.DropCopyDispatcher;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.PendingCancelAllRegistry;
@@ -75,6 +76,10 @@ public class TestResetService {
     private final DailyVolumeStore dailyVolumeStore;
     private final @Nullable TradePairingCoordinator
             tradePairingCoordinator;
+    /// T-0129 slice 4c2m — cleared on reset so drop-copy subscriptions (which
+    /// are now retained across transient disconnects) do not leak between
+    /// system-test methods sharing one Spring context.
+    private final @Nullable DropCopyDispatcher dropCopyDispatcher;
     private final @Nullable SessionResponsePoller
             sessionResponsePoller;
     /// T-0129 — the live Artio outbound poller (replaces the QFJ
@@ -140,6 +145,8 @@ public class TestResetService {
             final DailyVolumeStore dailyVolumeStoreArg,
             final @Nullable TradePairingCoordinator
                     tradePairingCoordinatorArg,
+            final @Nullable DropCopyDispatcher
+                    dropCopyDispatcherArg,
             final @Nullable SessionResponsePoller
                     sessionResponsePollerArg,
             final @Nullable ArtioOutboundEventPoller
@@ -158,6 +165,7 @@ public class TestResetService {
         this.positionStore = positionStoreArg;
         this.dailyVolumeStore = dailyVolumeStoreArg;
         this.tradePairingCoordinator = tradePairingCoordinatorArg;
+        this.dropCopyDispatcher = dropCopyDispatcherArg;
         this.sessionResponsePoller = sessionResponsePollerArg;
         this.artioOutboundEventPoller = artioOutboundEventPollerArg;
         this.killSwitchRegistry = killSwitchRegistryArg;
@@ -204,9 +212,12 @@ public class TestResetService {
             handler.resetState();
         }
 
-        // 5. Reset trade pairing coordinator
+        // 5. Reset trade pairing coordinator + drop-copy subscriptions
         if (tradePairingCoordinator != null) {
             tradePairingCoordinator.reset();
+        }
+        if (dropCopyDispatcher != null) {
+            dropCopyDispatcher.reset();
         }
 
         // 6. Send RESET to matching engine and wait

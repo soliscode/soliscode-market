@@ -427,51 +427,39 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         String senderCompId = ck.localCompId();
         String targetCompId = ck.remoteCompId();
 
-        // Skip re-registration if the session is already tracked (sequence
-        // reset path — onSessionStart fires after onSessionAcquired had
-        // already registered).
-        if (compositeKeyByArtioId.containsKey(session.id())) {
-            return;
-        }
-
-        // Recovery gate.
-        if (!recoveryComplete.get()) {
-            LOG.warn("Rejecting logon — recovery not complete: {}", compositeKey);
-            session.logoutAndDisconnect();
-            return;
-        }
-        // Quiescence gate.
-        if (quiescenceWaiting) {
-            LOG.warn("Rejecting logon — planned maintenance: {}", compositeKey);
-            session.logoutAndDisconnect();
-            return;
-        }
-        // Pending CancelAll gate.
-        if (pendingCancelAllRegistry.contains(senderCompId, targetCompId)) {
-            LOG.warn("Rejecting logon — pending CancelAll: {}", compositeKey);
-            session.logoutAndDisconnect();
-            return;
-        }
-
         SessionRegistry.SessionInfo info = sessionRegistry.get(senderCompId, targetCompId);
         if (info == null) {
             LOG.warn("Unknown participant on logon: {}", compositeKey);
             return;
         }
 
-        // Drop-copy sessions register with the DC dispatcher and don't
-        // participate in order-entry state tracking. T-0129 slice 4c2g —
-        // registers the live Artio Session directly; the downstream
-        // DropCopyConsumerThread reads the Session reference to call
-        // Session.trySend(TradeCaptureReportEncoder).
+        // Drop-copy sessions live on a separate Artio engine whose
+        // session.id() space overlaps order-entry's. Classify by composite
+        // key and handle them BEFORE the order-entry session.id() dedup below
+        // — an id collision with a live OE session would otherwise silently
+        // skip DC registration (T-0129 slice 4c2m). No dedup is needed here:
+        // the dispatcher rebinds the subscription on reconnect (preserving its
+        // buffered queue). The logon gates still apply.
         if (info.sessionType() == SessionRegistry.SessionType.DROP_COPY) {
+            if (rejectLogonGate(session, compositeKey, senderCompId, targetCompId)) {
+                return;
+            }
             if (dropCopyDispatcher != null) {
-                dropCopyDispatcher.register(session, info.firmId());
+                dropCopyDispatcher.register(compositeKey, session, info.firmId());
                 dropCopySessions.put(compositeKey, session);
                 LOG.info("Drop-copy session registered: {} firmId={}", compositeKey, info.firmId());
             } else {
                 LOG.warn("Drop-copy session acquired but no DropCopyDispatcher wired: {}", compositeKey);
             }
+            return;
+        }
+
+        // Order-entry: skip re-registration on the sequence-reset re-fire
+        // (onSessionStart fires after onSessionAcquired had already registered).
+        if (compositeKeyByArtioId.containsKey(session.id())) {
+            return;
+        }
+        if (rejectLogonGate(session, compositeKey, senderCompId, targetCompId)) {
             return;
         }
 
@@ -503,6 +491,36 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         LOG.info("Session logged on: {} intSessionId={}", compositeKey, intSessionId);
     }
 
+    /// Applies the logon-time admission gates (recovery / planned maintenance /
+    /// pending CancelAll). Returns `true` — having already logged the session
+    /// out — when the logon must be rejected. Shared by the order-entry and
+    /// drop-copy registration paths so both honour the same gates.
+    ///
+    /// @param session the connecting session
+    /// @param compositeKey the human-readable composite-key string for logs
+    /// @param senderCompId the acceptor-side (local) CompID
+    /// @param targetCompId the client-side (remote) CompID
+    /// @return `true` if the logon was rejected (and the session logged out)
+    private boolean rejectLogonGate(final Session session, final String compositeKey,
+                                    final String senderCompId, final String targetCompId) {
+        if (!recoveryComplete.get()) {
+            LOG.warn("Rejecting logon — recovery not complete: {}", compositeKey);
+            session.logoutAndDisconnect();
+            return true;
+        }
+        if (quiescenceWaiting) {
+            LOG.warn("Rejecting logon — planned maintenance: {}", compositeKey);
+            session.logoutAndDisconnect();
+            return true;
+        }
+        if (pendingCancelAllRegistry.contains(senderCompId, targetCompId)) {
+            LOG.warn("Rejecting logon — pending CancelAll: {}", compositeKey);
+            session.logoutAndDisconnect();
+            return true;
+        }
+        return false;
+    }
+
     // --- SessionHandler ---
 
     @Override
@@ -516,19 +534,44 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
 
     @Override
     public Action onDisconnect(final int libraryId, final Session session, final DisconnectReason reason) {
-        String compositeKey = compositeKeyByArtioId.remove(session.id());
-        if (compositeKey == null) {
-            // Was a drop-copy session or never-fully-acquired. Unregister
-            // from the DC dispatcher if it was a DC session we tracked.
-            CompositeKey ck = session.compositeKey();
-            String dcKey = "FIX.4.4:" + ck.localCompId() + "->" + ck.remoteCompId();
-            Session dcSession = dropCopySessions.remove(dcKey);
-            if (dcSession != null && dropCopyDispatcher != null) {
-                SessionRegistry.SessionInfo dcInfo = sessionRegistry.get(ck.localCompId(), ck.remoteCompId());
-                int firmId = dcInfo != null ? dcInfo.firmId() : 0;
-                dropCopyDispatcher.unregister(dcSession, firmId);
-                LOG.info("Drop-copy session unregistered: {} firmId={}", dcKey, firmId);
+        CompositeKey ck = session.compositeKey();
+        String compositeKey = "FIX.4.4:" + ck.localCompId() + "->" + ck.remoteCompId();
+
+        // Drop-copy sessions are classified by composite key (they live on a
+        // separate Artio engine whose session.id() space overlaps order-entry's,
+        // so id-keyed lookup would misclassify on a collision). On a transient
+        // TCP drop the client auto-reconnects with preserved sequence numbers,
+        // so we RETAIN the subscription and its buffered queue — reports for
+        // trades that occur while it is offline accumulate and flush on
+        // reconnect (AC-DC-06). On a clean logout, shutdown or auth failure we
+        // tear it down. T-0129 slice 4c2m.
+        Session trackedDc = dropCopySessions.get(compositeKey);
+        if (trackedDc != null) {
+            // Guard against a stale disconnect: when the same composite key has
+            // already reconnected on a newer Session (auto-reconnect, or a
+            // fresh logon in the next test method sharing this context), a
+            // late onDisconnect for the superseded Session must NOT tear down
+            // the live subscription. T-0129 slice 4c2m.
+            if (trackedDc != session) {
+                LOG.info("Ignoring stale drop-copy disconnect ({}) for superseded session: {}",
+                        reason, compositeKey);
+                return Action.CONTINUE;
             }
+            if (dropCopyDispatcher != null) {
+                if (isTransientDisconnect(reason)) {
+                    dropCopyDispatcher.markDisconnected(compositeKey);
+                    LOG.info("Drop-copy session retained (transient {}): {}", reason, compositeKey);
+                } else {
+                    dropCopyDispatcher.remove(compositeKey);
+                    dropCopySessions.remove(compositeKey);
+                    LOG.info("Drop-copy session unregistered ({}): {}", reason, compositeKey);
+                }
+            }
+            return Action.CONTINUE;
+        }
+
+        if (compositeKeyByArtioId.remove(session.id()) == null) {
+            // Never-fully-acquired order-entry session; nothing to clean up.
             return Action.CONTINUE;
         }
         sessionByCompositeKey.remove(compositeKey);
@@ -543,14 +586,12 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             if (displacedSessions.remove(compositeKey)) {
                 LOG.info("Skipping cancel-on-disconnect for displaced session {}", compositeKey);
             } else {
-                CompositeKey codKey = session.compositeKey();
                 cancelOnDisconnectHandler.onDisconnect(
-                        intSessionId, codKey.localCompId(), codKey.remoteCompId());
+                        intSessionId, ck.localCompId(), ck.remoteCompId());
             }
         }
 
         // Remove dealer mapping if present.
-        CompositeKey ck = session.compositeKey();
         Integer dealerId = dealerCompIdToId.get(ck.remoteCompId());
         if (dealerId != null) {
             sessionByIntId.remove(dealerId);
@@ -558,6 +599,19 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
 
         LOG.info("Session disconnected: {} reason={}", compositeKey, reason);
         return Action.CONTINUE;
+    }
+
+    /// Whether a drop-copy disconnect is transient (peer expected to
+    /// auto-reconnect with preserved sequence numbers) rather than permanent.
+    /// Transient drops retain the subscription so buffered reports replay on
+    /// reconnect; everything else (clean logout, engine/library shutdown,
+    /// auth/config failure) tears it down.
+    ///
+    /// @param reason Artio's disconnect reason
+    /// @return `true` for an abrupt drop the client will reconnect from
+    private static boolean isTransientDisconnect(final DisconnectReason reason) {
+        return reason == DisconnectReason.REMOTE_DISCONNECT
+                || reason == DisconnectReason.FIX_HEARTBEAT_TIMEOUT;
     }
 
     @Override
