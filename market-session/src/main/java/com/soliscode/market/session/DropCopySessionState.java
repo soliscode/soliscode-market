@@ -51,23 +51,23 @@ public final class DropCopySessionState {
         this.queue = queueArg;
     }
 
-    /// @return the currently bound Artio session (only valid to send on when
-    ///         [#connected] is `true`)
+    /// {@return the currently bound Artio session} Only valid to send on when
+    /// [#connected] is `true`.
     public Session session() {
         return session;
     }
 
-    /// @return the firm this subscription belongs to
+    /// {@return the firm this subscription belongs to}
     public int firmId() {
         return firmId;
     }
 
-    /// @return the pending-report queue (preserved across reconnects)
+    /// {@return the pending-report queue} Preserved across reconnects.
     public MpscArrayQueue<DropCopyTradeRecord> queue() {
         return queue;
     }
 
-    /// @return `true` when the bound session is live and sendable
+    /// {@return `true` when the bound session is live and sendable}
     public boolean connected() {
         return connected;
     }

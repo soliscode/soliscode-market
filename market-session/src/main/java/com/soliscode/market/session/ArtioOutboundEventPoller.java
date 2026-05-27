@@ -18,7 +18,7 @@ import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 
 import uk.co.real_logic.artio.session.Session;
 
-/// Artio sibling of [SessionResponsePoller]. T-0129 slice 4c2b.
+/// Artio replacement for the former QFJ `SessionResponsePoller`. T-0129 slice 4c2b.
 ///
 /// Background daemon thread that drains [MatchingEvent] responses from the
 /// shared outbound transport, builds [ExecutionReportEncoder] via
@@ -26,8 +26,8 @@ import uk.co.real_logic.artio.session.Session;
 /// originating Artio [Session] resolved via
 /// [ArtioMarketAcceptor#idToSessionMap].
 ///
-/// **Why a sibling.** The QFJ-side [SessionResponsePoller] looks up
-/// per-session [SessionHandler] instances in an `activeSessions` map and
+/// **Why a sibling.** The former QFJ-side `SessionResponsePoller` looked up
+/// per-session `SessionHandler` instances in an `activeSessions` map and
 /// calls `handler.processExecReport(event)` which builds + sends per-handler.
 /// Artio has no per-session handler — there is one singleton
 /// [ArtioMarketAcceptor] that handles every inbound. So this poller takes on

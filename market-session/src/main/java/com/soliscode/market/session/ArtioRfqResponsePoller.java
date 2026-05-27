@@ -17,7 +17,7 @@ import com.soliscode.market.session.artiogen.builder.QuoteStatusReportEncoder;
 
 import uk.co.real_logic.artio.session.Session;
 
-/// Artio sibling of [RfqResponsePoller]. T-0129 Slice 3 — drains the
+/// Artio replacement for the former QFJ `RfqResponsePoller`. T-0129 Slice 3 — drains the
 /// shared RFQ outbound queue and delivers FIX messages to Artio
 /// `Session` instances via [Session#trySend].
 ///
@@ -26,7 +26,7 @@ import uk.co.real_logic.artio.session.Session;
 /// reference returned by Artio's `SessionAcquireHandler`. The owner is
 /// the [ArtioMarketAcceptor]; this poller reads but does not mutate.
 ///
-/// **Field-set divergence from QFJ.** The QFJ-side [RfqResponsePoller]
+/// **Field-set divergence from QFJ.** The former QFJ-side `RfqResponsePoller`
 /// writes `Symbol (55)`, `OrderQty (38)`, `LastPx (31)`, `LastQty (32)`,
 /// and `Side (54)` onto `QuoteStatusReport (35=AI)` via
 /// `Message.setField`/`setDouble`/`setString` — bypassing the FIX 4.4

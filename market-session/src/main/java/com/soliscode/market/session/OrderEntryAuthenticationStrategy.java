@@ -6,7 +6,7 @@ import org.slf4j.LoggerFactory;
 import uk.co.real_logic.artio.decoder.AbstractLogonDecoder;
 import uk.co.real_logic.artio.validation.AuthenticationStrategy;
 
-/// Artio sibling of [ForceLogoutIoFilter]. T-0129 Slice 3 — runs
+/// Artio replacement for the former QFJ `ForceLogoutIoFilter`. T-0129 Slice 3 — runs
 /// synchronously in the engine's poll thread during Logon decode and
 /// authenticates inbound Logons against [PasswordAuthenticator].
 /// Returns `true` to accept the session, `false` to reject (Artio then
