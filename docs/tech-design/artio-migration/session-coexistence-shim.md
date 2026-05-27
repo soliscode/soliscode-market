@@ -1,5 +1,24 @@
 # Session-layer coexistence shim — T-0128 → T-0129 strategy
 
+> **STATUS — RETIRED for the order-entry/session layer (2026-05-27, T-0129).**
+> The big-bang per-layer switch described here is executed for order entry. The
+> QFJ session-acceptor cluster (`MarketAcceptor`, `SessionHandler`,
+> `OrderEntryFIXAcceptor`, `DropCopyFIXAcceptor`, `SecurityStatusBroadcaster`,
+> `SecurityStatusRequestHandler`, `ForceLogoutIoFilter`, `RfqResponsePoller`,
+> `SessionResponsePoller`, `MembershipAcceptorSessionProvider`,
+> `TradeCaptureReportBuilder`, `OrderMassCancelReportBuilder`) and the three
+> QFJ data-layer beans (`FIXTranslator`, `ExecutionReportBuilder`,
+> `KillSwitchNotifier`) are **deleted** (commits `0480e09`, `e37be0e`);
+> `market-app` and the OE session runtime are Artio-only.
+>
+> **Intentionally still QFJ (out of T-0129 scope):** the admin-FIX path
+> (`market-admin` `AdminApplication` → `AdminFIXAcceptor`/`AdminFIXHandler`;
+> `ArtioAdminHandler` is built but unwired — its Artio acceptor engine is
+> **T-0131**), the MD-dialect `QfjMdRequestView` and the QFJ test clients
+> (`FixTestClient`, `MarketDataTestClient`). The `quickfix` Maven dependency
+> therefore remains on `market-session` (MD-dialect + Artio-translator test
+> message construction) and `market-admin` (admin FIX) until those follow-ons land.
+
 **Origin:** T-0127, the design pass that lets T-0128 (pure-data layer) land without disturbing T-0129's big-bang acceptor switch. Records the chosen coexistence shape, the seam location, the bean-wiring impact, and the T-0129 exit criteria.
 
 **Sibling doc:** [test-support-coexistence.md](test-support-coexistence.md) — `FixTestClient` rewire strategy.
