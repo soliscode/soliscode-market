@@ -47,6 +47,8 @@ public final class ArtioNewOrderSingleBuilder {
     private char timeInForce = '0'; // Day
     private @Nullable LocalDateTime transactTime;
     private @Nullable String execInst;
+    private @Nullable String account;
+    private int minQty = -1;
 
     private ArtioNewOrderSingleBuilder() { }
 
@@ -163,6 +165,26 @@ public final class ArtioNewOrderSingleBuilder {
         return this;
     }
 
+    /// Sets the `Account` (tag 1) — used by self-match-prevention and
+    /// account-keyed routing rules.
+    ///
+    /// @param value the account identifier
+    /// @return this builder for chaining
+    public ArtioNewOrderSingleBuilder account(final String value) {
+        this.account = value;
+        return this;
+    }
+
+    /// Sets the `MinQty` (tag 110) — minimum fill quantity per execution. A
+    /// negative value (the default) leaves the tag unset on the wire.
+    ///
+    /// @param value the minimum fill quantity
+    /// @return this builder for chaining
+    public ArtioNewOrderSingleBuilder minQty(final int value) {
+        this.minQty = value;
+        return this;
+    }
+
     /// Builds the Artio `NewOrderSingleEncoder` ready for
     /// `Session.trySend(Encoder)`. Numeric fields are encoded via the
     /// `(mantissa, scale)` overload so `BigDecimal` precision survives intact.
@@ -186,6 +208,12 @@ public final class ArtioNewOrderSingleBuilder {
         }
         if (execInst != null) {
             nos.execInst(execInst);
+        }
+        if (account != null) {
+            nos.account(account);
+        }
+        if (minQty >= 0) {
+            nos.minQty(minQty, 0);
         }
 
         final LocalDateTime tt = transactTime != null

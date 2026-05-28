@@ -22,6 +22,7 @@ public final class FixTags {
     public static final int CL_ORD_ID                = 11;
     public static final int CUM_QTY                  = 14;
     public static final int EXEC_INST                = 18;
+    public static final int EXEC_REF_ID              = 19;
     public static final int EXEC_TYPE                = 150;
     public static final int HANDL_INST               = 21;
     public static final int LAST_PX                  = 31;
@@ -55,6 +56,7 @@ public final class FixTags {
     public static final int TEXT                     = 58;
     public static final int TIME_IN_FORCE            = 59;
     public static final int TOTAL_AFFECTED_ORDERS    = 533;
+    public static final int TRADE_REPORT_ID          = 571;
 
     private FixTags() { }
 }
