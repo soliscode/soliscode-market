@@ -191,6 +191,15 @@ market:
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA
+      # T-0131 MD-client Artio sibling — Artio MarketData test client
+      # runs alongside the QFJ MDCLIENT1 during the per-test migration
+      # period. QFJ's process-global session registry forbids two
+      # initiators on the same SenderCompID/MARKET pair, so the Artio
+      # sibling uses ARTIOMDCLIENT1.
+      - target-comp-id: ARTIOMDCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
 
   session:
     store-type: MEMORY

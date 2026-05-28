@@ -12,16 +12,16 @@ import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
-import quickfix.Message;
-
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
 
 /// System test: book depth snapshot reflects resting orders, updates after cancel.
 ///
-/// T-0131 wave-3 migration — order entry becomes Artio-native; the MD
-/// subscription / snapshot path stays on the QFJ `marketDataClient`
-/// since the MD-client Artio sibling is its own foundation piece.
+/// T-0131 MD-client pilot — first system-test class fully migrated off
+/// the QFJ `marketDataClient` onto `artioMarketDataClient`. Validates
+/// `ArtioMarketDataTestClient.subscribe`, `awaitSnapshotWith`, and the
+/// `FixViewMarketDataSnapshotAssert` overload (which dispatches via
+/// `MarketAssertions.assertThatSnapshot(FixView)`).
 class MarketDataDepthSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -32,7 +32,7 @@ class MarketDataDepthSystemTest extends TopologyASystemTest {
     void snapshotUpdatesAfterOrderRests() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        marketDataClient.subscribe("AAPL");
+        artioMarketDataClient.subscribe("AAPL");
 
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId)
@@ -46,7 +46,7 @@ class MarketDataDepthSystemTest extends TopologyASystemTest {
         FixView ack = artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
         assertThat(ack).isNew().hasClOrdId(clOrdId);
 
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
         assertThatSnapshot(snapshot)
                 .hasSymbol("AAPL")
                 .hasBidLevels(1)
@@ -62,7 +62,7 @@ class MarketDataDepthSystemTest extends TopologyASystemTest {
         String id2 = UUID.randomUUID().toString().substring(0, 8);
         String id3 = UUID.randomUUID().toString().substring(0, 8);
 
-        marketDataClient.subscribe("AAPL");
+        artioMarketDataClient.subscribe("AAPL");
 
         // Submit three buy limit orders at different prices
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -80,7 +80,7 @@ class MarketDataDepthSystemTest extends TopologyASystemTest {
                 .quantity("150").price("99").build(), id3);
         artioOrderEntryClient.awaitExecReport(id3, TIMEOUT);
 
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 3, 0, TIMEOUT);
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 3, 0, TIMEOUT);
         assertThatSnapshot(snapshot)
                 .hasSymbol("AAPL")
                 .hasBidLevels(3)
@@ -96,7 +96,7 @@ class MarketDataDepthSystemTest extends TopologyASystemTest {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
         String cancelId = UUID.randomUUID().toString().substring(0, 8);
 
-        marketDataClient.subscribe("AAPL");
+        artioMarketDataClient.subscribe("AAPL");
 
         // Submit a resting buy
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -105,7 +105,7 @@ class MarketDataDepthSystemTest extends TopologyASystemTest {
         artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
 
         // Confirm it appears in the snapshot
-        marketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
+        artioMarketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
 
         // Cancel the order
         artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
@@ -113,7 +113,7 @@ class MarketDataDepthSystemTest extends TopologyASystemTest {
         artioOrderEntryClient.awaitExecReportWithType(cancelId, '4', TIMEOUT);
 
         // Snapshot should now show an empty book
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 0, 0, TIMEOUT);
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 0, 0, TIMEOUT);
         assertThatSnapshot(snapshot).hasSymbol("AAPL").hasEmptyBook();
     }
 
@@ -126,7 +126,7 @@ class MarketDataDepthSystemTest extends TopologyASystemTest {
         String buyId = UUID.randomUUID().toString().substring(0, 8);
         String sellId = UUID.randomUUID().toString().substring(0, 8);
 
-        marketDataClient.subscribe("AAPL");
+        artioMarketDataClient.subscribe("AAPL");
 
         // ARTIOCLIENT1 posts a resting buy at 99
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -140,7 +140,7 @@ class MarketDataDepthSystemTest extends TopologyASystemTest {
                 .quantity("100").price("101").build(), sellId);
         client2.awaitExecReport(sellId, TIMEOUT);
 
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 1, 1, TIMEOUT);
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 1, 1, TIMEOUT);
         assertThatSnapshot(snapshot)
                 .hasSymbol("AAPL")
                 .hasBidLevels(1)
@@ -158,7 +158,7 @@ class MarketDataDepthSystemTest extends TopologyASystemTest {
         String id3 = UUID.randomUUID().toString().substring(0, 8);
         String cancelId = UUID.randomUUID().toString().substring(0, 8);
 
-        marketDataClient.subscribe("AAPL");
+        artioMarketDataClient.subscribe("AAPL");
 
         // Submit three sell orders at ascending prices
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -177,7 +177,7 @@ class MarketDataDepthSystemTest extends TopologyASystemTest {
         artioOrderEntryClient.awaitExecReport(id3, TIMEOUT);
 
         // Confirm 3 ask levels present
-        marketDataClient.awaitSnapshotWith("AAPL", 0, 3, TIMEOUT);
+        artioMarketDataClient.awaitSnapshotWith("AAPL", 0, 3, TIMEOUT);
 
         // Cancel the middle order (@ 102)
         artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
@@ -185,7 +185,7 @@ class MarketDataDepthSystemTest extends TopologyASystemTest {
         artioOrderEntryClient.awaitExecReportWithType(cancelId, '4', TIMEOUT);
 
         // Snapshot should show 2 ask levels: 101 and 103
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 0, 2, TIMEOUT);
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 0, 2, TIMEOUT);
         assertThatSnapshot(snapshot)
                 .hasSymbol("AAPL")
                 .hasAskLevels(2)

@@ -18,6 +18,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.ArtioMarketDataTestClient;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
 
 import io.aeron.driver.MediaDriver;
@@ -58,6 +59,12 @@ public abstract class TopologyASystemTest {
     /// (configured in `application-topology-a.yml` Firm Alpha) to avoid
     /// QFJ's process-global session-registry collision with `CLIENT1`.
     protected ArtioFixTestClient artioOrderEntryClient;
+
+    /// T-0131 MD-client foundation — Artio sibling of [#marketDataClient],
+    /// runs alongside the QFJ MD client during the per-test migration
+    /// period. Identity `ARTIOMDCLIENT1/MARKET` (configured in
+    /// `application-topology-a.yml` infrastructure sessions list).
+    protected ArtioMarketDataTestClient artioMarketDataClient;
 
     /// T-0129 slice 4c2h — venue acceptor used to wait for the Artio
     /// side's `onSessionAcquired` callback to complete before tests
@@ -109,6 +116,10 @@ public abstract class TopologyASystemTest {
         /// in topology-a Firm Alpha) so it coexists with the QFJ-side
         /// CLIENT1 during the per-test migration period.
         static volatile @Nullable ArtioFixTestClient artioOrderEntryClient;
+        /// T-0131 MD-client foundation — Artio sibling of
+        /// `marketDataClient`. Identity `ARTIOMDCLIENT1/MARKET` (configured
+        /// in topology-a infrastructure sessions list).
+        static volatile @Nullable ArtioMarketDataTestClient artioMarketDataClient;
         static volatile boolean initialized = false;
 
         static synchronized void ensureStarted(final Environment env,
@@ -146,6 +157,18 @@ public abstract class TopologyASystemTest {
             artioClient.start();
             artioOrderEntryClient = artioClient;
 
+            // T-0131 MD-client foundation: bring up the Artio MD sibling on
+            // the same MD port, identity ARTIOMDCLIENT1. The MD engine uses
+            // Artio default stream IDs (1/2) per
+            // `ArtioInfrastructureConfiguration.artioFixEngine`, so no
+            // libraryStreamIds override is needed.
+            ArtioMarketDataTestClient artioMdClient = new ArtioMarketDataTestClient(
+                    "localhost", mdPort, "ARTIOMDCLIENT1", "MARKET",
+                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            artioMdClient.start();
+            artioMarketDataClient = artioMdClient;
+
             initialized = true;
         }
     }
@@ -175,6 +198,7 @@ public abstract class TopologyASystemTest {
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
         this.artioOrderEntryClient = Objects.requireNonNull(SharedClients.artioOrderEntryClient);
+        this.artioMarketDataClient = Objects.requireNonNull(SharedClients.artioMarketDataClient);
 
         // Reset all matching and session state between test methods
         if (testResetService != null) {
@@ -183,6 +207,7 @@ public abstract class TopologyASystemTest {
         orderEntryClient.clearCaptured();
         marketDataClient.clearCaptured();
         artioOrderEntryClient.clearCaptured();
+        artioMarketDataClient.clearCaptured();
     }
 
     /// Creates an additional order entry client for multi-session tests.
