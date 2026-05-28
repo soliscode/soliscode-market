@@ -293,6 +293,39 @@ public final class ArtioFixTestClient implements SessionHandler {
         }
     }
 
+    /// Artio-native outbound: publishes the encoder directly via
+    /// `Session.trySend(Encoder)` and registers a correlation queue for the
+    /// supplied `clOrdId` so tests can [#awaitExecReport(String, Duration)]. The
+    /// outbound half of T-0131's test-harness migration off `quickfix.*`;
+    /// callers build the encoder via [ArtioNewOrderSingleBuilder] (and
+    /// siblings) instead of the QFJ message builders.
+    ///
+    /// @param encoder Artio encoder ready to send (typically the result of
+    ///                a `*Builder.build()` call)
+    /// @param clOrdId the `ClOrdID` set on the encoder; used to register the
+    ///                correlation queue tests await on
+    public void send(final uk.co.real_logic.artio.builder.Encoder encoder, final String clOrdId) {
+        messageQueues.computeIfAbsent(clOrdId, k -> new LinkedBlockingQueue<>());
+        sendEncoderInternal(encoder);
+    }
+
+    /// Artio-native outbound without correlation-queue registration — for
+    /// encoders that carry no `ClOrdID` (e.g. session-level admin messages).
+    ///
+    /// @param encoder Artio encoder ready to send
+    public void send(final uk.co.real_logic.artio.builder.Encoder encoder) {
+        sendEncoderInternal(encoder);
+    }
+
+    private void sendEncoderInternal(final uk.co.real_logic.artio.builder.Encoder encoder) {
+        final Session s = sessionOrThrow();
+        final long sendResult = s.trySend(encoder);
+        if (sendResult < 0) {
+            throw new IllegalStateException(
+                    "Session.trySend(encoder) returned " + sendResult);
+        }
+    }
+
     /// Sends a FIX `TestRequest (35=1)` with the given `testReqId`.
     /// Captures the send timestamp for [#testRequestSendTimeNs] / the
     /// matching heartbeat-arrival tap.

@@ -2,6 +2,7 @@ package com.soliscode.market.test.assertion;
 
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.test.driver.InProcessMatchingDriver;
+import com.soliscode.market.test.fix.FixView;
 
 import quickfix.Message;
 
@@ -25,6 +26,17 @@ public final class MarketAssertions {
     /// @return a new assertion instance
     public static ExecutionReportAssert assertThat(final Message execReport) {
         return new ExecutionReportAssert(execReport);
+    }
+
+    /// Creates an assertion for an ExecutionReport captured as a [FixView] —
+    /// the Artio-side overload used by tests migrated off `quickfix.Message`
+    /// onto `ArtioFixTestClient.awaitExecReport` (T-0131 test-harness
+    /// migration). Behaviour matches the `Message`-taking overload tag-for-tag.
+    ///
+    /// @param execReport the FIX ExecutionReport captured as a view
+    /// @return a new assertion instance
+    public static FixViewExecutionReportAssert assertThat(final FixView execReport) {
+        return new FixViewExecutionReportAssert(execReport);
     }
 
     /// Creates an assertion for a MarketDataSnapshotFullRefresh FIX message.

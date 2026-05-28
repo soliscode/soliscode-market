@@ -14,7 +14,6 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.Transport;
 
-import quickfix.SessionID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -65,10 +64,6 @@ class CancelOnDisconnectHandlerTest {
         orderContextStore.put(new MutableOrderContext(immutable, "AAPL", null));
     }
 
-    private SessionID fixSessionId() {
-        return new SessionID("FIX.4.4", "SENDER", "TARGET");
-    }
-
     // AC-COD-01: CoD=true with open orders dispatches CancelAll
     @Test
     void should_dispatchCancelAll_when_codEnabledAndOpenOrders() {
@@ -77,7 +72,7 @@ class CancelOnDisconnectHandlerTest {
         addOpenOrder(2L, 42);
         addOpenOrder(3L, 42);
 
-        handler.onDisconnect(42, fixSessionId());
+        handler.onDisconnect(42, "SENDER", "TARGET");
 
         assertThat(dispatchedCommands).hasSize(1);
         assertThat(dispatchedCommands.get(0).commandType()).isEqualTo(CommandType.CANCEL_ALL.wireValue());
@@ -92,7 +87,7 @@ class CancelOnDisconnectHandlerTest {
         addOpenOrder(2L, 42);
         addOpenOrder(3L, 42);
 
-        handler.onDisconnect(42, fixSessionId());
+        handler.onDisconnect(42, "SENDER", "TARGET");
 
         assertThat(pendingCancelAllRegistry.contains("SENDER", "TARGET")).isTrue();
         assertThat(pendingCancelAllRegistry.containsSessionId(42)).isTrue();
@@ -104,7 +99,7 @@ class CancelOnDisconnectHandlerTest {
         registerSession(false);
         addOpenOrder(1L, 42);
 
-        handler.onDisconnect(42, fixSessionId());
+        handler.onDisconnect(42, "SENDER", "TARGET");
 
         assertThat(dispatchedCommands).isEmpty();
     }
@@ -114,7 +109,7 @@ class CancelOnDisconnectHandlerTest {
         registerSession(false);
         addOpenOrder(1L, 42);
 
-        handler.onDisconnect(42, fixSessionId());
+        handler.onDisconnect(42, "SENDER", "TARGET");
 
         assertThat(pendingCancelAllRegistry.contains("SENDER", "TARGET")).isFalse();
     }
@@ -124,7 +119,7 @@ class CancelOnDisconnectHandlerTest {
     void should_notDispatch_when_noOpenOrders() {
         registerSession(true);
 
-        handler.onDisconnect(42, fixSessionId());
+        handler.onDisconnect(42, "SENDER", "TARGET");
 
         assertThat(dispatchedCommands).isEmpty();
         assertThat(pendingCancelAllRegistry.contains("SENDER", "TARGET")).isFalse();
@@ -139,7 +134,7 @@ class CancelOnDisconnectHandlerTest {
         MutableOrderContext ctx = Objects.requireNonNull(orderContextStore.get(1L));
         ctx.addFill(100L, 10000L);
 
-        handler.onDisconnect(42, fixSessionId());
+        handler.onDisconnect(42, "SENDER", "TARGET");
 
         assertThat(dispatchedCommands).hasSize(1);
         assertThat(pendingCancelAllRegistry.contains("SENDER", "TARGET")).isTrue();
@@ -149,19 +144,18 @@ class CancelOnDisconnectHandlerTest {
     @Test
     void should_handleCancelOnDisconnect_for_sessionWithoutAnyOrders() {
         registerSession(true);
-        handler.onDisconnect(42, fixSessionId());
+        handler.onDisconnect(42, "SENDER", "TARGET");
         assertThat(dispatchedCommands).isEmpty();
     }
 
     // Unknown session (no participant info)
     @Test
     void should_noOp_when_sessionInfoNotFound() {
-        handler.onDisconnect(42, fixSessionId());
+        handler.onDisconnect(42, "SENDER", "TARGET");
         assertThat(dispatchedCommands).isEmpty();
     }
 
-    // Artio overload: senderCompId / targetCompId form mirrors the
-    // SessionID-taking overload byte-for-byte.
+    // senderCompId / targetCompId form (the sole onDisconnect overload).
     @Test
     void artioOverload_dispatchesCancelAll_when_codEnabledAndOpenOrders() {
         registerSession(true);
