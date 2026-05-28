@@ -128,6 +128,16 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: false
           session-type: DROP_COPY
+        # T-0131 DC-port Artio sibling — Artio drop-copy clients run
+        # alongside the QFJ DCCLIENT* during the bridge period.
+        - target-comp-id: ARTIODCCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          session-type: DROP_COPY
+        - target-comp-id: ARTIODCCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          session-type: DROP_COPY
     - name: "Firm Beta"
       id: 2
       sessions:
@@ -173,6 +183,9 @@ market:
           cancel-on-disconnect: true
           allowed-instruments: "*"
         - target-comp-id: DCCLIENT3
+          heartbeat-interval: 30
+          session-type: DROP_COPY
+        - target-comp-id: ARTIODCCLIENT3
           heartbeat-interval: 30
           session-type: DROP_COPY
 

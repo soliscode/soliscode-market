@@ -47,6 +47,11 @@ public abstract class TopologyASystemTest {
     private static final int OE_INBOUND_STREAM_ID  = 13;
     private static final int OE_OUTBOUND_STREAM_ID = 14;
 
+    /// Session-layer DC engine stream IDs — `SessionArtioLibraryConfiguration
+    /// .DC_INBOUND_STREAM_ID` / `DC_OUTBOUND_STREAM_ID` (T-0129 slice 4c2f).
+    private static final int DC_INBOUND_STREAM_ID  = 15;
+    private static final int DC_OUTBOUND_STREAM_ID = 16;
+
     /// The shared order entry FIX test client.
     protected FixTestClient orderEntryClient;
 
@@ -293,6 +298,30 @@ public abstract class TopologyASystemTest {
                 senderCompId, "MARKET");
         client.start();
         waitForVenueSessionRegistered("MARKET", senderCompId);
+        return client;
+    }
+
+    /// T-0131 DC-port Artio sibling — Artio analogue of [#dropCopyClient].
+    /// Connects an [ArtioFixTestClient] to the venue's DC engine using the
+    /// engine's pinned stream IDs (15/16, per `SessionArtioLibraryConfiguration
+    /// .DC_INBOUND_STREAM_ID`/`DC_OUTBOUND_STREAM_ID`). The spawned client is
+    /// tracked alongside the OE-side additional Artio clients and stopped
+    /// on `@AfterEach`.
+    ///
+    /// @param senderCompId the SenderCompID (must match a configured
+    ///                      DROP_COPY session, e.g. `ARTIODCCLIENT1`)
+    /// @return a started [ArtioFixTestClient] connected to the DC port
+    protected ArtioFixTestClient additionalArtioDropCopyClient(final String senderCompId) {
+        MediaDriver driver = Objects.requireNonNull(autowiredMediaDriver,
+                "MediaDriver must be available; market.artio.enabled=true required");
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", SharedPorts.DC_PORT, senderCompId, "MARKET",
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                driver.aeronDirectoryName());
+        client.libraryStreamIds(DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID);
+        client.start();
+        waitForVenueSessionRegistered("MARKET", senderCompId);
+        additionalArtioClients.add(client);
         return client;
     }
 
