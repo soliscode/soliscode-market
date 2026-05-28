@@ -1,6 +1,6 @@
 # Decision 024 — Defer QuickFIX/J → Artio migration pending T-0037 profiling
 
-**Status: SUPERSEDED 2026-05-21 by [ADR 032 — Artio migration](032-artio-migration.md).**
+**Status: SUPERSEDED 2026-05-21 by [ADR 032 — Artio migration](032-artio-migration.md). Migration executed via T-0129 (session-layer Spring flip + QFJ coexistence-shim retirement) and T-0131 (production zero-`import quickfix` across the five session-layer modules) — see the *Migration closure (2026-05-28)* section at the end of this file for the executed-state record.**
 
 This ADR is preserved as historical record. The "deferred" decision held from 2026-05-11 through 2026-05-21; the HA-topology re-open trigger (originally promoted to a first-class trigger on 2026-05-12) fired on 2026-05-21 with a committed warm-standby requirement, and the latency tail anchor in `performance-targets.md §4.5` (binary-venue 50–200 µs p99) reinforced the case. See the "Update — 2026-05-21" section at the end of this file and ADR 032 for the migration plan.
 
@@ -266,3 +266,36 @@ The pre-tuning Topology C measurement was 22.173 ms p99 snapshot-rtt; applying `
 - **In-flight regressions exposed during T-0126 are fixed.** T-0121 Wave 4b shipped two pre-existing master breakages (`matchingEventBroker` bean override, missing Artio MD configs in `MarketDataRelayApplication.@Import`) that broke both relay-shape system tests on master. Both fixed in T-0126's branch (commits `206de5c` + `9dff63a`) before any perf number was captured. These regressions should have been caught by T-0121's gates; the "all three topologies" perf-test policy now documented in `build-and-test.md §9` is the durable fix so the next perf-driven decision can't miss the same path.
 
 Following sections (HA-topology axis, scope analysis, etc.) carry forward into ADR 032's planning unchanged.
+
+---
+
+## Migration closure (2026-05-28)
+
+The "why-we-migrate" reasoning above and the "how-we-migrate" plan in ADR 032 have been executed for the order-entry / session layer. This section is the executed-state record this ADR's status line points at.
+
+### Executed work
+
+**T-0129 — session-layer Spring flip + QFJ coexistence-shim retirement** (merged to master in commit `f5c1bc6` on 2026-05-27).
+- Spring flip of the OE / DropCopy / RFQ session layer from QuickFIX/J to Artio (slice 4a → 4c, branch `T-0129-slice-4-spring-flip`).
+- DropCopy session-identity rework: separate-engine `Session.id()` collision resolved + retain-through-reconnect lifecycle (`DropCopySessionState` → mutable holder; `DropCopyDispatcher` keyed on composite key; `DropCopyConsumerThread` peek-then-poll). TopologyA DropCopy stably 6/6.
+- Full retirement of the OE-layer QFJ coexistence shim across two cleanup commits: deleted the orphaned QFJ acceptor cluster (`MarketAcceptor`, `SessionHandler`, `OrderEntryFIXAcceptor`, `DropCopyFIXAcceptor`, `SecurityStatus{Broadcaster,RequestHandler}`, `ForceLogoutIoFilter`, `RfqResponsePoller`, `SessionResponsePoller`, `MembershipAcceptorSessionProvider`, `TradeCaptureReportBuilder`, `OrderMassCancelReportBuilder`) and migrated the three still-wired data-layer beans (`FIXTranslator` → `ArtioFixTranslator`, `ExecutionReportBuilder` → `ArtioExecutionReportBuilder`, `KillSwitchNotifier` removed as vestigial).
+- System-test full-suite at the project default (`forkCount=2 reuseForks=true`): **452/481 (94 %)** passing. The 29 residual failures all pass in true isolation — irreducible test-time contention from concurrent Artio stacks across cached Spring contexts. Structural levers measured and exhausted (forkCount sweep, `spring.test.context.cache.maxSize`, SHARED MediaDriver, PollIdle parking). Documented as accepted; the production code is correct.
+
+**T-0131 — production zero-`import quickfix`** (branch `T-0131-zero-qfj-admin-artio`, ongoing — three commits this section covers).
+- `market-session/src/main`: removed the dead `CancelOnDisconnectHandler.onDisconnect(int, SessionID)` overload (the Artio acceptor uses the `(int, sender, target)` overload); deleted the orphaned `dialect/QfjMdRequestView` adapter.
+- `market-admin/src/main`: discovered the QFJ admin-FIX path was already orphaned at the Spring-bean level (no `@Bean` for `AdminApplication`/`AdminFIXAcceptor`/`AdminFIXHandler` anywhere in production); deleted the cluster + the two tests that exercised it. `ArtioAdminHandler` (26 / 26) remains as the per-session handler.
+- Result: **`import quickfix` count in `market-{app,session,admin}/src/main` = 0**. The clean `mvn install` reactor build is green across all 18 modules with 0 Checkstyle violations and ErrorProne + NullAway clean.
+
+### Residual `quickfix.*` (intentionally retained)
+
+- **Test harness** — `market-test-support` 12 + `market-system-tests` 109 files on the QFJ `FixTestClient` / `MarketDataTestClient`. These are QFJ *clients* driving the Artio *server* over the wire; the cross-implementation coverage they provide is valuable in its own right. Migration to Artio-native test clients is tracked under T-0131's harness sub-acceptance.
+- **Artio admin acceptor-engine wiring** — `ArtioAdminHandler` is built and tested but not yet bound to an Artio admin `FixEngine`/`FixLibrary`. The QFJ admin acceptor was never wired in production either, so there is no regression; the work is a follow-on inside T-0131 once an admin FIX deployment is committed.
+- **`quickfix` Maven dependency** — stays on `market-session`, `market-admin`, `market-test-support` until the items above clear and until **T-0124** (the dedicated dependency-removal task) runs.
+
+### Migration verdict against the three re-open triggers from this ADR
+
+1. **Latency** — production targets relay-shape (Topology B / C). Post-tuning Artio meets `p99 < 5 ms` on both relay-shape topologies (3.767 ms B-Relay, 3.906 ms C — measurements in this ADR's appendix). T-0131's perf-gate run against the T-0037 QFJ baseline is the closing artefact.
+2. **Operational scale** — not the binding trigger today; the Library/Engine split and Aeron transport remove the thread-per-session wall and the `Session.send` lock contention that would have hit at scale.
+3. **HA topology** — the trigger that fired. The Artio Library/Engine split + Aeron Archive (T-0123 line) is what enables warm-standby with sub-second RTO; the T-0130 HA-topology smoke test is the closure artefact for that axis.
+
+The ADR is closed for the **session layer**. The MD-layer QFJ surface (the test-client MD path and the `QfjMd*` dialect class deleted in T-0131) was always a separate track and isn't governed by this ADR.
