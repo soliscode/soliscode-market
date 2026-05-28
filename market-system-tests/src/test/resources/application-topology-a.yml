@@ -111,6 +111,15 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 test-harness migration (2/2): identity for the Artio
+        # sibling client run alongside the QFJ CLIENT1 during the
+        # bridge period. QFJ's process-global session registry
+        # disallows two initiators on the same SenderCompID/MARKET
+        # pair, so the Artio client uses ARTIOCLIENT1.
+        - target-comp-id: ARTIOCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
         - target-comp-id: DCCLIENT1
           heartbeat-interval: 30
           cancel-on-disconnect: false
@@ -126,10 +135,18 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        - target-comp-id: ARTIOCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
     - name: "Firm Epsilon"
       id: 5
       sessions:
         - target-comp-id: CLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: ARTIOCLIENT3
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"

@@ -92,6 +92,13 @@ public final class ArtioFixTestClient implements SessionHandler {
     @SuppressWarnings("UnusedVariable")
     private final int heartbeatIntervalSeconds;
     private final @Nullable String aeronDirectory;
+    /// Aeron stream ID for the library → engine direction. The session-layer
+    /// OE Artio engine pins this to 13 (T-0129 slice 4c2b — disambiguation
+    /// from the MD engine on the same MediaDriver); leave at the Artio
+    /// default for engines that don't override.
+    private int inboundLibraryStream = -1;
+    /// Aeron stream ID for the engine → library direction (OE engine: 14).
+    private int outboundLibraryStream = -1;
 
     // Inbound correlation + capture
     private final ConcurrentHashMap<String, LinkedBlockingQueue<FixView>> messageQueues =
@@ -152,6 +159,20 @@ public final class ArtioFixTestClient implements SessionHandler {
         this.aeronDirectory = aeronDirectoryArg;
     }
 
+    /// Overrides the Aeron stream IDs the embedded `FixLibrary` uses to
+    /// connect to its peer `FixEngine`. Required when the engine binds to
+    /// non-default stream IDs — e.g. the session-layer OE engine pins to
+    /// `inbound=13`/`outbound=14` (T-0129 slice 4c2b) so multiple `FixEngine`s
+    /// on the same MediaDriver don't cross-talk. Must be called before
+    /// [#start]; passing `-1` for either argument keeps the Artio default.
+    ///
+    /// @param inboundArg  inbound stream ID (library → engine); `-1` for default
+    /// @param outboundArg outbound stream ID (engine → library); `-1` for default
+    public void libraryStreamIds(final int inboundArg, final int outboundArg) {
+        this.inboundLibraryStream = inboundArg;
+        this.outboundLibraryStream = outboundArg;
+    }
+
     // --- Lifecycle ---
 
     /// Boots the `FixLibrary` and initiates a FIX session. Blocks up
@@ -164,10 +185,23 @@ public final class ArtioFixTestClient implements SessionHandler {
         if (aeronDirectory != null) {
             cfg.aeronContext().aeronDirectoryName(aeronDirectory);
         }
+        if (inboundLibraryStream != -1) {
+            cfg.inboundLibraryStream(inboundLibraryStream);
+        }
+        if (outboundLibraryStream != -1) {
+            cfg.outboundLibraryStream(outboundLibraryStream);
+        }
 
         FixLibrary lib = FixLibrary.connect(cfg);
         this.library = lib;
         startPollThread(lib);
+
+        // Artio: the library must complete its handshake with the engine
+        // (driven by the poll thread) before `initiate()` will succeed.
+        // Without this wait, the Reply errors fast with
+        // `FixGatewayException: Not connected to the Gateway`. Pattern
+        // mirrors `MdArtioLibrarySmokeTest.awaitLibraryConnected`.
+        awaitLibraryConnected(lib, Duration.ofSeconds(10));
 
         SessionConfiguration sessionCfg = SessionConfiguration.builder()
                 .address(host, port)
@@ -773,6 +807,17 @@ public final class ArtioFixTestClient implements SessionHandler {
                 Thread.currentThread().interrupt();
             }
             pollThread = null;
+        }
+    }
+
+    private static void awaitLibraryConnected(final FixLibrary lib, final Duration timeout) {
+        long deadlineNs = System.nanoTime() + timeout.toNanos();
+        while (!lib.isConnected() && System.nanoTime() < deadlineNs) {
+            LockSupport.parkNanos(1_000_000L);
+        }
+        if (!lib.isConnected()) {
+            throw new IllegalStateException(
+                    "FixLibrary did not connect to the engine within " + timeout);
         }
     }
 
