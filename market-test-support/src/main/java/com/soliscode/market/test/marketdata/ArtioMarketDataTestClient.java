@@ -2,7 +2,9 @@ package com.soliscode.market.test.marketdata;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -89,6 +91,16 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<FixView> allMessages = new CopyOnWriteArrayList<>();
     private final BlockingQueue<FixView> rejectQueue = new LinkedBlockingQueue<>();
+    /// Symbols this client currently believes it has open subscriptions for.
+    /// The bridge tracks subscription state per `(session, instrumentId)` and
+    /// makes a second `subscribe` for the same pair a no-op (no fresh initial
+    /// snapshot). Because the test client lives for the full JVM run
+    /// (SharedClients pattern), `onSessionDisconnectArtio` — which would
+    /// normally drop these on logout — never fires between tests. So we
+    /// auto-unsubscribe in [#clearCaptured] to give each `@BeforeEach` a
+    /// clean slate. Guarded by `this` since subscribe/unsubscribe also bump
+    /// `reqIdCounter` which is not thread-safe.
+    private final Set<String> activeSubscriptions = new HashSet<>();
 
     // Latency taps (T-0073 / T-0097)
     private final ConcurrentHashMap<String, Long> subscribeSendNanos = new ConcurrentHashMap<>();
@@ -197,10 +209,13 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     ///
     /// @param symbol the instrument symbol to subscribe to
     public void subscribe(final String symbol) {
-        snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
-        String reqId = "MDREQ-" + (++reqIdCounter);
-        subscribeSendNanos.putIfAbsent(reqId, System.nanoTime());
-        sendMarketDataRequest(reqId, symbol, '1' /* SNAPSHOT_UPDATES */, 0 /* FULL_REFRESH */);
+        synchronized (this) {
+            snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
+            String reqId = "MDREQ-" + (++reqIdCounter);
+            subscribeSendNanos.putIfAbsent(reqId, System.nanoTime());
+            sendMarketDataRequest(reqId, symbol, '1' /* SNAPSHOT_UPDATES */, 0 /* FULL_REFRESH */);
+            activeSubscriptions.add(symbol);
+        }
     }
 
     /// Variant that returns the generated `MDReqID` so latency-tap perf
@@ -213,13 +228,16 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
     /// Subscribe for incremental refreshes (`MDUpdateType=1`).
     public void subscribeIncremental(final String symbol) {
-        snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
-        incrementalQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
-        String reqId = "MDREQ-INC-" + (++reqIdCounter);
-        incrementalReqIdToSymbol.put(reqId, symbol);
-        subscribeSendNanos.putIfAbsent(reqId, System.nanoTime());
-        sendMarketDataRequest(reqId, symbol,
-                '1' /* SNAPSHOT_UPDATES */, 1 /* INCREMENTAL_REFRESH */);
+        synchronized (this) {
+            snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
+            incrementalQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
+            String reqId = "MDREQ-INC-" + (++reqIdCounter);
+            incrementalReqIdToSymbol.put(reqId, symbol);
+            subscribeSendNanos.putIfAbsent(reqId, System.nanoTime());
+            sendMarketDataRequest(reqId, symbol,
+                    '1' /* SNAPSHOT_UPDATES */, 1 /* INCREMENTAL_REFRESH */);
+            activeSubscriptions.add(symbol);
+        }
     }
 
     public String subscribeIncrementalAndReturnReqId(final String symbol) {
@@ -231,8 +249,11 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// Sends a `MarketDataRequest (35=V)` with
     /// `SubscriptionRequestType=2 (DISABLE_PREVIOUS_SNAPSHOT_UPDATE_REQUEST)`.
     public void unsubscribe(final String symbol) {
-        String reqId = "MDREQ-UNSUB-" + (++reqIdCounter);
-        sendMarketDataRequest(reqId, symbol, '2' /* DISABLE_PREVIOUS */, -1 /* unused */);
+        synchronized (this) {
+            String reqId = "MDREQ-UNSUB-" + (++reqIdCounter);
+            sendMarketDataRequest(reqId, symbol, '2' /* DISABLE_PREVIOUS */, -1 /* unused */);
+            activeSubscriptions.remove(symbol);
+        }
     }
 
     private void sendMarketDataRequest(final String reqId, final String symbol,
@@ -413,6 +434,51 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     }
 
     public void clearCaptured() {
+        // Unsubscribe everything we believe is open so the bridge's
+        // per-(session,instrumentId) registry releases the slot and the
+        // next `subscribe` triggers a fresh initial snapshot. Without this
+        // the bridge treats a repeat subscribe as a no-op (the test client
+        // session stays connected for the JVM run, so the disconnect-time
+        // cleanup never fires between tests).
+        //
+        // The bridge processes the 35=V on the library poll thread, which
+        // is asynchronous to this call. Wait briefly so a subsequent
+        // `subscribe` from the same test method does not race past the
+        // unsubscribe — otherwise the bridge sees the new subscribe before
+        // the old subscription is dropped, treats it as a duplicate, and
+        // the test misses both the initial snapshot AND every
+        // BookChanged-driven update that follows.
+        boolean anyUnsubscribed = false;
+        synchronized (this) {
+            Session s = session;
+            if (s != null && !activeSubscriptions.isEmpty()) {
+                for (String symbol : activeSubscriptions) {
+                    try {
+                        String reqId = "MDREQ-UNSUB-" + (++reqIdCounter);
+                        sendMarketDataRequest(reqId, symbol,
+                                '2' /* DISABLE_PREVIOUS */, -1 /* unused */);
+                        anyUnsubscribed = true;
+                    } catch (RuntimeException e) {
+                        // Best-effort — leave the symbol in the set so we
+                        // try again on the next clearCaptured call.
+                        LOG.warn("clearCaptured unsubscribe for {} failed: {}",
+                                symbol, e.toString());
+                    }
+                }
+                activeSubscriptions.clear();
+            }
+        }
+        if (anyUnsubscribed) {
+            // Empirically tuned: 50ms covers the wire round-trip plus the
+            // bridge's library-poll-thread drain plus the matching-thread
+            // CoW publish cycle in the common case. Higher values (200ms)
+            // were measured to make things WORSE because each test in the
+            // suite pays the cost — driving overall CPU/scheduling
+            // contention up. The pause is best-effort; tests that
+            // subscribe + immediately await snapshots already absorb
+            // remaining slack via the 20s `awaitSnapshotWith` deadline.
+            LockSupport.parkNanos(Duration.ofMillis(50L).toNanos());
+        }
         allMessages.clear();
         snapshotQueues.values().forEach(BlockingQueue::clear);
         incrementalQueues.values().forEach(BlockingQueue::clear);
