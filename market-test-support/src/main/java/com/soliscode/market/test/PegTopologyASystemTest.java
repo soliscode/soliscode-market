@@ -1,8 +1,11 @@
 package com.soliscode.market.test;
 
+import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,8 +16,13 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.ArtioMarketDataTestClient;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
+
+import io.aeron.driver.MediaDriver;
 
 /// JUnit 5 abstract base class for system tests that exercise peg order support
 /// (Feature 025).
@@ -24,9 +32,10 @@ import com.soliscode.market.test.marketdata.MarketDataTestClient;
 /// {@code @DirtiesContext(AFTER_CLASS)} to free QFJ's static session registry
 /// between test classes.
 ///
-/// The {@code topology-a-peg} profile enables peg orders
-/// ({@code market.matching.peg.enabled=true}), sets {@code offset-mode=ANY_OFFSET},
-/// and uses the ACCEPT_AND_HOLD unavailable-reference action.
+/// T-0131 variant-base wave: brings up Artio siblings of both clients
+/// (`ARTIOPEGCLIENT1`/`ARTIOMDPEGCLIENT1`) alongside the QFJ pair so
+/// per-test migrations can opt in via the new `artioOrderEntryClient`
+/// and `artioMarketDataClient` fields.
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.NONE,
     classes = com.soliscode.market.app.MarketApplication.class
@@ -36,11 +45,33 @@ import com.soliscode.market.test.marketdata.MarketDataTestClient;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 public abstract class PegTopologyASystemTest {
 
+    /// Session-layer OE engine inbound stream ID — see T-0129 slice 4c2b.
+    /// Test libraries must match the engine's stream IDs to connect over IPC.
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
+
     /// The shared order entry FIX test client for peg tests.
     protected FixTestClient orderEntryClient;
 
     /// The shared market data FIX test client for peg tests.
     protected MarketDataTestClient marketDataClient;
+
+    /// T-0131 — Artio sibling of [#orderEntryClient]. Identity
+    /// `ARTIOPEGCLIENT1/PEGMARKET`.
+    protected ArtioFixTestClient artioOrderEntryClient;
+
+    /// T-0131 — Artio sibling of [#marketDataClient]. Identity
+    /// `ARTIOMDPEGCLIENT1/PEGMARKET`.
+    protected ArtioMarketDataTestClient artioMarketDataClient;
+
+    @Autowired(required = false)
+    private @Nullable ArtioMarketAcceptor artioMarketAcceptor;
+
+    @Autowired(required = false)
+    private @Nullable MediaDriver autowiredMediaDriver;
+
+    private final CopyOnWriteArrayList<ArtioFixTestClient> additionalArtioClients =
+            new CopyOnWriteArrayList<>();
 
     /// Creates a PegTopologyASystemTest.
     protected PegTopologyASystemTest() {}
@@ -67,10 +98,13 @@ public abstract class PegTopologyASystemTest {
     private static final class SharedClients {
         static volatile @Nullable FixTestClient orderEntryClient;
         static volatile @Nullable MarketDataTestClient marketDataClient;
-        static volatile boolean initialized = false;
+        static volatile @Nullable ArtioFixTestClient artioOrderEntryClient;
+        static volatile @Nullable ArtioMarketDataTestClient artioMarketDataClient;
+        static volatile boolean initialized;
 
         static synchronized void ensureStarted(final Environment env,
-                final com.soliscode.market.session.MarketStateManager marketStateManager) {
+                final com.soliscode.market.session.MarketStateManager marketStateManager,
+                final MediaDriver mediaDriver) {
             if (initialized) {
                 return;
             }
@@ -89,6 +123,21 @@ public abstract class PegTopologyASystemTest {
                     "MDPEGCLIENT1", "PEGMARKET");
             marketDataClient.start();
 
+            ArtioFixTestClient artioOe = new ArtioFixTestClient(
+                    "localhost", oePort, "ARTIOPEGCLIENT1", "PEGMARKET",
+                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            artioOe.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+            artioOe.start();
+            artioOrderEntryClient = artioOe;
+
+            ArtioMarketDataTestClient artioMd = new ArtioMarketDataTestClient(
+                    "localhost", mdPort, "ARTIOMDPEGCLIENT1", "PEGMARKET",
+                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            artioMd.start();
+            artioMarketDataClient = artioMd;
+
             initialized = true;
         }
     }
@@ -103,17 +152,22 @@ public abstract class PegTopologyASystemTest {
     void ensureClients(
             final @Autowired Environment env,
             final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
+            final @Autowired MediaDriver mediaDriver,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
-        SharedClients.ensureStarted(env, marketStateManager);
+        SharedClients.ensureStarted(env, marketStateManager, mediaDriver);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
+        this.artioOrderEntryClient = Objects.requireNonNull(SharedClients.artioOrderEntryClient);
+        this.artioMarketDataClient = Objects.requireNonNull(SharedClients.artioMarketDataClient);
 
         if (testResetService != null) {
             testResetService.resetAll();
         }
         orderEntryClient.clearCaptured();
         marketDataClient.clearCaptured();
+        artioOrderEntryClient.clearCaptured();
+        artioMarketDataClient.clearCaptured();
     }
 
     /// Creates an additional order entry client for multi-session peg tests.
@@ -126,5 +180,52 @@ public abstract class PegTopologyASystemTest {
                 senderCompId, "PEGMARKET");
         client.start();
         return client;
+    }
+
+    /// T-0131 — Artio sibling of [#additionalOrderEntryClient]. Spawned
+    /// clients are tracked and stopped on `@AfterEach`.
+    protected ArtioFixTestClient additionalArtioOrderEntryClient(final String senderCompId) {
+        MediaDriver driver = Objects.requireNonNull(autowiredMediaDriver,
+                "MediaDriver must be available; market.artio.enabled=true required");
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", SharedPorts.oePort(), senderCompId, "PEGMARKET",
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                driver.aeronDirectoryName());
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+        client.start();
+        waitForVenueSessionRegistered("PEGMARKET", senderCompId);
+        additionalArtioClients.add(client);
+        return client;
+    }
+
+    @AfterEach
+    void stopAdditionalArtioClients() {
+        for (ArtioFixTestClient client : additionalArtioClients) {
+            try {
+                client.stop();
+            } catch (RuntimeException e) {
+                // Best-effort teardown.
+            }
+        }
+        additionalArtioClients.clear();
+    }
+
+    private void waitForVenueSessionRegistered(final String senderCompId, final String targetCompId) {
+        if (artioMarketAcceptor == null) {
+            return;
+        }
+        Duration timeout = Duration.ofSeconds(5);
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (artioMarketAcceptor.isSessionRegistered(senderCompId, targetCompId)) {
+                return;
+            }
+            try {
+                Thread.sleep(5L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 }
