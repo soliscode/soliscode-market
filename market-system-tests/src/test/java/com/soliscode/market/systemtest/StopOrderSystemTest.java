@@ -13,8 +13,6 @@ import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
-import quickfix.Message;
-
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
 
@@ -23,8 +21,8 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSna
 /// Covers stop-limit order acceptance (held in stop list, not visible in book)
 /// and stop order triggering when the last trade price crosses the stop price.
 ///
-/// T-0131 wave-5 migration — Artio-native; MD assertions stay on QFJ
-/// `marketDataClient`.
+/// T-0131 wave-5 migration — Artio-native; MD-client wave migrated the
+/// snapshot path onto `artioMarketDataClient`.
 class StopOrderSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -32,7 +30,7 @@ class StopOrderSystemTest extends TopologyASystemTest {
     @BeforeEach
     void resetState() {
         artioOrderEntryClient.clearCaptured();
-        marketDataClient.clearCaptured();
+        artioMarketDataClient.clearCaptured();
     }
 
     /// ST-045: A stop-limit buy order is accepted with ExecType=New but does not
@@ -43,7 +41,7 @@ class StopOrderSystemTest extends TopologyASystemTest {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
 
         // Subscribe to market data for AAPL
-        marketDataClient.subscribe("AAPL");
+        artioMarketDataClient.subscribe("AAPL");
 
         // Submit a stop-limit buy: OrdType='4' (StopLimit), StopPx=101, Price=101
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -77,7 +75,7 @@ class StopOrderSystemTest extends TopologyASystemTest {
         artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
         // Await a snapshot that has the sell but no bid (stop order should not be in book)
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 0, 1, TIMEOUT);
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 0, 1, TIMEOUT);
 
         assertThatSnapshot(snapshot)
                 .hasSymbol("AAPL")

@@ -19,8 +19,6 @@ import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
-import quickfix.Message;
-
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -44,7 +42,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// T-0131 wave-4 migration — Artio-native; firm lookups now key on
 /// `ARTIOCLIENT1`/`ARTIOCLIENT2` (same firm IDs 1 / 2 as the QFJ
-/// `CLIENT1`/`CLIENT2`).
+/// `CLIENT1`/`CLIENT2`). MD-side migrated onto `artioMarketDataClient`
+/// in the T-0131 MD-client wave.
 class KillSwitchSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -123,8 +122,8 @@ class KillSwitchSystemTest extends TopologyASystemTest {
                 .quantity("50").price("68").build(), id2);
         client2.awaitExecReport(id2, TIMEOUT);
 
-        marketDataClient.subscribe("AAPL");
-        marketDataClient.awaitSnapshotWith("AAPL", 3, 0, TIMEOUT);
+        artioMarketDataClient.subscribe("AAPL");
+        artioMarketDataClient.awaitSnapshotWith("AAPL", 3, 0, TIMEOUT);
 
         /// Fire the matching-layer cancel cascade for ARTIOCLIENT1's firm.
         int firmId = firmIdFor("ARTIOCLIENT1");
@@ -143,7 +142,7 @@ class KillSwitchSystemTest extends TopologyASystemTest {
                 .quantity("75").price("67").build(), id2b);
         client2.awaitExecReport(id2b, TIMEOUT);
 
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 2, 0, TIMEOUT);
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 2, 0, TIMEOUT);
         assertThatSnapshot(snapshot)
                 .hasBidLevels(2)
                 .hasBidAtPrice(new BigDecimal("68"), new BigDecimal("50"))

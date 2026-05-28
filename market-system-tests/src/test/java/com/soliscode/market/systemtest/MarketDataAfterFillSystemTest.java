@@ -11,17 +11,13 @@ import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
-
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
 
 /// System test: fill removes level from book, MarketDataSnapshotFullRefresh shows correct depth.
 ///
-/// T-0131 wave-1 migration — order entry now Artio-native; the
-/// MD subscription/snapshot path stays on QFJ since the MD-client
-/// Artio sibling is its own foundation piece (analogue of (2/2) for
-/// the MD port).
+/// T-0131 wave-1 migration — order entry now Artio-native; T-0131
+/// MD-client wave migrated the snapshot path onto `artioMarketDataClient`.
 class MarketDataAfterFillSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -43,8 +39,8 @@ class MarketDataAfterFillSystemTest extends TopologyASystemTest {
         artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
         // Subscribe and confirm the ask appears
-        marketDataClient.subscribe("AAPL");
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 0, 1, TIMEOUT);
+        artioMarketDataClient.subscribe("AAPL");
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 0, 1, TIMEOUT);
         assertThatSnapshot(snapshot)
                 .hasSymbol("AAPL")
                 .hasAskLevels(1)
@@ -63,7 +59,7 @@ class MarketDataAfterFillSystemTest extends TopologyASystemTest {
         assertThat(sellFill).isFill();
 
         // Snapshot should now show empty ask side
-        Message updatedSnapshot = marketDataClient.awaitSnapshotWith("AAPL", 0, 0, TIMEOUT);
+        FixView updatedSnapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 0, 0, TIMEOUT);
         assertThatSnapshot(updatedSnapshot).hasSymbol("AAPL").hasAskLevels(0);
     }
 
@@ -82,8 +78,8 @@ class MarketDataAfterFillSystemTest extends TopologyASystemTest {
         artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
         // Subscribe and confirm the ask appears with size 200
-        marketDataClient.subscribe("AAPL");
-        marketDataClient.awaitSnapshotWith("AAPL", 0, 1, TIMEOUT);
+        artioMarketDataClient.subscribe("AAPL");
+        artioMarketDataClient.awaitSnapshotWith("AAPL", 0, 1, TIMEOUT);
 
         // ARTIOCLIENT2 buys only 100 — partial fill
         client2.send(ArtioNewOrderSingleBuilder.create()
@@ -102,7 +98,7 @@ class MarketDataAfterFillSystemTest extends TopologyASystemTest {
                 .hasCumQty(new BigDecimal("100"));
 
         // Snapshot should now show ask at 100 with size 100
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 0, 1, TIMEOUT);
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 0, 1, TIMEOUT);
         assertThatSnapshot(snapshot)
                 .hasSymbol("AAPL")
                 .hasAskLevels(1)

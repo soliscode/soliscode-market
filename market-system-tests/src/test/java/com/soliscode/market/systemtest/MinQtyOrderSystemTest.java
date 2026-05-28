@@ -12,8 +12,6 @@ import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
-
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
 
@@ -286,7 +284,7 @@ class MinQtyOrderSystemTest extends TopologyASystemTest {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
 
         // Subscribe before placing the order
-        marketDataClient.subscribe("AAPL");
+        artioMarketDataClient.subscribe("AAPL");
 
         // Place a buy 100@99 with MinQty=50
         artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
@@ -302,7 +300,7 @@ class MinQtyOrderSystemTest extends TopologyASystemTest {
         assertThat(ack).isNew().hasClOrdId(clOrdId);
 
         // Market data should show the full quantity (100), not MinQty (50)
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
         assertThatSnapshot(snapshot)
                 .hasSymbol("AAPL")
                 .hasBidLevels(1)

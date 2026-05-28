@@ -15,8 +15,6 @@ import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
-import quickfix.Message;
-
 import uk.co.real_logic.artio.builder.Encoder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
@@ -38,7 +36,7 @@ class IcebergOrderSystemTest extends TopologyASystemTest {
     @BeforeEach
     void resetState() {
         artioOrderEntryClient.clearCaptured();
-        marketDataClient.clearCaptured();
+        artioMarketDataClient.clearCaptured();
     }
 
     /// Builds an iceberg NewOrderSingle encoder with the given MaxFloor.
@@ -62,7 +60,7 @@ class IcebergOrderSystemTest extends TopologyASystemTest {
     void icebergDisplayQtyVisibleInMarketData() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        marketDataClient.subscribe("AAPL");
+        artioMarketDataClient.subscribe("AAPL");
 
         artioOrderEntryClient.send(buildIcebergOrder(clOrdId, '2', "500", "101", 100), clOrdId);
         FixView report = artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
@@ -74,7 +72,7 @@ class IcebergOrderSystemTest extends TopologyASystemTest {
                 .hasCumQty(BigDecimal.ZERO);
 
         // Market data should show only the display quantity at the ask
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 0, 1, TIMEOUT);
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 0, 1, TIMEOUT);
 
         assertThatSnapshot(snapshot)
                 .hasSymbol("AAPL")

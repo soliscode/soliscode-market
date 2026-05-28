@@ -8,16 +8,15 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
-
-import quickfix.Message;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
 
 /// System test: simulated disconnect and graceful logout cancel open orders.
 ///
-/// T-0131 wave-2 migration — OE side migrated; the MD client stays on
-/// QFJ since the MD-client Artio sibling is its own foundation piece.
+/// T-0131 wave-2 migration — OE side migrated; T-0131 MD-client wave
+/// migrated the MD side onto `artioMarketDataClient`.
 class CancelOnDisconnectSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -38,8 +37,8 @@ class CancelOnDisconnectSystemTest extends TopologyASystemTest {
         codClient.awaitExecReport(clOrdId, TIMEOUT);
 
         // Subscribe and verify the order appears in the book
-        marketDataClient.subscribe("AAPL");
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
+        artioMarketDataClient.subscribe("AAPL");
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
         assertThatSnapshot(snapshot)
                 .hasBidLevels(1)
                 .hasBidAtPrice(new BigDecimal("90"), new BigDecimal("100"));
@@ -48,7 +47,7 @@ class CancelOnDisconnectSystemTest extends TopologyASystemTest {
         codClient.simulateDisconnect();
 
         // Await market data showing the order was cancelled
-        Message emptySnapshot = marketDataClient.awaitSnapshotWith("AAPL", 0, 0, TIMEOUT);
+        FixView emptySnapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 0, 0, TIMEOUT);
         assertThatSnapshot(emptySnapshot).hasSymbol("AAPL").hasEmptyBook();
     }
 
@@ -73,14 +72,14 @@ class CancelOnDisconnectSystemTest extends TopologyASystemTest {
         codClient.awaitExecReport(id2, TIMEOUT);
 
         // Subscribe and verify orders appear
-        marketDataClient.subscribe("AAPL");
-        marketDataClient.awaitSnapshotWith("AAPL", 2, 0, TIMEOUT);
+        artioMarketDataClient.subscribe("AAPL");
+        artioMarketDataClient.awaitSnapshotWith("AAPL", 2, 0, TIMEOUT);
 
         // Graceful logout
         codClient.stop();
 
         // Await market data showing empty book (orders cancelled on logout)
-        Message emptySnapshot = marketDataClient.awaitSnapshotWith("AAPL", 0, 0, TIMEOUT);
+        FixView emptySnapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 0, 0, TIMEOUT);
         assertThatSnapshot(emptySnapshot).hasSymbol("AAPL").hasEmptyBook();
     }
 
@@ -108,15 +107,15 @@ class CancelOnDisconnectSystemTest extends TopologyASystemTest {
         codClient2.awaitExecReport(id2, TIMEOUT);
 
         // Subscribe and verify 2 bid levels
-        marketDataClient.subscribe("AAPL");
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 2, 0, TIMEOUT);
+        artioMarketDataClient.subscribe("AAPL");
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 2, 0, TIMEOUT);
         assertThatSnapshot(snapshot).hasBidLevels(2);
 
         // Disconnect CODCLIENT1
         codClient.simulateDisconnect();
 
         // Await market data showing 1 bid level at 98 (CODCLIENT2's order survived)
-        Message updatedSnapshot = marketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
+        FixView updatedSnapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
         assertThatSnapshot(updatedSnapshot)
                 .hasBidLevels(1)
                 .hasBidAtPrice(new BigDecimal("98"), new BigDecimal("100"));
