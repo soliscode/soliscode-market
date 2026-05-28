@@ -4,15 +4,13 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -21,61 +19,57 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// Covers ST-009: two clients with opposing limit orders cross,
 /// both receive fill reports. Also covers price improvement scenario
 /// where aggressor price is better than resting price.
+///
+/// T-0131 wave-1 migration — `additionalArtioOrderEntryClient` returns
+/// an [ArtioFixTestClient] that the base class stops on `@AfterEach`,
+/// so no per-test teardown is needed.
 class FullMatchSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
-    private FixTestClient client2;
 
     @BeforeEach
     void resetState() {
-        orderEntryClient.clearCaptured();
+        artioOrderEntryClient.clearCaptured();
     }
 
-    @AfterEach
-    void stopAdditionalClients() {
-        if (client2 != null) {
-            client2.stop();
-        }
-    }
-
-    /// ST-009: CLIENT1 rests buy 100@100, CLIENT2 sells 100@100.
+    /// ST-009: ARTIOCLIENT1 rests buy 100@100, ARTIOCLIENT2 sells 100@100.
     /// Both sides receive ExecType=Trade(F), LeavesQty=0, CumQty=100,
     /// LastPx=100, LastQty=100.
     @Test
     void fullMatchBothSidesFilled() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String buyId = UUID.randomUUID().toString().substring(0, 8);
         String sellId = UUID.randomUUID().toString().substring(0, 8);
 
-        // CLIENT1 rests buy 100@100
-        Message buy = NewOrderSingleBuilder.create()
-                .clOrdId(buyId)
-                .symbol("AAPL")
-                .side('1')
-                .orderType('2')
-                .quantity("100")
-                .price("100")
-                .build();
+        // ARTIOCLIENT1 rests buy 100@100
+        artioOrderEntryClient.send(
+                ArtioNewOrderSingleBuilder.create()
+                        .clOrdId(buyId)
+                        .symbol("AAPL")
+                        .side('1')
+                        .orderType('2')
+                        .quantity("100")
+                        .price("100")
+                        .build(),
+                buyId);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
-        orderEntryClient.send(buy);
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
-
-        // CLIENT2 sells 100@100 -> crosses with resting buy
-        Message sell = NewOrderSingleBuilder.create()
-                .clOrdId(sellId)
-                .symbol("AAPL")
-                .side('2')
-                .orderType('2')
-                .quantity("100")
-                .price("100")
-                .build();
-
-        client2.send(sell);
+        // ARTIOCLIENT2 sells 100@100 -> crosses with resting buy
+        client2.send(
+                ArtioNewOrderSingleBuilder.create()
+                        .clOrdId(sellId)
+                        .symbol("AAPL")
+                        .side('2')
+                        .orderType('2')
+                        .quantity("100")
+                        .price("100")
+                        .build(),
+                sellId);
 
         // Await trade reports on both sides
-        Message buyFill = orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
-        Message sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
 
         assertThat(buyFill)
                 .hasExecType('F')
@@ -93,41 +87,41 @@ class FullMatchSystemTest extends TopologyASystemTest {
     }
 
     /// Aggressor price is higher than resting price: fill occurs at resting price.
-    /// CLIENT1 buys at 105, CLIENT2 sells at 100 -> fill at 100.
+    /// ARTIOCLIENT1 buys at 105, ARTIOCLIENT2 sells at 100 -> fill at 100.
     @Test
     void aggressorPriceHigher_fillsAtRestingPrice() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String sellId = UUID.randomUUID().toString().substring(0, 8);
         String buyId = UUID.randomUUID().toString().substring(0, 8);
 
-        // CLIENT2 rests sell 100@100
-        Message sell = NewOrderSingleBuilder.create()
-                .clOrdId(sellId)
-                .symbol("AAPL")
-                .side('2')
-                .orderType('2')
-                .quantity("100")
-                .price("100")
-                .build();
-
-        client2.send(sell);
+        // ARTIOCLIENT2 rests sell 100@100
+        client2.send(
+                ArtioNewOrderSingleBuilder.create()
+                        .clOrdId(sellId)
+                        .symbol("AAPL")
+                        .side('2')
+                        .orderType('2')
+                        .quantity("100")
+                        .price("100")
+                        .build(),
+                sellId);
         client2.awaitExecReport(sellId, TIMEOUT);
 
-        // CLIENT1 buys at 105 -> crosses with resting sell at 100
-        Message buy = NewOrderSingleBuilder.create()
-                .clOrdId(buyId)
-                .symbol("AAPL")
-                .side('1')
-                .orderType('2')
-                .quantity("100")
-                .price("105")
-                .build();
+        // ARTIOCLIENT1 buys at 105 -> crosses with resting sell at 100
+        artioOrderEntryClient.send(
+                ArtioNewOrderSingleBuilder.create()
+                        .clOrdId(buyId)
+                        .symbol("AAPL")
+                        .side('1')
+                        .orderType('2')
+                        .quantity("100")
+                        .price("105")
+                        .build(),
+                buyId);
 
-        orderEntryClient.send(buy);
-
-        Message buyFill = orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
-        Message sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
 
         // Fill at resting price (100), not aggressor price (105)
         assertThat(buyFill)
