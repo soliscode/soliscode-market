@@ -3,11 +3,12 @@ package com.soliscode.market.systemtest;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import quickfix.Message;
 import quickfix.field.MDReqRejReason;
@@ -23,6 +24,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// (35=V), unknown-symbol rejection via `MarketDataRequestReject`
 /// (35=Y), multi-symbol subscription isolation, the empty-book initial
 /// snapshot, and same-price-level aggregation across orders.
+///
+/// T-0131 wave-3 migration — order entry becomes Artio-native; the MD
+/// subscription / reject path stays on the QFJ `marketDataClient`
+/// since the MD-client Artio sibling is its own foundation piece (the
+/// `quickfix.field.*` imports below are the QFJ-side assertions on the
+/// MD reject response).
 class MarketDataLifecycleSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -35,10 +42,10 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
         String orderId = UUID.randomUUID().toString().substring(0, 8);
 
         // Pre-populate the book before subscribing.
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
-                .quantity("75").price("96").build());
-        orderEntryClient.awaitExecReport(orderId, TIMEOUT);
+                .quantity("75").price("96").build(), orderId);
+        artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
 
         marketDataClient.subscribe("AAPL");
 
@@ -62,22 +69,27 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
         marketDataClient.subscribe("AAPL");
 
         // Trigger one snapshot
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(firstOrder).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("99").build());
-        orderEntryClient.awaitExecReport(firstOrder, TIMEOUT);
+                .quantity("100").price("99").build(), firstOrder);
+        artioOrderEntryClient.awaitExecReport(firstOrder, TIMEOUT);
         marketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
 
         // Unsubscribe and clear captured state so we know any new snapshot
-        // is post-unsubscribe.
+        // is post-unsubscribe. The MD acceptor processes the unsubscribe
+        // asynchronously on its poll thread; under the Artio order-entry
+        // path the next NewOrderSingle propagates faster than under QFJ,
+        // so we briefly wait to let the unsubscribe drain before triggering
+        // a book change that would otherwise race with the unsubscribe.
         marketDataClient.unsubscribe("AAPL");
+        LockSupport.parkNanos(Duration.ofMillis(100L).toNanos());
         marketDataClient.clearCaptured();
 
         // Cause another book change.
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(secondOrder).symbol("AAPL").side('1').orderType('2')
-                .quantity("50").price("98").build());
-        orderEntryClient.awaitExecReport(secondOrder, TIMEOUT);
+                .quantity("50").price("98").build(), secondOrder);
+        artioOrderEntryClient.awaitExecReport(secondOrder, TIMEOUT);
 
         // Verify no further snapshot is delivered within a window
         // comfortably longer than the acceptor's 10ms poll interval.
@@ -155,20 +167,20 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
         String id2 = UUID.randomUUID().toString().substring(0, 8);
         String id3 = UUID.randomUUID().toString().substring(0, 8);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id1).symbol("AAPL").side('1').orderType('2')
-                .quantity("40").price("99").build());
-        orderEntryClient.awaitExecReport(id1, TIMEOUT);
+                .quantity("40").price("99").build(), id1);
+        artioOrderEntryClient.awaitExecReport(id1, TIMEOUT);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id2).symbol("AAPL").side('1').orderType('2')
-                .quantity("60").price("99").build());
-        orderEntryClient.awaitExecReport(id2, TIMEOUT);
+                .quantity("60").price("99").build(), id2);
+        artioOrderEntryClient.awaitExecReport(id2, TIMEOUT);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id3).symbol("AAPL").side('1').orderType('2')
-                .quantity("25").price("99").build());
-        orderEntryClient.awaitExecReport(id3, TIMEOUT);
+                .quantity("25").price("99").build(), id3);
+        artioOrderEntryClient.awaitExecReport(id3, TIMEOUT);
 
         // Subscribe after all three orders are confirmed resting — the depth
         // cache reflects the aggregated state before the initial snapshot fires.

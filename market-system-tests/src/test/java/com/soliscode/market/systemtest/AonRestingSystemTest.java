@@ -4,16 +4,15 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -23,23 +22,18 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// then fully fill in a single sweep when liquidity becomes available. AON-IOC
 /// (and AON-MARKET) reject on partial. AON is enabled in the default Topology A
 /// catalog via `application-features-full.yml`.
+///
+/// T-0131 wave-3 migration — Artio-native client + builder; the
+/// terminal-fill poll helper now works against `FixView` and the
+/// Artio client's `awaitExecReportWithType`.
 @Tag("system")
 class AonRestingSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
-    private FixTestClient client2;
-
     @BeforeEach
     void resetState() {
-        orderEntryClient.clearCaptured();
-    }
-
-    @AfterEach
-    void stopAdditionalClients() {
-        if (client2 != null) {
-            client2.stop();
-        }
+        artioOrderEntryClient.clearCaptured();
     }
 
     /// AON-DAY against partial liquidity rests; subsequent contra liquidity
@@ -48,29 +42,29 @@ class AonRestingSystemTest extends TopologyASystemTest {
     /// `CumQty=100, LeavesQty=0`.
     @Test
     void aonDay_partialThenFullLiquidity_fillsCompletely() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String partialAskId = uniqueClOrdId();
         String aonId = uniqueClOrdId();
         String topUpAskId = uniqueClOrdId();
 
-        // Resting sell from CLIENT2 — only 40 lots
-        client2.send(NewOrderSingleBuilder.create()
+        // Resting sell from ARTIOCLIENT2 — only 40 lots
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(partialAskId).symbol("AAPL")
                 .side('2').orderType('2').timeInForce('0')
                 .quantity("40").price("100")
-                .build());
+                .build(), partialAskId);
         client2.awaitExecReport(partialAskId, TIMEOUT);
 
-        // AON BUY 100 @ 100 from CLIENT1 — must park (off-ladder, no fills yet)
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        // AON BUY 100 @ 100 from ARTIOCLIENT1 — must park (off-ladder, no fills yet)
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(aonId).symbol("AAPL")
                 .side('1').orderType('2').timeInForce('0')
                 .quantity("100").price("100")
                 .execInst("G")
-                .build());
+                .build(), aonId);
         // The only event so far is the New ack — no fills.
-        Message ack = orderEntryClient.awaitExecReport(aonId, TIMEOUT);
+        FixView ack = artioOrderEntryClient.awaitExecReport(aonId, TIMEOUT);
         assertThat(ack).isNew();
 
         // Top up contra: 60 more lots. AON facility re-evaluation should now
@@ -78,13 +72,13 @@ class AonRestingSystemTest extends TopologyASystemTest {
         // fill event per resting OrderEntry consumed, so the AON receives two
         // ExecType=F messages (40 + 60); the second one is terminal with
         // LeavesQty=0 and CumQty=100.
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(topUpAskId).symbol("AAPL")
                 .side('2').orderType('2').timeInForce('0')
                 .quantity("60").price("100")
-                .build());
+                .build(), topUpAskId);
 
-        Message terminal = awaitTerminalFill(orderEntryClient, aonId);
+        FixView terminal = awaitTerminalFill(artioOrderEntryClient, aonId);
         assertThat(terminal)
                 .hasExecType('F')
                 .hasLeavesQty(BigDecimal.ZERO)
@@ -95,26 +89,26 @@ class AonRestingSystemTest extends TopologyASystemTest {
     /// the facility is never engaged.
     @Test
     void aonDay_sufficientLiquidity_fillsOnSubmission() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String askId = uniqueClOrdId();
         String aonId = uniqueClOrdId();
 
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(askId).symbol("AAPL")
                 .side('2').orderType('2').timeInForce('0')
                 .quantity("100").price("100")
-                .build());
+                .build(), askId);
         client2.awaitExecReport(askId, TIMEOUT);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(aonId).symbol("AAPL")
                 .side('1').orderType('2').timeInForce('0')
                 .quantity("100").price("100")
                 .execInst("G")
-                .build());
+                .build(), aonId);
 
-        Message fill = orderEntryClient.awaitExecReportWithType(aonId, 'F', TIMEOUT);
+        FixView fill = artioOrderEntryClient.awaitExecReportWithType(aonId, 'F', TIMEOUT);
         assertThat(fill)
                 .hasExecType('F')
                 .hasLeavesQty(BigDecimal.ZERO)
@@ -125,28 +119,28 @@ class AonRestingSystemTest extends TopologyASystemTest {
     /// in the facility (IOC by definition rejects on residual).
     @Test
     void aonIoc_partialLiquidity_cancels() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String askId = uniqueClOrdId();
         String aonIocId = uniqueClOrdId();
 
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(askId).symbol("AAPL")
                 .side('2').orderType('2').timeInForce('0')
                 .quantity("40").price("100")
-                .build());
+                .build(), askId);
         client2.awaitExecReport(askId, TIMEOUT);
 
         // AON-IOC BUY 100 @ 100 — only 40 lots available → reject.
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(aonIocId).symbol("AAPL")
                 .side('1').orderType('2').timeInForce('3') /* IOC */
                 .quantity("100").price("100")
                 .execInst("G")
-                .build());
+                .build(), aonIocId);
 
         // FOK-style reject — terminal cancel for the AON-IOC aggressor, no fills.
-        Message cancelled = orderEntryClient.awaitExecReportWithType(aonIocId, '4', TIMEOUT);
+        FixView cancelled = artioOrderEntryClient.awaitExecReportWithType(aonIocId, '4', TIMEOUT);
         assertThat(cancelled).hasExecType('4');
     }
 
@@ -156,27 +150,22 @@ class AonRestingSystemTest extends TopologyASystemTest {
 
     /// Polls ExecType=F reports for `clOrdId` until one carries `LeavesQty=0`
     /// (the terminal fill in a multi-event sweep) or the timeout fires.
-    private static Message awaitTerminalFill(final FixTestClient client, final String clOrdId) {
+    private static FixView awaitTerminalFill(final ArtioFixTestClient client, final String clOrdId) {
         long deadline = System.currentTimeMillis() + TIMEOUT.toMillis();
-        Message last = null;
+        FixView last = null;
         while (System.currentTimeMillis() < deadline) {
             Duration remaining = Duration.ofMillis(
                     Math.max(1, deadline - System.currentTimeMillis()));
-            Message msg;
+            FixView msg;
             try {
                 msg = client.awaitExecReportWithType(clOrdId, 'F', remaining);
-            } catch (AssertionError noMore) {
+            } catch (RuntimeException noMore) {
                 break;
             }
             last = msg;
-            try {
-                if (msg.isSetField(quickfix.field.LeavesQty.FIELD)
-                        && msg.getDecimal(quickfix.field.LeavesQty.FIELD)
-                                .compareTo(BigDecimal.ZERO) == 0) {
-                    return msg;
-                }
-            } catch (quickfix.FieldNotFound ignored) {
-                // fall through; keep polling
+            if (msg.isSetField(FixTags.LEAVES_QTY)
+                    && new BigDecimal(msg.getString(FixTags.LEAVES_QTY)).compareTo(BigDecimal.ZERO) == 0) {
+                return msg;
             }
         }
         if (last == null) {

@@ -49,6 +49,7 @@ public final class FixTags {
     public static final int QUOTE_STATUS             = 297;
     public static final int REF_MSG_TYPE             = 372;
     public static final int RPT_SEQ                  = 83;
+    public static final int SECURITY_TRADING_STATUS  = 326;
     public static final int SYMBOL                   = 55;
     public static final int TEST_REQ_ID              = 112;
     public static final int TEXT                     = 58;

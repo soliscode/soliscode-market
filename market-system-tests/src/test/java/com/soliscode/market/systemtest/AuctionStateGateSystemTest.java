@@ -13,9 +13,9 @@ import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -38,6 +38,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// wind-down, auction-only TIF) remain deferred until a `TradingScheduler`
 /// lands that can drive the COLLECTING → UNCROSSING → CONTINUOUS progression.
 /// See Phase D deferral note in `docs/implementation-gap-plan.md`.
+///
+/// T-0131 wave-3 migration — admin commands continue to flow through
+/// `AdminCommandRouter` (in-process, not FIX); only the order-entry
+/// side becomes Artio-native.
 class AuctionStateGateSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -74,11 +78,11 @@ class AuctionStateGateSystemTest extends TopologyASystemTest {
 
         /// Limit order should be accepted during collecting phase.
         String buyId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("100").build());
-        Message ack = orderEntryClient.awaitExecReport(buyId, TIMEOUT);
-        assertThat(getCharField(ack, 150))
+                .quantity("100").price("100").build(), buyId);
+        FixView ack = artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        assertThat(ack.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType during OPENING_AUCTION collecting phase")
                 .isEqualTo('0');
     }
@@ -101,14 +105,14 @@ class AuctionStateGateSystemTest extends TopologyASystemTest {
 
         /// New order should be rejected.
         String orderId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
-                .quantity("50").price("90").build());
-        Message rejected = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+                .quantity("50").price("90").build(), orderId);
+        FixView rejected = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        assertThat(rejected.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType while suspended")
                 .isEqualTo('8');
-        assertThat(stringField(rejected, 58))
+        assertThat(rejected.isSetField(FixTags.TEXT) ? rejected.getString(FixTags.TEXT) : "")
                 .as("rejection text should mention SUSPENDED state")
                 .containsIgnoringCase("SUSPENDED");
     }
@@ -119,21 +123,5 @@ class AuctionStateGateSystemTest extends TopologyASystemTest {
 
     private static String uniqueId() {
         return UUID.randomUUID().toString().substring(0, 8);
-    }
-
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
-        }
-    }
-
-    private static String stringField(final Message msg, final int tag) {
-        try {
-            return msg.getString(tag);
-        } catch (quickfix.FieldNotFound e) {
-            return "";
-        }
     }
 }
