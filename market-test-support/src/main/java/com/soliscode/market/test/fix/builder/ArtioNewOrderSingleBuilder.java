@@ -49,6 +49,8 @@ public final class ArtioNewOrderSingleBuilder {
     private @Nullable String execInst;
     private @Nullable String account;
     private int minQty = -1;
+    private char handlInst = '\0';
+    private int maxFloor = -1;
 
     private ArtioNewOrderSingleBuilder() { }
 
@@ -185,6 +187,28 @@ public final class ArtioNewOrderSingleBuilder {
         return this;
     }
 
+    /// Sets the `HandlInst` (tag 21) — order-handling instruction. The
+    /// default `'\0'` leaves the tag unset on the wire; the venue's
+    /// FIX translator treats absence as the standard `1` (Automated /
+    /// Private no broker intervention).
+    ///
+    /// @param value the FIX `HandlInst` enum value (e.g. `'1'`, `'2'`, `'3'`)
+    /// @return this builder for chaining
+    public ArtioNewOrderSingleBuilder handlInst(final char value) {
+        this.handlInst = value;
+        return this;
+    }
+
+    /// Sets the `MaxFloor` (tag 210) — iceberg display quantity. A
+    /// negative value (the default) leaves the tag unset on the wire.
+    ///
+    /// @param value the visible slice quantity
+    /// @return this builder for chaining
+    public ArtioNewOrderSingleBuilder maxFloor(final int value) {
+        this.maxFloor = value;
+        return this;
+    }
+
     /// Builds the Artio `NewOrderSingleEncoder` ready for
     /// `Session.trySend(Encoder)`. Numeric fields are encoded via the
     /// `(mantissa, scale)` overload so `BigDecimal` precision survives intact.
@@ -214,6 +238,12 @@ public final class ArtioNewOrderSingleBuilder {
         }
         if (minQty >= 0) {
             nos.minQty(minQty, 0);
+        }
+        if (handlInst != '\0') {
+            nos.handlInst(handlInst);
+        }
+        if (maxFloor >= 0) {
+            nos.maxFloor(maxFloor, 0);
         }
 
         final LocalDateTime tt = transactTime != null
