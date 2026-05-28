@@ -4,16 +4,14 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -21,21 +19,16 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 ///
 /// Covers ST-004 through ST-007: cancel resting order, cancel partially filled
 /// order, cancel fully filled order (rejected), cancel unknown order (rejected).
+///
+/// T-0131 wave-2 migration — uses the cancel-request encoder from
+/// [ArtioOrderCancelRequestBuilder] (landed in `c64d60c`).
 class OrderCancelSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
-    private FixTestClient client2;
 
     @BeforeEach
     void resetState() {
-        orderEntryClient.clearCaptured();
-    }
-
-    @AfterEach
-    void stopAdditionalClients() {
-        if (client2 != null) {
-            client2.stop();
-        }
+        artioOrderEntryClient.clearCaptured();
     }
 
     /// ST-004: Submit a buy limit order, await New ack, then cancel it.
@@ -45,27 +38,23 @@ class OrderCancelSystemTest extends TopologyASystemTest {
         String origId = UUID.randomUUID().toString().substring(0, 8);
         String cancelId = UUID.randomUUID().toString().substring(0, 8);
 
-        Message nos = NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(origId)
                 .symbol("AAPL")
                 .side('1')
                 .orderType('2')
                 .quantity("100")
                 .price("100")
-                .build();
+                .build(), origId);
+        artioOrderEntryClient.awaitExecReport(origId, TIMEOUT);
 
-        orderEntryClient.send(nos);
-        orderEntryClient.awaitExecReport(origId, TIMEOUT);
-
-        Message cancel = OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .origClOrdId(origId)
                 .clOrdId(cancelId)
                 .symbol("AAPL")
                 .side('1')
-                .build();
-
-        orderEntryClient.send(cancel);
-        Message report = orderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+                .build(), cancelId);
+        FixView report = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
 
         assertThat(report)
                 .isCancelled()
@@ -73,54 +62,49 @@ class OrderCancelSystemTest extends TopologyASystemTest {
                 .hasLeavesQty(BigDecimal.ZERO);
     }
 
-    /// ST-005: CLIENT1 rests buy 200@100, CLIENT2 sells 100@100 (partial fill),
-    /// then CLIENT1 cancels the remainder. Expect ExecType=Cancelled, CumQty=100.
+    /// ST-005: ARTIOCLIENT1 rests buy 200@100, ARTIOCLIENT2 sells 100@100
+    /// (partial fill), then ARTIOCLIENT1 cancels the remainder. Expect
+    /// ExecType=Cancelled, CumQty=100.
     @Test
     void cancelPartiallyFilledOrder() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String buyId = UUID.randomUUID().toString().substring(0, 8);
         String sellId = UUID.randomUUID().toString().substring(0, 8);
         String cancelId = UUID.randomUUID().toString().substring(0, 8);
 
-        // CLIENT1 rests buy 200@100
-        Message buy = NewOrderSingleBuilder.create()
+        // ARTIOCLIENT1 rests buy 200@100
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("AAPL")
                 .side('1')
                 .orderType('2')
                 .quantity("200")
                 .price("100")
-                .build();
+                .build(), buyId);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
-        orderEntryClient.send(buy);
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
-
-        // CLIENT2 sells 100@100 -> partial fill on the buy
-        Message sell = NewOrderSingleBuilder.create()
+        // ARTIOCLIENT2 sells 100@100 -> partial fill on the buy
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("AAPL")
                 .side('2')
                 .orderType('2')
                 .quantity("100")
                 .price("100")
-                .build();
+                .build(), sellId);
 
-        client2.send(sell);
-
-        // Await the trade report on CLIENT1's buy (partial fill)
-        orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        // Await the trade report on ARTIOCLIENT1's buy (partial fill)
+        artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
 
         // Now cancel the remaining 100
-        Message cancel = OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .origClOrdId(buyId)
                 .clOrdId(cancelId)
                 .symbol("AAPL")
                 .side('1')
-                .build();
-
-        orderEntryClient.send(cancel);
-        Message report = orderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+                .build(), cancelId);
+        FixView report = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
 
         assertThat(report)
                 .isCancelled()
@@ -132,50 +116,44 @@ class OrderCancelSystemTest extends TopologyASystemTest {
     /// ST-006: After a full fill, attempting to cancel produces an OrderCancelReject.
     @Test
     void cancelFullyFilledOrderRejected() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String buyId = UUID.randomUUID().toString().substring(0, 8);
         String sellId = UUID.randomUUID().toString().substring(0, 8);
         String cancelId = UUID.randomUUID().toString().substring(0, 8);
 
-        // CLIENT1 rests buy 100@100
-        Message buy = NewOrderSingleBuilder.create()
+        // ARTIOCLIENT1 rests buy 100@100
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("AAPL")
                 .side('1')
                 .orderType('2')
                 .quantity("100")
                 .price("100")
-                .build();
+                .build(), buyId);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
-        orderEntryClient.send(buy);
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
-
-        // CLIENT2 sells 100@100 -> full fill
-        Message sell = NewOrderSingleBuilder.create()
+        // ARTIOCLIENT2 sells 100@100 -> full fill
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("AAPL")
                 .side('2')
                 .orderType('2')
                 .quantity("100")
                 .price("100")
-                .build();
+                .build(), sellId);
 
-        client2.send(sell);
-
-        // Await trade on CLIENT1
-        orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        // Await trade on ARTIOCLIENT1
+        artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
 
         // Now try to cancel the fully filled order
-        Message cancel = OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .origClOrdId(buyId)
                 .clOrdId(cancelId)
                 .symbol("AAPL")
                 .side('1')
-                .build();
-
-        orderEntryClient.send(cancel);
-        Message reject = orderEntryClient.awaitOrderCancelReject(cancelId, TIMEOUT);
+                .build(), cancelId);
+        FixView reject = artioOrderEntryClient.awaitOrderCancelReject(cancelId, TIMEOUT);
 
         // OrderCancelReject (35=9) received
         org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
@@ -187,15 +165,13 @@ class OrderCancelSystemTest extends TopologyASystemTest {
         String unknownOrigId = UUID.randomUUID().toString().substring(0, 8);
         String cancelId = UUID.randomUUID().toString().substring(0, 8);
 
-        Message cancel = OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .origClOrdId(unknownOrigId)
                 .clOrdId(cancelId)
                 .symbol("AAPL")
                 .side('1')
-                .build();
-
-        orderEntryClient.send(cancel);
-        Message reject = orderEntryClient.awaitOrderCancelReject(cancelId, TIMEOUT);
+                .build(), cancelId);
+        FixView reject = artioOrderEntryClient.awaitOrderCancelReject(cancelId, TIMEOUT);
 
         org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
     }

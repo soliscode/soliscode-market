@@ -4,16 +4,14 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelReplaceRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelReplaceRequestBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -21,21 +19,16 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 ///
 /// Covers ST-008: cancel/replace price on a resting order,
 /// and replace on a fully filled order (rejected).
+///
+/// T-0131 wave-2 migration — uses the cancel/replace encoder from
+/// [ArtioOrderCancelReplaceRequestBuilder] (landed in `c64d60c`).
 class OrderCancelReplaceSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
-    private FixTestClient client2;
 
     @BeforeEach
     void resetState() {
-        orderEntryClient.clearCaptured();
-    }
-
-    @AfterEach
-    void stopAdditionalClients() {
-        if (client2 != null) {
-            client2.stop();
-        }
+        artioOrderEntryClient.clearCaptured();
     }
 
     /// ST-008: Submit buy 100@99, then cancel/replace to price=98.
@@ -45,19 +38,17 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
         String origId = UUID.randomUUID().toString().substring(0, 8);
         String replaceId = UUID.randomUUID().toString().substring(0, 8);
 
-        Message nos = NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(origId)
                 .symbol("AAPL")
                 .side('1')
                 .orderType('2')
                 .quantity("100")
                 .price("99")
-                .build();
+                .build(), origId);
+        artioOrderEntryClient.awaitExecReport(origId, TIMEOUT);
 
-        orderEntryClient.send(nos);
-        orderEntryClient.awaitExecReport(origId, TIMEOUT);
-
-        Message replace = OrderCancelReplaceRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
                 .origClOrdId(origId)
                 .clOrdId(replaceId)
                 .symbol("AAPL")
@@ -65,10 +56,8 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
                 .orderType('2')
                 .quantity(new BigDecimal("100"))
                 .price(new BigDecimal("98"))
-                .build();
-
-        orderEntryClient.send(replace);
-        Message report = orderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
+                .build(), replaceId);
+        FixView report = artioOrderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
 
         assertThat(report)
                 .hasExecType('5')
@@ -80,42 +69,38 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
     /// Replace on a fully filled order produces an OrderCancelReject.
     @Test
     void replaceOnFilledOrderRejected() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String buyId = UUID.randomUUID().toString().substring(0, 8);
         String sellId = UUID.randomUUID().toString().substring(0, 8);
         String replaceId = UUID.randomUUID().toString().substring(0, 8);
 
-        // CLIENT1 rests buy 100@100
-        Message buy = NewOrderSingleBuilder.create()
+        // ARTIOCLIENT1 rests buy 100@100
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("AAPL")
                 .side('1')
                 .orderType('2')
                 .quantity("100")
                 .price("100")
-                .build();
+                .build(), buyId);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
-        orderEntryClient.send(buy);
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
-
-        // CLIENT2 sells 100@100 -> full fill
-        Message sell = NewOrderSingleBuilder.create()
+        // ARTIOCLIENT2 sells 100@100 -> full fill
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("AAPL")
                 .side('2')
                 .orderType('2')
                 .quantity("100")
                 .price("100")
-                .build();
+                .build(), sellId);
 
-        client2.send(sell);
-
-        // Await trade on CLIENT1
-        orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        // Await trade on ARTIOCLIENT1
+        artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
 
         // Now try to replace the fully filled order
-        Message replace = OrderCancelReplaceRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
                 .origClOrdId(buyId)
                 .clOrdId(replaceId)
                 .symbol("AAPL")
@@ -123,10 +108,8 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
                 .orderType('2')
                 .quantity(new BigDecimal("100"))
                 .price(new BigDecimal("99"))
-                .build();
-
-        orderEntryClient.send(replace);
-        Message reject = orderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
+                .build(), replaceId);
+        FixView reject = artioOrderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
 
         org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
     }
@@ -135,46 +118,42 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
     /// The replace should preserve CumQty=50, LeavesQty=150, and update the price.
     @Test
     void cancelReplacePartiallyFilledOrder() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String origId = UUID.randomUUID().toString().substring(0, 8);
         String sellId = UUID.randomUUID().toString().substring(0, 8);
         String replaceId = UUID.randomUUID().toString().substring(0, 8);
 
-        // CLIENT1 rests buy 200@100
-        Message nos = NewOrderSingleBuilder.create()
+        // ARTIOCLIENT1 rests buy 200@100
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(origId)
                 .symbol("AAPL")
                 .side('1')
                 .orderType('2')
                 .quantity("200")
                 .price("100")
-                .build();
-
-        orderEntryClient.send(nos);
-        Message ack = orderEntryClient.awaitExecReport(origId, TIMEOUT);
+                .build(), origId);
+        FixView ack = artioOrderEntryClient.awaitExecReport(origId, TIMEOUT);
         assertThat(ack).isNew();
 
-        // CLIENT2 sells 50@100 -> partial fill on CLIENT1
-        Message sell = NewOrderSingleBuilder.create()
+        // ARTIOCLIENT2 sells 50@100 -> partial fill on ARTIOCLIENT1
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("AAPL")
                 .side('2')
                 .orderType('2')
                 .quantity("50")
                 .price("100")
-                .build();
+                .build(), sellId);
 
-        client2.send(sell);
-
-        // Await partial fill on CLIENT1
-        Message partialFill = orderEntryClient.awaitExecReportWithType(origId, 'F', TIMEOUT);
+        // Await partial fill on ARTIOCLIENT1
+        FixView partialFill = artioOrderEntryClient.awaitExecReportWithType(origId, 'F', TIMEOUT);
         assertThat(partialFill).isFill()
                 .hasCumQty(new BigDecimal("50"))
                 .hasLeavesQty(new BigDecimal("150"));
 
         // Cancel/replace to price=99, keeping OrderQty=200
-        Message replace = OrderCancelReplaceRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
                 .origClOrdId(origId)
                 .clOrdId(replaceId)
                 .symbol("AAPL")
@@ -182,10 +161,8 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
                 .orderType('2')
                 .quantity(new BigDecimal("200"))
                 .price(new BigDecimal("99"))
-                .build();
-
-        orderEntryClient.send(replace);
-        Message report = orderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
+                .build(), replaceId);
+        FixView report = artioOrderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
 
         assertThat(report)
                 .hasExecType('5')
@@ -195,49 +172,47 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
     }
 
     /// ST-201: Cancel/replace reducing OrderQty below CumQty is rejected.
-    /// CLIENT1 rests buy 200@100, CLIENT2 sells 100@100 -> partial fill (CumQty=100).
-    /// Attempt to reduce OrderQty to 50 (below CumQty) produces OrderCancelReject.
+    /// ARTIOCLIENT1 rests buy 200@100, ARTIOCLIENT2 sells 100@100 -> partial fill
+    /// (CumQty=100). Attempt to reduce OrderQty to 50 (below CumQty) produces
+    /// OrderCancelReject.
     @Test
     void cancelReplaceReduceQtyBelowCumQtyRejected() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String buyId = UUID.randomUUID().toString().substring(0, 8);
         String sellId = UUID.randomUUID().toString().substring(0, 8);
         String replaceId = UUID.randomUUID().toString().substring(0, 8);
 
-        // CLIENT1 rests buy 200@100
-        Message buy = NewOrderSingleBuilder.create()
+        // ARTIOCLIENT1 rests buy 200@100
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("AAPL")
                 .side('1')
                 .orderType('2')
                 .quantity("200")
                 .price("100")
-                .build();
-
-        orderEntryClient.send(buy);
-        Message ack = orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+                .build(), buyId);
+        FixView ack = artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
         assertThat(ack).isNew();
 
-        // CLIENT2 sells 100@100 -> partial fill on CLIENT1 (CumQty=100, LeavesQty=100)
-        Message sell = NewOrderSingleBuilder.create()
+        // ARTIOCLIENT2 sells 100@100 -> partial fill on ARTIOCLIENT1 (CumQty=100,
+        // LeavesQty=100)
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("AAPL")
                 .side('2')
                 .orderType('2')
                 .quantity("100")
                 .price("100")
-                .build();
+                .build(), sellId);
 
-        client2.send(sell);
-
-        Message partialFill = orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView partialFill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
         assertThat(partialFill).isFill()
                 .hasCumQty(new BigDecimal("100"))
                 .hasLeavesQty(new BigDecimal("100"));
 
         // Attempt cancel/replace reducing OrderQty to 50 (below CumQty=100)
-        Message replace = OrderCancelReplaceRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
                 .origClOrdId(buyId)
                 .clOrdId(replaceId)
                 .symbol("AAPL")
@@ -245,10 +220,8 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
                 .orderType('2')
                 .quantity(new BigDecimal("50"))
                 .price(new BigDecimal("100"))
-                .build();
-
-        orderEntryClient.send(replace);
-        Message reject = orderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
+                .build(), replaceId);
+        FixView reject = artioOrderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
 
         org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
     }
@@ -258,43 +231,42 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
     /// processCancelReplace path with intermediate FILL events plus a final
     /// REPLACE event.
     ///
-    /// CLIENT2 rests sell 100@101. CLIENT1 rests buy 100@100. CLIENT1
-    /// cancel/replaces upward to 101. The replacement crosses, fully fills
-    /// against CLIENT2's resting sell, and the replacement order completes.
+    /// ARTIOCLIENT2 rests sell 100@101. ARTIOCLIENT1 rests buy 100@100.
+    /// ARTIOCLIENT1 cancel/replaces upward to 101. The replacement crosses,
+    /// fully fills against ARTIOCLIENT2's resting sell, and the replacement
+    /// order completes.
     @Test
     void cancelReplacePriceUp_crossesBookAndFills() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String sellId = UUID.randomUUID().toString().substring(0, 8);
         String buyId  = UUID.randomUUID().toString().substring(0, 8);
         String replaceId = UUID.randomUUID().toString().substring(0, 8);
 
-        // CLIENT2 rests sell 100@101
-        Message sell = NewOrderSingleBuilder.create()
+        // ARTIOCLIENT2 rests sell 100@101
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("AAPL")
                 .side('2')
                 .orderType('2')
                 .quantity("100")
                 .price("101")
-                .build();
-        client2.send(sell);
+                .build(), sellId);
         assertThat(client2.awaitExecReport(sellId, TIMEOUT)).isNew();
 
-        // CLIENT1 rests buy 100@100
-        Message buy = NewOrderSingleBuilder.create()
+        // ARTIOCLIENT1 rests buy 100@100
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("AAPL")
                 .side('1')
                 .orderType('2')
                 .quantity("100")
                 .price("100")
-                .build();
-        orderEntryClient.send(buy);
-        assertThat(orderEntryClient.awaitExecReport(buyId, TIMEOUT)).isNew();
+                .build(), buyId);
+        assertThat(artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT)).isNew();
 
         // Cancel/replace the buy upward to 101 — crosses the resting sell
-        Message replace = OrderCancelReplaceRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
                 .origClOrdId(buyId)
                 .clOrdId(replaceId)
                 .symbol("AAPL")
@@ -302,11 +274,10 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
                 .orderType('2')
                 .quantity(new BigDecimal("100"))
                 .price(new BigDecimal("101"))
-                .build();
-        orderEntryClient.send(replace);
+                .build(), replaceId);
 
         // Expect a fill event for the replacement (cumQty=100, leavesQty=0)
-        Message fill = orderEntryClient.awaitExecReportWithType(replaceId, 'F', TIMEOUT);
+        FixView fill = artioOrderEntryClient.awaitExecReportWithType(replaceId, 'F', TIMEOUT);
         assertThat(fill)
                 .isFill()
                 .hasClOrdId(replaceId)
@@ -324,20 +295,18 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
         String replaceId = UUID.randomUUID().toString().substring(0, 8);
 
         // Rest a buy
-        Message nos = NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(origId)
                 .symbol("AAPL")
                 .side('1')
                 .orderType('2')
                 .quantity("100")
                 .price("100")
-                .build();
-
-        orderEntryClient.send(nos);
-        assertThat(orderEntryClient.awaitExecReport(origId, TIMEOUT)).isNew();
+                .build(), origId);
+        assertThat(artioOrderEntryClient.awaitExecReport(origId, TIMEOUT)).isNew();
 
         // Replace with side = SELL
-        Message replace = OrderCancelReplaceRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
                 .origClOrdId(origId)
                 .clOrdId(replaceId)
                 .symbol("AAPL")
@@ -345,10 +314,8 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
                 .orderType('2')
                 .quantity(new BigDecimal("100"))
                 .price(new BigDecimal("100"))
-                .build();
-
-        orderEntryClient.send(replace);
-        Message reject = orderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
+                .build(), replaceId);
+        FixView reject = artioOrderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
 
         org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
     }
@@ -360,22 +327,20 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
         String origId = UUID.randomUUID().toString().substring(0, 8);
         String replaceId = UUID.randomUUID().toString().substring(0, 8);
 
-        // CLIENT1 rests buy limit 100@100
-        Message nos = NewOrderSingleBuilder.create()
+        // ARTIOCLIENT1 rests buy limit 100@100
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(origId)
                 .symbol("AAPL")
                 .side('1')
                 .orderType('2')
                 .quantity("100")
                 .price("100")
-                .build();
-
-        orderEntryClient.send(nos);
-        Message ack = orderEntryClient.awaitExecReport(origId, TIMEOUT);
+                .build(), origId);
+        FixView ack = artioOrderEntryClient.awaitExecReport(origId, TIMEOUT);
         assertThat(ack).isNew();
 
         // Attempt cancel/replace changing OrdType from Limit('2') to Market('1')
-        Message replace = OrderCancelReplaceRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
                 .origClOrdId(origId)
                 .clOrdId(replaceId)
                 .symbol("AAPL")
@@ -383,10 +348,8 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
                 .orderType('1')
                 .quantity(new BigDecimal("100"))
                 .price(new BigDecimal("100"))
-                .build();
-
-        orderEntryClient.send(replace);
-        Message reject = orderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
+                .build(), replaceId);
+        FixView reject = artioOrderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
 
         org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
     }
