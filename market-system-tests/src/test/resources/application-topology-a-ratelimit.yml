@@ -50,10 +50,24 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        - target-comp-id: ARTIORLCLIENT1
+          sender-comp-id: RLMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: ARTIORLCLIENT2
+          sender-comp-id: RLMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
   sessions:
     acceptor-comp-id: RLMARKET
     list:
       - target-comp-id: MDRLCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      - target-comp-id: ARTIOMDRLCLIENT1
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA

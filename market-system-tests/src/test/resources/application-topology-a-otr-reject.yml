@@ -42,10 +42,24 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        - target-comp-id: ARTIOOTRCLIENT1
+          sender-comp-id: OTRMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: ARTIOOTRCLIENT2
+          sender-comp-id: OTRMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
   sessions:
     acceptor-comp-id: OTRMARKET
     list:
       - target-comp-id: MDOTRCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      - target-comp-id: ARTIOMDOTRCLIENT1
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA

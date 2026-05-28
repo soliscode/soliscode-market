@@ -69,6 +69,11 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        - target-comp-id: ARTIOMINCLIENT1
+          sender-comp-id: MINMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
     - name: "Min-Dealer Dealer Firm A"
       id: 2
       sessions:
@@ -89,6 +94,10 @@ market:
     acceptor-comp-id: MINMARKET
     list:
       - target-comp-id: MDMINCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      - target-comp-id: ARTIOMDMINCLIENT1
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA

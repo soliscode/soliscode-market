@@ -1,8 +1,11 @@
 package com.soliscode.market.test;
 
+import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,35 +16,37 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.ArtioMarketDataTestClient;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
 
-/// JUnit 5 abstract base class for system tests that need the matching engine to run with
-/// the market-order COLLAR price-protection mode enabled.
+import io.aeron.driver.MediaDriver;
+
+/// JUnit 5 abstract base class for system tests that need the matching engine
+/// to run with the market-order COLLAR price-protection mode enabled.
 ///
-/// Mirrors `TopologyASystemTest` but adds `@DynamicPropertySource` entries that
-/// flip `market.matching.market-order-price-protection` from `NONE` to
-/// `COLLAR` and configure the collar width and reference. A separate static port holder
-/// (and therefore a separate Spring application context) is used so this base class does not
-/// collide with `TopologyASystemTest`'s shared QFJ ports.
+/// Distinct CompIDs (`CMARKET / CCLIENT1 / CCLIENT2 / MDCCLIENT1`) +
+/// `@DirtiesContext(AFTER_CLASS)`.
 ///
 /// Phase 5.2 of the system test coverage plan (Feature 019, fat-finger collar).
+///
+/// T-0131 variant-base wave: brings up Artio siblings of both clients.
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.NONE,
     classes = com.soliscode.market.app.MarketApplication.class
 )
 @ActiveProfiles({"topology-a", "topology-a-collar"})
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-/// Tear down this context after the test class finishes so QFJ's static session registry
-/// is freed before the next test class loads its own context. The collar profile uses
-/// distinct CompIDs (CMARKET / CCLIENT1 / CCLIENT2 / MDCCLIENT1) so the global QFJ session
-/// registry -- keyed on (FIXVersion, SenderCompID, TargetCompID) -- does not collide with
-/// the standard topology-a context running in the same JVM.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 public abstract class CollarTopologyASystemTest {
 
     /// Default collar width in bps used by the test profile (1% = 100 bps).
     public static final int COLLAR_WIDTH_BPS = 100;
+
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     /// The shared order entry FIX test client for collar tests.
     protected FixTestClient orderEntryClient;
@@ -49,17 +54,24 @@ public abstract class CollarTopologyASystemTest {
     /// The shared market data FIX test client for collar tests.
     protected MarketDataTestClient marketDataClient;
 
+    /// T-0131 — Artio sibling of [#orderEntryClient].
+    protected ArtioFixTestClient artioOrderEntryClient;
+
+    /// T-0131 — Artio sibling of [#marketDataClient].
+    protected ArtioMarketDataTestClient artioMarketDataClient;
+
+    @Autowired(required = false)
+    private @Nullable ArtioMarketAcceptor artioMarketAcceptor;
+
+    @Autowired(required = false)
+    private @Nullable MediaDriver autowiredMediaDriver;
+
+    private final CopyOnWriteArrayList<ArtioFixTestClient> additionalArtioClients =
+            new CopyOnWriteArrayList<>();
+
     /// Creates a CollarTopologyASystemTest.
     protected CollarTopologyASystemTest() {}
 
-    /// Lazily-allocated ports. The first call to `oePort()`/`mdPort()`
-    /// binds an ephemeral port and stores it in a static holder. We deliberately do NOT
-    /// eagerly initialize at class-load time: in a forked surefire JVM with many test
-    /// classes, an eagerly captured port can sit unused for several minutes while other
-    /// Spring contexts come and go. By the time the collar context loads, another
-    /// process or test on the host may have grabbed it, producing a `BindException`.
-    /// Allocating just before the Spring context loads keeps the gap between
-    /// `ServerSocket.close()` and the QFJ `accept()` bind to milliseconds.
     private static final class SharedPorts {
         private static volatile int oePortValue = -1;
         private static volatile int mdPortValue = -1;
@@ -82,10 +94,13 @@ public abstract class CollarTopologyASystemTest {
     private static final class SharedClients {
         static volatile @Nullable FixTestClient orderEntryClient;
         static volatile @Nullable MarketDataTestClient marketDataClient;
-        static volatile boolean initialized = false;
+        static volatile @Nullable ArtioFixTestClient artioOrderEntryClient;
+        static volatile @Nullable ArtioMarketDataTestClient artioMarketDataClient;
+        static volatile boolean initialized;
 
         static synchronized void ensureStarted(final Environment env,
-                final com.soliscode.market.session.MarketStateManager marketStateManager) {
+                final com.soliscode.market.session.MarketStateManager marketStateManager,
+                final MediaDriver mediaDriver) {
             if (initialized) {
                 return;
             }
@@ -104,6 +119,21 @@ public abstract class CollarTopologyASystemTest {
                     "MDCCLIENT1", "CMARKET");
             marketDataClient.start();
 
+            ArtioFixTestClient artioOe = new ArtioFixTestClient(
+                    "localhost", oePort, "ARTIOCCLIENT1", "CMARKET",
+                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            artioOe.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+            artioOe.start();
+            artioOrderEntryClient = artioOe;
+
+            ArtioMarketDataTestClient artioMd = new ArtioMarketDataTestClient(
+                    "localhost", mdPort, "ARTIOMDCCLIENT1", "CMARKET",
+                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            artioMd.start();
+            artioMarketDataClient = artioMd;
+
             initialized = true;
         }
     }
@@ -115,7 +145,6 @@ public abstract class CollarTopologyASystemTest {
         registry.add("market.transport.type", () -> "IN_PROCESS");
         registry.add("market.persistence.enabled", () -> "false");
         registry.add("market.metrics.enabled", () -> "false");
-        // Enable collar with LAST_TRADE reference and 1% (100 bps) width.
         registry.add("market.matching.market-order-price-protection", () -> "COLLAR");
         registry.add("market.matching.market-order-collar.reference", () -> "LAST_TRADE");
         registry.add("market.matching.market-order-collar.width-bps",
@@ -126,26 +155,26 @@ public abstract class CollarTopologyASystemTest {
     void ensureClients(
             final @Autowired Environment env,
             final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
+            final @Autowired MediaDriver mediaDriver,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
-        SharedClients.ensureStarted(env, marketStateManager);
+        SharedClients.ensureStarted(env, marketStateManager, mediaDriver);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
+        this.artioOrderEntryClient = Objects.requireNonNull(SharedClients.artioOrderEntryClient);
+        this.artioMarketDataClient = Objects.requireNonNull(SharedClients.artioMarketDataClient);
 
         if (testResetService != null) {
             testResetService.resetAll();
         }
         orderEntryClient.clearCaptured();
         marketDataClient.clearCaptured();
+        artioOrderEntryClient.clearCaptured();
+        artioMarketDataClient.clearCaptured();
     }
 
     /// Creates an additional order entry client for multi-session collar tests.
-    ///
-    /// @param senderCompId the SenderCompID for the new client
-    /// @return a started FixTestClient
     protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
-        // Collar profile uses CMARKET as the SenderCompID on the acceptor side; the
-        // initiator's TargetCompID must match.
         FixTestClient client = new FixTestClient(
                 FixTestClient.buildInitiatorSettings(SharedPorts.oePort(), senderCompId, "CMARKET"),
                 senderCompId, "CMARKET");
@@ -153,14 +182,58 @@ public abstract class CollarTopologyASystemTest {
         return client;
     }
 
+    /// T-0131 — Artio sibling OE helper.
+    protected ArtioFixTestClient additionalArtioOrderEntryClient(final String senderCompId) {
+        MediaDriver driver = Objects.requireNonNull(autowiredMediaDriver,
+                "MediaDriver must be available; market.artio.enabled=true required");
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", SharedPorts.oePort(), senderCompId, "CMARKET",
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                driver.aeronDirectoryName());
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+        client.start();
+        waitForVenueSessionRegistered("CMARKET", senderCompId);
+        additionalArtioClients.add(client);
+        return client;
+    }
+
+    @AfterEach
+    void stopAdditionalArtioClients() {
+        for (ArtioFixTestClient client : additionalArtioClients) {
+            try {
+                client.stop();
+            } catch (RuntimeException e) {
+                // Best-effort teardown.
+            }
+        }
+        additionalArtioClients.clear();
+    }
+
     /// Finds a free ephemeral port.
-    ///
-    /// @return a free port number
     protected static int findFreePort() {
         try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
             return ss.getLocalPort();
         } catch (java.io.IOException e) {
             throw new RuntimeException("Failed to find free port", e);
+        }
+    }
+
+    private void waitForVenueSessionRegistered(final String senderCompId, final String targetCompId) {
+        if (artioMarketAcceptor == null) {
+            return;
+        }
+        Duration timeout = Duration.ofSeconds(5);
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (artioMarketAcceptor.isSessionRegistered(senderCompId, targetCompId)) {
+                return;
+            }
+            try {
+                Thread.sleep(5L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
         }
     }
 }

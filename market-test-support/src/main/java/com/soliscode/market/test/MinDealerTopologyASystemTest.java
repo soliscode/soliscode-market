@@ -1,8 +1,11 @@
 package com.soliscode.market.test;
 
+import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,16 +16,21 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.ArtioMarketDataTestClient;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
 
-/// JUnit 5 abstract base class for system tests that need the MIN_DEALER
-/// quote-window strategy enabled.
+import io.aeron.driver.MediaDriver;
+
+/// JUnit 5 abstract base class for system tests that exercise the MIN_DEALER
+/// quote-window strategy.
 ///
-/// Uses a separate Spring context with distinct CompIDs
-/// (`MINMARKET / MINCLIENT1 / MINCLIENT2 / MINCLIENT3 / MDMINCLIENT1`)
-/// and `@DirtiesContext(AFTER_CLASS)` to free QFJ's static session
-/// registry between test classes.
+/// Distinct CompIDs (`MINMARKET / MINCLIENT1 / MINCLIENT2 / MINCLIENT3 /
+/// MDMINCLIENT1`) and `@DirtiesContext(AFTER_CLASS)`.
+///
+/// T-0131 variant-base wave: brings up Artio siblings of both clients.
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.NONE,
     classes = com.soliscode.market.app.MarketApplication.class
@@ -32,11 +40,29 @@ import com.soliscode.market.test.marketdata.MarketDataTestClient;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 public abstract class MinDealerTopologyASystemTest {
 
-    /// The shared order entry FIX test client for min-dealer tests.
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
+
+    /// The shared order entry FIX test client.
     protected FixTestClient orderEntryClient;
 
-    /// The shared market data FIX test client for min-dealer tests.
+    /// The shared market data FIX test client.
     protected MarketDataTestClient marketDataClient;
+
+    /// T-0131 — Artio sibling of [#orderEntryClient].
+    protected ArtioFixTestClient artioOrderEntryClient;
+
+    /// T-0131 — Artio sibling of [#marketDataClient].
+    protected ArtioMarketDataTestClient artioMarketDataClient;
+
+    @Autowired(required = false)
+    private @Nullable ArtioMarketAcceptor artioMarketAcceptor;
+
+    @Autowired(required = false)
+    private @Nullable MediaDriver autowiredMediaDriver;
+
+    private final CopyOnWriteArrayList<ArtioFixTestClient> additionalArtioClients =
+            new CopyOnWriteArrayList<>();
 
     /// Creates a MinDealerTopologyASystemTest.
     protected MinDealerTopologyASystemTest() {}
@@ -63,10 +89,13 @@ public abstract class MinDealerTopologyASystemTest {
     private static final class SharedClients {
         static volatile @Nullable FixTestClient orderEntryClient;
         static volatile @Nullable MarketDataTestClient marketDataClient;
-        static volatile boolean initialized = false;
+        static volatile @Nullable ArtioFixTestClient artioOrderEntryClient;
+        static volatile @Nullable ArtioMarketDataTestClient artioMarketDataClient;
+        static volatile boolean initialized;
 
         static synchronized void ensureStarted(final Environment env,
-                final com.soliscode.market.session.MarketStateManager marketStateManager) {
+                final com.soliscode.market.session.MarketStateManager marketStateManager,
+                final MediaDriver mediaDriver) {
             if (initialized) {
                 return;
             }
@@ -85,6 +114,21 @@ public abstract class MinDealerTopologyASystemTest {
                     "MDMINCLIENT1", "MINMARKET");
             marketDataClient.start();
 
+            ArtioFixTestClient artioOe = new ArtioFixTestClient(
+                    "localhost", oePort, "ARTIOMINCLIENT1", "MINMARKET",
+                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            artioOe.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+            artioOe.start();
+            artioOrderEntryClient = artioOe;
+
+            ArtioMarketDataTestClient artioMd = new ArtioMarketDataTestClient(
+                    "localhost", mdPort, "ARTIOMDMINCLIENT1", "MINMARKET",
+                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            artioMd.start();
+            artioMarketDataClient = artioMd;
+
             initialized = true;
         }
     }
@@ -99,23 +143,25 @@ public abstract class MinDealerTopologyASystemTest {
     void ensureClients(
             final @Autowired Environment env,
             final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
+            final @Autowired MediaDriver mediaDriver,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
-        SharedClients.ensureStarted(env, marketStateManager);
+        SharedClients.ensureStarted(env, marketStateManager, mediaDriver);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
+        this.artioOrderEntryClient = Objects.requireNonNull(SharedClients.artioOrderEntryClient);
+        this.artioMarketDataClient = Objects.requireNonNull(SharedClients.artioMarketDataClient);
 
         if (testResetService != null) {
             testResetService.resetAll();
         }
         orderEntryClient.clearCaptured();
         marketDataClient.clearCaptured();
+        artioOrderEntryClient.clearCaptured();
+        artioMarketDataClient.clearCaptured();
     }
 
     /// Creates an additional order entry client for multi-session min-dealer tests.
-    ///
-    /// @param senderCompId the SenderCompID for the new client
-    /// @return a started FixTestClient
     protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
         FixTestClient client = new FixTestClient(
                 FixTestClient.buildInitiatorSettings(
@@ -125,14 +171,58 @@ public abstract class MinDealerTopologyASystemTest {
         return client;
     }
 
+    /// T-0131 — Artio sibling OE helper.
+    protected ArtioFixTestClient additionalArtioOrderEntryClient(final String senderCompId) {
+        MediaDriver driver = Objects.requireNonNull(autowiredMediaDriver,
+                "MediaDriver must be available; market.artio.enabled=true required");
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", SharedPorts.oePort(), senderCompId, "MINMARKET",
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                driver.aeronDirectoryName());
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+        client.start();
+        waitForVenueSessionRegistered("MINMARKET", senderCompId);
+        additionalArtioClients.add(client);
+        return client;
+    }
+
+    @AfterEach
+    void stopAdditionalArtioClients() {
+        for (ArtioFixTestClient client : additionalArtioClients) {
+            try {
+                client.stop();
+            } catch (RuntimeException e) {
+                // Best-effort teardown.
+            }
+        }
+        additionalArtioClients.clear();
+    }
+
     /// Finds a free ephemeral port.
-    ///
-    /// @return a free port number
     protected static int findFreePort() {
         try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
             return ss.getLocalPort();
         } catch (java.io.IOException e) {
             throw new RuntimeException("Failed to find free port", e);
+        }
+    }
+
+    private void waitForVenueSessionRegistered(final String senderCompId, final String targetCompId) {
+        if (artioMarketAcceptor == null) {
+            return;
+        }
+        Duration timeout = Duration.ofSeconds(5);
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (artioMarketAcceptor.isSessionRegistered(senderCompId, targetCompId)) {
+                return;
+            }
+            try {
+                Thread.sleep(5L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
         }
     }
 }
