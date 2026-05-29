@@ -11,10 +11,9 @@ import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
-import quickfix.field.MsgType;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,6 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `TradingScheduler` programmatic transitions and asserts FIX-wire behavior
 /// across the Aeron primary↔relay split. Uses `subscribeIncremental` /
 /// `awaitIncremental` (the topology-c-relay profile has incremental MD on).
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCMarketPhasesAuctionsSystemTest extends TopologyCRelaySystemTest {
 
@@ -54,33 +55,33 @@ class TopologyCMarketPhasesAuctionsSystemTest extends TopologyCRelaySystemTest {
         pause(100);
 
         String buyId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol(SYMBOL).side('1').orderType('2')
                 .quantity("100").price("100").build());
-        Message buyAck = orderEntryClient.awaitExecReport(buyId, TIMEOUT);
-        assertThat(getCharField(buyAck, 150))
+        FixView buyAck = artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        assertThat(execType(buyAck))
                 .as("buy should be acknowledged (not filled) during COLLECTING")
                 .isEqualTo('0');
 
         String sellId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol(SYMBOL).side('2').orderType('2')
                 .quantity("100").price("100").build());
-        Message sellAck = orderEntryClient.awaitExecReport(sellId, TIMEOUT);
-        assertThat(getCharField(sellAck, 150))
+        FixView sellAck = artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        assertThat(execType(sellAck))
                 .as("sell should be acknowledged (not filled) during COLLECTING")
                 .isEqualTo('0');
 
         scheduler().triggerOpeningAuctionUncrossing(INSTRUMENT_ID);
         pause(200);
 
-        Message buyFill = orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
-        assertThat(getCharField(buyFill, 150))
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        assertThat(execType(buyFill))
                 .as("buyer should fill after uncrossing")
                 .isEqualTo('F');
 
-        Message sellFill = orderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT);
-        assertThat(getCharField(sellFill, 150))
+        FixView sellFill = artioOrderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        assertThat(execType(sellFill))
                 .as("seller should fill after uncrossing")
                 .isEqualTo('F');
     }
@@ -89,9 +90,9 @@ class TopologyCMarketPhasesAuctionsSystemTest extends TopologyCRelaySystemTest {
     /// a 35=X delta reflecting the post-auction state (book went empty).
     @Test
     void auctionUncrossing_emitsMarketDataUpdate_afterFills_AC_IMD_18() throws Exception {
-        marketDataClient.subscribeIncremental(SYMBOL);
-        Message baseline = marketDataClient.awaitSnapshot(SYMBOL, TIMEOUT);
-        assertThat(baseline.getHeader().getString(MsgType.FIELD))
+        artioMarketDataClient.subscribeIncremental(SYMBOL);
+        FixView baseline = artioMarketDataClient.awaitSnapshot(SYMBOL, TIMEOUT);
+        assertThat(baseline.msgType())
                 .as("initial subscription delivers 35=W baseline")
                 .isEqualTo("W");
 
@@ -99,36 +100,43 @@ class TopologyCMarketPhasesAuctionsSystemTest extends TopologyCRelaySystemTest {
         pause(100);
 
         String buyId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol(SYMBOL).side('1').orderType('2')
                 .quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
         String sellId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol(SYMBOL).side('2').orderType('2')
                 .quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
         // Drain MD events from the resting phase so the post-uncross delta
-        // stands alone.
-        marketDataClient.drainAndClear(Duration.ofMillis(300));
+        // stands alone. T-0131: `drainAndClear` on the Artio MD client also
+        // unsubscribes (the bridge's per-(session,instrumentId) registry
+        // must be evicted before a fresh subscribe re-registers), so
+        // re-subscribe afterwards and consume the resulting baseline 35=W
+        // so the next `awaitIncremental` matches the post-uncross 35=X
+        // delta only.
+        artioMarketDataClient.drainAndClear(Duration.ofMillis(300));
+        artioMarketDataClient.subscribeIncremental(SYMBOL);
+        artioMarketDataClient.awaitSnapshot(SYMBOL, TIMEOUT);
 
         scheduler().triggerOpeningAuctionUncrossing(INSTRUMENT_ID);
         pause(200);
 
-        Message buyFill = orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
-        assertThat(getCharField(buyFill, 150))
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        assertThat(execType(buyFill))
                 .as("buyer fills at uncrossing")
                 .isEqualTo('F');
-        Message sellFill = orderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT);
-        assertThat(getCharField(sellFill, 150))
+        FixView sellFill = artioOrderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        assertThat(execType(sellFill))
                 .as("seller fills at uncrossing")
                 .isEqualTo('F');
 
-        Message mdUpdate = marketDataClient.awaitIncremental(SYMBOL, TIMEOUT);
+        FixView mdUpdate = artioMarketDataClient.awaitIncremental(SYMBOL, TIMEOUT);
         assertThat(mdUpdate).as("35=X market-data delta emitted after auction fills").isNotNull();
-        assertThat(mdUpdate.getHeader().getString(MsgType.FIELD))
+        assertThat(mdUpdate.msgType())
                 .as("post-auction market-data message is 35=X")
                 .isEqualTo("X");
     }
@@ -141,11 +149,11 @@ class TopologyCMarketPhasesAuctionsSystemTest extends TopologyCRelaySystemTest {
         pause(100);
 
         String orderId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol(SYMBOL).side('1').orderType('1') // '1'=MARKET
                 .quantity("50").build());
-        Message response = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
-        assertThat(getCharField(response, 150))
+        FixView response = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        assertThat(execType(response))
                 .as("market order rejected during PRE_OPEN")
                 .isEqualTo('8');
     }
@@ -157,11 +165,11 @@ class TopologyCMarketPhasesAuctionsSystemTest extends TopologyCRelaySystemTest {
         pause(100);
 
         String orderId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol(SYMBOL).side('1').orderType('2').timeInForce('3')
                 .quantity("50").price("100").build());
-        Message response = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
-        assertThat(getCharField(response, 150))
+        FixView response = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        assertThat(execType(response))
                 .as("IOC order rejected during auction COLLECTING")
                 .isEqualTo('8');
     }
@@ -170,12 +178,11 @@ class TopologyCMarketPhasesAuctionsSystemTest extends TopologyCRelaySystemTest {
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
+    private static char execType(final FixView view) {
+        if (!view.isSetField(FixTags.EXEC_TYPE)) {
+            throw new AssertionError("ExecType (tag 150) not set on " + view);
         }
+        return view.getString(FixTags.EXEC_TYPE).charAt(0);
     }
 
     private static void pause(final long ms) {

@@ -12,10 +12,10 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.config.TestResetService;
 import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,6 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `AuctionLifecycleSystemTest`. Drives full opening + closing auction
 /// lifecycle through `TradingScheduler` programmatic transitions across the
 /// Aeron primary↔relay split.
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
 
@@ -31,8 +33,6 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
     /// in `application-topology-c-primary.yml`).
     private static final String SYMBOL = "BLK";
     private static final int INSTRUMENT_ID = 28;
-
-    private FixTestClient client2;
 
     private static TradingScheduler scheduler() {
         return primaryContext().getBean(TradingScheduler.class);
@@ -44,8 +44,6 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
 
     @AfterEach
     void restoreState() {
-        // Cached client managed by the harness — don't call stop() here.
-        client2 = null;
         // Matching-side: clear book and reset InstrumentStateStore to CONTINUOUS
         // so the next scheduler.transition is a legal transition.
         TestResetService reset = testResetService();
@@ -63,39 +61,39 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
     /// CONTINUOUS.
     @Test
     void openingAuction_collectsOrders_uncrossesAtOpeningPrice() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         scheduler().triggerOpeningAuctionCollecting(INSTRUMENT_ID);
         pause(100);
 
         String buyId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol(SYMBOL).side('1').orderType('2')
                 .quantity("100").price("100").build());
-        Message buyAck = orderEntryClient.awaitExecReport(buyId, TIMEOUT);
-        assertThat(getCharField(buyAck, 150))
+        FixView buyAck = artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        assertThat(execType(buyAck))
                 .as("buy order accepted during COLLECTING")
                 .isEqualTo('0');
 
         String sellId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol(SYMBOL).side('2').orderType('2')
                 .quantity("100").price("100").build());
-        Message sellAck = client2.awaitExecReport(sellId, TIMEOUT);
-        assertThat(getCharField(sellAck, 150))
+        FixView sellAck = client2.awaitExecReport(sellId, TIMEOUT);
+        assertThat(execType(sellAck))
                 .as("sell order accepted during COLLECTING")
                 .isEqualTo('0');
 
         scheduler().triggerOpeningAuctionUncrossing(INSTRUMENT_ID);
         pause(200);
 
-        Message buyFill = orderEntryClient.awaitExecReport(buyId, TIMEOUT);
-        assertThat(getCharField(buyFill, 150))
+        FixView buyFill = artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        assertThat(execType(buyFill))
                 .as("buyer should receive fill after uncrossing")
                 .isEqualTo('F');
 
-        Message sellFill = client2.awaitExecReport(sellId, TIMEOUT);
-        assertThat(getCharField(sellFill, 150))
+        FixView sellFill = client2.awaitExecReport(sellId, TIMEOUT);
+        assertThat(execType(sellFill))
                 .as("seller should receive fill after uncrossing")
                 .isEqualTo('F');
     }
@@ -108,11 +106,11 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
         pause(200);
 
         String orderId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol(SYMBOL).side('1').orderType('2')
                 .quantity("10").price("100").build());
-        Message ack = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
-        assertThat(getCharField(ack, 150))
+        FixView ack = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        assertThat(execType(ack))
                 .as("order accepted after uncrossing completes (CONTINUOUS)")
                 .isEqualTo('0');
     }
@@ -120,19 +118,19 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
     /// AC-MP-25: closing auction with imbalance fills the matchable quantity.
     @Test
     void closingAuction_withImbalance_producesPartialFills() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String buyId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol(SYMBOL).side('1').orderType('2')
                 .quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
         scheduler().triggerClosingAuctionCollecting(INSTRUMENT_ID);
         pause(100);
 
         String sellId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol(SYMBOL).side('2').orderType('2')
                 .quantity("60").price("100").build());
         client2.awaitExecReport(sellId, TIMEOUT);
@@ -140,8 +138,8 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
         scheduler().triggerClosingAuctionUncrossing(INSTRUMENT_ID);
         pause(200);
 
-        Message sellFill = client2.awaitExecReport(sellId, TIMEOUT);
-        assertThat(getCharField(sellFill, 150))
+        FixView sellFill = client2.awaitExecReport(sellId, TIMEOUT);
+        assertThat(execType(sellFill))
                 .as("seller fully filled in closing auction")
                 .isEqualTo('F');
     }
@@ -157,11 +155,11 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
         pause(100);
 
         String orderId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol(SYMBOL).side('1').orderType('2')
                 .quantity("10").price("100").build());
-        Message response = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
-        assertThat(getCharField(response, 150))
+        FixView response = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        assertThat(execType(response))
                 .as("order should be rejected in POST_CLOSE")
                 .isEqualTo('8');
     }
@@ -175,11 +173,11 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
         pause(100);
 
         String preOpenId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(preOpenId).symbol(SYMBOL).side('1').orderType('2')
                 .quantity("10").price("100").build());
-        Message preOpenAck = orderEntryClient.awaitExecReport(preOpenId, TIMEOUT);
-        assertThat(getCharField(preOpenAck, 150))
+        FixView preOpenAck = artioOrderEntryClient.awaitExecReport(preOpenId, TIMEOUT);
+        assertThat(execType(preOpenAck))
                 .as("order accepted during PRE_OPEN")
                 .isEqualTo('0');
 
@@ -189,11 +187,11 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
         pause(200);
 
         String contId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(contId).symbol(SYMBOL).side('1').orderType('2')
                 .quantity("10").price("100").build());
-        Message contAck = orderEntryClient.awaitExecReport(contId, TIMEOUT);
-        assertThat(getCharField(contAck, 150))
+        FixView contAck = artioOrderEntryClient.awaitExecReport(contId, TIMEOUT);
+        assertThat(execType(contAck))
                 .as("order accepted during CONTINUOUS")
                 .isEqualTo('0');
 
@@ -205,11 +203,11 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
         pause(100);
 
         String postCloseId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(postCloseId).symbol(SYMBOL).side('1').orderType('2')
                 .quantity("10").price("100").build());
-        Message postCloseReject = orderEntryClient.awaitExecReport(postCloseId, TIMEOUT);
-        assertThat(getCharField(postCloseReject, 150))
+        FixView postCloseReject = artioOrderEntryClient.awaitExecReport(postCloseId, TIMEOUT);
+        assertThat(execType(postCloseReject))
                 .as("order rejected during POST_CLOSE")
                 .isEqualTo('8');
     }
@@ -218,12 +216,11 @@ class TopologyCAuctionLifecycleSystemTest extends TopologyCRelaySystemTest {
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
+    private static char execType(final FixView view) {
+        if (!view.isSetField(FixTags.EXEC_TYPE)) {
+            throw new AssertionError("ExecType (tag 150) not set on " + view);
         }
+        return view.getString(FixTags.EXEC_TYPE).charAt(0);
     }
 
     private static void pause(final long ms) {

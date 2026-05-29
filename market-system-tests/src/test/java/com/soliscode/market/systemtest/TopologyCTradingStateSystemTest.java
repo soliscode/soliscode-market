@@ -10,10 +10,10 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -29,6 +29,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// over the FIX wire while the matching-layer pre-order state guard is exercised
 /// in [com.soliscode.market.matching.InstrumentProcessorStateTransitionTest]
 /// at the unit level.
+///
+/// T-0131 — transport migrated to Artio.
 class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -57,11 +59,11 @@ class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
     void continuousToHalted_rejectsNewOrders_allowsCancels() {
         /// Submit a resting buy in CONTINUOUS.
         String restingId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(restingId).symbol("DOW").side('1').orderType('2')
                 .quantity("100").price("90").build());
-        Message restAck = orderEntryClient.awaitExecReport(restingId, TIMEOUT);
-        assertThat(getCharField(restAck, 150))
+        FixView restAck = artioOrderEntryClient.awaitExecReport(restingId, TIMEOUT);
+        assertThat(execType(restAck))
                 .as("ExecType (tag 150) before HALT")
                 .isEqualTo('0');
 
@@ -70,25 +72,25 @@ class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
 
         /// A new order is rejected at PreTradeValidator step 3.
         String rejectedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(rejectedId).symbol("DOW").side('1').orderType('2')
                 .quantity("50").price("89").build());
-        Message rejected = orderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+        FixView rejected = artioOrderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
+        assertThat(execType(rejected))
                 .as("ExecType (tag 150) for NEW order while HALTED")
                 .isEqualTo('8');
-        assertThat(stringField(rejected, 58))
+        assertThat(stringField(rejected, FixTags.TEXT))
                 .as("Tag 58 (Text) for HALTED rejection")
                 .contains("not available");
 
         /// Cancel of the resting order is still permitted (PreTradeValidator skips
         /// step 3 for cancels per Rule PH-1).
         String cancelId = uniqueId();
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .clOrdId(cancelId).origClOrdId(restingId).symbol("DOW")
                 .side('1').build());
-        Message cancelResponse = orderEntryClient.awaitExecReport(cancelId, TIMEOUT);
-        assertThat(getCharField(cancelResponse, 150))
+        FixView cancelResponse = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+        assertThat(execType(cancelResponse))
                 .as("ExecType (tag 150) for cancel during HALTED")
                 .isEqualTo('4');
     }
@@ -99,11 +101,11 @@ class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
 
         /// While halted: rejected.
         String haltedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(haltedId).symbol("DOW").side('1').orderType('2')
                 .quantity("10").price("85").build());
-        Message rejected = orderEntryClient.awaitExecReport(haltedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+        FixView rejected = artioOrderEntryClient.awaitExecReport(haltedId, TIMEOUT);
+        assertThat(execType(rejected))
                 .as("ExecType (tag 150) while HALTED")
                 .isEqualTo('8');
 
@@ -112,11 +114,11 @@ class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
 
         // Now accepted.
         String acceptedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(acceptedId).symbol("DOW").side('1').orderType('2')
                 .quantity("20").price("88").build());
-        Message ack = orderEntryClient.awaitExecReport(acceptedId, TIMEOUT);
-        assertThat(getCharField(ack, 150))
+        FixView ack = artioOrderEntryClient.awaitExecReport(acceptedId, TIMEOUT);
+        assertThat(execType(ack))
                 .as("ExecType (tag 150) after resume")
                 .isEqualTo('0');
     }
@@ -128,20 +130,20 @@ class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
         sessionTradingStateCache().setState(INSTRUMENT_MSFT, TradingState.HALTED);
 
         String dowId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(dowId).symbol("DOW").side('1').orderType('2')
                 .quantity("15").price("92").build());
-        Message dowAck = orderEntryClient.awaitExecReport(dowId, TIMEOUT);
-        assertThat(getCharField(dowAck, 150))
+        FixView dowAck = artioOrderEntryClient.awaitExecReport(dowId, TIMEOUT);
+        assertThat(execType(dowAck))
                 .as("ExecType (tag 150) on DOW while only MSFT halted")
                 .isEqualTo('0');
 
         String msftId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(msftId).symbol("MSFT").side('1').orderType('2')
                 .quantity("15").price("92").build());
-        Message msftReject = orderEntryClient.awaitExecReport(msftId, TIMEOUT);
-        assertThat(getCharField(msftReject, 150))
+        FixView msftReject = artioOrderEntryClient.awaitExecReport(msftId, TIMEOUT);
+        assertThat(execType(msftReject))
                 .as("ExecType (tag 150) on MSFT while halted")
                 .isEqualTo('8');
     }
@@ -151,14 +153,14 @@ class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
         sessionTradingStateCache().setState(INSTRUMENT_DOW, TradingState.SUSPENDED);
 
         String rejectedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(rejectedId).symbol("DOW").side('1').orderType('2')
                 .quantity("10").price("87").build());
-        Message rejected = orderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+        FixView rejected = artioOrderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
+        assertThat(execType(rejected))
                 .as("ExecType (tag 150) while SUSPENDED")
                 .isEqualTo('8');
-        assertThat(stringField(rejected, 58))
+        assertThat(stringField(rejected, FixTags.TEXT))
                 .as("Tag 58 (Text) for SUSPENDED rejection")
                 .contains("not available");
     }
@@ -168,11 +170,11 @@ class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
         sessionTradingStateCache().setState(INSTRUMENT_DOW, TradingState.CLOSED);
 
         String rejectedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(rejectedId).symbol("DOW").side('1').orderType('2')
                 .quantity("10").price("87").build());
-        Message rejected = orderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+        FixView rejected = artioOrderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
+        assertThat(execType(rejected))
                 .as("ExecType (tag 150) while CLOSED")
                 .isEqualTo('8');
     }
@@ -185,19 +187,14 @@ class TopologyCTradingStateSystemTest extends TopologyCRelaySystemTest {
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
+    private static char execType(final FixView view) {
+        if (!view.isSetField(FixTags.EXEC_TYPE)) {
+            throw new AssertionError("ExecType (tag 150) not set on " + view);
         }
+        return view.getString(FixTags.EXEC_TYPE).charAt(0);
     }
 
-    private static String stringField(final Message msg, final int tag) {
-        try {
-            return msg.getString(tag);
-        } catch (quickfix.FieldNotFound e) {
-            return "";
-        }
+    private static String stringField(final FixView view, final int tag) {
+        return view.isSetField(tag) ? view.getString(tag) : "";
     }
 }
