@@ -149,6 +149,12 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 — Artio sibling of TBCLIENT3 used by SMP tests
+        # (TopologyBSmpSystemTest.cancelBoth_thirdPartyRestingLiquidity_untouched).
+        - target-comp-id: ARTIOTBCLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
     - name: "CoD Test Firm"
       id: 3
       sessions:
