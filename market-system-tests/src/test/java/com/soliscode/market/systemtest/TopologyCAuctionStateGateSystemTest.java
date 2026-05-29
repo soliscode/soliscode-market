@@ -13,9 +13,9 @@ import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,6 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// Admin commands are routed via the bean from the primary context rather
 /// than {@code @Autowired} (not available in the topology-C harness).
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCAuctionStateGateSystemTest extends TopologyCRelaySystemTest {
 
@@ -56,11 +58,11 @@ class TopologyCAuctionStateGateSystemTest extends TopologyCRelaySystemTest {
                 .isEqualTo(AdminResponseStatus.OK.wireValue());
 
         String buyId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("100").build());
-        Message ack = orderEntryClient.awaitExecReport(buyId, TIMEOUT);
-        assertThat(getCharField(ack, 150))
+        FixView ack = artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        assertThat(execType(ack))
                 .as("ExecType during OPENING_AUCTION collecting phase")
                 .isEqualTo('0');
     }
@@ -78,14 +80,14 @@ class TopologyCAuctionStateGateSystemTest extends TopologyCRelaySystemTest {
                 .isEqualTo(AdminResponseStatus.OK.wireValue());
 
         String orderId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
                 .quantity("50").price("90").build());
-        Message rejected = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+        FixView rejected = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        assertThat(execType(rejected))
                 .as("ExecType while suspended")
                 .isEqualTo('8');
-        assertThat(stringField(rejected, 58))
+        assertThat(stringField(rejected, FixTags.TEXT))
                 .as("rejection text should mention SUSPENDED state")
                 .containsIgnoringCase("SUSPENDED");
     }
@@ -94,19 +96,14 @@ class TopologyCAuctionStateGateSystemTest extends TopologyCRelaySystemTest {
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
+    private static char execType(final FixView view) {
+        if (!view.isSetField(FixTags.EXEC_TYPE)) {
+            throw new AssertionError("ExecType (tag 150) not set on " + view);
         }
+        return view.getString(FixTags.EXEC_TYPE).charAt(0);
     }
 
-    private static String stringField(final Message msg, final int tag) {
-        try {
-            return msg.getString(tag);
-        } catch (quickfix.FieldNotFound e) {
-            return "";
-        }
+    private static String stringField(final FixView view, final int tag) {
+        return view.isSetField(tag) ? view.getString(tag) : "";
     }
 }

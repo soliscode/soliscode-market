@@ -13,10 +13,10 @@ import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -24,6 +24,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// Admin commands are routed via the bean from the primary context rather
 /// than {@code @Autowired} (not available in the topology-C harness).
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCAdminHaltResumeSystemTest extends TopologyCRelaySystemTest {
 
@@ -47,11 +49,11 @@ class TopologyCAdminHaltResumeSystemTest extends TopologyCRelaySystemTest {
     @Test
     void admin_haltInstrument_blocksFurtherOrders() {
         String restingId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(restingId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("90").build());
-        Message restAck = orderEntryClient.awaitExecReport(restingId, TIMEOUT);
-        assertThat(getCharField(restAck, 150))
+        FixView restAck = artioOrderEntryClient.awaitExecReport(restingId, TIMEOUT);
+        assertThat(execType(restAck))
                 .as("ExecType before halt")
                 .isEqualTo('0');
 
@@ -66,23 +68,23 @@ class TopologyCAdminHaltResumeSystemTest extends TopologyCRelaySystemTest {
                 .isEqualTo(AdminResponseStatus.OK.wireValue());
 
         String rejectedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(rejectedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("50").price("89").build());
-        Message rejected = orderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+        FixView rejected = artioOrderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
+        assertThat(execType(rejected))
                 .as("ExecType while halted")
                 .isEqualTo('8');
-        assertThat(stringField(rejected, 58))
+        assertThat(stringField(rejected, FixTags.TEXT))
                 .as("rejection text should mention trading state")
                 .containsIgnoringCase("not available");
 
         String cancelId = uniqueId();
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .clOrdId(cancelId).origClOrdId(restingId).symbol("AAPL")
                 .side('1').build());
-        Message cancelAck = orderEntryClient.awaitExecReport(cancelId, TIMEOUT);
-        assertThat(getCharField(cancelAck, 150))
+        FixView cancelAck = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+        assertThat(execType(cancelAck))
                 .as("ExecType for cancel while halted")
                 .isEqualTo('4');
     }
@@ -97,11 +99,11 @@ class TopologyCAdminHaltResumeSystemTest extends TopologyCRelaySystemTest {
                 "test-operator");
 
         String haltedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(haltedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("10").price("85").build());
-        Message haltedMsg = orderEntryClient.awaitExecReport(haltedId, TIMEOUT);
-        assertThat(getCharField(haltedMsg, 150))
+        FixView haltedMsg = artioOrderEntryClient.awaitExecReport(haltedId, TIMEOUT);
+        assertThat(execType(haltedMsg))
                 .as("ExecType while halted")
                 .isEqualTo('8');
 
@@ -116,11 +118,11 @@ class TopologyCAdminHaltResumeSystemTest extends TopologyCRelaySystemTest {
                 .isEqualTo(AdminResponseStatus.OK.wireValue());
 
         String acceptedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(acceptedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("20").price("88").build());
-        Message ack = orderEntryClient.awaitExecReport(acceptedId, TIMEOUT);
-        assertThat(getCharField(ack, 150))
+        FixView ack = artioOrderEntryClient.awaitExecReport(acceptedId, TIMEOUT);
+        assertThat(execType(ack))
                 .as("ExecType after resume")
                 .isEqualTo('0');
     }
@@ -129,19 +131,14 @@ class TopologyCAdminHaltResumeSystemTest extends TopologyCRelaySystemTest {
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
+    private static char execType(final FixView view) {
+        if (!view.isSetField(FixTags.EXEC_TYPE)) {
+            throw new AssertionError("ExecType (tag 150) not set on " + view);
         }
+        return view.getString(FixTags.EXEC_TYPE).charAt(0);
     }
 
-    private static String stringField(final Message msg, final int tag) {
-        try {
-            return msg.getString(tag);
-        } catch (quickfix.FieldNotFound e) {
-            return "";
-        }
+    private static String stringField(final FixView view, final int tag) {
+        return view.isSetField(tag) ? view.getString(tag) : "";
     }
 }

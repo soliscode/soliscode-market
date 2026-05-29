@@ -13,10 +13,12 @@ import com.soliscode.market.app.config.TestResetService;
 import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -24,6 +26,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Drives closing auction + `runEndOfDayReset()` end-to-end across the
 /// Aeron primary↔relay split. The harness `@BeforeEach` reopens the market
 /// after each EOD reset transitions it to CLOSED.
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
 
@@ -32,8 +36,6 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
     /// in `application-topology-c-primary.yml`).
     private static final String SYMBOL = "VLO";
     private static final int INSTRUMENT_ID = 29;
-
-    private FixTestClient client2;
 
     private static TradingScheduler scheduler() {
         return primaryContext().getBean(TradingScheduler.class);
@@ -49,8 +51,6 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
 
     @AfterEach
     void restore() {
-        // Cached client managed by the harness — don't call stop() here.
-        client2 = null;
         // Matching-side reset, then session-side cache transition.
         TestResetService reset = testResetService();
         if (reset != null) {
@@ -65,20 +65,21 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
     @Test
     void cancelAllDay_preservesGtcOrders() {
         String gtcId = uniqueId();
-        Message gtcNos = NewOrderSingleBuilder.create()
+        Encoder gtcNos = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(gtcId).symbol(SYMBOL).side('1').orderType('2')
-                .quantity("75").price("75").build();
-        gtcNos.setInt(quickfix.field.TimeInForce.FIELD, 1); // GTC
-        orderEntryClient.send(gtcNos);
-        Message gtcAck = orderEntryClient.awaitExecReport(gtcId, TIMEOUT);
-        assertThat(getCharField(gtcAck, 150)).isEqualTo('0');
+                .quantity("75").price("75")
+                .timeInForce('1') // GTC
+                .build();
+        artioOrderEntryClient.send(gtcNos);
+        FixView gtcAck = artioOrderEntryClient.awaitExecReport(gtcId, TIMEOUT);
+        assertThat(execType(gtcAck)).isEqualTo('0');
 
         String dayId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(dayId).symbol(SYMBOL).side('1').orderType('2')
                 .quantity("25").price("70").build());
-        Message dayAck = orderEntryClient.awaitExecReport(dayId, TIMEOUT);
-        assertThat(getCharField(dayAck, 150)).isEqualTo('0');
+        FixView dayAck = artioOrderEntryClient.awaitExecReport(dayId, TIMEOUT);
+        assertThat(execType(dayAck)).isEqualTo('0');
 
         scheduler().runEndOfDayReset();
         pause(500);
@@ -91,15 +92,15 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
         scheduler().triggerOpeningAuctionUncrossing(INSTRUMENT_ID);
         pause(200);
 
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         pause(200);
         String sellId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol(SYMBOL).side('2').orderType('2')
                 .quantity("75").price("75").build());
         client2.awaitExecReport(sellId, TIMEOUT);
-        Message sellFill = client2.awaitExecReport(sellId, TIMEOUT);
-        assertThat(getCharField(sellFill, 150))
+        FixView sellFill = client2.awaitExecReport(sellId, TIMEOUT);
+        assertThat(execType(sellFill))
                 .as("GTC at 75 should survive EOD reset and fill the crossing sell")
                 .isEqualTo('F');
     }
@@ -109,20 +110,21 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
     @Test
     void eodCut_dayOrdersCancelled_gtcSurvive() {
         String dayId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(dayId).symbol(SYMBOL).side('1').orderType('2')
                 .quantity("100").price("90").build());
-        Message dayAck = orderEntryClient.awaitExecReport(dayId, TIMEOUT);
-        assertThat(getCharField(dayAck, 150)).isEqualTo('0');
+        FixView dayAck = artioOrderEntryClient.awaitExecReport(dayId, TIMEOUT);
+        assertThat(execType(dayAck)).isEqualTo('0');
 
         String gtcId = uniqueId();
-        Message gtcNos = NewOrderSingleBuilder.create()
+        Encoder gtcNos = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(gtcId).symbol(SYMBOL).side('1').orderType('2')
-                .quantity("50").price("85").build();
-        gtcNos.setInt(quickfix.field.TimeInForce.FIELD, 1); // GTC
-        orderEntryClient.send(gtcNos);
-        Message gtcAck = orderEntryClient.awaitExecReport(gtcId, TIMEOUT);
-        assertThat(getCharField(gtcAck, 150)).isEqualTo('0');
+                .quantity("50").price("85")
+                .timeInForce('1') // GTC
+                .build();
+        artioOrderEntryClient.send(gtcNos);
+        FixView gtcAck = artioOrderEntryClient.awaitExecReport(gtcId, TIMEOUT);
+        assertThat(execType(gtcAck)).isEqualTo('0');
 
         scheduler().triggerClosingAuctionCollecting(INSTRUMENT_ID);
         pause(50);
@@ -140,15 +142,15 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
         scheduler().triggerOpeningAuctionUncrossing(INSTRUMENT_ID);
         pause(200);
 
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         pause(200);
         String sellId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol(SYMBOL).side('2').orderType('2')
                 .quantity("50").price("85").build());
         client2.awaitExecReport(sellId, TIMEOUT); // New ack
-        Message sellFill = client2.awaitExecReport(sellId, TIMEOUT);
-        assertThat(getCharField(sellFill, 150))
+        FixView sellFill = client2.awaitExecReport(sellId, TIMEOUT);
+        assertThat(execType(sellFill))
                 .as("GTC order should survive EOD reset and fill the crossing sell")
                 .isEqualTo('F');
     }
@@ -157,19 +159,19 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
     /// confirming AuctionManager ran and wrote the closing price.
     @Test
     void closingAuction_producesClosingFills() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String buyId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol(SYMBOL).side('1').orderType('2')
                 .quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
         scheduler().triggerClosingAuctionCollecting(INSTRUMENT_ID);
         pause(100);
 
         String sellId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol(SYMBOL).side('2').orderType('2')
                 .quantity("100").price("100").build());
         client2.awaitExecReport(sellId, TIMEOUT);
@@ -177,13 +179,13 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
         scheduler().triggerClosingAuctionUncrossing(INSTRUMENT_ID);
         pause(500);
 
-        Message buyFill = orderEntryClient.awaitExecReport(buyId, TIMEOUT);
-        assertThat(getCharField(buyFill, 150))
+        FixView buyFill = artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        assertThat(execType(buyFill))
                 .as("buyer should receive fill from closing auction")
                 .isEqualTo('F');
 
-        Message sellFill = client2.awaitExecReport(sellId, TIMEOUT);
-        assertThat(getCharField(sellFill, 150))
+        FixView sellFill = client2.awaitExecReport(sellId, TIMEOUT);
+        assertThat(execType(sellFill))
                 .as("seller should receive fill from closing auction")
                 .isEqualTo('F');
     }
@@ -191,16 +193,16 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
     /// AC-EOD-09: DailyVolumeStore counters are zeroed by EOD reset.
     @Test
     void dailyVolumeStoreReset_atResetTime() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String sellId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol(SYMBOL).side('2').orderType('2')
                 .quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
         String buyId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol(SYMBOL).side('1').orderType('2')
                 .quantity("100").price("100").build());
         client2.awaitExecReport(buyId, TIMEOUT);
@@ -229,12 +231,11 @@ class TopologyCEodResetSystemTest extends TopologyCRelaySystemTest {
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
+    private static char execType(final FixView view) {
+        if (!view.isSetField(FixTags.EXEC_TYPE)) {
+            throw new AssertionError("ExecType (tag 150) not set on " + view);
         }
+        return view.getString(FixTags.EXEC_TYPE).charAt(0);
     }
 
     private static void pause(final long ms) {
