@@ -4,17 +4,15 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyBSystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -29,35 +27,30 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 ///
 /// Each test mirrors an equivalent Topology A system test but runs
 /// against the `topology-b` Spring profile.
+///
+/// T-0131 — transport migrated to Artio. Uses `artioOrderEntryClient`
+/// from `TopologyBSystemTest`'s Artio sibling wiring;
+/// `ARTIOTBCLIENT2` is the multi-session sibling for
+/// `additionalArtioOrderEntryClient(...)`.
 @Tag("system")
 class TopologyBSmokeTest extends TopologyBSystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
-    private FixTestClient client2;
-
     @BeforeEach
     void resetState() {
-        orderEntryClient.clearCaptured();
-    }
-
-    @AfterEach
-    void stopAdditionalClients() {
-        if (client2 != null) {
-            client2.stop();
-            client2 = null;
-        }
+        artioOrderEntryClient.clearCaptured();
     }
 
     /// New limit order is acknowledged with ExecType=New.
     @Test
     void newOrder_acknowledged() {
         String clOrdId = uid();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1')
                 .orderType('2').quantity("100").price("100")
                 .build());
-        assertThat(orderEntryClient.awaitExecReport(
+        assertThat(artioOrderEntryClient.awaitExecReport(
                 clOrdId, TIMEOUT)).isNew();
     }
 
@@ -65,21 +58,21 @@ class TopologyBSmokeTest extends TopologyBSystemTest {
     @Test
     void cancelOrder_cancelled() throws Exception {
         String clOrdId = uid();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1')
                 .orderType('2').quantity("100").price("50")
                 .build());
-        Message ack = orderEntryClient.awaitExecReport(
+        FixView ack = artioOrderEntryClient.awaitExecReport(
                 clOrdId, TIMEOUT);
         assertThat(ack).isNew();
 
         String cancelId = uid();
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .clOrdId(cancelId)
                 .origClOrdId(clOrdId)
                 .symbol("AAPL").side('1')
                 .build());
-        assertThat(orderEntryClient.awaitExecReport(
+        assertThat(artioOrderEntryClient.awaitExecReport(
                 cancelId, TIMEOUT))
                 .hasExecType('4');
     }
@@ -87,29 +80,29 @@ class TopologyBSmokeTest extends TopologyBSystemTest {
     /// Two opposing limit orders cross and produce fills.
     @Test
     void fullMatch_producesFills() {
-        client2 = additionalOrderEntryClient("TBCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOTBCLIENT2");
 
         String buyId = uid();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1')
                 .orderType('2').quantity("100").price("100")
                 .build());
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
         String sellId = uid();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("AAPL").side('2')
                 .orderType('2').quantity("100").price("100")
                 .build());
 
-        Message sellFill = client2.awaitExecReportWithType(
+        FixView sellFill = client2.awaitExecReportWithType(
                 sellId, 'F', TIMEOUT);
         assertThat(sellFill)
                 .isFill()
                 .hasCumQty(new BigDecimal("100"))
                 .hasLeavesQty(BigDecimal.ZERO);
 
-        Message buyFill = orderEntryClient
+        FixView buyFill = artioOrderEntryClient
                 .awaitExecReportWithType(buyId, 'F', TIMEOUT);
         assertThat(buyFill)
                 .isFill()
@@ -120,29 +113,29 @@ class TopologyBSmokeTest extends TopologyBSystemTest {
     /// Partial fill leaves residual quantity resting.
     @Test
     void partialMatch_leavesResidue() {
-        client2 = additionalOrderEntryClient("TBCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOTBCLIENT2");
 
         String buyId = uid();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1')
                 .orderType('2').quantity("100").price("100")
                 .build());
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
         String sellId = uid();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("AAPL").side('2')
                 .orderType('2').quantity("30").price("100")
                 .build());
 
-        Message sellFill = client2.awaitExecReportWithType(
+        FixView sellFill = client2.awaitExecReportWithType(
                 sellId, 'F', TIMEOUT);
         assertThat(sellFill)
                 .isFill()
                 .hasCumQty(new BigDecimal("30"))
                 .hasLeavesQty(BigDecimal.ZERO);
 
-        Message buyPartial = orderEntryClient
+        FixView buyPartial = artioOrderEntryClient
                 .awaitExecReportWithType(buyId, 'F', TIMEOUT);
         assertThat(buyPartial)
                 .hasCumQty(new BigDecimal("30"))
@@ -153,12 +146,12 @@ class TopologyBSmokeTest extends TopologyBSystemTest {
     @Test
     void iocNoLiquidity_cancelled() {
         String clOrdId = uid();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1')
                 .orderType('2').quantity("100").price("100")
                 .timeInForce('3')
                 .build());
-        assertThat(orderEntryClient.awaitExecReportWithType(
+        assertThat(artioOrderEntryClient.awaitExecReportWithType(
                 clOrdId, '4', TIMEOUT))
                 .hasExecType('4');
     }
