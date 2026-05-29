@@ -283,6 +283,11 @@ market:
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA
+      # T-0131 — Artio sibling of CMDCLIENT1 (MD test client).
+      - target-comp-id: ARTIOCMDCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
       # T-0126 sub-scope A — additional MD CompIDs for the subscriber-count
       # scaling axis in `MarketDataThroughputTopologyCIT`. Other Topology C
       # tests use CMDCLIENT1 only; CMDCLIENT2 / 3 / 4 are spawned only

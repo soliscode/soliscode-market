@@ -347,6 +347,12 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 — Artio sibling of CCLIENT1 for the per-test
+        # migration; both initiators coexist in the same JVM.
+        - target-comp-id: ARTIOCCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
         - target-comp-id: DCCLIENT1
           session-type: DROP_COPY
           heartbeat-interval: 30
@@ -359,6 +365,12 @@ market:
       id: 2
       sessions:
         - target-comp-id: CCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        # T-0131 — Artio sibling of CCLIENT2 used by multi-session
+        # smoke tests (fullMatch_producesFills / partialMatch_leavesResidue).
+        - target-comp-id: ARTIOCCLIENT2
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"

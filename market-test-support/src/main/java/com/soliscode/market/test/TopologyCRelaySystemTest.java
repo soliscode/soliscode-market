@@ -22,7 +22,10 @@ import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.MarketDataRelayApplication;
 import com.soliscode.market.marketdata.AeronRelayChannel;
 import com.soliscode.market.marketdata.RelayChannel;
+import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.ArtioMarketDataTestClient;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
 
 import io.aeron.driver.MediaDriver;
@@ -87,6 +90,19 @@ public abstract class TopologyCRelaySystemTest {
 
     private static volatile @Nullable FixTestClient cachedOrderEntryClient;
     private static volatile @Nullable MarketDataTestClient cachedMarketDataClient;
+    /// T-0131 — Artio siblings of the QFJ cached clients. Same JVM-wide
+    /// caching pattern: created on first request, torn down on bundle
+    /// transition. Connect via Aeron IPC to the same `mediaDriver`
+    /// already running for the relay channel.
+    private static volatile @Nullable ArtioFixTestClient cachedArtioOrderEntryClient;
+    private static volatile @Nullable ArtioMarketDataTestClient cachedArtioMarketDataClient;
+    private static final java.util.concurrent.ConcurrentHashMap<String, ArtioFixTestClient>
+            ADDITIONAL_ARTIO_CLIENT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /// Session-layer OE engine inbound stream ID — T-0129 slice 4c2b.
+    /// Artio test libraries must match the engine's stream IDs.
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     /// T-0047: identifies the configuration bucket of the currently-alive
     /// shared context bundle. Two test classes with equal `BundleKey`
@@ -114,6 +130,16 @@ public abstract class TopologyCRelaySystemTest {
 
     /// Relay's market-data FIX client.
     protected MarketDataTestClient marketDataClient;
+
+    /// T-0131 — Artio sibling of [#orderEntryClient]. Identity
+    /// `ARTIOCCLIENT1/CMARKET`. Connects via Aeron IPC to the JVM-shared
+    /// `mediaDriver`.
+    protected ArtioFixTestClient artioOrderEntryClient;
+
+    /// T-0131 — Artio sibling of [#marketDataClient]. Identity
+    /// `ARTIOCMDCLIENT1/CMARKET`. Same MediaDriver as
+    /// [#artioOrderEntryClient].
+    protected ArtioMarketDataTestClient artioMarketDataClient;
 
     /// Creates a TopologyCRelaySystemTest.
     protected TopologyCRelaySystemTest() {}
@@ -263,6 +289,11 @@ public abstract class TopologyCRelaySystemTest {
             try { c.stop(); } catch (Exception ignore) { /* shutdown */ }
         }
         ADDITIONAL_CLIENT_CACHE.clear();
+        // T-0131 — same JVM-wide-cache lifecycle for the Artio siblings.
+        for (ArtioFixTestClient c : ADDITIONAL_ARTIO_CLIENT_CACHE.values()) {
+            try { c.stop(); } catch (Exception ignore) { /* shutdown */ }
+        }
+        ADDITIONAL_ARTIO_CLIENT_CACHE.clear();
         if (cachedOrderEntryClient != null) {
             try { cachedOrderEntryClient.stop(); } catch (Exception ignore) { /* shutdown */ }
             cachedOrderEntryClient = null;
@@ -270,6 +301,14 @@ public abstract class TopologyCRelaySystemTest {
         if (cachedMarketDataClient != null) {
             try { cachedMarketDataClient.stop(); } catch (Exception ignore) { /* shutdown */ }
             cachedMarketDataClient = null;
+        }
+        if (cachedArtioOrderEntryClient != null) {
+            try { cachedArtioOrderEntryClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            cachedArtioOrderEntryClient = null;
+        }
+        if (cachedArtioMarketDataClient != null) {
+            try { cachedArtioMarketDataClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            cachedArtioMarketDataClient = null;
         }
         if (relayContext != null) {
             relayContext.close();
@@ -303,8 +342,32 @@ public abstract class TopologyCRelaySystemTest {
             c.start();
             cachedMarketDataClient = c;
         }
+        // T-0131 — Artio siblings reuse the same JVM-shared MediaDriver
+        // already running for the relay channel. The OE client targets
+        // the primary's session-layer Artio engine; the MD client
+        // targets the relay's MD Artio engine. Both use stream IDs
+        // pinned to OE=13/14 (the engine-side defaults are MD=1/2).
+        if (cachedArtioOrderEntryClient == null) {
+            ArtioFixTestClient c = new ArtioFixTestClient(
+                    "localhost", SharedPorts.OE_PORT, "ARTIOCCLIENT1", "CMARKET",
+                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    Objects.requireNonNull(mediaDriver).aeronDirectoryName());
+            c.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+            c.start();
+            cachedArtioOrderEntryClient = c;
+        }
+        if (cachedArtioMarketDataClient == null) {
+            ArtioMarketDataTestClient c = new ArtioMarketDataTestClient(
+                    "localhost", SharedPorts.MD_PORT, "ARTIOCMDCLIENT1", "CMARKET",
+                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    Objects.requireNonNull(mediaDriver).aeronDirectoryName());
+            c.start();
+            cachedArtioMarketDataClient = c;
+        }
         this.orderEntryClient = Objects.requireNonNull(cachedOrderEntryClient);
         this.marketDataClient = Objects.requireNonNull(cachedMarketDataClient);
+        this.artioOrderEntryClient = Objects.requireNonNull(cachedArtioOrderEntryClient);
+        this.artioMarketDataClient = Objects.requireNonNull(cachedArtioMarketDataClient);
 
         // T-0023: reset matching/session state between test methods.
         // `TestResetService` is now wired on topology-C primary because its
@@ -355,6 +418,57 @@ public abstract class TopologyCRelaySystemTest {
 
         this.orderEntryClient.clearCaptured();
         this.marketDataClient.clearCaptured();
+        this.artioOrderEntryClient.clearCaptured();
+        this.artioMarketDataClient.clearCaptured();
+    }
+
+    /// T-0131 — Artio sibling of [#additionalOrderEntryClient]. JVM-wide
+    /// cached on first request and reused across test methods / classes
+    /// in the same bundle; stopped on bundle transition. The target CompID
+    /// must be registered in the topology-c-primary YAML sessions list.
+    ///
+    /// **Important:** like the QFJ-side helper, callers must NOT call
+    /// `stop()` on the returned client — doing so would evict it from
+    /// the bundle's cache and any subsequent call for the same CompID
+    /// would have to re-register.
+    ///
+    /// @param senderCompId the SenderCompID
+    /// @return a started ArtioFixTestClient
+    protected ArtioFixTestClient additionalArtioOrderEntryClient(final String senderCompId) {
+        ArtioFixTestClient cached = ADDITIONAL_ARTIO_CLIENT_CACHE.computeIfAbsent(senderCompId, id -> {
+            ArtioFixTestClient client = new ArtioFixTestClient(
+                    "localhost", SharedPorts.OE_PORT, id, "CMARKET",
+                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    Objects.requireNonNull(mediaDriver).aeronDirectoryName());
+            client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+            client.start();
+            waitForArtioVenueSessionRegistered(id);
+            return client;
+        });
+        cached.clearCaptured();
+        return cached;
+    }
+
+    private static void waitForArtioVenueSessionRegistered(final String senderCompId) {
+        ArtioMarketAcceptor acceptor = primaryContext()
+                .getBeanProvider(ArtioMarketAcceptor.class)
+                .getIfAvailable();
+        if (acceptor == null) {
+            return;
+        }
+        Duration timeout = Duration.ofSeconds(5);
+        Instant deadline = Instant.now().plus(timeout);
+        while (Instant.now().isBefore(deadline)) {
+            if (acceptor.isSessionRegistered(senderCompId, "CMARKET")) {
+                return;
+            }
+            try {
+                Thread.sleep(5L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     /// Returns a JVM-cached additional order-entry FIX client for the given
@@ -469,6 +583,14 @@ public abstract class TopologyCRelaySystemTest {
                 "--market.persistence.snapshot-path=" + SharedPorts.SNAPSHOT,
                 "--market.market-data.relay-channel.aeron.media-driver-dir=" + aeronDir,
                 "--market.market-data.relay-channel.aeron.driver-timeout-ms=300000",
+                // T-0131 — point the Artio acceptor at the JVM-shared
+                // MediaDriver the test harness already started for the
+                // relay channel. Without `external-driver=true` Artio
+                // would launch its own embedded driver, which the test
+                // harness's ArtioFixTestClient (also pointed at the
+                // shared driver) could not see.
+                "--market.artio.external-driver=true",
+                "--market.artio.aeron-directory=" + aeronDir,
                 "--market.admin.broadcast.mode=PRIMARY",
                 "--market.admin.broadcast.log-path=" + adminBroadcastDir,
                 "--market.admin.broadcast.park-nanos-on-idle=100000"
@@ -488,6 +610,11 @@ public abstract class TopologyCRelaySystemTest {
                 "--market.market-data.port=" + SharedPorts.MD_PORT,
                 "--market.market-data.relay-channel.aeron.media-driver-dir=" + aeronDir,
                 "--market.market-data.relay-channel.aeron.driver-timeout-ms=300000",
+                // T-0131 — same external-driver pin as the primary so the
+                // relay's MD Artio engine binds to the shared driver, and
+                // the test harness's ArtioMarketDataTestClient can find it.
+                "--market.artio.external-driver=true",
+                "--market.artio.aeron-directory=" + aeronDir,
                 "--market.admin.broadcast.mode=TAILER",
                 "--market.admin.broadcast.log-path=" + adminBroadcastDir,
                 "--market.admin.broadcast.park-nanos-on-idle=100000");
