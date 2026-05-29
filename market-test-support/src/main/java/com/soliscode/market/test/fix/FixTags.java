@@ -45,6 +45,8 @@ public final class FixTags {
     public static final int ORD_REJ_REASON           = 103;
     public static final int ORD_STATUS               = 39;
     public static final int ORIG_CL_ORD_ID           = 41;
+    public static final int PEG_LIMIT_PRICE          = 1096;
+    public static final int PEG_PRICE_TYPE           = 1094;
     public static final int QUOTE_ID                 = 117;
     public static final int QUOTE_REQ_ID             = 131;
     public static final int QUOTE_STATUS             = 297;

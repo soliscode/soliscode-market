@@ -51,6 +51,7 @@ public final class ArtioNewOrderSingleBuilder {
     private int minQty = -1;
     private char handlInst = '\0';
     private int maxFloor = -1;
+    private int pegPriceType = -1;
 
     private ArtioNewOrderSingleBuilder() { }
 
@@ -209,6 +210,21 @@ public final class ArtioNewOrderSingleBuilder {
         return this;
     }
 
+    /// Sets the `PegPriceType` (tag 1094) — FIX 5.0 peg-pricing
+    /// enumeration the venue uses to drive peg placement. The dialect's
+    /// dictionary exposes it as a top-level field on NewOrderSingle so
+    /// the generated encoder writes it via a typed setter; the venue's
+    /// tag scanner (`ArtioFixDecoders`) reads it by tag number regardless
+    /// of position. A negative value (the default) leaves the tag unset
+    /// on the wire — non-peg orders.
+    ///
+    /// @param value the FIX `PegPriceType` enum value
+    /// @return this builder for chaining
+    public ArtioNewOrderSingleBuilder pegPriceType(final int value) {
+        this.pegPriceType = value;
+        return this;
+    }
+
     /// Builds the Artio `NewOrderSingleEncoder` ready for
     /// `Session.trySend(Encoder)`. Numeric fields are encoded via the
     /// `(mantissa, scale)` overload so `BigDecimal` precision survives intact.
@@ -244,6 +260,9 @@ public final class ArtioNewOrderSingleBuilder {
         }
         if (maxFloor >= 0) {
             nos.maxFloor(maxFloor, 0);
+        }
+        if (pegPriceType >= 0) {
+            nos.pegPriceType(pegPriceType);
         }
 
         final LocalDateTime tt = transactTime != null
