@@ -267,6 +267,21 @@ public abstract class TopologyCRelaySystemTest {
 
         awaitAeronPublicationConnected(primaryContext, Duration.ofSeconds(10));
 
+        // T-0131: poll for the relay-side `MarketDataArtioAcceptor` bean to
+        // be present, then settle further so the embedded FixEngine's accept
+        // loop has time to begin acquiring incoming libraries. Spring bean
+        // wiring completes before bootRelay returns but the engine's
+        // session-acceptance state machine takes a moment more — without this
+        // wait the first test class in a fresh bundle (under parallel
+        // forkCount=2 + reuseForks=true) hits `UNABLE_TO_LOGON: Disconnected
+        // before session active` on the test-side ArtioMarketDataTestClient.
+        awaitRelayMdAcceptorReady();
+        try {
+            Thread.sleep(3000L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+
         primaryContext.getBean(com.soliscode.market.session.MarketStateManager.class)
                 .open();
 
@@ -544,6 +559,29 @@ public abstract class TopologyCRelaySystemTest {
     // ------------------------------------------------------------------
     // context bootstrap
     // ------------------------------------------------------------------
+
+    private static void awaitRelayMdAcceptorReady() {
+        if (relayContext == null) {
+            return;
+        }
+        Duration timeout = Duration.ofSeconds(15);
+        Instant deadline = Instant.now().plus(timeout);
+        while (Instant.now().isBefore(deadline)) {
+            com.soliscode.market.marketdata.MarketDataArtioAcceptor acceptor =
+                    relayContext.getBeanProvider(
+                            com.soliscode.market.marketdata.MarketDataArtioAcceptor.class)
+                            .getIfAvailable();
+            if (acceptor != null) {
+                return;
+            }
+            try {
+                Thread.sleep(50L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
 
     private static void awaitAeronPublicationConnected(
             final ConfigurableApplicationContext ctx, final Duration timeout) {
