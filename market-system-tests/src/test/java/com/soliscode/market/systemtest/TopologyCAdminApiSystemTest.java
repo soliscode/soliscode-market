@@ -12,10 +12,10 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.session.RiskConfig;
 import com.soliscode.market.session.RiskConfigReloader;
 import com.soliscode.market.test.TopologyCAdminRelaySystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -25,6 +25,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Extends {@link TopologyCAdminRelaySystemTest} (WebApplicationType.SERVLET
 /// with admin REST profile) so the admin HTTP server is reachable, even though
 /// this test drives the service layer directly without HTTP calls.
+///
+/// T-0131 — transport migrated to Artio. The admin-REST base
+/// `TopologyCAdminRelaySystemTest` inherits the Artio sibling clients from
+/// `TopologyCRelaySystemTest`, so no base-class changes are needed.
 @Tag("system")
 class TopologyCAdminApiSystemTest extends TopologyCAdminRelaySystemTest {
 
@@ -52,11 +56,11 @@ class TopologyCAdminApiSystemTest extends TopologyCAdminRelaySystemTest {
     @Test
     void suspendParticipant_blocksFurtherOrders() throws Exception {
         String restingId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(restingId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("90").build());
-        Message restAck = orderEntryClient.awaitExecReport(restingId, TIMEOUT);
-        assertThat(getCharField(restAck, 150))
+        FixView restAck = artioOrderEntryClient.awaitExecReport(restingId, TIMEOUT);
+        assertThat(execType(restAck))
                 .as("ExecType (tag 150) before suspension")
                 .isEqualTo('0');
 
@@ -64,23 +68,23 @@ class TopologyCAdminApiSystemTest extends TopologyCAdminRelaySystemTest {
                 .get(5, java.util.concurrent.TimeUnit.SECONDS);
 
         String rejectedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(rejectedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("50").price("89").build());
-        Message rejected = orderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+        FixView rejected = artioOrderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
+        assertThat(execType(rejected))
                 .as("ExecType (tag 150) for NEW order while participant suspended")
                 .isEqualTo('8');
-        assertThat(stringField(rejected, 58))
+        assertThat(stringField(rejected, FixTags.TEXT))
                 .as("Tag 58 (Text) for participant-suspension rejection")
                 .containsIgnoringCase("suspend");
 
         String cancelId = uniqueId();
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .clOrdId(cancelId).origClOrdId(restingId).symbol("AAPL")
                 .side('1').build());
-        Message cancelResponse = orderEntryClient.awaitExecReport(cancelId, TIMEOUT);
-        assertThat(getCharField(cancelResponse, 150))
+        FixView cancelResponse = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+        assertThat(execType(cancelResponse))
                 .as("ExecType (tag 150) for cancel while suspended")
                 .isEqualTo('4');
     }
@@ -91,11 +95,11 @@ class TopologyCAdminApiSystemTest extends TopologyCAdminRelaySystemTest {
                 .get(5, java.util.concurrent.TimeUnit.SECONDS);
 
         String suspendedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(suspendedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("10").price("85").build());
-        Message rejected = orderEntryClient.awaitExecReport(suspendedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+        FixView rejected = artioOrderEntryClient.awaitExecReport(suspendedId, TIMEOUT);
+        assertThat(execType(rejected))
                 .as("ExecType (tag 150) while suspended")
                 .isEqualTo('8');
 
@@ -103,11 +107,11 @@ class TopologyCAdminApiSystemTest extends TopologyCAdminRelaySystemTest {
                 .get(5, java.util.concurrent.TimeUnit.SECONDS);
 
         String acceptedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(acceptedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("20").price("88").build());
-        Message ack = orderEntryClient.awaitExecReport(acceptedId, TIMEOUT);
-        assertThat(getCharField(ack, 150))
+        FixView ack = artioOrderEntryClient.awaitExecReport(acceptedId, TIMEOUT);
+        assertThat(execType(ack))
                 .as("ExecType (tag 150) after unsuspend")
                 .isEqualTo('0');
     }
@@ -117,16 +121,16 @@ class TopologyCAdminApiSystemTest extends TopologyCAdminRelaySystemTest {
         RiskConfig original = riskConfig();
         try {
             String preReloadId = uniqueId();
-            orderEntryClient.send(NewOrderSingleBuilder.create()
+            artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(preReloadId).symbol("AAPL").side('1').orderType('2')
                     .quantity("100").price("99").build());
-            Message preAck = orderEntryClient.awaitExecReport(preReloadId, TIMEOUT);
+            FixView preAck = artioOrderEntryClient.awaitExecReport(preReloadId, TIMEOUT);
             assertThat(preAck).isNotNull();
-            assertThat(stringField(preAck, 39))
+            assertThat(stringField(preAck, FixTags.ORD_STATUS))
                     .as("pre-reload order should be accepted (OrdStatus=0 New)")
                     .isEqualTo("0");
 
-            orderEntryClient.send(OrderCancelRequestBuilder.create()
+            artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                     .clOrdId(uniqueId()).origClOrdId(preReloadId).symbol("AAPL")
                     .side('1').build());
 
@@ -142,16 +146,16 @@ class TopologyCAdminApiSystemTest extends TopologyCAdminRelaySystemTest {
             riskConfigReloader().reload(tighter);
 
             String postReloadId = uniqueId();
-            orderEntryClient.send(NewOrderSingleBuilder.create()
+            artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(postReloadId).symbol("AAPL").side('1').orderType('2')
                     .quantity("100").price("99").build());
-            Message postReport = orderEntryClient.awaitExecReport(postReloadId, TIMEOUT);
+            FixView postReport = artioOrderEntryClient.awaitExecReport(postReloadId, TIMEOUT);
             assertThat(postReport).isNotNull();
-            assertThat(stringField(postReport, 39))
+            assertThat(stringField(postReport, FixTags.ORD_STATUS))
                     .as("post-reload order should be rejected (OrdStatus=8) under "
                             + "tighter max-order-notional limit")
                     .isEqualTo("8");
-            assertThat(stringField(postReport, 58))
+            assertThat(stringField(postReport, FixTags.TEXT))
                     .as("rejection Text should reference the notional limit")
                     .contains("notional");
         } finally {
@@ -163,19 +167,14 @@ class TopologyCAdminApiSystemTest extends TopologyCAdminRelaySystemTest {
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
+    private static char execType(final FixView view) {
+        if (!view.isSetField(FixTags.EXEC_TYPE)) {
+            throw new AssertionError("ExecType (tag 150) not set on " + view);
         }
+        return view.getString(FixTags.EXEC_TYPE).charAt(0);
     }
 
-    private static String stringField(final Message msg, final int tag) {
-        try {
-            return msg.getString(tag);
-        } catch (quickfix.FieldNotFound e) {
-            return "";
-        }
+    private static String stringField(final FixView view, final int tag) {
+        return view.isSetField(tag) ? view.getString(tag) : "";
     }
 }

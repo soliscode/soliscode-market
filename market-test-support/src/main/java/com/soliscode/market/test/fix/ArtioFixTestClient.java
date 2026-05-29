@@ -704,6 +704,15 @@ public final class ArtioFixTestClient implements SessionHandler {
             return Action.CONTINUE;
         }
         captureInbound(view);
+        // T-0131: an inbound Logout (35=5) from the venue is a definite
+        // signal the session is winding down — release any awaiter
+        // immediately rather than waiting for the subsequent IPC
+        // disconnect callback. Onclient-initiated logout this also fires
+        // off `onDisconnect` already (the latch is single-use).
+        if ("5".equals(view.msgType())) {
+            logoutArrivalTimeNs = System.nanoTime();
+            logoutLatch.countDown();
+        }
         return Action.CONTINUE;
     }
 

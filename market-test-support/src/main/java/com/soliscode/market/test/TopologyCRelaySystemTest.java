@@ -59,6 +59,14 @@ import io.aeron.driver.MediaDriver;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public abstract class TopologyCRelaySystemTest {
 
+    /// Session-layer OE engine inbound stream ID — T-0129 slice 4c2b.
+    /// Artio test libraries must match the engine's stream IDs.
+    protected static final int OE_INBOUND_STREAM_ID  = 13;
+    /// Session-layer OE engine outbound stream ID — companion to
+    /// [#OE_INBOUND_STREAM_ID]. Exposed for tests that build ad-hoc
+    /// `ArtioFixTestClient` instances (e.g. dynamic-session-acceptance).
+    protected static final int OE_OUTBOUND_STREAM_ID = 14;
+
     private static final String ADMIN_BROADCAST_DIR_BASE =
             System.getProperty("java.io.tmpdir")
                     + File.separator
@@ -98,11 +106,6 @@ public abstract class TopologyCRelaySystemTest {
     private static volatile @Nullable ArtioMarketDataTestClient cachedArtioMarketDataClient;
     private static final java.util.concurrent.ConcurrentHashMap<String, ArtioFixTestClient>
             ADDITIONAL_ARTIO_CLIENT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-
-    /// Session-layer OE engine inbound stream ID — T-0129 slice 4c2b.
-    /// Artio test libraries must match the engine's stream IDs.
-    private static final int OE_INBOUND_STREAM_ID  = 13;
-    private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     /// T-0047: identifies the configuration bucket of the currently-alive
     /// shared context bundle. Two test classes with equal `BundleKey`
@@ -175,6 +178,19 @@ public abstract class TopologyCRelaySystemTest {
     /// Use this when creating FIX clients manually (e.g. dynamic session tests).
     protected static int orderEntryPort() {
         return SharedPorts.OE_PORT;
+    }
+
+    /// T-0131: returns the Aeron directory of the JVM-shared MediaDriver
+    /// the harness boots in `bootContexts()`. Tests that create ad-hoc
+    /// `ArtioFixTestClient` instances (e.g. dynamic-session-acceptance
+    /// tests that register new CompIDs at runtime) need this to connect
+    /// to the same MediaDriver the venue's Artio engines are using.
+    ///
+    /// @return the absolute path of the harness MediaDriver's Aeron dir
+    protected static String mediaDriverAeronDir() {
+        return Objects.requireNonNull(mediaDriver,
+                "MediaDriver not initialised; bootContexts must run first")
+                .aeronDirectoryName();
     }
 
     /// Creates a fresh, non-cached order-entry FIX client. Unlike
