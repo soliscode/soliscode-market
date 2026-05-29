@@ -140,6 +140,11 @@ market:
         dealers:
           - CCLIENT2
           - CCLIENT3
+          # T-0131 — Artio sibling dealers used by TopologyCRfqSystemTest
+          # and TopologyCRfqMinDealerWindowSystemTest. RFQ broadcast
+          # dispatches by CompID so each Artio dealer needs to appear here.
+          - ARTIOCCLIENT2
+          - ARTIOCCLIENT3
     - id: 3
       symbol: GOOG
       tick-size: 10000
