@@ -8,10 +8,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -20,14 +21,14 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// Covers ST-036 through ST-043: FOK full fill with exact and excess liquidity,
 /// FOK cancelled on insufficient and empty book, FOK across multiple levels,
 /// single-cancel guarantee, and resting order quantity reduction.
+///
+/// T-0131 — transport migrated to Artio.
 class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
-    private FixTestClient client2;
-
-    // @BeforeEach + @AfterEach removed for T-0015 phase 2 — TopologyCRelaySystemTest
-    // base class clears captured messages and manages additional-client lifecycle
+    // No per-test @BeforeEach / @AfterEach — TopologyCRelaySystemTest base
+    // class clears captured messages and manages additional-client lifecycle
     // via the JVM-shared cache.
 
     /// ST-036: FOK buy fills when exact liquidity exists.
@@ -37,7 +38,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
     void fokFullFillWhenExactLiquidity() {
         // Resting sell 100@100
         String sellId = UUID.randomUUID().toString().substring(0, 8);
-        Message sellOrder = NewOrderSingleBuilder.create()
+        Encoder sellOrder = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("META")
                 .side('2')
@@ -46,13 +47,13 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(sellOrder);
-        assertThat(orderEntryClient.awaitExecReport(sellId, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(sellOrder);
+        assertThat(artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT)).isNew();
 
         // CLIENT2: FOK buy 100@100
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         String buyId = UUID.randomUUID().toString().substring(0, 8);
-        Message fokBuy = NewOrderSingleBuilder.create()
+        Encoder fokBuy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("META")
                 .side('1')
@@ -63,7 +64,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .build();
 
         client2.send(fokBuy);
-        Message report = client2.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView report = client2.awaitExecReportWithType(buyId, 'F', TIMEOUT);
 
         assertThat(report)
                 .hasExecType('F')
@@ -81,7 +82,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
     void fokFullFillWithExcessLiquidity() {
         // Resting sell 200@100
         String sellId = UUID.randomUUID().toString().substring(0, 8);
-        Message sellOrder = NewOrderSingleBuilder.create()
+        Encoder sellOrder = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("META")
                 .side('2')
@@ -90,13 +91,13 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(sellOrder);
-        assertThat(orderEntryClient.awaitExecReport(sellId, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(sellOrder);
+        assertThat(artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT)).isNew();
 
         // CLIENT2: FOK buy 100@100
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         String buyId = UUID.randomUUID().toString().substring(0, 8);
-        Message fokBuy = NewOrderSingleBuilder.create()
+        Encoder fokBuy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("META")
                 .side('1')
@@ -107,7 +108,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .build();
 
         client2.send(fokBuy);
-        Message report = client2.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView report = client2.awaitExecReportWithType(buyId, 'F', TIMEOUT);
 
         assertThat(report)
                 .hasExecType('F')
@@ -125,7 +126,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
     void fokCancelledWhenInsufficientLiquidity() {
         // Resting sell 50@100
         String sellId = UUID.randomUUID().toString().substring(0, 8);
-        Message sellOrder = NewOrderSingleBuilder.create()
+        Encoder sellOrder = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("META")
                 .side('2')
@@ -134,13 +135,13 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(sellOrder);
-        assertThat(orderEntryClient.awaitExecReport(sellId, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(sellOrder);
+        assertThat(artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT)).isNew();
 
         // CLIENT2: FOK buy 100@100 — insufficient liquidity
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         String buyId = UUID.randomUUID().toString().substring(0, 8);
-        Message fokBuy = NewOrderSingleBuilder.create()
+        Encoder fokBuy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("META")
                 .side('1')
@@ -151,7 +152,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .build();
 
         client2.send(fokBuy);
-        Message report = client2.awaitExecReport(buyId, TIMEOUT);
+        FixView report = client2.awaitExecReport(buyId, TIMEOUT);
 
         assertThat(report)
                 .isCancelled()
@@ -164,7 +165,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
     void fokCancelledOnEmptyBook() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        Message fokBuy = NewOrderSingleBuilder.create()
+        Encoder fokBuy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId)
                 .symbol("META")
                 .side('1')
@@ -174,8 +175,8 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .timeInForce('4')
                 .build();
 
-        orderEntryClient.send(fokBuy);
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        artioOrderEntryClient.send(fokBuy);
+        FixView report = artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
 
         assertThat(report)
                 .isCancelled()
@@ -191,7 +192,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
     void fokFillsAcrossMultipleLevels() {
         // Resting sell 60@99
         String sell1Id = UUID.randomUUID().toString().substring(0, 8);
-        Message sell1 = NewOrderSingleBuilder.create()
+        Encoder sell1 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sell1Id)
                 .symbol("META")
                 .side('2')
@@ -200,12 +201,12 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("99")
                 .build();
 
-        orderEntryClient.send(sell1);
-        assertThat(orderEntryClient.awaitExecReport(sell1Id, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(sell1);
+        assertThat(artioOrderEntryClient.awaitExecReport(sell1Id, TIMEOUT)).isNew();
 
         // Resting sell 60@100
         String sell2Id = UUID.randomUUID().toString().substring(0, 8);
-        Message sell2 = NewOrderSingleBuilder.create()
+        Encoder sell2 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sell2Id)
                 .symbol("META")
                 .side('2')
@@ -214,13 +215,13 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(sell2);
-        assertThat(orderEntryClient.awaitExecReport(sell2Id, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(sell2);
+        assertThat(artioOrderEntryClient.awaitExecReport(sell2Id, TIMEOUT)).isNew();
 
         // CLIENT2: FOK buy 100@100 sweeps both levels
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         String buyId = UUID.randomUUID().toString().substring(0, 8);
-        Message fokBuy = NewOrderSingleBuilder.create()
+        Encoder fokBuy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("META")
                 .side('1')
@@ -231,7 +232,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .build();
 
         client2.send(fokBuy);
-        List<Message> reports = client2.awaitReports(buyId, 3, TIMEOUT);
+        List<FixView> reports = client2.awaitReports(buyId, 3, TIMEOUT);
 
         // Skip reports.get(0) which is the New ack
         // First fill at better price (99)
@@ -258,7 +259,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
     void fokCancelledInsufficientMultiLevelLiquidity() {
         // Resting sell 40@99
         String sell1Id = UUID.randomUUID().toString().substring(0, 8);
-        Message sell1 = NewOrderSingleBuilder.create()
+        Encoder sell1 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sell1Id)
                 .symbol("META")
                 .side('2')
@@ -267,12 +268,12 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("99")
                 .build();
 
-        orderEntryClient.send(sell1);
-        assertThat(orderEntryClient.awaitExecReport(sell1Id, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(sell1);
+        assertThat(artioOrderEntryClient.awaitExecReport(sell1Id, TIMEOUT)).isNew();
 
         // Resting sell 40@100
         String sell2Id = UUID.randomUUID().toString().substring(0, 8);
-        Message sell2 = NewOrderSingleBuilder.create()
+        Encoder sell2 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sell2Id)
                 .symbol("META")
                 .side('2')
@@ -281,13 +282,13 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(sell2);
-        assertThat(orderEntryClient.awaitExecReport(sell2Id, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(sell2);
+        assertThat(artioOrderEntryClient.awaitExecReport(sell2Id, TIMEOUT)).isNew();
 
         // CLIENT2: FOK buy 100@100 — insufficient total liquidity
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         String buyId = UUID.randomUUID().toString().substring(0, 8);
-        Message fokBuy = NewOrderSingleBuilder.create()
+        Encoder fokBuy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("META")
                 .side('1')
@@ -298,7 +299,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .build();
 
         client2.send(fokBuy);
-        Message report = client2.awaitExecReport(buyId, TIMEOUT);
+        FixView report = client2.awaitExecReport(buyId, TIMEOUT);
 
         assertThat(report)
                 .isCancelled()
@@ -313,7 +314,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
     void fokSingleCancelNeverPartialFill() {
         // Resting sell 50@100
         String sellId = UUID.randomUUID().toString().substring(0, 8);
-        Message sellOrder = NewOrderSingleBuilder.create()
+        Encoder sellOrder = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("META")
                 .side('2')
@@ -322,13 +323,13 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(sellOrder);
-        assertThat(orderEntryClient.awaitExecReport(sellId, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(sellOrder);
+        assertThat(artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT)).isNew();
 
         // CLIENT2: FOK buy 100@100
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         String buyId = UUID.randomUUID().toString().substring(0, 8);
-        Message fokBuy = NewOrderSingleBuilder.create()
+        Encoder fokBuy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("META")
                 .side('1')
@@ -341,7 +342,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
         client2.send(fokBuy);
 
         // Expect exactly one report: a cancel with no fill
-        Message report = client2.awaitExecReport(buyId, TIMEOUT);
+        FixView report = client2.awaitExecReport(buyId, TIMEOUT);
 
         assertThat(report)
                 .isCancelled()
@@ -358,7 +359,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
     void fokFillReducesRestingOrderQty() {
         // Resting sell 200@100
         String sellId = UUID.randomUUID().toString().substring(0, 8);
-        Message sellOrder = NewOrderSingleBuilder.create()
+        Encoder sellOrder = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("META")
                 .side('2')
@@ -367,13 +368,13 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(sellOrder);
-        assertThat(orderEntryClient.awaitExecReport(sellId, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(sellOrder);
+        assertThat(artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT)).isNew();
 
         // CLIENT2: FOK buy 100@100
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         String buyId = UUID.randomUUID().toString().substring(0, 8);
-        Message fokBuy = NewOrderSingleBuilder.create()
+        Encoder fokBuy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("META")
                 .side('1')
@@ -386,7 +387,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
         client2.send(fokBuy);
 
         // CLIENT2 gets a fill
-        Message buyReport = client2.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView buyReport = client2.awaitExecReportWithType(buyId, 'F', TIMEOUT);
         assertThat(buyReport)
                 .hasExecType('F')
                 .hasOrdStatus('2')
@@ -394,7 +395,7 @@ class TopologyCFOKOrderSystemTest extends TopologyCRelaySystemTest {
                 .hasLeavesQty(BigDecimal.ZERO);
 
         // CLIENT1 resting sell gets a partial fill
-        Message sellFill = orderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        FixView sellFill = artioOrderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT);
         assertThat(sellFill)
                 .hasExecType('F')
                 .hasOrdStatus('1')
