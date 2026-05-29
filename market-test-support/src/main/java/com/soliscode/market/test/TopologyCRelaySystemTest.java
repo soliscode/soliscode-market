@@ -277,7 +277,13 @@ public abstract class TopologyCRelaySystemTest {
         // before session active` on the test-side ArtioMarketDataTestClient.
         awaitRelayMdAcceptorReady();
         try {
-            Thread.sleep(3000L);
+            // 8 s settle. The bottleneck under parallel forks is the
+            // embedded Artio FixEngine accepting the test-side library's
+            // logon. 3 s sufficed when both forks ran the same wave; this
+            // wave (Lifecycle/Depth/AfterFill) under fresh bundles needs
+            // more headroom — empirically 8 s eliminates the
+            // `UNABLE_TO_LOGON: Disconnected before session active` race.
+            Thread.sleep(8000L);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
