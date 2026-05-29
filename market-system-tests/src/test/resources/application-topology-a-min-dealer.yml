@@ -60,6 +60,8 @@ market:
         dealers:
           - MINCLIENT2
           - MINCLIENT3
+          - ARTIOMINCLIENT2
+          - ARTIOMINCLIENT3
   firms:
     - name: "Min-Dealer Requester Firm"
       id: 1
@@ -82,10 +84,20 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        - target-comp-id: ARTIOMINCLIENT2
+          sender-comp-id: MINMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
     - name: "Min-Dealer Dealer Firm B"
       id: 3
       sessions:
         - target-comp-id: MINCLIENT3
+          sender-comp-id: MINMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: ARTIOMINCLIENT3
           sender-comp-id: MINMARKET
           heartbeat-interval: 30
           cancel-on-disconnect: true

@@ -301,13 +301,27 @@ public final class ArtioFixTestClient implements SessionHandler {
     /// Sends a FIX message. Accepts QFJ [Message] for compatibility
     /// with the existing builders in `market-test-support`; serialises
     /// via `Message.toString()` and sends as raw bytes via
-    /// [Session#trySend(DirectBuffer, int, int, int, long)]. The
-    /// builder migration to Artio encoders is deferred to T-0129
-    /// slice 4.
+    /// [Session#trySend(DirectBuffer, int, int, int, long)].
+    ///
+    /// **Session-header injection.** Artio's buffer-taking `trySend`
+    /// overload sends the caller's bytes verbatim — it does not prepend
+    /// `BeginString` / `SenderCompID` / `TargetCompID` / `MsgSeqNum` /
+    /// `SendingTime`. QFJ's `Session.sendToTarget` normally fills these
+    /// in just before the wire write. Tests that build messages via the
+    /// existing QFJ builders (which return fully-populated
+    /// `quickfix.fix44.*` subclasses) already carry valid wire bytes via
+    /// `toString()`. Tests that build raw via `new quickfix.Message()` +
+    /// tag setters do not — without injection here the venue rejects
+    /// such messages at session-level validation. This method therefore
+    /// populates any missing session header field on the QFJ message
+    /// in place before serialising. The artio session's
+    /// `lastSentMsgSeqNum()` drives the injected `MsgSeqNum` so seqnums
+    /// stay aligned with what the Artio session layer is tracking.
     ///
     /// @param message the QFJ-built FIX message to send
     public void send(final Message message) {
         Session s = sessionOrThrow();
+        injectSessionHeaderIfMissing(message, s);
         // Register a correlation queue when a ClOrdID is present.
         try {
             if (message.isSetField(FixTags.CL_ORD_ID)) {
@@ -320,10 +334,45 @@ public final class ArtioFixTestClient implements SessionHandler {
         byte[] wireBytes = message.toString().getBytes(StandardCharsets.US_ASCII);
         UnsafeBuffer buf = new UnsafeBuffer(wireBytes);
         long messageType = extractMessageType(message);
-        long sendResult = s.trySend(buf, 0, wireBytes.length, 0, messageType);
+        // Pass the injected MsgSeqNum from the message header to Artio so its
+        // session-state tracking stays aligned with what's on the wire — if
+        // we pass 0 here, Artio's lastSentMsgSeqNum() is overwritten to 0
+        // and subsequent Artio-sent messages (heartbeats, etc.) would
+        // use a stale lower seqnum, causing seqnum violations.
+        int wireSeqNum;
+        try {
+            wireSeqNum = message.getHeader().isSetField(quickfix.field.MsgSeqNum.FIELD)
+                    ? message.getHeader().getInt(quickfix.field.MsgSeqNum.FIELD)
+                    : 0;
+        } catch (quickfix.FieldNotFound e) {
+            wireSeqNum = 0;
+        }
+        long sendResult = s.trySend(buf, 0, wireBytes.length, wireSeqNum, messageType);
         if (sendResult < 0) {
             throw new IllegalStateException(
                     "Session.trySend returned " + sendResult + " for MsgType=" + messageType);
+        }
+    }
+
+    private void injectSessionHeaderIfMissing(final Message message, final Session s) {
+        final quickfix.Message.Header h = message.getHeader();
+        if (!h.isSetField(quickfix.field.BeginString.FIELD)) {
+            h.setField(new quickfix.field.BeginString("FIX.4.4"));
+        }
+        if (!h.isSetField(quickfix.field.SenderCompID.FIELD)) {
+            h.setField(new quickfix.field.SenderCompID(senderCompId));
+        }
+        if (!h.isSetField(quickfix.field.TargetCompID.FIELD)) {
+            h.setField(new quickfix.field.TargetCompID(targetCompId));
+        }
+        if (!h.isSetField(quickfix.field.MsgSeqNum.FIELD)) {
+            // Artio's Session manages outbound seqnums; the next
+            // application message goes out at lastSentMsgSeqNum() + 1.
+            h.setField(new quickfix.field.MsgSeqNum(s.lastSentMsgSeqNum() + 1));
+        }
+        if (!h.isSetField(quickfix.field.SendingTime.FIELD)) {
+            h.setField(new quickfix.field.SendingTime(
+                    java.time.LocalDateTime.now(java.time.ZoneOffset.UTC)));
         }
     }
 

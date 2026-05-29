@@ -98,6 +98,8 @@ market:
         dealers:
           - CLIENT2
           - CLIENT3
+          - ARTIOCLIENT2
+          - ARTIOCLIENT3
 
   # -----------------------------------------------------------------------
   # Firm-nested session model (replaces the old flat market.sessions.list)
