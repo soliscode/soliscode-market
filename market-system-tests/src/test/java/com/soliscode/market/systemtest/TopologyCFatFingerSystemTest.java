@@ -4,15 +4,13 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -21,38 +19,33 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// `market-order-price-protection=COLLAR` with 100 bps width and
 /// `LAST_TRADE` reference. The default tick-size for AAPL is 1.0, so a 1%
 /// band on a 100.0 last-trade price is exactly ±1.0 tick.
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCFatFingerSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
-
-    private FixTestClient client2;
 
     @Override
     protected String[] extraPrimaryProfiles() {
         return new String[]{"topology-c-collar"};
     }
 
-    @AfterEach
-    void cleanup() {
-        client2 = null;
-    }
-
     /// Establishes a lastTradePx of 100.0 by crossing a CCLIENT1 limit buy
     /// with a CCLIENT2 limit sell.
-    private void primeLastTradeAt100() {
+    private void primeLastTradeAt100(final ArtioFixTestClient client2) {
         String buyId = uniqueId();
         String sellId = uniqueId();
 
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
                 .quantity("10").price("100").build());
         client2.awaitExecReport(sellId, TIMEOUT);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
                 .quantity("10").price("100").build());
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
         client2.awaitExecReport(sellId, TIMEOUT);
     }
 
@@ -61,20 +54,20 @@ class TopologyCFatFingerSystemTest extends TopologyCRelaySystemTest {
     /// cancelled by the no-liquidity handler (CANCEL is the topology default).
     @Test
     void marketBuyRejectedWhenAskOutsideCollar() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
-        primeLastTradeAt100();
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
+        primeLastTradeAt100(client2);
 
         String farAskId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(farAskId).symbol("AAPL").side('2').orderType('2')
                 .quantity("50").price("102").build());
         client2.awaitExecReport(farAskId, TIMEOUT);
 
         String mktId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(mktId).symbol("AAPL").side('1').orderType('1')
                 .quantity("50").build());
-        Message report = orderEntryClient.awaitExecReportWithType(mktId, '4', TIMEOUT);
+        FixView report = artioOrderEntryClient.awaitExecReportWithType(mktId, '4', TIMEOUT);
         assertThat(report).isCancelled().hasCumQty(BigDecimal.ZERO);
     }
 
@@ -82,20 +75,20 @@ class TopologyCFatFingerSystemTest extends TopologyCRelaySystemTest {
     /// lastTradePx=100, band ceiling=101, ask at 101 → fills.
     @Test
     void marketBuyAllowedWithinCollar() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
-        primeLastTradeAt100();
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
+        primeLastTradeAt100(client2);
 
         String nearAskId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(nearAskId).symbol("AAPL").side('2').orderType('2')
                 .quantity("25").price("101").build());
         client2.awaitExecReport(nearAskId, TIMEOUT);
 
         String mktId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(mktId).symbol("AAPL").side('1').orderType('1')
                 .quantity("25").build());
-        Message report = orderEntryClient.awaitExecReportWithType(mktId, 'F', TIMEOUT);
+        FixView report = artioOrderEntryClient.awaitExecReportWithType(mktId, 'F', TIMEOUT);
         assertThat(report).isFill().hasFillPrice(new BigDecimal("101"));
     }
 
@@ -105,24 +98,24 @@ class TopologyCFatFingerSystemTest extends TopologyCRelaySystemTest {
     /// is collared.
     @Test
     void collarFallback_lastTradeUnavailable_usesBestOpposite() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String ask1 = uniqueId();
         String ask2 = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(ask1).symbol("AAPL").side('2').orderType('2')
                 .quantity("30").price("100").build());
         client2.awaitExecReport(ask1, TIMEOUT);
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(ask2).symbol("AAPL").side('2').orderType('2')
                 .quantity("30").price("102").build());
         client2.awaitExecReport(ask2, TIMEOUT);
 
         String mktId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(mktId).symbol("AAPL").side('1').orderType('1')
                 .quantity("60").build());
-        Message report = orderEntryClient.awaitExecReportWithType(mktId, '4', TIMEOUT);
+        FixView report = artioOrderEntryClient.awaitExecReportWithType(mktId, '4', TIMEOUT);
         assertThat(report).isCancelled().hasCumQty(new BigDecimal("30"));
     }
 
@@ -132,10 +125,10 @@ class TopologyCFatFingerSystemTest extends TopologyCRelaySystemTest {
     @Test
     void collarReject_whenNoReferencePriceAvailable() {
         String mktId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(mktId).symbol("AAPL").side('1').orderType('1')
                 .quantity("10").build());
-        Message report = orderEntryClient.awaitExecReportWithType(mktId, '4', TIMEOUT);
+        FixView report = artioOrderEntryClient.awaitExecReportWithType(mktId, '4', TIMEOUT);
         assertThat(report).isCancelled().hasCumQty(BigDecimal.ZERO);
     }
 

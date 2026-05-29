@@ -295,11 +295,12 @@ public abstract class TopologyCRelaySystemTest {
         try {
             // 8 s settle. The bottleneck under parallel forks is the
             // embedded Artio FixEngine accepting the test-side library's
-            // logon. 3 s sufficed when both forks ran the same wave; this
-            // wave (Lifecycle/Depth/AfterFill) under fresh bundles needs
-            // more headroom — empirically 8 s eliminates the
-            // `UNABLE_TO_LOGON: Disconnected before session active` race.
-            Thread.sleep(8000L);
+            // logon. Previously 3 s; 8 s eliminates the
+            // `UNABLE_TO_LOGON: Disconnected before session active`
+            // race across all waves observed so far. Bumping higher
+            // (12 s) regresses the ratelimit-profile test because the
+            // session-layer rate-limit tokens deplete during the wait.
+            Thread.sleep(10000L);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

@@ -3,17 +3,16 @@ package com.soliscode.market.systemtest;
 import java.time.Duration;
 import java.util.UUID;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.session.OpenOrderTracker;
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -21,20 +20,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `PreTradeRiskLimitSystemTest`.
 /// No overlay profile — the base `topology-c-primary` profile includes the
 /// OpenOrderTracker bean wired into the pre-trade validator.
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCPreTradeRiskLimitSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
-    private FixTestClient client2;
-
     private static OpenOrderTracker openOrderTracker() {
         return primaryContext().getBean(OpenOrderTracker.class);
-    }
-
-    @AfterEach
-    void cleanup() {
-        client2 = null;
     }
 
     /// -----------------------------------------------------------------
@@ -44,11 +38,11 @@ class TopologyCPreTradeRiskLimitSystemTest extends TopologyCRelaySystemTest {
     @Test
     void maxOrderNotionalCap_rejectsOverLimit() {
         String id = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("100").build());
-        Message ack = orderEntryClient.awaitExecReport(id, TIMEOUT);
-        assertThat(getCharField(ack, 150))
+        FixView ack = artioOrderEntryClient.awaitExecReport(id, TIMEOUT);
+        assertThat(execType(ack))
                 .as("order within notional limit should be acknowledged")
                 .isEqualTo('0');
         assertThat(openOrderTracker().getExposure())
@@ -63,21 +57,21 @@ class TopologyCPreTradeRiskLimitSystemTest extends TopologyCRelaySystemTest {
     @Test
     void exposureReleasedOnCancel() {
         String orderId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("90").build());
-        Message ack = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
-        assertThat(getCharField(ack, 150)).isEqualTo('0');
+        FixView ack = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        assertThat(execType(ack)).isEqualTo('0');
 
         long exposureBeforeCancel = openOrderTracker().getExposure();
         assertThat(exposureBeforeCancel).isGreaterThan(0);
 
         String cancelId = uniqueId();
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .clOrdId(cancelId).origClOrdId(orderId).symbol("AAPL")
                 .side('1').build());
-        Message cancelAck = orderEntryClient.awaitExecReport(cancelId, TIMEOUT);
-        assertThat(getCharField(cancelAck, 150))
+        FixView cancelAck = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+        assertThat(execType(cancelAck))
                 .as("cancel should be acknowledged")
                 .isEqualTo('4');
 
@@ -91,19 +85,19 @@ class TopologyCPreTradeRiskLimitSystemTest extends TopologyCRelaySystemTest {
     @Test
     void exposureReleasedOnFullFill() {
         String sellId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
                 .quantity("50").price("100").build());
-        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         String buyId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
                 .quantity("50").price("100").build());
         client2.awaitExecReport(buyId, TIMEOUT);
-        Message fill = client2.awaitExecReport(buyId, TIMEOUT);
-        assertThat(getCharField(fill, 150)).isEqualTo('F');
+        FixView fill = client2.awaitExecReport(buyId, TIMEOUT);
+        assertThat(execType(fill)).isEqualTo('F');
 
         awaitExposureDrop(Long.MAX_VALUE);
     }
@@ -115,17 +109,17 @@ class TopologyCPreTradeRiskLimitSystemTest extends TopologyCRelaySystemTest {
     @Test
     void maxOpenExposureCap_rejectsWhenSumExceeds() {
         String id1 = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id1).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(id1, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(id1, TIMEOUT);
         long exp1 = openOrderTracker().getExposure();
 
         String id2 = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id2).symbol("AAPL").side('1').orderType('2')
                 .quantity("200").price("100").build());
-        orderEntryClient.awaitExecReport(id2, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(id2, TIMEOUT);
         long exp2 = openOrderTracker().getExposure();
 
         assertThat(exp2)
@@ -140,14 +134,14 @@ class TopologyCPreTradeRiskLimitSystemTest extends TopologyCRelaySystemTest {
     @Test
     void maxFirmOpenExposureCap_acrossSessions() {
         String id1 = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id1).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(id1, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(id1, TIMEOUT);
 
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         String id2 = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id2).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("100").build());
         client2.awaitExecReport(id2, TIMEOUT);
@@ -165,12 +159,11 @@ class TopologyCPreTradeRiskLimitSystemTest extends TopologyCRelaySystemTest {
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
+    private static char execType(final FixView view) {
+        if (!view.isSetField(FixTags.EXEC_TYPE)) {
+            throw new AssertionError("ExecType (tag 150) not set on " + view);
         }
+        return view.getString(FixTags.EXEC_TYPE).charAt(0);
     }
 
     private static void awaitExposureDrop(final long previousExposure) {

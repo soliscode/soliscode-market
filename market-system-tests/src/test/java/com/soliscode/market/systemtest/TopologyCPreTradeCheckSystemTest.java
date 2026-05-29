@@ -8,10 +8,12 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
-import quickfix.Message;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -19,6 +21,8 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// `PreTradeCheckSystemTest`.
 /// Covers tick-size, price-band, quantity, duplicate ClOrdID, and symbol
 /// validation checks across the Aeron primary↔relay split.
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCPreTradeCheckSystemTest extends TopologyCRelaySystemTest {
 
@@ -27,11 +31,11 @@ class TopologyCPreTradeCheckSystemTest extends TopologyCRelaySystemTest {
     @Test
     void tickSizeViolationRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
-        Message nos = NewOrderSingleBuilder.create()
+        Encoder nos = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("100.5").build();
-        orderEntryClient.send(nos);
-        assertThat(orderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
+        artioOrderEntryClient.send(nos);
+        assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isRejected().hasClOrdId(clOrdId)
                 .hasLeavesQty(BigDecimal.ZERO).hasCumQty(BigDecimal.ZERO);
     }
@@ -39,11 +43,11 @@ class TopologyCPreTradeCheckSystemTest extends TopologyCRelaySystemTest {
     @Test
     void priceBeyondMaxPriceBandRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
-        Message nos = NewOrderSingleBuilder.create()
+        Encoder nos = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("1100000").build();
-        orderEntryClient.send(nos);
-        assertThat(orderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
+        artioOrderEntryClient.send(nos);
+        assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isRejected().hasClOrdId(clOrdId)
                 .hasLeavesQty(BigDecimal.ZERO).hasCumQty(BigDecimal.ZERO);
     }
@@ -52,16 +56,16 @@ class TopologyCPreTradeCheckSystemTest extends TopologyCRelaySystemTest {
     void duplicateClOrdIdRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("100").build());
-        assertThat(orderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
+        assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isNew().hasClOrdId(clOrdId);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("50").price("101").build());
-        assertThat(orderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
+        assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isRejected().hasClOrdId(clOrdId).hasOrdRejReason(6);
     }
 
@@ -70,30 +74,30 @@ class TopologyCPreTradeCheckSystemTest extends TopologyCRelaySystemTest {
         String origClOrdId = UUID.randomUUID().toString().substring(0, 8);
         String cancelClOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(origClOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("100").build());
-        assertThat(orderEntryClient.awaitExecReport(origClOrdId, TIMEOUT)).isNew();
+        assertThat(artioOrderEntryClient.awaitExecReport(origClOrdId, TIMEOUT)).isNew();
 
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .origClOrdId(origClOrdId).clOrdId(cancelClOrdId)
                 .symbol("AAPL").side('1').build());
-        assertThat(orderEntryClient.awaitExecReport(cancelClOrdId, TIMEOUT)).isCancelled();
+        assertThat(artioOrderEntryClient.awaitExecReport(cancelClOrdId, TIMEOUT)).isCancelled();
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(origClOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("50").price("101").build());
-        assertThat(orderEntryClient.awaitExecReport(origClOrdId, TIMEOUT))
+        assertThat(artioOrderEntryClient.awaitExecReport(origClOrdId, TIMEOUT))
                 .isNew().hasClOrdId(origClOrdId);
     }
 
     @Test
     void orderQtyBelowMinQtyRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("0").price("100").build());
-        assertThat(orderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
+        assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isRejected().hasClOrdId(clOrdId)
                 .hasLeavesQty(BigDecimal.ZERO).hasCumQty(BigDecimal.ZERO).hasOrdRejReason(0);
     }
@@ -101,10 +105,10 @@ class TopologyCPreTradeCheckSystemTest extends TopologyCRelaySystemTest {
     @Test
     void orderQtyZeroRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("0").price("100").build());
-        assertThat(orderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
+        assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isRejected().hasClOrdId(clOrdId)
                 .hasLeavesQty(BigDecimal.ZERO).hasCumQty(BigDecimal.ZERO);
     }
@@ -112,10 +116,10 @@ class TopologyCPreTradeCheckSystemTest extends TopologyCRelaySystemTest {
     @Test
     void limitOrderPriceZeroRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("0").build());
-        assertThat(orderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
+        assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isRejected().hasClOrdId(clOrdId)
                 .hasLeavesQty(BigDecimal.ZERO).hasCumQty(BigDecimal.ZERO);
     }
@@ -123,10 +127,10 @@ class TopologyCPreTradeCheckSystemTest extends TopologyCRelaySystemTest {
     @Test
     void orderQtyAboveMaxQtyRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("11000000").price("100").build());
-        assertThat(orderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
+        assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isRejected().hasClOrdId(clOrdId)
                 .hasLeavesQty(BigDecimal.ZERO).hasCumQty(BigDecimal.ZERO).hasOrdRejReason(0);
     }
@@ -134,10 +138,10 @@ class TopologyCPreTradeCheckSystemTest extends TopologyCRelaySystemTest {
     @Test
     void priceBelowMinPriceRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("0").build());
-        assertThat(orderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
+        assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isRejected().hasClOrdId(clOrdId)
                 .hasLeavesQty(BigDecimal.ZERO).hasCumQty(BigDecimal.ZERO).hasOrdRejReason(11);
     }
@@ -145,10 +149,10 @@ class TopologyCPreTradeCheckSystemTest extends TopologyCRelaySystemTest {
     @Test
     void unknownSymbolRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("ZZZZZZ").side('1').orderType('2')
                 .quantity("100").price("100").build());
-        assertThat(orderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
+        assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isRejected().hasClOrdId(clOrdId)
                 .hasLeavesQty(BigDecimal.ZERO).hasCumQty(BigDecimal.ZERO);
     }
@@ -156,38 +160,37 @@ class TopologyCPreTradeCheckSystemTest extends TopologyCRelaySystemTest {
     @Test
     void handlInstNonAutomatedRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
-        Message nos = NewOrderSingleBuilder.create()
+        Encoder nos = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("100").build();
-        nos.setChar(quickfix.field.HandlInst.FIELD, '3');
-        orderEntryClient.send(nos);
-        assertThat(orderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
+                .quantity("100").price("100")
+                .handlInst('3')
+                .build();
+        artioOrderEntryClient.send(nos);
+        assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isRejected().hasClOrdId(clOrdId);
     }
 
     @Test
     void unsupportedTimeInForceRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("100").timeInForce('2').build());
-        assertThat(orderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
+        assertThat(artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT))
                 .isRejected().hasClOrdId(clOrdId);
     }
 
     @Test
     void rejectionTextPresentInTag58() throws Exception {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("100.5").build());
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        FixView report = artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
         assertThat(report).isRejected().hasClOrdId(clOrdId);
-        org.assertj.core.api.Assertions.assertThat(
-                report.isSetField(quickfix.field.Text.FIELD))
-            .as("rejection ER should set FIX tag 58 (Text)").isTrue();
-        org.assertj.core.api.Assertions.assertThat(
-                report.getString(quickfix.field.Text.FIELD))
-            .as("Text field should be non-empty and human-readable").isNotBlank();
+        org.assertj.core.api.Assertions.assertThat(report.isSetField(FixTags.TEXT))
+                .as("rejection ER should set FIX tag 58 (Text)").isTrue();
+        org.assertj.core.api.Assertions.assertThat(report.getString(FixTags.TEXT))
+                .as("Text field should be non-empty and human-readable").isNotBlank();
     }
 }
