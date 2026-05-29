@@ -7,11 +7,12 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelReplaceRequestBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelReplaceRequestBuilder;
 
-import quickfix.Message;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -21,12 +22,11 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// resetting priority. These are fundamental CLOB rules: reducing quantity
 /// is a passive amendment that keeps the order's place in the queue, while
 /// increasing quantity is treated as a new order for priority purposes.
+///
+/// T-0131 — transport migrated to Artio.
 class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
-
-    private FixTestClient client2;
-    private FixTestClient client3;
 
     /// Decreasing quantity on a cancel/replace preserves time priority.
     ///
@@ -35,8 +35,8 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
     /// CLIENT1 should fill first because quantity decrease preserves priority.
     @Test
     void cancelReplaceQuantityDown_preservesPriority() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
-        client3 = additionalOrderEntryClient("CCLIENT3");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
+        ArtioFixTestClient client3 = additionalArtioOrderEntryClient("ARTIOCCLIENT3");
 
         String buy1Id = UUID.randomUUID().toString().substring(0, 8);
         String buy2Id = UUID.randomUUID().toString().substring(0, 8);
@@ -44,7 +44,7 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
         String sellId = UUID.randomUUID().toString().substring(0, 8);
 
         // CLIENT1: buy 200@100 (first in queue)
-        Message buy1 = NewOrderSingleBuilder.create()
+        Encoder buy1 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buy1Id)
                 .symbol("GS")
                 .side('1')
@@ -53,11 +53,11 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
                 .price("100")
                 .build();
 
-        orderEntryClient.send(buy1);
-        assertThat(orderEntryClient.awaitExecReport(buy1Id, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(buy1);
+        assertThat(artioOrderEntryClient.awaitExecReport(buy1Id, TIMEOUT)).isNew();
 
         // CLIENT2: buy 100@100 (second in queue)
-        Message buy2 = NewOrderSingleBuilder.create()
+        Encoder buy2 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buy2Id)
                 .symbol("GS")
                 .side('1')
@@ -70,7 +70,7 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
         assertThat(client2.awaitExecReport(buy2Id, TIMEOUT)).isNew();
 
         // CLIENT1: amend quantity DOWN from 200 to 150 (preserves priority)
-        Message replace = OrderCancelReplaceRequestBuilder.create()
+        Encoder replace = ArtioOrderCancelReplaceRequestBuilder.create()
                 .origClOrdId(buy1Id)
                 .clOrdId(replaceId)
                 .symbol("GS")
@@ -80,15 +80,15 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
                 .price(new BigDecimal("100"))
                 .build();
 
-        orderEntryClient.send(replace);
-        Message replaceReport = orderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
+        artioOrderEntryClient.send(replace);
+        FixView replaceReport = artioOrderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
         assertThat(replaceReport)
                 .hasExecType('5')
                 .hasClOrdId(replaceId)
                 .hasLeavesQty(new BigDecimal("150"));
 
         // CLIENT3: sell 100@100 — should match CLIENT1 first (priority preserved)
-        Message sell = NewOrderSingleBuilder.create()
+        Encoder sell = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("GS")
                 .side('2')
@@ -100,7 +100,7 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
         client3.send(sell);
 
         // CLIENT1 should receive the fill (earlier order, priority preserved after qty decrease)
-        Message buy1Fill = orderEntryClient.awaitExecReportWithType(replaceId, 'F', TIMEOUT);
+        FixView buy1Fill = artioOrderEntryClient.awaitExecReportWithType(replaceId, 'F', TIMEOUT);
         assertThat(buy1Fill)
                 .hasExecType('F')
                 .hasCumQty(new BigDecimal("100"))
@@ -109,7 +109,7 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
                 .hasFillPrice(new BigDecimal("100"));
 
         // CLIENT3 (seller) should also receive a fill
-        Message sellFill = client3.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        FixView sellFill = client3.awaitExecReportWithType(sellId, 'F', TIMEOUT);
         assertThat(sellFill)
                 .hasExecType('F')
                 .hasCumQty(new BigDecimal("100"))
@@ -126,8 +126,8 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
     /// to the back of the queue.
     @Test
     void cancelReplaceQuantityUp_resetsPriority() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
-        client3 = additionalOrderEntryClient("CCLIENT3");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
+        ArtioFixTestClient client3 = additionalArtioOrderEntryClient("ARTIOCCLIENT3");
 
         String buy1Id = UUID.randomUUID().toString().substring(0, 8);
         String buy2Id = UUID.randomUUID().toString().substring(0, 8);
@@ -135,7 +135,7 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
         String sellId = UUID.randomUUID().toString().substring(0, 8);
 
         // CLIENT1: buy 100@100 (first in queue)
-        Message buy1 = NewOrderSingleBuilder.create()
+        Encoder buy1 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buy1Id)
                 .symbol("GS")
                 .side('1')
@@ -144,11 +144,11 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
                 .price("100")
                 .build();
 
-        orderEntryClient.send(buy1);
-        assertThat(orderEntryClient.awaitExecReport(buy1Id, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(buy1);
+        assertThat(artioOrderEntryClient.awaitExecReport(buy1Id, TIMEOUT)).isNew();
 
         // CLIENT2: buy 100@100 (second in queue)
-        Message buy2 = NewOrderSingleBuilder.create()
+        Encoder buy2 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buy2Id)
                 .symbol("GS")
                 .side('1')
@@ -161,7 +161,7 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
         assertThat(client2.awaitExecReport(buy2Id, TIMEOUT)).isNew();
 
         // CLIENT1: amend quantity UP from 100 to 300 (resets priority to back of queue)
-        Message replace = OrderCancelReplaceRequestBuilder.create()
+        Encoder replace = ArtioOrderCancelReplaceRequestBuilder.create()
                 .origClOrdId(buy1Id)
                 .clOrdId(replaceId)
                 .symbol("GS")
@@ -171,15 +171,15 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
                 .price(new BigDecimal("100"))
                 .build();
 
-        orderEntryClient.send(replace);
-        Message replaceReport = orderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
+        artioOrderEntryClient.send(replace);
+        FixView replaceReport = artioOrderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
         assertThat(replaceReport)
                 .hasExecType('5')
                 .hasClOrdId(replaceId)
                 .hasLeavesQty(new BigDecimal("300"));
 
         // CLIENT3: sell 100@100 — should match CLIENT2 first (CLIENT1 lost priority)
-        Message sell = NewOrderSingleBuilder.create()
+        Encoder sell = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("GS")
                 .side('2')
@@ -191,7 +191,7 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
         client3.send(sell);
 
         // CLIENT2 should receive the fill (it now has priority over amended CLIENT1)
-        Message buy2Fill = client2.awaitExecReportWithType(buy2Id, 'F', TIMEOUT);
+        FixView buy2Fill = client2.awaitExecReportWithType(buy2Id, 'F', TIMEOUT);
         assertThat(buy2Fill)
                 .hasExecType('F')
                 .hasCumQty(new BigDecimal("100"))
@@ -200,7 +200,7 @@ class TopologyCCancelReplaceFieldValidationSystemTest extends TopologyCRelaySyst
                 .hasFillPrice(new BigDecimal("100"));
 
         // CLIENT3 (seller) should also receive a fill
-        Message sellFill = client3.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        FixView sellFill = client3.awaitExecReportWithType(sellId, 'F', TIMEOUT);
         assertThat(sellFill)
                 .hasExecType('F')
                 .hasCumQty(new BigDecimal("100"))

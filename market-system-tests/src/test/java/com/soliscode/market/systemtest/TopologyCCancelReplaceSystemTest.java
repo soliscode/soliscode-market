@@ -8,11 +8,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelReplaceRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelReplaceRequestBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -22,11 +21,12 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// Mirrors `TopologyBCancelReplaceSystemTest`. Verifies that
 /// `OrderCancelReplaceRequest` round-trips correctly through SBE
 /// serialization and the Aeron-backed primary↔relay path.
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCCancelReplaceSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
-    private FixTestClient client2;
 
     /// Submit buy 100@99, cancel/replace price to 98. Expect ExecType=Replaced ('5').
     @Test
@@ -34,17 +34,17 @@ class TopologyCCancelReplaceSystemTest extends TopologyCRelaySystemTest {
         String origId = uid();
         String replaceId = uid();
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(origId).symbol("NVDA").side('1')
                 .orderType('2').quantity("100").price("99").build());
-        orderEntryClient.awaitExecReport(origId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(origId, TIMEOUT);
 
-        orderEntryClient.send(OrderCancelReplaceRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
                 .origClOrdId(origId).clOrdId(replaceId)
                 .symbol("NVDA").side('1').orderType('2')
                 .quantity(new BigDecimal("100")).price(new BigDecimal("98")).build());
 
-        Message report = orderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
+        FixView report = artioOrderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
         assertThat(report)
                 .hasExecType('5').hasClOrdId(replaceId)
                 .hasLeavesQty(new BigDecimal("100")).hasCumQty(BigDecimal.ZERO);
@@ -53,28 +53,28 @@ class TopologyCCancelReplaceSystemTest extends TopologyCRelaySystemTest {
     /// Replace on a fully-filled order produces OrderCancelReject (35=9).
     @Test
     void replaceOnFilledOrderRejected() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String buyId = uid();
         String sellId = uid();
         String replaceId = uid();
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("NVDA").side('1')
                 .orderType('2').quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("NVDA").side('2')
                 .orderType('2').quantity("100").price("100").build());
-        orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
 
-        orderEntryClient.send(OrderCancelReplaceRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
                 .origClOrdId(buyId).clOrdId(replaceId)
                 .symbol("NVDA").side('1').orderType('2')
                 .quantity(new BigDecimal("100")).price(new BigDecimal("99")).build());
 
-        Message reject = orderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
+        FixView reject = artioOrderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
         org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
     }
 
@@ -82,30 +82,30 @@ class TopologyCCancelReplaceSystemTest extends TopologyCRelaySystemTest {
     /// CumQty and LeavesQty survive the replace.
     @Test
     void cancelReplacePartiallyFilledOrder() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String origId = uid();
         String sellId = uid();
         String replaceId = uid();
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(origId).symbol("NVDA").side('1')
                 .orderType('2').quantity("200").price("100").build());
-        assertThat(orderEntryClient.awaitExecReport(origId, TIMEOUT)).isNew();
+        assertThat(artioOrderEntryClient.awaitExecReport(origId, TIMEOUT)).isNew();
 
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("NVDA").side('2')
                 .orderType('2').quantity("50").price("100").build());
 
-        assertThat(orderEntryClient.awaitExecReportWithType(origId, 'F', TIMEOUT)).isFill()
+        assertThat(artioOrderEntryClient.awaitExecReportWithType(origId, 'F', TIMEOUT)).isFill()
                 .hasCumQty(new BigDecimal("50")).hasLeavesQty(new BigDecimal("150"));
 
-        orderEntryClient.send(OrderCancelReplaceRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
                 .origClOrdId(origId).clOrdId(replaceId)
                 .symbol("NVDA").side('1').orderType('2')
                 .quantity(new BigDecimal("200")).price(new BigDecimal("99")).build());
 
-        Message replaced = orderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
+        FixView replaced = artioOrderEntryClient.awaitExecReportWithType(replaceId, '5', TIMEOUT);
         assertThat(replaced).hasExecType('5')
                 .hasCumQty(new BigDecimal("50")).hasLeavesQty(new BigDecimal("150"));
     }
