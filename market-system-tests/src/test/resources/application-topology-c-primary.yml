@@ -378,6 +378,14 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 — Artio sibling of CCLIENT3 used by
+        # TopologyCPartialMatchSystemTest's three-client tests
+        # (multiplePartialFillsAvgPxCorrect /
+        # secondPartialFillFromDifferentAggressor).
+        - target-comp-id: ARTIOCCLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
     - name: "Firm CancelOnDisconnect"
       id: 3
       sessions:

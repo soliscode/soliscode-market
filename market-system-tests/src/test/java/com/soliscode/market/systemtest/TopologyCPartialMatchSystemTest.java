@@ -7,10 +7,12 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -18,23 +20,23 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 ///
 /// Covers ST-010: partial fill with correct LeavesQty/CumQty fields,
 /// and ST-011: multi-level sweep across multiple price levels.
+///
+/// T-0131 — transport migrated to Artio.
 class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
-    private FixTestClient client2;
-    private FixTestClient client3;
 
     /// ST-010: CLIENT1 rests buy 200@100, CLIENT2 sells 50@100.
     /// CLIENT1 gets partial fill: LeavesQty=150, CumQty=50.
     @Test
     void partialFillRestingOrderFields() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String buyId = UUID.randomUUID().toString().substring(0, 8);
         String sellId = UUID.randomUUID().toString().substring(0, 8);
 
         // CLIENT1 rests buy 200@100
-        Message buy = NewOrderSingleBuilder.create()
+        Encoder buy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("CSCO")
                 .side('1')
@@ -43,11 +45,11 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(buy);
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        artioOrderEntryClient.send(buy);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
         // CLIENT2 sells 50@100 -> partial fill on the resting buy
-        Message sell = NewOrderSingleBuilder.create()
+        Encoder sell = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("CSCO")
                 .side('2')
@@ -58,7 +60,7 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
 
         client2.send(sell);
 
-        Message buyPartial = orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView buyPartial = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
 
         assertThat(buyPartial)
                 .hasExecType('F')
@@ -68,7 +70,7 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
                 .hasFillQty(new BigDecimal("50"));
 
         // CLIENT2's sell is fully filled
-        Message sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        FixView sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
 
         assertThat(sellFill)
                 .hasExecType('F')
@@ -81,14 +83,14 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
     /// CLIENT1 receives two trade reports: first at 100, then at 101.
     @Test
     void multiLevelSweepFillsAcrossLevels() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String sell1Id = UUID.randomUUID().toString().substring(0, 8);
         String sell2Id = UUID.randomUUID().toString().substring(0, 8);
         String buyId = UUID.randomUUID().toString().substring(0, 8);
 
         // CLIENT2 rests sell 50@100
-        Message sell1 = NewOrderSingleBuilder.create()
+        Encoder sell1 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sell1Id)
                 .symbol("CSCO")
                 .side('2')
@@ -101,7 +103,7 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
         client2.awaitExecReport(sell1Id, TIMEOUT);
 
         // CLIENT2 rests sell 50@101
-        Message sell2 = NewOrderSingleBuilder.create()
+        Encoder sell2 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sell2Id)
                 .symbol("CSCO")
                 .side('2')
@@ -114,7 +116,7 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
         client2.awaitExecReport(sell2Id, TIMEOUT);
 
         // CLIENT1 buys 100@101 -> sweeps both levels
-        Message buy = NewOrderSingleBuilder.create()
+        Encoder buy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("CSCO")
                 .side('1')
@@ -123,26 +125,21 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
                 .price("101")
                 .build();
 
-        orderEntryClient.send(buy);
+        artioOrderEntryClient.send(buy);
 
-        // CLIENT1 should receive two trade reports
-        java.util.List<Message> buyReports = orderEntryClient.awaitReports(buyId, 3, TIMEOUT);
+        // CLIENT1 should receive a New ack + two trade reports = 3 reports total
+        java.util.List<FixView> buyReports = artioOrderEntryClient.awaitReports(buyId, 3, TIMEOUT);
 
-        // Find the trade reports (skip the New ack if present)
-        java.util.List<Message> trades = buyReports.stream()
-                .filter(m -> {
-                    try {
-                        return m.getChar(quickfix.field.ExecType.FIELD) == 'F';
-                    } catch (quickfix.FieldNotFound e) {
-                        return false;
-                    }
-                })
+        // Find the trade reports (skip the New ack)
+        java.util.List<FixView> trades = buyReports.stream()
+                .filter(m -> m.isSetField(FixTags.EXEC_TYPE)
+                        && m.getString(FixTags.EXEC_TYPE).charAt(0) == 'F')
                 .toList();
 
         org.assertj.core.api.Assertions.assertThat(trades).hasSize(2);
 
         // After both fills: CumQty=100, LeavesQty=0 on the last report
-        Message lastTrade = trades.get(trades.size() - 1);
+        FixView lastTrade = trades.get(trades.size() - 1);
         assertThat(lastTrade)
                 .hasExecType('F')
                 .hasCumQty(new BigDecimal("100"))
@@ -154,15 +151,15 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
     /// After the second fill, CLIENT1 should have CumQty=100, LeavesQty=100.
     @Test
     void multiplePartialFillsAvgPxCorrect() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
-        client3 = additionalOrderEntryClient("CCLIENT3");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
+        ArtioFixTestClient client3 = additionalArtioOrderEntryClient("ARTIOCCLIENT3");
 
         String buyId = UUID.randomUUID().toString().substring(0, 8);
         String sell1Id = UUID.randomUUID().toString().substring(0, 8);
         String sell2Id = UUID.randomUUID().toString().substring(0, 8);
 
         // CLIENT1 rests buy 200@101
-        Message buy = NewOrderSingleBuilder.create()
+        Encoder buy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("CSCO")
                 .side('1')
@@ -171,11 +168,11 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
                 .price("101")
                 .build();
 
-        orderEntryClient.send(buy);
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        artioOrderEntryClient.send(buy);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
         // CLIENT2 sells 50@100 -> partial fill on CLIENT1 at 100
-        Message sell1 = NewOrderSingleBuilder.create()
+        Encoder sell1 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sell1Id)
                 .symbol("CSCO")
                 .side('2')
@@ -186,7 +183,7 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
 
         client2.send(sell1);
 
-        Message fill1 = orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView fill1 = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
         assertThat(fill1)
                 .hasExecType('F')
                 .hasCumQty(new BigDecimal("50"))
@@ -195,7 +192,7 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
                 .hasFillPrice(new BigDecimal("101")); // fill at resting price
 
         // CLIENT3 sells 50@101 -> second partial fill on CLIENT1 at 101
-        Message sell2 = NewOrderSingleBuilder.create()
+        Encoder sell2 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sell2Id)
                 .symbol("CSCO")
                 .side('2')
@@ -206,7 +203,7 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
 
         client3.send(sell2);
 
-        Message fill2 = orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView fill2 = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
         assertThat(fill2)
                 .hasExecType('F')
                 .hasCumQty(new BigDecimal("100"))
@@ -220,15 +217,15 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
     /// After the second fill, CLIENT1 has CumQty=150, LeavesQty=50, LastQty=70.
     @Test
     void secondPartialFillFromDifferentAggressor() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
-        client3 = additionalOrderEntryClient("CCLIENT3");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
+        ArtioFixTestClient client3 = additionalArtioOrderEntryClient("ARTIOCCLIENT3");
 
         String sellId = UUID.randomUUID().toString().substring(0, 8);
         String buy1Id = UUID.randomUUID().toString().substring(0, 8);
         String buy2Id = UUID.randomUUID().toString().substring(0, 8);
 
         // CLIENT1 rests sell 200@100
-        Message sell = NewOrderSingleBuilder.create()
+        Encoder sell = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("CSCO")
                 .side('2')
@@ -237,11 +234,11 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(sell);
-        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        artioOrderEntryClient.send(sell);
+        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
         // CLIENT2 buys 80@100 -> partial fill on CLIENT1
-        Message buy1 = NewOrderSingleBuilder.create()
+        Encoder buy1 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buy1Id)
                 .symbol("CSCO")
                 .side('1')
@@ -252,7 +249,7 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
 
         client2.send(buy1);
 
-        Message fill1 = orderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        FixView fill1 = artioOrderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT);
         assertThat(fill1)
                 .hasExecType('F')
                 .hasCumQty(new BigDecimal("80"))
@@ -260,7 +257,7 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
                 .hasFillQty(new BigDecimal("80"));
 
         // CLIENT3 buys 70@100 -> second partial fill on CLIENT1
-        Message buy2 = NewOrderSingleBuilder.create()
+        Encoder buy2 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buy2Id)
                 .symbol("CSCO")
                 .side('1')
@@ -271,7 +268,7 @@ class TopologyCPartialMatchSystemTest extends TopologyCRelaySystemTest {
 
         client3.send(buy2);
 
-        Message fill2 = orderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        FixView fill2 = artioOrderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT);
         assertThat(fill2)
                 .hasExecType('F')
                 .hasCumQty(new BigDecimal("150"))
