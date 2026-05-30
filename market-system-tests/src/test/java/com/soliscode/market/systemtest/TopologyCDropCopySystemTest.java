@@ -3,33 +3,37 @@ package com.soliscode.market.systemtest;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// Topology C port of {@code DropCopySystemTest} (Feature 017).
 ///
 /// Firm layout in topology-c-primary YAML:
-///   - Firm Alpha (id=1): CCLIENT1, DCCLIENT1, DCCLIENT2
-///   - Firm Beta  (id=2): CCLIENT2, CCLIENT3
-///   - Firm Delta (id=4): DUPCLIENT, DCCLIENT3
+///   - Firm Alpha (id=1): CCLIENT1, ARTIOCCLIENT1, DCCLIENT1/ARTIODCCLIENT1,
+///                       DCCLIENT2/ARTIODCCLIENT2
+///   - Firm Beta  (id=2): CCLIENT2/ARTIOCCLIENT2, CCLIENT3/ARTIOCCLIENT3
+///   - Firm Delta (id=4): DUPCLIENT, DCCLIENT3/ARTIODCCLIENT3
+///
+/// T-0131 — transport migrated to Artio. Drop-copy clients use the new
+/// `artioDropCopyClient(...)` helper which connects on the venue's DC engine
+/// (stream IDs 15/16) at `market.drop-copy.port`.
 @Tag("system")
 class TopologyCDropCopySystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final Duration LONG_TIMEOUT = Duration.ofSeconds(10);
 
-    private FixTestClient dcClient;
-    private FixTestClient dcClient2;
-    private FixTestClient client2;
+    private @Nullable ArtioFixTestClient dcClient;
+    private @Nullable ArtioFixTestClient client2;
 
     @AfterEach
     void cleanup() {
@@ -37,85 +41,80 @@ class TopologyCDropCopySystemTest extends TopologyCRelaySystemTest {
             dcClient.stop();
             dcClient = null;
         }
-        if (dcClient2 != null) {
-            dcClient2.stop();
-            dcClient2 = null;
-        }
-        if (client2 != null) {
-            // Cached client managed by the harness — don't call stop().
-            client2 = null;
-        }
+        // Cached OE client managed by the harness — don't call stop().
+        client2 = null;
     }
 
     @Test
     void dropCopy_tcrDeliveredToSameFirmDcSession() {
-        dcClient = dropCopyClient("DCCLIENT1");
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        dcClient = artioDropCopyClient("ARTIODCCLIENT1");
+        client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String sellId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
                 .quantity("10").price("100").build());
-        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
         String buyId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
                 .quantity("10").price("100").build());
         client2.awaitExecReport(buyId, TIMEOUT);
         client2.awaitExecReport(buyId, TIMEOUT);
 
-        Message tcr = dcClient.awaitMessage("AE", TIMEOUT);
+        FixView tcr = dcClient.awaitMessage("AE", TIMEOUT);
         assertThat(tcr)
                 .as("DC session for an involved firm must receive the TCR")
                 .isNotNull();
-        assertThat(msgType(tcr)).isEqualTo("AE");
+        assertThat(tcr.msgType()).isEqualTo("AE");
     }
 
     @Test
     void dropCopy_pairedTcrForAggressorAndPassive() {
-        dcClient = dropCopyClient("DCCLIENT1");
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        dcClient = artioDropCopyClient("ARTIODCCLIENT1");
+        client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String sellId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
                 .quantity("50").price("100").build());
-        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
         String buyId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
                 .quantity("50").price("100").build());
         client2.awaitExecReport(buyId, TIMEOUT);
         client2.awaitExecReport(buyId, TIMEOUT);
 
-        Message tcr = dcClient.awaitMessage("AE", TIMEOUT);
+        FixView tcr = dcClient.awaitMessage("AE", TIMEOUT);
         assertThat(tcr).isNotNull();
-        assertThat(intField(tcr, 552))
+        // NoSides (552) should be 2 (aggressor + passive).
+        assertThat(Integer.parseInt(tcr.getString(552)))
                 .as("NoSides should be 2 (aggressor + passive)")
                 .isEqualTo(2);
     }
 
     @Test
     void dropCopy_isolation_neverReceivesUnrelatedFirms() {
-        dcClient = dropCopyClient("DCCLIENT3");
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        dcClient = artioDropCopyClient("ARTIODCCLIENT3");
+        client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String sellId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
                 .quantity("10").price("100").build());
-        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
         String buyId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
                 .quantity("10").price("100").build());
         client2.awaitExecReport(buyId, TIMEOUT);
         client2.awaitExecReport(buyId, TIMEOUT);
 
-        Message tcr = dcClient.awaitMessageOrNull("AE", Duration.ofSeconds(2));
+        FixView tcr = dcClient.awaitMessageOrNull("AE", Duration.ofSeconds(2));
         assertThat(tcr)
                 .as("DC session for unrelated firm 4 must NOT receive TCR "
                         + "for a trade between firms 1 and 2")
@@ -124,37 +123,40 @@ class TopologyCDropCopySystemTest extends TopologyCRelaySystemTest {
 
     @Test
     void dropCopy_dcPortLiveAndConsumerThreadRunning() {
-        dcClient = dropCopyClient("DCCLIENT1");
+        dcClient = artioDropCopyClient("ARTIODCCLIENT1");
 
+        // Send a NewOrderSingle on the DC session — venue should reject
+        // with BusinessMessageReject (35=j) because order-entry MsgTypes
+        // are not permitted on DC sessions.
         String orderId = uniqueId();
-        dcClient.send(NewOrderSingleBuilder.create()
+        dcClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
                 .quantity("1").price("100").build());
-        Message reject = dcClient.awaitMessage("j", TIMEOUT);
+        FixView reject = dcClient.awaitMessage("j", TIMEOUT);
         assertThat(reject).isNotNull();
     }
 
     @Test
     void dropCopy_rejectsOrderEntryMessages() {
-        dcClient = dropCopyClient("DCCLIENT1");
+        dcClient = artioDropCopyClient("ARTIODCCLIENT1");
 
         String orderId = uniqueId();
-        dcClient.send(NewOrderSingleBuilder.create()
+        dcClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("100").build());
 
-        Message reject = dcClient.awaitMessage("j", TIMEOUT);
+        FixView reject = dcClient.awaitMessage("j", TIMEOUT);
         assertThat(reject).isNotNull();
-        assertThat(msgType(reject)).isEqualTo("j");
+        assertThat(reject.msgType()).isEqualTo("j");
     }
 
     @Test
     void dropCopy_reconnect_resendsRecentReports() throws Exception {
-        dcClient = dropCopyClient("DCCLIENT1");
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        dcClient = artioDropCopyClient("ARTIODCCLIENT1");
+        client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         tradeBetweenCCLIENT1AndCCLIENT2("10");
-        Message firstTcr = dcClient.awaitMessage("AE", TIMEOUT);
+        FixView firstTcr = dcClient.awaitMessage("AE", TIMEOUT);
         assertThat(firstTcr).isNotNull();
 
         dcClient.disconnect();
@@ -164,6 +166,9 @@ class TopologyCDropCopySystemTest extends TopologyCRelaySystemTest {
         tradeBetweenCCLIENT1AndCCLIENT2("11");
         tradeBetweenCCLIENT1AndCCLIENT2("12");
 
+        // Artio does not auto-reconnect; re-establish the session so the
+        // venue replays the missed TCRs via standard FIX recovery.
+        dcClient.start();
         dcClient.awaitLogon(LONG_TIMEOUT);
 
         long deadline = System.currentTimeMillis() + LONG_TIMEOUT.toMillis();
@@ -171,8 +176,8 @@ class TopologyCDropCopySystemTest extends TopologyCRelaySystemTest {
         while (System.currentTimeMillis() < deadline && tcrCount < 2) {
             java.util.concurrent.locks.LockSupport.parkNanos(100_000_000L);
             tcrCount = 0;
-            for (Message m : dcClient.capturedMessages()) {
-                if ("AE".equals(msgType(m))) {
+            for (FixView m : dcClient.capturedMessages()) {
+                if ("AE".equals(m.msgType())) {
                     tcrCount++;
                 }
             }
@@ -186,36 +191,24 @@ class TopologyCDropCopySystemTest extends TopologyCRelaySystemTest {
 
     private void tradeBetweenCCLIENT1AndCCLIENT2(final String priceStr) {
         String sellId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
                 .quantity("10").price(priceStr).build());
-        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
         String buyId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        ArtioFixTestClient c2 = client2;
+        if (c2 == null) {
+            throw new IllegalStateException("client2 not initialised");
+        }
+        c2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
                 .quantity("10").price(priceStr).build());
-        client2.awaitExecReport(buyId, TIMEOUT);
-        client2.awaitExecReport(buyId, TIMEOUT);
+        c2.awaitExecReport(buyId, TIMEOUT);
+        c2.awaitExecReport(buyId, TIMEOUT);
     }
 
     private static String uniqueId() {
         return UUID.randomUUID().toString().substring(0, 8);
-    }
-
-    private static String msgType(final Message msg) {
-        try {
-            return msg.getHeader().getString(quickfix.field.MsgType.FIELD);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("MsgType not found", e);
-        }
-    }
-
-    private static int intField(final Message msg, final int tag) {
-        try {
-            return msg.getInt(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found", e);
-        }
     }
 }

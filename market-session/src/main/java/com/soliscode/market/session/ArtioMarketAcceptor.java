@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.ParticipantIdWriter;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
@@ -128,11 +129,11 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     @SuppressWarnings("UnusedVariable")
     private final InstrumentService instrumentService;
     private final OrderContextStore orderContextStore;
-    private final SessionDispatcher sessionDispatcher;
-    private final Transport<RfqCommand, RfqEvent> rfqTransport;
-    private final @Nullable DropCopyDispatcher dropCopyDispatcher;
-    @SuppressWarnings("UnusedVariable")
-    private final CancelOnDisconnectHandler cancelOnDisconnectHandler;
+        private final SessionDispatcher sessionDispatcher;
+        private final Transport<RfqCommand, RfqEvent> rfqTransport;
+        private final @Nullable DropCopyDispatcher dropCopyDispatcher;
+        @SuppressWarnings("UnusedVariable")
+        private final CancelOnDisconnectHandler cancelOnDisconnectHandler;
     private final ArtioFixTranslator artioFixTranslator;
     private final ArtioExecutionReportBuilder execReportBuilder;
     private final PendingCancelAllRegistry pendingCancelAllRegistry;
@@ -145,6 +146,25 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     @SuppressWarnings("UnusedVariable")
     private final @Nullable SessionRateLimitContextFactory rateLimitContextFactory;
     private final Map<String, Integer> dealerCompIdToId;
+
+    /// T-0131 — venue-wide allocator that resolves a stable
+    /// `participantId` for each participant CompID (ADR 023 / T-0062).
+    /// When non-null, outbound `MatchingCommand`s are stamped with the
+    /// participantId so the matching layer's `participantOrders` index
+    /// is keyed on a venue-monotonic identity rather than the volatile
+    /// process-local `sessionId`. Without this stamp, a CoD-fired
+    /// `CancelAll` (which the handler already stamps with participantId
+    /// when an allocator is wired) finds zero orders because the
+    /// originating `NEW_ORDER`s were indexed under `sessionId` instead.
+    /// `null` in Topology A / any deployment without persistence; the
+    /// matching layer then falls back to `sessionId` consistently.
+    private final @Nullable ParticipantIdAllocator participantIdAllocator;
+
+    /// Per-`intSessionId` cache of the resolved `participantId`. Populated
+    /// at `registerSession` so the hot dispatch path doesn't pay an
+    /// allocator lookup per command.
+    private final ConcurrentHashMap<Integer, Integer> participantIdByIntSessionId =
+            new ConcurrentHashMap<>();
 
     // --- T-0041 mass-cancel TotalAffectedOrders semantics ---
     private final MassCancelTotalAffectedSemantics massCancelSemantics;
@@ -267,7 +287,8 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             final Map<String, Integer> dealerCompIdToIdArg,
             final MassCancelTotalAffectedSemantics massCancelSemanticsArg,
             final int massCancelConfirmationTimeoutSecondsArg,
-            final @Nullable ScheduledExecutorService massCancelTimeoutExecutorArg) {
+            final @Nullable ScheduledExecutorService massCancelTimeoutExecutorArg,
+            final @Nullable ParticipantIdAllocator participantIdAllocatorArg) {
         this.sessionRegistry = sessionRegistryArg;
         this.instrumentService = instrumentServiceArg;
         this.orderContextStore = orderContextStoreArg;
@@ -287,6 +308,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         this.massCancelSemantics = massCancelSemanticsArg;
         this.massCancelConfirmationTimeoutSeconds = massCancelConfirmationTimeoutSecondsArg;
         this.massCancelTimeoutExecutor = massCancelTimeoutExecutorArg;
+        this.participantIdAllocator = participantIdAllocatorArg;
     }
 
     /// Marks the session identified by `compositeKey` as being
@@ -472,6 +494,17 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         intSessionIdByCompositeKey.put(compositeKey, intSessionId);
         sessionByIntId.put(intSessionId, session);
 
+        // T-0131 — resolve and cache the stable participantId for this
+        // session so the hot dispatch path can stamp every outbound
+        // MatchingCommand without an allocator lookup per command. The
+        // CoD handler stamps the same participantId on its CancelAll,
+        // keeping the matching layer's `sessionOrders` index aligned
+        // between NEW_ORDER insertion and CoD-driven removal.
+        if (participantIdAllocator != null) {
+            int participantId = participantIdAllocator.allocateOrGet(targetCompId);
+            participantIdByIntSessionId.put(intSessionId, participantId);
+        }
+
         // T-0129 slice 4c2e — per-session rate-limit context. Mirrors the
         // QFJ-side MarketAcceptor.onLogon wiring of `rateLimitContextFactory.
         // create(intSessionId, firmId)`. Without this the translator's
@@ -580,6 +613,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         if (intSessionId != null) {
             sessionByIntId.remove(intSessionId);
             rateLimitCtxByIntSessionId.remove(intSessionId);
+            participantIdByIntSessionId.remove(intSessionId);
             sessionRegistry.unbindSessionId(intSessionId);
 
             // Cancel-on-disconnect (skipped on authenticated displacement).
@@ -759,6 +793,17 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     private void dispatchMatching(final @Nullable MatchingCommand cmd) {
         if (cmd == null) {
             return;
+        }
+        // T-0131 — stamp the venue-monotonic participantId before dispatch
+        // so the matching layer's `sessionOrders` index uses the same key
+        // for both NEW_ORDER insertion and CoD/kill-switch driven removal.
+        // No-op when the allocator is absent (Topology A) or the cmd has
+        // no associated session (defensive).
+        if (participantIdAllocator != null && cmd instanceof ParticipantIdWriter w) {
+            Integer participantId = participantIdByIntSessionId.get(cmd.sessionId());
+            if (participantId != null) {
+                w.setParticipantId(participantId);
+            }
         }
         // T-0129 slice 4b — drop the broken per-session transport lookup that
         // was placeholdered in slice 3 (it dereferenced a random entry from

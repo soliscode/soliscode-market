@@ -519,7 +519,8 @@ public class SessionConfiguration {
             final @Autowired(required = false) SessionRateLimitContextFactory rateLimitContextFactory,
             final ConcurrentHashMap<String, Integer> dealerIdMap,
             final MarketProperties props,
-            final ScheduledExecutorService massCancelTimeoutExecutor) {
+            final ScheduledExecutorService massCancelTimeoutExecutor,
+            final @Autowired(required = false) ParticipantIdAllocator participantIdAllocator) {
         // Topology A: single shared transport. Per-session map kept as empty
         // placeholder; ArtioMarketAcceptor's dispatchMatching ignores it
         // and routes through sessionDispatcher directly (slice-4b cleanup
@@ -560,7 +561,8 @@ public class SessionConfiguration {
                 dealerIdMap,
                 massCancelSemantics,
                 massCancelTimeoutSeconds,
-                massCancelTimeoutExecutor);
+                massCancelTimeoutExecutor,
+                participantIdAllocator);
     }
 
     /// T-0041 — single daemon scheduler that fires the `CONFIRMED`

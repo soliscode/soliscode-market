@@ -66,6 +66,12 @@ public abstract class TopologyCRelaySystemTest {
     /// [#OE_INBOUND_STREAM_ID]. Exposed for tests that build ad-hoc
     /// `ArtioFixTestClient` instances (e.g. dynamic-session-acceptance).
     protected static final int OE_OUTBOUND_STREAM_ID = 14;
+    /// Session-layer DC (drop-copy) engine inbound stream ID — used by
+    /// the migrated drop-copy tests when building ad-hoc Artio clients
+    /// that need to connect on the venue's separate DC engine.
+    protected static final int DC_INBOUND_STREAM_ID  = 15;
+    /// Session-layer DC engine outbound stream ID.
+    protected static final int DC_OUTBOUND_STREAM_ID = 16;
 
     private static final String ADMIN_BROADCAST_DIR_BASE =
             System.getProperty("java.io.tmpdir")
@@ -207,6 +213,29 @@ public abstract class TopologyCRelaySystemTest {
                         SharedPorts.OE_PORT, senderCompId, "CMARKET"),
                 senderCompId, "CMARKET");
         client.start();
+        return client;
+    }
+
+    /// T-0131 — Artio sibling of [#freshOrderEntryClient]. The returned
+    /// client is **not** kept in the JVM-shared cache; callers MUST stop
+    /// it themselves (typically in `@AfterEach`). Used by tests that need
+    /// per-test session-state isolation — e.g.
+    /// `TopologyCCancelOnDisconnectSystemTest` which kills the underlying
+    /// connection to verify cancel-on-disconnect fires.
+    ///
+    /// @param senderCompId the SenderCompID (must match a configured TargetCompID)
+    /// @return a started ArtioFixTestClient
+    protected static ArtioFixTestClient freshArtioOrderEntryClient(final String senderCompId) {
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", SharedPorts.OE_PORT, senderCompId, "CMARKET",
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                mediaDriverAeronDir());
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+        client.start();
+        // T-0131 — like the cached helper, wait for the venue acceptor
+        // to register the session before returning; callers fire orders
+        // immediately afterwards and we must not race the registration.
+        waitForArtioVenueSessionRegistered(senderCompId);
         return client;
     }
 
@@ -562,6 +591,29 @@ public abstract class TopologyCRelaySystemTest {
                         SharedPorts.DC_PORT, senderCompId, "CMARKET", resetOnLogon),
                 senderCompId, "CMARKET");
         client.start();
+        return client;
+    }
+
+    /// T-0131 — Artio sibling of [#dropCopyClient]. Connects via Aeron
+    /// IPC to the venue's DC engine on stream IDs 15/16
+    /// ([#DC_INBOUND_STREAM_ID] / [#DC_OUTBOUND_STREAM_ID]) and the
+    /// `market.drop-copy.port`. Each call returns a fresh client — not
+    /// cached. Callers MUST stop the returned client themselves.
+    ///
+    /// @param senderCompId the SenderCompID (must match a configured
+    ///     DROP_COPY session in the topology-c-primary YAML)
+    /// @return a started ArtioFixTestClient connected to the DC port
+    protected ArtioFixTestClient artioDropCopyClient(final String senderCompId) {
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", SharedPorts.DC_PORT, senderCompId, "CMARKET",
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                mediaDriverAeronDir());
+        client.libraryStreamIds(DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID);
+        client.start();
+        // T-0131 — like the OE-side helper, wait for the venue to have
+        // registered the DC session before returning, so callers fanning
+        // trades immediately afterwards don't race the consumer thread.
+        waitForArtioVenueSessionRegistered(senderCompId);
         return client;
     }
 

@@ -362,7 +362,18 @@ market:
           session-type: DROP_COPY
           heartbeat-interval: 30
           cancel-on-disconnect: false
+        # T-0131: Artio siblings of DCCLIENT1/2 used by the migrated
+        # TopologyCDropCopySystemTest. Drop-copy sessions live on the
+        # session-layer Artio DC engine (stream IDs 15/16, DC port).
+        - target-comp-id: ARTIODCCLIENT1
+          session-type: DROP_COPY
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
         - target-comp-id: DCCLIENT2
+          session-type: DROP_COPY
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+        - target-comp-id: ARTIODCCLIENT2
           session-type: DROP_COPY
           heartbeat-interval: 30
           cancel-on-disconnect: false
@@ -398,11 +409,26 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131: Artio siblings of the CODCLIENT* sessions used by
+        # TopologyCCancelOnDisconnectSystemTest. Same cancel-on-disconnect
+        # flag — the test verifies unclean / clean disconnects fire CoD.
+        - target-comp-id: ARTIOCODCLIENT
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
         - target-comp-id: CODCLIENT1
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        - target-comp-id: ARTIOCODCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
         - target-comp-id: CODCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: ARTIOCODCLIENT2
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
@@ -414,6 +440,12 @@ market:
           cancel-on-disconnect: false
           allowed-instruments: "*"
         - target-comp-id: DCCLIENT3
+          session-type: DROP_COPY
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+        # T-0131: Artio sibling of DCCLIENT3 used by the migrated
+        # TopologyCDropCopySystemTest's isolation case.
+        - target-comp-id: ARTIODCCLIENT3
           session-type: DROP_COPY
           heartbeat-interval: 30
           cancel-on-disconnect: false
