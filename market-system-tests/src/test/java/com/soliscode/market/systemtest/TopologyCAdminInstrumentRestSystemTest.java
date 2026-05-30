@@ -17,18 +17,20 @@ import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.test.TopologyCAdminRelaySystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// Topology C port of {@code AdminInstrumentRestSystemTest} (Feature 031 Phase 5).
 ///
 /// Beans are retrieved from the primary context. The FIX client uses
-/// {@code CCLIENT1/CMARKET} (topology-C CompIDs). The admin HTTP base URL
-/// is provided by {@link #adminUrl(String)}.
+/// {@code ARTIOCCLIENT1/CMARKET} (topology-C Artio CompIDs). The admin HTTP
+/// base URL is provided by {@link #adminUrl(String)}.
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCAdminInstrumentRestSystemTest extends TopologyCAdminRelaySystemTest {
 
@@ -48,7 +50,7 @@ class TopologyCAdminInstrumentRestSystemTest extends TopologyCAdminRelaySystemTe
 
     @BeforeEach
     void clearMessages() {
-        orderEntryClient.clearCaptured();
+        artioOrderEntryClient.clearCaptured();
     }
 
     @AfterEach
@@ -143,15 +145,15 @@ class TopologyCAdminInstrumentRestSystemTest extends TopologyCAdminRelaySystemTe
         assertThat(instrumentService().findInstrument(AAPL_ID).orElseThrow().halted()).isTrue();
 
         String orderId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("90").build());
-        Message rejected = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        FixView rejected = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
 
-        assertThat(getCharField(rejected, 150))
+        assertThat(execType(rejected))
                 .as("ExecType should be 8 (Rejected) while halted")
                 .isEqualTo('8');
-        assertThat(stringField(rejected, 58))
+        assertThat(stringField(rejected, FixTags.TEXT))
                 .as("rejection text should mention halted")
                 .containsIgnoringCase("halted");
     }
@@ -161,10 +163,10 @@ class TopologyCAdminInstrumentRestSystemTest extends TopologyCAdminRelaySystemTe
         post("/admin/instruments/1/halt", "{\"reason\":\"halt\"}", VALID_KEY);
 
         String haltedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(haltedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("10").price("85").build());
-        assertThat(getCharField(orderEntryClient.awaitExecReport(haltedId, TIMEOUT), 150))
+        assertThat(execType(artioOrderEntryClient.awaitExecReport(haltedId, TIMEOUT)))
                 .as("ExecType while halted")
                 .isEqualTo('8');
 
@@ -173,10 +175,10 @@ class TopologyCAdminInstrumentRestSystemTest extends TopologyCAdminRelaySystemTe
         assertThat(instrumentService().findInstrument(AAPL_ID).orElseThrow().halted()).isFalse();
 
         String acceptedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(acceptedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("20").price("88").build());
-        assertThat(getCharField(orderEntryClient.awaitExecReport(acceptedId, TIMEOUT), 150))
+        assertThat(execType(artioOrderEntryClient.awaitExecReport(acceptedId, TIMEOUT)))
                 .as("ExecType after resume should be 0 (New)")
                 .isEqualTo('0');
     }
@@ -184,20 +186,20 @@ class TopologyCAdminInstrumentRestSystemTest extends TopologyCAdminRelaySystemTe
     @Test
     void haltInstrument_allowsCancel() throws Exception {
         String restingId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(restingId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("80").build());
-        assertThat(getCharField(orderEntryClient.awaitExecReport(restingId, TIMEOUT), 150))
+        assertThat(execType(artioOrderEntryClient.awaitExecReport(restingId, TIMEOUT)))
                 .as("resting order should be acknowledged before halt")
                 .isEqualTo('0');
 
         post("/admin/instruments/1/halt", "{\"reason\":\"compliance\"}", VALID_KEY);
 
         String cancelId = uniqueId();
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .clOrdId(cancelId).origClOrdId(restingId).symbol("AAPL")
                 .side('1').build());
-        assertThat(getCharField(orderEntryClient.awaitExecReport(cancelId, TIMEOUT), 150))
+        assertThat(execType(artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT)))
                 .as("ExecType for cancel while halted should be 4 (Canceled)")
                 .isEqualTo('4');
     }
@@ -213,15 +215,15 @@ class TopologyCAdminInstrumentRestSystemTest extends TopologyCAdminRelaySystemTe
         assertThat(instrumentService().findInstrument(AAPL_ID).orElseThrow().suspended()).isTrue();
 
         String orderId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("90").build());
-        Message rejected = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        FixView rejected = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
 
-        assertThat(getCharField(rejected, 150))
+        assertThat(execType(rejected))
                 .as("ExecType should be 8 (Rejected) while suspended")
                 .isEqualTo('8');
-        assertThat(stringField(rejected, 58))
+        assertThat(stringField(rejected, FixTags.TEXT))
                 .as("rejection text should mention suspended")
                 .containsIgnoringCase("suspended");
     }
@@ -231,10 +233,10 @@ class TopologyCAdminInstrumentRestSystemTest extends TopologyCAdminRelaySystemTe
         post("/admin/instruments/1/suspend", "{\"reason\":\"suspend\"}", VALID_KEY);
 
         String suspendedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(suspendedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("10").price("85").build());
-        assertThat(getCharField(orderEntryClient.awaitExecReport(suspendedId, TIMEOUT), 150))
+        assertThat(execType(artioOrderEntryClient.awaitExecReport(suspendedId, TIMEOUT)))
                 .as("ExecType while suspended")
                 .isEqualTo('8');
 
@@ -243,10 +245,10 @@ class TopologyCAdminInstrumentRestSystemTest extends TopologyCAdminRelaySystemTe
         assertThat(instrumentService().findInstrument(AAPL_ID).orElseThrow().suspended()).isFalse();
 
         String acceptedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(acceptedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("20").price("88").build());
-        assertThat(getCharField(orderEntryClient.awaitExecReport(acceptedId, TIMEOUT), 150))
+        assertThat(execType(artioOrderEntryClient.awaitExecReport(acceptedId, TIMEOUT)))
                 .as("ExecType after unsuspend should be 0 (New)")
                 .isEqualTo('0');
     }
@@ -312,19 +314,14 @@ class TopologyCAdminInstrumentRestSystemTest extends TopologyCAdminRelaySystemTe
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
+    private static char execType(final FixView view) {
+        if (!view.isSetField(FixTags.EXEC_TYPE)) {
+            throw new AssertionError("ExecType (tag 150) not set on " + view);
         }
+        return view.getString(FixTags.EXEC_TYPE).charAt(0);
     }
 
-    private static String stringField(final Message msg, final int tag) {
-        try {
-            return msg.getString(tag);
-        } catch (quickfix.FieldNotFound e) {
-            return "";
-        }
+    private static String stringField(final FixView view, final int tag) {
+        return view.isSetField(tag) ? view.getString(tag) : "";
     }
 }

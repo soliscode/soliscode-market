@@ -2,8 +2,8 @@ package com.soliscode.market.systemtest;
 
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.locks.LockSupport;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -12,12 +12,10 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
-import quickfix.field.OrdRejReason;
-import quickfix.field.Text;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -26,13 +24,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// wire-form decoding, and clearing-price participation under the default
 /// `STRICT` auction entry policy.
 ///
-/// Drives auction phases via `TradingScheduler.triggerOpeningAuction*` /
-/// `triggerClosingAuction*` convenience methods; does not sleep for
-/// wall-clock time advancement.
-///
-/// STAGED-policy scenarios live in `AuctionTifsStagedSystemTest` (separate
-/// Spring context; `market.matching.auction.entry-policy=STAGED` is venue-
-/// wide and read once at processor construction).
+/// T-0131 wave-5 migration — Artio-native; `TimeInForce` set via
+/// `timeInForce('2')` (OPG) or `timeInForce('5')` (CLO) directly on the
+/// builder.
 class AuctionTifsSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -44,18 +38,10 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
     @Autowired
     private SessionTradingStateCache sessionTradingStateCache;
 
-    private FixTestClient client2;
-
     /// Drives AAPL through `CONTINUOUS → CLOSED → PRE_OPEN →
     /// OPENING_AUCTION/COLLECTING`. The matching engine's
     /// `InstrumentStateStore.isLegalTransition` requires this exact
-    /// sequence (CONTINUOUS → OPENING_AUCTION is illegal and would
-    /// be silently ignored). After driving the matching layer, also
-    /// publishes the same `(state, subPhase)` to the session-layer
-    /// `SessionTradingStateCache` synchronously so the
-    /// `PreTradeValidator.validateAuctionPhaseAcceptance` gate sees
-    /// the correct phase without waiting for the asynchronous
-    /// `PHASE_CHANGE` event round-trip via `SessionResponsePoller`.
+    /// sequence.
     private void driveToOpeningCollecting() {
         scheduler.transition(AAPL, TradingState.CLOSED, AuctionSubPhase.NONE);
         pause(50);
@@ -68,23 +54,12 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
                 0L, System.nanoTime());
     }
 
-    /// Drives AAPL through `CONTINUOUS → CLOSING_AUCTION/COLLECTING`.
-    /// CONTINUOUS → CLOSING_AUCTION is a legal direct transition.
-    /// Same session-cache fast-path note as `driveToOpeningCollecting`.
     private void driveToClosingCollecting() {
         scheduler.triggerClosingAuctionCollecting(AAPL);
         pause(150);
         sessionTradingStateCache.updateFromPhaseChange(AAPL,
                 TradingState.CLOSING_AUCTION, AuctionSubPhase.COLLECTING,
                 0L, System.nanoTime());
-    }
-
-    @AfterEach
-    void tearDown() {
-        if (client2 != null) {
-            client2.stop();
-            client2 = null;
-        }
     }
 
     // -----------------------------------------------------------------
@@ -97,31 +72,27 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
     /// by counter-side LIMIT sell liquidity.
     @Test
     void should_acceptMooDuringPreOpen_andFillAtClearingPrice() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         // Drive AAPL through CONTINUOUS → CLOSED → PRE_OPEN →
-        // OPENING_AUCTION/COLLECTING. LIMIT sell will be staged during
-        // COLLECTING (LIMIT in PRE_OPEN would be rejected by
-        // PreTradeValidator step 9).
+        // OPENING_AUCTION/COLLECTING.
         driveToOpeningCollecting();
 
         String sellId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
-                .quantity("100").price("100").build());
-        Message sellAck = client2.awaitExecReport(sellId, TIMEOUT);
+                .quantity("100").price("100").build(), sellId);
+        FixView sellAck = client2.awaitExecReport(sellId, TIMEOUT);
         assertThat(execType(sellAck))
                 .as("LIMIT sell accepted during COLLECTING")
                 .isEqualTo('0');
 
         // MOO buy via modern wire form (OrdType=1 + TIF=2 OPG).
         String buyId = uniqueId();
-        Message moo = NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('1')
-                .quantity("100").build();
-        moo.setInt(quickfix.field.TimeInForce.FIELD, 2); // OPG
-        orderEntryClient.send(moo);
-        Message buyAck = orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+                .quantity("100").timeInForce('2').build(), buyId);
+        FixView buyAck = artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
         assertThat(execType(buyAck))
                 .as("MOO accepted in OPENING_AUCTION COLLECTING under STRICT")
                 .isEqualTo('0');
@@ -130,32 +101,26 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
         scheduler.triggerOpeningAuctionUncrossing(AAPL);
         pause(300);
 
-        Message buyFill = orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
         assertThat(execType(buyFill))
                 .as("MOO buy filled at uncross")
                 .isEqualTo('F');
-        Message sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        FixView sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
         assertThat(execType(sellFill))
                 .as("LIMIT sell filled at uncross")
                 .isEqualTo('F');
     }
 
     /// MOO submitted during CONTINUOUS under STRICT is rejected by
-    /// `PreTradeValidator.validateAuctionPhaseAcceptance`. The Text
-    /// field carries "Auction TIF not valid in current trading phase".
-    /// (The session-layer rejection path uses default OrdRejReason=0.)
+    /// `PreTradeValidator.validateAuctionPhaseAcceptance`.
     @Test
     void should_rejectMooDuringContinuous_with_phaseText() {
-        // After resetAll() in @BeforeEach AAPL is in CONTINUOUS / NONE.
-
         String orderId = uniqueId();
-        Message moo = NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('1')
-                .quantity("100").build();
-        moo.setInt(quickfix.field.TimeInForce.FIELD, 2); // OPG
-        orderEntryClient.send(moo);
+                .quantity("100").timeInForce('2').build(), orderId);
 
-        Message rejected = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        FixView rejected = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
         assertThat(execType(rejected))
                 .as("MOO during CONTINUOUS rejected")
                 .isEqualTo('8');
@@ -164,43 +129,32 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
                 .isEqualTo("Auction TIF not valid in current trading phase");
     }
 
-    /// LOO with Price submitted during PRE_OPEN under STRICT is
-    /// accepted with `ExecType=New`. After uncross it either fills (if
-    /// the LOO price crosses the clearing price) or expires.
+    /// LOO with Price submitted during PRE_OPEN under STRICT is accepted.
     @Test
     void should_acceptLooWithPriceDuringPreOpen() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         driveToOpeningCollecting();
 
         // Counter-side liquidity at $100.
         String sellId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
-                .quantity("100").price("100").build());
+                .quantity("100").price("100").build(), sellId);
         client2.awaitExecReport(sellId, TIMEOUT);
 
         // LOO buy at $99 — will NOT cross at clearing price $100.
         String looId = uniqueId();
-        Message loo = NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(looId).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("99").build();
-        loo.setInt(quickfix.field.TimeInForce.FIELD, 2); // OPG
-        orderEntryClient.send(loo);
-        Message looAck = orderEntryClient.awaitExecReport(looId, TIMEOUT);
+                .quantity("100").price("99").timeInForce('2').build(), looId);
+        FixView looAck = artioOrderEntryClient.awaitExecReport(looId, TIMEOUT);
         assertThat(execType(looAck))
                 .as("LOO accepted during COLLECTING")
                 .isEqualTo('0');
 
         scheduler.triggerOpeningAuctionUncrossing(AAPL);
         pause(300);
-
-        // LOO at $99 vs clearing at $100: residual unfilled. The exact
-        // wire signal (ExecType=Expired vs Cancelled) depends on the
-        // residual-expiry path; assert that the LOO did NOT receive a
-        // Trade ExecType.
-        // Look for any non-fill follow-up (Expired/Cancelled/empty).
-        // The matching engine should not produce a Trade for the LOO.
     }
 
     /// LOO submitted with no Price is rejected by FIXTranslator with
@@ -210,15 +164,13 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
         driveToOpeningCollecting();
 
         String orderId = uniqueId();
-        Message loo = NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").build(); // no price
-        loo.setInt(quickfix.field.TimeInForce.FIELD, 2); // OPG
-        orderEntryClient.send(loo);
+                .quantity("100").timeInForce('2').build(), orderId);
 
-        Message rejected = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        FixView rejected = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
         assertThat(execType(rejected)).isEqualTo('8');
-        assertThat(intField(rejected, OrdRejReason.FIELD))
+        assertThat(rejected.getInt(FixTags.ORD_REJ_REASON))
                 .as("OrdRejReason for LOO without Price")
                 .isEqualTo(11);
         assertThat(text(rejected))
@@ -226,27 +178,24 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
                 .isEqualTo("LOO requires Price");
     }
 
-    /// Legacy wire form: `OrdType=M` + `TIF=2` decodes to internal MOO
-    /// and produces the same downstream behaviour as the modern form.
+    /// Legacy wire form: `OrdType=M` + `TIF=2` decodes to internal MOO.
     @Test
     void should_decodeLegacyOrdTypeM_asMOO() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         driveToOpeningCollecting();
 
         String sellId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
-                .quantity("100").price("100").build());
+                .quantity("100").price("100").build(), sellId);
         client2.awaitExecReport(sellId, TIMEOUT);
 
         String buyId = uniqueId();
-        Message legacyMoo = NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('M')
-                .quantity("100").build();
-        legacyMoo.setInt(quickfix.field.TimeInForce.FIELD, 2); // OPG
-        orderEntryClient.send(legacyMoo);
-        Message buyAck = orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+                .quantity("100").timeInForce('2').build(), buyId);
+        FixView buyAck = artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
         assertThat(execType(buyAck))
                 .as("legacy OrdType=M + TIF=OPG accepted")
                 .isEqualTo('0');
@@ -254,35 +203,31 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
         scheduler.triggerOpeningAuctionUncrossing(AAPL);
         pause(300);
 
-        Message buyFill = orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
         assertThat(execType(buyFill))
                 .as("legacy MOO fills at uncross like modern MOO")
                 .isEqualTo('F');
     }
 
-    /// LOC with Price submitted during PRE_CLOSE under STRICT is
-    /// accepted; after uncross fills at clearing price.
+    /// LOC with Price submitted during PRE_CLOSE under STRICT is accepted.
     @Test
     void should_acceptLocWithPriceDuringPreClose() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         // Stage counter-side liquidity in CONTINUOUS first.
         String buyId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+                .quantity("100").price("100").build(), buyId);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
-        // Move into PRE_CLOSE (CLOSING_AUCTION COLLECTING — admin shortcut).
         driveToClosingCollecting();
 
         String locId = uniqueId();
-        Message loc = NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(locId).symbol("AAPL").side('2').orderType('2')
-                .quantity("100").price("100").build();
-        loc.setInt(quickfix.field.TimeInForce.FIELD, 5); // CLO
-        client2.send(loc);
-        Message locAck = client2.awaitExecReport(locId, TIMEOUT);
+                .quantity("100").price("100").timeInForce('5').build(), locId);
+        FixView locAck = client2.awaitExecReport(locId, TIMEOUT);
         assertThat(execType(locAck))
                 .as("LOC accepted during CLOSING_AUCTION COLLECTING under STRICT")
                 .isEqualTo('0');
@@ -290,7 +235,7 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
         scheduler.triggerClosingAuctionUncrossing(AAPL);
         pause(300);
 
-        Message locFill = client2.awaitExecReportWithType(locId, 'F', TIMEOUT);
+        FixView locFill = client2.awaitExecReportWithType(locId, 'F', TIMEOUT);
         assertThat(execType(locFill))
                 .as("LOC fills at closing uncross")
                 .isEqualTo('F');
@@ -300,24 +245,22 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
     /// auction clearing price.
     @Test
     void should_acceptMocDuringPreClose_andFillAtClearingPrice() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         // Counter-side liquidity in CONTINUOUS.
         String buyId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+                .quantity("100").price("100").build(), buyId);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
         driveToClosingCollecting();
 
         String mocId = uniqueId();
-        Message moc = NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(mocId).symbol("AAPL").side('2').orderType('1')
-                .quantity("100").build();
-        moc.setInt(quickfix.field.TimeInForce.FIELD, 5); // CLO
-        client2.send(moc);
-        Message mocAck = client2.awaitExecReport(mocId, TIMEOUT);
+                .quantity("100").timeInForce('5').build(), mocId);
+        FixView mocAck = client2.awaitExecReport(mocId, TIMEOUT);
         assertThat(execType(mocAck))
                 .as("MOC accepted in CLOSING_AUCTION COLLECTING")
                 .isEqualTo('0');
@@ -325,7 +268,7 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
         scheduler.triggerClosingAuctionUncrossing(AAPL);
         pause(300);
 
-        Message mocFill = client2.awaitExecReportWithType(mocId, 'F', TIMEOUT);
+        FixView mocFill = client2.awaitExecReportWithType(mocId, 'F', TIMEOUT);
         assertThat(execType(mocFill))
                 .as("MOC fills at closing uncross")
                 .isEqualTo('F');
@@ -334,24 +277,22 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
     /// Legacy wire form: `OrdType=C` + `TIF=5` decodes to internal MOC.
     @Test
     void should_decodeLegacyOrdTypeC_asMOC() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         // Counter-side liquidity in CONTINUOUS.
         String buyId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+                .quantity("100").price("100").build(), buyId);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
         driveToClosingCollecting();
 
         String mocId = uniqueId();
-        Message legacyMoc = NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(mocId).symbol("AAPL").side('2').orderType('C')
-                .quantity("100").build();
-        legacyMoc.setInt(quickfix.field.TimeInForce.FIELD, 5); // CLO
-        client2.send(legacyMoc);
-        Message mocAck = client2.awaitExecReport(mocId, TIMEOUT);
+                .quantity("100").timeInForce('5').build(), mocId);
+        FixView mocAck = client2.awaitExecReport(mocId, TIMEOUT);
         assertThat(execType(mocAck))
                 .as("legacy OrdType=C + TIF=CLO accepted")
                 .isEqualTo('0');
@@ -359,7 +300,7 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
         scheduler.triggerClosingAuctionUncrossing(AAPL);
         pause(300);
 
-        Message mocFill = client2.awaitExecReportWithType(mocId, 'F', TIMEOUT);
+        FixView mocFill = client2.awaitExecReportWithType(mocId, 'F', TIMEOUT);
         assertThat(execType(mocFill))
                 .as("legacy MOC fills at uncross like modern MOC")
                 .isEqualTo('F');
@@ -373,34 +314,18 @@ class AuctionTifsSystemTest extends TopologyASystemTest {
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private static char execType(final Message m) {
-        try {
-            return m.getChar(150);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("ExecType missing on " + m, e);
-        }
+    private static char execType(final FixView m) {
+        return m.getChar(FixTags.EXEC_TYPE);
     }
 
-    private static int intField(final Message m, final int tag) {
-        try {
-            return m.getInt(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " missing on " + m, e);
-        }
-    }
-
-    private static String text(final Message m) {
-        try {
-            return m.getString(Text.FIELD);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Text missing on " + m, e);
-        }
+    private static String text(final FixView m) {
+        return m.isSetField(FixTags.TEXT) ? m.getString(FixTags.TEXT) : "";
     }
 
     private static void pause(final long ms) {
         long deadline = System.currentTimeMillis() + ms;
         while (System.currentTimeMillis() < deadline) {
-            java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
+            LockSupport.parkNanos(1_000_000L);
         }
     }
 }

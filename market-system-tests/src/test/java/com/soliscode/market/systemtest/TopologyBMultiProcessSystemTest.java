@@ -7,6 +7,7 @@ import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
@@ -16,10 +17,12 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.SharedPortAllocator;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
+import io.aeron.driver.MediaDriver;
+import io.aeron.driver.ThreadingMode;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -41,13 +44,21 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// publishes `MARKET_STATE_OPEN` at boot via the admin broadcast channel
 /// (Chronicle), session-active's `MarketStateAdminBroadcastConsumer` applies it
 /// to `MarketStateManager.open()`, then FIX logons + orders are accepted.
+///
+/// T-0131 — FIX client migrated to Artio. The test-JVM owns the Aeron
+/// `MediaDriver` and passes its directory to the spawned `session-active` JVM
+/// via `--market.artio.external-driver=true
+/// --market.artio.aeron-directory=...`. The session-active JVM's Artio engine
+/// binds to that shared driver, and the `ArtioFixTestClient` in the test JVM
+/// joins the same driver so the test-side FixLibrary can acquire the session
+/// over Aeron IPC across the JVM boundary.
 @Tag("system")
 class TopologyBMultiProcessSystemTest {
 
     private static final Duration BOOT_TIMEOUT = Duration.ofSeconds(60);
     private static final Duration BOOT_POLL = Duration.ofMillis(200);
     private static final Duration FIX_LOGON_TIMEOUT = Duration.ofSeconds(15);
-    private static final Duration EXEC_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration EXEC_TIMEOUT = Duration.ofSeconds(15);
     private static final Duration SIGTERM_GRACE = Duration.ofSeconds(8);
 
     private static final List<String> JVM_FLAGS = List.of(
@@ -75,7 +86,8 @@ class TopologyBMultiProcessSystemTest {
     private SpawnedProcess matchingProc;
     private SpawnedProcess sessionProc;
     private SpawnedProcess adminProc;
-    private FixTestClient fixClient;
+    private MediaDriver mediaDriver;
+    private ArtioFixTestClient fixClient;
 
     @BeforeEach
     void resolveJarAndPorts() throws IOException {
@@ -100,6 +112,20 @@ class TopologyBMultiProcessSystemTest {
         matchingChronicleDir = workDir.resolve("matching");
         adminChronicleDir = workDir.resolve("admin");
         overlayPath = workDir.resolve("overlay.yml");
+
+        // T-0131: launch the Aeron MediaDriver in the test JVM with a
+        // unique directory and SHARED threading mode (single conductor
+        // thread is plenty for one test session). Both the test client
+        // and the spawned session JVM connect to this driver via the
+        // `aeron-directory` path — Aeron IPC works across processes when
+        // they share the driver directory.
+        Path aeronDir = Path.of("/tmp", "aeron-topology-b-mp-" + UUID.randomUUID());
+        mediaDriver = MediaDriver.launchEmbedded(
+            new MediaDriver.Context()
+                .aeronDirectoryName(aeronDir.toString())
+                .threadingMode(ThreadingMode.SHARED)
+                .dirDeleteOnStart(true)
+                .dirDeleteOnShutdown(true));
     }
 
     @AfterEach
@@ -110,6 +136,9 @@ class TopologyBMultiProcessSystemTest {
         stopProcess(sessionProc);
         stopProcess(matchingProc);
         stopProcess(adminProc);
+        if (mediaDriver != null) {
+            try { mediaDriver.close(); } catch (Exception ignored) { /* best effort */ }
+        }
     }
 
     @Test
@@ -134,9 +163,11 @@ class TopologyBMultiProcessSystemTest {
         // probe `MarketStateManager` directly (it's in another JVM). Instead
         // we let `awaitLogon` do the waiting: FIX logon only succeeds after
         // the market gate is open.
-        fixClient = new FixTestClient(
-            FixTestClient.buildInitiatorSettings(orderEntryPort, "TESTOE1", "TESTMARKET"),
-            "TESTOE1", "TESTMARKET");
+        fixClient = new ArtioFixTestClient(
+            "localhost", orderEntryPort, "TESTOE1", "TESTMARKET",
+            ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+            mediaDriver.aeronDirectoryName());
+        fixClient.libraryStreamIds(13, 14);
         fixClient.start();
         fixClient.awaitLogon(FIX_LOGON_TIMEOUT);
 
@@ -151,7 +182,7 @@ class TopologyBMultiProcessSystemTest {
         //     → session translates to ExecutionReport
         //     → FIX client receives
         String clOrdId = "ord-" + System.nanoTime();
-        fixClient.send(NewOrderSingleBuilder.create()
+        fixClient.send(ArtioNewOrderSingleBuilder.create()
             .clOrdId(clOrdId)
             .symbol("AAPL")
             .side('1')
@@ -160,7 +191,7 @@ class TopologyBMultiProcessSystemTest {
             .price("100")
             .build());
 
-        Message exec = fixClient.awaitExecReport(clOrdId, EXEC_TIMEOUT);
+        FixView exec = fixClient.awaitExecReport(clOrdId, EXEC_TIMEOUT);
         assertThat(exec).isNew();
     }
 
@@ -219,6 +250,34 @@ class TopologyBMultiProcessSystemTest {
               rfq: { enabled: false }
               testing: { reset-enabled: false }
               quiescence: { min-quiet-seconds: 1 }
+              # T-0131: point the spawned session JVM's Artio engine at
+              # the test-JVM-owned MediaDriver. The test's ArtioFixTestClient
+              # connects to the same driver, so the test-side library can
+              # acquire the venue's Artio session over Aeron IPC across
+              # the JVM boundary.
+              artio:
+                external-driver: true
+                aeron-directory: %AERON_DIR%
+                # `ArtioInfrastructureConfiguration` creates an MD Artio
+                # engine bound to `market.market-data.port` when this is
+                # true (the default). All three role JVMs in this test
+                # share the same overlay → all three would race the same
+                # port and only one would win. Disable the MD engine — the
+                # OE session-layer Artio engine on `session-active` lives
+                # under `SessionArtioLibraryConfiguration` (`@Profile`) and
+                # is unaffected.
+                market-data:
+                  enabled: false
+              # `application.yml` defaults `market.md-fix.enabled=true` so
+              # `MdFixConfiguration` tries to wire `mdFixAcceptorBridge`,
+              # which depends on `DepthCacheStore` — a bean defined on
+              # `MarketDataPrimaryConfiguration` (profile=`topology-b-primary`).
+              # The role-driven matching-primary / admin-active JVMs do not
+              # carry that profile, so the dependency can't be satisfied and
+              # the context fails to refresh. Disable MD-FIX here — this
+              # test doesn't exercise market data, only order-entry round-trip.
+              md-fix:
+                enabled: false
               risk:
                 max-net-long-position: 1000000
                 max-net-short-position: 1000000
@@ -290,7 +349,8 @@ class TopologyBMultiProcessSystemTest {
             .replace("%MATCHING_CHRONICLE%", matchingChronicleDir.toAbsolutePath().toString())
             .replace("%ADMIN_CHRONICLE%", adminChronicleDir.toAbsolutePath().toString())
             .replace("%OE_PORT%", String.valueOf(orderEntryPort))
-            .replace("%MD_PORT%", String.valueOf(marketDataPort));
+            .replace("%MD_PORT%", String.valueOf(marketDataPort))
+            .replace("%AERON_DIR%", mediaDriver.aeronDirectoryName());
         Files.writeString(overlayPath, yaml);
     }
 

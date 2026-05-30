@@ -7,10 +7,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
-import quickfix.field.OrderID;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -18,6 +19,8 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 ///
 /// Covers ST-001 through ST-003: limit order acknowledgement,
 /// market order rejection on empty book, and tick-size validation.
+///
+/// T-0131 — transport migrated to Artio.
 class TopologyCNewOrderSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -28,7 +31,7 @@ class TopologyCNewOrderSystemTest extends TopologyCRelaySystemTest {
     void newLimitOrderAcknowledged() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        Message nos = NewOrderSingleBuilder.create()
+        Encoder nos = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId)
                 .symbol("ORCL")
                 .side('1')
@@ -37,8 +40,8 @@ class TopologyCNewOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(nos);
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        artioOrderEntryClient.send(nos);
+        FixView report = artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
 
         assertThat(report)
                 .isNew()
@@ -47,7 +50,7 @@ class TopologyCNewOrderSystemTest extends TopologyCRelaySystemTest {
                 .hasCumQty(BigDecimal.ZERO);
 
         // OrderID must be populated
-        org.assertj.core.api.Assertions.assertThat(report.isSetField(OrderID.FIELD))
+        org.assertj.core.api.Assertions.assertThat(report.isSetField(FixTags.ORDER_ID))
                 .as("OrderID should be populated")
                 .isTrue();
     }
@@ -58,7 +61,7 @@ class TopologyCNewOrderSystemTest extends TopologyCRelaySystemTest {
     void limitSellAcknowledged() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        Message nos = NewOrderSingleBuilder.create()
+        Encoder nos = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId)
                 .symbol("ORCL")
                 .side('2')
@@ -67,8 +70,8 @@ class TopologyCNewOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(nos);
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        artioOrderEntryClient.send(nos);
+        FixView report = artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
 
         assertThat(report)
                 .isNew()
@@ -85,7 +88,7 @@ class TopologyCNewOrderSystemTest extends TopologyCRelaySystemTest {
     void marketOrderRejectedWhenBookEmpty() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        Message nos = NewOrderSingleBuilder.create()
+        Encoder nos = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId)
                 .symbol("ORCL")
                 .side('1')
@@ -93,9 +96,9 @@ class TopologyCNewOrderSystemTest extends TopologyCRelaySystemTest {
                 .quantity("100")
                 .build();
 
-        orderEntryClient.send(nos);
+        artioOrderEntryClient.send(nos);
         /// First ER is the New ack; await the Cancelled report.
-        Message cancelReport = orderEntryClient.awaitExecReportWithType(clOrdId, '4', TIMEOUT);
+        FixView cancelReport = artioOrderEntryClient.awaitExecReportWithType(clOrdId, '4', TIMEOUT);
 
         assertThat(cancelReport)
                 .isCancelled()
@@ -111,7 +114,7 @@ class TopologyCNewOrderSystemTest extends TopologyCRelaySystemTest {
     void rejectedOrderHasCorrectFields() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        Message nos = NewOrderSingleBuilder.create()
+        Encoder nos = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId)
                 .symbol("ORCL")
                 .side('1')
@@ -120,8 +123,8 @@ class TopologyCNewOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100.5")
                 .build();
 
-        orderEntryClient.send(nos);
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        artioOrderEntryClient.send(nos);
+        FixView report = artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
 
         assertThat(report)
                 .isRejected()
@@ -135,7 +138,7 @@ class TopologyCNewOrderSystemTest extends TopologyCRelaySystemTest {
     void limitOrderMissingPriceRejected() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        Message nos = NewOrderSingleBuilder.create()
+        Encoder nos = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId)
                 .symbol("ORCL")
                 .side('1')
@@ -143,8 +146,8 @@ class TopologyCNewOrderSystemTest extends TopologyCRelaySystemTest {
                 .quantity("100")
                 .build();
 
-        orderEntryClient.send(nos);
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        artioOrderEntryClient.send(nos);
+        FixView report = artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
 
         assertThat(report)
                 .isRejected()

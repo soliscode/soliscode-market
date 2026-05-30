@@ -93,12 +93,23 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: false
           allowed-instruments: "*"
+        # T-0131: Artio sibling of RCCLIENT1 used by the recovery
+        # system tests after migration off QFJ.
+        - target-comp-id: ARTIORCCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
         # T-0062 / ADR 023: second participant used by
         # `TopologyCCancelAllParticipantIsolationSystemTest` to verify
         # that a CoD-fired CancelAll cancels only the disconnecting
         # participant's orders even when their `sessionId` happens to
         # coincide with a prior process's `sessionId`.
         - target-comp-id: RCCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        # T-0131: Artio sibling of RCCLIENT2 for the same scenarios.
+        - target-comp-id: ARTIORCCLIENT2
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"

@@ -115,6 +115,12 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 — Artio sibling of TBCLIENT1 for the per-test
+        # migration; both initiators coexist in the same JVM.
+        - target-comp-id: ARTIOTBCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
         - target-comp-id: TBDCCLIENT1
           heartbeat-interval: 30
           cancel-on-disconnect: false
@@ -130,10 +136,22 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 — Artio sibling of TBCLIENT2 used by multi-session
+        # smoke tests (fullMatch_producesFills / partialMatch_leavesResidue).
+        - target-comp-id: ARTIOTBCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
     - name: "Firm Epsilon"
       id: 5
       sessions:
         - target-comp-id: TBCLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        # T-0131 — Artio sibling of TBCLIENT3 used by SMP tests
+        # (TopologyBSmpSystemTest.cancelBoth_thirdPartyRestingLiquidity_untouched).
+        - target-comp-id: ARTIOTBCLIENT3
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
@@ -175,6 +193,11 @@ market:
     auth-lockout-seconds: 300
     list:
       - target-comp-id: TBMDCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      # T-0131 — Artio sibling of TBMDCLIENT1 (MD test client).
+      - target-comp-id: ARTIOTBMDCLIENT1
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA

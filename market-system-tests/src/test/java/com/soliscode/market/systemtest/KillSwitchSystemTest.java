@@ -13,11 +13,11 @@ import com.soliscode.market.matching.InstrumentProcessor;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,6 +39,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// them from the test thread is safe here because the test serializes its FIX
 /// order traffic with the kill-switch invocation, so there is no concurrent
 /// matching activity to race against.
+///
+/// T-0131 wave-4 migration — Artio-native; firm lookups now key on
+/// `ARTIOCLIENT1`/`ARTIOCLIENT2` (same firm IDs 1 / 2 as the QFJ
+/// `CLIENT1`/`CLIENT2`). MD-side migrated onto `artioMarketDataClient`
+/// in the T-0131 MD-client wave.
 class KillSwitchSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -52,98 +57,92 @@ class KillSwitchSystemTest extends TopologyASystemTest {
     @Autowired
     private SessionRegistry sessionRegistry;
 
-    private FixTestClient client2;
-
     @AfterEach
     void cleanup() {
         killSwitchRegistry.clearAll();
-        if (client2 != null) {
-            client2.stop();
-            client2 = null;
-        }
     }
 
     @Test
     void killSwitchFirm_blocksNewOrders_allowsCancels() {
         /// Place a resting buy.
         String restingId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(restingId).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("80").build());
-        Message restAck = orderEntryClient.awaitExecReport(restingId, TIMEOUT);
-        assertThat(getCharField(restAck, 150)).isEqualTo('0');
+                .quantity("100").price("80").build(), restingId);
+        FixView restAck = artioOrderEntryClient.awaitExecReport(restingId, TIMEOUT);
+        assertThat(restAck.getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
 
-        /// Block CLIENT1's firm at the registry.
-        int firmId = firmIdFor("CLIENT1");
+        /// Block ARTIOCLIENT1's firm at the registry.
+        int firmId = firmIdFor("ARTIOCLIENT1");
         killSwitchRegistry.blockFirm(firmId);
 
         /// New orders are rejected at PreTradeValidator step 0.
         String blockedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(blockedId).symbol("AAPL").side('1').orderType('2')
-                .quantity("50").price("79").build());
-        Message rejected = orderEntryClient.awaitExecReport(blockedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+                .quantity("50").price("79").build(), blockedId);
+        FixView rejected = artioOrderEntryClient.awaitExecReport(blockedId, TIMEOUT);
+        assertThat(rejected.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType (tag 150) for NEW order while firm blocked")
                 .isEqualTo('8');
-        assertThat(stringField(rejected, 58))
+        assertThat(rejected.isSetField(FixTags.TEXT) ? rejected.getString(FixTags.TEXT) : "")
                 .as("Tag 58 (Text)")
                 .contains("Kill switch");
 
         /// OrderCancelRequest is still accepted (Rule KS-9).
         String cancelId = uniqueId();
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .clOrdId(cancelId).origClOrdId(restingId).symbol("AAPL")
-                .side('1').build());
-        Message cancelResponse = orderEntryClient.awaitExecReport(cancelId, TIMEOUT);
-        assertThat(getCharField(cancelResponse, 150))
+                .side('1').build(), cancelId);
+        FixView cancelResponse = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+        assertThat(cancelResponse.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType (tag 150) for cancel while blocked")
                 .isEqualTo('4');
     }
 
     @Test
     void killSwitchFirm_cancelsAllOpenFirmOrders() {
-        // Two clients in distinct firms — only CLIENT1's orders should be cancelled.
-        client2 = additionalOrderEntryClient("CLIENT2");
+        // Two clients in distinct firms — only ARTIOCLIENT1's orders should be cancelled.
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String id1a = uniqueId();
         String id1b = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id1a).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("70").build());
-        orderEntryClient.awaitExecReport(id1a, TIMEOUT);
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+                .quantity("100").price("70").build(), id1a);
+        artioOrderEntryClient.awaitExecReport(id1a, TIMEOUT);
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id1b).symbol("AAPL").side('1').orderType('2')
-                .quantity("200").price("69").build());
-        orderEntryClient.awaitExecReport(id1b, TIMEOUT);
+                .quantity("200").price("69").build(), id1b);
+        artioOrderEntryClient.awaitExecReport(id1b, TIMEOUT);
 
         String id2 = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id2).symbol("AAPL").side('1').orderType('2')
-                .quantity("50").price("68").build());
+                .quantity("50").price("68").build(), id2);
         client2.awaitExecReport(id2, TIMEOUT);
 
-        marketDataClient.subscribe("AAPL");
-        marketDataClient.awaitSnapshotWith("AAPL", 3, 0, TIMEOUT);
+        artioMarketDataClient.subscribe("AAPL");
+        artioMarketDataClient.awaitSnapshotWith("AAPL", 3, 0, TIMEOUT);
 
-        /// Fire the matching-layer cancel cascade for CLIENT1's firm.
-        int firmId = firmIdFor("CLIENT1");
+        /// Fire the matching-layer cancel cascade for ARTIOCLIENT1's firm.
+        int firmId = firmIdFor("ARTIOCLIENT1");
         for (InstrumentProcessor proc : instrumentProcessors) {
             proc.onKillSwitchFirm(firmId);
         }
 
         /// The cancel cascade does not itself emit a BookChanged (that happens in
         /// InstrumentProcessor.processCommand after a normal command). Trigger a
-        /// book update by sending one more CLIENT2 order — this forces a fresh
+        /// book update by sending one more ARTIOCLIENT2 order — this forces a fresh
         /// BookChanged that reflects the post-cancel book state, leaving only
-        /// CLIENT2's two orders.
+        /// ARTIOCLIENT2's two orders.
         String id2b = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id2b).symbol("AAPL").side('1').orderType('2')
-                .quantity("75").price("67").build());
+                .quantity("75").price("67").build(), id2b);
         client2.awaitExecReport(id2b, TIMEOUT);
 
-        Message snapshot = marketDataClient.awaitSnapshotWith("AAPL", 2, 0, TIMEOUT);
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 2, 0, TIMEOUT);
         assertThatSnapshot(snapshot)
                 .hasBidLevels(2)
                 .hasBidAtPrice(new BigDecimal("68"), new BigDecimal("50"))
@@ -152,54 +151,54 @@ class KillSwitchSystemTest extends TopologyASystemTest {
 
     @Test
     void killSwitchLift_restoresOrderEntry() {
-        int firmId = firmIdFor("CLIENT1");
+        int firmId = firmIdFor("ARTIOCLIENT1");
         killSwitchRegistry.blockFirm(firmId);
 
         String rejectedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(rejectedId).symbol("AAPL").side('1').orderType('2')
-                .quantity("10").price("75").build());
-        Message rejected = orderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150)).isEqualTo('8');
+                .quantity("10").price("75").build(), rejectedId);
+        FixView rejected = artioOrderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
+        assertThat(rejected.getChar(FixTags.EXEC_TYPE)).isEqualTo('8');
 
         // Lift the block.
         killSwitchRegistry.unblockFirm(firmId);
 
         String acceptedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(acceptedId).symbol("AAPL").side('1').orderType('2')
-                .quantity("10").price("75").build());
-        Message ack = orderEntryClient.awaitExecReport(acceptedId, TIMEOUT);
-        assertThat(getCharField(ack, 150))
+                .quantity("10").price("75").build(), acceptedId);
+        FixView ack = artioOrderEntryClient.awaitExecReport(acceptedId, TIMEOUT);
+        assertThat(ack.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType (tag 150) after unblock")
                 .isEqualTo('0');
     }
 
     @Test
     void killSwitch_doesNotAffectOtherFirms() {
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
-        /// Block CLIENT1's firm only — CLIENT2 has a different firm.
-        int firm1 = firmIdFor("CLIENT1");
+        /// Block ARTIOCLIENT1's firm only — ARTIOCLIENT2 has a different firm.
+        int firm1 = firmIdFor("ARTIOCLIENT1");
         killSwitchRegistry.blockFirm(firm1);
 
-        /// CLIENT2 still accepted.
+        /// ARTIOCLIENT2 still accepted.
         String id2 = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id2).symbol("AAPL").side('1').orderType('2')
-                .quantity("25").price("82").build());
-        Message ack2 = client2.awaitExecReport(id2, TIMEOUT);
-        assertThat(getCharField(ack2, 150))
-                .as("ExecType (tag 150) on CLIENT2 with CLIENT1 firm blocked")
+                .quantity("25").price("82").build(), id2);
+        FixView ack2 = client2.awaitExecReport(id2, TIMEOUT);
+        assertThat(ack2.getChar(FixTags.EXEC_TYPE))
+                .as("ExecType (tag 150) on ARTIOCLIENT2 with ARTIOCLIENT1 firm blocked")
                 .isEqualTo('0');
 
-        /// CLIENT1 still rejected.
+        /// ARTIOCLIENT1 still rejected.
         String id1 = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id1).symbol("AAPL").side('1').orderType('2')
-                .quantity("25").price("82").build());
-        Message reject1 = orderEntryClient.awaitExecReport(id1, TIMEOUT);
-        assertThat(getCharField(reject1, 150)).isEqualTo('8');
+                .quantity("25").price("82").build(), id1);
+        FixView reject1 = artioOrderEntryClient.awaitExecReport(id1, TIMEOUT);
+        assertThat(reject1.getChar(FixTags.EXEC_TYPE)).isEqualTo('8');
     }
 
     /// -------------------------------------------------------------------------
@@ -216,21 +215,5 @@ class KillSwitchSystemTest extends TopologyASystemTest {
 
     private static String uniqueId() {
         return UUID.randomUUID().toString().substring(0, 8);
-    }
-
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
-        }
-    }
-
-    private static String stringField(final Message msg, final int tag) {
-        try {
-            return msg.getString(tag);
-        } catch (quickfix.FieldNotFound e) {
-            return "";
-        }
     }
 }

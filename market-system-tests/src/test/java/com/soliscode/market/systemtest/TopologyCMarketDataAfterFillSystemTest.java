@@ -8,9 +8,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
@@ -34,6 +34,8 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSna
 /// relay frames, so stale relay cache entries from a failed test persist until
 /// they are overwritten by a DELTA at the same price — using separate
 /// instruments avoids this entirely.
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCMarketDataAfterFillSystemTest extends TopologyCRelaySystemTest {
 
@@ -45,36 +47,40 @@ class TopologyCMarketDataAfterFillSystemTest extends TopologyCRelaySystemTest {
     /// ask side.
     @Test
     void snapshotUpdatesAfterFillRemovesLevel() {
-        var client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         // Subscribe first — drain the initial (empty) relay cache baseline.
-        marketDataClient.subscribeIncremental("GOOG");
-        marketDataClient.awaitSnapshot("GOOG", TIMEOUT);
-        marketDataClient.clearCaptured();
+        // T-0131: do NOT clearCaptured here — the Artio MD client's
+        // `clearCaptured()` also drops every active subscription, which
+        // would unhook the incremental stream we just opened.
+        artioMarketDataClient.subscribeIncremental("GOOG");
+        artioMarketDataClient.awaitSnapshot("GOOG", TIMEOUT);
 
         // Place the resting sell; await 35=X ADD to confirm relay cache updated.
         String sellId = uid();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("GOOG").side('2').orderType('2')
                 .quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
-        marketDataClient.awaitIncremental("GOOG", TIMEOUT); // ADD ask@100=100 in relay cache
+        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        artioMarketDataClient.awaitIncremental("GOOG", TIMEOUT); // ADD ask@100=100 in relay cache
 
         // CCLIENT2 fully fills the resting sell.
         String buyId = uid();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("GOOG").side('1').orderType('2')
                 .quantity("100").price("100").build());
-        assertThat(orderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT)).isFill();
+        assertThat(artioOrderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT)).isFill();
         assertThat(client2.awaitExecReportWithType(buyId, 'F', TIMEOUT)).isFill();
 
         // Await the fill-driven 35=X DELETE to confirm relay cache is updated.
-        marketDataClient.awaitIncremental("GOOG", TIMEOUT);
+        artioMarketDataClient.awaitIncremental("GOOG", TIMEOUT);
 
         // Re-subscribe — relay cache snapshot must show empty ask side.
-        marketDataClient.clearCaptured();
-        marketDataClient.subscribeIncremental("GOOG");
-        Message updated = marketDataClient.awaitSnapshot("GOOG", TIMEOUT);
+        // T-0131: clearCaptured() also unsubscribes, which is exactly what
+        // we want here before the fresh subscribe.
+        artioMarketDataClient.clearCaptured();
+        artioMarketDataClient.subscribeIncremental("GOOG");
+        FixView updated = artioMarketDataClient.awaitSnapshot("GOOG", TIMEOUT);
         assertThatSnapshot(updated).hasSymbol("GOOG").hasAskLevels(0);
     }
 
@@ -83,38 +89,38 @@ class TopologyCMarketDataAfterFillSystemTest extends TopologyCRelaySystemTest {
     /// show ask 100@100 (100 units remaining at that price level).
     @Test
     void partialFill_reducedQuantityInSnapshot() {
-        var client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         // Subscribe first — drain the initial (empty) relay cache baseline.
-        marketDataClient.subscribeIncremental("NVDA");
-        marketDataClient.awaitSnapshot("NVDA", TIMEOUT);
-        marketDataClient.clearCaptured();
+        // T-0131: skip the post-baseline clearCaptured (it would unsubscribe).
+        artioMarketDataClient.subscribeIncremental("NVDA");
+        artioMarketDataClient.awaitSnapshot("NVDA", TIMEOUT);
 
         // Place sell 200; await 35=X ADD to confirm relay cache updated.
         String sellId = uid();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("NVDA").side('2').orderType('2')
                 .quantity("200").price("100").build());
-        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
-        marketDataClient.awaitIncremental("NVDA", TIMEOUT); // ADD ask@100=200 in relay cache
+        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        artioMarketDataClient.awaitIncremental("NVDA", TIMEOUT); // ADD ask@100=200 in relay cache
 
         // CCLIENT2 buys 100 — partial fill (100 remains on the sell).
         String buyId = uid();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("NVDA").side('1').orderType('2')
                 .quantity("100").price("100").build());
         assertThat(client2.awaitExecReportWithType(buyId, 'F', TIMEOUT)).isFill();
-        assertThat(orderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT))
+        assertThat(artioOrderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT))
                 .isPartialFill()
                 .hasLeavesQty(new BigDecimal("100"));
 
         // Await the partial-fill 35=X MODIFY to confirm relay cache is updated.
-        marketDataClient.awaitIncremental("NVDA", TIMEOUT);
+        artioMarketDataClient.awaitIncremental("NVDA", TIMEOUT);
 
         // Re-subscribe — relay cache snapshot must show ask 100@100.
-        marketDataClient.clearCaptured();
-        marketDataClient.subscribeIncremental("NVDA");
-        Message snapshot = marketDataClient.awaitSnapshot("NVDA", TIMEOUT);
+        artioMarketDataClient.clearCaptured();
+        artioMarketDataClient.subscribeIncremental("NVDA");
+        FixView snapshot = artioMarketDataClient.awaitSnapshot("NVDA", TIMEOUT);
         assertThatSnapshot(snapshot)
                 .hasSymbol("NVDA")
                 .hasAskLevels(1)

@@ -8,10 +8,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -21,11 +20,12 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// Mirrors `TopologyBStopOrderSystemTest`. Verifies StopPx encoding and
 /// stop-list trigger logic survive SBE serialization through the
 /// Aeron-backed primary↔relay path.
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCStopOrderSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
-    private FixTestClient client2;
 
     /// Stop-limit buy is accepted and held in stop list — not visible in the
     /// order book. After T-0023's `TestResetService` runs in `@BeforeEach`,
@@ -37,27 +37,31 @@ class TopologyCStopOrderSystemTest extends TopologyCRelaySystemTest {
     /// appear as a bid level.
     @Test
     void stopOrderAcceptedNotInBook() throws Exception {
-        marketDataClient.subscribeIncremental("GOOG");
-        marketDataClient.awaitSnapshot("GOOG", TIMEOUT);  // initial empty baseline
-
+        // Set up the book first: stop @101 (held in stop list, not in book)
+        // and a visible sell @105.
         String stopId = uid();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(stopId).symbol("GOOG").side('1')
                 .orderType('4').quantity("100").price("101")
                 .stopPx(new BigDecimal("101")).build());
-        assertThat(orderEntryClient.awaitExecReport(stopId, TIMEOUT))
+        assertThat(artioOrderEntryClient.awaitExecReport(stopId, TIMEOUT))
                 .isNew().hasClOrdId(stopId)
                 .hasLeavesQty(new BigDecimal("100")).hasCumQty(BigDecimal.ZERO);
 
-        // Place a visible sell @ 105. Post-reset the engine emits a
-        // snapshot (35=W) for the first book change rather than a delta.
         String sellId = uid();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("GOOG").side('2')
                 .orderType('2').quantity("50").price("105").build());
-        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
-        Message snap = marketDataClient.awaitSnapshotWith("GOOG", 0, 1, TIMEOUT);
+        // T-0131: subscribe AFTER setup so the initial baseline 35=W reflects
+        // the post-setup book state. The original QFJ-side test used
+        // `subscribeIncremental` + a `previousBidDepth=-1` reset trick where
+        // the first post-reset book change emits a 35=W; that path is more
+        // brittle on the relay's primary→Aeron→relay pipeline than just
+        // letting the subscribe-time baseline carry the assertion.
+        artioMarketDataClient.subscribe("GOOG");
+        FixView snap = artioMarketDataClient.awaitSnapshotWith("GOOG", 0, 1, TIMEOUT);
         com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot(snap)
                 .hasSymbol("GOOG")
                 .hasBidLevels(0)  // stop @ 101 must NOT appear as a bid
@@ -72,42 +76,44 @@ class TopologyCStopOrderSystemTest extends TopologyCRelaySystemTest {
     /// trade at 101 (equals stop) → stop fires.
     @Test
     void stopOrderTwoNewReportsOnTrigger() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String stopId = uid();
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(stopId).symbol("GOOG").side('1')
                 .orderType('4').quantity("100").price("102")
                 .stopPx(new BigDecimal("101")).build());
-        assertThat(orderEntryClient.awaitExecReport(stopId, TIMEOUT)).isNew();
+        assertThat(artioOrderEntryClient.awaitExecReport(stopId, TIMEOUT)).isNew();
 
         // Trade at 100 — below stop, must not trigger
-        String sell1 = uid(), buy1 = uid();
-        client2.send(NewOrderSingleBuilder.create()
+        String sell1 = uid();
+        String buy1 = uid();
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sell1).symbol("GOOG").side('2')
                 .orderType('2').quantity("10").price("100").build());
         client2.awaitExecReport(sell1, TIMEOUT);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buy1).symbol("GOOG").side('1')
                 .orderType('2').quantity("10").price("100").build());
-        assertThat(orderEntryClient.awaitExecReportWithType(buy1, 'F', TIMEOUT)).isFill();
+        assertThat(artioOrderEntryClient.awaitExecReportWithType(buy1, 'F', TIMEOUT)).isFill();
 
         // Trade at 101 — equals stop, must trigger
-        String sell2 = uid(), buy2 = uid();
-        client2.send(NewOrderSingleBuilder.create()
+        String sell2 = uid();
+        String buy2 = uid();
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sell2).symbol("GOOG").side('2')
                 .orderType('2').quantity("10").price("101").build());
         client2.awaitExecReport(sell2, TIMEOUT);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buy2).symbol("GOOG").side('1')
                 .orderType('2').quantity("10").price("101").build());
-        assertThat(orderEntryClient.awaitExecReportWithType(buy2, 'F', TIMEOUT)).isFill();
+        assertThat(artioOrderEntryClient.awaitExecReportWithType(buy2, 'F', TIMEOUT)).isFill();
 
         // Stop order is now promoted — second ExecType=New for the original stop clOrdId
-        assertThat(orderEntryClient.awaitExecReportWithType(stopId, '0', TIMEOUT))
+        assertThat(artioOrderEntryClient.awaitExecReportWithType(stopId, '0', TIMEOUT))
                 .isNew().hasClOrdId(stopId)
                 .hasLeavesQty(new BigDecimal("100")).hasCumQty(BigDecimal.ZERO);
     }

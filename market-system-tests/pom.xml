@@ -27,6 +27,20 @@
             <artifactId>market-app</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- T-0131: market-admin is pulled in transitively via market-app
+             at compile / runtime, but admin-facing TopologyB/C tests
+             (TopologyCAdminHaltResumeSystemTest, TopologyCAuctionStateGateSystemTest,
+             TopologyCEndOfDaySystemTest, TopologyCTradeBustSystemTest)
+             import AdminCommandRouter / SimpleAdminCommand directly.
+             Declaring market-admin as an explicit direct dependency
+             documents the import surface and fixes IDE source-index
+             resolution (IDEs do not follow transitive deps for source
+             jumps). -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-admin</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>com.soliscode</groupId>
             <artifactId>market-test-support</artifactId>

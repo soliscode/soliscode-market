@@ -65,7 +65,8 @@ class ArtioMarketAcceptorTest {
                 /* rateLimitContextFactory */ null,
                 /* topologyA */ true,
                 /* dealerCompIdToId */ Map.of(),
-                MassCancelTotalAffectedSemantics.DISPATCHED, 5, null);
+                MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
+                /* participantIdAllocator */ null);
     }
 
     @Test
@@ -124,7 +125,8 @@ class ArtioMarketAcceptorTest {
                 pendingCancelAllRegistry, MarketFeatureSet.empty(),
                 Map.of(), mock(Transport.class), null,
                 /* topologyA */ false, Map.of(),
-                MassCancelTotalAffectedSemantics.DISPATCHED, 5, null);
+                MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
+                /* participantIdAllocator */ null);
 
         acceptorWithoutTopologyA.onSessionStart(session);
 
@@ -197,7 +199,8 @@ class ArtioMarketAcceptorTest {
                 pendingCancelAllRegistry, MarketFeatureSet.empty(),
                 Map.of(), mock(Transport.class), null,
                 /* topologyA */ false, Map.of(),
-                MassCancelTotalAffectedSemantics.DISPATCHED, 5, null);
+                MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
+                /* participantIdAllocator */ null);
         Session session = mockSession(SENDER, TARGET, 109L);
         blocked.onSessionStart(session);
         assertThat(blocked.loggedInSessionIds()).isEmpty();

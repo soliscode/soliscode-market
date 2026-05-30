@@ -7,10 +7,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -19,23 +20,24 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// Covers ST-009: two clients with opposing limit orders cross,
 /// both receive fill reports. Also covers price improvement scenario
 /// where aggressor price is better than resting price.
+///
+/// T-0131 — transport migrated to Artio.
 class TopologyCFullMatchSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
-    private FixTestClient client2;
 
     /// ST-009: CLIENT1 rests buy 100@100, CLIENT2 sells 100@100.
     /// Both sides receive ExecType=Trade(F), LeavesQty=0, CumQty=100,
     /// LastPx=100, LastQty=100.
     @Test
     void fullMatchBothSidesFilled() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String buyId = UUID.randomUUID().toString().substring(0, 8);
         String sellId = UUID.randomUUID().toString().substring(0, 8);
 
         // CLIENT1 rests buy 100@100
-        Message buy = NewOrderSingleBuilder.create()
+        Encoder buy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("IBM")
                 .side('1')
@@ -44,11 +46,11 @@ class TopologyCFullMatchSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(buy);
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        artioOrderEntryClient.send(buy);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
         // CLIENT2 sells 100@100 -> crosses with resting buy
-        Message sell = NewOrderSingleBuilder.create()
+        Encoder sell = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("IBM")
                 .side('2')
@@ -60,8 +62,8 @@ class TopologyCFullMatchSystemTest extends TopologyCRelaySystemTest {
         client2.send(sell);
 
         // Await trade reports on both sides
-        Message buyFill = orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
-        Message sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
 
         assertThat(buyFill)
                 .hasExecType('F')
@@ -82,13 +84,13 @@ class TopologyCFullMatchSystemTest extends TopologyCRelaySystemTest {
     /// CLIENT1 buys at 105, CLIENT2 sells at 100 -> fill at 100.
     @Test
     void aggressorPriceHigher_fillsAtRestingPrice() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String sellId = UUID.randomUUID().toString().substring(0, 8);
         String buyId = UUID.randomUUID().toString().substring(0, 8);
 
         // CLIENT2 rests sell 100@100
-        Message sell = NewOrderSingleBuilder.create()
+        Encoder sell = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("IBM")
                 .side('2')
@@ -101,7 +103,7 @@ class TopologyCFullMatchSystemTest extends TopologyCRelaySystemTest {
         client2.awaitExecReport(sellId, TIMEOUT);
 
         // CLIENT1 buys at 105 -> crosses with resting sell at 100
-        Message buy = NewOrderSingleBuilder.create()
+        Encoder buy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("IBM")
                 .side('1')
@@ -110,10 +112,10 @@ class TopologyCFullMatchSystemTest extends TopologyCRelaySystemTest {
                 .price("105")
                 .build();
 
-        orderEntryClient.send(buy);
+        artioOrderEntryClient.send(buy);
 
-        Message buyFill = orderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
-        Message sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
 
         // Fill at resting price (100), not aggressor price (105)
         assertThat(buyFill)

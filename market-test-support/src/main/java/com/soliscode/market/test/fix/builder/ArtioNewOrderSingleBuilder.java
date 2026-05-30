@@ -47,6 +47,11 @@ public final class ArtioNewOrderSingleBuilder {
     private char timeInForce = '0'; // Day
     private @Nullable LocalDateTime transactTime;
     private @Nullable String execInst;
+    private @Nullable String account;
+    private int minQty = -1;
+    private char handlInst = '\0';
+    private int maxFloor = -1;
+    private int pegPriceType = -1;
 
     private ArtioNewOrderSingleBuilder() { }
 
@@ -163,6 +168,63 @@ public final class ArtioNewOrderSingleBuilder {
         return this;
     }
 
+    /// Sets the `Account` (tag 1) — used by self-match-prevention and
+    /// account-keyed routing rules.
+    ///
+    /// @param value the account identifier
+    /// @return this builder for chaining
+    public ArtioNewOrderSingleBuilder account(final String value) {
+        this.account = value;
+        return this;
+    }
+
+    /// Sets the `MinQty` (tag 110) — minimum fill quantity per execution. A
+    /// negative value (the default) leaves the tag unset on the wire.
+    ///
+    /// @param value the minimum fill quantity
+    /// @return this builder for chaining
+    public ArtioNewOrderSingleBuilder minQty(final int value) {
+        this.minQty = value;
+        return this;
+    }
+
+    /// Sets the `HandlInst` (tag 21) — order-handling instruction. The
+    /// default `'\0'` leaves the tag unset on the wire; the venue's
+    /// FIX translator treats absence as the standard `1` (Automated /
+    /// Private no broker intervention).
+    ///
+    /// @param value the FIX `HandlInst` enum value (e.g. `'1'`, `'2'`, `'3'`)
+    /// @return this builder for chaining
+    public ArtioNewOrderSingleBuilder handlInst(final char value) {
+        this.handlInst = value;
+        return this;
+    }
+
+    /// Sets the `MaxFloor` (tag 210) — iceberg display quantity. A
+    /// negative value (the default) leaves the tag unset on the wire.
+    ///
+    /// @param value the visible slice quantity
+    /// @return this builder for chaining
+    public ArtioNewOrderSingleBuilder maxFloor(final int value) {
+        this.maxFloor = value;
+        return this;
+    }
+
+    /// Sets the `PegPriceType` (tag 1094) — FIX 5.0 peg-pricing
+    /// enumeration the venue uses to drive peg placement. The dialect's
+    /// dictionary exposes it as a top-level field on NewOrderSingle so
+    /// the generated encoder writes it via a typed setter; the venue's
+    /// tag scanner (`ArtioFixDecoders`) reads it by tag number regardless
+    /// of position. A negative value (the default) leaves the tag unset
+    /// on the wire — non-peg orders.
+    ///
+    /// @param value the FIX `PegPriceType` enum value
+    /// @return this builder for chaining
+    public ArtioNewOrderSingleBuilder pegPriceType(final int value) {
+        this.pegPriceType = value;
+        return this;
+    }
+
     /// Builds the Artio `NewOrderSingleEncoder` ready for
     /// `Session.trySend(Encoder)`. Numeric fields are encoded via the
     /// `(mantissa, scale)` overload so `BigDecimal` precision survives intact.
@@ -186,6 +248,21 @@ public final class ArtioNewOrderSingleBuilder {
         }
         if (execInst != null) {
             nos.execInst(execInst);
+        }
+        if (account != null) {
+            nos.account(account);
+        }
+        if (minQty >= 0) {
+            nos.minQty(minQty, 0);
+        }
+        if (handlInst != '\0') {
+            nos.handlInst(handlInst);
+        }
+        if (maxFloor >= 0) {
+            nos.maxFloor(maxFloor, 0);
+        }
+        if (pegPriceType >= 0) {
+            nos.pegPriceType(pegPriceType);
         }
 
         final LocalDateTime tt = transactTime != null

@@ -3,17 +3,16 @@ package com.soliscode.market.systemtest;
 import java.time.Duration;
 import java.util.UUID;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import com.soliscode.market.session.OpenOrderTracker;
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -27,22 +26,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// (`OpenOrderTracker`, `FirmOpenOrderTracker`,
 /// `LimitResolver`) were not wired into `PreTradeValidator`.
 /// Phase B.1 of `docs/implementation-gap-plan.md` added the wiring.
+///
+/// T-0131 wave-4 migration — Artio-native.
 class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
     @Autowired
     private OpenOrderTracker openOrderTracker;
-
-    private FixTestClient client2;
-
-    @AfterEach
-    void stopExtraClients() {
-        if (client2 != null) {
-            client2.stop();
-            client2 = null;
-        }
-    }
 
     /// -----------------------------------------------------------------
     /// AC-018-NOTIONAL: max-order-notional cap rejects over-limit orders
@@ -57,11 +48,11 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
         /// with normal prices, so instead we confirm the wiring is live by
         /// submitting a normal order that passes and checking it was tracked.
         String id = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("100").build());
-        Message ack = orderEntryClient.awaitExecReport(id, TIMEOUT);
-        assertThat(getCharField(ack, 150))
+                .quantity("100").price("100").build(), id);
+        FixView ack = artioOrderEntryClient.awaitExecReport(id, TIMEOUT);
+        assertThat(ack.getChar(FixTags.EXEC_TYPE))
                 .as("order within notional limit should be acknowledged")
                 .isEqualTo('0');
         // Exposure should now be tracked
@@ -77,22 +68,22 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
     @Test
     void exposureReleasedOnCancel() {
         String orderId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("90").build());
-        Message ack = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
-        assertThat(getCharField(ack, 150)).isEqualTo('0');
+                .quantity("100").price("90").build(), orderId);
+        FixView ack = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        assertThat(ack.getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
 
         long exposureBeforeCancel = openOrderTracker.getExposure();
         assertThat(exposureBeforeCancel).isGreaterThan(0);
 
         // Cancel the order
         String cancelId = uniqueId();
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .clOrdId(cancelId).origClOrdId(orderId).symbol("AAPL")
-                .side('1').build());
-        Message cancelAck = orderEntryClient.awaitExecReport(cancelId, TIMEOUT);
-        assertThat(getCharField(cancelAck, 150))
+                .side('1').build(), cancelId);
+        FixView cancelAck = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+        assertThat(cancelAck.getChar(FixTags.EXEC_TYPE))
                 .as("cancel should be acknowledged")
                 .isEqualTo('4');
 
@@ -110,20 +101,20 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
     void exposureReleasedOnFullFill() {
         /// Place a resting sell, then a crossing buy that fully fills both.
         String sellId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
-                .quantity("50").price("100").build());
-        orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+                .quantity("50").price("100").build(), sellId);
+        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         String buyId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
-                .quantity("50").price("100").build());
+                .quantity("50").price("100").build(), buyId);
         // Wait for the fill
         client2.awaitExecReport(buyId, TIMEOUT); // New ack
-        Message fill = client2.awaitExecReport(buyId, TIMEOUT); // Fill
-        assertThat(getCharField(fill, 150)).isEqualTo('F');
+        FixView fill = client2.awaitExecReport(buyId, TIMEOUT); // Fill
+        assertThat(fill.getChar(FixTags.EXEC_TYPE)).isEqualTo('F');
 
         // After both sides fully fill, exposure should drop. The sell's
         // exposure was released when it filled; the buy's likewise.
@@ -140,17 +131,17 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
         /// We confirm the tracker is live by asserting exposure grows with each
         /// resting order.
         String id1 = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id1).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(id1, TIMEOUT);
+                .quantity("100").price("100").build(), id1);
+        artioOrderEntryClient.awaitExecReport(id1, TIMEOUT);
         long exp1 = openOrderTracker.getExposure();
 
         String id2 = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id2).symbol("AAPL").side('1').orderType('2')
-                .quantity("200").price("100").build());
-        orderEntryClient.awaitExecReport(id2, TIMEOUT);
+                .quantity("200").price("100").build(), id2);
+        artioOrderEntryClient.awaitExecReport(id2, TIMEOUT);
         long exp2 = openOrderTracker.getExposure();
 
         assertThat(exp2)
@@ -167,16 +158,16 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
         /// Submit orders from two sessions in the same firm. Exposure is tracked
         /// at the firm level. We confirm both contribute to the same counter.
         String id1 = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id1).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("100").build());
-        orderEntryClient.awaitExecReport(id1, TIMEOUT);
+                .quantity("100").price("100").build(), id1);
+        artioOrderEntryClient.awaitExecReport(id1, TIMEOUT);
 
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
         String id2 = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id2).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("100").build());
+                .quantity("100").price("100").build(), id2);
         client2.awaitExecReport(id2, TIMEOUT);
 
         // Both orders are resting; exposure from both sessions should be tracked.
@@ -191,14 +182,6 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
 
     private static String uniqueId() {
         return UUID.randomUUID().toString().substring(0, 8);
-    }
-
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
-        }
     }
 
     /// Polls until the tracker's exposure drops below the given value (max 2s).

@@ -100,6 +100,16 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        - target-comp-id: ARTIOCCLIENT1
+          sender-comp-id: CMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: ARTIOCCLIENT2
+          sender-comp-id: CMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
   sessions:
     acceptor-comp-id: CMARKET
     heartbeat-policy: SERVER_WINS
@@ -111,6 +121,10 @@ market:
     auth-lockout-seconds: 300
     list:
       - target-comp-id: MDCCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      - target-comp-id: ARTIOMDCCLIENT1
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA

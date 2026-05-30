@@ -1,0 +1,732 @@
+package com.soliscode.market.test.marketdata;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
+
+import org.agrona.concurrent.UnsafeBuffer;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.session.artiogen.builder.MarketDataRequestEncoder;
+import com.soliscode.market.test.fix.ArtioFixView;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+
+import io.aeron.logbuffer.ControlledFragmentHandler.Action;
+import uk.co.real_logic.artio.Reply;
+import uk.co.real_logic.artio.library.FixLibrary;
+import uk.co.real_logic.artio.library.LibraryConfiguration;
+import uk.co.real_logic.artio.library.OnMessageInfo;
+import uk.co.real_logic.artio.library.SessionConfiguration;
+import uk.co.real_logic.artio.library.SessionHandler;
+import uk.co.real_logic.artio.messages.DisconnectReason;
+import uk.co.real_logic.artio.session.Session;
+
+/// Artio sibling of [MarketDataTestClient]. T-0131 MD-client foundation
+/// piece — the analogue of T-0131's (2/2) order-entry work, but for
+/// the MD port. Preserves the subset of `MarketDataTestClient`'s public
+/// API that the ~10 MD-touching system tests actually use, while
+/// retiring the QFJ initiator backend and `quickfix.Message` return
+/// types.
+///
+/// **What's preserved**:
+/// - Lifecycle: `start()` / `stop()`
+/// - Subscribe / unsubscribe: `subscribe(symbol)`, `subscribeIncremental(symbol)`,
+///   `unsubscribe(symbol)`, and the `*AndReturnReqId` variants used by
+///   latency-tap perf ITs
+/// - Inbound waits: `awaitSnapshot(symbol, timeout)`,
+///   `awaitSnapshotWith(symbol, bidLevels, askLevels, timeout)`,
+///   `awaitIncremental(symbol, timeout)`,
+///   `awaitMarketDataRequestReject(timeout)`
+/// - Negative asserts: `assertNoSnapshotWithin(symbol, duration)`,
+///   `assertNoIncrementalWithin(symbol, duration)`
+/// - Capture management: `clearCaptured()`, `drainAndClear(window)`,
+///   `capturedSnapshots(symbol)`, `capturedIncrementalCount(symbol)`
+/// - Latency taps (T-0073 / T-0097): `subscribeSendNanos`,
+///   `firstSnapshotArrivalNanos`, `incrementalArrivalNanos`,
+///   `clearLatencyTaps`
+///
+/// **What's intentionally not ported**:
+/// - The static throughput counters and `setThroughputLeanMode` — these
+///   are only used by `MdThroughputBenchmark` which can stay on the QFJ
+///   client until benchmark migration becomes worth its own foundation.
+/// - The `send(quickfix.Message)` escape hatch — outbound is always
+///   Artio-native via the internal `sendMarketDataRequest` helper.
+public final class ArtioMarketDataTestClient implements SessionHandler {
+
+    /// Default heartbeat interval (matches the QFJ-side client).
+    public static final int DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30;
+
+    private static final Logger LOG = LoggerFactory.getLogger(ArtioMarketDataTestClient.class);
+
+    private static final int POLL_FRAGMENT_LIMIT = 10;
+
+    private final String host;
+    private final int port;
+    private final String senderCompId;
+    private final String targetCompId;
+    @SuppressWarnings("UnusedVariable")
+    private final int heartbeatIntervalSeconds;
+    private final @Nullable String aeronDirectory;
+
+    // Inbound capture
+    private final ConcurrentHashMap<String, BlockingQueue<FixView>> snapshotQueues =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, BlockingQueue<FixView>> incrementalQueues =
+            new ConcurrentHashMap<>();
+    /// `MDReqID` → symbol map for incremental subscriptions — `35=X`
+    /// carries `MDReqID` but not `Symbol`, so we look it up.
+    private final ConcurrentHashMap<String, String> incrementalReqIdToSymbol =
+            new ConcurrentHashMap<>();
+    private final CopyOnWriteArrayList<FixView> allMessages = new CopyOnWriteArrayList<>();
+    private final BlockingQueue<FixView> rejectQueue = new LinkedBlockingQueue<>();
+    /// Symbols this client currently believes it has open subscriptions for.
+    /// The bridge tracks subscription state per `(session, instrumentId)` and
+    /// makes a second `subscribe` for the same pair a no-op (no fresh initial
+    /// snapshot). Because the test client lives for the full JVM run
+    /// (SharedClients pattern), `onSessionDisconnectArtio` — which would
+    /// normally drop these on logout — never fires between tests. So we
+    /// auto-unsubscribe in [#clearCaptured] to give each `@BeforeEach` a
+    /// clean slate. Guarded by `this` since subscribe/unsubscribe also bump
+    /// `reqIdCounter` which is not thread-safe.
+    private final Set<String> activeSubscriptions = new HashSet<>();
+
+    // Latency taps (T-0073 / T-0097)
+    private final ConcurrentHashMap<String, Long> subscribeSendNanos = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> firstSnapshotArrivalNanos =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Long> incrementalArrivalNanos = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> incrementalArrivalByReqId =
+            new ConcurrentHashMap<>();
+
+    // Lifecycle
+    private volatile @Nullable FixLibrary library;
+    private volatile @Nullable Session session;
+    private volatile @Nullable Thread pollThread;
+    private volatile boolean running;
+    private final CountDownLatch logonLatch = new CountDownLatch(1);
+    private int reqIdCounter;
+
+    /// Production ctor.
+    ///
+    /// @param hostArg                          remote host of the Artio MD acceptor
+    /// @param portArg                          remote MD port
+    /// @param senderCompIdArg                  sender CompID (own side)
+    /// @param targetCompIdArg                  target CompID (peer side)
+    /// @param heartbeatIntervalSecondsArg      heartbeat interval (FIX tag 108)
+    /// @param aeronDirectoryArg                Aeron MediaDriver dir (must match the acceptor's
+    ///                                          driver); `null` to use the system default
+    public ArtioMarketDataTestClient(final String hostArg, final int portArg,
+                                      final String senderCompIdArg, final String targetCompIdArg,
+                                      final int heartbeatIntervalSecondsArg,
+                                      final @Nullable String aeronDirectoryArg) {
+        this.host = hostArg;
+        this.port = portArg;
+        this.senderCompId = senderCompIdArg;
+        this.targetCompId = targetCompIdArg;
+        this.heartbeatIntervalSeconds = heartbeatIntervalSecondsArg;
+        this.aeronDirectory = aeronDirectoryArg;
+    }
+
+    // --- Lifecycle ---
+
+    /// Boots the `FixLibrary`, awaits its handshake with the MD engine,
+    /// and initiates the FIX session. Blocks up to 20s for the round-trip
+    /// Logon.
+    public void start() {
+        LibraryConfiguration cfg = new LibraryConfiguration();
+        cfg.libraryAeronChannels(List.of("aeron:ipc"));
+        cfg.sessionAcquireHandler((acquiredSession, info) -> this);
+        if (aeronDirectory != null) {
+            cfg.aeronContext().aeronDirectoryName(aeronDirectory);
+        }
+
+        FixLibrary lib = FixLibrary.connect(cfg);
+        this.library = lib;
+        startPollThread(lib);
+
+        // The library handshakes with the MD engine on the poll thread.
+        awaitLibraryConnected(lib, Duration.ofSeconds(10));
+
+        SessionConfiguration sessionCfg = SessionConfiguration.builder()
+                .address(host, port)
+                .senderCompId(senderCompId)
+                .targetCompId(targetCompId)
+                .build();
+
+        Reply<Session> reply = lib.initiate(sessionCfg);
+        awaitReply(reply, Duration.ofSeconds(20));
+        Session newSession = reply.resultIfPresent();
+        if (newSession == null) {
+            throw new IllegalStateException(
+                    "Artio MD session initiate returned no session; state=" + reply.state());
+        }
+        this.session = newSession;
+        logonLatch.countDown();
+        LOG.info("ArtioMarketDataTestClient logon complete: sender={}", senderCompId);
+    }
+
+    /// Logout, disconnect, and shut down the poll thread + library.
+    public void stop() {
+        LOG.info("ArtioMarketDataTestClient stopping: sender={}", senderCompId);
+        Session s = session;
+        if (s != null) {
+            try {
+                s.logoutAndDisconnect();
+            } catch (RuntimeException e) {
+                LOG.warn("logoutAndDisconnect threw: {}", e.toString());
+            }
+        }
+        stopPollThread();
+        FixLibrary lib = library;
+        if (lib != null) {
+            try {
+                lib.close();
+            } catch (RuntimeException e) {
+                LOG.warn("FixLibrary.close threw: {}", e.toString());
+            }
+            library = null;
+        }
+        session = null;
+    }
+
+    // --- Subscribe / unsubscribe ---
+
+    /// Sends a `MarketDataRequest (35=V)` with
+    /// `SubscriptionRequestType=1 (snapshot+updates)` and
+    /// `MDUpdateType=0 (FULL_REFRESH)`.
+    ///
+    /// @param symbol the instrument symbol to subscribe to
+    public void subscribe(final String symbol) {
+        synchronized (this) {
+            snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
+            String reqId = "MDREQ-" + (++reqIdCounter);
+            subscribeSendNanos.putIfAbsent(reqId, System.nanoTime());
+            sendMarketDataRequest(reqId, symbol, '1' /* SNAPSHOT_UPDATES */, 0 /* FULL_REFRESH */);
+            activeSubscriptions.add(symbol);
+        }
+    }
+
+    /// Variant that returns the generated `MDReqID` so latency-tap perf
+    /// ITs can correlate against `subscribeSendNanos(reqId)`.
+    public String subscribeAndReturnReqId(final String symbol) {
+        int before = reqIdCounter;
+        subscribe(symbol);
+        return "MDREQ-" + (before + 1);
+    }
+
+    /// Subscribe for incremental refreshes (`MDUpdateType=1`).
+    public void subscribeIncremental(final String symbol) {
+        synchronized (this) {
+            snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
+            incrementalQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
+            String reqId = "MDREQ-INC-" + (++reqIdCounter);
+            incrementalReqIdToSymbol.put(reqId, symbol);
+            subscribeSendNanos.putIfAbsent(reqId, System.nanoTime());
+            sendMarketDataRequest(reqId, symbol,
+                    '1' /* SNAPSHOT_UPDATES */, 1 /* INCREMENTAL_REFRESH */);
+            activeSubscriptions.add(symbol);
+        }
+    }
+
+    public String subscribeIncrementalAndReturnReqId(final String symbol) {
+        int before = reqIdCounter;
+        subscribeIncremental(symbol);
+        return "MDREQ-INC-" + (before + 1);
+    }
+
+    /// Sends a `MarketDataRequest (35=V)` with
+    /// `SubscriptionRequestType=2 (DISABLE_PREVIOUS_SNAPSHOT_UPDATE_REQUEST)`.
+    public void unsubscribe(final String symbol) {
+        synchronized (this) {
+            String reqId = "MDREQ-UNSUB-" + (++reqIdCounter);
+            sendMarketDataRequest(reqId, symbol, '2' /* DISABLE_PREVIOUS */, -1 /* unused */);
+            activeSubscriptions.remove(symbol);
+        }
+    }
+
+    private void sendMarketDataRequest(final String reqId, final String symbol,
+                                        final char subType, final int updateType) {
+        Session s = sessionOrThrow();
+        MarketDataRequestEncoder enc = new MarketDataRequestEncoder();
+        enc.mDReqID(reqId);
+        enc.subscriptionRequestType(subType);
+        enc.marketDepth(5);
+        if (updateType >= 0) {
+            enc.mDUpdateType(updateType);
+        }
+
+        // NoMDEntryTypes — bid + ask. `.next()` returns the encoder for the
+        // next slot; chain the field setter on it so slot 0 carries '0' and
+        // slot 1 carries '1'.
+        enc.mDEntryTypesGroup(2)
+                .mDEntryType('0' /* BID */)
+                .next()
+                .mDEntryType('1' /* OFFER */);
+
+        // NoRelatedSym
+        MarketDataRequestEncoder.RelatedSymGroupEncoder syms = enc.relatedSymGroup(1);
+        syms.instrument().symbol(symbol);
+
+        long result = s.trySend(enc);
+        if (result < 0) {
+            throw new IllegalStateException(
+                    "Session.trySend(MarketDataRequestEncoder) returned " + result
+                            + " for reqId=" + reqId + " symbol=" + symbol);
+        }
+    }
+
+    // --- Inbound waits ---
+
+    /// Returns the next `MarketDataSnapshotFullRefresh (35=W)` for the
+    /// symbol within `timeout`, or throws `AssertionError` on timeout.
+    public FixView awaitSnapshot(final String symbol, final Duration timeout) {
+        BlockingQueue<FixView> queue = snapshotQueues.computeIfAbsent(
+                symbol, k -> new LinkedBlockingQueue<>());
+        try {
+            FixView msg = queue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (msg == null) {
+                throw new AssertionError(
+                        "No MarketDataSnapshotFullRefresh received for symbol="
+                                + symbol + " within " + timeout);
+            }
+            return msg;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted while awaiting snapshot for " + symbol, e);
+        }
+    }
+
+    /// Returns a snapshot whose bid/ask level counts match, with a 20ms
+    /// quiescence window after the first match so later snapshots can
+    /// replace a stale candidate. Mirrors
+    /// [MarketDataTestClient#awaitSnapshotWith] tag-for-tag.
+    public FixView awaitSnapshotWith(final String symbol, final int bidLevels,
+                                      final int askLevels, final Duration timeout) {
+        BlockingQueue<FixView> queue = snapshotQueues.computeIfAbsent(
+                symbol, k -> new LinkedBlockingQueue<>());
+        long deadline = System.currentTimeMillis() + timeout.toMillis();
+        FixView lastMatch = null;
+
+        while (System.currentTimeMillis() < deadline) {
+            long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 0) {
+                break;
+            }
+            long pollMs = lastMatch != null ? Math.min(remaining, 20L) : remaining;
+            try {
+                FixView msg = queue.poll(pollMs, TimeUnit.MILLISECONDS);
+                if (msg == null) {
+                    if (lastMatch != null) {
+                        return lastMatch;
+                    }
+                    continue;
+                }
+                int bids = countEntries(msg, '0');
+                int asks = countEntries(msg, '1');
+                if (bids == bidLevels && asks == askLevels) {
+                    lastMatch = msg;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+
+        if (lastMatch != null) {
+            return lastMatch;
+        }
+        throw new AssertionError("No snapshot with " + bidLevels + " bids and "
+                + askLevels + " asks for symbol=" + symbol + " within " + timeout);
+    }
+
+    /// Next `MarketDataIncrementalRefresh (35=X)` for the symbol.
+    public FixView awaitIncremental(final String symbol, final Duration timeout) {
+        BlockingQueue<FixView> queue = incrementalQueues.computeIfAbsent(
+                symbol, k -> new LinkedBlockingQueue<>());
+        try {
+            FixView msg = queue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (msg == null) {
+                throw new AssertionError(
+                        "No MarketDataIncrementalRefresh received for symbol="
+                                + symbol + " within " + timeout);
+            }
+            return msg;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted while awaiting 35=X for " + symbol, e);
+        }
+    }
+
+    /// Next `MarketDataRequestReject (35=Y)`.
+    public FixView awaitMarketDataRequestReject(final Duration timeout) {
+        try {
+            FixView msg = rejectQueue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (msg == null) {
+                throw new AssertionError(
+                        "No MarketDataRequestReject received within " + timeout);
+            }
+            return msg;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted awaiting reject", e);
+        }
+    }
+
+    // --- Negative asserts ---
+
+    public void assertNoSnapshotWithin(final String symbol, final Duration duration) {
+        BlockingQueue<FixView> queue = snapshotQueues.computeIfAbsent(
+                symbol, k -> new LinkedBlockingQueue<>());
+        try {
+            FixView msg = queue.poll(duration.toMillis(), TimeUnit.MILLISECONDS);
+            if (msg != null) {
+                throw new AssertionError(
+                        "Expected no MarketDataSnapshotFullRefresh for symbol="
+                                + symbol + " within " + duration + " but received one");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted", e);
+        }
+    }
+
+    public void assertNoIncrementalWithin(final String symbol, final Duration within) {
+        BlockingQueue<FixView> queue = incrementalQueues.computeIfAbsent(
+                symbol, k -> new LinkedBlockingQueue<>());
+        try {
+            FixView msg = queue.poll(within.toMillis(), TimeUnit.MILLISECONDS);
+            if (msg != null) {
+                throw new AssertionError(
+                        "Unexpected MarketDataIncrementalRefresh received for symbol="
+                                + symbol + " within " + within);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted", e);
+        }
+    }
+
+    // --- Capture management ---
+
+    public List<FixView> capturedSnapshots(final String symbol) {
+        return allMessages.stream()
+                .filter(m -> "W".equals(m.msgType())
+                        && m.isSetField(FixTags.SYMBOL)
+                        && symbol.equals(m.getString(FixTags.SYMBOL)))
+                .toList();
+    }
+
+    public int capturedIncrementalCount(final String symbol) {
+        BlockingQueue<FixView> queue = incrementalQueues.get(symbol);
+        return queue == null ? 0 : queue.size();
+    }
+
+    public void clearCaptured() {
+        // Unsubscribe everything we believe is open so the bridge's
+        // per-(session,instrumentId) registry releases the slot and the
+        // next `subscribe` triggers a fresh initial snapshot. Without this
+        // the bridge treats a repeat subscribe as a no-op (the test client
+        // session stays connected for the JVM run, so the disconnect-time
+        // cleanup never fires between tests).
+        //
+        // The bridge processes the 35=V on the library poll thread, which
+        // is asynchronous to this call. Wait briefly so a subsequent
+        // `subscribe` from the same test method does not race past the
+        // unsubscribe — otherwise the bridge sees the new subscribe before
+        // the old subscription is dropped, treats it as a duplicate, and
+        // the test misses both the initial snapshot AND every
+        // BookChanged-driven update that follows.
+        boolean anyUnsubscribed = false;
+        synchronized (this) {
+            Session s = session;
+            if (s != null && !activeSubscriptions.isEmpty()) {
+                for (String symbol : activeSubscriptions) {
+                    try {
+                        String reqId = "MDREQ-UNSUB-" + (++reqIdCounter);
+                        sendMarketDataRequest(reqId, symbol,
+                                '2' /* DISABLE_PREVIOUS */, -1 /* unused */);
+                        anyUnsubscribed = true;
+                    } catch (RuntimeException e) {
+                        // Best-effort — leave the symbol in the set so we
+                        // try again on the next clearCaptured call.
+                        LOG.warn("clearCaptured unsubscribe for {} failed: {}",
+                                symbol, e.toString());
+                    }
+                }
+                activeSubscriptions.clear();
+            }
+        }
+        if (anyUnsubscribed) {
+            // Empirically tuned: 50ms covers the wire round-trip plus the
+            // bridge's library-poll-thread drain plus the matching-thread
+            // CoW publish cycle in the common case. Higher values (200ms)
+            // were measured to make things WORSE because each test in the
+            // suite pays the cost — driving overall CPU/scheduling
+            // contention up. The pause is best-effort; tests that
+            // subscribe + immediately await snapshots already absorb
+            // remaining slack via the 20s `awaitSnapshotWith` deadline.
+            LockSupport.parkNanos(Duration.ofMillis(50L).toNanos());
+        }
+        allMessages.clear();
+        snapshotQueues.values().forEach(BlockingQueue::clear);
+        incrementalQueues.values().forEach(BlockingQueue::clear);
+        rejectQueue.clear();
+    }
+
+    /// Drains in-flight snapshots by polling all queues for `window`, then
+    /// calls [#clearCaptured]. Use in `@BeforeEach` to absorb any
+    /// snapshots from prior tests still in transit.
+    public void drainAndClear(final Duration window) {
+        long deadline = System.currentTimeMillis() + window.toMillis();
+        for (BlockingQueue<FixView> queue : snapshotQueues.values()) {
+            long remaining;
+            while ((remaining = deadline - System.currentTimeMillis()) > 0) {
+                try {
+                    if (queue.poll(Math.min(remaining, 10L), TimeUnit.MILLISECONDS) == null) {
+                        break;
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        clearCaptured();
+    }
+
+    // --- Latency taps ---
+
+    public @Nullable Long subscribeSendNanos(final String mdReqId) {
+        return subscribeSendNanos.get(mdReqId);
+    }
+
+    public @Nullable Long firstSnapshotArrivalNanos(final String mdReqId) {
+        return firstSnapshotArrivalNanos.get(mdReqId);
+    }
+
+    public @Nullable Long incrementalArrivalNanos(final long rptSeq) {
+        return incrementalArrivalNanos.get(rptSeq);
+    }
+
+    public @Nullable Long incrementalArrivalNanos(final String reqId, final long rptSeq) {
+        return incrementalArrivalByReqId.get(reqId + ":" + rptSeq);
+    }
+
+    public void clearLatencyTaps() {
+        subscribeSendNanos.clear();
+        firstSnapshotArrivalNanos.clear();
+        incrementalArrivalNanos.clear();
+        incrementalArrivalByReqId.clear();
+    }
+
+    // --- Identity ---
+
+    /// String-projection session id, matching the OE-side
+    /// [com.soliscode.market.test.fix.ArtioFixTestClient#sessionId].
+    public String sessionId() {
+        return "FIX.4.4:" + senderCompId + "->" + targetCompId;
+    }
+
+    /// Sender CompID configured at construction.
+    public String senderCompId() {
+        return senderCompId;
+    }
+
+    // --- SessionHandler callback ---
+
+    @Override
+    public Action onMessage(final org.agrona.DirectBuffer buffer, final int offset,
+                             final int length, final int libraryId, final Session session1,
+                             final int sequenceIndex, final long messageType,
+                             final long timestampInNs, final long position,
+                             final OnMessageInfo messageInfo) {
+        byte[] bytes = new byte[length];
+        buffer.getBytes(offset, bytes);
+        FixView view = new ArtioFixView(bytes);
+        String msgType = view.msgType();
+        final long arrivalNs = System.nanoTime();
+
+        if ("W".equals(msgType)) {
+            allMessages.add(view);
+            if (view.isSetField(FixTags.MD_REQ_ID)) {
+                firstSnapshotArrivalNanos.putIfAbsent(view.getString(FixTags.MD_REQ_ID), arrivalNs);
+            }
+            if (view.isSetField(FixTags.SYMBOL)) {
+                String symbol = view.getString(FixTags.SYMBOL);
+                BlockingQueue<FixView> queue = snapshotQueues.get(symbol);
+                if (queue != null) {
+                    queue.offer(view);
+                }
+            }
+        } else if ("X".equals(msgType)) {
+            allMessages.add(view);
+            if (view.isSetField(FixTags.RPT_SEQ)) {
+                long rptSeq = view.getLong(FixTags.RPT_SEQ);
+                incrementalArrivalNanos.putIfAbsent(rptSeq, arrivalNs);
+                if (view.isSetField(FixTags.MD_REQ_ID)) {
+                    String reqId = view.getString(FixTags.MD_REQ_ID);
+                    incrementalArrivalByReqId.putIfAbsent(reqId + ":" + rptSeq, arrivalNs);
+                }
+            }
+            if (view.isSetField(FixTags.MD_REQ_ID)) {
+                String reqId = view.getString(FixTags.MD_REQ_ID);
+                String symbol = incrementalReqIdToSymbol.get(reqId);
+                if (symbol != null) {
+                    BlockingQueue<FixView> q = incrementalQueues.get(symbol);
+                    if (q != null) {
+                        q.offer(view);
+                    }
+                }
+            }
+        } else if ("Y".equals(msgType)) {
+            allMessages.add(view);
+            rejectQueue.offer(view);
+        }
+        return Action.CONTINUE;
+    }
+
+    @Override
+    public void onTimeout(final int libraryId, final Session session1) {
+        LOG.debug("Artio MD session timeout: libraryId={}", libraryId);
+    }
+
+    @Override
+    public void onSlowStatus(final int libraryId, final Session session1, final boolean hasBecomeSlow) {
+        // No-op.
+    }
+
+    @Override
+    public Action onDisconnect(final int libraryId, final Session session1,
+                                final DisconnectReason reason) {
+        LOG.info("Artio MD session disconnected: libraryId={} reason={}", libraryId, reason);
+        return Action.CONTINUE;
+    }
+
+    @Override
+    public void onSessionStart(final Session session1) {
+        // No-op.
+    }
+
+    // --- Internals ---
+
+    private Session sessionOrThrow() {
+        Session s = session;
+        if (s == null) {
+            throw new IllegalStateException("ArtioMarketDataTestClient not started");
+        }
+        return s;
+    }
+
+    private void startPollThread(final FixLibrary lib) {
+        running = true;
+        Thread t = new Thread(() -> {
+            while (running && !lib.isClosed()) {
+                int work = lib.poll(POLL_FRAGMENT_LIMIT);
+                if (work == 0) {
+                    LockSupport.parkNanos(1_000_000L);
+                }
+            }
+        }, "artio-md-test-client-poll-" + senderCompId);
+        t.setDaemon(true);
+        t.start();
+        this.pollThread = t;
+    }
+
+    private void stopPollThread() {
+        running = false;
+        Thread t = pollThread;
+        if (t != null) {
+            try {
+                t.join(Duration.ofSeconds(5).toMillis());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            pollThread = null;
+        }
+    }
+
+    private static void awaitLibraryConnected(final FixLibrary lib, final Duration timeout) {
+        long deadlineNs = System.nanoTime() + timeout.toNanos();
+        while (!lib.isConnected() && System.nanoTime() < deadlineNs) {
+            LockSupport.parkNanos(1_000_000L);
+        }
+        if (!lib.isConnected()) {
+            throw new IllegalStateException(
+                    "MD FixLibrary did not connect to the engine within " + timeout);
+        }
+    }
+
+    private static void awaitReply(final Reply<?> reply, final Duration timeout) {
+        long deadlineNs = System.nanoTime() + timeout.toNanos();
+        while (reply.isExecuting() && System.nanoTime() < deadlineNs) {
+            LockSupport.parkNanos(1_000_000L);
+        }
+        if (!reply.hasCompleted()) {
+            throw new IllegalStateException(
+                    "Artio MD Reply did not complete within " + timeout
+                            + "; state=" + reply.state()
+                            + (reply.hasErrored() ? " error=" + reply.error() : ""));
+        }
+    }
+
+    /// Counts repeating `NoMDEntries` group entries whose `MDEntryType`
+    /// equals `targetType` ('0' = bid, '1' = ask). Walks the captured
+    /// bytes via [ArtioFixView]'s underlying buffer with a one-shot
+    /// `OtfParser` pass.
+    private static int countEntries(final FixView view, final char targetType) {
+        if (!(view instanceof ArtioFixView artio)) {
+            // Defensive: fall back to top-level lookup (returns the LAST
+            // group occurrence) — only meaningful when the snapshot has
+            // exactly one entry.
+            if (view.isSetField(FixTags.MD_ENTRY_TYPE)
+                    && view.getChar(FixTags.MD_ENTRY_TYPE) == targetType) {
+                return 1;
+            }
+            return 0;
+        }
+        byte[] bytes = artio.bytes();
+        // Scan for tag-269 (MDEntryType) occurrences in the byte stream.
+        // FIX SOH-delimited fields encode tag as ASCII digits followed by '=',
+        // value bytes, then SOH (0x01). We look for "269=<c>" patterns.
+        int count = 0;
+        // Look for "269=" preceded by SOH or at start
+        byte[] pattern = "269=".getBytes(StandardCharsets.US_ASCII);
+        for (int i = 0; i <= bytes.length - pattern.length - 1; i++) {
+            boolean prevDelim = (i == 0) || bytes[i - 1] == 0x01;
+            if (!prevDelim) {
+                continue;
+            }
+            boolean match = true;
+            for (int j = 0; j < pattern.length; j++) {
+                if (bytes[i + j] != pattern[j]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match && i + pattern.length < bytes.length
+                    && bytes[i + pattern.length] == (byte) targetType) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    // --- Internal helper: build an UnsafeBuffer from a byte[] (testing) ---
+
+    @SuppressWarnings("unused")
+    private static UnsafeBuffer wrap(final byte[] bytes) {
+        return new UnsafeBuffer(bytes);
+    }
+}

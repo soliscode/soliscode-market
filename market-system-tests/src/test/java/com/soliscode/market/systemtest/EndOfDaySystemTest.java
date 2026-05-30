@@ -9,7 +9,6 @@ import java.time.LocalDate;
 import java.util.UUID;
 import java.util.stream.Stream;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,10 +18,10 @@ import com.soliscode.market.admin.SimpleAdminCommand;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.eod.EodController;
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -41,6 +40,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// remaining EOD scenarios named in the test plan
 /// (`eodCut_dayOrdersCancelled_gtcSurvive`, `closingPriceStoreUpdated`,
 /// `dailyVolumeStoreReset_atResetTime`) are deferred until that wiring lands.
+///
+/// T-0131 wave-4 migration — Artio-native; admin commands keep their
+/// in-process routing via `AdminCommandRouter`.
 class EndOfDaySystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -52,7 +54,6 @@ class EndOfDaySystemTest extends TopologyASystemTest {
     private AdminCommandRouter adminCommandRouter;
 
     private Path outputDir;
-    private FixTestClient client2;
 
     @BeforeEach
     void cleanOutputDir() throws IOException {
@@ -67,14 +68,6 @@ class EndOfDaySystemTest extends TopologyASystemTest {
                     // best-effort cleanup
                 }
             });
-        }
-    }
-
-    @AfterEach
-    void stopExtraClients() {
-        if (client2 != null) {
-            client2.stop();
-            client2 = null;
         }
     }
 
@@ -106,35 +99,37 @@ class EndOfDaySystemTest extends TopologyASystemTest {
     /// written causes a `corrections-<date>.csv` file to appear in the EOD output directory
     /// containing a row that references the busted fill ID.
     ///
-    /// Scenario: CLIENT1 rests buy 10@100; CLIENT2 crosses → fill; EOD snapshot runs;
-    /// operator routes BUST_TRADE; both sides receive ExecType='H'; corrections file asserted.
+    /// Scenario: ARTIOCLIENT1 rests buy 10@100; ARTIOCLIENT2 crosses → fill; EOD snapshot
+    /// runs; operator routes BUST_TRADE; both sides receive ExecType='H'; corrections file
+    /// asserted.
     @Test
     void correctionRecord_postSnapshotBust() throws IOException {
         LocalDate businessDate = LocalDate.of(2026, 4, 10);
         Path settlementFile  = outputDir.resolve("settlement-"  + businessDate + ".csv");
         Path correctionsFile = outputDir.resolve("corrections-" + businessDate + ".csv");
 
-        client2 = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         String buyId  = UUID.randomUUID().toString().substring(0, 8);
         String sellId = UUID.randomUUID().toString().substring(0, 8);
 
-        // CLIENT1 rests buy 10@100
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        // ARTIOCLIENT1 rests buy 10@100
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
-                .quantity("10").price("100").build());
-        orderEntryClient.awaitExecReport(buyId, TIMEOUT); // ack (ExecType='0')
+                .quantity("10").price("100").build(), buyId);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT); // ack (ExecType='0')
 
-        // CLIENT2 crosses with sell 10@100 — fills both sides
-        client2.send(NewOrderSingleBuilder.create()
+        // ARTIOCLIENT2 crosses with sell 10@100 — fills both sides
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
-                .quantity("10").price("100").build());
+                .quantity("10").price("100").build(), sellId);
 
-        Message buyFill = orderEntryClient.awaitExecReportWithType(buyId,  'F', TIMEOUT);
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId,  'F', TIMEOUT);
         client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
 
-        String tradeReportId = stringField(buyFill, 571);
-        assertThat(tradeReportId).as("fill must carry a TradeReportID (tag 1003)").isNotEmpty();
+        String tradeReportId = buyFill.isSetField(FixTags.TRADE_REPORT_ID)
+                ? buyFill.getString(FixTags.TRADE_REPORT_ID) : "";
+        assertThat(tradeReportId).as("fill must carry a TradeReportID (tag 571)").isNotEmpty();
         long fillId = Long.parseLong(tradeReportId);
 
         // EOD cut: settlement file written — this is the snapshot boundary
@@ -150,7 +145,7 @@ class EndOfDaySystemTest extends TopologyASystemTest {
                 "test-operator");
 
         // Both sides receive ExecType='H' (TradeCancel / BustCancel)
-        orderEntryClient.awaitExecReportWithType(buyId,  'H', TIMEOUT);
+        artioOrderEntryClient.awaitExecReportWithType(buyId,  'H', TIMEOUT);
         client2.awaitExecReportWithType(sellId, 'H', TIMEOUT);
 
         // Corrections file must be written by the post-snapshot bust handler
@@ -161,17 +156,5 @@ class EndOfDaySystemTest extends TopologyASystemTest {
         assertThat(content)
                 .as("corrections file must contain a row referencing the busted fill ID")
                 .contains(String.valueOf(fillId));
-    }
-
-    // -------------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------------
-
-    private static String stringField(final Message msg, final int tag) {
-        try {
-            return msg.getString(tag);
-        } catch (quickfix.FieldNotFound e) {
-            return "";
-        }
     }
 }

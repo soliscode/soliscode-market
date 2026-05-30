@@ -40,10 +40,26 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 variant-base Artio siblings — coexist with the QFJ
+        # PEGCLIENT* during the per-test migration period.
+        - target-comp-id: ARTIOPEGCLIENT1
+          sender-comp-id: PEGMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: ARTIOPEGCLIENT2
+          sender-comp-id: PEGMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
   sessions:
     acceptor-comp-id: PEGMARKET
     list:
       - target-comp-id: MDPEGCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      - target-comp-id: ARTIOMDPEGCLIENT1
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA

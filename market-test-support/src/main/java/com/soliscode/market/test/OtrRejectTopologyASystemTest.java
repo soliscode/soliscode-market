@@ -1,8 +1,11 @@
 package com.soliscode.market.test;
 
+import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,22 +16,23 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.ArtioMarketDataTestClient;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
+
+import io.aeron.driver.MediaDriver;
 
 /// JUnit 5 abstract base class for system tests that exercise the OTR
 /// (Order-to-Trade Ratio) `REJECT` action.
 ///
-/// Uses a separate Spring application context with distinct CompIDs
-/// (`OTRMARKET / OTRCLIENT1 / OTRCLIENT2 / MDOTRCLIENT1`) and
-/// `@DirtiesContext(AFTER_CLASS)` to free QFJ's static session registry
-/// between test classes.
+/// Distinct CompIDs (`OTRMARKET / OTRCLIENT1 / OTRCLIENT2 / MDOTRCLIENT1`)
+/// + `@DirtiesContext(AFTER_CLASS)`.
 ///
-/// The `topology-a-otr-reject` profile sets `otr.action=REJECT` and
-/// `otr.max-ratio=1.5` with a practically unlimited session token-bucket
-/// capacity so token-bucket limits do not interfere with OTR tests.
-///
-/// AC-RL-20 system test coverage (Feature 027).
+/// T-0131 variant-base wave: brings up Artio siblings of both clients
+/// (`ARTIOOTRCLIENT1`/`ARTIOMDOTRCLIENT1`) alongside the QFJ pair so
+/// per-test migrations can opt in.
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.NONE,
     classes = com.soliscode.market.app.MarketApplication.class
@@ -38,11 +42,31 @@ import com.soliscode.market.test.marketdata.MarketDataTestClient;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 public abstract class OtrRejectTopologyASystemTest {
 
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
+
     /// The shared order entry FIX test client for OTR reject tests.
     protected FixTestClient orderEntryClient;
 
     /// The shared market data FIX test client for OTR reject tests.
     protected MarketDataTestClient marketDataClient;
+
+    /// T-0131 — Artio sibling of [#orderEntryClient]. Identity
+    /// `ARTIOOTRCLIENT1/OTRMARKET`.
+    protected ArtioFixTestClient artioOrderEntryClient;
+
+    /// T-0131 — Artio sibling of [#marketDataClient]. Identity
+    /// `ARTIOMDOTRCLIENT1/OTRMARKET`.
+    protected ArtioMarketDataTestClient artioMarketDataClient;
+
+    @Autowired(required = false)
+    private @Nullable ArtioMarketAcceptor artioMarketAcceptor;
+
+    @Autowired(required = false)
+    private @Nullable MediaDriver autowiredMediaDriver;
+
+    private final CopyOnWriteArrayList<ArtioFixTestClient> additionalArtioClients =
+            new CopyOnWriteArrayList<>();
 
     /// Creates an OtrRejectTopologyASystemTest.
     protected OtrRejectTopologyASystemTest() {}
@@ -69,10 +93,13 @@ public abstract class OtrRejectTopologyASystemTest {
     private static final class SharedClients {
         static volatile @Nullable FixTestClient orderEntryClient;
         static volatile @Nullable MarketDataTestClient marketDataClient;
-        static volatile boolean initialized = false;
+        static volatile @Nullable ArtioFixTestClient artioOrderEntryClient;
+        static volatile @Nullable ArtioMarketDataTestClient artioMarketDataClient;
+        static volatile boolean initialized;
 
         static synchronized void ensureStarted(final Environment env,
-                final com.soliscode.market.session.MarketStateManager marketStateManager) {
+                final com.soliscode.market.session.MarketStateManager marketStateManager,
+                final MediaDriver mediaDriver) {
             if (initialized) {
                 return;
             }
@@ -91,6 +118,21 @@ public abstract class OtrRejectTopologyASystemTest {
                     "MDOTRCLIENT1", "OTRMARKET");
             marketDataClient.start();
 
+            ArtioFixTestClient artioOe = new ArtioFixTestClient(
+                    "localhost", oePort, "ARTIOOTRCLIENT1", "OTRMARKET",
+                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            artioOe.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+            artioOe.start();
+            artioOrderEntryClient = artioOe;
+
+            ArtioMarketDataTestClient artioMd = new ArtioMarketDataTestClient(
+                    "localhost", mdPort, "ARTIOMDOTRCLIENT1", "OTRMARKET",
+                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            artioMd.start();
+            artioMarketDataClient = artioMd;
+
             initialized = true;
         }
     }
@@ -105,17 +147,22 @@ public abstract class OtrRejectTopologyASystemTest {
     void ensureClients(
             final @Autowired Environment env,
             final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
+            final @Autowired MediaDriver mediaDriver,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
-        SharedClients.ensureStarted(env, marketStateManager);
+        SharedClients.ensureStarted(env, marketStateManager, mediaDriver);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
+        this.artioOrderEntryClient = Objects.requireNonNull(SharedClients.artioOrderEntryClient);
+        this.artioMarketDataClient = Objects.requireNonNull(SharedClients.artioMarketDataClient);
 
         if (testResetService != null) {
             testResetService.resetAll();
         }
         orderEntryClient.clearCaptured();
         marketDataClient.clearCaptured();
+        artioOrderEntryClient.clearCaptured();
+        artioMarketDataClient.clearCaptured();
     }
 
     /// Creates an additional order entry client for multi-session OTR tests.
@@ -128,5 +175,51 @@ public abstract class OtrRejectTopologyASystemTest {
                 senderCompId, "OTRMARKET");
         client.start();
         return client;
+    }
+
+    /// T-0131 — Artio sibling of [#additionalOrderEntryClient].
+    protected ArtioFixTestClient additionalArtioOrderEntryClient(final String senderCompId) {
+        MediaDriver driver = Objects.requireNonNull(autowiredMediaDriver,
+                "MediaDriver must be available; market.artio.enabled=true required");
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", SharedPorts.oePort(), senderCompId, "OTRMARKET",
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                driver.aeronDirectoryName());
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+        client.start();
+        waitForVenueSessionRegistered("OTRMARKET", senderCompId);
+        additionalArtioClients.add(client);
+        return client;
+    }
+
+    @AfterEach
+    void stopAdditionalArtioClients() {
+        for (ArtioFixTestClient client : additionalArtioClients) {
+            try {
+                client.stop();
+            } catch (RuntimeException e) {
+                // Best-effort teardown.
+            }
+        }
+        additionalArtioClients.clear();
+    }
+
+    private void waitForVenueSessionRegistered(final String senderCompId, final String targetCompId) {
+        if (artioMarketAcceptor == null) {
+            return;
+        }
+        Duration timeout = Duration.ofSeconds(5);
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (artioMarketAcceptor.isSessionRegistered(senderCompId, targetCompId)) {
+                return;
+            }
+            try {
+                Thread.sleep(5L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 }

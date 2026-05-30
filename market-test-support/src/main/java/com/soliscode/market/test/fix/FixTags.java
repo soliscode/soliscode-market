@@ -22,6 +22,7 @@ public final class FixTags {
     public static final int CL_ORD_ID                = 11;
     public static final int CUM_QTY                  = 14;
     public static final int EXEC_INST                = 18;
+    public static final int EXEC_REF_ID              = 19;
     public static final int EXEC_TYPE                = 150;
     public static final int HANDL_INST               = 21;
     public static final int LAST_PX                  = 31;
@@ -44,16 +45,20 @@ public final class FixTags {
     public static final int ORD_REJ_REASON           = 103;
     public static final int ORD_STATUS               = 39;
     public static final int ORIG_CL_ORD_ID           = 41;
+    public static final int PEG_LIMIT_PRICE          = 1096;
+    public static final int PEG_PRICE_TYPE           = 1094;
     public static final int QUOTE_ID                 = 117;
     public static final int QUOTE_REQ_ID             = 131;
     public static final int QUOTE_STATUS             = 297;
     public static final int REF_MSG_TYPE             = 372;
     public static final int RPT_SEQ                  = 83;
+    public static final int SECURITY_TRADING_STATUS  = 326;
     public static final int SYMBOL                   = 55;
     public static final int TEST_REQ_ID              = 112;
     public static final int TEXT                     = 58;
     public static final int TIME_IN_FORCE            = 59;
     public static final int TOTAL_AFFECTED_ORDERS    = 533;
+    public static final int TRADE_REPORT_ID          = 571;
 
     private FixTags() { }
 }

@@ -8,12 +8,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
-import quickfix.field.MDReqRejReason;
-import quickfix.field.MsgType;
-import quickfix.field.Text;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,6 +28,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// matching engine's book but does NOT emit relay frames, so the relay's
 /// `DepthCacheStore` retains entries from previous test methods. Using a
 /// fresh instrument per test ensures each method sees a clean relay cache.
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCMarketDataLifecycleSystemTest extends TopologyCRelaySystemTest {
 
@@ -54,22 +53,22 @@ class TopologyCMarketDataLifecycleSystemTest extends TopologyCRelaySystemTest {
     @Test
     void subscribe_receivesInitialSnapshotImmediately() {
         // Subscribe first; consume the empty-book baseline 35=W.
-        marketDataClient.subscribeIncremental("NVDA");
-        marketDataClient.awaitSnapshot("NVDA", TIMEOUT);
+        artioMarketDataClient.subscribeIncremental("NVDA");
+        artioMarketDataClient.awaitSnapshot("NVDA", TIMEOUT);
 
         String orderId = uid();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("NVDA").side('1').orderType('2')
                 .quantity("75").price("96").build());
-        orderEntryClient.awaitExecReport(orderId, TIMEOUT);
-        marketDataClient.awaitIncremental("NVDA", TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        artioMarketDataClient.awaitIncremental("NVDA", TIMEOUT);
 
         // Delta is now applied to the relay's DepthCacheStore.
         // Re-subscribe to receive a fresh snapshot reflecting the bid.
-        marketDataClient.unsubscribe("NVDA");
-        marketDataClient.clearCaptured();
-        marketDataClient.subscribeIncremental("NVDA");
-        Message snapshot = marketDataClient.awaitSnapshot("NVDA", TIMEOUT);
+        artioMarketDataClient.unsubscribe("NVDA");
+        artioMarketDataClient.clearCaptured();
+        artioMarketDataClient.subscribeIncremental("NVDA");
+        FixView snapshot = artioMarketDataClient.awaitSnapshot("NVDA", TIMEOUT);
         assertThatSnapshot(snapshot)
                 .hasSymbol("NVDA")
                 .hasBidLevels(1)
@@ -84,30 +83,30 @@ class TopologyCMarketDataLifecycleSystemTest extends TopologyCRelaySystemTest {
     /// Uses INTC (unique to this test method — clean relay cache guaranteed).
     @Test
     void unsubscribe_stopsFurtherSnapshots() {
-        marketDataClient.subscribeIncremental("INTC");
-        marketDataClient.awaitSnapshot("INTC", TIMEOUT); // drain initial baseline
+        artioMarketDataClient.subscribeIncremental("INTC");
+        artioMarketDataClient.awaitSnapshot("INTC", TIMEOUT); // drain initial baseline
 
         // Trigger one incremental update.
         String firstOrder = uid();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(firstOrder).symbol("INTC").side('1').orderType('2')
                 .quantity("100").price("99").build());
-        orderEntryClient.awaitExecReport(firstOrder, TIMEOUT);
-        marketDataClient.awaitIncremental("INTC", TIMEOUT); // consume the 35=X
+        artioOrderEntryClient.awaitExecReport(firstOrder, TIMEOUT);
+        artioMarketDataClient.awaitIncremental("INTC", TIMEOUT); // consume the 35=X
 
         // Unsubscribe and clear captured state.
-        marketDataClient.unsubscribe("INTC");
-        marketDataClient.clearCaptured();
+        artioMarketDataClient.unsubscribe("INTC");
+        artioMarketDataClient.clearCaptured();
 
         // Cause another book change.
         String secondOrder = uid();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(secondOrder).symbol("INTC").side('1').orderType('2')
                 .quantity("50").price("98").build());
-        orderEntryClient.awaitExecReport(secondOrder, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(secondOrder, TIMEOUT);
 
         // No 35=X should arrive after unsubscribe.
-        marketDataClient.assertNoIncrementalWithin("INTC", Duration.ofMillis(500));
+        artioMarketDataClient.assertNoIncrementalWithin("INTC", Duration.ofMillis(500));
     }
 
     /// Multiple symbols subscribed simultaneously: each subscription is
@@ -117,11 +116,11 @@ class TopologyCMarketDataLifecycleSystemTest extends TopologyCRelaySystemTest {
     /// Uses AMD and META (unique to this test method — clean relay cache guaranteed).
     @Test
     void multipleSymbolsSimultaneous_isolatedStreams() {
-        marketDataClient.subscribeIncremental("AMD");
-        marketDataClient.subscribeIncremental("META");
+        artioMarketDataClient.subscribeIncremental("AMD");
+        artioMarketDataClient.subscribeIncremental("META");
 
-        Message amdSnap = marketDataClient.awaitSnapshot("AMD", TIMEOUT);
-        Message metaSnap = marketDataClient.awaitSnapshot("META", TIMEOUT);
+        FixView amdSnap = artioMarketDataClient.awaitSnapshot("AMD", TIMEOUT);
+        FixView metaSnap = artioMarketDataClient.awaitSnapshot("META", TIMEOUT);
 
         assertThatSnapshot(amdSnap).hasSymbol("AMD");
         assertThatSnapshot(metaSnap).hasSymbol("META");
@@ -131,13 +130,13 @@ class TopologyCMarketDataLifecycleSystemTest extends TopologyCRelaySystemTest {
     /// `MarketDataRequestReject` (35=Y) with `MDReqRejReason=0`.
     @Test
     void subscribeUnknownSymbol_marketDataRequestReject() throws Exception {
-        marketDataClient.subscribeIncremental("ZZZZ");
+        artioMarketDataClient.subscribeIncremental("ZZZZ");
 
-        Message rej = marketDataClient.awaitMarketDataRequestReject(TIMEOUT);
-        assertThat(rej.getHeader().getString(MsgType.FIELD)).isEqualTo("Y");
-        assertThat(rej.getChar(MDReqRejReason.FIELD))
-                .isEqualTo(MDReqRejReason.UNKNOWN_SYMBOL);
-        assertThat(rej.getString(Text.FIELD)).contains("ZZZZ");
+        FixView rej = artioMarketDataClient.awaitMarketDataRequestReject(TIMEOUT);
+        assertThat(rej.getString(FixTags.MSG_TYPE)).isEqualTo("Y");
+        // MDReqRejReason=0 (UNKNOWN_SYMBOL)
+        assertThat(rej.getString(FixTags.MD_REQ_REJ_REASON)).isEqualTo("0");
+        assertThat(rej.getString(FixTags.TEXT)).contains("ZZZZ");
     }
 
     /// Subscribing before any orders exist produces an initial 35=W with
@@ -146,8 +145,8 @@ class TopologyCMarketDataLifecycleSystemTest extends TopologyCRelaySystemTest {
     /// Uses TSLA (unique to this test method — clean relay cache guaranteed).
     @Test
     void emptyBookSnapshotPublished() {
-        marketDataClient.subscribeIncremental("TSLA");
-        Message snap = marketDataClient.awaitSnapshot("TSLA", TIMEOUT);
+        artioMarketDataClient.subscribeIncremental("TSLA");
+        FixView snap = artioMarketDataClient.awaitSnapshot("TSLA", TIMEOUT);
         assertThatSnapshot(snap).hasSymbol("TSLA").hasEmptyBook();
     }
 
@@ -175,33 +174,33 @@ class TopologyCMarketDataLifecycleSystemTest extends TopologyCRelaySystemTest {
         String id3 = uid();
 
         // Subscribe first; consume the empty-book baseline 35=W.
-        marketDataClient.subscribeIncremental("JPM");
-        marketDataClient.awaitSnapshot("JPM", TIMEOUT);
+        artioMarketDataClient.subscribeIncremental("JPM");
+        artioMarketDataClient.awaitSnapshot("JPM", TIMEOUT);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id1).symbol("JPM").side('1').orderType('2')
                 .quantity("40").price("99").build());
-        orderEntryClient.awaitExecReport(id1, TIMEOUT);
-        marketDataClient.awaitIncremental("JPM", TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(id1, TIMEOUT);
+        artioMarketDataClient.awaitIncremental("JPM", TIMEOUT);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id2).symbol("JPM").side('1').orderType('2')
                 .quantity("60").price("99").build());
-        orderEntryClient.awaitExecReport(id2, TIMEOUT);
-        marketDataClient.awaitIncremental("JPM", TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(id2, TIMEOUT);
+        artioMarketDataClient.awaitIncremental("JPM", TIMEOUT);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id3).symbol("JPM").side('1').orderType('2')
                 .quantity("25").price("99").build());
-        orderEntryClient.awaitExecReport(id3, TIMEOUT);
-        marketDataClient.awaitIncremental("JPM", TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(id3, TIMEOUT);
+        artioMarketDataClient.awaitIncremental("JPM", TIMEOUT);
 
         // All 3 deltas are now applied to the relay's DepthCacheStore.
         // Re-subscribe to receive a fresh snapshot of the aggregated state.
-        marketDataClient.unsubscribe("JPM");
-        marketDataClient.clearCaptured();
-        marketDataClient.subscribeIncremental("JPM");
-        Message snap = marketDataClient.awaitSnapshot("JPM", TIMEOUT);
+        artioMarketDataClient.unsubscribe("JPM");
+        artioMarketDataClient.clearCaptured();
+        artioMarketDataClient.subscribeIncremental("JPM");
+        FixView snap = artioMarketDataClient.awaitSnapshot("JPM", TIMEOUT);
         assertThatSnapshot(snap)
                 .hasSymbol("JPM")
                 .hasBidLevels(1)

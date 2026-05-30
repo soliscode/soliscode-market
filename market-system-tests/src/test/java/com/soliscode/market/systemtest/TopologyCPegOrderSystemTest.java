@@ -9,9 +9,12 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
@@ -24,6 +27,10 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSna
 /// Subsequent book changes (repricing, activation) are verified via order fills
 /// rather than further snapshot/incremental polling, since those changes emit
 /// 35=X which cannot be correlated to a specific book depth assertion.
+///
+/// T-0131 — transport migrated to Artio. PegPriceType (tag 1094) flows
+/// through `ArtioNewOrderSingleBuilder.pegPriceType(int)` (added in the
+/// PegPriceType dictionary extension slice).
 @Tag("system")
 class TopologyCPegOrderSystemTest extends TopologyCRelaySystemTest {
 
@@ -44,21 +51,21 @@ class TopologyCPegOrderSystemTest extends TopologyCRelaySystemTest {
     /// fill: CCLIENT2 aggressive sell 200@100 fills both anchor and peg.
     @Test
     void bidPegAcceptedAndPlacedAtBestBid() throws Exception {
-        var client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String anchorSellId = uniqueId();
         String anchorBuyId = uniqueId();
-        orderEntryClient.send(limitOrder(anchorSellId, '2', "100", "102"));
-        orderEntryClient.send(limitOrder(anchorBuyId, '1', "100", "100"));
-        orderEntryClient.awaitExecReport(anchorSellId, TIMEOUT);
-        orderEntryClient.awaitExecReport(anchorBuyId, TIMEOUT);
+        artioOrderEntryClient.send(limitOrder(anchorSellId, '2', "100", "102"));
+        artioOrderEntryClient.send(limitOrder(anchorBuyId, '1', "100", "100"));
+        artioOrderEntryClient.awaitExecReport(anchorSellId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(anchorBuyId, TIMEOUT);
 
         String pegId = uniqueId();
-        orderEntryClient.send(pegLimitOrder(pegId, '1', "100", "99", 5));
-        Message pegReport = orderEntryClient.awaitExecReport(pegId, TIMEOUT);
+        artioOrderEntryClient.send(pegLimitOrder(pegId, '1', "100", "99", 5));
+        FixView pegReport = artioOrderEntryClient.awaitExecReport(pegId, TIMEOUT);
         assertThat(pegReport).isNew().hasClOrdId(pegId);
         // AC-PEG-43: ExecutionReport echoes PegPriceType tag 1094
-        Assertions.assertThat(pegReport.getString(1094)).isEqualTo("5");
+        Assertions.assertThat(pegReport.getString(FixTags.PEG_PRICE_TYPE)).isEqualTo("5");
 
         // **T-0059**: wait for the primary→relay propagation pipeline
         // to settle before subscribing. The order-entry ER fires once
@@ -74,8 +81,8 @@ class TopologyCPegOrderSystemTest extends TopologyCRelaySystemTest {
         propagationSettle();
 
         // Subscribe after all setup — relay cache snapshot reflects complete state.
-        marketDataClient.subscribeIncremental("AAPL");
-        Message snapshot = marketDataClient.awaitSnapshot("AAPL", TIMEOUT);
+        artioMarketDataClient.subscribeIncremental("AAPL");
+        FixView snapshot = artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT);
         // AC-PEG-01: peg rests at 100 — bid depth shows combined qty
         assertThatSnapshot(snapshot)
                 .hasBidAtPrice(new BigDecimal("100"), new BigDecimal("200"))
@@ -84,7 +91,7 @@ class TopologyCPegOrderSystemTest extends TopologyCRelaySystemTest {
         // Fill-based verification: CCLIENT2 aggressive sell 200@100 fills anchor + peg.
         String aggrSellId = uniqueId();
         client2.send(limitOrder(aggrSellId, '2', "200", "100"));
-        orderEntryClient.awaitExecReportWithType(pegId, 'F', TIMEOUT);
+        artioOrderEntryClient.awaitExecReportWithType(pegId, 'F', TIMEOUT);
     }
 
     // -------------------------------------------------------------------------
@@ -95,27 +102,27 @@ class TopologyCPegOrderSystemTest extends TopologyCRelaySystemTest {
     /// Peg placement verified via relay cache snapshot and fill.
     @Test
     void askPegAcceptedAndPlacedAtBestAsk() throws Exception {
-        var client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String anchorBuyId = uniqueId();
         String anchorSellId = uniqueId();
-        orderEntryClient.send(limitOrder(anchorBuyId, '1', "100", "98"));
-        orderEntryClient.send(limitOrder(anchorSellId, '2', "100", "100"));
-        orderEntryClient.awaitExecReport(anchorBuyId, TIMEOUT);
-        orderEntryClient.awaitExecReport(anchorSellId, TIMEOUT);
+        artioOrderEntryClient.send(limitOrder(anchorBuyId, '1', "100", "98"));
+        artioOrderEntryClient.send(limitOrder(anchorSellId, '2', "100", "100"));
+        artioOrderEntryClient.awaitExecReport(anchorBuyId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(anchorSellId, TIMEOUT);
 
         String pegId = uniqueId();
-        orderEntryClient.send(pegLimitOrder(pegId, '2', "100", "101", 5));
-        Message pegReport = orderEntryClient.awaitExecReport(pegId, TIMEOUT);
+        artioOrderEntryClient.send(pegLimitOrder(pegId, '2', "100", "101", 5));
+        FixView pegReport = artioOrderEntryClient.awaitExecReport(pegId, TIMEOUT);
         assertThat(pegReport).isNew().hasClOrdId(pegId);
         // AC-PEG-41: ASK_PEG echoes as PegPriceType=4 (venue mapping)
-        Assertions.assertThat(pegReport.getString(1094)).isEqualTo("4");
+        Assertions.assertThat(pegReport.getString(FixTags.PEG_PRICE_TYPE)).isEqualTo("4");
 
         // Fill-based verification: CCLIENT2 aggressive buy 200@100 fills anchor + peg.
         // This proves the peg is resting at 100 (the best ask).
         String aggrBuyId = uniqueId();
         client2.send(limitOrder(aggrBuyId, '1', "200", "100"));
-        orderEntryClient.awaitExecReportWithType(pegId, 'F', TIMEOUT);
+        artioOrderEntryClient.awaitExecReportWithType(pegId, 'F', TIMEOUT);
     }
 
     // -------------------------------------------------------------------------
@@ -128,26 +135,26 @@ class TopologyCPegOrderSystemTest extends TopologyCRelaySystemTest {
     /// raise-bid (100@101, first in queue) and the repriced peg (50@101, tail).
     @Test
     void bidPegRepricedWhenBestBidRises() {
-        var client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String anchorSellId = uniqueId();
         String anchorBuyId = uniqueId();
-        orderEntryClient.send(limitOrder(anchorSellId, '2', "100", "105"));
-        orderEntryClient.send(limitOrder(anchorBuyId, '1', "100", "100"));
-        orderEntryClient.awaitExecReport(anchorSellId, TIMEOUT);
-        orderEntryClient.awaitExecReport(anchorBuyId, TIMEOUT);
+        artioOrderEntryClient.send(limitOrder(anchorSellId, '2', "100", "105"));
+        artioOrderEntryClient.send(limitOrder(anchorBuyId, '1', "100", "100"));
+        artioOrderEntryClient.awaitExecReport(anchorSellId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(anchorBuyId, TIMEOUT);
 
         String pegId = uniqueId();
-        orderEntryClient.send(pegLimitOrder(pegId, '1', "50", "99", 5));
-        orderEntryClient.awaitExecReport(pegId, TIMEOUT);
+        artioOrderEntryClient.send(pegLimitOrder(pegId, '1', "50", "99", 5));
+        artioOrderEntryClient.awaitExecReport(pegId, TIMEOUT);
 
         // **T-0059**: wait for primary→relay propagation to settle
         // (see `bidPegAcceptedAndPlacedAtBestBid` for the full rationale).
         propagationSettle();
 
         // Subscribe after anchors + peg — relay cache snapshot shows initial state.
-        marketDataClient.subscribeIncremental("AAPL");
-        Message initial = marketDataClient.awaitSnapshot("AAPL", TIMEOUT);
+        artioMarketDataClient.subscribeIncremental("AAPL");
+        FixView initial = artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT);
         // AC-PEG-03 initial: peg rests at 100 alongside anchor buy (total bid@100=150)
         assertThatSnapshot(initial)
                 .hasBidAtPrice(new BigDecimal("100"), new BigDecimal("150"))
@@ -155,13 +162,13 @@ class TopologyCPegOrderSystemTest extends TopologyCRelaySystemTest {
 
         // Raise best bid to 101 — peg reprices from 100 to 101 (tail of 101 queue).
         String raiseBidId = uniqueId();
-        orderEntryClient.send(limitOrder(raiseBidId, '1', "100", "101"));
-        orderEntryClient.awaitExecReport(raiseBidId, TIMEOUT);
+        artioOrderEntryClient.send(limitOrder(raiseBidId, '1', "100", "101"));
+        artioOrderEntryClient.awaitExecReport(raiseBidId, TIMEOUT);
 
         // AC-PEG-38: peg moved to 101. Sell 150@101: fills raise-bid (100) then peg (50).
         String aggrSellId = uniqueId();
         client2.send(limitOrder(aggrSellId, '2', "150", "101"));
-        orderEntryClient.awaitExecReportWithType(pegId, 'F', TIMEOUT);
+        artioOrderEntryClient.awaitExecReportWithType(pegId, 'F', TIMEOUT);
     }
 
     // -------------------------------------------------------------------------
@@ -173,27 +180,27 @@ class TopologyCPegOrderSystemTest extends TopologyCRelaySystemTest {
     /// Peg placement verified via fill: CCLIENT2 sells 50@101 fills the peg.
     @Test
     void midPegPlacedAtMidpoint() throws Exception {
-        var client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String anchorBuyId = uniqueId();
         String anchorSellId = uniqueId();
-        orderEntryClient.send(limitOrder(anchorBuyId, '1', "100", "100"));
-        orderEntryClient.send(limitOrder(anchorSellId, '2', "100", "102"));
-        orderEntryClient.awaitExecReport(anchorBuyId, TIMEOUT);
-        orderEntryClient.awaitExecReport(anchorSellId, TIMEOUT);
+        artioOrderEntryClient.send(limitOrder(anchorBuyId, '1', "100", "100"));
+        artioOrderEntryClient.send(limitOrder(anchorSellId, '2', "100", "102"));
+        artioOrderEntryClient.awaitExecReport(anchorBuyId, TIMEOUT);
+        artioOrderEntryClient.awaitExecReport(anchorSellId, TIMEOUT);
 
         String pegId = uniqueId();
-        orderEntryClient.send(pegLimitOrder(pegId, '1', "100", "99", 2)); // PegPriceType=2
-        Message report = orderEntryClient.awaitExecReport(pegId, TIMEOUT);
+        artioOrderEntryClient.send(pegLimitOrder(pegId, '1', "100", "99", 2)); // PegPriceType=2
+        FixView report = artioOrderEntryClient.awaitExecReport(pegId, TIMEOUT);
         assertThat(report).isNew().hasClOrdId(pegId);
         // AC-PEG-05: MID_PEG echoes PegPriceType=2
-        Assertions.assertThat(report.getString(1094)).isEqualTo("2");
+        Assertions.assertThat(report.getString(FixTags.PEG_PRICE_TYPE)).isEqualTo("2");
 
         // Fill-based verification: CCLIENT2 aggressive sell 50@101 fills the peg.
         // This proves the peg is resting at 101 (the computed midpoint).
         String aggrSellId = uniqueId();
         client2.send(limitOrder(aggrSellId, '2', "50", "101"));
-        orderEntryClient.awaitExecReportWithType(pegId, 'F', TIMEOUT);
+        artioOrderEntryClient.awaitExecReportWithType(pegId, 'F', TIMEOUT);
     }
 
     // -------------------------------------------------------------------------
@@ -210,50 +217,42 @@ class TopologyCPegOrderSystemTest extends TopologyCRelaySystemTest {
     /// change and emits a full 35=W (previousBidDepth=-1 after reset).
     @Test
     void bidPegDormantActivatesOnFirstBid() {
-        var client2 = additionalOrderEntryClient("CCLIENT2");
-
-        // Subscribe first — relay cache is empty; consume the empty baseline 35=W.
-        marketDataClient.subscribeIncremental("AAPL");
-        marketDataClient.awaitSnapshot("AAPL", TIMEOUT);
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         // No bids — peg goes dormant on submission (no book change emitted).
         String pegId = uniqueId();
-        orderEntryClient.send(pegLimitOrder(pegId, '1', "100", "99", 5));
-        Message pegReport = orderEntryClient.awaitExecReport(pegId, TIMEOUT);
+        artioOrderEntryClient.send(pegLimitOrder(pegId, '1', "100", "99", 5));
+        FixView pegReport = artioOrderEntryClient.awaitExecReport(pegId, TIMEOUT);
         // AC-PEG-23: acknowledged as New even though dormant.
         assertThat(pegReport).isNew().hasClOrdId(pegId);
 
-        // Anchor ask side — first real book change after reset → engine emits 35=W.
+        // Anchor ask side establishes the (0 bids, 1 ask) state.
         String anchorSellId = uniqueId();
-        orderEntryClient.send(limitOrder(anchorSellId, '2', "100", "102"));
-        orderEntryClient.awaitExecReport(anchorSellId, TIMEOUT);
+        artioOrderEntryClient.send(limitOrder(anchorSellId, '2', "100", "102"));
+        artioOrderEntryClient.awaitExecReport(anchorSellId, TIMEOUT);
 
-        // AC-PEG-23: dormant peg is NOT on the bid side.
-        // **T-0064**: combined fix — `propagationSettle()` gives the
-        // primary→relay pipeline (`BookChangeConsumer` → Aeron →
-        // relay's `RelayFrameDispatcher` → `DepthCacheStore`) a
-        // head-start before the polling window opens, then a 15 s
-        // polling budget. Under fork CPU contention the post-anchor
-        // `(0 bids, 1 ask)` snapshot occasionally arrives close to
-        // the original 5 s deadline; the previous T-0063 follow-up
-        // (10 s budget alone) still flaked at ~1/10. The pre-poll
-        // settle moves the deadline window past the typical
-        // propagation tail.
+        // **T-0059** / **T-0131**: wait for primary→relay propagation, then
+        // subscribe AFTER all the setup is done. The initial baseline 35=W
+        // carried by the subscribe reflects the post-setup book state, so
+        // `awaitSnapshotWith(0, 1)` matches against that baseline rather
+        // than relying on a subsequent book change to emit another 35=W.
         propagationSettle();
-        Message noBidSnapshot = marketDataClient.awaitSnapshotWith("AAPL", 0, 1,
+        artioMarketDataClient.subscribe("AAPL");
+        FixView noBidSnapshot = artioMarketDataClient.awaitSnapshotWith("AAPL", 0, 1,
                 Duration.ofSeconds(15));
+        // AC-PEG-23: dormant peg is NOT on the bid side.
         assertThatSnapshot(noBidSnapshot).hasBidLevels(0).hasAskLevels(1);
 
         // Trigger activation: first bid at 100 → peg activates and joins bid@100.
         String triggerBuyId = uniqueId();
-        orderEntryClient.send(limitOrder(triggerBuyId, '1', "100", "100"));
-        orderEntryClient.awaitExecReport(triggerBuyId, TIMEOUT);
+        artioOrderEntryClient.send(limitOrder(triggerBuyId, '1', "100", "100"));
+        artioOrderEntryClient.awaitExecReport(triggerBuyId, TIMEOUT);
 
         // Fill-based verification: CCLIENT2 sell 200@100 fills trigger buy + peg.
         String aggrSellId = uniqueId();
         client2.send(limitOrder(aggrSellId, '2', "200", "100"));
-        orderEntryClient.awaitExecReportWithType(triggerBuyId, 'F', TIMEOUT);
-        orderEntryClient.awaitExecReportWithType(pegId, 'F', TIMEOUT);
+        artioOrderEntryClient.awaitExecReportWithType(triggerBuyId, 'F', TIMEOUT);
+        artioOrderEntryClient.awaitExecReportWithType(pegId, 'F', TIMEOUT);
     }
 
     // -------------------------------------------------------------------------
@@ -265,17 +264,17 @@ class TopologyCPegOrderSystemTest extends TopologyCRelaySystemTest {
     @Test
     void bidPegFillsWhenAggressorCrossesEffectivePrice() {
         String anchorBuyId = uniqueId();
-        orderEntryClient.send(limitOrder(anchorBuyId, '1', "100", "100"));
-        orderEntryClient.awaitExecReport(anchorBuyId, TIMEOUT);
+        artioOrderEntryClient.send(limitOrder(anchorBuyId, '1', "100", "100"));
+        artioOrderEntryClient.awaitExecReport(anchorBuyId, TIMEOUT);
 
         String pegId = uniqueId();
-        orderEntryClient.send(pegLimitOrder(pegId, '1', "100", "99", 5));
-        orderEntryClient.awaitExecReport(pegId, TIMEOUT);
+        artioOrderEntryClient.send(pegLimitOrder(pegId, '1', "100", "99", 5));
+        artioOrderEntryClient.awaitExecReport(pegId, TIMEOUT);
 
         String aggrSellId = uniqueId();
-        orderEntryClient.send(limitOrder(aggrSellId, '2', "250", "100"));
+        artioOrderEntryClient.send(limitOrder(aggrSellId, '2', "250", "100"));
 
-        Message pegFill = orderEntryClient.awaitExecReportWithType(pegId, 'F', TIMEOUT);
+        FixView pegFill = artioOrderEntryClient.awaitExecReportWithType(pegId, 'F', TIMEOUT);
         assertThat(pegFill).hasLeavesQty(BigDecimal.ZERO);
     }
 
@@ -283,8 +282,8 @@ class TopologyCPegOrderSystemTest extends TopologyCRelaySystemTest {
     // Helpers
     // -------------------------------------------------------------------------
 
-    private static Message limitOrder(final String clOrdId, final char side, final String qty, final String price) {
-        return NewOrderSingleBuilder.create()
+    private static Encoder limitOrder(final String clOrdId, final char side, final String qty, final String price) {
+        return ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId)
                 .symbol("AAPL")
                 .side(side)
@@ -294,18 +293,17 @@ class TopologyCPegOrderSystemTest extends TopologyCRelaySystemTest {
                 .build();
     }
 
-    private static Message pegLimitOrder(final String clOrdId, final char side, final String qty, final String price,
+    private static Encoder pegLimitOrder(final String clOrdId, final char side, final String qty, final String price,
                                           final int pegPriceType) {
-        Message nos = NewOrderSingleBuilder.create()
+        return ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId)
                 .symbol("AAPL")
                 .side(side)
                 .orderType('2')
                 .quantity(qty)
                 .price(price)
+                .pegPriceType(pegPriceType)
                 .build();
-        nos.setInt(1094, pegPriceType);
-        return nos;
     }
 
     private static String uniqueId() {

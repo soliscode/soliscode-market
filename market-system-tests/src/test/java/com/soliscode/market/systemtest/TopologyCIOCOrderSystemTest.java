@@ -8,10 +8,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -20,14 +21,14 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// Covers ST-031 through ST-035: IOC partial fill with residual cancel,
 /// IOC on empty book, IOC full fill, IOC sweeping multiple levels,
 /// and residual cancel carrying correct CumQty.
+///
+/// T-0131 — transport migrated to Artio.
 class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
-    private FixTestClient client2;
-
-    // @BeforeEach + @AfterEach removed for T-0015 phase 2 — TopologyCRelaySystemTest
-    // base class clears captured messages and manages additional-client lifecycle
+    // No per-test @BeforeEach / @AfterEach — TopologyCRelaySystemTest base
+    // class clears captured messages and manages additional-client lifecycle
     // via the JVM-shared cache.
 
     /// ST-031: IOC buy partially fills against resting sell, residual is cancelled.
@@ -38,7 +39,7 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
     void iocFillsAvailableCancelsResidue() {
         // CLIENT1: place resting sell 50@100
         String sellId = UUID.randomUUID().toString().substring(0, 8);
-        Message sellOrder = NewOrderSingleBuilder.create()
+        Encoder sellOrder = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("AMD")
                 .side('2')
@@ -47,14 +48,14 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(sellOrder);
-        Message sellAck = orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        artioOrderEntryClient.send(sellOrder);
+        FixView sellAck = artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
         assertThat(sellAck).isNew();
 
         // CLIENT2: IOC buy 100@100
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         String buyId = UUID.randomUUID().toString().substring(0, 8);
-        Message iocBuy = NewOrderSingleBuilder.create()
+        Encoder iocBuy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("AMD")
                 .side('1')
@@ -65,7 +66,7 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
                 .build();
 
         client2.send(iocBuy);
-        List<Message> reports = client2.awaitReports(buyId, 3, TIMEOUT);
+        List<FixView> reports = client2.awaitReports(buyId, 3, TIMEOUT);
 
         // First report: new ack (index 0), skip it
         // Second report: partial fill
@@ -88,7 +89,7 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
     void iocNoLiquidityFullyCancelled() {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        Message iocBuy = NewOrderSingleBuilder.create()
+        Encoder iocBuy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId)
                 .symbol("AMD")
                 .side('1')
@@ -98,8 +99,8 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
                 .timeInForce('3')
                 .build();
 
-        orderEntryClient.send(iocBuy);
-        Message report = orderEntryClient.awaitExecReportWithType(clOrdId, '4', TIMEOUT);
+        artioOrderEntryClient.send(iocBuy);
+        FixView report = artioOrderEntryClient.awaitExecReportWithType(clOrdId, '4', TIMEOUT);
 
         assertThat(report)
                 .isCancelled()
@@ -114,7 +115,7 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
     void iocFullFillNoResidualCancel() {
         // CLIENT1: resting sell 100@100
         String sellId = UUID.randomUUID().toString().substring(0, 8);
-        Message sellOrder = NewOrderSingleBuilder.create()
+        Encoder sellOrder = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("AMD")
                 .side('2')
@@ -123,14 +124,14 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(sellOrder);
-        Message sellAck = orderEntryClient.awaitExecReport(sellId, TIMEOUT);
+        artioOrderEntryClient.send(sellOrder);
+        FixView sellAck = artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
         assertThat(sellAck).isNew();
 
         // CLIENT2: IOC buy 100@100
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         String buyId = UUID.randomUUID().toString().substring(0, 8);
-        Message iocBuy = NewOrderSingleBuilder.create()
+        Encoder iocBuy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("AMD")
                 .side('1')
@@ -141,7 +142,7 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
                 .build();
 
         client2.send(iocBuy);
-        Message report = client2.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView report = client2.awaitExecReportWithType(buyId, 'F', TIMEOUT);
 
         assertThat(report)
                 .hasExecType('F')
@@ -160,7 +161,7 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
     void iocSweepsMultipleLevels() {
         // Resting sell 50@99
         String sell1Id = UUID.randomUUID().toString().substring(0, 8);
-        Message sell1 = NewOrderSingleBuilder.create()
+        Encoder sell1 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sell1Id)
                 .symbol("AMD")
                 .side('2')
@@ -169,12 +170,12 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("99")
                 .build();
 
-        orderEntryClient.send(sell1);
-        assertThat(orderEntryClient.awaitExecReport(sell1Id, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(sell1);
+        assertThat(artioOrderEntryClient.awaitExecReport(sell1Id, TIMEOUT)).isNew();
 
         // Resting sell 50@100
         String sell2Id = UUID.randomUUID().toString().substring(0, 8);
-        Message sell2 = NewOrderSingleBuilder.create()
+        Encoder sell2 = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sell2Id)
                 .symbol("AMD")
                 .side('2')
@@ -183,13 +184,13 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(sell2);
-        assertThat(orderEntryClient.awaitExecReport(sell2Id, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(sell2);
+        assertThat(artioOrderEntryClient.awaitExecReport(sell2Id, TIMEOUT)).isNew();
 
         // CLIENT2: IOC buy 100@100 sweeps both levels
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         String buyId = UUID.randomUUID().toString().substring(0, 8);
-        Message iocBuy = NewOrderSingleBuilder.create()
+        Encoder iocBuy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("AMD")
                 .side('1')
@@ -200,7 +201,7 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
                 .build();
 
         client2.send(iocBuy);
-        List<Message> reports = client2.awaitReports(buyId, 3, TIMEOUT);
+        List<FixView> reports = client2.awaitReports(buyId, 3, TIMEOUT);
 
         // First report: new ack (index 0), skip it
         // Second report: fill at better price (99)
@@ -227,7 +228,7 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
     void iocResidualCancelCarriesCumQty() {
         // Resting sell 30@100
         String sellId = UUID.randomUUID().toString().substring(0, 8);
-        Message sellOrder = NewOrderSingleBuilder.create()
+        Encoder sellOrder = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol("AMD")
                 .side('2')
@@ -236,13 +237,13 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
                 .price("100")
                 .build();
 
-        orderEntryClient.send(sellOrder);
-        assertThat(orderEntryClient.awaitExecReport(sellId, TIMEOUT)).isNew();
+        artioOrderEntryClient.send(sellOrder);
+        assertThat(artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT)).isNew();
 
         // CLIENT2: IOC buy 100@100
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
         String buyId = UUID.randomUUID().toString().substring(0, 8);
-        Message iocBuy = NewOrderSingleBuilder.create()
+        Encoder iocBuy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol("AMD")
                 .side('1')
@@ -253,7 +254,7 @@ class TopologyCIOCOrderSystemTest extends TopologyCRelaySystemTest {
                 .build();
 
         client2.send(iocBuy);
-        List<Message> reports = client2.awaitReports(buyId, 3, TIMEOUT);
+        List<FixView> reports = client2.awaitReports(buyId, 3, TIMEOUT);
 
         // First report: new ack (index 0), skip it
         // Second report: fill

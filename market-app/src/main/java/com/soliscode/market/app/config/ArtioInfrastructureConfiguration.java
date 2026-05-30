@@ -108,10 +108,26 @@ public class ArtioInfrastructureConfiguration {
         final Path logDir = defaultLogFileDir();
         logDir.toFile().mkdirs();
 
+        // T-0131: Artio engines collide on the default `monitoring`
+        // filename when multiple engines run in one JVM (e.g. TopologyC
+        // primary + relay, where the primary's session-layer engine and
+        // the relay's MD engine both boot in the same fork) or when
+        // multiple test forks run in parallel and the default path is
+        // shared. `SessionArtioLibraryConfiguration` already sets a
+        // unique monitoring file for the session-layer engines; mirror
+        // that here so the MD engine doesn't fail with
+        // `Failed to instantiate FixEngine: /T/fix-engine/monitoring`
+        // under fork parallelism.
+        final String monitoringFile = new File(
+                System.getProperty("java.io.tmpdir", "/tmp"),
+                "artio-engine-md-" + UUID.randomUUID() + "-monitoring")
+                .getAbsolutePath();
+
         EngineConfiguration cfg = new EngineConfiguration()
                 .libraryAeronChannel("aeron:ipc")
                 .logFileDir(logDir.toString())
                 .deleteLogFileDirOnStart(true)
+                .monitoringFile(monitoringFile)
                 // T-0120 ships the in-memory persistence mode per Q2 in
                 // ADR 032 — Aeron Archive is deferred to T-0123 along with
                 // warm-standby work. Disabling inbound/outbound message

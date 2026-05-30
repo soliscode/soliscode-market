@@ -21,11 +21,15 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.session.MarketStateManager;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
-import quickfix.Message;
+import io.aeron.driver.MediaDriver;
+import io.aeron.driver.ThreadingMode;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -42,15 +46,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// senderCompID-keyed `OrderContextStore` lookup resolves ownership
 /// across the new sessionId).
 ///
-/// Uses the dedicated `staged-restart-test` profile (`SAMARKET` /
-/// `SACLIENT1`) which enables `market.matching.auction.entry-policy=STAGED`
-/// alongside Chronicle-Queue persistence.
+/// Uses the `restart-test` profile with the
+/// `market.matching.auction.entry-policy=STAGED` CLI override.
+///
+/// T-0131 — transport migrated to Artio. The test method owns the
+/// Aeron `MediaDriver`; both Spring contexts share it via
+/// `--market.artio.external-driver=true
+/// --market.artio.aeron-directory=<dir>`.
 @Tag("system")
 class TopologyCStagedAuctionRecoverySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(40);
     private static final String ACCEPTOR_COMP_ID = "RCMARKET";
-    private static final String CLIENT_COMP_ID = "RCCLIENT1";
+    private static final String CLIENT_COMP_ID = "ARTIORCCLIENT1";
     private static final int AAPL = 1;
 
     /// Submits a STAGED MOC during CONTINUOUS in context 1 — accepted
@@ -79,67 +87,70 @@ class TopologyCStagedAuctionRecoverySystemTest {
 
         String mocClOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        // ---- Context 1: stage a MOC during CONTINUOUS ----
-        int oePort1 = findFreePort();
-        int mdPort1 = findFreePort();
-        ConfigurableApplicationContext ctx1 = startContext(
-                oePort1, mdPort1, commandLogPath, eventLogPath, snapshotPath);
-        FixTestClient client1 = null;
+        MediaDriver mediaDriver = launchMediaDriver("sa-staged-cancel");
         try {
-            ctx1.getBean(MarketStateManager.class).open();
-            // The persistence-restart profile boots instruments in their
-            // matching-engine default state (CONTINUOUS in this build).
-            client1 = startClient(oePort1);
+            String aeronDir = mediaDriver.aeronDirectoryName();
 
-            Message moc = NewOrderSingleBuilder.create()
-                    .clOrdId(mocClOrdId).symbol("AAPL").side('2')
-                    .orderType('1').quantity("100").build();
-            moc.setInt(quickfix.field.TimeInForce.FIELD, 5); // CLO
-            client1.send(moc);
-            Message ack = client1.awaitExecReport(mocClOrdId, TIMEOUT);
-            assertThat(execType(ack))
-                    .as("STAGED MOC accepted into AuctionPendingQueue during CONTINUOUS")
-                    .isEqualTo('0');
-        } finally {
-            if (client1 != null) {
-                client1.stop();
+            // ---- Context 1: stage a MOC during CONTINUOUS ----
+            int oePort1 = findFreePort();
+            int mdPort1 = findFreePort();
+            ConfigurableApplicationContext ctx1 = startContext(
+                    oePort1, mdPort1, aeronDir,
+                    commandLogPath, eventLogPath, snapshotPath);
+            ArtioFixTestClient client1 = null;
+            try {
+                ctx1.getBean(MarketStateManager.class).open();
+                client1 = startClient(oePort1, aeronDir);
+
+                Encoder moc = ArtioNewOrderSingleBuilder.create()
+                        .clOrdId(mocClOrdId).symbol("AAPL").side('2')
+                        .orderType('1').quantity("100")
+                        .timeInForce('5') // CLO
+                        .build();
+                client1.send(moc);
+                FixView ack = client1.awaitExecReport(mocClOrdId, TIMEOUT);
+                assertThat(execType(ack))
+                        .as("STAGED MOC accepted into AuctionPendingQueue during CONTINUOUS")
+                        .isEqualTo('0');
+            } finally {
+                if (client1 != null) {
+                    client1.stop();
+                }
+                ctx1.close();
             }
-            ctx1.close();
-        }
 
-        LockSupport.parkNanos(500_000_000L);
+            LockSupport.parkNanos(500_000_000L);
 
-        // ---- Context 2: cancel via the original ClOrdID + a fresh sessionId ----
-        int oePort2 = findFreePort();
-        int mdPort2 = findFreePort();
-        ConfigurableApplicationContext ctx2 = startContext(
-                oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
-        FixTestClient client2 = null;
-        try {
-            ctx2.getBean(MarketStateManager.class).open();
-            client2 = startClient(oePort2);
+            // ---- Context 2: cancel via the original ClOrdID + a fresh sessionId ----
+            int oePort2 = findFreePort();
+            int mdPort2 = findFreePort();
+            ConfigurableApplicationContext ctx2 = startContext(
+                    oePort2, mdPort2, aeronDir,
+                    commandLogPath, eventLogPath, snapshotPath);
+            ArtioFixTestClient client2 = null;
+            try {
+                ctx2.getBean(MarketStateManager.class).open();
+                client2 = startClient(oePort2, aeronDir);
 
-            String cancelClOrdId = UUID.randomUUID().toString().substring(0, 8);
-            client2.send(OrderCancelRequestBuilder.create()
-                    .origClOrdId(mocClOrdId).clOrdId(cancelClOrdId)
-                    .symbol("AAPL").side('2').build());
+                String cancelClOrdId = UUID.randomUUID().toString().substring(0, 8);
+                client2.send(ArtioOrderCancelRequestBuilder.create()
+                        .origClOrdId(mocClOrdId).clOrdId(cancelClOrdId)
+                        .symbol("AAPL").side('2').build());
 
-            // Post-ADR-020 behaviour: cross-process cancel-by-ClOrdID
-            // succeeds end-to-end. The MOC is removed from the
-            // recovered `AuctionPendingQueue` and the cancel ER
-            // (ExecType=4 Canceled) reaches the reconnected client
-            // via the `SessionResponsePoller` fallback.
-            Message canceled = client2.awaitExecReportWithType(cancelClOrdId, '4', TIMEOUT);
-            assertThat(execType(canceled))
-                    .as("cross-process cancel-by-ClOrdID resolves via senderCompID + "
-                            + "AuctionPendingQueue recovery (ADR 020); ER reaches the "
-                            + "reconnected client via the SessionResponsePoller fallback.")
-                    .isEqualTo('4');
-        } finally {
-            if (client2 != null) {
-                client2.stop();
+                FixView canceled = client2.awaitExecReportWithType(cancelClOrdId, '4', TIMEOUT);
+                assertThat(execType(canceled))
+                        .as("cross-process cancel-by-ClOrdID resolves via senderCompID + "
+                                + "AuctionPendingQueue recovery (ADR 020); ER reaches the "
+                                + "reconnected client via the SessionResponsePoller fallback.")
+                        .isEqualTo('4');
+            } finally {
+                if (client2 != null) {
+                    client2.stop();
+                }
+                ctx2.close();
             }
-            ctx2.close();
+        } finally {
+            mediaDriver.close();
         }
     }
 
@@ -147,21 +158,7 @@ class TopologyCStagedAuctionRecoverySystemTest {
     /// context 2 stages counter-side liquidity and drives the closing
     /// auction. The recovered STAGED MOC drains into the book at the
     /// PRE_CLOSE transition (matching-layer rail) and crosses with
-    /// the LIMIT buy at uncross. Asserts both fill ERs:
-    ///
-    /// 1. The LIMIT buy (submitted in context 2) receives
-    ///    `ExecType=Trade` — proving the recovered staged MOC drained
-    ///    from queue and crossed at uncross (ADR 020 / T-0056).
-    /// 2. The MOC owner — same `senderCompID` reconnected on a fresh
-    ///    `sessionId` in context 2 — receives `ExecType=Trade` for
-    ///    `mocClOrdId`. This requires (a) ADR 020's senderCompID
-    ///    fallback in `SessionResponsePoller` to route the matching
-    ///    event to the reconnected client and (b) ADR 022 / T-0057's
-    ///    `OrderIdAllocator` to ensure the MOC's `orderId` does not
-    ///    collide with any context-2 fresh-allocated order, so the
-    ///    `OrderContextStore.findByOrderId(...)` lookup resolves to
-    ///    the MOC's context (carrying `mocClOrdId`) rather than to a
-    ///    coincidentally-id'd fresh order.
+    /// the LIMIT buy at uncross.
     @Test
     void should_drainStagedMoc_atPreCloseTransition_afterRecovery() throws Exception {
         Path dir = Files.createTempDirectory("sa-staged-fill-");
@@ -171,92 +168,96 @@ class TopologyCStagedAuctionRecoverySystemTest {
 
         String mocClOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        // ---- Context 1: stage a MOC ----
-        int oePort1 = findFreePort();
-        int mdPort1 = findFreePort();
-        ConfigurableApplicationContext ctx1 = startContext(
-                oePort1, mdPort1, commandLogPath, eventLogPath, snapshotPath);
-        FixTestClient client1 = null;
+        MediaDriver mediaDriver = launchMediaDriver("sa-staged-fill");
         try {
-            ctx1.getBean(MarketStateManager.class).open();
-            client1 = startClient(oePort1);
+            String aeronDir = mediaDriver.aeronDirectoryName();
 
-            Message moc = NewOrderSingleBuilder.create()
-                    .clOrdId(mocClOrdId).symbol("AAPL").side('2')
-                    .orderType('1').quantity("100").build();
-            moc.setInt(quickfix.field.TimeInForce.FIELD, 5); // CLO
-            client1.send(moc);
-            Message ack = client1.awaitExecReport(mocClOrdId, TIMEOUT);
-            assertThat(execType(ack)).isEqualTo('0');
-        } finally {
-            if (client1 != null) {
-                client1.stop();
+            // ---- Context 1: stage a MOC ----
+            int oePort1 = findFreePort();
+            int mdPort1 = findFreePort();
+            ConfigurableApplicationContext ctx1 = startContext(
+                    oePort1, mdPort1, aeronDir,
+                    commandLogPath, eventLogPath, snapshotPath);
+            ArtioFixTestClient client1 = null;
+            try {
+                ctx1.getBean(MarketStateManager.class).open();
+                client1 = startClient(oePort1, aeronDir);
+
+                Encoder moc = ArtioNewOrderSingleBuilder.create()
+                        .clOrdId(mocClOrdId).symbol("AAPL").side('2')
+                        .orderType('1').quantity("100")
+                        .timeInForce('5') // CLO
+                        .build();
+                client1.send(moc);
+                FixView ack = client1.awaitExecReport(mocClOrdId, TIMEOUT);
+                assertThat(execType(ack)).isEqualTo('0');
+            } finally {
+                if (client1 != null) {
+                    client1.stop();
+                }
+                ctx1.close();
             }
-            ctx1.close();
-        }
 
-        LockSupport.parkNanos(500_000_000L);
+            LockSupport.parkNanos(500_000_000L);
 
-        // ---- Context 2: counter-side liquidity then closing auction ----
-        int oePort2 = findFreePort();
-        int mdPort2 = findFreePort();
-        ConfigurableApplicationContext ctx2 = startContext(
-                oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
-        FixTestClient client2 = null;
-        try {
-            ctx2.getBean(MarketStateManager.class).open();
-            client2 = startClient(oePort2);
+            // ---- Context 2: counter-side liquidity then closing auction ----
+            int oePort2 = findFreePort();
+            int mdPort2 = findFreePort();
+            ConfigurableApplicationContext ctx2 = startContext(
+                    oePort2, mdPort2, aeronDir,
+                    commandLogPath, eventLogPath, snapshotPath);
+            ArtioFixTestClient client2 = null;
+            try {
+                ctx2.getBean(MarketStateManager.class).open();
+                client2 = startClient(oePort2, aeronDir);
 
-            // Counter-side: a LIMIT buy at 100 in CONTINUOUS.
-            String buyClOrdId = UUID.randomUUID().toString().substring(0, 8);
-            client2.send(NewOrderSingleBuilder.create()
-                    .clOrdId(buyClOrdId).symbol("AAPL").side('1')
-                    .orderType('2').quantity("100").price("100").build());
-            client2.awaitExecReport(buyClOrdId, TIMEOUT);
+                // Counter-side: a LIMIT buy at 100 in CONTINUOUS.
+                String buyClOrdId = UUID.randomUUID().toString().substring(0, 8);
+                client2.send(ArtioNewOrderSingleBuilder.create()
+                        .clOrdId(buyClOrdId).symbol("AAPL").side('1')
+                        .orderType('2').quantity("100").price("100").build());
+                client2.awaitExecReport(buyClOrdId, TIMEOUT);
 
-            // Drive CONTINUOUS → PRE_CLOSE (drain) → COLLECTING →
-            // UNCROSSING. The matching-layer drain re-injects the
-            // recovered MOC into the asks book; the counter-side
-            // LIMIT buy crosses at clearing price 100.
-            TradingScheduler scheduler = ctx2.getBean(TradingScheduler.class);
-            scheduler.transition(AAPL, TradingState.PRE_CLOSE,
-                    AuctionSubPhase.NONE);
-            pause(150);
-            scheduler.transition(AAPL, TradingState.CLOSING_AUCTION,
-                    AuctionSubPhase.COLLECTING);
-            pause(150);
-            scheduler.transition(AAPL, TradingState.CLOSING_AUCTION,
-                    AuctionSubPhase.UNCROSSING);
-            pause(500);
+                // Drive CONTINUOUS → PRE_CLOSE (drain) → COLLECTING →
+                // UNCROSSING. The matching-layer drain re-injects the
+                // recovered MOC into the asks book; the counter-side
+                // LIMIT buy crosses at clearing price 100.
+                TradingScheduler scheduler = ctx2.getBean(TradingScheduler.class);
+                scheduler.transition(AAPL, TradingState.PRE_CLOSE,
+                        AuctionSubPhase.NONE);
+                pause(150);
+                scheduler.transition(AAPL, TradingState.CLOSING_AUCTION,
+                        AuctionSubPhase.COLLECTING);
+                pause(150);
+                scheduler.transition(AAPL, TradingState.CLOSING_AUCTION,
+                        AuctionSubPhase.UNCROSSING);
+                pause(500);
 
-            // The contra leg of the cross — the LIMIT buy submitted
-            // in context 2 — receives `ExecType=Trade` proving the
-            // recovered staged MOC drained and crossed at uncross.
-            Message buyFill = client2.awaitExecReportWithType(buyClOrdId, 'F', TIMEOUT);
-            assertThat(execType(buyFill))
-                    .as("LIMIT buy crosses with recovered staged MOC at closing uncross")
-                    .isEqualTo('F');
+                // The contra leg of the cross — the LIMIT buy submitted
+                // in context 2 — receives `ExecType=Trade` proving the
+                // recovered staged MOC drained and crossed at uncross.
+                FixView buyFill = client2.awaitExecReportWithType(buyClOrdId, 'F', TIMEOUT);
+                assertThat(execType(buyFill))
+                        .as("LIMIT buy crosses with recovered staged MOC at closing uncross")
+                        .isEqualTo('F');
 
-            // The MOC owner's own fill ER — `client2` reconnected
-            // under the same `senderCompID` as the original MOC
-            // submitter — must also receive `ExecType=Trade` for
-            // `mocClOrdId`. This is the strengthened assertion
-            // T-0057 / ADR 022 unlocks: with the venue-wide
-            // `OrderIdAllocator` in place, the MOC's `orderId` is
-            // strictly above any context-2 fresh-allocated `orderId`,
-            // so `OrderContextStore.findByOrderId(...)` resolves
-            // unambiguously to the MOC's context and the fill ER
-            // ships with the correct ClOrdID.
-            Message mocFill = client2.awaitExecReportWithType(mocClOrdId, 'F', TIMEOUT);
-            assertThat(execType(mocFill))
-                    .as("recovered MOC fill ER (ExecType=Trade, ClOrdID=mocClOrdId) "
-                            + "reaches the reconnected client (ADR 020 + ADR 022)")
-                    .isEqualTo('F');
-        } finally {
-            if (client2 != null) {
-                client2.stop();
+                // The MOC owner's own fill ER — `client2` reconnected
+                // under the same `senderCompID` as the original MOC
+                // submitter — must also receive `ExecType=Trade` for
+                // `mocClOrdId`.
+                FixView mocFill = client2.awaitExecReportWithType(mocClOrdId, 'F', TIMEOUT);
+                assertThat(execType(mocFill))
+                        .as("recovered MOC fill ER (ExecType=Trade, ClOrdID=mocClOrdId) "
+                                + "reaches the reconnected client (ADR 020 + ADR 022)")
+                        .isEqualTo('F');
+            } finally {
+                if (client2 != null) {
+                    client2.stop();
+                }
+                ctx2.close();
             }
-            ctx2.close();
+        } finally {
+            mediaDriver.close();
         }
     }
 
@@ -264,24 +265,28 @@ class TopologyCStagedAuctionRecoverySystemTest {
     // Helpers
     // -------------------------------------------------------------------------
 
+    private static MediaDriver launchMediaDriver(final String tag) {
+        Path aeronDir = Path.of("/tmp", "aeron-" + tag + "-" + UUID.randomUUID());
+        return MediaDriver.launchEmbedded(
+                new MediaDriver.Context()
+                        .aeronDirectoryName(aeronDir.toString())
+                        .threadingMode(ThreadingMode.SHARED)
+                        .dirDeleteOnStart(true)
+                        .dirDeleteOnShutdown(true));
+    }
+
     private static ConfigurableApplicationContext startContext(
-            final int oePort, final int mdPort,
+            final int oePort, final int mdPort, final String aeronDir,
             final String commandLogPath, final String eventLogPath, final String snapshotPath) {
-        // Reuse `restart-test` profile (which is registered in
-        // `TopologyBCConfiguration` to wire the SOCKET transport and
-        // Chronicle Queue persistence) and override the auction entry
-        // policy to STAGED via CLI args. Authoring a fresh
-        // `staged-restart-test` profile would require updating
-        // `TopologyBCConfiguration`'s `@Profile` list — a heavier
-        // change than the test-time CLI override.
         return new SpringApplicationBuilder(MarketApplication.class)
                 .bannerMode(Banner.Mode.OFF)
                 .profiles("restart-test")
                 .web(WebApplicationType.NONE)
-                .run(toArgs(oePort, mdPort, commandLogPath, eventLogPath, snapshotPath));
+                .run(toArgs(oePort, mdPort, aeronDir,
+                        commandLogPath, eventLogPath, snapshotPath));
     }
 
-    private static String[] toArgs(final int oePort, final int mdPort,
+    private static String[] toArgs(final int oePort, final int mdPort, final String aeronDir,
             final String commandLogPath, final String eventLogPath, final String snapshotPath) {
         return List.of(
                 "--market.order-entry.port=" + oePort,
@@ -290,15 +295,18 @@ class TopologyCStagedAuctionRecoverySystemTest {
                 "--market.persistence.event-log-path=" + eventLogPath,
                 "--market.persistence.snapshot-path=" + snapshotPath,
                 "--market.persistence.enabled=true",
-                "--market.matching.auction.entry-policy=STAGED"
+                "--market.matching.auction.entry-policy=STAGED",
+                "--market.artio.external-driver=true",
+                "--market.artio.aeron-directory=" + aeronDir
         ).toArray(new String[0]);
     }
 
-    private static FixTestClient startClient(final int port) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(
-                        port, CLIENT_COMP_ID, ACCEPTOR_COMP_ID),
-                CLIENT_COMP_ID, ACCEPTOR_COMP_ID);
+    private static ArtioFixTestClient startClient(final int port, final String aeronDir) {
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", port, CLIENT_COMP_ID, ACCEPTOR_COMP_ID,
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                aeronDir);
+        client.libraryStreamIds(13, 14);
         client.start();
         return client;
     }
@@ -311,12 +319,11 @@ class TopologyCStagedAuctionRecoverySystemTest {
         }
     }
 
-    private static char execType(final Message m) {
-        try {
-            return m.getChar(150);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("ExecType missing on " + m, e);
+    private static char execType(final FixView view) {
+        if (!view.isSetField(FixTags.EXEC_TYPE)) {
+            throw new AssertionError("ExecType missing on " + view);
         }
+        return view.getString(FixTags.EXEC_TYPE).charAt(0);
     }
 
     private static void pause(final long ms) {

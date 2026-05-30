@@ -1192,6 +1192,14 @@
     <field name="CoveredOrUncovered" required="N"/>
     <field name="MaxShow" required="N"/>
     <component name="PegInstructions" required="N"/>
+    <!-- T-0131: PegPriceType (1094) and PegLimitPrice (1096) are FIX 5.0
+         fields the venue parses from inbound NewOrderSingle. Adding them
+         as top-level fields on the message exposes typed setters on the
+         generated NewOrderSingleEncoder, matching the ExecutionReport
+         extension in slice 4c2f. The venue's tag scanner (ArtioFixDecoders)
+         reads them by tag number regardless of position. -->
+    <field name="PegPriceType" required="N"/>
+    <field name="PegLimitPrice" required="N"/>
     <component name="DiscretionInstructions" required="N"/>
     <field name="TargetStrategy" required="N"/>
     <field name="TargetStrategyParameters" required="N"/>

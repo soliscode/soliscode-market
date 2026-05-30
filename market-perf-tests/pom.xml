@@ -56,6 +56,19 @@
             <groupId>com.soliscode</groupId>
             <artifactId>market-test-support</artifactId>
         </dependency>
+        <!-- T-0131: market-admin reaches the perf-tests classpath
+             transitively via market-test-support → market-app, but the
+             admin-latency benchmarks (AdminEventLatencyIT,
+             AdminEventLatencyTopologyBIT) import AdminCommandRouter /
+             SimpleAdminCommand directly. Declaring market-admin as an
+             explicit dependency documents the import surface and fixes
+             IDE source-index resolution (IDEs do not follow transitive
+             deps for source jumps). -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-admin</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>

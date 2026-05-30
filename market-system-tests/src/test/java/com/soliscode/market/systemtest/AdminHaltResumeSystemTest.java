@@ -13,10 +13,10 @@ import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,6 +33,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// These tests were deferred by Phase 7.1 because both
 /// `sequencerAdminTransport` and `matchingAdminTransport` were
 /// no-op stubs.
+///
+/// T-0131 wave-3 migration — Admin commands flow via the in-process
+/// `AdminCommandRouter` (unchanged); order entry becomes Artio-native.
 class AdminHaltResumeSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -59,11 +62,11 @@ class AdminHaltResumeSystemTest extends TopologyASystemTest {
     void admin_haltInstrument_blocksFurtherOrders() {
         /// Place a resting buy before halt.
         String restingId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(restingId).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("90").build());
-        Message restAck = orderEntryClient.awaitExecReport(restingId, TIMEOUT);
-        assertThat(getCharField(restAck, 150))
+                .quantity("100").price("90").build(), restingId);
+        FixView restAck = artioOrderEntryClient.awaitExecReport(restingId, TIMEOUT);
+        assertThat(restAck.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType before halt")
                 .isEqualTo('0');
 
@@ -80,24 +83,24 @@ class AdminHaltResumeSystemTest extends TopologyASystemTest {
 
         /// New order should be rejected (instrument halted).
         String rejectedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(rejectedId).symbol("AAPL").side('1').orderType('2')
-                .quantity("50").price("89").build());
-        Message rejected = orderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+                .quantity("50").price("89").build(), rejectedId);
+        FixView rejected = artioOrderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
+        assertThat(rejected.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType while halted")
                 .isEqualTo('8');
-        assertThat(stringField(rejected, 58))
+        assertThat(rejected.isSetField(FixTags.TEXT) ? rejected.getString(FixTags.TEXT) : "")
                 .as("rejection text should mention trading state")
                 .containsIgnoringCase("not available");
 
         /// Cancel of the resting order should still succeed.
         String cancelId = uniqueId();
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .clOrdId(cancelId).origClOrdId(restingId).symbol("AAPL")
-                .side('1').build());
-        Message cancelAck = orderEntryClient.awaitExecReport(cancelId, TIMEOUT);
-        assertThat(getCharField(cancelAck, 150))
+                .side('1').build(), cancelId);
+        FixView cancelAck = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+        assertThat(cancelAck.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType for cancel while halted")
                 .isEqualTo('4');
     }
@@ -115,11 +118,11 @@ class AdminHaltResumeSystemTest extends TopologyASystemTest {
 
         // Confirm halted.
         String haltedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(haltedId).symbol("AAPL").side('1').orderType('2')
-                .quantity("10").price("85").build());
-        Message haltedMsg = orderEntryClient.awaitExecReport(haltedId, TIMEOUT);
-        assertThat(getCharField(haltedMsg, 150))
+                .quantity("10").price("85").build(), haltedId);
+        FixView haltedMsg = artioOrderEntryClient.awaitExecReport(haltedId, TIMEOUT);
+        assertThat(haltedMsg.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType while halted")
                 .isEqualTo('8');
 
@@ -136,11 +139,11 @@ class AdminHaltResumeSystemTest extends TopologyASystemTest {
 
         /// New order should now be accepted.
         String acceptedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(acceptedId).symbol("AAPL").side('1').orderType('2')
-                .quantity("20").price("88").build());
-        Message ack = orderEntryClient.awaitExecReport(acceptedId, TIMEOUT);
-        assertThat(getCharField(ack, 150))
+                .quantity("20").price("88").build(), acceptedId);
+        FixView ack = artioOrderEntryClient.awaitExecReport(acceptedId, TIMEOUT);
+        assertThat(ack.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType after resume")
                 .isEqualTo('0');
     }
@@ -151,21 +154,5 @@ class AdminHaltResumeSystemTest extends TopologyASystemTest {
 
     private static String uniqueId() {
         return UUID.randomUUID().toString().substring(0, 8);
-    }
-
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
-        }
-    }
-
-    private static String stringField(final Message msg, final int tag) {
-        try {
-            return msg.getString(tag);
-        } catch (quickfix.FieldNotFound e) {
-            return "";
-        }
     }
 }

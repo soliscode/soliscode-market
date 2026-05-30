@@ -3,16 +3,14 @@ package com.soliscode.market.systemtest;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
-import quickfix.field.MDReqRejReason;
-import quickfix.field.MsgType;
-import quickfix.field.Text;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -23,6 +21,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// (35=V), unknown-symbol rejection via `MarketDataRequestReject`
 /// (35=Y), multi-symbol subscription isolation, the empty-book initial
 /// snapshot, and same-price-level aggregation across orders.
+///
+/// T-0131 MD-client wave — fully migrated onto `artioMarketDataClient`.
 class MarketDataLifecycleSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -35,14 +35,14 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
         String orderId = UUID.randomUUID().toString().substring(0, 8);
 
         // Pre-populate the book before subscribing.
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
-                .quantity("75").price("96").build());
-        orderEntryClient.awaitExecReport(orderId, TIMEOUT);
+                .quantity("75").price("96").build(), orderId);
+        artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
 
-        marketDataClient.subscribe("AAPL");
+        artioMarketDataClient.subscribe("AAPL");
 
-        Message snapshot = marketDataClient.awaitSnapshotWith(
+        FixView snapshot = artioMarketDataClient.awaitSnapshotWith(
                 "AAPL", 1, 0, TIMEOUT);
         assertThatSnapshot(snapshot)
                 .hasSymbol("AAPL")
@@ -59,29 +59,33 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
         String firstOrder = UUID.randomUUID().toString().substring(0, 8);
         String secondOrder = UUID.randomUUID().toString().substring(0, 8);
 
-        marketDataClient.subscribe("AAPL");
+        artioMarketDataClient.subscribe("AAPL");
 
         // Trigger one snapshot
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(firstOrder).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("99").build());
-        orderEntryClient.awaitExecReport(firstOrder, TIMEOUT);
-        marketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
+                .quantity("100").price("99").build(), firstOrder);
+        artioOrderEntryClient.awaitExecReport(firstOrder, TIMEOUT);
+        artioMarketDataClient.awaitSnapshotWith("AAPL", 1, 0, TIMEOUT);
 
         // Unsubscribe and clear captured state so we know any new snapshot
-        // is post-unsubscribe.
-        marketDataClient.unsubscribe("AAPL");
-        marketDataClient.clearCaptured();
+        // is post-unsubscribe. The MD acceptor processes the unsubscribe
+        // asynchronously; the OE→matching→broadcaster→MD pipeline races
+        // with that processing under either transport, so we briefly wait
+        // to let the unsubscribe drain before triggering a book change.
+        artioMarketDataClient.unsubscribe("AAPL");
+        LockSupport.parkNanos(Duration.ofMillis(100L).toNanos());
+        artioMarketDataClient.clearCaptured();
 
         // Cause another book change.
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(secondOrder).symbol("AAPL").side('1').orderType('2')
-                .quantity("50").price("98").build());
-        orderEntryClient.awaitExecReport(secondOrder, TIMEOUT);
+                .quantity("50").price("98").build(), secondOrder);
+        artioOrderEntryClient.awaitExecReport(secondOrder, TIMEOUT);
 
         // Verify no further snapshot is delivered within a window
         // comfortably longer than the acceptor's 10ms poll interval.
-        marketDataClient.assertNoSnapshotWithin(
+        artioMarketDataClient.assertNoSnapshotWithin(
                 "AAPL", Duration.ofMillis(500));
     }
 
@@ -89,20 +93,13 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
     /// tracked independently in the acceptor's
     /// `activeSubscriptions` map and produces its own initial
     /// snapshot stream tagged with the correct `Symbol` (tag 55).
-    ///
-    /// Note: in Topology A both AAPL and MSFT live on the same shard
-    /// (shard 0) and therefore share a single `InstrumentProcessor`
-    /// / `OrderBook`. This test verifies per-subscription routing
-    /// in `MarketDataFIXAcceptor` — not per-instrument book
-    /// isolation, which the matching layer does not provide in
-    /// single-shard mode.
     @Test
     void multipleSymbolsSimultaneous_isolatedStreams() {
-        marketDataClient.subscribe("AAPL");
-        marketDataClient.subscribe("MSFT");
+        artioMarketDataClient.subscribe("AAPL");
+        artioMarketDataClient.subscribe("MSFT");
 
-        Message aaplSnap = marketDataClient.awaitSnapshot("AAPL", TIMEOUT);
-        Message msftSnap = marketDataClient.awaitSnapshot("MSFT", TIMEOUT);
+        FixView aaplSnap = artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT);
+        FixView msftSnap = artioMarketDataClient.awaitSnapshot("MSFT", TIMEOUT);
 
         // Each subscription receives an initial snapshot tagged with its
         // own symbol — proving the acceptor routes per-subscription, not
@@ -116,14 +113,16 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
     /// `MarketDataRequestReject` (35=Y) with
     /// `MDReqRejReason=0` (Unknown symbol).
     @Test
-    void subscribeUnknownSymbol_marketDataRequestReject() throws Exception {
-        marketDataClient.subscribe("ZZZZ");
+    void subscribeUnknownSymbol_marketDataRequestReject() {
+        artioMarketDataClient.subscribe("ZZZZ");
 
-        Message rej = marketDataClient.awaitMarketDataRequestReject(TIMEOUT);
-        assertThat(rej.getHeader().getString(MsgType.FIELD)).isEqualTo("Y");
-        assertThat(rej.getChar(MDReqRejReason.FIELD))
-                .isEqualTo(MDReqRejReason.UNKNOWN_SYMBOL);
-        assertThat(rej.getString(Text.FIELD)).contains("ZZZZ");
+        FixView rej = artioMarketDataClient.awaitMarketDataRequestReject(TIMEOUT);
+        assertThat(rej.msgType()).isEqualTo("Y");
+        assertThat(rej.getInt(FixTags.MD_REQ_REJ_REASON))
+                .as("MDReqRejReason should be 0 (Unknown symbol)")
+                .isEqualTo(0);
+        assertThat(rej.isSetField(FixTags.TEXT) ? rej.getString(FixTags.TEXT) : "")
+                .contains("ZZZZ");
     }
 
     /// Subscribing before any orders exist must still produce an
@@ -131,9 +130,9 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
     /// `NoMDEntries=0` so the subscriber knows the book is empty.
     @Test
     void emptyBookSnapshotPublished() {
-        marketDataClient.subscribe("AAPL");
+        artioMarketDataClient.subscribe("AAPL");
 
-        Message snap = marketDataClient.awaitSnapshotWith(
+        FixView snap = artioMarketDataClient.awaitSnapshotWith(
                 "AAPL", 0, 0, TIMEOUT);
         assertThatSnapshot(snap)
                 .hasSymbol("AAPL")
@@ -142,41 +141,35 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
 
     /// Multiple orders at the same price level on the same side must be
     /// aggregated into a single depth entry whose quantity is the sum
-    /// across all orders at that price (Rule D-04 / OrderBook.depthSnapshot).
-    ///
-    /// Subscribe AFTER all three orders are confirmed resting so the depth
-    /// cache already reflects the fully-aggregated state before the initial
-    /// snapshot is sent. This avoids the intermediate-snapshot race where
-    /// subscribing first causes BookChanged events for each individual order
-    /// to arrive before all three are in the cache.
+    /// across all orders at that price.
     @Test
     void aggregationAcrossOrdersAtSamePriceLevel() {
         String id1 = UUID.randomUUID().toString().substring(0, 8);
         String id2 = UUID.randomUUID().toString().substring(0, 8);
         String id3 = UUID.randomUUID().toString().substring(0, 8);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id1).symbol("AAPL").side('1').orderType('2')
-                .quantity("40").price("99").build());
-        orderEntryClient.awaitExecReport(id1, TIMEOUT);
+                .quantity("40").price("99").build(), id1);
+        artioOrderEntryClient.awaitExecReport(id1, TIMEOUT);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id2).symbol("AAPL").side('1').orderType('2')
-                .quantity("60").price("99").build());
-        orderEntryClient.awaitExecReport(id2, TIMEOUT);
+                .quantity("60").price("99").build(), id2);
+        artioOrderEntryClient.awaitExecReport(id2, TIMEOUT);
 
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(id3).symbol("AAPL").side('1').orderType('2')
-                .quantity("25").price("99").build());
-        orderEntryClient.awaitExecReport(id3, TIMEOUT);
+                .quantity("25").price("99").build(), id3);
+        artioOrderEntryClient.awaitExecReport(id3, TIMEOUT);
 
         // Subscribe after all three orders are confirmed resting — the depth
         // cache reflects the aggregated state before the initial snapshot fires.
-        marketDataClient.subscribe("AAPL");
+        artioMarketDataClient.subscribe("AAPL");
 
         // Three orders at the same price level → exactly one depth level
         // with aggregate quantity 40+60+25 = 125.
-        Message snap = marketDataClient.awaitSnapshotWith(
+        FixView snap = artioMarketDataClient.awaitSnapshotWith(
                 "AAPL", 1, 0, TIMEOUT);
         assertThatSnapshot(snap)
                 .hasSymbol("AAPL")

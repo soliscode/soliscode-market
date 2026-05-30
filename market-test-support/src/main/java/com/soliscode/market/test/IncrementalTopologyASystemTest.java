@@ -1,8 +1,11 @@
 package com.soliscode.market.test;
 
+import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,20 +16,22 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import com.soliscode.market.session.ArtioMarketAcceptor;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.ArtioMarketDataTestClient;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
+
+import io.aeron.driver.MediaDriver;
 
 /// JUnit 5 abstract base class for Feature 026 (incremental market data feed)
 /// system tests on Topology A.
 ///
 /// Mirrors `TopologyASystemTest` but enables `market.market-data.incremental`
-/// and uses a distinct set of `SenderCompID` / `TargetCompID` pairs
-/// (`IMARKET`, `ICLIENT1`, `MDICLIENT1`) so the QuickFIX/J global session
-/// registry — keyed on `(FIXVersion, SenderCompID, TargetCompID)` — does not
-/// collide with the standard `topology-a` context running in the same JVM.
+/// and uses distinct CompIDs (`IMARKET`, `ICLIENT1`, `MDICLIENT1..MDICLIENT4`).
+/// `@DirtiesContext(AFTER_CLASS)` frees QFJ session state between test classes.
 ///
-/// Uses `@DirtiesContext(AFTER_CLASS)` to free QFJ session state between
-/// test classes, matching the `CollarTopologyASystemTest` pattern.
+/// T-0131 variant-base wave: brings up Artio siblings of both clients.
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.NONE,
     classes = com.soliscode.market.app.MarketApplication.class
@@ -36,18 +41,35 @@ import com.soliscode.market.test.marketdata.MarketDataTestClient;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 public abstract class IncrementalTopologyASystemTest {
 
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
+
     /// The shared order entry FIX test client.
     protected FixTestClient orderEntryClient;
 
     /// The shared market data FIX test client.
     protected MarketDataTestClient marketDataClient;
 
+    /// T-0131 — Artio sibling of [#orderEntryClient]. Identity
+    /// `ARTIOICLIENT1/IMARKET`.
+    protected ArtioFixTestClient artioOrderEntryClient;
+
+    /// T-0131 — Artio sibling of [#marketDataClient]. Identity
+    /// `ARTIOMDICLIENT1/IMARKET`.
+    protected ArtioMarketDataTestClient artioMarketDataClient;
+
+    @Autowired(required = false)
+    private @Nullable ArtioMarketAcceptor artioMarketAcceptor;
+
+    @Autowired(required = false)
+    private @Nullable MediaDriver autowiredMediaDriver;
+
+    private final CopyOnWriteArrayList<ArtioFixTestClient> additionalArtioClients =
+            new CopyOnWriteArrayList<>();
+
     /// Creates an IncrementalTopologyASystemTest.
     protected IncrementalTopologyASystemTest() {}
 
-    /// Lazily-allocated ports so the bind window between
-    /// `ServerSocket.close()` and the QFJ acceptor's bind is small even when
-    /// many test classes load sequentially.
     private static final class SharedPorts {
         private static volatile int oePortValue = -1;
         private static volatile int mdPortValue = -1;
@@ -70,9 +92,11 @@ public abstract class IncrementalTopologyASystemTest {
     private static final class SharedClients {
         static volatile @Nullable FixTestClient orderEntryClient;
         static volatile @Nullable MarketDataTestClient marketDataClient;
-        static volatile boolean initialized = false;
+        static volatile @Nullable ArtioFixTestClient artioOrderEntryClient;
+        static volatile @Nullable ArtioMarketDataTestClient artioMarketDataClient;
+        static volatile boolean initialized;
 
-        static synchronized void ensureStarted(final Environment env) {
+        static synchronized void ensureStarted(final Environment env, final MediaDriver mediaDriver) {
             if (initialized) {
                 return;
             }
@@ -86,17 +110,28 @@ public abstract class IncrementalTopologyASystemTest {
             orderEntryClient.start();
 
             // Relax QFJ's strict FIX 4.4 validation so it accepts the
-            // top-level RptSeq (tag 83) on 35=X messages — the placement
-            // Rule IMD-05 / Phase 2 chose, which is outside the FIX 4.4
-            // standard dictionary (real venues commonly use a custom one).
-            // Repeating-group parsing stays enabled so test assertions on
-            // NoMDEntries entries still work.
+            // top-level RptSeq (tag 83) on 35=X messages.
             marketDataClient = new MarketDataTestClient(
                     MarketDataTestClient.buildInitiatorSettings(
                             mdPort, "MDICLIENT1", "IMARKET",
                             /*relaxedFieldValidation=*/true),
                     "MDICLIENT1", "IMARKET");
             marketDataClient.start();
+
+            ArtioFixTestClient artioOe = new ArtioFixTestClient(
+                    "localhost", oePort, "ARTIOICLIENT1", "IMARKET",
+                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            artioOe.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+            artioOe.start();
+            artioOrderEntryClient = artioOe;
+
+            ArtioMarketDataTestClient artioMd = new ArtioMarketDataTestClient(
+                    "localhost", mdPort, "ARTIOMDICLIENT1", "IMARKET",
+                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            artioMd.start();
+            artioMarketDataClient = artioMd;
 
             initialized = true;
         }
@@ -115,32 +150,94 @@ public abstract class IncrementalTopologyASystemTest {
     void ensureClients(
             final @Autowired Environment env,
             final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
+            final @Autowired MediaDriver mediaDriver,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
-        SharedClients.ensureStarted(env);
+        SharedClients.ensureStarted(env, mediaDriver);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
+        this.artioOrderEntryClient = Objects.requireNonNull(SharedClients.artioOrderEntryClient);
+        this.artioMarketDataClient = Objects.requireNonNull(SharedClients.artioMarketDataClient);
 
         if (testResetService != null) {
             testResetService.resetAll();
         }
 
         // T-0052: open the market unconditionally on every @BeforeEach.
-        // `@DirtiesContext(AFTER_CLASS)` rebuilds the Spring context for
-        // each subclass, giving us a fresh `MarketStateManager` that
-        // defaults to closed. The previous `SharedClients.ensureStarted`
-        // gate guarded against repeated client creation but also skipped
-        // `open()` after the first JVM-wide call — so when this class
-        // ran after another `IncrementalTopologyASystemTest` subclass
-        // in the same fork, the new context's market stayed closed and
-        // every order rejected with "Market not open for trading", with
-        // no resulting BookDelta and no 35=X to the subscriber. Also
-        // covers the case where a prior test invoked
-        // `EodResetScheduler.runEndOfDayReset()`, which transitions the
-        // market to CLOSED. `open()` is idempotent.
         marketStateManager.open();
 
         orderEntryClient.clearCaptured();
         marketDataClient.clearCaptured();
+        artioOrderEntryClient.clearCaptured();
+        artioMarketDataClient.clearCaptured();
+    }
+
+    /// Creates an additional MD client.
+    protected MarketDataTestClient additionalMarketDataClient(final String senderCompId) {
+        MarketDataTestClient client = new MarketDataTestClient(
+                MarketDataTestClient.buildInitiatorSettings(
+                        SharedPorts.mdPort(), senderCompId, "IMARKET",
+                        /*relaxedFieldValidation=*/true),
+                senderCompId, "IMARKET");
+        client.start();
+        return client;
+    }
+
+    /// T-0131 — Artio sibling MD helper.
+    protected ArtioMarketDataTestClient additionalArtioMarketDataClient(final String senderCompId) {
+        MediaDriver driver = Objects.requireNonNull(autowiredMediaDriver,
+                "MediaDriver must be available; market.artio.enabled=true required");
+        ArtioMarketDataTestClient client = new ArtioMarketDataTestClient(
+                "localhost", SharedPorts.mdPort(), senderCompId, "IMARKET",
+                ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                driver.aeronDirectoryName());
+        client.start();
+        return client;
+    }
+
+    /// T-0131 — Artio sibling OE helper.
+    protected ArtioFixTestClient additionalArtioOrderEntryClient(final String senderCompId) {
+        MediaDriver driver = Objects.requireNonNull(autowiredMediaDriver,
+                "MediaDriver must be available; market.artio.enabled=true required");
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", SharedPorts.oePort(), senderCompId, "IMARKET",
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                driver.aeronDirectoryName());
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+        client.start();
+        waitForVenueSessionRegistered("IMARKET", senderCompId);
+        additionalArtioClients.add(client);
+        return client;
+    }
+
+    @AfterEach
+    void stopAdditionalArtioClients() {
+        for (ArtioFixTestClient client : additionalArtioClients) {
+            try {
+                client.stop();
+            } catch (RuntimeException e) {
+                // Best-effort teardown.
+            }
+        }
+        additionalArtioClients.clear();
+    }
+
+    private void waitForVenueSessionRegistered(final String senderCompId, final String targetCompId) {
+        if (artioMarketAcceptor == null) {
+            return;
+        }
+        Duration timeout = Duration.ofSeconds(5);
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (artioMarketAcceptor.isSessionRegistered(senderCompId, targetCompId)) {
+                return;
+            }
+            try {
+                Thread.sleep(5L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 }

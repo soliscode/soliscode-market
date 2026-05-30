@@ -98,6 +98,8 @@ market:
         dealers:
           - CLIENT2
           - CLIENT3
+          - ARTIOCLIENT2
+          - ARTIOCLIENT3
 
   # -----------------------------------------------------------------------
   # Firm-nested session model (replaces the old flat market.sessions.list)
@@ -111,11 +113,30 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 test-harness migration (2/2): identity for the Artio
+        # sibling client run alongside the QFJ CLIENT1 during the
+        # bridge period. QFJ's process-global session registry
+        # disallows two initiators on the same SenderCompID/MARKET
+        # pair, so the Artio client uses ARTIOCLIENT1.
+        - target-comp-id: ARTIOCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
         - target-comp-id: DCCLIENT1
           heartbeat-interval: 30
           cancel-on-disconnect: false
           session-type: DROP_COPY
         - target-comp-id: DCCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          session-type: DROP_COPY
+        # T-0131 DC-port Artio sibling — Artio drop-copy clients run
+        # alongside the QFJ DCCLIENT* during the bridge period.
+        - target-comp-id: ARTIODCCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          session-type: DROP_COPY
+        - target-comp-id: ARTIODCCLIENT2
           heartbeat-interval: 30
           cancel-on-disconnect: false
           session-type: DROP_COPY
@@ -126,10 +147,18 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        - target-comp-id: ARTIOCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
     - name: "Firm Epsilon"
       id: 5
       sessions:
         - target-comp-id: CLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: ARTIOCLIENT3
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
@@ -158,6 +187,9 @@ market:
         - target-comp-id: DCCLIENT3
           heartbeat-interval: 30
           session-type: DROP_COPY
+        - target-comp-id: ARTIODCCLIENT3
+          heartbeat-interval: 30
+          session-type: DROP_COPY
 
   # Infrastructure sessions (no firm affiliation; firmId=0)
   sessions:
@@ -171,6 +203,15 @@ market:
     auth-lockout-seconds: 300
     list:
       - target-comp-id: MDCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      # T-0131 MD-client Artio sibling — Artio MarketData test client
+      # runs alongside the QFJ MDCLIENT1 during the per-test migration
+      # period. QFJ's process-global session registry forbids two
+      # initiators on the same SenderCompID/MARKET pair, so the Artio
+      # sibling uses ARTIOMDCLIENT1.
+      - target-comp-id: ARTIOMDCLIENT1
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA

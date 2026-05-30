@@ -11,10 +11,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -30,6 +30,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// over the FIX wire while the matching-layer pre-order state guard is exercised
 /// in [com.soliscode.market.matching.InstrumentProcessorStateTransitionTest]
 /// at the unit level.
+///
+/// T-0131 wave-3 migration — Artio-native order entry; tag accessors via
+/// `FixView.getChar/getString` + `FixTags.*`.
 class TradingStateSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -55,11 +58,11 @@ class TradingStateSystemTest extends TopologyASystemTest {
     void continuousToHalted_rejectsNewOrders_allowsCancels() {
         /// Submit a resting buy in CONTINUOUS.
         String restingId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(restingId).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("90").build());
-        Message restAck = orderEntryClient.awaitExecReport(restingId, TIMEOUT);
-        assertThat(getCharField(restAck, 150))
+                .quantity("100").price("90").build(), restingId);
+        FixView restAck = artioOrderEntryClient.awaitExecReport(restingId, TIMEOUT);
+        assertThat(restAck.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType (tag 150) before HALT")
                 .isEqualTo('0');
 
@@ -68,25 +71,25 @@ class TradingStateSystemTest extends TopologyASystemTest {
 
         /// A new order is rejected at PreTradeValidator step 3.
         String rejectedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(rejectedId).symbol("AAPL").side('1').orderType('2')
-                .quantity("50").price("89").build());
-        Message rejected = orderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+                .quantity("50").price("89").build(), rejectedId);
+        FixView rejected = artioOrderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
+        assertThat(rejected.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType (tag 150) for NEW order while HALTED")
                 .isEqualTo('8');
-        assertThat(stringField(rejected, 58))
+        assertThat(rejected.isSetField(FixTags.TEXT) ? rejected.getString(FixTags.TEXT) : "")
                 .as("Tag 58 (Text) for HALTED rejection")
                 .contains("not available");
 
         /// Cancel of the resting order is still permitted (PreTradeValidator skips
         /// step 3 for cancels per Rule PH-1).
         String cancelId = uniqueId();
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .clOrdId(cancelId).origClOrdId(restingId).symbol("AAPL")
-                .side('1').build());
-        Message cancelResponse = orderEntryClient.awaitExecReport(cancelId, TIMEOUT);
-        assertThat(getCharField(cancelResponse, 150))
+                .side('1').build(), cancelId);
+        FixView cancelResponse = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+        assertThat(cancelResponse.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType (tag 150) for cancel during HALTED")
                 .isEqualTo('4');
     }
@@ -97,11 +100,11 @@ class TradingStateSystemTest extends TopologyASystemTest {
 
         /// While halted: rejected.
         String haltedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(haltedId).symbol("AAPL").side('1').orderType('2')
-                .quantity("10").price("85").build());
-        Message rejected = orderEntryClient.awaitExecReport(haltedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+                .quantity("10").price("85").build(), haltedId);
+        FixView rejected = artioOrderEntryClient.awaitExecReport(haltedId, TIMEOUT);
+        assertThat(rejected.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType (tag 150) while HALTED")
                 .isEqualTo('8');
 
@@ -110,11 +113,11 @@ class TradingStateSystemTest extends TopologyASystemTest {
 
         // Now accepted.
         String acceptedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(acceptedId).symbol("AAPL").side('1').orderType('2')
-                .quantity("20").price("88").build());
-        Message ack = orderEntryClient.awaitExecReport(acceptedId, TIMEOUT);
-        assertThat(getCharField(ack, 150))
+                .quantity("20").price("88").build(), acceptedId);
+        FixView ack = artioOrderEntryClient.awaitExecReport(acceptedId, TIMEOUT);
+        assertThat(ack.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType (tag 150) after resume")
                 .isEqualTo('0');
     }
@@ -126,20 +129,20 @@ class TradingStateSystemTest extends TopologyASystemTest {
         sessionTradingStateCache.setState(INSTRUMENT_MSFT, TradingState.HALTED);
 
         String aaplId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(aaplId).symbol("AAPL").side('1').orderType('2')
-                .quantity("15").price("92").build());
-        Message aaplAck = orderEntryClient.awaitExecReport(aaplId, TIMEOUT);
-        assertThat(getCharField(aaplAck, 150))
+                .quantity("15").price("92").build(), aaplId);
+        FixView aaplAck = artioOrderEntryClient.awaitExecReport(aaplId, TIMEOUT);
+        assertThat(aaplAck.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType (tag 150) on AAPL while only MSFT halted")
                 .isEqualTo('0');
 
         String msftId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(msftId).symbol("MSFT").side('1').orderType('2')
-                .quantity("15").price("92").build());
-        Message msftReject = orderEntryClient.awaitExecReport(msftId, TIMEOUT);
-        assertThat(getCharField(msftReject, 150))
+                .quantity("15").price("92").build(), msftId);
+        FixView msftReject = artioOrderEntryClient.awaitExecReport(msftId, TIMEOUT);
+        assertThat(msftReject.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType (tag 150) on MSFT while halted")
                 .isEqualTo('8');
     }
@@ -149,14 +152,14 @@ class TradingStateSystemTest extends TopologyASystemTest {
         sessionTradingStateCache.setState(INSTRUMENT_AAPL, TradingState.SUSPENDED);
 
         String rejectedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(rejectedId).symbol("AAPL").side('1').orderType('2')
-                .quantity("10").price("87").build());
-        Message rejected = orderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+                .quantity("10").price("87").build(), rejectedId);
+        FixView rejected = artioOrderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
+        assertThat(rejected.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType (tag 150) while SUSPENDED")
                 .isEqualTo('8');
-        assertThat(stringField(rejected, 58))
+        assertThat(rejected.isSetField(FixTags.TEXT) ? rejected.getString(FixTags.TEXT) : "")
                 .as("Tag 58 (Text) for SUSPENDED rejection")
                 .contains("not available");
     }
@@ -166,11 +169,11 @@ class TradingStateSystemTest extends TopologyASystemTest {
         sessionTradingStateCache.setState(INSTRUMENT_AAPL, TradingState.CLOSED);
 
         String rejectedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(rejectedId).symbol("AAPL").side('1').orderType('2')
-                .quantity("10").price("87").build());
-        Message rejected = orderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
-        assertThat(getCharField(rejected, 150))
+                .quantity("10").price("87").build(), rejectedId);
+        FixView rejected = artioOrderEntryClient.awaitExecReport(rejectedId, TIMEOUT);
+        assertThat(rejected.getChar(FixTags.EXEC_TYPE))
                 .as("ExecType (tag 150) while CLOSED")
                 .isEqualTo('8');
     }
@@ -181,21 +184,5 @@ class TradingStateSystemTest extends TopologyASystemTest {
 
     private static String uniqueId() {
         return UUID.randomUUID().toString().substring(0, 8);
-    }
-
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
-        }
-    }
-
-    private static String stringField(final Message msg, final int tag) {
-        try {
-            return msg.getString(tag);
-        } catch (quickfix.FieldNotFound e) {
-            return "";
-        }
     }
 }

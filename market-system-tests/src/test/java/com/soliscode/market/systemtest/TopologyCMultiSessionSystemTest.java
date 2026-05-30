@@ -7,62 +7,60 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
 /// System test: multiple concurrent order-entry sessions, routing isolation,
 /// and ClOrdID uniqueness constraints.
 ///
-/// Additional FIX clients come from `additionalOrderEntryClient(...)` which
+/// Additional FIX clients come from `additionalArtioOrderEntryClient(...)` which
 /// returns JVM-cached initiators; tests must NOT call `stop()` on them.
+///
+/// T-0131 — transport migrated to Artio.
 class TopologyCMultiSessionSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
-
-    private FixTestClient client2;
-    private FixTestClient client3;
 
     /// ST-028: CLIENT1 buys 100@100, CLIENT2 buys 100@99, CLIENT3 sells 100@100.
     /// CLIENT3's sell matches CLIENT1's buy (better price). CLIENT2 gets no fill.
     @Test
     void multipleSessionsIsolatedOrders() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
-        client3 = additionalOrderEntryClient("CCLIENT3");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
+        ArtioFixTestClient client3 = additionalArtioOrderEntryClient("ARTIOCCLIENT3");
 
         String buyId1 = UUID.randomUUID().toString().substring(0, 8);
         String buyId2 = UUID.randomUUID().toString().substring(0, 8);
         String sellId = UUID.randomUUID().toString().substring(0, 8);
 
         // CLIENT1 posts a resting buy at 100
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId1).symbol("VZ").side('1').orderType('2')
                 .quantity("100").price("100").build());
-        Message ack1 = orderEntryClient.awaitExecReport(buyId1, TIMEOUT);
+        FixView ack1 = artioOrderEntryClient.awaitExecReport(buyId1, TIMEOUT);
         assertThat(ack1).isNew();
 
         // CLIENT2 posts a resting buy at 99
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId2).symbol("VZ").side('1').orderType('2')
                 .quantity("100").price("99").build());
-        Message ack2 = client2.awaitExecReport(buyId2, TIMEOUT);
+        FixView ack2 = client2.awaitExecReport(buyId2, TIMEOUT);
         assertThat(ack2).isNew();
 
         // CLIENT3 sells 100@100 — should match CLIENT1 only (price priority)
-        client3.send(NewOrderSingleBuilder.create()
+        client3.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId).symbol("VZ").side('2').orderType('2')
                 .quantity("100").price("100").build());
 
         // CLIENT3 gets a fill
-        Message sellFill = client3.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        FixView sellFill = client3.awaitExecReportWithType(sellId, 'F', TIMEOUT);
         assertThat(sellFill).isFill()
                 .hasCumQty(new BigDecimal("100"));
 
         // CLIENT1 gets a fill
-        Message buyFill = orderEntryClient.awaitExecReportWithType(buyId1, 'F', TIMEOUT);
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId1, 'F', TIMEOUT);
         assertThat(buyFill).isFill()
                 .hasCumQty(new BigDecimal("100"))
                 .hasLeavesQty(BigDecimal.ZERO);
@@ -77,18 +75,18 @@ class TopologyCMultiSessionSystemTest extends TopologyCRelaySystemTest {
         String clOrdId = UUID.randomUUID().toString().substring(0, 8);
 
         // First order succeeds
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("VZ").side('1').orderType('2')
                 .quantity("100").price("95").build());
-        Message ack = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        FixView ack = artioOrderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
         assertThat(ack).isNew().hasClOrdId(clOrdId);
 
         // Second order with same ClOrdID should be rejected
         String dupClOrdId = clOrdId;
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(dupClOrdId).symbol("VZ").side('1').orderType('2')
                 .quantity("50").price("94").build());
-        Message reject = orderEntryClient.awaitExecReportWithType(dupClOrdId, '8', TIMEOUT);
+        FixView reject = artioOrderEntryClient.awaitExecReportWithType(dupClOrdId, '8', TIMEOUT);
         assertThat(reject).isRejected();
     }
 
@@ -99,22 +97,22 @@ class TopologyCMultiSessionSystemTest extends TopologyCRelaySystemTest {
         // ST-030: Our OrderContextStore uses a global ClOrdID dedup index
         // (not session-scoped), so the same ClOrdID from a different session
         // is rejected as a duplicate. This test verifies that behavior.
-        client2 = additionalOrderEntryClient("CCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
 
         String sharedId = UUID.randomUUID().toString().substring(0, 8);
 
         // CLIENT1 submits an order with the shared ClOrdID
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sharedId).symbol("VZ").side('1').orderType('2')
                 .quantity("100").price("96").build());
-        Message ack1 = orderEntryClient.awaitExecReport(sharedId, TIMEOUT);
+        FixView ack1 = artioOrderEntryClient.awaitExecReport(sharedId, TIMEOUT);
         assertThat(ack1).isNew().hasClOrdId(sharedId);
 
         // CLIENT2 submits with the same ClOrdID — rejected as duplicate
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sharedId).symbol("VZ").side('1').orderType('2')
                 .quantity("100").price("97").build());
-        Message ack2 = client2.awaitExecReport(sharedId, TIMEOUT);
+        FixView ack2 = client2.awaitExecReport(sharedId, TIMEOUT);
         assertThat(ack2).isRejected().hasClOrdId(sharedId);
     }
 
@@ -123,49 +121,49 @@ class TopologyCMultiSessionSystemTest extends TopologyCRelaySystemTest {
     /// across multiple aggressors from different sessions.
     @Test
     void twoAggressorsSequentiallyFillSameRestingOrder() {
-        client2 = additionalOrderEntryClient("CCLIENT2");
-        client3 = additionalOrderEntryClient("CCLIENT3");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCCLIENT2");
+        ArtioFixTestClient client3 = additionalArtioOrderEntryClient("ARTIOCCLIENT3");
 
         String restingId = UUID.randomUUID().toString().substring(0, 8);
         String agg1Id = UUID.randomUUID().toString().substring(0, 8);
         String agg2Id = UUID.randomUUID().toString().substring(0, 8);
 
         // CLIENT1 rests a sell 200@100
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(restingId).symbol("VZ").side('2').orderType('2')
                 .quantity("200").price("100").build());
-        Message restingAck = orderEntryClient.awaitExecReport(restingId, TIMEOUT);
+        FixView restingAck = artioOrderEntryClient.awaitExecReport(restingId, TIMEOUT);
         assertThat(restingAck).isNew();
 
         // CLIENT2 buys 100@100 — partial fill on CLIENT1's order
-        client2.send(NewOrderSingleBuilder.create()
+        client2.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(agg1Id).symbol("VZ").side('1').orderType('2')
                 .quantity("100").price("100").build());
 
         // CLIENT1 receives partial fill
-        Message partialFill = orderEntryClient.awaitExecReportWithType(restingId, 'F', TIMEOUT);
+        FixView partialFill = artioOrderEntryClient.awaitExecReportWithType(restingId, 'F', TIMEOUT);
         assertThat(partialFill).isFill()
                 .hasCumQty(new BigDecimal("100"))
                 .hasLeavesQty(new BigDecimal("100"));
 
         // CLIENT2 receives full fill
-        Message agg1Fill = client2.awaitExecReportWithType(agg1Id, 'F', TIMEOUT);
+        FixView agg1Fill = client2.awaitExecReportWithType(agg1Id, 'F', TIMEOUT);
         assertThat(agg1Fill).isFill()
                 .hasCumQty(new BigDecimal("100"));
 
         // CLIENT3 buys 100@100 — fills remaining 100 from CLIENT1
-        client3.send(NewOrderSingleBuilder.create()
+        client3.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(agg2Id).symbol("VZ").side('1').orderType('2')
                 .quantity("100").price("100").build());
 
         // CLIENT1 receives final fill
-        Message finalFill = orderEntryClient.awaitExecReportWithType(restingId, 'F', TIMEOUT);
+        FixView finalFill = artioOrderEntryClient.awaitExecReportWithType(restingId, 'F', TIMEOUT);
         assertThat(finalFill).isFill()
                 .hasCumQty(new BigDecimal("200"))
                 .hasLeavesQty(BigDecimal.ZERO);
 
         // CLIENT3 receives full fill
-        Message agg2Fill = client3.awaitExecReportWithType(agg2Id, 'F', TIMEOUT);
+        FixView agg2Fill = client3.awaitExecReportWithType(agg2Id, 'F', TIMEOUT);
         assertThat(agg2Fill).isFill()
                 .hasCumQty(new BigDecimal("100"));
     }

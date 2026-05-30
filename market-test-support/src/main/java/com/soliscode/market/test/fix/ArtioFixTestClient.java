@@ -92,6 +92,13 @@ public final class ArtioFixTestClient implements SessionHandler {
     @SuppressWarnings("UnusedVariable")
     private final int heartbeatIntervalSeconds;
     private final @Nullable String aeronDirectory;
+    /// Aeron stream ID for the library → engine direction. The session-layer
+    /// OE Artio engine pins this to 13 (T-0129 slice 4c2b — disambiguation
+    /// from the MD engine on the same MediaDriver); leave at the Artio
+    /// default for engines that don't override.
+    private int inboundLibraryStream = -1;
+    /// Aeron stream ID for the engine → library direction (OE engine: 14).
+    private int outboundLibraryStream = -1;
 
     // Inbound correlation + capture
     private final ConcurrentHashMap<String, LinkedBlockingQueue<FixView>> messageQueues =
@@ -152,6 +159,20 @@ public final class ArtioFixTestClient implements SessionHandler {
         this.aeronDirectory = aeronDirectoryArg;
     }
 
+    /// Overrides the Aeron stream IDs the embedded `FixLibrary` uses to
+    /// connect to its peer `FixEngine`. Required when the engine binds to
+    /// non-default stream IDs — e.g. the session-layer OE engine pins to
+    /// `inbound=13`/`outbound=14` (T-0129 slice 4c2b) so multiple `FixEngine`s
+    /// on the same MediaDriver don't cross-talk. Must be called before
+    /// [#start]; passing `-1` for either argument keeps the Artio default.
+    ///
+    /// @param inboundArg  inbound stream ID (library → engine); `-1` for default
+    /// @param outboundArg outbound stream ID (engine → library); `-1` for default
+    public void libraryStreamIds(final int inboundArg, final int outboundArg) {
+        this.inboundLibraryStream = inboundArg;
+        this.outboundLibraryStream = outboundArg;
+    }
+
     // --- Lifecycle ---
 
     /// Boots the `FixLibrary` and initiates a FIX session. Blocks up
@@ -164,10 +185,23 @@ public final class ArtioFixTestClient implements SessionHandler {
         if (aeronDirectory != null) {
             cfg.aeronContext().aeronDirectoryName(aeronDirectory);
         }
+        if (inboundLibraryStream != -1) {
+            cfg.inboundLibraryStream(inboundLibraryStream);
+        }
+        if (outboundLibraryStream != -1) {
+            cfg.outboundLibraryStream(outboundLibraryStream);
+        }
 
         FixLibrary lib = FixLibrary.connect(cfg);
         this.library = lib;
         startPollThread(lib);
+
+        // Artio: the library must complete its handshake with the engine
+        // (driven by the poll thread) before `initiate()` will succeed.
+        // Without this wait, the Reply errors fast with
+        // `FixGatewayException: Not connected to the Gateway`. Pattern
+        // mirrors `MdArtioLibrarySmokeTest.awaitLibraryConnected`.
+        awaitLibraryConnected(lib, Duration.ofSeconds(10));
 
         SessionConfiguration sessionCfg = SessionConfiguration.builder()
                 .address(host, port)
@@ -267,13 +301,27 @@ public final class ArtioFixTestClient implements SessionHandler {
     /// Sends a FIX message. Accepts QFJ [Message] for compatibility
     /// with the existing builders in `market-test-support`; serialises
     /// via `Message.toString()` and sends as raw bytes via
-    /// [Session#trySend(DirectBuffer, int, int, int, long)]. The
-    /// builder migration to Artio encoders is deferred to T-0129
-    /// slice 4.
+    /// [Session#trySend(DirectBuffer, int, int, int, long)].
+    ///
+    /// **Session-header injection.** Artio's buffer-taking `trySend`
+    /// overload sends the caller's bytes verbatim — it does not prepend
+    /// `BeginString` / `SenderCompID` / `TargetCompID` / `MsgSeqNum` /
+    /// `SendingTime`. QFJ's `Session.sendToTarget` normally fills these
+    /// in just before the wire write. Tests that build messages via the
+    /// existing QFJ builders (which return fully-populated
+    /// `quickfix.fix44.*` subclasses) already carry valid wire bytes via
+    /// `toString()`. Tests that build raw via `new quickfix.Message()` +
+    /// tag setters do not — without injection here the venue rejects
+    /// such messages at session-level validation. This method therefore
+    /// populates any missing session header field on the QFJ message
+    /// in place before serialising. The artio session's
+    /// `lastSentMsgSeqNum()` drives the injected `MsgSeqNum` so seqnums
+    /// stay aligned with what the Artio session layer is tracking.
     ///
     /// @param message the QFJ-built FIX message to send
     public void send(final Message message) {
         Session s = sessionOrThrow();
+        injectSessionHeaderIfMissing(message, s);
         // Register a correlation queue when a ClOrdID is present.
         try {
             if (message.isSetField(FixTags.CL_ORD_ID)) {
@@ -286,10 +334,45 @@ public final class ArtioFixTestClient implements SessionHandler {
         byte[] wireBytes = message.toString().getBytes(StandardCharsets.US_ASCII);
         UnsafeBuffer buf = new UnsafeBuffer(wireBytes);
         long messageType = extractMessageType(message);
-        long sendResult = s.trySend(buf, 0, wireBytes.length, 0, messageType);
+        // Pass the injected MsgSeqNum from the message header to Artio so its
+        // session-state tracking stays aligned with what's on the wire — if
+        // we pass 0 here, Artio's lastSentMsgSeqNum() is overwritten to 0
+        // and subsequent Artio-sent messages (heartbeats, etc.) would
+        // use a stale lower seqnum, causing seqnum violations.
+        int wireSeqNum;
+        try {
+            wireSeqNum = message.getHeader().isSetField(quickfix.field.MsgSeqNum.FIELD)
+                    ? message.getHeader().getInt(quickfix.field.MsgSeqNum.FIELD)
+                    : 0;
+        } catch (quickfix.FieldNotFound e) {
+            wireSeqNum = 0;
+        }
+        long sendResult = s.trySend(buf, 0, wireBytes.length, wireSeqNum, messageType);
         if (sendResult < 0) {
             throw new IllegalStateException(
                     "Session.trySend returned " + sendResult + " for MsgType=" + messageType);
+        }
+    }
+
+    private void injectSessionHeaderIfMissing(final Message message, final Session s) {
+        final quickfix.Message.Header h = message.getHeader();
+        if (!h.isSetField(quickfix.field.BeginString.FIELD)) {
+            h.setField(new quickfix.field.BeginString("FIX.4.4"));
+        }
+        if (!h.isSetField(quickfix.field.SenderCompID.FIELD)) {
+            h.setField(new quickfix.field.SenderCompID(senderCompId));
+        }
+        if (!h.isSetField(quickfix.field.TargetCompID.FIELD)) {
+            h.setField(new quickfix.field.TargetCompID(targetCompId));
+        }
+        if (!h.isSetField(quickfix.field.MsgSeqNum.FIELD)) {
+            // Artio's Session manages outbound seqnums; the next
+            // application message goes out at lastSentMsgSeqNum() + 1.
+            h.setField(new quickfix.field.MsgSeqNum(s.lastSentMsgSeqNum() + 1));
+        }
+        if (!h.isSetField(quickfix.field.SendingTime.FIELD)) {
+            h.setField(new quickfix.field.SendingTime(
+                    java.time.LocalDateTime.now(java.time.ZoneOffset.UTC)));
         }
     }
 
@@ -621,6 +704,15 @@ public final class ArtioFixTestClient implements SessionHandler {
             return Action.CONTINUE;
         }
         captureInbound(view);
+        // T-0131: an inbound Logout (35=5) from the venue is a definite
+        // signal the session is winding down — release any awaiter
+        // immediately rather than waiting for the subsequent IPC
+        // disconnect callback. Onclient-initiated logout this also fires
+        // off `onDisconnect` already (the latch is single-use).
+        if ("5".equals(view.msgType())) {
+            logoutArrivalTimeNs = System.nanoTime();
+            logoutLatch.countDown();
+        }
         return Action.CONTINUE;
     }
 
@@ -773,6 +865,17 @@ public final class ArtioFixTestClient implements SessionHandler {
                 Thread.currentThread().interrupt();
             }
             pollThread = null;
+        }
+    }
+
+    private static void awaitLibraryConnected(final FixLibrary lib, final Duration timeout) {
+        long deadlineNs = System.nanoTime() + timeout.toNanos();
+        while (!lib.isConnected() && System.nanoTime() < deadlineNs) {
+            LockSupport.parkNanos(1_000_000L);
+        }
+        if (!lib.isConnected()) {
+            throw new IllegalStateException(
+                    "FixLibrary did not connect to the engine within " + timeout);
         }
     }
 

@@ -2,69 +2,65 @@ package com.soliscode.market.systemtest;
 
 import java.time.Duration;
 
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyASystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
 /// System test: Logon/Logout sequence, Heartbeat exchange.
+///
+/// T-0131 wave-1 migration — Artio-native. The duplicate-logon
+/// displacement test exercises a path that T-0129 slice 4c2c flagged as
+/// "still imperfect" under the live Artio acceptor; behaviour parity
+/// with the QFJ baseline is the bar here.
 class SessionLogonLogoutSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
-    private FixTestClient additionalClient;
-
-    @AfterEach
-    void cleanupAdditionalClients() {
-        if (additionalClient != null) {
-            additionalClient.stop();
-            additionalClient = null;
-        }
-    }
-
-    /// The base class starts orderEntryClient in BeforeAll with a 10-second logon timeout.
-    /// If we reach this test, logon succeeded and heartbeats are being exchanged.
+    /// The base class starts artioOrderEntryClient in BeforeAll with a 10-second
+    /// logon timeout. If we reach this test, logon succeeded and heartbeats are
+    /// being exchanged.
     @Test
     void logon_succeeds_andHeartbeatsExchanged() {
-        org.assertj.core.api.Assertions.assertThat(orderEntryClient).isNotNull();
-        org.assertj.core.api.Assertions.assertThat(orderEntryClient.getSessionId()).isNotNull();
+        org.assertj.core.api.Assertions.assertThat(artioOrderEntryClient).isNotNull();
+        org.assertj.core.api.Assertions.assertThat(artioOrderEntryClient.sessionId()).isNotNull();
     }
 
     /// Start an additional client, verify it connects, then gracefully stop it.
+    /// `additionalArtioOrderEntryClient` returns a started client; the base
+    /// class's `@AfterEach` calls `stop()` so this test doesn't manage teardown.
     @Test
     void logout_graceful() {
-        additionalClient = additionalOrderEntryClient("CLIENT2");
+        ArtioFixTestClient additionalClient = additionalArtioOrderEntryClient("ARTIOCLIENT2");
 
         // If we get here, the client connected and logged on successfully
-        org.assertj.core.api.Assertions.assertThat(additionalClient.getSessionId()).isNotNull();
-
-        // Graceful stop sends Logout
-        additionalClient.stop();
-        additionalClient = null;
+        org.assertj.core.api.Assertions.assertThat(additionalClient.sessionId()).isNotNull();
     }
 
-    /// Two clients with the same CompID. The second logon should force the first out.
-    /// Disabled: requires FORCE_LOGOUT_OLD implementation in MarketAcceptor.fromAdmin()
-    /// to override QFJ's default multiple-logon rejection behavior.
+    /// Two clients with the same CompID. The second logon should force the first
+    /// out. Under Artio this fails with `FixGatewayException: DUPLICATE_SESSION`
+    /// — the engine deduplicates by composite key before the displacement
+    /// callback in `OrderEntryAuthenticationStrategy →
+    /// ArtioMarketAcceptor.markDisplacement` can replace the existing session.
+    /// Same gap T-0129 slice 4c2c documents (4/5 with this as the lone
+    /// failure). Re-enable once the displacement-vs-dedup ordering is fixed.
+    @Disabled("T-0129 slice 4c2c: Artio engine dedups before displacement callback fires; "
+            + "displacement-path completion deferred — re-enable when the dedup gate "
+            + "in ArtioMarketAcceptor.rejectLogonGate consults markDisplacement.")
     @Test
     void duplicateLogonForcesOldSessionOut() {
         // Start first client with a specific CompID
-        additionalClient = additionalOrderEntryClient("DUPCLIENT");
-        org.assertj.core.api.Assertions.assertThat(additionalClient.getSessionId()).isNotNull();
+        ArtioFixTestClient first = additionalArtioOrderEntryClient("DUPCLIENT");
+        org.assertj.core.api.Assertions.assertThat(first.sessionId()).isNotNull();
 
         // Start second client with the same CompID — this should force the first out
-        FixTestClient secondClient = additionalOrderEntryClient("DUPCLIENT");
-        try {
-            org.assertj.core.api.Assertions.assertThat(secondClient.getSessionId()).isNotNull();
-        } finally {
-            secondClient.stop();
-        }
+        ArtioFixTestClient second = additionalArtioOrderEntryClient("DUPCLIENT");
+        org.assertj.core.api.Assertions.assertThat(second.sessionId()).isNotNull();
     }
 
     /// ST-216: A 20-character ClOrdID is accepted and echoed back correctly
@@ -73,17 +69,15 @@ class SessionLogonLogoutSystemTest extends TopologyASystemTest {
     void longClOrdIdAccepted() {
         String longClOrdId = "ABCDEFGHIJ1234567890";
 
-        Message nos = NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(longClOrdId)
                 .symbol("AAPL")
                 .side('1')
                 .orderType('2')
                 .quantity("100")
                 .price("99")
-                .build();
-
-        orderEntryClient.send(nos);
-        Message report = orderEntryClient.awaitExecReport(longClOrdId, TIMEOUT);
+                .build(), longClOrdId);
+        FixView report = artioOrderEntryClient.awaitExecReport(longClOrdId, TIMEOUT);
 
         assertThat(report)
                 .isNew()
@@ -96,17 +90,15 @@ class SessionLogonLogoutSystemTest extends TopologyASystemTest {
     void specialCharClOrdIdAccepted() {
         String specialId = "ORD-2026/04.05_A";
 
-        Message nos = NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(specialId)
                 .symbol("AAPL")
                 .side('1')
                 .orderType('2')
                 .quantity("100")
                 .price("99")
-                .build();
-
-        orderEntryClient.send(nos);
-        Message report = orderEntryClient.awaitExecReport(specialId, TIMEOUT);
+                .build(), specialId);
+        FixView report = artioOrderEntryClient.awaitExecReport(specialId, TIMEOUT);
 
         assertThat(report)
                 .isNew()

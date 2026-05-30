@@ -140,6 +140,11 @@ market:
         dealers:
           - CCLIENT2
           - CCLIENT3
+          # T-0131 — Artio sibling dealers used by TopologyCRfqSystemTest
+          # and TopologyCRfqMinDealerWindowSystemTest. RFQ broadcast
+          # dispatches by CompID so each Artio dealer needs to appear here.
+          - ARTIOCCLIENT2
+          - ARTIOCCLIENT3
     - id: 3
       symbol: GOOG
       tick-size: 10000
@@ -347,11 +352,28 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 — Artio sibling of CCLIENT1 for the per-test
+        # migration; both initiators coexist in the same JVM.
+        - target-comp-id: ARTIOCCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
         - target-comp-id: DCCLIENT1
           session-type: DROP_COPY
           heartbeat-interval: 30
           cancel-on-disconnect: false
+        # T-0131: Artio siblings of DCCLIENT1/2 used by the migrated
+        # TopologyCDropCopySystemTest. Drop-copy sessions live on the
+        # session-layer Artio DC engine (stream IDs 15/16, DC port).
+        - target-comp-id: ARTIODCCLIENT1
+          session-type: DROP_COPY
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
         - target-comp-id: DCCLIENT2
+          session-type: DROP_COPY
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+        - target-comp-id: ARTIODCCLIENT2
           session-type: DROP_COPY
           heartbeat-interval: 30
           cancel-on-disconnect: false
@@ -362,7 +384,21 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 — Artio sibling of CCLIENT2 used by multi-session
+        # smoke tests (fullMatch_producesFills / partialMatch_leavesResidue).
+        - target-comp-id: ARTIOCCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
         - target-comp-id: CCLIENT3
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        # T-0131 — Artio sibling of CCLIENT3 used by
+        # TopologyCPartialMatchSystemTest's three-client tests
+        # (multiplePartialFillsAvgPxCorrect /
+        # secondPartialFillFromDifferentAggressor).
+        - target-comp-id: ARTIOCCLIENT3
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
@@ -373,11 +409,26 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131: Artio siblings of the CODCLIENT* sessions used by
+        # TopologyCCancelOnDisconnectSystemTest. Same cancel-on-disconnect
+        # flag — the test verifies unclean / clean disconnects fire CoD.
+        - target-comp-id: ARTIOCODCLIENT
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
         - target-comp-id: CODCLIENT1
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        - target-comp-id: ARTIOCODCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
         - target-comp-id: CODCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: ARTIOCODCLIENT2
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
@@ -389,6 +440,12 @@ market:
           cancel-on-disconnect: false
           allowed-instruments: "*"
         - target-comp-id: DCCLIENT3
+          session-type: DROP_COPY
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+        # T-0131: Artio sibling of DCCLIENT3 used by the migrated
+        # TopologyCDropCopySystemTest's isolation case.
+        - target-comp-id: ARTIODCCLIENT3
           session-type: DROP_COPY
           heartbeat-interval: 30
           cancel-on-disconnect: false
