@@ -102,6 +102,12 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 / T-0135 — Artio sibling for the migrated test.
+        - target-comp-id: ARTIOFRCLIENT1
+          sender-comp-id: FRMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
   sessions:
     acceptor-comp-id: FRMARKET
     heartbeat-policy: SERVER_WINS
@@ -113,6 +119,11 @@ market:
     auth-lockout-seconds: 300
     list:
       - target-comp-id: FRMDCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      # T-0131 / T-0135 — Artio sibling MD session.
+      - target-comp-id: ARTIOFRMDCLIENT1
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA

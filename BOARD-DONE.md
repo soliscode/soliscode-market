@@ -8,6 +8,64 @@ Dependency reconciliation (per CLAUDE.md §"How to work a task"): after appendin
 
 ## Done
 
+### T-0135 Artio reject ER buffer-overflow — `Session.trySend(Encoder)` IOOB from concurrent threads
+
+id: T-0135
+feature: none (cross-cutting infrastructure — Artio venue)
+component: C-SESSION
+tags: artio, fix-engine, bug, blocker, t-0131-sub
+blocked-by: []
+created: 2026-06-01
+updated: 2026-06-01
+
+**Root cause — concurrent `Session.trySend` against a shared `GatewayPublication`.** The IOOB was *not* a buffer-sizing bug as the original task body hypothesised. Instrumenting both `ArtioMarketAcceptor.sendOrderReject` and `ArtioOutboundEventPoller.route` showed the failures fire *across* threads: every reject ER (sent on the FixLibrary poll thread) returns a positive position, then milliseconds later an outbound ACK ER from the matching-event poller thread throws
+
+```
+java.lang.IndexOutOfBoundsException: Range [318, 318 + 4) out of bounds for length 318
+    at uk.co.real_logic.artio.messages.FixMessageEncoder.putBody(FixMessageEncoder.java:768)
+    at uk.co.real_logic.artio.protocol.GatewayPublication.saveMessage(GatewayPublication.java:357)
+    at uk.co.real_logic.artio.session.Session.trySend(...)
+    at com.soliscode.market.session.ArtioOutboundEventPoller.route(ArtioOutboundEventPoller.java:194)
+```
+
+The race: `GatewayPublication` keeps a *shared* `FixMessageEncoder` field that `saveMessage` mutates on every call (`fixMessage.wrap(...)`, block-field setters, `putMetaData`, `putBody`). The underlying `ExclusivePublication` is documented as single-thread-only. When thread A is mid-flight inside `saveMessage` and thread B enters `fixMessage.wrap(...)` on the same encoder, the `limit` is clobbered and a subsequent `putBody` writes past the bufferClaim region's bounds.
+
+Production sites that hit this:
+- `ArtioMarketAcceptor.sendOrderReject` / `sendCancelReject` / `sendBusinessMessageReject` / `OrderMassCancelReport` / MassStatus replies — run on the FixLibrary poll thread (inbound reject path).
+- `ArtioOutboundEventPoller.route` — runs on its own thread (matching-event ACK / fill / cancel ER path).
+- `ArtioRfqResponsePoller.sendQuoteStatusReport` / `sendExecutionReport` — RFQ thread.
+- `DropCopyConsumerThread` — drop-copy thread.
+
+Any pair of these can race against the same `Session`.
+
+**Fix landed.** Wrap every `session.trySend(...)` call site in `synchronized (session) { ... }` so per-session writes serialise. The lock object is the `Session` itself; this is sufficient for the single-OE-library topology we ship (one `GatewayPublication` per `FixLibrary`, one library per process — all sessions in that library share the same publication, and the race we care about is *within* one library between its poll thread and our worker threads). Multi-library races (e.g. OE vs MD) cannot occur because each library has its own `GatewayPublication`. A future architectural pass should route every `trySend` through a single dedicated thread (per Artio's intended single-thread-per-library contract); the synchronisation is the small-change fix that unblocks T-0131 today.
+
+Files patched:
+- `market-session/src/main/java/com/soliscode/market/session/ArtioMarketAcceptor.java` — `sendOrderReject`, `sendCancelReject`, `sendBusinessMessageReject`, `OrderMassCancelReport` send, MassStatus enumerator send.
+- `market-session/src/main/java/com/soliscode/market/session/ArtioOutboundEventPoller.java` — `route` (the matching-event ACK / cancel ER path).
+- `market-session/src/main/java/com/soliscode/market/session/ArtioRfqResponsePoller.java` — `sendQuoteStatusReport`, `sendExecutionReport`.
+- `market-session/src/main/java/com/soliscode/market/session/DropCopyConsumerThread.java` — the per-firm consumer's `trySend`.
+
+**Acceptance**
+
+- [x] Minimal repro test (`market-app/src/test/java/.../ArtioConcurrentTrySendIT.java`) — boots a real Artio engine + library, acquires an inbound session, pounds it from two concurrent threads, asserts the `synchronized (session)` pattern completes without IOOB. The test documents the concurrency contract production code relies on.
+- [x] Root cause identified and documented (this entry).
+- [x] Fix landed and gates green — market-session unit suite: 844/844 pass; `mvn -pl market-session,market-app,market-system-tests -am validate compile` clean (no new checkstyle / NullAway / ErrorProne findings on touched files).
+- [x] `TopologyCRateLimitSystemTest` — migrated to Artio, 4 tests pass.
+- [x] `TopologyCOtrRejectSystemTest` — migrated to Artio, 2 tests pass.
+- [x] `ExecInstCancelReplacePolicySystemTest` — already Artio-migrated (verified pass under the fix; 2 tests).
+- [x] `FullyRestrictedVenueSystemTest` — migrated to Artio + YAML extended with `ARTIOFRCLIENT1` / `ARTIOFRMDCLIENT1` sibling sessions; 9 active tests pass + 1 documented `@Disabled` (awaits T-0035).
+
+**Closure notes:**
+- The original task body's buffer-arithmetic hypothesis was wrong (a red herring chasing single-thread bounds math). The smoking-gun fingerprint that flipped the diagnosis was matching log timestamps: 10 reject ERs *succeeded* (positive position from `session.trySend`) at the same millisecond an outbound ER from `ArtioOutboundEventPoller` threw IOOB. Two distinct threads, one shared publication.
+- The synchronization is per-`Session`. A follow-up architectural task (file later) should route every outbound write through a single thread (Artio's intended contract) so the locks can go away on the hot path.
+- The four named test classes complete the T-0131 acceptance list (113/117 → 117/117 active Artio-migrated system tests; the remaining 4 are deferred `@Disabled` cases tied to other features).
+
+**Related**
+
+- T-0131 (parent — session-layer Artio migration; this closes the last blocker).
+- ADR-024 (QFJ → Artio migration).
+
 ### T-0136 RFQ test-harness Artio migration — Artio Quote builders + dictionary extension
 
 id: T-0136

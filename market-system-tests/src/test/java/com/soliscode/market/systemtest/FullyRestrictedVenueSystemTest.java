@@ -20,15 +20,14 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import com.soliscode.market.test.SharedPortAllocator;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.marketdata.MarketDataTestClient;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioQuoteRequestBuilder;
+import com.soliscode.market.test.marketdata.ArtioMarketDataTestClient;
 
-import quickfix.Message;
-import quickfix.field.BusinessRejectReason;
-import quickfix.field.OrdRejReason;
-import quickfix.field.RefMsgType;
-import quickfix.field.Text;
+import io.aeron.driver.MediaDriver;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -37,30 +36,16 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// Boots Topology A with a YAML enabling only `LIMIT` + `DAY` +
 /// `BUY` / `SELL` + `MARKET_DATA.SNAPSHOT`, and verifies that:
 ///
-/// 1. A `Limit + Day + Buy` `NewOrderSingle` is accepted (ExecType=New).
-/// 2. Each disabled `OrdType` (`Stop`, `Stop-Limit`, `Market`) yields
-///    `ExecutionReport ExecType=Rejected` with `OrdRejReason=11
-///    (UnsupportedOrderCharacteristic)` and the canonical
-///    `Feature ORDER_TYPES.{VALUE} is not enabled at this venue`
-///    `Text (58)` vocabulary.
-/// 3. Each disabled `TimeInForce` (`GTC`, `IOC`, `FOK`, `GTD`) yields
-///    `OrdRejReason=11 (UnsupportedOrderCharacteristic)` with the
-///    matching `Feature TIME_IN_FORCE.{VALUE}` text. (T-0054 / ADR 021
-///    unified the unsupported-anything cause to `=11` from the prior
-///    drift values `=8` (TIF) and `=99` (Side).)
-/// 4. Each disabled `Side` (`SellShort=5`) yields `OrdRejReason=11`
-///    with `Feature SIDES.SELL_SHORT` text.
-/// 5. A `QuoteRequest (35=R)` arriving on the order-entry port is
-///    rejected with `BusinessMessageReject (35=j) BusinessRejectReason=3`
-///    and `Feature QUOTE_MANAGEMENT.RFQ` text.
+/// 1. A `Limit + Day + Buy` `NewOrderSingle` is accepted.
+/// 2. Each disabled `OrdType`, `TimeInForce`, `Side` yields
+///    `ExecType=Rejected` with `OrdRejReason=11` and the canonical
+///    catalog vocabulary in `Text (58)`.
+/// 3. A `QuoteRequest (35=R)` on the order-entry port is rejected with
+///    `BusinessMessageReject (35=j) BusinessRejectReason=3`.
 ///
-/// `MarketDataRequest` with `MDUpdateType=Incremental` and the startup
-/// banner verification are deferred to T-0035 / out-of-scope-for-v1
-/// per the BOARD task's deferred section.
-///
-/// Distinct CompIDs (`FRMARKET` / `FRCLIENT1` / `FRMDCLIENT1`) keep the
-/// QuickFIX/J global session registry clear of the standard
-/// `topology-a` context.
+/// T-0131 / T-0135 — transport migrated to Artio (reject-ER and
+/// business-message-reject paths previously blocked by the
+/// concurrent-`trySend` IOOB now serialise via `synchronized (session)`).
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.NONE,
     classes = com.soliscode.market.app.MarketApplication.class
@@ -73,8 +58,10 @@ class FullyRestrictedVenueSystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
-    @SuppressWarnings("unused") // keeps the OrdRejReason import live for IDE clarity
-    private static final int UNUSED_ORD_REJ_REASON = OrdRejReason.UNSUPPORTED_ORDER_CHARACTERISTIC;
+    // Topology A's session-layer Artio engine binds OE on streams 13/14
+    // (mirrors ExecInstCancelReplacePolicySystemTest's pinning).
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     /// Lazily-allocated ports — see `CollarTopologyASystemTest` for
     /// rationale (avoid eager allocation in forked surefire JVMs).
@@ -97,32 +84,41 @@ class FullyRestrictedVenueSystemTest {
     }
 
     private static final class SharedClients {
-        static volatile @Nullable FixTestClient orderEntryClient;
-        static volatile @Nullable MarketDataTestClient marketDataClient;
+        static volatile @Nullable ArtioFixTestClient orderEntryClient;
+        static volatile @Nullable ArtioMarketDataTestClient marketDataClient;
         static volatile boolean initialized = false;
 
         static synchronized void ensureStarted(final Environment env,
-                final com.soliscode.market.session.MarketStateManager marketStateManager) {
+                final com.soliscode.market.session.MarketStateManager marketStateManager,
+                final MediaDriver mediaDriver) {
             if (initialized) {
                 return;
             }
             marketStateManager.open();
             int oePort = env.getRequiredProperty("market.order-entry.port", Integer.class);
             int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
-            orderEntryClient = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(oePort, "FRCLIENT1", "FRMARKET"),
-                    "FRCLIENT1", "FRMARKET");
-            orderEntryClient.start();
-            marketDataClient = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(mdPort, "FRMDCLIENT1", "FRMARKET"),
-                    "FRMDCLIENT1", "FRMARKET");
-            marketDataClient.start();
+
+            ArtioFixTestClient oe = new ArtioFixTestClient(
+                    "localhost", oePort, "ARTIOFRCLIENT1", "FRMARKET",
+                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            oe.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+            oe.start();
+            orderEntryClient = oe;
+
+            ArtioMarketDataTestClient md = new ArtioMarketDataTestClient(
+                    "localhost", mdPort, "ARTIOFRMDCLIENT1", "FRMARKET",
+                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            md.start();
+            marketDataClient = md;
+
             initialized = true;
         }
     }
 
-    private FixTestClient orderEntryClient;
-    private MarketDataTestClient marketDataClient;
+    private ArtioFixTestClient orderEntryClient;
+    private ArtioMarketDataTestClient marketDataClient;
 
     @DynamicPropertySource
     static void configureProperties(final DynamicPropertyRegistry registry) {
@@ -134,16 +130,15 @@ class FullyRestrictedVenueSystemTest {
     }
 
     /// T-0129 — stop the per-class FIX clients when the class finishes so
-    /// their QuickFIX/J initiators don't linger as zombie reconnect threads
-    /// after @DirtiesContext tears down this context's acceptor, adding CPU /
-    /// thread load to later classes that share the reused fork JVM.
+    /// their initiators don't linger as zombie reconnect threads after
+    /// @DirtiesContext tears down this context's acceptor.
     @AfterAll
     void stopSharedClients() {
-        FixTestClient oe = SharedClients.orderEntryClient;
+        ArtioFixTestClient oe = SharedClients.orderEntryClient;
         if (oe != null) {
             oe.stop();
         }
-        MarketDataTestClient md = SharedClients.marketDataClient;
+        ArtioMarketDataTestClient md = SharedClients.marketDataClient;
         if (md != null) {
             md.stop();
         }
@@ -156,9 +151,10 @@ class FullyRestrictedVenueSystemTest {
     void ensureClients(
             final @Autowired Environment env,
             final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
+            final @Autowired MediaDriver mediaDriver,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
-        SharedClients.ensureStarted(env, marketStateManager);
+        SharedClients.ensureStarted(env, marketStateManager, mediaDriver);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
         if (testResetService != null) {
@@ -179,12 +175,12 @@ class FullyRestrictedVenueSystemTest {
     @Test
     void limitDayBuy_isAccepted() {
         String clOrdId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
                 .side('1').orderType('2').timeInForce('0')
-                .quantity("10").price("100").build());
+                .quantity("10").price("100").build(), clOrdId);
 
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        FixView report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
         assertThat(report).isNew();
     }
 
@@ -195,123 +191,107 @@ class FullyRestrictedVenueSystemTest {
     @Test
     void marketOrder_isRejected_withCatalogVocab() {
         String clOrdId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
                 .side('1').orderType('1').timeInForce('0')
-                .quantity("10").build());
+                .quantity("10").build(), clOrdId);
 
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        FixView report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
         assertThat(report).isRejected().hasOrdRejReason(11);
-        org.assertj.core.api.Assertions.assertThat(getText(report))
+        org.assertj.core.api.Assertions.assertThat(report.getString(FixTags.TEXT))
                 .isEqualTo("Feature ORDER_TYPES.MARKET is not enabled at this venue");
     }
 
     @Test
     void stopOrder_isRejected_withCatalogVocab() {
         String clOrdId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
                 .side('1').orderType('3').timeInForce('0')
-                .quantity("10").stopPx(new java.math.BigDecimal("99")).build());
+                .quantity("10").stopPx(new java.math.BigDecimal("99")).build(), clOrdId);
 
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        FixView report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
         assertThat(report).isRejected().hasOrdRejReason(11);
-        org.assertj.core.api.Assertions.assertThat(getText(report))
+        org.assertj.core.api.Assertions.assertThat(report.getString(FixTags.TEXT))
                 .isEqualTo("Feature ORDER_TYPES.STOP is not enabled at this venue");
     }
 
     @Test
     void stopLimitOrder_isRejected_withCatalogVocab() {
         String clOrdId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
                 .side('1').orderType('4').timeInForce('0')
                 .quantity("10").price("100")
-                .stopPx(new java.math.BigDecimal("99")).build());
+                .stopPx(new java.math.BigDecimal("99")).build(), clOrdId);
 
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        FixView report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
         assertThat(report).isRejected().hasOrdRejReason(11);
-        org.assertj.core.api.Assertions.assertThat(getText(report))
+        org.assertj.core.api.Assertions.assertThat(report.getString(FixTags.TEXT))
                 .isEqualTo("Feature ORDER_TYPES.STOP_LIMIT is not enabled at this venue");
     }
 
     // -------------------------------------------------------------------------
     // AC: disabled TimeInForce → OrdRejReason=11 + catalog vocabulary
-    //
-    // (T-0054 / ADR 021: pre-T-0054 the wire emitted literal `=8`;
-    // F-035 design says "unsupported anything is `=11`" and the
-    // mapper resolves to 11 under the fix-spec preset.)
     // -------------------------------------------------------------------------
 
     @Test
     void gtcOrder_isRejected_withCatalogVocab() {
         String clOrdId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
                 .side('1').orderType('2').timeInForce('1') // 1 = GTC
-                .quantity("10").price("100").build());
+                .quantity("10").price("100").build(), clOrdId);
 
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        FixView report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
         assertThat(report).isRejected().hasOrdRejReason(11);
-        org.assertj.core.api.Assertions.assertThat(getText(report))
+        org.assertj.core.api.Assertions.assertThat(report.getString(FixTags.TEXT))
                 .isEqualTo("Feature TIME_IN_FORCE.GTC is not enabled at this venue");
     }
 
     @Test
     void iocOrder_isRejected_withCatalogVocab() {
         String clOrdId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
                 .side('1').orderType('2').timeInForce('3') // 3 = IOC
-                .quantity("10").price("100").build());
+                .quantity("10").price("100").build(), clOrdId);
 
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        FixView report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
         assertThat(report).isRejected().hasOrdRejReason(11);
-        org.assertj.core.api.Assertions.assertThat(getText(report))
+        org.assertj.core.api.Assertions.assertThat(report.getString(FixTags.TEXT))
                 .isEqualTo("Feature TIME_IN_FORCE.IOC is not enabled at this venue");
     }
 
     @Test
     void fokOrder_isRejected_withCatalogVocab() {
         String clOrdId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
                 .side('1').orderType('2').timeInForce('4') // 4 = FOK
-                .quantity("10").price("100").build());
+                .quantity("10").price("100").build(), clOrdId);
 
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        FixView report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
         assertThat(report).isRejected().hasOrdRejReason(11);
-        org.assertj.core.api.Assertions.assertThat(getText(report))
+        org.assertj.core.api.Assertions.assertThat(report.getString(FixTags.TEXT))
                 .isEqualTo("Feature TIME_IN_FORCE.FOK is not enabled at this venue");
     }
 
     // -------------------------------------------------------------------------
     // AC: disabled Side → OrdRejReason=11 + catalog vocabulary
-    //
-    // (T-0054 / ADR 021: pre-T-0054 the wire emitted `=99` (OTHER);
-    // unified to `=11` per the F-035 "unsupported-anything = 11" rule.
-    // Venues wanting the legacy NYSE-style `=99` for unknown sides
-    // will configure the `nasdaq-style` / custom preset in Phase 3.)
     // -------------------------------------------------------------------------
 
     @Test
     void sellShortOrder_isRejected_withCatalogVocab() {
-        // SideFeature.SELL_SHORT carries `Unimplemented("T-0026")`,
-        // so the rejection text uses the unimplemented vocabulary
-        // ("...is not yet implemented (T-0026); requests will be
-        // rejected") rather than the disabled-feature vocabulary.
-        // When T-0026 lands and flips the status to Implemented,
-        // this assertion's expected text changes to "...is not
-        // enabled at this venue".
         String clOrdId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL")
                 .side('5').orderType('2').timeInForce('0') // 5 = SellShort
-                .quantity("10").price("100").build());
+                .quantity("10").price("100").build(), clOrdId);
 
-        Message report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
+        FixView report = orderEntryClient.awaitExecReport(clOrdId, TIMEOUT);
         assertThat(report).isRejected().hasOrdRejReason(11);
-        org.assertj.core.api.Assertions.assertThat(getText(report))
+        org.assertj.core.api.Assertions.assertThat(report.getString(FixTags.TEXT))
                 .isEqualTo("Feature SIDES.SELL_SHORT is not yet implemented (T-0026); "
                         + "requests will be rejected");
     }
@@ -321,26 +301,23 @@ class FullyRestrictedVenueSystemTest {
     // -------------------------------------------------------------------------
 
     @Test
-    void quoteRequestOnOrderEntryPort_isRejected_withCatalogVocab() throws Exception {
-        // Build a structurally-valid 35=R via the QFJ message class.
-        // QuoteRequest requires QuoteReqID + at least one
-        // NoRelatedSym group entry; without these QFJ's outbound
-        // validator drops the message before it goes on the wire.
-        // The catalog gate fires AFTER QFJ parses the inbound
-        // message on the server side, so we need a syntactically
-        // valid request to exercise the rejection path.
-        quickfix.fix44.QuoteRequest qr = new quickfix.fix44.QuoteRequest();
-        qr.set(new quickfix.field.QuoteReqID(uniqueId()));
-        quickfix.fix44.QuoteRequest.NoRelatedSym sym = new quickfix.fix44.QuoteRequest.NoRelatedSym();
-        sym.set(new quickfix.field.Symbol("AAPL"));
-        qr.addGroup(sym);
-        orderEntryClient.send(qr);
+    void quoteRequestOnOrderEntryPort_isRejected_withCatalogVocab() {
+        // Build a structurally-valid 35=R via the Artio builder. The catalog
+        // gate fires AFTER the server-side decoder accepts the inbound
+        // message, so we need a syntactically valid request to exercise
+        // the rejection path.
+        orderEntryClient.send(ArtioQuoteRequestBuilder.create()
+                .quoteReqId(uniqueId())
+                .symbol("AAPL")
+                .build());
 
-        Message reject = orderEntryClient.awaitMessage("j", TIMEOUT);
-        org.assertj.core.api.Assertions.assertThat(reject.getInt(BusinessRejectReason.FIELD))
-                .isEqualTo(BusinessRejectReason.UNSUPPORTED_MESSAGE_TYPE);
-        org.assertj.core.api.Assertions.assertThat(reject.getString(RefMsgType.FIELD)).isEqualTo("R");
-        org.assertj.core.api.Assertions.assertThat(getText(reject))
+        FixView reject = orderEntryClient.awaitMessage("j", TIMEOUT);
+        // BusinessRejectReason=3 (UNSUPPORTED_MESSAGE_TYPE)
+        org.assertj.core.api.Assertions.assertThat(reject.getInt(FixTags.BUSINESS_REJECT_REASON))
+                .isEqualTo(3);
+        org.assertj.core.api.Assertions.assertThat(reject.getString(FixTags.REF_MSG_TYPE))
+                .isEqualTo("R");
+        org.assertj.core.api.Assertions.assertThat(reject.getString(FixTags.TEXT))
                 .isEqualTo("Feature QUOTE_MANAGEMENT.RFQ is not enabled at this venue");
     }
 
@@ -354,23 +331,6 @@ class FullyRestrictedVenueSystemTest {
     void marketDataIncrementalRequest_isRejected_withCatalogVocab() {
         // Once T-0035 lands, send a MarketDataRequest (35=V) with
         // MDUpdateType=1 (Incremental) and assert MarketDataRequestReject
-        // (35=Y) MDReqRejReason=99 with
-        //   Text="Feature MARKET_DATA.INCREMENTAL is not enabled at this venue"
-        // Today the legacy `market.market-data.incremental.enabled=false`
-        // alias path produces a non-canonical reject; T-0035 normalises
-        // the rejection text.
+        // (35=Y) MDReqRejReason=99.
     }
-
-    // -------------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------------
-
-    private static String getText(final Message msg) {
-        try {
-            return msg.getString(Text.FIELD);
-        } catch (Exception e) {
-            throw new AssertionError("Text (tag 58) missing on message", e);
-        }
-    }
-
 }
