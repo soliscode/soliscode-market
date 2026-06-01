@@ -76,6 +76,12 @@ market:
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA
+      # T-0131 — Artio sibling MD session for the migrated
+      # MarketDataRelayTopologySystemTest.
+      - target-comp-id: ARTIOBMDCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
       # T-0126 sub-scope A — additional MD CompIDs for the subscriber-count
       # scaling axis in `MarketDataThroughputTopologyBRelayIT`. Other
       # Topology B-Relay tests use BMDCLIENT1 only; BMDCLIENT2 / 3 / 4 are

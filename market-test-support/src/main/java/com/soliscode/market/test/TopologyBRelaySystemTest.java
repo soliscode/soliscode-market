@@ -16,8 +16,12 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.MarketDataRelayApplication;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTestClient;
+import com.soliscode.market.test.marketdata.ArtioMarketDataTestClient;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
+
+import io.aeron.driver.MediaDriver;
 
 /// Feature 026 Phase E2a test base class for the real two-process
 /// Topology B split.
@@ -52,6 +56,11 @@ import com.soliscode.market.test.marketdata.MarketDataTestClient;
 /// to avoid QFJ session-reset churn.
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public abstract class TopologyBRelaySystemTest {
+
+    /// Topology B's session-layer Artio OE engine binds streams 13/14
+    /// (mirrors TopologyC / IncrementalTopologyA pinning).
+    protected static final int OE_INBOUND_STREAM_ID  = 13;
+    protected static final int OE_OUTBOUND_STREAM_ID = 14;
 
     private static final String SHARED_RELAY_DIR_BASE =
             System.getProperty("java.io.tmpdir")
@@ -94,6 +103,8 @@ public abstract class TopologyBRelaySystemTest {
 
     private static volatile @Nullable FixTestClient cachedOrderEntryClient;
     private static volatile @Nullable MarketDataTestClient cachedMarketDataClient;
+    private static volatile @Nullable ArtioFixTestClient cachedArtioOrderEntryClient;
+    private static volatile @Nullable ArtioMarketDataTestClient cachedArtioMarketDataClient;
 
     /// Primary's order-entry FIX client — submits orders against the
     /// primary's matching engine.
@@ -101,6 +112,15 @@ public abstract class TopologyBRelaySystemTest {
 
     /// Relay's market-data FIX client — subscribes to instruments.
     protected MarketDataTestClient marketDataClient;
+
+    /// T-0131 — Artio sibling OE client. Connects to the primary's
+    /// session-layer Artio OE engine via the primary context's embedded
+    /// MediaDriver.
+    protected ArtioFixTestClient artioOrderEntryClient;
+
+    /// T-0131 — Artio sibling MD client. Connects to the relay's MD
+    /// engine via the relay context's embedded MediaDriver.
+    protected ArtioMarketDataTestClient artioMarketDataClient;
 
     /// Creates a TopologyBRelaySystemTest.
     protected TopologyBRelaySystemTest() {}
@@ -134,6 +154,14 @@ public abstract class TopologyBRelaySystemTest {
         if (cachedMarketDataClient != null) {
             try { cachedMarketDataClient.stop(); } catch (Exception ignore) { /* shutdown */ }
             cachedMarketDataClient = null;
+        }
+        if (cachedArtioOrderEntryClient != null) {
+            try { cachedArtioOrderEntryClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            cachedArtioOrderEntryClient = null;
+        }
+        if (cachedArtioMarketDataClient != null) {
+            try { cachedArtioMarketDataClient.stop(); } catch (Exception ignore) { /* shutdown */ }
+            cachedArtioMarketDataClient = null;
         }
         if (relayContext != null) {
             relayContext.close();
@@ -171,10 +199,36 @@ public abstract class TopologyBRelaySystemTest {
             c.start();
             cachedMarketDataClient = c;
         }
+        // T-0131 — Artio siblings on the primary's Artio MediaDriver
+        // (OE) and the relay's Artio MediaDriver (MD). Each context has
+        // its own embedded MediaDriver bean.
+        if (cachedArtioOrderEntryClient == null) {
+            MediaDriver primaryDriver = primaryContext().getBean(MediaDriver.class);
+            ArtioFixTestClient c = new ArtioFixTestClient(
+                    "localhost", SharedPorts.OE_PORT, "ARTIOBCLIENT1", "BMARKET",
+                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    primaryDriver.aeronDirectoryName());
+            c.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+            c.start();
+            cachedArtioOrderEntryClient = c;
+        }
+        if (cachedArtioMarketDataClient == null) {
+            MediaDriver relayDriver = relayContext().getBean(MediaDriver.class);
+            ArtioMarketDataTestClient c = new ArtioMarketDataTestClient(
+                    "localhost", SharedPorts.MD_PORT, "ARTIOBMDCLIENT1", "BMARKET",
+                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    relayDriver.aeronDirectoryName());
+            c.start();
+            cachedArtioMarketDataClient = c;
+        }
         this.orderEntryClient = Objects.requireNonNull(cachedOrderEntryClient);
         this.marketDataClient = Objects.requireNonNull(cachedMarketDataClient);
+        this.artioOrderEntryClient = Objects.requireNonNull(cachedArtioOrderEntryClient);
+        this.artioMarketDataClient = Objects.requireNonNull(cachedArtioMarketDataClient);
         this.orderEntryClient.clearCaptured();
         this.marketDataClient.clearCaptured();
+        this.artioOrderEntryClient.clearCaptured();
+        this.artioMarketDataClient.clearCaptured();
     }
 
     /// Accessor for subclasses that need the primary context directly

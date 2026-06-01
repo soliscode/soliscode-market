@@ -120,6 +120,12 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 — Artio sibling of BCLIENT1 used by the migrated
+        # MarketDataRelayTopologySystemTest.
+        - target-comp-id: ARTIOBCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
   sessions:
     acceptor-comp-id: BMARKET
     heartbeat-policy: SERVER_WINS
