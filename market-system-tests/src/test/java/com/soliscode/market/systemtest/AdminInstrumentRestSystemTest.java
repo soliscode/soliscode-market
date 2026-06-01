@@ -21,11 +21,12 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.test.AdminRestTopologyASystemTest;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
-import quickfix.Message;
+
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -60,14 +61,22 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     @Value("${market.order-entry.port}")
     private int orderEntryPort;
 
-    private FixTestClient orderEntryClient;
+    private ArtioFixTestClient orderEntryClient;
 
     @BeforeAll
     void startMarketAndClient() {
         marketStateManager.open();
-        orderEntryClient = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(orderEntryPort, "ACLIENT1", "AMARKET"),
-                "ACLIENT1", "AMARKET");
+        // T-0131 — direct ArtioFixTestClient construction (not via the base
+        // class's additionalArtioOrderEntryClient helper, whose tracker stops
+        // clients @AfterEach; this test wants a per-class client lifetime).
+        if (autowiredMediaDriver == null) {
+            throw new IllegalStateException("MediaDriver missing from context");
+        }
+        orderEntryClient = new ArtioFixTestClient(
+                "localhost", orderEntryPort, "ARTIOACLIENT1", "AMARKET",
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                autowiredMediaDriver.aeronDirectoryName());
+        orderEntryClient.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
         orderEntryClient.start();
     }
 
@@ -183,10 +192,10 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
         assertThat(instrumentService.findInstrument(AAPL_ID).orElseThrow().halted()).isTrue();
 
         String orderId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("90").build());
-        Message rejected = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        FixView rejected = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
 
         assertThat(getCharField(rejected, 150))
                 .as("ExecType should be 8 (Rejected) while halted")
@@ -202,7 +211,7 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
 
         // Confirm halted.
         String haltedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(haltedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("10").price("85").build());
         assertThat(getCharField(orderEntryClient.awaitExecReport(haltedId, TIMEOUT), 150))
@@ -214,7 +223,7 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
         assertThat(instrumentService.findInstrument(AAPL_ID).orElseThrow().halted()).isFalse();
 
         String acceptedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(acceptedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("20").price("88").build());
         assertThat(getCharField(orderEntryClient.awaitExecReport(acceptedId, TIMEOUT), 150))
@@ -226,7 +235,7 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
     void haltInstrument_allowsCancel() throws Exception {
         // Place a resting order before halting.
         String restingId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(restingId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("80").build());
         assertThat(getCharField(orderEntryClient.awaitExecReport(restingId, TIMEOUT), 150))
@@ -237,7 +246,7 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
 
         // Cancel of the resting order should succeed even while halted.
         String cancelId = uniqueId();
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        orderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .clOrdId(cancelId).origClOrdId(restingId).symbol("AAPL")
                 .side('1').build());
         assertThat(getCharField(orderEntryClient.awaitExecReport(cancelId, TIMEOUT), 150))
@@ -256,10 +265,10 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
         assertThat(instrumentService.findInstrument(AAPL_ID).orElseThrow().suspended()).isTrue();
 
         String orderId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("90").build());
-        Message rejected = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        FixView rejected = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
 
         assertThat(getCharField(rejected, 150))
                 .as("ExecType should be 8 (Rejected) while suspended")
@@ -274,7 +283,7 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
         post("/admin/instruments/1/suspend", "{\"reason\":\"suspend\"}", VALID_KEY);
 
         String suspendedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(suspendedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("10").price("85").build());
         assertThat(getCharField(orderEntryClient.awaitExecReport(suspendedId, TIMEOUT), 150))
@@ -286,7 +295,7 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
         assertThat(instrumentService.findInstrument(AAPL_ID).orElseThrow().suspended()).isFalse();
 
         String acceptedId = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(acceptedId).symbol("AAPL").side('1').orderType('2')
                 .quantity("20").price("88").build());
         assertThat(getCharField(orderEntryClient.awaitExecReport(acceptedId, TIMEOUT), 150))
@@ -359,19 +368,14 @@ class AdminInstrumentRestSystemTest extends AdminRestTopologyASystemTest {
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private static char getCharField(final Message msg, final int tag) {
-        try {
-            return msg.getChar(tag);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("Field " + tag + " not found in " + msg, e);
+    private static char getCharField(final FixView msg, final int tag) {
+        if (!msg.isSetField(tag)) {
+            throw new AssertionError("Field " + tag + " not found in " + msg);
         }
+        return msg.getChar(tag);
     }
 
-    private static String stringField(final Message msg, final int tag) {
-        try {
-            return msg.getString(tag);
-        } catch (quickfix.FieldNotFound e) {
-            return "";
-        }
+    private static String stringField(final FixView msg, final int tag) {
+        return msg.isSetField(tag) ? msg.getString(tag) : "";
     }
 }

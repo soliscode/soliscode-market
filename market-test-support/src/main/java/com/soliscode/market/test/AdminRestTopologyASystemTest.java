@@ -1,6 +1,12 @@
 package com.soliscode.market.test;
 
+import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.annotation.DirtiesContext;
@@ -8,16 +14,27 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+
+import io.aeron.driver.MediaDriver;
+
 /// JUnit 5 abstract base class for system tests that need the admin REST
 /// endpoints reachable over HTTP with API key authentication.
 ///
 /// Uses `webEnvironment=RANDOM_PORT` so the embedded web server
 /// starts on an ephemeral port. Distinct CompIDs
-/// (`AMARKET / ACLIENT1 / MDACLIENT1`) prevent QFJ session
+/// (`AMARKET / ARTIOACLIENT1 / ARTIOMDACLIENT1`) prevent session
 /// collisions with the standard topology-A context.
 ///
 /// `@DirtiesContext(AFTER_CLASS)` tears down the context so the
-/// web server port and QFJ sessions are freed before the next test class.
+/// web server port and FIX sessions are freed before the next test class.
+///
+/// T-0131 — Artio infrastructure added: `autowiredMediaDriver` for child
+/// tests that need to construct ArtioFixTestClient/ArtioMarketDataTestClient
+/// against the venue's embedded Artio MediaDriver, plus
+/// `additionalArtioOrderEntryClient(senderCompId)` mirroring the helper on
+/// the other Topology-A bases. The `topology-a-admin-rest` profile YAML
+/// includes ARTIOACLIENT1 / ARTIOMDACLIENT1 sibling sessions.
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     classes = com.soliscode.market.app.MarketApplication.class
@@ -27,9 +44,28 @@ import org.springframework.test.context.DynamicPropertySource;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 public abstract class AdminRestTopologyASystemTest {
 
+    /// Topology A's session-layer Artio engine binds OE on streams 13/14
+    /// (mirrors IncrementalTopologyASystemTest's pinning).
+    protected static final int OE_INBOUND_STREAM_ID  = 13;
+    protected static final int OE_OUTBOUND_STREAM_ID = 14;
+
     /// The random HTTP port assigned to the embedded admin web server.
     @LocalServerPort
     protected int adminPort;
+
+    /// Venue's embedded Aeron `MediaDriver` — needed by child tests to
+    /// construct Artio FIX clients against the same Aeron directory.
+    /// Protected so child tests can construct their own per-class clients
+    /// (e.g. via `@BeforeAll`) without going through the per-test tracker
+    /// that [#additionalArtioOrderEntryClient] uses.
+    @Autowired
+    protected @Nullable MediaDriver autowiredMediaDriver;
+
+    /// Tracker for `additionalArtioOrderEntryClient`-spawned clients; stopped
+    /// on `@AfterEach` so a dynamic-session test class doesn't leak Artio
+    /// libraries across test methods.
+    private final CopyOnWriteArrayList<ArtioFixTestClient> additionalArtioClients =
+            new CopyOnWriteArrayList<>();
 
     /// Creates an AdminRestTopologyASystemTest.
     protected AdminRestTopologyASystemTest() {}
@@ -57,6 +93,41 @@ public abstract class AdminRestTopologyASystemTest {
     static void configureProperties(final DynamicPropertyRegistry registry) {
         registry.add("market.order-entry.port", SharedPorts::oePort);
         registry.add("market.market-data.port", SharedPorts::mdPort);
+    }
+
+    /// T-0131 — Artio sibling helper. Returns a fresh `ArtioFixTestClient`
+    /// connected to the venue's OE port via the autowired Aeron MediaDriver.
+    /// The client is tracked in `additionalArtioClients` and stopped on
+    /// `@AfterEach`.
+    ///
+    /// @param senderCompId the SenderCompID (must match a configured session
+    ///                     or be added at runtime via MembershipService)
+    /// @return a started [ArtioFixTestClient]
+    protected ArtioFixTestClient additionalArtioOrderEntryClient(final String senderCompId) {
+        MediaDriver driver = Objects.requireNonNull(autowiredMediaDriver,
+                "MediaDriver must be available; the topology-a-admin-rest profile "
+                        + "enables Artio so the bean is wired by ArtioInfrastructureConfiguration.");
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", SharedPorts.oePort(), senderCompId, "AMARKET",
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                driver.aeronDirectoryName());
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+        client.start();
+        additionalArtioClients.add(client);
+        return client;
+    }
+
+    /// Stops Artio clients spawned by [#additionalArtioOrderEntryClient].
+    @AfterEach
+    void stopAdditionalArtioClients() {
+        for (ArtioFixTestClient client : additionalArtioClients) {
+            try {
+                client.stop();
+            } catch (RuntimeException e) {
+                // Best-effort teardown; the next test re-creates as needed.
+            }
+        }
+        additionalArtioClients.clear();
     }
 
     /// Finds a free ephemeral port.

@@ -31,10 +31,23 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 — Artio sibling for the migrated AdminInstrumentRest tests
+        # (DynamicSessionAcceptance adds its own dynamic sessions at runtime
+        # via MembershipService and does not need a static entry here).
+        - target-comp-id: ARTIOACLIENT1
+          sender-comp-id: AMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
   sessions:
     acceptor-comp-id: AMARKET
     list:
       - target-comp-id: MDACLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      # T-0131 — Artio sibling MD session.
+      - target-comp-id: ARTIOMDACLIENT1
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA
