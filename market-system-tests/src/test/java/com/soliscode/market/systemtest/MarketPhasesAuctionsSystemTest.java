@@ -13,18 +13,15 @@ import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
-import quickfix.field.MsgType;
-
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// System tests for Feature 016: auction-aware order queuing.
 ///
-/// T-0131 variant per-test migration — OE side Artio-native. MD subscription
-/// path stays on `marketDataClient` for the `subscribeIncremental` +
-/// `awaitIncremental(35=X)` flow until the Artio MD client grows incremental
-/// support (already wired but the assertion shape needs FixView-typed
-/// incremental refresh helpers).
+/// T-0131 — fully migrated to Artio. Both the OE path (`artioOrderEntryClient`)
+/// and the MD subscription path (`artioMarketDataClient` with
+/// `subscribeIncremental` + `awaitSnapshot` + `awaitIncremental` returning
+/// `FixView`) live on the base [IncrementalTopologyASystemTest] shared
+/// clients.
 class MarketPhasesAuctionsSystemTest extends IncrementalTopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
@@ -77,9 +74,9 @@ class MarketPhasesAuctionsSystemTest extends IncrementalTopologyASystemTest {
     /// `35=X` book update reflecting the post-auction state.
     @Test
     void auctionUncrossing_emitsMarketDataUpdate_afterFills_AC_IMD_18() throws Exception {
-        marketDataClient.subscribeIncremental("AAPL");
-        Message baseline = marketDataClient.awaitSnapshot("AAPL", TIMEOUT);
-        assertThat(baseline.getHeader().getString(MsgType.FIELD))
+        artioMarketDataClient.subscribeIncremental("AAPL");
+        FixView baseline = artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT);
+        assertThat(baseline.msgType())
                 .as("initial subscription delivers 35=W baseline")
                 .isEqualTo("W");
 
@@ -98,7 +95,12 @@ class MarketPhasesAuctionsSystemTest extends IncrementalTopologyASystemTest {
                 .quantity("100").price("100").build(), sellId);
         artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
 
-        marketDataClient.drainAndClear(Duration.ofMillis(300));
+        // T-0131 — `drainAndClear` on the Artio MD client also unsubscribes
+        // (see ArtioMarketDataTestClient javadoc); drain pre-uncrossing
+        // noise THEN re-subscribe so the post-uncrossing 35=X reaches us.
+        artioMarketDataClient.drainAndClear(Duration.ofMillis(300));
+        artioMarketDataClient.subscribeIncremental("AAPL");
+        artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT); // drain re-subscribe baseline
 
         scheduler.triggerOpeningAuctionUncrossing(AAPL);
         pause(200);
@@ -112,9 +114,9 @@ class MarketPhasesAuctionsSystemTest extends IncrementalTopologyASystemTest {
                 .as("seller fills at uncrossing")
                 .isEqualTo('F');
 
-        Message mdUpdate = marketDataClient.awaitIncremental("AAPL", TIMEOUT);
+        FixView mdUpdate = artioMarketDataClient.awaitIncremental("AAPL", TIMEOUT);
         assertThat(mdUpdate).as("35=X market-data delta emitted after auction fills").isNotNull();
-        assertThat(mdUpdate.getHeader().getString(MsgType.FIELD))
+        assertThat(mdUpdate.msgType())
                 .as("post-auction market-data message is 35=X")
                 .isEqualTo("X");
     }

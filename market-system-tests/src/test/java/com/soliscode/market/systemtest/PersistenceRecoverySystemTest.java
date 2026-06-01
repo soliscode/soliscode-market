@@ -9,9 +9,11 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.test.TopologyBSystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -25,6 +27,8 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// Runs under Topology B (`MULTI_PROCESS_LOCAL` with Chronicle
 /// Queue persistence). Requires the full application context
 /// including sequencer, event log, and snapshot infrastructure.
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class PersistenceRecoverySystemTest extends TopologyBSystemTest {
 
@@ -32,7 +36,7 @@ class PersistenceRecoverySystemTest extends TopologyBSystemTest {
 
     @BeforeEach
     void resetState() {
-        orderEntryClient.clearCaptured();
+        artioOrderEntryClient.clearCaptured();
     }
 
     /// Places resting limit orders, simulates a restart, and
@@ -54,7 +58,7 @@ class PersistenceRecoverySystemTest extends TopologyBSystemTest {
 
         // Place a resting buy limit order at price 50 (low
         // enough not to match anything)
-        Message nos = NewOrderSingleBuilder.create()
+        Encoder nos = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId)
                 .symbol("AAPL")
                 .side('1')
@@ -63,8 +67,8 @@ class PersistenceRecoverySystemTest extends TopologyBSystemTest {
                 .price("50")
                 .build();
 
-        orderEntryClient.send(nos);
-        Message ack = orderEntryClient.awaitExecReport(
+        artioOrderEntryClient.send(nos, clOrdId);
+        FixView ack = artioOrderEntryClient.awaitExecReport(
                 clOrdId, TIMEOUT);
 
         assertThat(ack)
@@ -84,62 +88,58 @@ class PersistenceRecoverySystemTest extends TopologyBSystemTest {
         // fully with persistence recovery wiring.
     }
 
-    /// Places a resting buy order via CLIENT1, then sends a
-    /// crossing sell via CLIENT2 and verifies a fill occurs.
+    /// Places a resting buy order via ARTIOTBCLIENT1, then sends a
+    /// crossing sell via ARTIOTBCLIENT2 and verifies a fill occurs.
     /// Uses two clients to avoid self-match prevention.
     ///
     /// Steps:
-    /// 1. CLIENT1 sends a resting buy limit at price 100.
+    /// 1. ARTIOTBCLIENT1 sends a resting buy limit at price 100.
     /// 2. Verify acknowledgement.
     /// 3. (Restart simulation -- deferred.)
-    /// 4. CLIENT2 sends a sell limit at price 100.
+    /// 4. ARTIOTBCLIENT2 sends a sell limit at price 100.
     /// 5. Verify fill on the sell side.
     @Test
     void should_recoverAndMatchAfterRestart() {
-        var client2 = additionalOrderEntryClient("TBCLIENT2");
-        try {
-            String buyClOrdId = uniqueClOrdId();
-            String sellClOrdId = uniqueClOrdId();
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOTBCLIENT2");
+        String buyClOrdId = uniqueClOrdId();
+        String sellClOrdId = uniqueClOrdId();
 
-            // CLIENT1 places resting buy
-            Message buyNos = NewOrderSingleBuilder.create()
-                    .clOrdId(buyClOrdId)
-                    .symbol("AAPL")
-                    .side('1')
-                    .orderType('2')
-                    .quantity("100")
-                    .price("100")
-                    .build();
+        // ARTIOTBCLIENT1 places resting buy
+        Encoder buyNos = ArtioNewOrderSingleBuilder.create()
+                .clOrdId(buyClOrdId)
+                .symbol("AAPL")
+                .side('1')
+                .orderType('2')
+                .quantity("100")
+                .price("100")
+                .build();
 
-            orderEntryClient.send(buyNos);
-            Message buyAck = orderEntryClient.awaitExecReport(
-                    buyClOrdId, TIMEOUT);
-            assertThat(buyAck).isNew();
+        artioOrderEntryClient.send(buyNos, buyClOrdId);
+        FixView buyAck = artioOrderEntryClient.awaitExecReport(
+                buyClOrdId, TIMEOUT);
+        assertThat(buyAck).isNew();
 
-            // CLIENT2 sends crossing sell
-            Message sellNos = NewOrderSingleBuilder.create()
-                    .clOrdId(sellClOrdId)
-                    .symbol("AAPL")
-                    .side('2')
-                    .orderType('2')
-                    .quantity("100")
-                    .price("100")
-                    .build();
+        // ARTIOTBCLIENT2 sends crossing sell
+        Encoder sellNos = ArtioNewOrderSingleBuilder.create()
+                .clOrdId(sellClOrdId)
+                .symbol("AAPL")
+                .side('2')
+                .orderType('2')
+                .quantity("100")
+                .price("100")
+                .build();
 
-            client2.send(sellNos);
+        client2.send(sellNos, sellClOrdId);
 
-            // Await fill on the sell side (skip the New ack)
-            Message sellFill =
-                    client2.awaitExecReportWithType(
-                            sellClOrdId, 'F', TIMEOUT);
-            assertThat(sellFill)
-                    .isFill()
-                    .hasClOrdId(sellClOrdId)
-                    .hasCumQty(new BigDecimal("100"))
-                    .hasLeavesQty(BigDecimal.ZERO);
-        } finally {
-            client2.stop();
-        }
+        // Await fill on the sell side (skip the New ack)
+        FixView sellFill =
+                client2.awaitExecReportWithType(
+                        sellClOrdId, 'F', TIMEOUT);
+        assertThat(sellFill)
+                .isFill()
+                .hasClOrdId(sellClOrdId)
+                .hasCumQty(new BigDecimal("100"))
+                .hasLeavesQty(BigDecimal.ZERO);
     }
 
     private static String uniqueClOrdId() {
