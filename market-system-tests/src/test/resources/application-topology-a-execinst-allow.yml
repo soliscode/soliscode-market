@@ -88,6 +88,13 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 — Artio sibling for the migrated test (Artio session
+        # lifecycle coexists with the QFJ-side test if both run).
+        - target-comp-id: ARTIOECCLIENT1
+          sender-comp-id: ECMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
   sessions:
     acceptor-comp-id: ECMARKET
     heartbeat-policy: SERVER_WINS
@@ -99,6 +106,11 @@ market:
     auth-lockout-seconds: 300
     list:
       - target-comp-id: ECMDCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      # T-0131 — Artio sibling MD session.
+      - target-comp-id: ARTIOECMDCLIENT1
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA

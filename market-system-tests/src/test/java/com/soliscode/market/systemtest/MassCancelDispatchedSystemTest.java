@@ -20,18 +20,15 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import com.soliscode.market.test.SharedPortAllocator;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.marketdata.MarketDataTestClient;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderMassCancelRequestBuilder;
+import com.soliscode.market.test.marketdata.ArtioMarketDataTestClient;
 
-import quickfix.Message;
-import quickfix.field.ClOrdID;
-import quickfix.field.ExecType;
-import quickfix.field.MassCancelRequestType;
-import quickfix.field.MassCancelResponse;
-import quickfix.field.MsgType;
-import quickfix.field.Symbol;
-import quickfix.field.TotalAffectedOrders;
+import io.aeron.driver.MediaDriver;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -39,12 +36,13 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// `OrderMassCancelReport (35=r)`, `DISPATCHED` branch.
 ///
 /// Boots Topology A with `market.session.mass-cancel.total-affected-semantics=DISPATCHED`
-/// and verifies end-to-end through QuickFIX/J that the 35=r summary
-/// is emitted IMMEDIATELY after the per-order Cancels are dispatched
-/// — before the matching engine's per-order `ExecType=4 (Canceled)`
-/// reports flow back. This is T-0029's shipped behaviour, made
-/// explicit here so the ordering invariant is regression-tested
-/// alongside the CONFIRMED branch.
+/// and verifies that the 35=r summary is emitted IMMEDIATELY after the
+/// per-order Cancels are dispatched — before the matching engine's
+/// per-order `ExecType=4 (Canceled)` reports flow back. This is T-0029's
+/// shipped behaviour, made explicit here so the ordering invariant is
+/// regression-tested alongside the CONFIRMED branch.
+///
+/// T-0131 — transport migrated to Artio.
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.NONE,
     classes = com.soliscode.market.app.MarketApplication.class
@@ -56,6 +54,9 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 class MassCancelDispatchedSystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
+
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     private static final class SharedPorts {
         private static volatile int oePortValue = -1;
@@ -76,32 +77,41 @@ class MassCancelDispatchedSystemTest {
     }
 
     private static final class SharedClients {
-        static volatile @Nullable FixTestClient orderEntryClient;
-        static volatile @Nullable MarketDataTestClient marketDataClient;
+        static volatile @Nullable ArtioFixTestClient orderEntryClient;
+        static volatile @Nullable ArtioMarketDataTestClient marketDataClient;
         static volatile boolean initialized = false;
 
         static synchronized void ensureStarted(final Environment env,
-                final com.soliscode.market.session.MarketStateManager marketStateManager) {
+                final com.soliscode.market.session.MarketStateManager marketStateManager,
+                final MediaDriver mediaDriver) {
             if (initialized) {
                 return;
             }
             marketStateManager.open();
             int oePort = env.getRequiredProperty("market.order-entry.port", Integer.class);
             int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
-            orderEntryClient = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(oePort, "MTCLIENT1", "MTMARKET"),
-                    "MTCLIENT1", "MTMARKET");
-            orderEntryClient.start();
-            marketDataClient = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(mdPort, "MTMTCLIENT1", "MTMARKET"),
-                    "MTMTCLIENT1", "MTMARKET");
-            marketDataClient.start();
+
+            ArtioFixTestClient oe = new ArtioFixTestClient(
+                    "localhost", oePort, "ARTIOMTCLIENT1", "MTMARKET",
+                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            oe.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+            oe.start();
+            orderEntryClient = oe;
+
+            ArtioMarketDataTestClient md = new ArtioMarketDataTestClient(
+                    "localhost", mdPort, "ARTIOMTMTCLIENT1", "MTMARKET",
+                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            md.start();
+            marketDataClient = md;
+
             initialized = true;
         }
     }
 
-    private FixTestClient orderEntryClient;
-    private MarketDataTestClient marketDataClient;
+    private ArtioFixTestClient orderEntryClient;
+    private ArtioMarketDataTestClient marketDataClient;
 
     @DynamicPropertySource
     static void configureProperties(final DynamicPropertyRegistry registry) {
@@ -112,17 +122,13 @@ class MassCancelDispatchedSystemTest {
         registry.add("market.metrics.enabled", () -> "false");
     }
 
-    /// T-0129 — stop the per-class FIX clients when the class finishes so
-    /// their QuickFIX/J initiators don't linger as zombie reconnect threads
-    /// after @DirtiesContext tears down this context's acceptor, adding CPU /
-    /// thread load to later classes that share the reused fork JVM.
     @AfterAll
     void stopSharedClients() {
-        FixTestClient oe = SharedClients.orderEntryClient;
+        ArtioFixTestClient oe = SharedClients.orderEntryClient;
         if (oe != null) {
             oe.stop();
         }
-        MarketDataTestClient md = SharedClients.marketDataClient;
+        ArtioMarketDataTestClient md = SharedClients.marketDataClient;
         if (md != null) {
             md.stop();
         }
@@ -135,9 +141,10 @@ class MassCancelDispatchedSystemTest {
     void ensureClients(
             final @Autowired Environment env,
             final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
+            final @Autowired MediaDriver mediaDriver,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
-        SharedClients.ensureStarted(env, marketStateManager);
+        SharedClients.ensureStarted(env, marketStateManager, mediaDriver);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
         if (testResetService != null) {
@@ -151,32 +158,31 @@ class MassCancelDispatchedSystemTest {
         return "MD-" + UUID.randomUUID();
     }
 
-    private static Message massCancelPerSecurity(final String clOrdId, final String symbol) {
-        Message msg = new Message();
-        msg.getHeader().setField(new MsgType("q"));
-        msg.setString(ClOrdID.FIELD, clOrdId);
-        msg.setChar(MassCancelRequestType.FIELD, '1');
-        msg.setString(Symbol.FIELD, symbol);
-        return msg;
+    private static Encoder massCancelPerSecurity(final String clOrdId, final String symbol) {
+        return ArtioOrderMassCancelRequestBuilder.create()
+                .clOrdId(clOrdId)
+                .massCancelRequestType('1')
+                .symbol(symbol)
+                .build();
     }
 
     @Test
     void dispatched_perSecurity_35rEmittedBeforeEr4Reports() throws Exception {
         // Seed two resting buy orders for AAPL.
         String orderA = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderA).symbol("AAPL")
                 .side('1').orderType('2').timeInForce('0')
                 .quantity("100").price("50")
-                .build());
+                .build(), orderA);
         assertThat(orderEntryClient.awaitExecReport(orderA, TIMEOUT)).isNew();
 
         String orderB = uniqueId();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(orderB).symbol("AAPL")
                 .side('1').orderType('2').timeInForce('0')
                 .quantity("200").price("49")
-                .build());
+                .build(), orderB);
         assertThat(orderEntryClient.awaitExecReport(orderB, TIMEOUT)).isNew();
 
         orderEntryClient.clearCaptured();
@@ -189,13 +195,13 @@ class MassCancelDispatchedSystemTest {
         // reports to land. Under DISPATCHED the 35=r is emitted
         // first, but in a real system both arrive in quick succession
         // and the test must wait for both to assert ordering.
-        Message massCancelReport = orderEntryClient.awaitMessage("r", TIMEOUT);
-        org.assertj.core.api.Assertions.assertThat(
-                massCancelReport.getString(ClOrdID.FIELD)).isEqualTo(massCancelId);
-        org.assertj.core.api.Assertions.assertThat(
-                massCancelReport.getChar(MassCancelResponse.FIELD)).isEqualTo('1');
-        org.assertj.core.api.Assertions.assertThat(
-                massCancelReport.getInt(TotalAffectedOrders.FIELD)).isEqualTo(2);
+        FixView massCancelReport = orderEntryClient.awaitMessage("r", TIMEOUT);
+        org.assertj.core.api.Assertions.assertThat(massCancelReport.getString(FixTags.CL_ORD_ID))
+                .isEqualTo(massCancelId);
+        org.assertj.core.api.Assertions.assertThat(massCancelReport.getChar(FixTags.MASS_CANCEL_RESPONSE))
+                .isEqualTo('1');
+        org.assertj.core.api.Assertions.assertThat(massCancelReport.getInt(FixTags.TOTAL_AFFECTED_ORDERS))
+                .isEqualTo(2);
 
         // Per-order ER=4 reports may still be in flight on the
         // matching/response thread; await both to ensure the
@@ -213,17 +219,17 @@ class MassCancelDispatchedSystemTest {
 
         // Verify ordering: 35=r index < every ExecType=4 index in the
         // captured-message stream.
-        List<Message> captured = orderEntryClient.capturedMessages();
+        List<FixView> captured = orderEntryClient.capturedMessages();
         int massCancelIdx = -1;
         int firstEr4Idx = -1;
         for (int i = 0; i < captured.size(); i++) {
-            Message m = captured.get(i);
-            String msgType = m.getHeader().getString(MsgType.FIELD);
+            FixView m = captured.get(i);
+            String msgType = m.msgType();
             if ("r".equals(msgType) && massCancelIdx < 0) {
                 massCancelIdx = i;
             } else if ("8".equals(msgType)
-                    && m.isSetField(ExecType.FIELD)
-                    && m.getChar(ExecType.FIELD) == '4'
+                    && m.isSetField(FixTags.EXEC_TYPE)
+                    && m.getChar(FixTags.EXEC_TYPE) == '4'
                     && firstEr4Idx < 0) {
                 firstEr4Idx = i;
             }
@@ -234,13 +240,13 @@ class MassCancelDispatchedSystemTest {
         org.assertj.core.api.Assertions.assertThat(massCancelIdx).isLessThan(firstEr4Idx);
     }
 
-    private static int countEr4(final List<Message> captured) throws Exception {
+    private static int countEr4(final List<FixView> captured) {
         int n = 0;
-        for (Message m : captured) {
-            String msgType = m.getHeader().getString(MsgType.FIELD);
+        for (FixView m : captured) {
+            String msgType = m.msgType();
             if ("8".equals(msgType)
-                    && m.isSetField(ExecType.FIELD)
-                    && m.getChar(ExecType.FIELD) == '4') {
+                    && m.isSetField(FixTags.EXEC_TYPE)
+                    && m.getChar(FixTags.EXEC_TYPE) == '4') {
                 n++;
             }
         }

@@ -1568,7 +1568,12 @@
     <field name="TradingSessionID" required="N"/>
     <field name="TradingSessionSubID" required="N"/>
     <component name="Instrument" required="N"/>
-    <component name="UnderlyingInstrument" required="N"/>
+    <!-- T-0131: UnderlyingInstrument removed (parity with the same
+         T-0129 slice 4c2i fix for OrderMassCancelReport) — the
+         optional component makes Artio's strict encoder throw
+         "Missing Field: UnderlyingSymbol" inside Session.trySend
+         when callers don't populate it, even though it's not used
+         by the venue's translateMassCancel path. -->
     <field name="Side" required="N"/>
     <field name="TransactTime" required="Y"/>
     <field name="Text" required="N"/>
