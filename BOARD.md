@@ -1,6 +1,6 @@
 # BOARD
 
-Next task ID: T-0135
+Next task ID: T-0136
 Reconcile history: see [BOARD-CHANGELOG.md](BOARD-CHANGELOG.md)
 
 Outstanding tasks for the market trading platform. Each task is one heading block — column membership (Planned / In Progress / Blocked / Done) is determined by which `##` heading a task appears under, not by a status field.
@@ -470,6 +470,95 @@ Implementation is a follow-on task, blocked on completed and reviewed design doc
 ## Planned
 
 ---
+
+
+### T-0135 Artio reject ER buffer-overflow — `Session.trySend(ExecutionReportEncoder)` IOOB in `GatewayPublication.saveMessage`
+
+id: T-0135
+feature: none (cross-cutting infrastructure — Artio venue)
+component: C-SESSION
+tags: artio, fix-engine, bug, blocker, t-0131-sub
+blocked-by: []
+created: 2026-06-01
+updated: 2026-06-01
+
+**Symptom.** Under burst load, `ArtioMarketAcceptor.sendOrderReject` (line 1144) throws when calling `session.trySend(executionReportEncoder)`:
+
+```
+java.lang.IndexOutOfBoundsException: Range [315, 315 + 2) out of bounds for length 316
+    at org.agrona.AbstractMutableDirectBuffer.boundsCheck0(1729)
+    at org.agrona.concurrent.UnsafeBuffer.ensureCapacity(825)
+    at org.agrona.AbstractMutableDirectBuffer.putShort(393)
+    at uk.co.real_logic.artio.messages.FixMessageEncoder.putMetaData(692)
+    at uk.co.real_logic.artio.protocol.GatewayPublication.saveMessage(356)
+    at uk.co.real_logic.artio.session.Session.trySend(795 → 728 → 698)
+    at com.soliscode.market.session.ArtioMarketAcceptor.sendOrderReject(1144)
+```
+
+Result: the reject ER is logged ("Failed to send order reject session=…") but never reaches the wire. The originating session sees no `ExecutionReport ExecType=8` for rejected orders. Confirmed in `TopologyCRateLimitSystemTest` (rate-limit reject path) and expected to repro in `TopologyCOtrRejectSystemTest`, `ExecInstCancelReplacePolicySystemTest`, and `FullyRestrictedVenueSystemTest` (all exercise the same synchronous reject path).
+
+**What `sendOrderReject` does.** Builds a fresh `ExecutionReportEncoder` per call (allocation acceptable, off the hot path), populates orderID / execID / execType='8' / ordStatus='8' / clOrdID / symbol / side / leavesQty=0 / cumQty=0 / avgPx=0 / text (the rejection reason — e.g. `"Rate limit exceeded: session message rate"`, ≈40 chars) / ordRejReason, then calls `session.trySend(er)`. No metadata.
+
+**Constants verified (Artio 0.177):**
+- `FixMessageEncoder.BLOCK_LENGTH = 57`
+- `FixMessageDecoder.metaDataHeaderLength() = 2`
+- `FixMessageDecoder.bodyHeaderLength() = 4`
+- `MessageHeaderEncoder.ENCODED_LENGTH = 8`
+- ⇒ `FRAMED_MESSAGE_SIZE = 8 + (57 + 2 + 4) = 71`
+- Default `CommonConfiguration.sessionBufferSize = 16 * 1024` (so the encoder's `asciiBuffer` is not the limit)
+- Aeron default `MTU_LENGTH_DEFAULT = 1408` (so MTU/maxPayloadLength is not the limit either)
+
+**What the trace implies.** `Session.trySend(Encoder)` encodes into the session's `asciiBuffer`, then calls `outboundPublication.saveMessage(asciiBuffer, offset, length, …)`. saveMessage computes `framedLength = FRAMED_MESSAGE_SIZE (71) + srcLength + metaDataLength`. For our reject: srcLength ≈ 245, metaDataLength = 0 ⇒ framedLength = 316. Non-fragmented path: `claimLength = framedLength = 316`. `dataPublication.tryClaim(316, bufferClaim)` claims the slot.
+
+Aeron's `ConcurrentPublication.claim(…)` then does `bufferClaim.wrap(termBuffer, termOffset, frameLength)` where `frameLength = length + HEADER_LENGTH = 348`. So `bufferClaim.buffer().capacity()` *should* be 348 and `bufferClaim.offset()` returns `HEADER_LENGTH = 32`, leaving the legal write region as `[32, 348)`.
+
+Inside saveMessage the writes are: `header.wrap(destBuffer, 32)` (8 bytes → 40), `fixMessage.wrap(destBuffer, 40)` block (57 bytes → 97), `putMetaData(buf, 0, 0)` (2 bytes → 99), `putBody(srcBuffer, 0, 245)` (4-byte hdr + 245 → 348). On paper everything fits.
+
+**What I can't explain.** The error reports `length 316` (the buffer's bounds-check length) and `putMetaData` writing at offset 315 — exactly `framedLength - 1`. If the wrap region were truly 348 bytes, neither would match. Two hypotheses I couldn't verify without more Aeron internals digging:
+
+1. `BufferClaim` wraps only `length` bytes (not `length + HEADER_LENGTH`), making capacity = 316 and the legal region `[32, 316)`. With this layout the writes overshoot at `putBody`, not `putMetaData`, so it doesn't explain the offset 315 either.
+2. Some buffer hand-off between `Session.trySend(Encoder)` → private `trySend(…)` → `saveMessage` re-wraps over a 316-byte slice where the SBE encoder's `limit` is positioned at 315 by some computation involving `framedLength - 1`. This would be the suspicious case — `putMetaData` at limit 315 in a 316-byte buffer fails with exactly the observed error.
+
+**Dead ends:**
+- Artio is already at 0.177 (latest on Maven Central and the `real-logic/artio` GitHub releases). No upgrade available.
+- Aeron is already at 1.51.0 (latest on Maven Central).
+- The byte-buffer `Session.trySend(buffer, offset, length, seqNum, msgType)` overload routes through the same `outboundPublication.saveMessage`, so encoding to our own buffer first doesn't bypass the bug.
+- Default `sessionBufferSize` is 16KB — already far above the 316 byte ceiling, so `CommonConfiguration#sessionBufferSize(int)` doesn't apply here despite the misleading javadoc on `Session.trySend(Encoder)`.
+
+**Where to start next session:**
+- Write a small repro that doesn't need the full venue: instantiate `ExecutionReportEncoder`, populate the same fields with the same rejection text, call `Session.trySend` against an in-memory `aeron:ipc` engine + library. Confirm the IOOB reproduces in isolation — proves it's not a venue-state issue.
+- Add a printf in our `sendOrderReject` to log `er.encodedLength()` (or the value `Session.trySend(Encoder)` will use as `srcLength`) — verify it's actually 245 and not something larger that puts `framedLength` past a real buffer boundary.
+- Step through `Session.trySend(Encoder)` in a debugger to capture the actual `bufferClaim.buffer().capacity()` and `bufferClaim.offset()` after `tryClaim` returns — the on-paper math says 348/32, the error message implies otherwise.
+- Inspect `dataPublication.maxPayloadLength()` at venue startup — if `outboundLibraryStream`'s Aeron publication ends up with an unusual MTU (lower than the 1408 default), it would alter `claimLength` / claim semantics.
+- Last resort: file a bug against `real-logic/artio` with the repro, OR re-route reject ERs through an alternative path (e.g., write a smaller hand-rolled reject directly via `Session.outboundPublication().offer(buffer, offset, length)` and skip the encoder).
+
+**Scope**
+
+- Reproduce the IOOB in a minimal unit test (not requiring the full Topology C venue).
+- Identify the actual root cause — Artio bug vs configuration vs our usage.
+- Land a fix (config tweak, code change, or upstream patch).
+- Re-migrate the three reject-path system tests (`TopologyCRateLimitSystemTest`, `TopologyCOtrRejectSystemTest`, `ExecInstCancelReplacePolicySystemTest`, `FullyRestrictedVenueSystemTest`) and verify they pass.
+
+**Acceptance**
+
+- [ ] Minimal repro test (`market-session-test`) that triggers the IOOB on a fresh Artio engine+library pair.
+- [ ] Root cause identified and documented in this task body.
+- [ ] Fix landed and gates green.
+- [ ] `TopologyCRateLimitSystemTest`, `TopologyCOtrRejectSystemTest`, `ExecInstCancelReplacePolicySystemTest`, `FullyRestrictedVenueSystemTest` migrated to Artio and passing.
+
+**Out of scope**
+
+- Other test migrations not exercising the reject-ER path.
+- Admin-FIX Artio engine wiring (part of T-0131).
+
+**Estimate**
+
+~1 session for the repro + root cause; up to a second for an upstream-fix workaround if Artio itself is buggy.
+
+**Related**
+
+- T-0131 (parent — session-layer Artio migration; this unblocks the four named test classes).
+- ADR-024 (QFJ → Artio migration).
 
 
 ### T-0114 BrokerPathBenchmark — full broker → bridge → MdFixWriterPool JMH coverage
