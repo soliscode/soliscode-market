@@ -290,6 +290,11 @@
     </message>
     <message name="QuoteResponse" msgtype="AJ" msgcat="app">
       <field name="QuoteRespID" required="Y"/>
+      <!-- T-0131 / T-0136: QuoteReqID (131) is not in the standard FIX 4.4
+           QuoteResponse spec but our venue's translateQuoteResponse reads
+           it as the authoritative RFQ-correlation key (matching the
+           existing QFJ-side test wire shape). -->
+      <field name="QuoteReqID" required="N"/>
       <field name="QuoteID" required="N"/>
       <field name="QuoteRespType" required="Y"/>
       <field name="ClOrdID" required="N"/>
