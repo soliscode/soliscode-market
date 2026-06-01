@@ -4,35 +4,31 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 
-import org.agrona.DirectBuffer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
-import quickfix.Message;
-import quickfix.field.ClOrdID;
-import quickfix.field.ExecType;
-import quickfix.field.MsgType;
-import quickfix.field.TestReqID;
+import com.soliscode.market.session.artiogen.builder.TestRequestEncoder;
 
+import uk.co.real_logic.artio.builder.Encoder;
 import uk.co.real_logic.artio.session.Session;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/// Verifies the Artio sibling of [FixTestClient]. Mirrors the QFJ-side
-/// [FixTestClientTest] testing pattern — unit-level, no live FIX
-/// engine. Uses `deliverInboundForTest` to drive the
+/// Verifies the Artio sibling of [com.soliscode.market.test.fix.FixTestClient].
+/// Unit-level — no live FIX engine. Uses `deliverInboundForTest` to drive the
 /// [uk.co.real_logic.artio.library.SessionHandler#onMessage] callback
 /// directly with hand-crafted FIX bytes; mocks [Session] for the send
 /// path.
+///
+/// **T-0131 closure note** — the QFJ-Message-taking `send(Message)` overload
+/// was retired with the rest of the QFJ test-support surface; outbound is now
+/// Artio-native via `send(Encoder, clOrdId)` only.
 @Tag("unit")
 class ArtioFixTestClientTest {
 
@@ -56,7 +52,6 @@ class ArtioFixTestClientTest {
 
     @Test
     void should_stopWithoutStart_withoutError() {
-        // Calling stop on an unstarted client must not throw.
         client.stop();
     }
 
@@ -95,13 +90,11 @@ class ArtioFixTestClientTest {
 
     @Test
     void should_filterExecType_inAwaitExecReportWithType() {
-        // Two ERs for the same ClOrdID — one Accept (0), one Fill (F).
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=0|39=0|10=000|"));
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=F|39=1|10=000|"));
 
         FixView fill = client.awaitExecReportWithType("ORD-001", 'F', Duration.ofMillis(100));
         assertThat(fill.getChar(FixTags.EXEC_TYPE)).isEqualTo('F');
-        // The non-matching '0' ER was re-queued so a subsequent await sees it.
         FixView accept = client.awaitExecReport("ORD-001", Duration.ofMillis(100));
         assertThat(accept.getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
     }
@@ -117,7 +110,6 @@ class ArtioFixTestClientTest {
 
     @Test
     void awaitReports_collectsExactCount() {
-        // Pre-deliver 3 ERs, then await for 3.
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=0|39=0|10=000|"));
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=F|39=1|10=000|"));
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=F|39=2|10=000|"));
@@ -137,7 +129,6 @@ class ArtioFixTestClientTest {
         assertThat(firstNs).isNotNull();
         assertThat(firstNs).isGreaterThan(0L);
 
-        // Subsequent ER for same ClOrdID does NOT overwrite the first-arrival tap.
         Long beforeSecond = firstNs;
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=F|39=1|10=000|"));
         assertThat(client.arrivalTimeNs("ORD-001")).isEqualTo(beforeSecond);
@@ -214,43 +205,26 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void send_writesToSession_andRegistersCorrelationQueue() {
+    void send_encoder_writesToSession_andRegistersCorrelationQueue() {
         Session mockSession = mock(Session.class);
-        when(mockSession.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong()))
-                .thenReturn(1L);
+        when(mockSession.trySend(any(Encoder.class))).thenReturn(1L);
         client.setSessionForTest(mockSession);
 
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "D");
-        msg.setString(ClOrdID.FIELD, "ORD-001");
+        TestRequestEncoder req = new TestRequestEncoder();
+        req.testReqID("PING-1");
+        client.send(req, "ORD-001");
 
-        client.send(msg);
-
-        ArgumentCaptor<Long> messageTypeCaptor = ArgumentCaptor.forClass(Long.class);
-        verify(mockSession).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(),
-                messageTypeCaptor.capture());
-        // 'D' = 0x44 = 68 — single-char MsgType packs into low byte.
-        assertThat(messageTypeCaptor.getValue()).isEqualTo((long) 'D');
-        // Inbound ER for that ClOrdID lands on the registered queue.
+        verify(mockSession).trySend(any(Encoder.class));
+        // Inbound ER for the registered ClOrdID lands on the awaitable queue.
         client.deliverInboundForTest(fix("8=FIX.4.4|9=40|35=8|11=ORD-001|150=0|39=0|10=000|"));
         FixView captured = client.awaitExecReport("ORD-001", Duration.ofMillis(100));
         assertThat(captured.getString(FixTags.CL_ORD_ID)).isEqualTo("ORD-001");
     }
 
     @Test
-    void send_throwsWhenSessionNotInitialised() {
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "D");
-        assertThatThrownBy(() -> client.send(msg))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("session not initialised");
-    }
-
-    @Test
     void sendTestRequest_capturesSendTimeNs() {
         Session mockSession = mock(Session.class);
-        when(mockSession.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong()))
-                .thenReturn(1L);
+        when(mockSession.trySend(any(Encoder.class))).thenReturn(1L);
         client.setSessionForTest(mockSession);
 
         client.sendTestRequest("PING-1");
@@ -259,56 +233,16 @@ class ArtioFixTestClientTest {
     }
 
     @Test
-    void packMessageType_singleChar_packsToLowByte() {
-        assertThat(ArtioFixTestClient.packMessageType("D")).isEqualTo(0x44L);
-        assertThat(ArtioFixTestClient.packMessageType("8")).isEqualTo(0x38L);
-    }
-
-    @Test
-    void packMessageType_twoChar_packsLittleEndian() {
-        // 'A' = 0x41, 'B' = 0x42 ⇒ low byte 0x41, high byte 0x42 ⇒ 0x4241
-        assertThat(ArtioFixTestClient.packMessageType("AB")).isEqualTo(0x4241L);
-        assertThat(ArtioFixTestClient.packMessageType("AE")).isEqualTo(0x4541L);
-    }
-
-    @Test
-    void should_ignoreClOrdId_inExceptionFlow_butStillSend() {
-        // Send a Message without ClOrdID — must not throw, no queue registered.
-        Session mockSession = mock(Session.class);
-        when(mockSession.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong()))
-                .thenReturn(1L);
-        client.setSessionForTest(mockSession);
-
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "1");
-        msg.setString(TestReqID.FIELD, "PING-1");
-
-        client.send(msg);
-
-        verify(mockSession).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
-    }
-
-    @Test
     void returnsImmutableCapturedList() {
         client.deliverInboundForTest(fix("8=FIX.4.4|9=20|35=8|11=ORD-1|150=0|10=000|"));
 
         List<FixView> snapshot = client.capturedMessages();
-        // Adding another inbound after snapshot must not appear in the snapshot.
         client.deliverInboundForTest(fix("8=FIX.4.4|9=20|35=8|11=ORD-2|150=0|10=000|"));
 
         assertThat(snapshot).hasSize(1);
         assertThat(client.capturedMessages()).hasSize(2);
 
-        // Snapshot is immutable.
         assertThatThrownBy(() -> snapshot.add(new ArtioFixView(fix("8=FIX.4.4|9=4|35=0|10=000|"))))
                 .isInstanceOf(UnsupportedOperationException.class);
-    }
-
-    @Test
-    void executionReport_filterByExecType_unusedExecTypeRecord() {
-        // Suppress unused-import warning for ExecType when this test imports the type.
-        @SuppressWarnings("unused")
-        char execType = ExecType.NEW;
-        assertThat(execType).isEqualTo('0');
     }
 }
