@@ -1,6 +1,6 @@
 package com.soliscode.market.session;
 
-import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -19,23 +19,20 @@ import com.soliscode.market.api.OrderType;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
-
-import quickfix.Message;
-import quickfix.field.ClOrdID;
-import quickfix.field.MsgType;
-import quickfix.field.OrdRejReason;
-import quickfix.field.OrdType;
-import quickfix.field.OrderQty;
-import quickfix.field.Price;
-import quickfix.field.Side;
-import quickfix.field.Symbol;
-import quickfix.field.TimeInForce;
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Mirror of [FIXTranslatorAuctionTifTest] exercising [ArtioFixTranslator].
+/// Mirror of `FIXTranslatorAuctionTifTest` exercising [ArtioFixTranslator] —
+/// Artio-native message construction (T-0131 closure, zero-QFJ).
 @Tag("unit")
 class ArtioFixTranslatorAuctionTifTest {
+
+    private static final byte[] STUB_TRANSACT_TIME =
+            "20260101-00:00:00.000".getBytes(StandardCharsets.US_ASCII);
+
+    /// FIX 4.4 OrdRejReason: UNSUPPORTED_ORDER_CHARACTERISTIC (11).
+    private static final int UNSUPPORTED_ORDER_CHARACTERISTIC = 11;
 
     private ArtioFixTranslator translator;
     private SessionTradingStateCache tradingStateCache;
@@ -84,16 +81,16 @@ class ArtioFixTranslatorAuctionTifTest {
         rejections = new ArrayList<>();
     }
 
-    private MatchingCommand call(final Message nos, final long orderId) {
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(nos);
+    private MatchingCommand call(final NewOrderSingleEncoder nos, final long orderId) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(nos);
         return translator.translateNewOrder(
                 f.buffer(), f.offset(), f.length(),
                 1, orderId, 0, "CLIENT1", 0, null, rejectCallback());
     }
 
     @Test
-    void should_decodeMoo_when_legacyOrdTypeM_andTifOpg() throws Exception {
-        Message nos = buildAuctionNos("M-001", "AAPL", 1, 'M', 2, 100.0, 0.0);
+    void should_decodeMoo_when_legacyOrdTypeM_andTifOpg() {
+        NewOrderSingleEncoder nos = buildAuctionNos("M-001", "AAPL", '1', 'M', '2', 100L, 0L);
 
         MatchingCommand cmd = Objects.requireNonNull(call(nos, 1L));
 
@@ -102,8 +99,8 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_decodeMoo_when_modernOrdType1_andTifOpg() throws Exception {
-        Message nos = buildAuctionNos("M-002", "AAPL", 1, 1, 2, 100.0, 0.0);
+    void should_decodeMoo_when_modernOrdType1_andTifOpg() {
+        NewOrderSingleEncoder nos = buildAuctionNos("M-002", "AAPL", '1', '1', '2', 100L, 0L);
 
         MatchingCommand cmd = Objects.requireNonNull(call(nos, 2L));
 
@@ -112,8 +109,8 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_decodeLoo_when_modernOrdType2_andTifOpg() throws Exception {
-        Message nos = buildAuctionNos("M-003", "AAPL", 1, 2, 2, 100.0, 50.0);
+    void should_decodeLoo_when_modernOrdType2_andTifOpg() {
+        NewOrderSingleEncoder nos = buildAuctionNos("M-003", "AAPL", '1', '2', '2', 100L, 50L);
 
         MatchingCommand cmd = Objects.requireNonNull(call(nos, 3L));
 
@@ -122,9 +119,9 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_decodeMoc_when_legacyOrdTypeC_andTifClo() throws Exception {
+    void should_decodeMoc_when_legacyOrdTypeC_andTifClo() {
         tradingStateCache.setState(1, TradingState.PRE_CLOSE);
-        Message nos = buildAuctionNos("M-004", "AAPL", 1, 'C', 5, 100.0, 0.0);
+        NewOrderSingleEncoder nos = buildAuctionNos("M-004", "AAPL", '1', 'C', '5', 100L, 0L);
 
         MatchingCommand cmd = Objects.requireNonNull(call(nos, 4L));
 
@@ -133,9 +130,9 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_decodeMoc_when_modernOrdType1_andTifClo() throws Exception {
+    void should_decodeMoc_when_modernOrdType1_andTifClo() {
         tradingStateCache.setState(1, TradingState.PRE_CLOSE);
-        Message nos = buildAuctionNos("M-005", "AAPL", 1, 1, 5, 100.0, 0.0);
+        NewOrderSingleEncoder nos = buildAuctionNos("M-005", "AAPL", '1', '1', '5', 100L, 0L);
 
         MatchingCommand cmd = Objects.requireNonNull(call(nos, 5L));
 
@@ -144,9 +141,9 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_decodeLoc_when_modernOrdType2_andTifClo() throws Exception {
+    void should_decodeLoc_when_modernOrdType2_andTifClo() {
         tradingStateCache.setState(1, TradingState.PRE_CLOSE);
-        Message nos = buildAuctionNos("M-006", "AAPL", 1, 2, 5, 100.0, 50.0);
+        NewOrderSingleEncoder nos = buildAuctionNos("M-006", "AAPL", '1', '2', '5', 100L, 50L);
 
         MatchingCommand cmd = Objects.requireNonNull(call(nos, 6L));
 
@@ -155,22 +152,21 @@ class ArtioFixTranslatorAuctionTifTest {
     }
 
     @Test
-    void should_rejectAtTranslator_when_legacyOrdTypeMWithoutTif() throws Exception {
-        Message nos = buildAuctionNos("M-007", "AAPL", 1, 'M', 0, 100.0, 0.0);
+    void should_rejectAtTranslator_when_legacyOrdTypeMWithoutTif() {
+        NewOrderSingleEncoder nos = buildAuctionNos("M-007", "AAPL", '1', 'M', '\0', 100L, 0L);
 
         MatchingCommand cmd = call(nos, 7L);
 
         assertThat(cmd).isNull();
         assertThat(rejections).hasSize(1);
-        assertThat(rejections.get(0).reason).isEqualTo(
-                OrdRejReason.UNSUPPORTED_ORDER_CHARACTERISTIC);
+        assertThat(rejections.get(0).reason).isEqualTo(UNSUPPORTED_ORDER_CHARACTERISTIC);
         assertThat(rejections.get(0).text).isEqualTo("Incoherent OrdType/TIF combination");
     }
 
     @Test
-    void should_passGtcThrough_when_modernTif1() throws Exception {
+    void should_passGtcThrough_when_modernTif1() {
         tradingStateCache.setState(1, TradingState.CONTINUOUS);
-        Message nos = buildAuctionNos("M-008", "AAPL", 1, 2, 1, 100.0, 50.0);
+        NewOrderSingleEncoder nos = buildAuctionNos("M-008", "AAPL", '1', '2', '1', 100L, 50L);
 
         MatchingCommand cmd = Objects.requireNonNull(call(nos, 8L));
 
@@ -196,21 +192,25 @@ class ArtioFixTranslatorAuctionTifTest {
         };
     }
 
-    private static Message buildAuctionNos(final String clOrdId, final String symbol, final int side,
-                                            final int ordType, final int tif, final double qty,
-                                            final double price) throws Exception {
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "D");
-        msg.setString(ClOrdID.FIELD, clOrdId);
-        msg.setString(Symbol.FIELD, symbol);
-        msg.setInt(Side.FIELD, side);
-        msg.setInt(OrdType.FIELD, ordType);
-        msg.setInt(TimeInForce.FIELD, tif);
-        msg.setDouble(OrderQty.FIELD, qty);
-        if (price > 0) {
-            msg.setDecimal(Price.FIELD, new BigDecimal(price));
+    private static NewOrderSingleEncoder buildAuctionNos(final String clOrdId, final String symbol,
+                                                          final char side, final char ordType,
+                                                          final char tif, final long qty,
+                                                          final long price) {
+        NewOrderSingleEncoder enc = new NewOrderSingleEncoder();
+        enc.clOrdID(clOrdId);
+        enc.handlInst('1');
+        enc.instrument().symbol(symbol);
+        enc.side(side);
+        enc.ordType(ordType);
+        if (tif != '\0') {
+            enc.timeInForce(tif);
         }
-        return msg;
+        enc.orderQtyData().orderQty(qty, 0);
+        if (price > 0) {
+            enc.price(price, 0);
+        }
+        enc.transactTime(STUB_TRANSACT_TIME);
+        return enc;
     }
 
     private record RejectRecord(int reason, String text) {}

@@ -1,5 +1,9 @@
 package com.soliscode.market.session;
 
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Objects;
 
 import org.jspecify.annotations.Nullable;
@@ -13,18 +17,17 @@ import com.soliscode.market.api.InMemoryMembershipService;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
-
-import quickfix.Message;
-import quickfix.field.ClOrdID;
-import quickfix.field.MassCancelRequestType;
-import quickfix.field.MsgType;
-import quickfix.field.Symbol;
+import com.soliscode.market.session.artiogen.builder.OrderMassCancelRequestEncoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Mirror of [FIXTranslatorMassCancelTest] exercising [ArtioFixTranslator].
+/// Mirror of `FIXTranslatorMassCancelTest` exercising [ArtioFixTranslator]
+/// — Artio-native message construction (T-0131 closure, zero-QFJ).
 @Tag("unit")
 class ArtioFixTranslatorMassCancelTest {
+
+    private static final DateTimeFormatter TS =
+            DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS");
 
     private ArtioFixTranslator translator;
     private InMemoryInstrumentService instrumentService;
@@ -49,16 +52,16 @@ class ArtioFixTranslatorMassCancelTest {
     }
 
     private ArtioFixTranslator.MassCancelRequestDescriptor call(
-            final Message msg, final ArtioFixTranslator.RejectionCallback cb) {
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(msg);
+            final OrderMassCancelRequestEncoder enc, final ArtioFixTranslator.RejectionCallback cb) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateMassCancelRequest(f.buffer(), f.offset(), f.length(), cb);
     }
 
     @Test
     void parses_perSecurityScope_resolvesInstrumentId() {
-        Message msg = mass("CL-1", '1', "AAPL");
+        OrderMassCancelRequestEncoder enc = mass("CL-1", '1', "AAPL");
         ArtioFixTranslator.MassCancelRequestDescriptor desc = Objects.requireNonNull(
-                call(msg, captureCallback()));
+                call(enc, captureCallback()));
         assertThat(desc.clOrdId()).isEqualTo("CL-1");
         assertThat(desc.massCancelRequestType()).isEqualTo('1');
         assertThat(desc.symbol()).isEqualTo("AAPL");
@@ -67,18 +70,18 @@ class ArtioFixTranslatorMassCancelTest {
 
     @Test
     void parses_perSecurityScope_unknownSymbol_yieldsNullInstrumentId() {
-        Message msg = mass("CL-2", '1', "ZZZZ");
+        OrderMassCancelRequestEncoder enc = mass("CL-2", '1', "ZZZZ");
         ArtioFixTranslator.MassCancelRequestDescriptor desc = Objects.requireNonNull(
-                call(msg, captureCallback()));
+                call(enc, captureCallback()));
         assertThat(desc.symbol()).isEqualTo("ZZZZ");
         assertThat(desc.instrumentId()).isNull();
     }
 
     @Test
     void parses_cancelAllScope_yieldsNullSymbolAndInstrumentId() {
-        Message msg = mass("CL-3", '7', null);
+        OrderMassCancelRequestEncoder enc = mass("CL-3", '7', null);
         ArtioFixTranslator.MassCancelRequestDescriptor desc = Objects.requireNonNull(
-                call(msg, captureCallback()));
+                call(enc, captureCallback()));
         assertThat(desc.massCancelRequestType()).isEqualTo('7');
         assertThat(desc.symbol()).isNull();
         assertThat(desc.instrumentId()).isNull();
@@ -86,9 +89,9 @@ class ArtioFixTranslatorMassCancelTest {
 
     @Test
     void perSecurityScope_missingSymbol_invokesRejectCallback() {
-        Message msg = mass("CL-4", '1', null);
+        OrderMassCancelRequestEncoder enc = mass("CL-4", '1', null);
         CaptureCallback cb = new CaptureCallback();
-        ArtioFixTranslator.MassCancelRequestDescriptor desc = call(msg, cb);
+        ArtioFixTranslator.MassCancelRequestDescriptor desc = call(enc, cb);
         assertThat(desc).isNull();
         assertThat(cb.rejectedCancel).isTrue();
         assertThat(cb.lastReason).contains("Symbol");
@@ -96,21 +99,26 @@ class ArtioFixTranslatorMassCancelTest {
 
     @Test
     void unsupportedScope_isReportedAsDescriptor_forSessionLayerToReject() {
-        Message msg = mass("CL-5", '5', "AAPL");
+        OrderMassCancelRequestEncoder enc = mass("CL-5", '5', "AAPL");
         ArtioFixTranslator.MassCancelRequestDescriptor desc = Objects.requireNonNull(
-                call(msg, captureCallback()));
+                call(enc, captureCallback()));
         assertThat(desc.massCancelRequestType()).isEqualTo('5');
     }
 
-    private static Message mass(final String clOrdId, final char type, final @Nullable String symbol) {
-        Message m = new Message();
-        m.getHeader().setField(new MsgType("q"));
-        m.setString(ClOrdID.FIELD, clOrdId);
-        m.setChar(MassCancelRequestType.FIELD, type);
+    private static OrderMassCancelRequestEncoder mass(final String clOrdId, final char type,
+                                                       final @Nullable String symbol) {
+        OrderMassCancelRequestEncoder enc = new OrderMassCancelRequestEncoder();
+        enc.clOrdID(clOrdId);
+        enc.massCancelRequestType(type);
         if (symbol != null) {
-            m.setString(Symbol.FIELD, symbol);
+            enc.instrument().symbol(symbol);
         }
-        return m;
+        // TransactTime is required by the strict encoder even though the
+        // translator under test doesn't read it; stamp a placeholder so
+        // the encode-validation pass succeeds (T-0136 pattern).
+        enc.transactTime(TS.format(LocalDateTime.now(ZoneOffset.UTC))
+                .getBytes(StandardCharsets.US_ASCII));
+        return enc;
     }
 
     private static ArtioFixTranslator.RejectionCallback captureCallback() {

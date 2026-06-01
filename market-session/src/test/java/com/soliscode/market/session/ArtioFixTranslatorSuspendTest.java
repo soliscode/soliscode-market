@@ -1,6 +1,6 @@
 package com.soliscode.market.session;
 
-import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -34,24 +34,21 @@ import com.soliscode.market.api.features.QuoteFeature;
 import com.soliscode.market.api.features.SessionLayerFeature;
 import com.soliscode.market.api.features.SideFeature;
 import com.soliscode.market.api.features.TifFeature;
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
+import com.soliscode.market.session.artiogen.builder.OrderCancelReplaceRequestEncoder;
+import com.soliscode.market.session.artiogen.builder.OrderCancelRequestEncoder;
 
-import quickfix.Message;
-import quickfix.field.ClOrdID;
-import quickfix.field.ExecInst;
-import quickfix.field.MsgType;
-import quickfix.field.OrdType;
-import quickfix.field.OrderQty;
-import quickfix.field.OrigClOrdID;
-import quickfix.field.Price;
-import quickfix.field.Side;
-import quickfix.field.Symbol;
-import quickfix.field.TimeInForce;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Mirror of [FIXTranslatorSuspendTest] exercising [ArtioFixTranslator].
+/// Mirror of `FIXTranslatorSuspendTest` exercising [ArtioFixTranslator] —
+/// Artio-native message construction (T-0131 closure, zero-QFJ).
 @Tag("unit")
 class ArtioFixTranslatorSuspendTest {
+
+    private static final byte[] STUB_TRANSACT_TIME =
+            "20260101-00:00:00.000".getBytes(StandardCharsets.US_ASCII);
 
     private OrderContextStore orderContextStore;
     private ArtioFixTranslator translator;
@@ -121,29 +118,29 @@ class ArtioFixTranslatorSuspendTest {
         suspendedCancelCallbacks = new ArrayList<>();
     }
 
-    private MatchingCommand callNewOrder(final Message nos, final long orderId) {
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(nos);
+    private MatchingCommand callNewOrder(final Encoder nos, final long orderId) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(nos);
         return translator.translateNewOrder(
                 f.buffer(), f.offset(), f.length(),
                 1, orderId, 1, "CLIENT1", 0, null, rejectCallback());
     }
 
-    private MatchingCommand callCancel(final Message ocr) {
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(ocr);
+    private MatchingCommand callCancel(final Encoder ocr) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(ocr);
         return translator.translateCancel(f.buffer(), f.offset(), f.length(), 1, rejectCallback());
     }
 
-    private MatchingCommand callCancelReplace(final Message ocrr) {
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(ocrr);
+    private MatchingCommand callCancelReplace(final Encoder ocrr) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(ocrr);
         return translator.translateCancelReplace(
                 f.buffer(), f.offset(), f.length(),
                 1, 1, "CLIENT1", 0, null, rejectCallback());
     }
 
     @Test
-    void newOrder_withSuspend_parksAndFiresCallback() throws Exception {
-        Message nos = buildLimitNos("S-001", 1, 100.0, 100.0);
-        nos.setString(ExecInst.FIELD, "S");
+    void newOrder_withSuspend_parksAndFiresCallback() {
+        NewOrderSingleEncoder nos = buildLimitNos("S-001", '1', 100L, "100");
+        nos.execInst("S");
 
         MatchingCommand cmd = callNewOrder(nos, 1L);
 
@@ -157,13 +154,13 @@ class ArtioFixTranslatorSuspendTest {
     }
 
     @Test
-    void cancel_onSuspendedOrder_firesSuspendedCancelCallback() throws Exception {
-        Message nos = buildLimitNos("S-002", 1, 100.0, 100.0);
-        nos.setString(ExecInst.FIELD, "S");
+    void cancel_onSuspendedOrder_firesSuspendedCancelCallback() {
+        NewOrderSingleEncoder nos = buildLimitNos("S-002", '1', 100L, "100");
+        nos.execInst("S");
         callNewOrder(nos, 2L);
         assertThat(orderSuspendedCallbacks).containsExactly(2L);
 
-        Message ocr = buildCancel("CXL-002", "S-002");
+        OrderCancelRequestEncoder ocr = buildCancel("CXL-002", "S-002");
         MatchingCommand cmd = callCancel(ocr);
 
         assertThat(cmd).isNull();
@@ -172,12 +169,12 @@ class ArtioFixTranslatorSuspendTest {
     }
 
     @Test
-    void cancelReplace_onSuspendedOrder_rejected() throws Exception {
-        Message nos = buildLimitNos("S-003", 1, 100.0, 100.0);
-        nos.setString(ExecInst.FIELD, "S");
+    void cancelReplace_onSuspendedOrder_rejected() {
+        NewOrderSingleEncoder nos = buildLimitNos("S-003", '1', 100L, "100");
+        nos.execInst("S");
         callNewOrder(nos, 3L);
 
-        Message ocrr = buildCancelReplace("RPL-003", "S-003", 200.0, 100.0);
+        OrderCancelReplaceRequestEncoder ocrr = buildCancelReplace("RPL-003", "S-003", 200L, "100");
         MatchingCommand cmd = callCancelReplace(ocrr);
 
         assertThat(cmd).isNull();
@@ -187,8 +184,8 @@ class ArtioFixTranslatorSuspendTest {
     }
 
     @Test
-    void newOrder_withoutSuspend_doesNotFireCallback() throws Exception {
-        Message nos = buildLimitNos("N-001", 1, 100.0, 100.0);
+    void newOrder_withoutSuspend_doesNotFireCallback() {
+        NewOrderSingleEncoder nos = buildLimitNos("N-001", '1', 100L, "100");
 
         MatchingCommand cmd = callNewOrder(nos, 4L);
 
@@ -219,42 +216,46 @@ class ArtioFixTranslatorSuspendTest {
         };
     }
 
-    private static Message buildLimitNos(final String clOrdId, final int side,
-                                          final double qty, final double price) throws Exception {
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "D");
-        msg.setString(ClOrdID.FIELD, clOrdId);
-        msg.setString(Symbol.FIELD, "AAPL");
-        msg.setInt(Side.FIELD, side);
-        msg.setInt(OrdType.FIELD, 2);
-        msg.setInt(TimeInForce.FIELD, 0);
-        msg.setDouble(OrderQty.FIELD, qty);
-        msg.setDecimal(Price.FIELD, BigDecimal.valueOf(price));
-        return msg;
+    private static NewOrderSingleEncoder buildLimitNos(final String clOrdId, final char side,
+                                                        final long qty, final String price) {
+        NewOrderSingleEncoder enc = new NewOrderSingleEncoder();
+        enc.clOrdID(clOrdId);
+        enc.handlInst('1');
+        enc.instrument().symbol("AAPL");
+        enc.side(side);
+        enc.ordType('2');
+        enc.timeInForce('0');
+        enc.orderQtyData().orderQty(qty, 0);
+        enc.price(Long.parseLong(price), 0);
+        enc.transactTime(STUB_TRANSACT_TIME);
+        return enc;
     }
 
-    private static Message buildCancel(final String clOrdId, final String origClOrdId) throws Exception {
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "F");
-        msg.setString(ClOrdID.FIELD, clOrdId);
-        msg.setString(OrigClOrdID.FIELD, origClOrdId);
-        msg.setString(Symbol.FIELD, "AAPL");
-        msg.setInt(Side.FIELD, 1);
-        return msg;
+    private static OrderCancelRequestEncoder buildCancel(final String clOrdId, final String origClOrdId) {
+        OrderCancelRequestEncoder enc = new OrderCancelRequestEncoder();
+        enc.clOrdID(clOrdId);
+        enc.origClOrdID(origClOrdId);
+        enc.instrument().symbol("AAPL");
+        enc.side('1');
+        enc.transactTime(STUB_TRANSACT_TIME);
+        return enc;
     }
 
-    private static Message buildCancelReplace(final String clOrdId, final String origClOrdId,
-                                               final double qty, final double price) throws Exception {
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "G");
-        msg.setString(ClOrdID.FIELD, clOrdId);
-        msg.setString(OrigClOrdID.FIELD, origClOrdId);
-        msg.setString(Symbol.FIELD, "AAPL");
-        msg.setInt(Side.FIELD, 1);
-        msg.setInt(OrdType.FIELD, 2);
-        msg.setInt(TimeInForce.FIELD, 0);
-        msg.setDouble(OrderQty.FIELD, qty);
-        msg.setDecimal(Price.FIELD, BigDecimal.valueOf(price));
-        return msg;
+    private static OrderCancelReplaceRequestEncoder buildCancelReplace(final String clOrdId,
+                                                                        final String origClOrdId,
+                                                                        final long qty,
+                                                                        final String price) {
+        OrderCancelReplaceRequestEncoder enc = new OrderCancelReplaceRequestEncoder();
+        enc.clOrdID(clOrdId);
+        enc.origClOrdID(origClOrdId);
+        enc.handlInst('1');
+        enc.instrument().symbol("AAPL");
+        enc.side('1');
+        enc.ordType('2');
+        enc.timeInForce('0');
+        enc.orderQtyData().orderQty(qty, 0);
+        enc.price(Long.parseLong(price), 0);
+        enc.transactTime(STUB_TRANSACT_TIME);
+        return enc;
     }
 }

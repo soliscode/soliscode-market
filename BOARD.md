@@ -34,7 +34,7 @@ component: C-SESSION, C-APP, C-TEST
 tags: artio, fix-engine, migration, session, admin, performance, cleanup, gate, adr-024, t-0123-sub-5
 blocked-by: []
 created: 2026-05-22
-updated: 2026-05-28
+updated: 2026-06-01
 
 **Pickup for next session — supporting infra (2/2).** Branch `T-0131-zero-qfj-admin-artio` (also merged forward to master at `548287e` for the production zero-`import quickfix` work + the test-harness foundation pieces; remaining work continues on the branch). Start by `git checkout T-0131-zero-qfj-admin-artio` then `git log --oneline master..HEAD` (you should land at `e1b034f`). Read commit messages on `2e36830` (`ArtioNewOrderSingleBuilder` + `send(Encoder)`), `c64d60c` (cancel / cancel-replace builders), and `e1b034f` (`FixViewExecutionReportAssert` + `MarketAssertions.assertThat(FixView)`) — they enumerate what's done. The (2/2) piece below is what's queued:
 

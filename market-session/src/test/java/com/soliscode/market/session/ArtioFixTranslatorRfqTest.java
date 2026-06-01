@@ -1,6 +1,5 @@
 package com.soliscode.market.session;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -19,16 +18,17 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
+import com.soliscode.market.session.artiogen.builder.QuoteCancelEncoder;
+import com.soliscode.market.session.artiogen.builder.QuoteEncoder;
+import com.soliscode.market.session.artiogen.builder.QuoteRequestEncoder;
+import com.soliscode.market.session.artiogen.builder.QuoteResponseEncoder;
 
-import quickfix.Message;
-import quickfix.field.MsgType;
-import quickfix.field.OrderQty;
-import quickfix.field.Side;
-import quickfix.field.Symbol;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Mirror of [FIXTranslatorRfqTest] exercising [ArtioFixTranslator].
+/// Mirror of `FIXTranslatorRfqTest` exercising [ArtioFixTranslator] —
+/// Artio-native message construction (T-0131 closure, zero-QFJ).
 @Tag("unit")
 class ArtioFixTranslatorRfqTest {
 
@@ -81,32 +81,32 @@ class ArtioFixTranslatorRfqTest {
                 new ArtioStubMatchingCommandFactory());
     }
 
-    private RfqCommand callQuoteRequest(final Message msg) {
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(msg);
+    private RfqCommand callQuoteRequest(final Encoder enc) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuoteRequest(
                 f.buffer(), f.offset(), f.length(), 1, 0, "CLIENT1", rejectCallback());
     }
 
-    private RfqCommand callQuote(final Message msg) {
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(msg);
+    private RfqCommand callQuote(final Encoder enc) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuote(f.buffer(), f.offset(), f.length(), 2, rejectCallback());
     }
 
-    private RfqCommand callQuoteCancel(final Message msg) {
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(msg);
+    private RfqCommand callQuoteCancel(final Encoder enc) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuoteCancel(f.buffer(), f.offset(), f.length(), 1, rejectCallback());
     }
 
-    private RfqCommand callQuoteResponse(final Message msg) {
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(msg);
+    private RfqCommand callQuoteResponse(final Encoder enc) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
         return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), 3, rejectCallback());
     }
 
     @Test
-    void translateQuoteRequest_happyPath_returnsRfqCommand() throws Exception {
-        Message msg = quoteRequest(QUOTE_REQ_ID, "AAPL", 1, 10.0);
+    void translateQuoteRequest_happyPath_returnsRfqCommand() {
+        QuoteRequestEncoder enc = quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 10L);
 
-        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(msg));
+        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(enc));
 
         assertThat(rejections).isEmpty();
         assertThat(cmd.commandType()).isEqualTo(1);
@@ -116,10 +116,10 @@ class ArtioFixTranslatorRfqTest {
     }
 
     @Test
-    void translateQuoteRequest_unknownSymbol_rejectsRequest() throws Exception {
-        Message msg = quoteRequest(QUOTE_REQ_ID, "ZZZZ", 0, 0.0);
+    void translateQuoteRequest_unknownSymbol_rejectsRequest() {
+        QuoteRequestEncoder enc = quoteRequest(QUOTE_REQ_ID, "ZZZZ", '\0', 0L);
 
-        RfqCommand cmd = callQuoteRequest(msg);
+        RfqCommand cmd = callQuoteRequest(enc);
 
         assertThat(cmd).isNull();
         assertThat(rejections).hasSize(1);
@@ -127,29 +127,29 @@ class ArtioFixTranslatorRfqTest {
     }
 
     @Test
-    void translateQuoteRequest_buySide_setsDomainSideZero() throws Exception {
-        Message msg = quoteRequest(QUOTE_REQ_ID, "AAPL", 1, 5.0);
+    void translateQuoteRequest_buySide_setsDomainSideZero() {
+        QuoteRequestEncoder enc = quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 5L);
 
-        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(msg));
+        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(enc));
 
         assertThat(cmd.side()).isEqualTo(0);
     }
 
     @Test
-    void translateQuoteRequest_sellSide_setsDomainSideOne() throws Exception {
-        Message msg = quoteRequest("QR-SELL", "AAPL", 2, 5.0);
+    void translateQuoteRequest_sellSide_setsDomainSideOne() {
+        QuoteRequestEncoder enc = quoteRequest("QR-SELL", "AAPL", '2', 5L);
 
-        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(msg));
+        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(enc));
 
         assertThat(cmd.side()).isEqualTo(1);
     }
 
     @Test
-    void translateQuote_happyPath_returnsRfqCommand() throws Exception {
+    void translateQuote_happyPath_returnsRfqCommand() {
         long rfqId = seedRfq(QUOTE_REQ_ID);
 
-        Message msg = quote(QUOTE_REQ_ID, "1", 100.0, 101.0, 10.0, 10.0);
-        RfqCommand cmd = Objects.requireNonNull(callQuote(msg));
+        QuoteEncoder enc = quote(QUOTE_REQ_ID, "1", "100", "101", 10L, 10L);
+        RfqCommand cmd = Objects.requireNonNull(callQuote(enc));
 
         assertThat(cmd.commandType()).isEqualTo(2);
         assertThat(cmd.rfqId()).isEqualTo(rfqId);
@@ -158,10 +158,10 @@ class ArtioFixTranslatorRfqTest {
     }
 
     @Test
-    void translateQuote_unknownQuoteReqId_rejectsQuote() throws Exception {
-        Message msg = quote("UNKNOWN-QR", "0", 100.0, 101.0, 10.0, 10.0);
+    void translateQuote_unknownQuoteReqId_rejectsQuote() {
+        QuoteEncoder enc = quote("UNKNOWN-QR", "0", "100", "101", 10L, 10L);
 
-        RfqCommand cmd = callQuote(msg);
+        RfqCommand cmd = callQuote(enc);
 
         assertThat(cmd).isNull();
         assertThat(rejections).hasSize(1);
@@ -169,20 +169,20 @@ class ArtioFixTranslatorRfqTest {
     }
 
     @Test
-    void translateQuoteCancel_happyPath_returnsRfqCommand() throws Exception {
+    void translateQuoteCancel_happyPath_returnsRfqCommand() {
         seedRfq(QUOTE_REQ_ID);
 
-        Message msg = quoteCancel(QUOTE_REQ_ID);
-        RfqCommand cmd = Objects.requireNonNull(callQuoteCancel(msg));
+        QuoteCancelEncoder enc = quoteCancel(QUOTE_REQ_ID);
+        RfqCommand cmd = Objects.requireNonNull(callQuoteCancel(enc));
 
         assertThat(cmd.commandType()).isEqualTo(3);
     }
 
     @Test
-    void translateQuoteCancel_unknownQuoteReqId_rejectsCancel() throws Exception {
-        Message msg = quoteCancel("UNKNOWN-QR");
+    void translateQuoteCancel_unknownQuoteReqId_rejectsCancel() {
+        QuoteCancelEncoder enc = quoteCancel("UNKNOWN-QR");
 
-        RfqCommand cmd = callQuoteCancel(msg);
+        RfqCommand cmd = callQuoteCancel(enc);
 
         assertThat(cmd).isNull();
         assertThat(rejections).hasSize(1);
@@ -190,11 +190,11 @@ class ArtioFixTranslatorRfqTest {
     }
 
     @Test
-    void translateQuoteResponse_hitLift_returnsCommandWithEngineZero() throws Exception {
+    void translateQuoteResponse_hitLift_returnsCommandWithEngineZero() {
         long rfqId = seedRfq(QUOTE_REQ_ID);
 
-        Message msg = quoteResponse(QUOTE_REQ_ID, "1", 1);
-        RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(msg));
+        QuoteResponseEncoder enc = quoteResponse(QUOTE_REQ_ID, "1", 1);
+        RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(enc));
 
         assertThat(cmd.commandType()).isEqualTo(4);
         assertThat(cmd.rfqId()).isEqualTo(rfqId);
@@ -202,23 +202,24 @@ class ArtioFixTranslatorRfqTest {
     }
 
     @Test
-    void translateQuoteResponse_counter_returnsCommandWithEngineOne() throws Exception {
+    void translateQuoteResponse_counter_returnsCommandWithEngineOne() {
         seedRfq(QUOTE_REQ_ID);
 
-        Message msg = quoteResponse(QUOTE_REQ_ID, "2", 2);
-        msg.setDecimal(132, new BigDecimal("99.5"));
+        QuoteResponseEncoder enc = quoteResponse(QUOTE_REQ_ID, "2", 2);
+        // bidPx (132)
+        enc.bidPx(995L, 1);
 
-        RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(msg));
+        RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(enc));
 
         assertThat(cmd.side()).isEqualTo(1);
         assertThat(cmd.bidPrice()).isGreaterThan(0L);
     }
 
     @Test
-    void translateQuoteResponse_unknownQuoteReqId_rejectsResponse() throws Exception {
-        Message msg = quoteResponse("UNKNOWN-QR", "0", 1);
+    void translateQuoteResponse_unknownQuoteReqId_rejectsResponse() {
+        QuoteResponseEncoder enc = quoteResponse("UNKNOWN-QR", "0", 1);
 
-        RfqCommand cmd = callQuoteResponse(msg);
+        RfqCommand cmd = callQuoteResponse(enc);
 
         assertThat(cmd).isNull();
         assertThat(rejections).hasSize(1);
@@ -226,30 +227,30 @@ class ArtioFixTranslatorRfqTest {
     }
 
     @Test
-    void clearRfqMapping_removesMapping_soSubsequentQuoteFails() throws Exception {
+    void clearRfqMapping_removesMapping_soSubsequentQuoteFails() {
         seedRfq(QUOTE_REQ_ID);
         translator.clearRfqMapping(QUOTE_REQ_ID);
 
-        Message msg = quote(QUOTE_REQ_ID, "0", 100.0, 101.0, 10.0, 10.0);
-        RfqCommand cmd = callQuote(msg);
+        QuoteEncoder enc = quote(QUOTE_REQ_ID, "0", "100", "101", 10L, 10L);
+        RfqCommand cmd = callQuote(enc);
 
         assertThat(cmd).isNull();
         assertThat(rejections).hasSize(1);
     }
 
     @Test
-    void resolveRfqId_viaNumericEchoBack_succeedsForDealer() throws Exception {
+    void resolveRfqId_viaNumericEchoBack_succeedsForDealer() {
         long rfqId = seedRfq(QUOTE_REQ_ID);
 
-        Message msg = quote(Long.toString(rfqId), "0", 100.0, 101.0, 10.0, 10.0);
-        RfqCommand cmd = Objects.requireNonNull(callQuote(msg));
+        QuoteEncoder enc = quote(Long.toString(rfqId), "0", "100", "101", 10L, 10L);
+        RfqCommand cmd = Objects.requireNonNull(callQuote(enc));
 
         assertThat(cmd.rfqId()).isEqualTo(rfqId);
     }
 
-    private long seedRfq(final String quoteReqId) throws Exception {
-        Message msg = quoteRequest(quoteReqId, "AAPL", 0, 5.0);
-        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(msg));
+    private long seedRfq(final String quoteReqId) {
+        QuoteRequestEncoder enc = quoteRequest(quoteReqId, "AAPL", '1', 5L);
+        RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(enc));
         rejections.clear();
         return cmd.rfqId();
     }
@@ -265,49 +266,51 @@ class ArtioFixTranslatorRfqTest {
         };
     }
 
-    private static Message quoteRequest(final String quoteReqId, final String symbol,
-                                        final int side, final double qty) throws Exception {
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "R");
-        msg.setString(131, quoteReqId);
-        msg.setString(Symbol.FIELD, symbol);
-        if (side > 0) {
-            msg.setInt(Side.FIELD, side);
+    private static QuoteRequestEncoder quoteRequest(final String quoteReqId, final String symbol,
+                                                     final char side, final long qty) {
+        QuoteRequestEncoder enc = new QuoteRequestEncoder();
+        enc.quoteReqID(quoteReqId);
+        QuoteRequestEncoder.RelatedSymGroupEncoder group = enc.relatedSymGroup(1);
+        group.instrument().symbol(symbol);
+        if (side != '\0') {
+            group.side(side);
         }
         if (qty > 0) {
-            msg.setDouble(OrderQty.FIELD, qty);
+            group.orderQtyData().orderQty(qty, 0);
         }
-        return msg;
+        return enc;
     }
 
-    private static Message quote(final String quoteReqId, final String quoteId,
-                                 final double bidPx, final double askPx,
-                                 final double bidSize, final double askSize) throws Exception {
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "S");
-        msg.setString(131, quoteReqId);
-        msg.setString(117, quoteId);
-        msg.setDecimal(132, new BigDecimal(bidPx));
-        msg.setDecimal(133, new BigDecimal(askPx));
-        msg.setDouble(134, bidSize);
-        msg.setDouble(135, askSize);
-        return msg;
+    private static QuoteEncoder quote(final String quoteReqId, final String quoteId,
+                                       final String bidPx, final String askPx,
+                                       final long bidSize, final long askSize) {
+        QuoteEncoder enc = new QuoteEncoder();
+        enc.quoteReqID(quoteReqId);
+        enc.quoteID(quoteId);
+        enc.bidPx(Long.parseLong(bidPx), 0);
+        enc.offerPx(Long.parseLong(askPx), 0);
+        enc.bidSize(bidSize, 0);
+        enc.offerSize(askSize, 0);
+        return enc;
     }
 
-    private static Message quoteCancel(final String quoteReqId) throws Exception {
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "Z");
-        msg.setString(131, quoteReqId);
-        return msg;
+    private static QuoteCancelEncoder quoteCancel(final String quoteReqId) {
+        QuoteCancelEncoder enc = new QuoteCancelEncoder();
+        enc.quoteReqID(quoteReqId);
+        // Required by strict encoder.
+        enc.quoteID("0");
+        enc.quoteCancelType(1);
+        return enc;
     }
 
-    private static Message quoteResponse(final String quoteReqId, final String quoteId,
-                                         final int quoteRespType) throws Exception {
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "AJ");
-        msg.setString(131, quoteReqId);
-        msg.setString(117, quoteId);
-        msg.setInt(694, quoteRespType);
-        return msg;
+    private static QuoteResponseEncoder quoteResponse(final String quoteReqId, final String quoteId,
+                                                       final int quoteRespType) {
+        QuoteResponseEncoder enc = new QuoteResponseEncoder();
+        // Required by strict encoder.
+        enc.quoteRespID("0");
+        enc.quoteReqID(quoteReqId);
+        enc.quoteID(quoteId);
+        enc.quoteRespType(quoteRespType);
+        return enc;
     }
 }

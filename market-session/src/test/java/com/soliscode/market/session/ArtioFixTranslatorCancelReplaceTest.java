@@ -1,6 +1,5 @@
 package com.soliscode.market.session;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -20,16 +19,7 @@ import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
-
-import quickfix.Message;
-import quickfix.field.ClOrdID;
-import quickfix.field.MsgType;
-import quickfix.field.OrdType;
-import quickfix.field.OrderQty;
-import quickfix.field.OrigClOrdID;
-import quickfix.field.Price;
-import quickfix.field.Side;
-import quickfix.field.Symbol;
+import com.soliscode.market.session.artiogen.builder.OrderCancelReplaceRequestEncoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -114,22 +104,35 @@ class ArtioFixTranslatorCancelReplaceTest {
         orderContextStore.put(ctx);
     }
 
-    private Message cancelReplaceMsg(final String origClOrdId, final String newClOrdId, final String symbol,
-                                      final double qty, final double price) throws Exception {
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "G");
-        msg.setString(OrigClOrdID.FIELD, origClOrdId);
-        msg.setString(ClOrdID.FIELD, newClOrdId);
-        msg.setString(Symbol.FIELD, symbol);
-        msg.setInt(Side.FIELD, 1);
-        msg.setDouble(OrderQty.FIELD, qty);
-        msg.setDecimal(Price.FIELD, new BigDecimal(price));
-        msg.setInt(OrdType.FIELD, 2);
-        return msg;
+    private OrderCancelReplaceRequestEncoder cancelReplaceMsg(final String origClOrdId, final String newClOrdId,
+                                                                final String symbol,
+                                                                final long qty, final String price) {
+        // Parse the dotted-decimal price into (long, scale) for the strict encoder.
+        int dot = price.indexOf('.');
+        final long priceValue;
+        final int priceScale;
+        if (dot >= 0) {
+            priceValue = Long.parseLong(price.substring(0, dot) + price.substring(dot + 1));
+            priceScale = price.length() - dot - 1;
+        } else {
+            priceValue = Long.parseLong(price);
+            priceScale = 0;
+        }
+        OrderCancelReplaceRequestEncoder enc = new OrderCancelReplaceRequestEncoder();
+        enc.origClOrdID(origClOrdId);
+        enc.clOrdID(newClOrdId);
+        enc.handlInst('1');
+        enc.instrument().symbol(symbol);
+        enc.side('1');
+        enc.orderQtyData().orderQty(qty, 0);
+        enc.price(priceValue, priceScale);
+        enc.ordType('2');
+        enc.transactTime("20260101-00:00:00.000".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        return enc;
     }
 
-    private MatchingCommand call(final Message ocrr) {
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(ocrr);
+    private MatchingCommand call(final OrderCancelReplaceRequestEncoder ocrr) {
+        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(ocrr);
         return translator.translateCancelReplace(
                 f.buffer(), f.offset(), f.length(),
                 1, 0, "SENDER", 0, null, rejectCallback());
@@ -138,7 +141,7 @@ class ArtioFixTranslatorCancelReplaceTest {
     @Test
     void should_translateValidCancelReplace() throws Exception {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
-        Message ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200.0, 1.5);
+        OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200L, "1.5");
 
         MatchingCommand cmd = Objects.requireNonNull(call(ocrr));
 
@@ -152,7 +155,7 @@ class ArtioFixTranslatorCancelReplaceTest {
     @Test
     void should_setPendingReplaceFlag_on_originalOrder() throws Exception {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
-        Message ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200.0, 1.5);
+        OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200L, "1.5");
 
         call(ocrr);
 
@@ -163,7 +166,7 @@ class ArtioFixTranslatorCancelReplaceTest {
     @Test
     void should_updateClOrdIdIndex() throws Exception {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
-        Message ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200.0, 1.5);
+        OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200L, "1.5");
 
         call(ocrr);
 
@@ -173,7 +176,7 @@ class ArtioFixTranslatorCancelReplaceTest {
     @Test
     void should_reject_when_symbolMismatch() throws Exception {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
-        Message ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "GOOG", 200.0, 1.5);
+        OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "GOOG", 200L, "1.5");
 
         MatchingCommand cmd = call(ocrr);
 
@@ -188,7 +191,7 @@ class ArtioFixTranslatorCancelReplaceTest {
         MutableOrderContext ctx = Objects.requireNonNull(orderContextStore.get(1L));
         ctx.addFill(100L, 10_000L);
 
-        Message ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200.0, 1.5);
+        OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200L, "1.5");
 
         MatchingCommand cmd = call(ocrr);
 
@@ -202,7 +205,7 @@ class ArtioFixTranslatorCancelReplaceTest {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
         Objects.requireNonNull(orderContextStore.get(1L)).setPendingReplace(true);
 
-        Message ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200.0, 1.5);
+        OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200L, "1.5");
 
         MatchingCommand cmd = call(ocrr);
 
@@ -213,7 +216,7 @@ class ArtioFixTranslatorCancelReplaceTest {
 
     @Test
     void should_reject_when_origClOrdIdUnknown() throws Exception {
-        Message ocrr = cancelReplaceMsg("UNKNOWN", "ORD-002", "AAPL", 200.0, 1.5);
+        OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("UNKNOWN", "ORD-002", "AAPL", 200L, "1.5");
 
         MatchingCommand cmd = call(ocrr);
 
@@ -225,8 +228,8 @@ class ArtioFixTranslatorCancelReplaceTest {
     @Test
     void should_reject_when_sideChanged() throws Exception {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
-        Message ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200.0, 1.5);
-        ocrr.setInt(Side.FIELD, 2);
+        OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200L, "1.5");
+        ocrr.side('2');
 
         MatchingCommand cmd = call(ocrr);
 
@@ -240,7 +243,7 @@ class ArtioFixTranslatorCancelReplaceTest {
         seedOrder(1L, "ORD-001", "AAPL", 100L);
         seedOrder(2L, "ORD-002", "AAPL", 100L);
 
-        Message ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200.0, 1.5);
+        OrderCancelReplaceRequestEncoder ocrr = cancelReplaceMsg("ORD-001", "ORD-002", "AAPL", 200L, "1.5");
 
         MatchingCommand cmd = call(ocrr);
 

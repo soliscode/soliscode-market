@@ -19,8 +19,10 @@ import org.springframework.context.ConfigurableApplicationContext;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.EventLogCatchUpReader;
 import com.soliscode.market.session.MarketStateManager;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+
+import io.aeron.driver.MediaDriver;
 
 /// Programmatic context-restart harness for session-layer recovery tests.
 ///
@@ -29,27 +31,26 @@ import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
 /// non-zero after restart — i.e., the session layer has durable event-log
 /// state that survives a simulated crash.
 ///
-/// Uses the `session-restart-test` profile with CompIDs SRMARKET / SRCLIENT1
-/// to avoid QFJ static-registry collisions with `PersistenceRestartSystemTest`
-/// (RCMARKET / RCCLIENT1) and the shared topology-b context (TBMARKET).
+/// Uses the `session-restart-test` profile with CompIDs SRMARKET / ARTIOSRCLIENT1
+/// to avoid collisions with `PersistenceRestartSystemTest` (RCMARKET) and the
+/// shared topology-b context (TBMARKET).
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class SessionRecoverySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(40);
     private static final String ACCEPTOR_COMP_ID = "SRMARKET";
-    private static final String CLIENT_COMP_ID   = "SRCLIENT1";
+    private static final String CLIENT_COMP_ID   = "ARTIOSRCLIENT1";
+    private static final String CLIENT2_COMP_ID  = "ARTIOSRCLIENT2";
+
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     /// Starts Context 1, places a resting buy and crossing sell to produce
     /// FILL events in the Chronicle Queue event log, then stops Context 1.
     /// Starts Context 2 with the same persistence paths, calls
     /// `EventLogCatchUpReader.catchUp()`, and asserts the event count is > 0.
-    ///
-    /// A non-zero event count proves:
-    /// (a) the matching layer durably wrote events to the Chronicle Queue log
-    ///     before acknowledging fills, and
-    /// (b) `EventLogCatchUpReader` can open the log in a new JVM context and
-    ///     replay those entries — the foundational requirement for session-layer
-    ///     crash recovery (Feature 014).
     @Test
     void sessionLayerRecoversFromCrash() throws Exception {
         Path dir = Files.createTempDirectory("sr-session-");
@@ -65,34 +66,36 @@ class SessionRecoverySystemTest {
         int mdPort1 = findFreePort();
         ConfigurableApplicationContext ctx1 = startContext(
                 oePort1, mdPort1, commandLogPath, eventLogPath, snapshotPath);
+        ArtioFixTestClient client1 = null;
+        ArtioFixTestClient client2 = null;
         try {
             ctx1.getBean(MarketStateManager.class).open();
-            FixTestClient client1 = startClient(oePort1);
-            try {
-                // Resting buy — stays in book (no counter-party yet)
-                client1.send(NewOrderSingleBuilder.create()
-                        .clOrdId(buyClOrdId).symbol("AAPL").side('1')
-                        .orderType('2').quantity("10").price("100")
-                        .build());
-                client1.awaitExecReport(buyClOrdId, TIMEOUT);
+            MediaDriver mediaDriver1 = ctx1.getBean(MediaDriver.class);
+            client1 = startClient(oePort1, CLIENT_COMP_ID, mediaDriver1);
 
-                // Crossing sell — matches against the resting buy, producing FILL
-                // events in the Chronicle Queue event log before the exec report
-                // is returned to the session layer.
-                FixTestClient client2 = startClient2(oePort1);
-                try {
-                    client2.send(NewOrderSingleBuilder.create()
-                            .clOrdId(sellClOrdId).symbol("AAPL").side('2')
-                            .orderType('2').quantity("10").price("100")
-                            .build());
-                    client2.awaitExecReportWithType(sellClOrdId, 'F', TIMEOUT);
-                } finally {
-                    client2.stop();
-                }
-            } finally {
+            // Resting buy — stays in book (no counter-party yet)
+            client1.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(buyClOrdId).symbol("AAPL").side('1')
+                    .orderType('2').quantity("10").price("100")
+                    .build(), buyClOrdId);
+            client1.awaitExecReport(buyClOrdId, TIMEOUT);
+
+            // Crossing sell — matches against the resting buy, producing FILL
+            // events in the Chronicle Queue event log before the exec report
+            // is returned to the session layer.
+            client2 = startClient(oePort1, CLIENT2_COMP_ID, mediaDriver1);
+            client2.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(sellClOrdId).symbol("AAPL").side('2')
+                    .orderType('2').quantity("10").price("100")
+                    .build(), sellClOrdId);
+            client2.awaitExecReportWithType(sellClOrdId, 'F', TIMEOUT);
+        } finally {
+            if (client2 != null) {
+                client2.stop();
+            }
+            if (client1 != null) {
                 client1.stop();
             }
-        } finally {
             ctx1.close();
         }
 
@@ -105,8 +108,6 @@ class SessionRecoverySystemTest {
         ConfigurableApplicationContext ctx2 = startContext(
                 oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
         try {
-            // catchUp() reads the event log from position 0 (watermark is fresh)
-            // and replays all events into the session-layer state.
             EventLogCatchUpReader catchUpReader =
                     ctx2.getBean(EventLogCatchUpReader.class);
             EventLogCatchUpReader.CatchUpResult result = catchUpReader.catchUp();
@@ -130,12 +131,6 @@ class SessionRecoverySystemTest {
         return new SpringApplicationBuilder(MarketApplication.class)
                 .bannerMode(Banner.Mode.OFF)
                 .profiles("session-restart-test")
-                // T-0049: explicitly disable the auto-detected web
-                // server. The HA tests are FIX-only; without this,
-                // Spring Boot starts an embedded Tomcat on the default
-                // port 8080, which collides with parallel forks (and
-                // with itself across multiple test classes in the same
-                // JVM if a context isn't fully torn down).
                 .web(WebApplicationType.NONE)
                 .run(
                         "--market.order-entry.port=" + oePort,
@@ -146,20 +141,13 @@ class SessionRecoverySystemTest {
                         "--market.persistence.enabled=true");
     }
 
-    private static FixTestClient startClient(final int port) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(
-                        port, CLIENT_COMP_ID, ACCEPTOR_COMP_ID),
-                CLIENT_COMP_ID, ACCEPTOR_COMP_ID);
-        client.start();
-        return client;
-    }
-
-    private static FixTestClient startClient2(final int port) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(
-                        port, "SRCLIENT2", ACCEPTOR_COMP_ID),
-                "SRCLIENT2", ACCEPTOR_COMP_ID);
+    private static ArtioFixTestClient startClient(final int port, final String senderCompId,
+                                                   final MediaDriver mediaDriver) {
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", port, senderCompId, ACCEPTOR_COMP_ID,
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                mediaDriver.aeronDirectoryName());
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
         client.start();
         return client;
     }
