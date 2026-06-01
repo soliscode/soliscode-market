@@ -17,11 +17,13 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
-import quickfix.Message;
+import io.aeron.driver.MediaDriver;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -36,35 +38,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// SAME senderCompID but a fresh sessionId is allocated by the new
 /// context, exercising the senderCompID-based ownership lookup.
 ///
-/// The shared `restart-test` profile (`RCMARKET` / `RCCLIENT1`)
-/// provides the persistence-enabled MULTI_PROCESS_LOCAL topology used
-/// by the existing `PersistenceRestartSystemTest`. This test uses a
-/// distinct CompID pair (`GCMARKET` / `GCCLIENT1`) to keep QFJ's
-/// static-registry clear of overlap with that test.
+/// Uses the shared `restart-test` profile with CompID `ARTIORCCLIENT1`.
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class TopologyCGtcPersistenceSystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(40);
     private static final String ACCEPTOR_COMP_ID = "RCMARKET";
-    private static final String CLIENT_COMP_ID = "RCCLIENT1";
+    private static final String CLIENT_COMP_ID = "ARTIORCCLIENT1";
+
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     /// Submits a GTC LIMIT in context 1, restarts (context 2) sharing
     /// the same persistence directories, reconnects with the SAME
     /// senderCompID (a brand-new sessionId is allocated), then issues
     /// an OrderCancelRequest with the original ClOrdID.
-    ///
-    /// Verifies the end-to-end cross-process recovery rail introduced
-    /// by ADR 020 / T-0056 (post-T-0025): the durable
-    /// `OrderContextLogWriter` rebuilds the session-side context map
-    /// on restart so `findByCompIdAndClOrdId(senderCompID, clOrdID)`
-    /// resolves; the consumer-side fallback in
-    /// `SessionResponsePoller.routeToSession` then dispatches the
-    /// matching layer's `ExecType=Canceled` reply to the
-    /// participant's fresh `sessionId` via
-    /// `SessionRegistry.sessionIdForCompId(senderCompID)`. Both gaps
-    /// must be fixed for this test to pass: Gap 1 alone would let
-    /// the cancel command translate but the response ER would be
-    /// dropped; Gap 2 alone would have nowhere to look up the order.
     @Test
     void should_preserveGtcOwnership_acrossProcessRestart_byOriginalCompId() throws Exception {
         Path dir = Files.createTempDirectory("gc-gtc-");
@@ -79,18 +69,18 @@ class TopologyCGtcPersistenceSystemTest {
         int mdPort1 = findFreePort();
         ConfigurableApplicationContext ctx1 = startContext(
                 oePort1, mdPort1, commandLogPath, eventLogPath, snapshotPath);
-        FixTestClient client1 = null;
+        ArtioFixTestClient client1 = null;
         try {
             ctx1.getBean(MarketStateManager.class).open();
-            client1 = startClient(oePort1);
+            client1 = startClient(oePort1, ctx1.getBean(MediaDriver.class));
 
             // GTC limit buy at 1 — rests (no counter-party).
-            Message gtc = NewOrderSingleBuilder.create()
+            client1.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(gtcClOrdId).symbol("AAPL").side('1')
-                    .orderType('2').quantity("10").price("1").build();
-            gtc.setInt(quickfix.field.TimeInForce.FIELD, 1); // GTC
-            client1.send(gtc);
-            Message ack = client1.awaitExecReport(gtcClOrdId, TIMEOUT);
+                    .orderType('2').quantity("10").price("1")
+                    .timeInForce('1') // GTC
+                    .build(), gtcClOrdId);
+            FixView ack = client1.awaitExecReport(gtcClOrdId, TIMEOUT);
             assertThat(execType(ack))
                     .as("GTC accepted in context 1")
                     .isEqualTo('0');
@@ -110,37 +100,21 @@ class TopologyCGtcPersistenceSystemTest {
         int mdPort2 = findFreePort();
         ConfigurableApplicationContext ctx2 = startContext(
                 oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
-        FixTestClient client2 = null;
+        ArtioFixTestClient client2 = null;
         try {
             ctx2.getBean(MarketStateManager.class).open();
-            // Per ADR 020, recovery is now wired automatically:
-            // `SessionContextRecoveryHook` runs on bean construction,
-            // attaching the durable `OrderContextLogWriter`,
-            // replaying the context log, and then driving
-            // `EventLogCatchUpReader.catchUp()` — all before
-            // `OrderEntryFIXAcceptor.start()` opens the FIX listener.
-            // No explicit invocation is needed in the test.
-            // Reconnect under the same SenderCompID — the new context
-            // assigns this CompID a brand-new sessionId.
-            client2 = startClient(oePort2);
+            client2 = startClient(oePort2, ctx2.getBean(MediaDriver.class));
 
             String cancelClOrdId = UUID.randomUUID().toString().substring(0, 8);
-            client2.send(OrderCancelRequestBuilder.create()
+            client2.send(ArtioOrderCancelRequestBuilder.create()
                     .origClOrdId(gtcClOrdId).clOrdId(cancelClOrdId)
-                    .symbol("AAPL").side('1').build());
+                    .symbol("AAPL").side('1').build(), cancelClOrdId);
 
-            // Post-ADR-020 behaviour: cross-process cancel-by-ClOrdID
-            // succeeds end-to-end. The cancel ER (ExecType=4 Canceled)
-            // arrives at the reconnected client via the
-            // SessionResponsePoller fallback that resolves the live
-            // sessionId from the senderCompID on the surviving
-            // OrderContext.
-            Message canceled = client2.awaitExecReportWithType(cancelClOrdId, '4', TIMEOUT);
+            FixView canceled = client2.awaitExecReportWithType(cancelClOrdId, '4', TIMEOUT);
             assertThat(execType(canceled))
                     .as("cross-process cancel-by-ClOrdID resolves via "
-                            + "OrderContextStore.findByCompIdAndClOrdId after replay; "
-                            + "the cancel ER reaches the reconnected client via the "
-                            + "SessionResponsePoller fallback (ADR 020).")
+                            + "OrderContextStore.findByCompIdAndClOrdId after replay "
+                            + "(ADR 020).")
                     .isEqualTo('4');
         } finally {
             if (client2 != null) {
@@ -151,7 +125,7 @@ class TopologyCGtcPersistenceSystemTest {
     }
 
     /// Submits a GTC and asserts it is still on the book after the
-    /// process restart by sending a crossing sell from a different
+    /// process restart by sending a crossing sell from the same
     /// SenderCompID and observing a fill on the new sell. The fill
     /// proves the GTC buy was recovered into the book.
     @Test
@@ -168,16 +142,16 @@ class TopologyCGtcPersistenceSystemTest {
         int mdPort1 = findFreePort();
         ConfigurableApplicationContext ctx1 = startContext(
                 oePort1, mdPort1, commandLogPath, eventLogPath, snapshotPath);
-        FixTestClient client1 = null;
+        ArtioFixTestClient client1 = null;
         try {
             ctx1.getBean(MarketStateManager.class).open();
-            client1 = startClient(oePort1);
+            client1 = startClient(oePort1, ctx1.getBean(MediaDriver.class));
 
-            Message gtc = NewOrderSingleBuilder.create()
+            client1.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(gtcClOrdId).symbol("AAPL").side('1')
-                    .orderType('2').quantity("10").price("1").build();
-            gtc.setInt(quickfix.field.TimeInForce.FIELD, 1); // GTC
-            client1.send(gtc);
+                    .orderType('2').quantity("10").price("1")
+                    .timeInForce('1') // GTC
+                    .build(), gtcClOrdId);
             client1.awaitExecReport(gtcClOrdId, TIMEOUT);
         } finally {
             if (client1 != null) {
@@ -193,19 +167,19 @@ class TopologyCGtcPersistenceSystemTest {
         int mdPort2 = findFreePort();
         ConfigurableApplicationContext ctx2 = startContext(
                 oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
-        FixTestClient client2 = null;
+        ArtioFixTestClient client2 = null;
         try {
             ctx2.getBean(MarketStateManager.class).open();
-            client2 = startClient(oePort2);
+            client2 = startClient(oePort2, ctx2.getBean(MediaDriver.class));
 
             // Crossing sell at price 1 — should hit the recovered GTC
             // and produce a fill on the sell side.
             String sellClOrdId = UUID.randomUUID().toString().substring(0, 8);
-            client2.send(NewOrderSingleBuilder.create()
+            client2.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(sellClOrdId).symbol("AAPL").side('2')
-                    .orderType('2').quantity("10").price("1").build());
+                    .orderType('2').quantity("10").price("1").build(), sellClOrdId);
 
-            Message fill = client2.awaitExecReportWithType(sellClOrdId, 'F', TIMEOUT);
+            FixView fill = client2.awaitExecReportWithType(sellClOrdId, 'F', TIMEOUT);
             assertThat(execType(fill))
                     .as("crossing sell fills against recovered GTC — GTC survived restart")
                     .isEqualTo('F');
@@ -237,11 +211,12 @@ class TopologyCGtcPersistenceSystemTest {
                         "--market.persistence.enabled=true");
     }
 
-    private static FixTestClient startClient(final int port) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(
-                        port, CLIENT_COMP_ID, ACCEPTOR_COMP_ID),
-                CLIENT_COMP_ID, ACCEPTOR_COMP_ID);
+    private static ArtioFixTestClient startClient(final int port, final MediaDriver mediaDriver) {
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", port, CLIENT_COMP_ID, ACCEPTOR_COMP_ID,
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                mediaDriver.aeronDirectoryName());
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
         client.start();
         return client;
     }
@@ -254,11 +229,10 @@ class TopologyCGtcPersistenceSystemTest {
         }
     }
 
-    private static char execType(final Message m) {
-        try {
-            return m.getChar(150);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("ExecType missing on " + m, e);
+    private static char execType(final FixView m) {
+        if (!m.isSetField(FixTags.EXEC_TYPE)) {
+            throw new AssertionError("ExecType missing on " + m);
         }
+        return m.getChar(FixTags.EXEC_TYPE);
     }
 }

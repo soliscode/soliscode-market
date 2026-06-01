@@ -18,10 +18,11 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
+import io.aeron.driver.MediaDriver;
 
 /// Crash-and-promote system test for session-layer HA failover (T-0003 / Feature 014).
 ///
@@ -34,26 +35,29 @@ import quickfix.Message;
 ///   6. A new FIX client submits a crossing sell against the resting order.
 ///   7. The fill confirms that the resting order survived failover.
 ///
-/// Uses the `session-restart-test` profile (CompIDs SRMARKET / SRCLIENT1 / SRCLIENT2)
-/// to avoid QFJ static-registry collisions with other running test contexts.
+/// Uses the `session-restart-test` profile (CompIDs SRMARKET / ARTIOSRCLIENT1 /
+/// ARTIOSRCLIENT2) to avoid global registry collisions with other running
+/// test contexts.
+///
+/// T-0131 — transport migrated to Artio. Each programmatically-booted context
+/// has its own embedded `MediaDriver` bean (`ArtioInfrastructureConfiguration
+/// .aeronMediaDriver`); the test grabs the driver via `ctx.getBean(MediaDriver
+/// .class)` and constructs an `ArtioFixTestClient` against that context's
+/// Aeron directory.
 @Tag("system")
 class SessionHaFailoverCrashAndPromoteSystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(40);
     private static final String ACCEPTOR_COMP_ID = "SRMARKET";
-    private static final String CLIENT1_COMP_ID   = "SRCLIENT1";
-    private static final String CLIENT2_COMP_ID   = "SRCLIENT2";
+    private static final String CLIENT1_COMP_ID   = "ARTIOSRCLIENT1";
+    private static final String CLIENT2_COMP_ID   = "ARTIOSRCLIENT2";
+
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     /// Places a resting buy in Context 1, stops Context 1, starts Context 2 with
     /// the same persistence paths, replays context and event logs, then submits a
     /// crossing sell from a new client and verifies a fill is received.
-    ///
-    /// Passing this test proves:
-    ///   (a) `OrderContextStore` persists order metadata to the context log on `put()`.
-    ///   (b) `OrderContextStore.replay()` correctly reconstructs context from the log.
-    ///   (c) Matching state (the resting order in the order book) survives via the
-    ///       command log replayed by `MatchingRecoveryCoordinator`.
-    ///   (d) After replay, a new FIX session can execute against the resting order.
     @Test
     void restingOrderSurvivesSessionFailover() throws Exception {
         Path dir = Files.createTempDirectory("sf-session-");
@@ -71,13 +75,14 @@ class SessionHaFailoverCrashAndPromoteSystemTest {
         try {
             ctx1.getBean(MarketStateManager.class).open();
 
-            FixTestClient client1 = startClient(oePort1, CLIENT1_COMP_ID);
+            ArtioFixTestClient client1 = startClient(
+                    oePort1, CLIENT1_COMP_ID, ctx1.getBean(MediaDriver.class));
             try {
                 // Place a resting buy at price 100, qty 10
-                client1.send(NewOrderSingleBuilder.create()
+                client1.send(ArtioNewOrderSingleBuilder.create()
                         .clOrdId(buyClOrdId).symbol("AAPL").side('1')
                         .orderType('2').quantity("10").price("100")
-                        .build());
+                        .build(), buyClOrdId);
                 client1.awaitExecReport(buyClOrdId, TIMEOUT);
             } finally {
                 client1.stop();
@@ -98,22 +103,21 @@ class SessionHaFailoverCrashAndPromoteSystemTest {
             // Recovery (OrderContextStore replay + matching event-log
             // catch-up + recovery-complete flag + orderId-counter re-seed)
             // runs automatically in SessionContextRecoveryHook at context
-            // startup under the Artio session layer. The old QFJ-era manual
-            // replay/catchUp/setRecoveryComplete steps are obsolete. Just
-            // open the market so orders are processed.
+            // startup under the Artio session layer.
             ctx2.getBean(MarketStateManager.class).open();
 
             // Step 5: new client submits a crossing sell against the resting buy
             String sellClOrdId = UUID.randomUUID().toString().substring(0, 8);
-            FixTestClient client2 = startClient(oePort2, CLIENT2_COMP_ID);
+            ArtioFixTestClient client2 = startClient(
+                    oePort2, CLIENT2_COMP_ID, ctx2.getBean(MediaDriver.class));
             try {
-                client2.send(NewOrderSingleBuilder.create()
+                client2.send(ArtioNewOrderSingleBuilder.create()
                         .clOrdId(sellClOrdId).symbol("AAPL").side('2')
                         .orderType('2').quantity("10").price("100")
-                        .build());
+                        .build(), sellClOrdId);
 
                 // Verify fill — proves the resting order survived the failover
-                Message fillReport =
+                FixView fillReport =
                         client2.awaitExecReportWithType(sellClOrdId, 'F', TIMEOUT);
                 Assertions.assertThat(fillReport)
                         .as("crossing sell must fill against the resting buy that survived failover")
@@ -136,10 +140,6 @@ class SessionHaFailoverCrashAndPromoteSystemTest {
         return new SpringApplicationBuilder(MarketApplication.class)
                 .bannerMode(Banner.Mode.OFF)
                 .profiles("session-restart-test")
-                // T-0049: explicitly disable the auto-detected web
-                // server. The HA tests are FIX-only; without this,
-                // Spring Boot starts an embedded Tomcat on the default
-                // port 8080, which collides with parallel forks.
                 .web(WebApplicationType.NONE)
                 .run(
                         "--market.order-entry.port=" + oePort,
@@ -150,11 +150,13 @@ class SessionHaFailoverCrashAndPromoteSystemTest {
                         "--market.persistence.enabled=true");
     }
 
-    private static FixTestClient startClient(final int port, final String clientCompId) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(
-                        port, clientCompId, ACCEPTOR_COMP_ID),
-                clientCompId, ACCEPTOR_COMP_ID);
+    private static ArtioFixTestClient startClient(final int port, final String clientCompId,
+            final MediaDriver mediaDriver) {
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", port, clientCompId, ACCEPTOR_COMP_ID,
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                mediaDriver.aeronDirectoryName());
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
         client.start();
         return client;
     }

@@ -17,10 +17,13 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
+import io.aeron.driver.MediaDriver;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -35,13 +38,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `ParticipantIdAllocator` from their respective `senderCompID`s) and
 /// each sits in its own `participantOrders` bucket; the CoD-fired
 /// `CancelAll` cancels only the disconnecting participant's orders.
+///
+/// T-0131 — transport migrated to Artio. Each programmatically-booted
+/// context provides its own embedded `MediaDriver` bean; clients are
+/// constructed via `ctx.getBean(MediaDriver.class).aeronDirectoryName()`.
 @Tag("system")
 class TopologyCCancelAllParticipantIsolationSystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(40);
     private static final String ACCEPTOR_COMP_ID = "RCMARKET";
-    private static final String CLIENT1_COMP_ID = "RCCLIENT1"; // CoD disabled
-    private static final String CLIENT2_COMP_ID = "RCCLIENT2"; // CoD enabled
+    private static final String CLIENT1_COMP_ID = "ARTIORCCLIENT1"; // CoD disabled
+    private static final String CLIENT2_COMP_ID = "ARTIORCCLIENT2"; // CoD enabled
+
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     @Test
     void cancelOnDisconnect_doesNotCancelPriorProcessSurvivors_whenSessionIdCoincides()
@@ -51,26 +61,25 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
         String eventLogPath = dir + "/events";
         String snapshotPath = dir + "/snapshots";
 
-        // ---- Context 1: RCCLIENT1 (CoD disabled) submits two GTC
-        // bids, then exits cleanly. The orders survive into the
-        // matching layer's persistent state and resume on restart.
-        // ----
+        // ---- Context 1: CLIENT1 (CoD disabled) submits two GTC bids,
+        // then exits cleanly. The orders survive into the matching layer's
+        // persistent state and resume on restart. ----
         String survivor1 = UUID.randomUUID().toString().substring(0, 8);
         String survivor2 = UUID.randomUUID().toString().substring(0, 8);
         int oePort1 = findFreePort();
         int mdPort1 = findFreePort();
         ConfigurableApplicationContext ctx1 = startContext(
                 oePort1, mdPort1, commandLogPath, eventLogPath, snapshotPath);
-        FixTestClient client1 = null;
+        ArtioFixTestClient client1 = null;
         try {
             ctx1.getBean(MarketStateManager.class).open();
-            client1 = startClient(oePort1, CLIENT1_COMP_ID);
+            client1 = startClient(oePort1, CLIENT1_COMP_ID, ctx1.getBean(MediaDriver.class));
 
-            client1.send(gtcBid(survivor1, "1"));
+            client1.send(gtcBid(survivor1, "1"), survivor1);
             assertThat(execType(client1.awaitExecReport(survivor1, TIMEOUT)))
                     .as("first GTC bid acknowledged in ctx1").isEqualTo('0');
 
-            client1.send(gtcBid(survivor2, "1"));
+            client1.send(gtcBid(survivor2, "1"), survivor2);
             assertThat(execType(client1.awaitExecReport(survivor2, TIMEOUT)))
                     .as("second GTC bid acknowledged in ctx1").isEqualTo('0');
         } finally {
@@ -82,33 +91,28 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
 
         LockSupport.parkNanos(500_000_000L);
 
-        // ---- Context 2: RCCLIENT2 (CoD enabled) connects on a fresh
-        // process. RCCLIENT2's process-local `sessionId` is `1` —
-        // identical to RCCLIENT1's in ctx1, the very collision T-0062
-        // protects against. Submits one GTC bid then disconnects;
-        // the CoD-fired CancelAll must cancel only RCCLIENT2's bid,
-        // leaving RCCLIENT1's two survivors resting on the book.
-        // ----
+        // ---- Context 2: CLIENT2 (CoD enabled) connects on a fresh process.
+        // Submits one GTC bid then disconnects; the CoD-fired CancelAll must
+        // cancel only CLIENT2's bid, leaving CLIENT1's two survivors resting
+        // on the book. ----
         String fresh = UUID.randomUUID().toString().substring(0, 8);
         int oePort2 = findFreePort();
         int mdPort2 = findFreePort();
         ConfigurableApplicationContext ctx2 = startContext(
                 oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
-        FixTestClient client2 = null;
+        ArtioFixTestClient client2 = null;
         try {
             ctx2.getBean(MarketStateManager.class).open();
-            client2 = startClient(oePort2, CLIENT2_COMP_ID);
+            MediaDriver driver2 = ctx2.getBean(MediaDriver.class);
+            client2 = startClient(oePort2, CLIENT2_COMP_ID, driver2);
 
-            client2.send(gtcBid(fresh, "2"));
+            client2.send(gtcBid(fresh, "2"), fresh);
             assertThat(execType(client2.awaitExecReport(fresh, TIMEOUT)))
-                    .as("RCCLIENT2's GTC bid acknowledged").isEqualTo('0');
+                    .as("CLIENT2's GTC bid acknowledged").isEqualTo('0');
 
-            // Disconnect — fires CoD CancelAll for sessionId=1 (recycled).
-            // Pre-T-0062: cancels both RCCLIENT2's `fresh` bid AND
-            // RCCLIENT1's `survivor1`/`survivor2` because all three
-            // index under sessionOrders[1].
-            // Post-T-0062: cancels only `fresh` because RCCLIENT2's
-            // participantId is distinct from RCCLIENT1's.
+            // Disconnect — fires CoD CancelAll for the session.
+            // Post-T-0062 + the T-0131 participantId-stamp fix: cancels only
+            // `fresh` because CLIENT2's participantId is distinct from CLIENT1's.
             client2.stop();
             client2 = null;
 
@@ -116,22 +120,20 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
             // engine time to process.
             LockSupport.parkNanos(750_000_000L);
 
-            // Verify RCCLIENT1's survivors are still on the book by
-            // having RCCLIENT1 reconnect and submit a crossing sell.
-            // If both survivors are still resting, the sell fully
-            // fills (200 shares total at price 1).
-            client1 = startClient(oePort2, CLIENT1_COMP_ID);
+            // Verify CLIENT1's survivors are still on the book by having
+            // CLIENT1 reconnect and submit a crossing sell.
+            client1 = startClient(oePort2, CLIENT1_COMP_ID, driver2);
             String crossingSell = UUID.randomUUID().toString().substring(0, 8);
-            client1.send(NewOrderSingleBuilder.create()
+            client1.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(crossingSell).symbol("AAPL").side('2')
-                    .orderType('2').quantity("200").price("1").build());
+                    .orderType('2').quantity("200").price("1").build(), crossingSell);
 
-            Message fill = client1.awaitExecReportWithType(crossingSell, 'F', TIMEOUT);
+            FixView fill = client1.awaitExecReportWithType(crossingSell, 'F', TIMEOUT);
             assertThat(execType(fill))
-                    .as("crossing sell fully fills against RCCLIENT1's two "
+                    .as("crossing sell fully fills against CLIENT1's two "
                             + "200-qty surviving GTC bids — proving CoD-fired "
-                            + "CancelAll on RCCLIENT2's session did NOT cancel "
-                            + "RCCLIENT1's restart-survivors despite the recycled "
+                            + "CancelAll on CLIENT2's session did NOT cancel "
+                            + "CLIENT1's restart-survivors despite the recycled "
                             + "sessionId (ADR 023 / T-0062).")
                     .isEqualTo('F');
         } finally {
@@ -149,12 +151,12 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
     // Helpers
     // -------------------------------------------------------------------------
 
-    private static Message gtcBid(final String clOrdId, final String price) {
-        Message m = NewOrderSingleBuilder.create()
+    private static Encoder gtcBid(final String clOrdId, final String price) {
+        return ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1')
-                .orderType('2').quantity("100").price(price).build();
-        m.setInt(quickfix.field.TimeInForce.FIELD, 1); // GTC
-        return m;
+                .orderType('2').quantity("100").price(price)
+                .timeInForce('1') // GTC
+                .build();
     }
 
     private static ConfigurableApplicationContext startContext(
@@ -173,10 +175,13 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
                         "--market.persistence.enabled=true");
     }
 
-    private static FixTestClient startClient(final int port, final String senderCompId) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(port, senderCompId, ACCEPTOR_COMP_ID),
-                senderCompId, ACCEPTOR_COMP_ID);
+    private static ArtioFixTestClient startClient(final int port, final String senderCompId,
+            final MediaDriver mediaDriver) {
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", port, senderCompId, ACCEPTOR_COMP_ID,
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                mediaDriver.aeronDirectoryName());
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
         client.start();
         return client;
     }
@@ -189,11 +194,10 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
         }
     }
 
-    private static char execType(final Message m) {
-        try {
-            return m.getChar(150);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("ExecType missing on " + m, e);
+    private static char execType(final FixView m) {
+        if (!m.isSetField(FixTags.EXEC_TYPE)) {
+            throw new AssertionError("ExecType missing on " + m);
         }
+        return m.getChar(FixTags.EXEC_TYPE);
     }
 }

@@ -17,10 +17,11 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
+import io.aeron.driver.MediaDriver;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -34,15 +35,23 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 ///
 /// Uses the "topology-b" + "restart-test" profile combination so
 /// TopologyBCConfiguration activates while the session CompIDs are
-/// overridden to RCMARKET / RCCLIENT1, avoiding QFJ static-registry
-/// collisions with the shared Topology B context (TBMARKET / TBCLIENT1)
-/// that runs for all other system tests.
+/// overridden to RCMARKET / ARTIORCCLIENT1, avoiding global registry
+/// collisions with the shared Topology B context that runs for all
+/// other system tests.
+///
+/// T-0131 — transport migrated to Artio. Each programmatically-booted
+/// context provides its own embedded `MediaDriver` bean; the test grabs
+/// it via `ctx.getBean(MediaDriver.class)` and constructs an
+/// `ArtioFixTestClient` pinned to that context's Aeron directory.
 @Tag("system")
 class PersistenceRestartSystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(40);
     private static final String ACCEPTOR_COMP_ID = "RCMARKET";
-    private static final String CLIENT_COMP_ID = "RCCLIENT1";
+    private static final String CLIENT_COMP_ID = "ARTIORCCLIENT1";
+
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     /// Places a resting buy order in context 1, closes it (simulating
     /// a crash), restarts with the same persistence directories, and
@@ -65,21 +74,21 @@ class PersistenceRestartSystemTest {
         int mdPort1 = findFreePort();
         ConfigurableApplicationContext ctx1 = startContext(
                 oePort1, mdPort1, commandLogPath, eventLogPath, snapshotPath);
-        FixTestClient client1 = null;
+        ArtioFixTestClient client1 = null;
         try {
             ctx1.getBean(MarketStateManager.class).open();
-            client1 = startClient(oePort1);
+            client1 = startClient(oePort1, ctx1.getBean(MediaDriver.class));
 
             // Resting buy at price 1: no counter-party at this price,
             // so it rests in the book without filling.
-            client1.send(NewOrderSingleBuilder.create()
+            client1.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(buyClOrdId)
                     .symbol("AAPL")
                     .side('1')
                     .orderType('2')
                     .quantity("10")
                     .price("1")
-                    .build());
+                    .build(), buyClOrdId);
             client1.awaitExecReport(buyClOrdId, TIMEOUT); // New ack
         } finally {
             if (client1 != null) {
@@ -100,27 +109,27 @@ class PersistenceRestartSystemTest {
         // MatchingRecoveryCoordinator.recover() replays the buy command.
         ConfigurableApplicationContext ctx2 = startContext(
                 oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
-        FixTestClient client2 = null;
+        ArtioFixTestClient client2 = null;
         try {
             ctx2.getBean(MarketStateManager.class).open();
-            client2 = startClient(oePort2);
+            client2 = startClient(oePort2, ctx2.getBean(MediaDriver.class));
 
             // Crossing sell at price 1 hits the recovered resting buy.
-            client2.send(NewOrderSingleBuilder.create()
+            client2.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(sellClOrdId)
                     .symbol("AAPL")
                     .side('2')
                     .orderType('2')
                     .quantity("10")
                     .price("1")
-                    .build());
+                    .build(), sellClOrdId);
 
             // Fill on the sell side proves the book was recovered.
             // (The buy-side fill is silently dropped by the session layer
             // because the original buy's sessionId is absent from context 2's
             // active-session map -- that is expected; only the sell client is
             // connected to context 2.)
-            Message fill = client2.awaitExecReportWithType(
+            FixView fill = client2.awaitExecReportWithType(
                     sellClOrdId, 'F', TIMEOUT);
             assertThat(fill)
                     .isFill()
@@ -142,16 +151,9 @@ class PersistenceRestartSystemTest {
     private static ConfigurableApplicationContext startContext(
             final int oePort, final int mdPort,
             final String commandLogPath, final String eventLogPath, final String snapshotPath) {
-        // Use command-line arg form (--key=value) so these override the YAML
-        // defaults (SpringApplicationBuilder.properties() sets lowest-priority
-        // defaults and is overridden by profile YAML files).
         return new SpringApplicationBuilder(MarketApplication.class)
                 .bannerMode(Banner.Mode.OFF)
                 .profiles("restart-test")
-                // T-0049: explicitly disable the auto-detected web
-                // server. The test is FIX-only; without this, Spring
-                // Boot starts an embedded Tomcat on the default port
-                // 8080, which collides with parallel forks.
                 .web(org.springframework.boot.WebApplicationType.NONE)
                 .run(
                         "--market.order-entry.port=" + oePort,
@@ -162,11 +164,12 @@ class PersistenceRestartSystemTest {
                         "--market.persistence.enabled=true");
     }
 
-    private static FixTestClient startClient(final int port) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(
-                        port, CLIENT_COMP_ID, ACCEPTOR_COMP_ID),
-                CLIENT_COMP_ID, ACCEPTOR_COMP_ID);
+    private static ArtioFixTestClient startClient(final int port, final MediaDriver mediaDriver) {
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", port, CLIENT_COMP_ID, ACCEPTOR_COMP_ID,
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                mediaDriver.aeronDirectoryName());
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
         client.start();
         return client;
     }

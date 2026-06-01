@@ -1,6 +1,7 @@
 package com.soliscode.market.systemtest;
 
 import java.io.File;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -18,20 +19,17 @@ import org.springframework.context.ConfigurableApplicationContext;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.MarketDataRelayApplication;
 import com.soliscode.market.test.SharedPortAllocator;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.marketdata.MarketDataTestClient;
-
-import quickfix.Message;
-import quickfix.field.MsgType;
-import quickfix.field.NoMDEntries;
-import quickfix.field.RptSeq;
-import quickfix.field.Symbol;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.marketdata.ArtioMarketDataTestClient;
 
 import io.aeron.archive.Archive;
 import io.aeron.archive.ArchivingMediaDriver;
 import io.aeron.driver.MediaDriver;
 
+import static com.soliscode.market.test.assertion.MarketAssertions.assertThatIncremental;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// T-0010 end-to-end archive late-joiner test.
@@ -40,21 +38,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// to Aeron correctly replays all missed frames from the Aeron Archive
 /// before joining the live stream — with no gap.
 ///
-/// Scenario:
-/// 1. Start `ArchivingMediaDriver` with `spiesSimulateConnection(true)` so
-///    the archive spy counts as a subscriber and the primary can publish
-///    even before any real relay is connected.
-/// 2. Boot the primary (`topology-c-primary`) with archive settings.
-/// 3. Open the market and submit a resting limit order — the initial
-///    `SNAPSHOT + DUMP_END + DELTA` sequence is archived.
-/// 4. Boot the relay (`topology-c-relay`) with the same archive settings.
-///    `AeronArchiveReplay` subscribes to the live stream immediately, queries
-///    the current recording position, starts a bounded replay to that position,
-///    and continues on the live stream after the replay image closes.
-/// 5. Assert that after `archiveReplayComplete` and `relayReady` are both
-///    `true`, the relay's market-data snapshot reflects the pre-relay order.
-/// 6. Submit a second order live and verify the incremental delta arrives
-///    through the relay's FIX market-data acceptor.
+/// T-0131 — transport migrated to Artio. The test's `ArchivingMediaDriver`
+/// is the relay-channel Aeron driver (separate from each context's Artio
+/// embedded `MediaDriver`); the FIX clients connect via the contexts'
+/// respective Artio drivers (`ctx.getBean(MediaDriver.class)`).
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AeronArchiveLateJoinerSystemTest {
 
@@ -63,6 +50,9 @@ class AeronArchiveLateJoinerSystemTest {
     private static final int      LIVE_STREAM_ID       = 1001;
     private static final int      REPLAY_STREAM_ID     = 1002;
     private static final int      ARCHIVE_CTRL_STREAM  = 200;
+
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     private final int    oePort              = SharedPortAllocator.allocate();
     private final int    mdPort              = SharedPortAllocator.allocate();
@@ -79,8 +69,8 @@ class AeronArchiveLateJoinerSystemTest {
     private ArchivingMediaDriver archivingMediaDriver;
     private ConfigurableApplicationContext primaryContext;
     private ConfigurableApplicationContext relayContext;
-    private FixTestClient orderEntryClient;
-    private MarketDataTestClient marketDataClient;
+    private ArtioFixTestClient orderEntryClient;
+    private ArtioMarketDataTestClient marketDataClient;
 
     @BeforeAll
     void setup() throws Exception {
@@ -93,22 +83,18 @@ class AeronArchiveLateJoinerSystemTest {
         Files.createDirectories(Path.of(aeronDir));
         Files.createDirectories(Path.of(archiveDir));
 
-        // Pre-create the archive mark file with a valid SBE header and semantic version so
-        // that Aeron 1.47.5 takes the "existing file" code path, which provides a non-null
-        // IntConsumer lambda. Without this, Aeron passes null for versionCheck when creating
-        // a new mark file, which agrona 2.4.0 rejects with requireNonNull.
-        // Layout: bytes 0-7 = SBE MessageHeader (templateId=200, schemaId=100),
-        //         bytes 8-11 = SemanticVersion.compose(3,1,0)=0x00030100 (little-endian),
-        //         bytes 12-23 = zeros (activityTimestamp=0 → file appears inactive).
+        // Pre-create the archive mark file with a valid SBE header (Aeron 1.47.5
+        // "existing file" code path requires it; without it agrona 2.4.0 rejects
+        // the null IntConsumer lambda).
         Files.write(Path.of(archiveDir + File.separator + "archive-mark.dat"),
                 new byte[] {
-                    0x00, 0x00,                // blockLength
-                    (byte) 0xC8, 0x00,         // templateId = 200 (little-endian)
-                    (byte) 0x64, 0x00,         // schemaId  = 100 (little-endian)
-                    0x00, 0x00,                // schema version
-                    0x00, 0x01, 0x03, 0x00,    // SEMANTIC_VERSION compose(3,1,0) = 0x00030100
-                    0x00, 0x00, 0x00, 0x00,    // padding
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 // activityTimestamp
+                    0x00, 0x00,
+                    (byte) 0xC8, 0x00,
+                    (byte) 0x64, 0x00,
+                    0x00, 0x00,
+                    0x00, 0x01, 0x03, 0x00,
+                    0x00, 0x00, 0x00, 0x00,
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
                 });
 
         archivingMediaDriver = ArchivingMediaDriver.launch(
@@ -131,15 +117,18 @@ class AeronArchiveLateJoinerSystemTest {
         // Connect order-entry client and place an order BEFORE relay starts.
         // The primary's AeronArchiveRecorder writes the resulting SNAPSHOT +
         // DUMP_END + DELTA sequence to the embedded archive.
-        orderEntryClient = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(oePort, "CCLIENT1", "CMARKET"),
-                "CCLIENT1", "CMARKET");
+        MediaDriver primaryArtioDriver = primaryContext.getBean(MediaDriver.class);
+        orderEntryClient = new ArtioFixTestClient(
+                "localhost", oePort, "ARTIOCCLIENT1", "CMARKET",
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                primaryArtioDriver.aeronDirectoryName());
+        orderEntryClient.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
         orderEntryClient.start();
 
         String preRelayOrder = "ARCH-PRE-1";
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(preRelayOrder).symbol("AAPL").side('1').orderType('2')
-                .quantity("50").price("100").build());
+                .quantity("50").price("100").build(), preRelayOrder);
         orderEntryClient.awaitExecReport(preRelayOrder, TIMEOUT);
 
         // Boot the relay. AeronArchiveReplay queries the current recording
@@ -148,9 +137,11 @@ class AeronArchiveLateJoinerSystemTest {
         relayContext = bootRelay();
         awaitRelayReady(relayContext, RELAY_READY_TIMEOUT);
 
-        marketDataClient = new MarketDataTestClient(
-                MarketDataTestClient.buildInitiatorSettings(mdPort, "CMDCLIENT1", "CMARKET"),
-                "CMDCLIENT1", "CMARKET");
+        MediaDriver relayArtioDriver = relayContext.getBean(MediaDriver.class);
+        marketDataClient = new ArtioMarketDataTestClient(
+                "localhost", mdPort, "ARTIOCMDCLIENT1", "CMARKET",
+                ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                relayArtioDriver.aeronDirectoryName());
         marketDataClient.start();
     }
 
@@ -174,24 +165,26 @@ class AeronArchiveLateJoinerSystemTest {
         // Incremental subscribe triggers an initial 35=W snapshot from the
         // relay's depth cache — which must reflect the pre-relay order.
         marketDataClient.subscribeIncremental("AAPL");
-        Message snap = marketDataClient.awaitSnapshot("AAPL", TIMEOUT);
+        FixView snap = marketDataClient.awaitSnapshot("AAPL", TIMEOUT);
 
-        assertThat(snap.getHeader().getString(MsgType.FIELD)).isEqualTo("W");
-        assertThat(snap.getString(Symbol.FIELD)).isEqualTo("AAPL");
+        assertThat(snap.msgType()).isEqualTo("W");
+        assertThat(snap.getString(FixTags.SYMBOL)).isEqualTo("AAPL");
         // Depth cache reflects the buy placed before relay started.
-        assertThat(snap.getInt(NoMDEntries.FIELD)).isGreaterThanOrEqualTo(1);
-        long baselineSeq = snap.isSetField(RptSeq.FIELD) ? snap.getInt(RptSeq.FIELD) : 0L;
+        assertThat(snap.getInt(FixTags.NO_MD_ENTRIES)).isGreaterThanOrEqualTo(1);
+        long baselineSeq = snap.isSetField(FixTags.RPT_SEQ) ? snap.getInt(FixTags.RPT_SEQ) : 0L;
 
         // Submit a live order and verify the incremental delta is delivered.
         String liveOrder = "ARCH-LIVE-1";
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(liveOrder).symbol("AAPL").side('2').orderType('2')
-                .quantity("30").price("120").build());
+                .quantity("30").price("120").build(), liveOrder);
         orderEntryClient.awaitExecReport(liveOrder, TIMEOUT);
 
-        Message inc = marketDataClient.awaitIncremental("AAPL", TIMEOUT);
-        assertThat(inc.getHeader().getString(MsgType.FIELD)).isEqualTo("X");
-        assertThat(inc.getInt(RptSeq.FIELD)).isGreaterThan((int) baselineSeq);
+        FixView inc = marketDataClient.awaitIncremental("AAPL", TIMEOUT);
+        assertThat(inc.msgType()).isEqualTo("X");
+        assertThat(inc.getInt(FixTags.RPT_SEQ)).isGreaterThan((int) baselineSeq);
+        // The live ask add must be visible in the delta.
+        assertThatIncremental(inc).hasAddAskAt(new BigDecimal("120"), new BigDecimal("30"));
     }
 
     // ------------------------------------------------------------------
@@ -256,13 +249,13 @@ class AeronArchiveLateJoinerSystemTest {
         }
     }
 
-    private static void safeStop(final FixTestClient c) {
+    private static void safeStop(final ArtioFixTestClient c) {
         if (c != null) {
             try { c.stop(); } catch (Exception ignore) { /* shutdown */ }
         }
     }
 
-    private static void safeStop(final MarketDataTestClient c) {
+    private static void safeStop(final ArtioMarketDataTestClient c) {
         if (c != null) {
             try { c.stop(); } catch (Exception ignore) { /* shutdown */ }
         }

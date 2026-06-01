@@ -98,6 +98,15 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: false
           allowed-instruments: "*"
+        # T-0131 — Artio siblings used by the migrated crash-and-promote test.
+        - target-comp-id: ARTIOSRCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+        - target-comp-id: ARTIOSRCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
 
   sessions:
     acceptor-comp-id: SRMARKET
