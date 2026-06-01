@@ -104,14 +104,10 @@ public abstract class MinDealerTopologyASystemTest {
             int oePort = env.getRequiredProperty("market.order-entry.port", Integer.class);
             int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
 
-            orderEntryClient = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(oePort, "MINCLIENT1", "MINMARKET"),
-                    "MINCLIENT1", "MINMARKET");
+            orderEntryClient = new FixTestClient("localhost", oePort, "MINCLIENT1", "MINMARKET");
             orderEntryClient.start();
 
-            marketDataClient = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(mdPort, "MDMINCLIENT1", "MINMARKET"),
-                    "MDMINCLIENT1", "MINMARKET");
+            marketDataClient = new MarketDataTestClient("localhost", mdPort, "MDMINCLIENT1", "MINMARKET");
             marketDataClient.start();
 
             ArtioFixTestClient artioOe = new ArtioFixTestClient(
@@ -163,10 +159,8 @@ public abstract class MinDealerTopologyASystemTest {
 
     /// Creates an additional order entry client for multi-session min-dealer tests.
     protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(
-                        SharedPorts.oePort(), senderCompId, "MINMARKET"),
-                senderCompId, "MINMARKET");
+        FixTestClient client = new FixTestClient("localhost",
+                        SharedPorts.oePort(), senderCompId, "MINMARKET");
         client.start();
         return client;
     }

@@ -113,14 +113,10 @@ public abstract class PegTopologyASystemTest {
             int oePort = env.getRequiredProperty("market.order-entry.port", Integer.class);
             int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
 
-            orderEntryClient = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(oePort, "PEGCLIENT1", "PEGMARKET"),
-                    "PEGCLIENT1", "PEGMARKET");
+            orderEntryClient = new FixTestClient("localhost", oePort, "PEGCLIENT1", "PEGMARKET");
             orderEntryClient.start();
 
-            marketDataClient = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(mdPort, "MDPEGCLIENT1", "PEGMARKET"),
-                    "MDPEGCLIENT1", "PEGMARKET");
+            marketDataClient = new MarketDataTestClient("localhost", mdPort, "MDPEGCLIENT1", "PEGMARKET");
             marketDataClient.start();
 
             ArtioFixTestClient artioOe = new ArtioFixTestClient(
@@ -175,9 +171,7 @@ public abstract class PegTopologyASystemTest {
     /// @param senderCompId the SenderCompID (must match a configured TargetCompID)
     /// @return a started FixTestClient
     protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(SharedPorts.oePort(), senderCompId, "PEGMARKET"),
-                senderCompId, "PEGMARKET");
+        FixTestClient client = new FixTestClient("localhost", SharedPorts.oePort(), senderCompId, "PEGMARKET");
         client.start();
         return client;
     }

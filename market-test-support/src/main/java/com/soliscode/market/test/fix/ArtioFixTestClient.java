@@ -1,6 +1,5 @@
 package com.soliscode.market.test.fix;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,7 +19,6 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import quickfix.Message;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.Reply;
@@ -40,26 +38,18 @@ import uk.co.real_logic.artio.session.Session;
 /// coexistence design at
 /// `docs/tech-design/artio-migration/test-support-coexistence.md` §3.
 ///
-/// **Behavioural deltas from the QFJ-side [FixTestClient]:**
+/// **Behavioural deltas from the historical QFJ-side `FixTestClient`:**
 ///
-/// - **Inbound `Message` type** changes: methods that previously
-///   returned `quickfix.Message` now return [FixView]. System tests
-///   read tags via `view.getString(FixTags.X)` instead of
-///   `msg.getString(X.FIELD)` — the same shape with a different type.
-/// - **`disconnect()` does not auto-reconnect.** QFJ's `SocketInitiator`
-///   reconnects every `ReconnectInterval` (1 s); Artio does not.
-///   Tests that relied on the auto-reconnect call [#start] again
-///   explicitly. Inventory in test-support-coexistence.md §5.
-/// - **`stop()` is synchronous.** The 1 s settle-window in the QFJ
-///   client retires — Artio's disconnect is synchronous via the poll
-///   thread.
-/// - **`send(quickfix.Message)` still accepts QFJ Messages** because
-///   the existing builders (`NewOrderSingleBuilder`,
-///   `OrderCancelRequestBuilder`, …) emit QFJ messages today. The
-///   client serialises via `Message.toString()` and sends via
-///   `session.trySend(DirectBuffer, ...)`. The builder migration is
-///   deferred to T-0129 slice 4 per the phase-2-session.md "files to
-///   rewrite" inventory.
+/// - **Inbound type** is [FixView]. Tests read tags via
+///   `view.getString(FixTags.X)` instead of `msg.getString(X.FIELD)`.
+/// - **`disconnect()` does not auto-reconnect.** Tests that relied on
+///   QFJ's auto-reconnect call [#start] again explicitly.
+/// - **`stop()` is synchronous.** Artio's disconnect runs synchronously
+///   on the poll thread; the historical 1 s QFJ settle-window is gone.
+/// - **Outbound is Artio-native** via `send(Encoder, clOrdId)` — the
+///   QFJ `Message` overload was retired with the T-0131 builder
+///   migration; callers use [ArtioNewOrderSingleBuilder] (and siblings)
+///   plus `Session.trySend(Encoder)`.
 ///
 /// **Thread safety.** Lifecycle methods (`start`, `stop`,
 /// `disconnect`) are not safe for concurrent use; they're meant to
@@ -298,84 +288,6 @@ public final class ArtioFixTestClient implements SessionHandler {
 
     // --- Send ---
 
-    /// Sends a FIX message. Accepts QFJ [Message] for compatibility
-    /// with the existing builders in `market-test-support`; serialises
-    /// via `Message.toString()` and sends as raw bytes via
-    /// [Session#trySend(DirectBuffer, int, int, int, long)].
-    ///
-    /// **Session-header injection.** Artio's buffer-taking `trySend`
-    /// overload sends the caller's bytes verbatim — it does not prepend
-    /// `BeginString` / `SenderCompID` / `TargetCompID` / `MsgSeqNum` /
-    /// `SendingTime`. QFJ's `Session.sendToTarget` normally fills these
-    /// in just before the wire write. Tests that build messages via the
-    /// existing QFJ builders (which return fully-populated
-    /// `quickfix.fix44.*` subclasses) already carry valid wire bytes via
-    /// `toString()`. Tests that build raw via `new quickfix.Message()` +
-    /// tag setters do not — without injection here the venue rejects
-    /// such messages at session-level validation. This method therefore
-    /// populates any missing session header field on the QFJ message
-    /// in place before serialising. The artio session's
-    /// `lastSentMsgSeqNum()` drives the injected `MsgSeqNum` so seqnums
-    /// stay aligned with what the Artio session layer is tracking.
-    ///
-    /// @param message the QFJ-built FIX message to send
-    public void send(final Message message) {
-        Session s = sessionOrThrow();
-        injectSessionHeaderIfMissing(message, s);
-        // Register a correlation queue when a ClOrdID is present.
-        try {
-            if (message.isSetField(FixTags.CL_ORD_ID)) {
-                String clOrdId = message.getString(FixTags.CL_ORD_ID);
-                messageQueues.computeIfAbsent(clOrdId, k -> new LinkedBlockingQueue<>());
-            }
-        } catch (quickfix.FieldNotFound e) {
-            // No ClOrdID — no correlation queue. Continue.
-        }
-        byte[] wireBytes = message.toString().getBytes(StandardCharsets.US_ASCII);
-        UnsafeBuffer buf = new UnsafeBuffer(wireBytes);
-        long messageType = extractMessageType(message);
-        // Pass the injected MsgSeqNum from the message header to Artio so its
-        // session-state tracking stays aligned with what's on the wire — if
-        // we pass 0 here, Artio's lastSentMsgSeqNum() is overwritten to 0
-        // and subsequent Artio-sent messages (heartbeats, etc.) would
-        // use a stale lower seqnum, causing seqnum violations.
-        int wireSeqNum;
-        try {
-            wireSeqNum = message.getHeader().isSetField(quickfix.field.MsgSeqNum.FIELD)
-                    ? message.getHeader().getInt(quickfix.field.MsgSeqNum.FIELD)
-                    : 0;
-        } catch (quickfix.FieldNotFound e) {
-            wireSeqNum = 0;
-        }
-        long sendResult = s.trySend(buf, 0, wireBytes.length, wireSeqNum, messageType);
-        if (sendResult < 0) {
-            throw new IllegalStateException(
-                    "Session.trySend returned " + sendResult + " for MsgType=" + messageType);
-        }
-    }
-
-    private void injectSessionHeaderIfMissing(final Message message, final Session s) {
-        final quickfix.Message.Header h = message.getHeader();
-        if (!h.isSetField(quickfix.field.BeginString.FIELD)) {
-            h.setField(new quickfix.field.BeginString("FIX.4.4"));
-        }
-        if (!h.isSetField(quickfix.field.SenderCompID.FIELD)) {
-            h.setField(new quickfix.field.SenderCompID(senderCompId));
-        }
-        if (!h.isSetField(quickfix.field.TargetCompID.FIELD)) {
-            h.setField(new quickfix.field.TargetCompID(targetCompId));
-        }
-        if (!h.isSetField(quickfix.field.MsgSeqNum.FIELD)) {
-            // Artio's Session manages outbound seqnums; the next
-            // application message goes out at lastSentMsgSeqNum() + 1.
-            h.setField(new quickfix.field.MsgSeqNum(s.lastSentMsgSeqNum() + 1));
-        }
-        if (!h.isSetField(quickfix.field.SendingTime.FIELD)) {
-            h.setField(new quickfix.field.SendingTime(
-                    java.time.LocalDateTime.now(java.time.ZoneOffset.UTC)));
-        }
-    }
-
     /// Artio-native outbound: publishes the encoder directly via
     /// `Session.trySend(Encoder)` and registers a correlation queue for the
     /// supplied `clOrdId` so tests can [#awaitExecReport(String, Duration)]. The
@@ -416,9 +328,10 @@ public final class ArtioFixTestClient implements SessionHandler {
     /// @param testReqId the TestReqID value (tag 112)
     public void sendTestRequest(final String testReqId) {
         testRequestSendTimesNs.put(testReqId, System.nanoTime());
-        quickfix.fix44.TestRequest req = new quickfix.fix44.TestRequest(
-                new quickfix.field.TestReqID(testReqId));
-        send(req);
+        com.soliscode.market.session.artiogen.builder.TestRequestEncoder req =
+                new com.soliscode.market.session.artiogen.builder.TestRequestEncoder();
+        req.testReqID(testReqId);
+        sendEncoderInternal(req);
     }
 
     // --- Await / correlate ---
@@ -775,26 +688,6 @@ public final class ArtioFixTestClient implements SessionHandler {
             throw new IllegalStateException("Artio session not initialised; call start() first");
         }
         return s;
-    }
-
-    private static long extractMessageType(final Message message) {
-        try {
-            String type = message.getHeader().getString(FixTags.MSG_TYPE);
-            return packMessageType(type);
-        } catch (quickfix.FieldNotFound e) {
-            throw new IllegalArgumentException("FIX message missing MsgType (tag 35)", e);
-        }
-    }
-
-    /// Packs a multi-char FIX MsgType into the long-encoded form
-    /// Artio uses (little-endian char bytes). Single-char types fit
-    /// in the low byte; two-char types occupy low + next byte.
-    static long packMessageType(final String type) {
-        long packed = 0;
-        for (int i = 0; i < type.length(); i++) {
-            packed |= ((long) type.charAt(i) & 0xFFL) << (i * 8);
-        }
-        return packed;
     }
 
     private void captureInbound(final FixView view) {

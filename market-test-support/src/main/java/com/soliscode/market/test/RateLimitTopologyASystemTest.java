@@ -103,14 +103,10 @@ public abstract class RateLimitTopologyASystemTest {
             int oePort = env.getRequiredProperty("market.order-entry.port", Integer.class);
             int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
 
-            orderEntryClient = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(oePort, "RLCLIENT1", "RLMARKET"),
-                    "RLCLIENT1", "RLMARKET");
+            orderEntryClient = new FixTestClient("localhost", oePort, "RLCLIENT1", "RLMARKET");
             orderEntryClient.start();
 
-            marketDataClient = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(mdPort, "MDRLCLIENT1", "RLMARKET"),
-                    "MDRLCLIENT1", "RLMARKET");
+            marketDataClient = new MarketDataTestClient("localhost", mdPort, "MDRLCLIENT1", "RLMARKET");
             marketDataClient.start();
 
             ArtioFixTestClient artioOe = new ArtioFixTestClient(
@@ -162,9 +158,7 @@ public abstract class RateLimitTopologyASystemTest {
 
     /// Creates an additional order entry client for multi-session rate-limit tests.
     protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(SharedPorts.oePort(), senderCompId, "RLMARKET"),
-                senderCompId, "RLMARKET");
+        FixTestClient client = new FixTestClient("localhost", SharedPorts.oePort(), senderCompId, "RLMARKET");
         client.start();
         return client;
     }

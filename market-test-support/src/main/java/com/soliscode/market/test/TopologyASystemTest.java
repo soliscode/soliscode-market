@@ -139,13 +139,11 @@ public abstract class TopologyASystemTest {
             int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
 
             orderEntryClient = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(oePort, "CLIENT1", "MARKET"),
-                    "CLIENT1", "MARKET");
+                    "localhost", oePort, "CLIENT1", "MARKET");
             orderEntryClient.start();
 
             marketDataClient = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(mdPort, "MDCLIENT1", "MARKET"),
-                    "MDCLIENT1", "MARKET");
+                    "localhost", mdPort, "MDCLIENT1", "MARKET");
             marketDataClient.start();
 
             // T-0131 test-harness migration (2/2): bring up the Artio
@@ -226,8 +224,7 @@ public abstract class TopologyASystemTest {
     /// @return a started FixTestClient
     protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
         FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(SharedPorts.OE_PORT, senderCompId, "MARKET"),
-                senderCompId, "MARKET");
+                "localhost", SharedPorts.OE_PORT, senderCompId, "MARKET");
         client.start();
         waitForVenueSessionRegistered("MARKET", senderCompId);
         return client;
@@ -274,34 +271,10 @@ public abstract class TopologyASystemTest {
         additionalArtioClients.clear();
     }
 
-    /// Creates a drop-copy client that connects to the dedicated DC port.
-    /// The senderCompId must match a configured DROP_COPY session's TargetCompID.
-    ///
-    /// @param senderCompId the SenderCompID for the drop-copy client
-    /// @return a started FixTestClient connected to the drop-copy port
-    protected FixTestClient dropCopyClient(final String senderCompId) {
-        return dropCopyClient(senderCompId, /* resetOnLogon */ true);
-    }
-
-    /// Overload that lets callers disable `ResetOnLogon` -- required for
-    /// the reconnect/resend scenario (AC-DC-06) where the drop-copy client
-    /// preserves seqnums so the server can replay missed
-    /// `TradeCaptureReport`s from its `FileStore`.
-    ///
-    /// @param senderCompId the SenderCompID for the drop-copy client
-    /// @param resetOnLogon whether to reset sequence numbers on logon
-    /// @return a started FixTestClient connected to the drop-copy port
-    protected FixTestClient dropCopyClient(final String senderCompId, final boolean resetOnLogon) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(
-                        SharedPorts.DC_PORT, senderCompId, "MARKET", resetOnLogon),
-                senderCompId, "MARKET");
-        client.start();
-        waitForVenueSessionRegistered("MARKET", senderCompId);
-        return client;
-    }
-
-    /// T-0131 DC-port Artio sibling — Artio analogue of [#dropCopyClient].
+    /// T-0131 DC-port Artio sibling — drop-copy helper. The legacy
+    /// `dropCopyClient(...)` QFJ helpers were retired alongside the
+    /// QuickFIX/J initiator; all live drop-copy tests now use this
+    /// Artio-library form. The helper used to be the QFJ `dropCopyClient`.
     /// Connects an [ArtioFixTestClient] to the venue's DC engine using the
     /// engine's pinned stream IDs (15/16, per `SessionArtioLibraryConfiguration
     /// .DC_INBOUND_STREAM_ID`/`DC_OUTBOUND_STREAM_ID`). The spawned client is

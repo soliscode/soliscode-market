@@ -138,18 +138,14 @@ public abstract class TopologyBHaSystemTest {
     @BeforeEach
     void ensureClients() {
         if (cachedOrderEntryClient == null) {
-            FixTestClient c = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(
-                            SharedPorts.OE_PORT, "HACLIENT1", "HAMARKET"),
-                    "HACLIENT1", "HAMARKET");
+            FixTestClient c = new FixTestClient("localhost",
+                            SharedPorts.OE_PORT, "HACLIENT1", "HAMARKET");
             c.start();
             cachedOrderEntryClient = c;
         }
         if (cachedMarketDataClient == null) {
-            MarketDataTestClient c = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(
-                            SharedPorts.MD_RELAY_PORT, "HAMDCLIENT1", "HAMARKET"),
-                    "HAMDCLIENT1", "HAMARKET");
+            MarketDataTestClient c = new MarketDataTestClient("localhost",
+                            SharedPorts.MD_RELAY_PORT, "HAMDCLIENT1", "HAMARKET");
             c.start();
             cachedMarketDataClient = c;
         }
@@ -241,10 +237,8 @@ public abstract class TopologyBHaSystemTest {
     /// @param senderCompId the SenderCompID for the new client
     /// @return a started client connected to the standby market-data port
     protected static MarketDataTestClient buildStandbyMarketDataClient(final String senderCompId) {
-        MarketDataTestClient c = new MarketDataTestClient(
-                MarketDataTestClient.buildInitiatorSettings(
-                        SharedPorts.MD_STANDBY_PORT, senderCompId, "HAMARKET"),
-                senderCompId, "HAMARKET");
+        MarketDataTestClient c = new MarketDataTestClient("localhost",
+                        SharedPorts.MD_STANDBY_PORT, senderCompId, "HAMARKET");
         c.start();
         return c;
     }

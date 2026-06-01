@@ -51,16 +51,16 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 /// for any deployment where the venue exposes a FIX-over-TCP endpoint.
 public class FixTestClient {
 
+    /// Default heartbeat interval matching the QFJ-side client's
+    /// historical setting. Tests can override with the 5-arg ctor.
+    public static final int DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30;
+
     private static final Logger log = LoggerFactory.getLogger(FixTestClient.class);
     private static final char SOH = '';
     private static final DateTimeFormatter SENDING_TIME_FMT =
             DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS");
     private static final int OUTBOUND_BUFFER_SIZE = 16 * 1024;
     private static final int HEARTBEAT_ARRIVAL_RING_SIZE = 32;
-
-    /// Default heartbeat interval matching the QFJ-side client's
-    /// historical setting. Tests can override with the 5-arg ctor.
-    public static final int DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30;
 
     private final String host;
     private final int port;

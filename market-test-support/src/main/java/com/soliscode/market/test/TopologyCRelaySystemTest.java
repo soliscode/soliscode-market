@@ -208,10 +208,8 @@ public abstract class TopologyCRelaySystemTest {
     /// @param senderCompId the SenderCompID (must match a configured TargetCompID)
     /// @return a started FixTestClient
     protected static FixTestClient freshOrderEntryClient(final String senderCompId) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(
-                        SharedPorts.OE_PORT, senderCompId, "CMARKET"),
-                senderCompId, "CMARKET");
+        FixTestClient client = new FixTestClient("localhost",
+                        SharedPorts.OE_PORT, senderCompId, "CMARKET");
         client.start();
         return client;
     }
@@ -394,18 +392,14 @@ public abstract class TopologyCRelaySystemTest {
     @BeforeEach
     void ensureClients() {
         if (cachedOrderEntryClient == null) {
-            FixTestClient c = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(
-                            SharedPorts.OE_PORT, "CCLIENT1", "CMARKET"),
-                    "CCLIENT1", "CMARKET");
+            FixTestClient c = new FixTestClient("localhost",
+                            SharedPorts.OE_PORT, "CCLIENT1", "CMARKET");
             c.start();
             cachedOrderEntryClient = c;
         }
         if (cachedMarketDataClient == null) {
-            MarketDataTestClient c = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(
-                            SharedPorts.MD_PORT, "CMDCLIENT1", "CMARKET"),
-                    "CMDCLIENT1", "CMARKET");
+            MarketDataTestClient c = new MarketDataTestClient("localhost",
+                            SharedPorts.MD_PORT, "CMDCLIENT1", "CMARKET");
             c.start();
             cachedMarketDataClient = c;
         }
@@ -556,10 +550,8 @@ public abstract class TopologyCRelaySystemTest {
     /// @return a started FixTestClient
     protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
         FixTestClient cached = ADDITIONAL_CLIENT_CACHE.computeIfAbsent(senderCompId, id -> {
-            FixTestClient client = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(
-                            SharedPorts.OE_PORT, id, "CMARKET"),
-                    id, "CMARKET");
+            FixTestClient client = new FixTestClient("localhost",
+                            SharedPorts.OE_PORT, id, "CMARKET");
             client.start();
             return client;
         });
@@ -567,34 +559,7 @@ public abstract class TopologyCRelaySystemTest {
         return cached;
     }
 
-    /// Creates a fresh drop-copy FIX client connected to the primary's DC port.
-    /// Each call returns a new client instance. Callers are responsible for
-    /// stopping the returned client (typically in `@AfterEach tearDown()`).
-    /// The senderCompId must match a configured DROP_COPY session's TargetCompID.
-    ///
-    /// @param senderCompId the SenderCompID for the drop-copy client
-    /// @return a started FixTestClient connected to the drop-copy port
-    protected FixTestClient dropCopyClient(final String senderCompId) {
-        return dropCopyClient(senderCompId, /* resetOnLogon */ true);
-    }
-
-    /// Creates a fresh drop-copy FIX client with configurable ResetOnLogon.
-    /// Use `resetOnLogon=false` for reconnect / gap-fill scenarios where
-    /// sequence numbers must be preserved across disconnect/reconnect cycles.
-    ///
-    /// @param senderCompId the SenderCompID for the drop-copy client
-    /// @param resetOnLogon whether to reset sequence numbers on logon
-    /// @return a started FixTestClient connected to the drop-copy port
-    protected FixTestClient dropCopyClient(final String senderCompId, final boolean resetOnLogon) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(
-                        SharedPorts.DC_PORT, senderCompId, "CMARKET", resetOnLogon),
-                senderCompId, "CMARKET");
-        client.start();
-        return client;
-    }
-
-    /// T-0131 — Artio sibling of [#dropCopyClient]. Connects via Aeron
+    /// T-0131 — Artio drop-copy client. Connects via Aeron
     /// IPC to the venue's DC engine on stream IDs 15/16
     /// ([#DC_INBOUND_STREAM_ID] / [#DC_OUTBOUND_STREAM_ID]) and the
     /// `market.drop-copy.port`. Each call returns a fresh client — not
