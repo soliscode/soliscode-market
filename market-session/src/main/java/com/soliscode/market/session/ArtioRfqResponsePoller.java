@@ -234,7 +234,11 @@ public final class ArtioRfqResponsePoller implements Runnable {
     }
 
     private void sendQuoteStatusReport(final QuoteStatusReportEncoder enc, final Session fixSession) {
-        long pos = fixSession.trySend(enc);
+        // T-0135: serialise concurrent `trySend` against the same Session.
+        final long pos;
+        synchronized (fixSession) {
+            pos = fixSession.trySend(enc);
+        }
         if (pos < 0L) {
             LOG.warn("Artio backpressure on QuoteStatusReport rc={} session={}",
                     pos, fixSession.compositeKey());
@@ -242,7 +246,11 @@ public final class ArtioRfqResponsePoller implements Runnable {
     }
 
     private void sendExecutionReport(final ExecutionReportEncoder enc, final Session fixSession) {
-        long pos = fixSession.trySend(enc);
+        // T-0135: serialise concurrent `trySend` against the same Session.
+        final long pos;
+        synchronized (fixSession) {
+            pos = fixSession.trySend(enc);
+        }
         if (pos < 0L) {
             LOG.warn("Artio backpressure on ExecutionReport rc={} session={}",
                     pos, fixSession.compositeKey());
