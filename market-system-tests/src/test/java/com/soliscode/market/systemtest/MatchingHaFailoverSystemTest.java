@@ -19,10 +19,10 @@ import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.matching.InstrumentProcessor;
 import com.soliscode.market.matching.StandbyLagMonitor;
 import com.soliscode.market.test.TopologyBSystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -36,6 +36,8 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// Runs under Topology B (`MULTI_PROCESS_LOCAL` with persistence
 /// enabled). A true dual-process failover test requires two JVMs
 /// and is deferred to integration testing.
+///
+/// T-0131 — transport migrated to Artio.
 @Tag("system")
 class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
 
@@ -50,7 +52,7 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
 
     @BeforeEach
     void resetState() {
-        orderEntryClient.clearCaptured();
+        artioOrderEntryClient.clearCaptured();
     }
 
     /// Places a resting order, simulates lease release and
@@ -61,11 +63,11 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
         String clOrdId = uid();
 
         // 1. Place a resting buy limit order
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1')
                 .orderType('2').quantity("100").price("50")
-                .build());
-        Message ack = orderEntryClient.awaitExecReport(
+                .build(), clOrdId);
+        FixView ack = artioOrderEntryClient.awaitExecReport(
                 clOrdId, TIMEOUT);
         assertThat(ack).isNew();
 
@@ -89,12 +91,12 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
 
         // 5. Cancel the resting order — verifies state is intact
         String cancelId = uid();
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .clOrdId(cancelId)
                 .origClOrdId(clOrdId)
                 .symbol("AAPL").side('1')
-                .build());
-        assertThat(orderEntryClient.awaitExecReport(
+                .build(), cancelId);
+        assertThat(artioOrderEntryClient.awaitExecReport(
                 cancelId, TIMEOUT))
                 .hasExecType('4');
     }
@@ -104,44 +106,40 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
     /// promotion.
     @Test
     void shouldMatchOrders_afterPromotion() {
-        var client2 = additionalOrderEntryClient("TBCLIENT2");
-        try {
-            String buyId = uid();
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOTBCLIENT2");
+        String buyId = uid();
 
-            // 1. Place a resting buy
-            orderEntryClient.send(NewOrderSingleBuilder.create()
-                    .clOrdId(buyId).symbol("AAPL").side('1')
-                    .orderType('2').quantity("100").price("100")
-                    .build());
-            orderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        // 1. Place a resting buy
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(buyId).symbol("AAPL").side('1')
+                .orderType('2').quantity("100").price("100")
+                .build(), buyId);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
 
-            // 2. Simulate failover cycle
-            long token = leaseManager.currentFencingToken();
-            leaseManager.release(token);
-            leaseManager.tryAcquire();
-            for (InstrumentProcessor proc
-                    : instrumentProcessors) {
-                proc.setPromotionPending();
-            }
-            waitForPromotionProcessed();
-
-            // 3. Send crossing sell — should produce a fill
-            String sellId = uid();
-            client2.send(NewOrderSingleBuilder.create()
-                    .clOrdId(sellId).symbol("AAPL").side('2')
-                    .orderType('2').quantity("100").price("100")
-                    .build());
-
-            Message sellFill =
-                    client2.awaitExecReportWithType(
-                            sellId, 'F', TIMEOUT);
-            assertThat(sellFill)
-                    .isFill()
-                    .hasCumQty(new BigDecimal("100"))
-                    .hasLeavesQty(BigDecimal.ZERO);
-        } finally {
-            client2.stop();
+        // 2. Simulate failover cycle
+        long token = leaseManager.currentFencingToken();
+        leaseManager.release(token);
+        leaseManager.tryAcquire();
+        for (InstrumentProcessor proc
+                : instrumentProcessors) {
+            proc.setPromotionPending();
         }
+        waitForPromotionProcessed();
+
+        // 3. Send crossing sell — should produce a fill
+        String sellId = uid();
+        client2.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(sellId).symbol("AAPL").side('2')
+                .orderType('2').quantity("100").price("100")
+                .build(), sellId);
+
+        FixView sellFill =
+                client2.awaitExecReportWithType(
+                        sellId, 'F', TIMEOUT);
+        assertThat(sellFill)
+                .isFill()
+                .hasCumQty(new BigDecimal("100"))
+                .hasLeavesQty(BigDecimal.ZERO);
     }
 
     /// Verifies that promotion with no resting orders does not
@@ -159,11 +157,11 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
 
         // Place an order after promotion — should work normally
         String clOrdId = uid();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1')
                 .orderType('2').quantity("50").price("75")
-                .build());
-        assertThat(orderEntryClient.awaitExecReport(
+                .build(), clOrdId);
+        assertThat(artioOrderEntryClient.awaitExecReport(
                 clOrdId, TIMEOUT)).isNew();
     }
 
