@@ -29,6 +29,15 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+        # T-0131 — Artio siblings.
+        - target-comp-id: ARTIOSTCLIENT1
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        - target-comp-id: ARTIOSTCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
   sessions:
     acceptor-comp-id: STMARKET
     heartbeat-policy: SERVER_WINS
@@ -40,6 +49,11 @@ market:
     auth-lockout-seconds: 300
     list:
       - target-comp-id: MDSTCLIENT1
+        heartbeat-interval: 30
+        cancel-on-disconnect: false
+        session-type: MARKET_DATA
+      # T-0131 — Artio sibling MD session.
+      - target-comp-id: ARTIOMDSTCLIENT1
         heartbeat-interval: 30
         cancel-on-disconnect: false
         session-type: MARKET_DATA

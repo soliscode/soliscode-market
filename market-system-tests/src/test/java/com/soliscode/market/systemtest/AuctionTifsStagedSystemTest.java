@@ -6,7 +6,6 @@ import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -23,12 +22,14 @@ import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.test.SharedPortAllocator;
-import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-import com.soliscode.market.test.marketdata.MarketDataTestClient;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
+import com.soliscode.market.test.marketdata.ArtioMarketDataTestClient;
 
-import quickfix.Message;
+import io.aeron.driver.MediaDriver;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -38,9 +39,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// instrument `AuctionPendingQueue`, drained at the next COLLECTING
 /// transition, and either fill or expire at the uncross.
 ///
-/// Distinct CompIDs (`STMARKET` / `STCLIENT1` / `STCLIENT2` /
-/// `MDSTCLIENT1`) keep the QuickFIX/J global session registry
-/// clear of the standard `topology-a` context.
+/// Distinct CompIDs (`STMARKET` / `ARTIOSTCLIENT1` / `ARTIOSTCLIENT2` /
+/// `ARTIOMDSTCLIENT1`) keep the QFJ global session registry clear of the
+/// standard `topology-a` context.
+///
+/// T-0131 — transport migrated to Artio.
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.NONE,
     classes = com.soliscode.market.app.MarketApplication.class
@@ -53,6 +56,9 @@ class AuctionTifsStagedSystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final int AAPL = 1;
+
+    private static final int OE_INBOUND_STREAM_ID  = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
 
     private static final class SharedPorts {
         private static volatile int oePortValue = -1;
@@ -74,36 +80,47 @@ class AuctionTifsStagedSystemTest {
     }
 
     private static final class SharedClients {
-        static volatile @Nullable FixTestClient orderEntryClient;
-        static volatile @Nullable MarketDataTestClient marketDataClient;
+        static volatile @Nullable ArtioFixTestClient orderEntryClient;
+        static volatile @Nullable ArtioMarketDataTestClient marketDataClient;
         static volatile boolean initialized = false;
 
         static synchronized void ensureStarted(final Environment env,
-                final com.soliscode.market.session.MarketStateManager mgr) {
+                final com.soliscode.market.session.MarketStateManager mgr,
+                final MediaDriver mediaDriver) {
             if (initialized) {
                 return;
             }
             mgr.open();
             int oePort = env.getRequiredProperty("market.order-entry.port", Integer.class);
             int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
-            orderEntryClient = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(oePort, "STCLIENT1", "STMARKET"),
-                    "STCLIENT1", "STMARKET");
-            orderEntryClient.start();
-            marketDataClient = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(mdPort, "MDSTCLIENT1", "STMARKET"),
-                    "MDSTCLIENT1", "STMARKET");
-            marketDataClient.start();
+
+            ArtioFixTestClient oe = new ArtioFixTestClient(
+                    "localhost", oePort, "ARTIOSTCLIENT1", "STMARKET",
+                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            oe.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+            oe.start();
+            orderEntryClient = oe;
+
+            ArtioMarketDataTestClient md = new ArtioMarketDataTestClient(
+                    "localhost", mdPort, "ARTIOMDSTCLIENT1", "STMARKET",
+                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    mediaDriver.aeronDirectoryName());
+            md.start();
+            marketDataClient = md;
+
             initialized = true;
         }
     }
 
-    private FixTestClient orderEntryClient;
-    private MarketDataTestClient marketDataClient;
-    private FixTestClient client2;
+    private ArtioFixTestClient orderEntryClient;
+    private ArtioMarketDataTestClient marketDataClient;
 
     @Autowired
     private TradingScheduler scheduler;
+
+    @Autowired
+    private MediaDriver mediaDriver;
 
     @DynamicPropertySource
     static void configureProperties(final DynamicPropertyRegistry registry) {
@@ -114,17 +131,13 @@ class AuctionTifsStagedSystemTest {
         registry.add("market.metrics.enabled", () -> "false");
     }
 
-    /// T-0129 — stop the per-class FIX clients when the class finishes so
-    /// their QuickFIX/J initiators don't linger as zombie reconnect threads
-    /// after @DirtiesContext tears down this context's acceptor, adding CPU /
-    /// thread load to later classes that share the reused fork JVM.
     @AfterAll
     void stopSharedClients() {
-        FixTestClient oe = SharedClients.orderEntryClient;
+        ArtioFixTestClient oe = SharedClients.orderEntryClient;
         if (oe != null) {
             oe.stop();
         }
-        MarketDataTestClient md = SharedClients.marketDataClient;
+        ArtioMarketDataTestClient md = SharedClients.marketDataClient;
         if (md != null) {
             md.stop();
         }
@@ -139,7 +152,7 @@ class AuctionTifsStagedSystemTest {
             final @Autowired com.soliscode.market.session.MarketStateManager mgr,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
-        SharedClients.ensureStarted(env, mgr);
+        SharedClients.ensureStarted(env, mgr, mediaDriver);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
         if (testResetService != null) {
@@ -149,19 +162,12 @@ class AuctionTifsStagedSystemTest {
         marketDataClient.clearCaptured();
     }
 
-    @AfterEach
-    void tearDownClient2() {
-        if (client2 != null) {
-            client2.stop();
-            client2 = null;
-        }
-    }
-
-    private FixTestClient additionalOrderEntryClient(final String senderCompId) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(
-                        SharedPorts.oePort(), senderCompId, "STMARKET"),
-                senderCompId, "STMARKET");
+    private ArtioFixTestClient additionalOrderEntryClient(final String senderCompId) {
+        ArtioFixTestClient client = new ArtioFixTestClient(
+                "localhost", SharedPorts.oePort(), senderCompId, "STMARKET",
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                mediaDriver.aeronDirectoryName());
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
         client.start();
         return client;
     }
@@ -177,13 +183,13 @@ class AuctionTifsStagedSystemTest {
     void should_acceptMocDuringContinuous_andQueueIt() {
         // resetAll() leaves AAPL at CONTINUOUS / NONE.
         String mocId = uniqueId();
-        Message moc = NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(mocId).symbol("AAPL").side('2').orderType('1')
-                .quantity("100").build();
-        moc.setInt(quickfix.field.TimeInForce.FIELD, 5); // CLO
-        orderEntryClient.send(moc);
+                .quantity("100")
+                .timeInForce('5') // CLO
+                .build(), mocId);
 
-        Message ack = orderEntryClient.awaitExecReport(mocId, TIMEOUT);
+        FixView ack = orderEntryClient.awaitExecReport(mocId, TIMEOUT);
         assertThat(execType(ack))
                 .as("MOC accepted with ExecType=New under STAGED during CONTINUOUS")
                 .isEqualTo('0');
@@ -194,39 +200,42 @@ class AuctionTifsStagedSystemTest {
     /// fills at the closing uncross.
     @Test
     void should_drainStagedMoc_atPreCloseTransition_andFillAtClosingUncross() {
-        client2 = additionalOrderEntryClient("STCLIENT2");
+        ArtioFixTestClient client2 = additionalOrderEntryClient("ARTIOSTCLIENT2");
+        try {
+            // Counter-side liquidity in CONTINUOUS.
+            String buyId = uniqueId();
+            client2.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
+                    .quantity("100").price("100").build(), buyId);
+            client2.awaitExecReport(buyId, TIMEOUT);
 
-        // Counter-side liquidity in CONTINUOUS.
-        String buyId = uniqueId();
-        client2.send(NewOrderSingleBuilder.create()
-                .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
-                .quantity("100").price("100").build());
-        client2.awaitExecReport(buyId, TIMEOUT);
+            // Submit STAGED MOC during CONTINUOUS — accepted into queue.
+            String mocId = uniqueId();
+            orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(mocId).symbol("AAPL").side('2').orderType('1')
+                    .quantity("100")
+                    .timeInForce('5') // CLO
+                    .build(), mocId);
+            FixView mocAck = orderEntryClient.awaitExecReport(mocId, TIMEOUT);
+            assertThat(execType(mocAck)).isEqualTo('0');
 
-        // Submit STAGED MOC during CONTINUOUS — accepted into queue.
-        String mocId = uniqueId();
-        Message moc = NewOrderSingleBuilder.create()
-                .clOrdId(mocId).symbol("AAPL").side('2').orderType('1')
-                .quantity("100").build();
-        moc.setInt(quickfix.field.TimeInForce.FIELD, 5); // CLO
-        orderEntryClient.send(moc);
-        Message mocAck = orderEntryClient.awaitExecReport(mocId, TIMEOUT);
-        assertThat(execType(mocAck)).isEqualTo('0');
+            // Drive CONTINUOUS → PRE_CLOSE — drains the staged MOC into
+            // the book (Rule QUE-2). Then PRE_CLOSE → CLOSING_AUCTION
+            // COLLECTING → UNCROSSING.
+            scheduler.transition(AAPL, TradingState.PRE_CLOSE, AuctionSubPhase.NONE);
+            pause(100);
+            scheduler.triggerClosingAuctionCollecting(AAPL);
+            pause(100);
+            scheduler.triggerClosingAuctionUncrossing(AAPL);
+            pause(300);
 
-        // Drive CONTINUOUS → PRE_CLOSE — drains the staged MOC into
-        // the book (Rule QUE-2). Then PRE_CLOSE → CLOSING_AUCTION
-        // COLLECTING → UNCROSSING.
-        scheduler.transition(AAPL, TradingState.PRE_CLOSE, AuctionSubPhase.NONE);
-        pause(100);
-        scheduler.triggerClosingAuctionCollecting(AAPL);
-        pause(100);
-        scheduler.triggerClosingAuctionUncrossing(AAPL);
-        pause(300);
-
-        Message mocFill = orderEntryClient.awaitExecReportWithType(mocId, 'F', TIMEOUT);
-        assertThat(execType(mocFill))
-                .as("STAGED MOC drained and filled at closing uncross")
-                .isEqualTo('F');
+            FixView mocFill = orderEntryClient.awaitExecReportWithType(mocId, 'F', TIMEOUT);
+            assertThat(execType(mocFill))
+                    .as("STAGED MOC drained and filled at closing uncross")
+                    .isEqualTo('F');
+        } finally {
+            client2.stop();
+        }
     }
 
     /// STAGED MOO submitted during CONTINUOUS, then opening uncross
@@ -236,12 +245,12 @@ class AuctionTifsStagedSystemTest {
     void should_expireStagedMoo_when_unfilled() {
         // Submit STAGED MOO during CONTINUOUS.
         String mooId = uniqueId();
-        Message moo = NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(mooId).symbol("AAPL").side('1').orderType('1')
-                .quantity("100").build();
-        moo.setInt(quickfix.field.TimeInForce.FIELD, 2); // OPG
-        orderEntryClient.send(moo);
-        Message ack = orderEntryClient.awaitExecReport(mooId, TIMEOUT);
+                .quantity("100")
+                .timeInForce('2') // OPG
+                .build(), mooId);
+        FixView ack = orderEntryClient.awaitExecReport(mooId, TIMEOUT);
         assertThat(execType(ack))
                 .as("STAGED MOO accepted in CONTINUOUS")
                 .isEqualTo('0');
@@ -260,10 +269,7 @@ class AuctionTifsStagedSystemTest {
         pause(500);
 
         // Expect ExecType=Expired (C) or Cancelled (4) for the residual.
-        // Per Rule POL-3 the MOO carries `Text="Auction order expired
-        // — no fill at uncross"`. We accept either ExecType to be
-        // tolerant of the expiry implementation choice.
-        Message followup = orderEntryClient.awaitExecReport(mooId, TIMEOUT);
+        FixView followup = orderEntryClient.awaitExecReport(mooId, TIMEOUT);
         char et = execType(followup);
         assertThat(et)
                 .as("residual MOO expired or cancelled (not Trade)")
@@ -275,23 +281,23 @@ class AuctionTifsStagedSystemTest {
     @Test
     void should_cancelStagedMoc_inAuctionPendingQueue() {
         String mocId = uniqueId();
-        Message moc = NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(mocId).symbol("AAPL").side('2').orderType('1')
-                .quantity("100").build();
-        moc.setInt(quickfix.field.TimeInForce.FIELD, 5); // CLO
-        orderEntryClient.send(moc);
-        Message ack = orderEntryClient.awaitExecReport(mocId, TIMEOUT);
+                .quantity("100")
+                .timeInForce('5') // CLO
+                .build(), mocId);
+        FixView ack = orderEntryClient.awaitExecReport(mocId, TIMEOUT);
         assertThat(execType(ack)).isEqualTo('0');
 
         // Cancel before the COLLECTING drain runs.
         String cancelId = uniqueId();
-        orderEntryClient.send(OrderCancelRequestBuilder.create()
+        orderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
                 .origClOrdId(mocId).clOrdId(cancelId).symbol("AAPL").side('2')
-                .build());
+                .build(), cancelId);
 
         // The cancel ExecutionReport carries the cancel's `ClOrdID`
         // (the new id), not `OrigClOrdID`, so correlate on `cancelId`.
-        Message cancelled = orderEntryClient.awaitExecReportWithType(cancelId, '4', TIMEOUT);
+        FixView cancelled = orderEntryClient.awaitExecReportWithType(cancelId, '4', TIMEOUT);
         assertThat(execType(cancelled))
                 .as("STAGED MOC cancelled while in AuctionPendingQueue")
                 .isEqualTo('4');
@@ -305,12 +311,11 @@ class AuctionTifsStagedSystemTest {
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
-    private static char execType(final Message m) {
-        try {
-            return m.getChar(150);
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError("ExecType missing on " + m, e);
+    private static char execType(final FixView m) {
+        if (!m.isSetField(FixTags.EXEC_TYPE)) {
+            throw new AssertionError("ExecType missing on " + m);
         }
+        return m.getChar(FixTags.EXEC_TYPE);
     }
 
     private static void pause(final long ms) {
