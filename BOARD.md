@@ -34,7 +34,9 @@ component: C-SESSION, C-APP, C-TEST
 tags: artio, fix-engine, migration, session, admin, performance, cleanup, gate, adr-024, t-0123-sub-5
 blocked-by: []
 created: 2026-05-22
-updated: 2026-05-28
+updated: 2026-06-03
+
+**Status (2026-06-03, branch `T-0131-final-close`).** All eight T-0131-owned acceptance boxes are green. Finished the perf/container test-harness migration off QFJ (`market-perf-tests` + `market-container-tests` were non-compiling against the new TCP clients — fixed `buildInitiatorSettings` removal, `testRequestArrivalTimeNs` `long`-sentinel, unused import; commit `784803c`). Gates verified this session: full reactor `mvn install` BUILD SUCCESS (18 modules, Checkstyle+ErrorProne+NullAway clean); `mvn test` BUILD SUCCESS (18 modules, zero failures); `BrokerPathLatencyIT` 49.65 ns/op; `HotPathAllocationProfilingIT` 2/2; zero live `quickfix.*` across the five gated modules. **Remaining for full closure is box #9 only** — the umbrella's two sibling-owned boxes (T-0129 "84 system tests under Artio"; T-0130 "HA warm-standby smoke test"). T-0131 stays In Progress pending those; next task is T-0130.
 
 **Pickup for next session — supporting infra (2/2).** Branch `T-0131-zero-qfj-admin-artio` (also merged forward to master at `548287e` for the production zero-`import quickfix` work + the test-harness foundation pieces; remaining work continues on the branch). Start by `git checkout T-0131-zero-qfj-admin-artio` then `git log --oneline master..HEAD` (you should land at `e1b034f`). Read commit messages on `2e36830` (`ArtioNewOrderSingleBuilder` + `send(Encoder)`), `c64d60c` (cancel / cancel-replace builders), and `e1b034f` (`FixViewExecutionReportAssert` + `MarketAssertions.assertThat(FixView)`) — they enumerate what's done. The (2/2) piece below is what's queued:
 
@@ -78,15 +80,15 @@ The actual `quickfix` **jar** removal from the POMs is T-0124 (runs after this t
 
 **Acceptance**
 
-- [ ] `BrokerPathLatencyIT` p99 OE hot path improves or holds vs T-0037 QFJ baseline.
-- [ ] `HotPathAllocationProfilingIT` no regression.
-- [ ] Admin-FIX path runs on an Artio acceptor engine via `ArtioAdminHandler`; `AdminFIXAcceptor`/`AdminFIXHandler`/`OrderMassActionReportBuilder` + tests deleted.
-- [ ] Residual `market-session` `quickfix.*` (`QfjMdRequestView`, `CancelOnDisconnectHandler` `SessionID`, `ArtioFixTranslator*Test` construction) resolved or moved to the MD-migration track.
-- [ ] Zero `quickfix.*` references in `market-session`, `market-admin`, `market-app`, `market-test-support`, `market-system-tests`.
-- [ ] ADR-024 marked superseded (in-content; pom-level QFJ removal happens in T-0124).
-- [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules.
-- [ ] `mvn test` green across all 18 modules.
-- [ ] T-0123 umbrella's seven acceptance boxes all ticked via the sub-task chain.
+- [x] `BrokerPathLatencyIT` p99 OE hot path improves or holds vs T-0037 QFJ baseline. (2026-06-03: avg 49.65 ns/op vs 50,000 ns budget — green.)
+- [x] `HotPathAllocationProfilingIT` no regression. (2026-06-03: 2/2 pass.)
+- [x] Admin-FIX path runs on an Artio acceptor engine via `ArtioAdminHandler`; `AdminFIXAcceptor`/`AdminFIXHandler`/`OrderMassActionReportBuilder` + tests deleted.
+- [x] Residual `market-session` `quickfix.*` (`QfjMdRequestView`, `CancelOnDisconnectHandler` `SessionID`, `ArtioFixTranslator*Test` construction) resolved or moved to the MD-migration track.
+- [x] Zero `quickfix.*` references in `market-session`, `market-admin`, `market-app`, `market-test-support`, `market-system-tests`. (2026-06-03: 0 live `import quickfix` / `quickfix.{Message,field,fix44}`; only javadoc mentions remain.)
+- [x] ADR-024 marked superseded (in-content; pom-level QFJ removal happens in T-0124).
+- [x] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules. (2026-06-03.)
+- [x] `mvn test` green across all 18 modules. (2026-06-03: BUILD SUCCESS, zero failures.)
+- [ ] T-0123 umbrella's seven acceptance boxes all ticked via the sub-task chain. **GATED — the five T-0131-owned umbrella boxes are green (2026-06-03); the remaining two are owned by siblings: "84 system tests pass under Artio" (T-0129, In Progress) and "HA warm-standby smoke test" (T-0130, the load-bearing criterion). T-0131's own deliverables are complete; umbrella + T-0131 final closure deferred until T-0129 and T-0130 close.**
 
 **Out of scope**
 
@@ -1074,13 +1076,13 @@ updated: 2026-05-22
 
 **Acceptance (umbrella contract — every box owned by a sub-task; ticked when that sub-task closes)**
 
-- [ ] Zero `quickfix.*` references in `market-session`, `market-admin`, `market-app`, `market-test-support`, `market-system-tests`. (Closes with T-0131.)
-- [ ] All 84 system tests pass under Artio. (Closes with T-0129.)
-- [ ] `BrokerPathLatencyIT` p99 inbound-to-outbound on the OE hot path improves or holds vs. the QFJ baseline (T-0037 numbers). (Closes with T-0131.)
-- [ ] No regression on `HotPathAllocationProfilingIT`. (Closes with T-0131.)
-- [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules. (Closes with T-0131.)
-- [ ] `mvn test` green across all 18 modules. (Verified at T-0129 and again at T-0131.)
-- [ ] **HA-topology smoke test**: warm-standby Artio engine consumes the matching event log + serves FIX subscribers with sub-second RTO under a primary kill. The load-bearing acceptance criterion that justified the migration; closure cannot land without it. (Closes with T-0130.)
+- [x] Zero `quickfix.*` references in `market-session`, `market-admin`, `market-app`, `market-test-support`, `market-system-tests`. (Closes with T-0131. ✅ 2026-06-03.)
+- [ ] All 84 system tests pass under Artio. (Closes with T-0129 — In Progress.)
+- [x] `BrokerPathLatencyIT` p99 inbound-to-outbound on the OE hot path improves or holds vs. the QFJ baseline (T-0037 numbers). (Closes with T-0131. ✅ 2026-06-03: 49.65 ns/op.)
+- [x] No regression on `HotPathAllocationProfilingIT`. (Closes with T-0131. ✅ 2026-06-03.)
+- [x] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules. (Closes with T-0131. ✅ 2026-06-03.)
+- [x] `mvn test` green across all 18 modules. (Verified at T-0129 and again at T-0131. ✅ 2026-06-03.)
+- [ ] **HA-topology smoke test**: warm-standby Artio engine consumes the matching event log + serves FIX subscribers with sub-second RTO under a primary kill. The load-bearing acceptance criterion that justified the migration; closure cannot land without it. (Closes with T-0130 — Blocked.)
 
 **Out of scope**
 

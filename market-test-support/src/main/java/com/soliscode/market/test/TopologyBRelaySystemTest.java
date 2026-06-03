@@ -184,18 +184,14 @@ public abstract class TopologyBRelaySystemTest {
             // after this one to see ghost `SessionNotFound` errors once
             // TopologyBRelay's @AfterAll stops its clients and evicts the
             // shared key.
-            FixTestClient c = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(
-                            SharedPorts.OE_PORT, "BCLIENT1", "BMARKET"),
-                    "BCLIENT1", "BMARKET");
+            FixTestClient c = new FixTestClient("localhost",
+                            SharedPorts.OE_PORT, "BCLIENT1", "BMARKET");
             c.start();
             cachedOrderEntryClient = c;
         }
         if (cachedMarketDataClient == null) {
-            MarketDataTestClient c = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(
-                            SharedPorts.MD_PORT, "BMDCLIENT1", "BMARKET"),
-                    "BMDCLIENT1", "BMARKET");
+            MarketDataTestClient c = new MarketDataTestClient("localhost",
+                            SharedPorts.MD_PORT, "BMDCLIENT1", "BMARKET");
             c.start();
             cachedMarketDataClient = c;
         }

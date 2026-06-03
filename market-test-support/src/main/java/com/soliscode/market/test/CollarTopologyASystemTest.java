@@ -109,14 +109,10 @@ public abstract class CollarTopologyASystemTest {
             int oePort = env.getRequiredProperty("market.order-entry.port", Integer.class);
             int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
 
-            orderEntryClient = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(oePort, "CCLIENT1", "CMARKET"),
-                    "CCLIENT1", "CMARKET");
+            orderEntryClient = new FixTestClient("localhost", oePort, "CCLIENT1", "CMARKET");
             orderEntryClient.start();
 
-            marketDataClient = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(mdPort, "MDCCLIENT1", "CMARKET"),
-                    "MDCCLIENT1", "CMARKET");
+            marketDataClient = new MarketDataTestClient("localhost", mdPort, "MDCCLIENT1", "CMARKET");
             marketDataClient.start();
 
             ArtioFixTestClient artioOe = new ArtioFixTestClient(
@@ -175,9 +171,7 @@ public abstract class CollarTopologyASystemTest {
 
     /// Creates an additional order entry client for multi-session collar tests.
     protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(SharedPorts.oePort(), senderCompId, "CMARKET"),
-                senderCompId, "CMARKET");
+        FixTestClient client = new FixTestClient("localhost", SharedPorts.oePort(), senderCompId, "CMARKET");
         client.start();
         return client;
     }

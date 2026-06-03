@@ -15,18 +15,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.config.TradingScheduler;
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
+import com.soliscode.market.session.artiogen.builder.OrderMassCancelRequestEncoder;
+import com.soliscode.market.session.artiogen.builder.OrderMassStatusRequestEncoder;
 import com.soliscode.market.test.IncrementalTopologyASystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.Message;
-import quickfix.field.ClOrdID;
-import quickfix.field.ExecType;
-import quickfix.field.MassCancelRequestType;
-import quickfix.field.MassStatusReqID;
-import quickfix.field.MassStatusReqType;
-import quickfix.field.MsgType;
-import quickfix.field.Symbol;
-import quickfix.fix44.NewOrderSingle;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -129,12 +126,12 @@ class MassOperationsLatencyIT extends IncrementalTopologyASystemTest {
             // Verify all N orders were actually accepted (not throttle-rejected).
             // Count ER=0 NEW reports for the iteration's prefix in capturedMessages.
             int acceptedCount = 0;
-            for (Message m : orderEntryClient.capturedMessages()) {
-                String mt = m.getHeader().getString(MsgType.FIELD);
-                if ("8".equals(mt) && m.isSetField(ExecType.FIELD)
-                        && m.getChar(ExecType.FIELD) == '0'
-                        && m.isSetField(ClOrdID.FIELD)
-                        && m.getString(ClOrdID.FIELD).startsWith(orderIdPrefix)) {
+            for (FixView m : orderEntryClient.capturedMessages()) {
+                String mt = m.msgType();
+                if ("8".equals(mt) && m.isSetField(FixTags.EXEC_TYPE)
+                        && m.getChar(FixTags.EXEC_TYPE) == '0'
+                        && m.isSetField(FixTags.CL_ORD_ID)
+                        && m.getString(FixTags.CL_ORD_ID).startsWith(orderIdPrefix)) {
                     acceptedCount++;
                 }
             }
@@ -149,7 +146,7 @@ class MassOperationsLatencyIT extends IncrementalTopologyASystemTest {
             orderEntryClient.clearCaptured();
 
             String massCancelId = "MC-Q-" + iter + "-" + UUID.randomUUID();
-            Message q = massCancelPerSecurity(massCancelId, "AAPL");
+            Encoder q = massCancelPerSecurity(massCancelId, "AAPL");
             long sendNs = System.nanoTime();
             orderEntryClient.send(q);
 
@@ -157,7 +154,7 @@ class MassOperationsLatencyIT extends IncrementalTopologyASystemTest {
             // which would dominate the measurement). The arrival time
             // itself comes from `arrivalTimeNs(massCancelId)` populated by
             // `fromApp` at the moment the message arrived.
-            Message r = orderEntryClient.awaitMessage("r", AWAIT_TIMEOUT);
+            FixView r = orderEntryClient.awaitMessage("r", AWAIT_TIMEOUT);
             assertThat(r).as("mass cancel report not received in iter %d", iter).isNotNull();
             Long ackArrivalNs = orderEntryClient.arrivalTimeNs(massCancelId);
             assertThat(ackArrivalNs).as("35=r arrival time for %s", massCancelId).isNotNull();
@@ -173,14 +170,14 @@ class MassOperationsLatencyIT extends IncrementalTopologyASystemTest {
             while (er4Count < BATCH_SIZE && System.nanoTime() < tailDeadline) {
                 er4Count = 0;
                 lastEr4ArrivalNs = 0;
-                List<Message> captured = orderEntryClient.capturedMessages();
-                for (Message m : captured) {
-                    String msgType = m.getHeader().getString(MsgType.FIELD);
+                List<FixView> captured = orderEntryClient.capturedMessages();
+                for (FixView m : captured) {
+                    String msgType = m.msgType();
                     if ("8".equals(msgType)
-                            && m.isSetField(ExecType.FIELD)
-                            && m.getChar(ExecType.FIELD) == '4'
-                            && m.isSetField(ClOrdID.FIELD)) {
-                        String clOrdId = m.getString(ClOrdID.FIELD);
+                            && m.isSetField(FixTags.EXEC_TYPE)
+                            && m.getChar(FixTags.EXEC_TYPE) == '4'
+                            && m.isSetField(FixTags.CL_ORD_ID)) {
+                        String clOrdId = m.getString(FixTags.CL_ORD_ID);
                         if (!clOrdId.startsWith(orderIdPrefix)) {
                             continue;
                         }
@@ -246,7 +243,7 @@ class MassOperationsLatencyIT extends IncrementalTopologyASystemTest {
             orderEntryClient.clearCaptured();
 
             String massStatusReqId = "MS-Q-" + iter + "-" + UUID.randomUUID();
-            Message af = massStatusAllOrders(massStatusReqId);
+            Encoder af = massStatusAllOrders(massStatusReqId);
             long sendNs = System.nanoTime();
             orderEntryClient.send(af);
 
@@ -259,14 +256,14 @@ class MassOperationsLatencyIT extends IncrementalTopologyASystemTest {
             while (erICount < BATCH_SIZE && System.nanoTime() < tailDeadline) {
                 erICount = 0;
                 lastErIArrivalNs = 0;
-                List<Message> captured = orderEntryClient.capturedMessages();
-                for (Message m : captured) {
-                    String msgType = m.getHeader().getString(MsgType.FIELD);
+                List<FixView> captured = orderEntryClient.capturedMessages();
+                for (FixView m : captured) {
+                    String msgType = m.msgType();
                     if ("8".equals(msgType)
-                            && m.isSetField(ExecType.FIELD)
-                            && m.getChar(ExecType.FIELD) == 'I'
-                            && m.isSetField(ClOrdID.FIELD)) {
-                        String clOrdId = m.getString(ClOrdID.FIELD);
+                            && m.isSetField(FixTags.EXEC_TYPE)
+                            && m.getChar(FixTags.EXEC_TYPE) == 'I'
+                            && m.isSetField(FixTags.CL_ORD_ID)) {
+                        String clOrdId = m.getString(FixTags.CL_ORD_ID);
                         if (!clOrdId.startsWith(orderIdPrefix)) {
                             continue;
                         }
@@ -327,7 +324,7 @@ class MassOperationsLatencyIT extends IncrementalTopologyASystemTest {
             BigDecimal price = (i % 2 == 0)
                     ? new BigDecimal("90.00")
                     : new BigDecimal("110.00");
-            NewOrderSingle nos = NewOrderSingleBuilder.create()
+            NewOrderSingleEncoder nos = ArtioNewOrderSingleBuilder.create()
                     .clOrdId(ids[i]).symbol("AAPL").side(side)
                     .orderType('2').quantity(new BigDecimal("1")).price(price)
                     .build();
@@ -336,21 +333,22 @@ class MassOperationsLatencyIT extends IncrementalTopologyASystemTest {
         return ids;
     }
 
-    private static Message massCancelPerSecurity(final String clOrdId, final String symbol) {
-        Message msg = new Message();
-        msg.getHeader().setField(new MsgType("q"));
-        msg.setString(ClOrdID.FIELD, clOrdId);
-        msg.setChar(MassCancelRequestType.FIELD, '1'); // CancelOrdersForASecurity
-        msg.setString(Symbol.FIELD, symbol);
-        return msg;
+    private static Encoder massCancelPerSecurity(final String clOrdId, final String symbol) {
+        OrderMassCancelRequestEncoder enc = new OrderMassCancelRequestEncoder();
+        enc.clOrdID(clOrdId);
+        enc.massCancelRequestType('1'); // CancelOrdersForASecurity
+        enc.instrument().symbol(symbol);
+        enc.transactTime(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).format(
+                java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS"))
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        return enc;
     }
 
-    private static Message massStatusAllOrders(final String reqId) {
-        Message msg = new Message();
-        msg.getHeader().setField(new MsgType("AF"));
-        msg.setString(MassStatusReqID.FIELD, reqId);
-        msg.setInt(MassStatusReqType.FIELD, 7); // StatusForAllOrders
-        return msg;
+    private static Encoder massStatusAllOrders(final String reqId) {
+        OrderMassStatusRequestEncoder enc = new OrderMassStatusRequestEncoder();
+        enc.massStatusReqID(reqId);
+        enc.massStatusReqType(7); // StatusForAllOrders
+        return enc;
     }
 
     private void runWarmup() throws Exception {
@@ -367,7 +365,7 @@ class MassOperationsLatencyIT extends IncrementalTopologyASystemTest {
             }
             nextNs += intervalNs;
             char side = (i % 2 == 0) ? '1' : '2';
-            NewOrderSingle warm = NewOrderSingleBuilder.create()
+            NewOrderSingleEncoder warm = ArtioNewOrderSingleBuilder.create()
                     .clOrdId("MO-WU-" + i).symbol("AAPL").side(side)
                     .orderType('2').quantity(new BigDecimal("1"))
                     .price(new BigDecimal("100.00"))

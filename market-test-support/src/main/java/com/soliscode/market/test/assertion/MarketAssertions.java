@@ -4,8 +4,6 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.test.driver.InProcessMatchingDriver;
 import com.soliscode.market.test.fix.FixView;
 
-import quickfix.Message;
-
 /// Entry point for custom AssertJ assertions used in market system and integration tests.
 ///
 /// Usage:
@@ -20,18 +18,8 @@ public final class MarketAssertions {
 
     private MarketAssertions() {}
 
-    /// Creates an assertion for an ExecutionReport FIX message.
-    ///
-    /// @param execReport the FIX ExecutionReport message to assert on
-    /// @return a new assertion instance
-    public static ExecutionReportAssert assertThat(final Message execReport) {
-        return new ExecutionReportAssert(execReport);
-    }
-
-    /// Creates an assertion for an ExecutionReport captured as a [FixView] —
-    /// the Artio-side overload used by tests migrated off `quickfix.Message`
-    /// onto `ArtioFixTestClient.awaitExecReport` (T-0131 test-harness
-    /// migration). Behaviour matches the `Message`-taking overload tag-for-tag.
+    /// Creates an assertion for an ExecutionReport captured as a [FixView]
+    /// (the only inbound shape after the T-0131 QFJ retirement).
     ///
     /// @param execReport the FIX ExecutionReport captured as a view
     /// @return a new assertion instance
@@ -39,18 +27,8 @@ public final class MarketAssertions {
         return new FixViewExecutionReportAssert(execReport);
     }
 
-    /// Creates an assertion for a MarketDataSnapshotFullRefresh FIX message.
-    ///
-    /// @param snapshot the FIX MarketDataSnapshotFullRefresh message
-    /// @return a new assertion instance
-    public static MarketDataSnapshotAssert assertThatSnapshot(final Message snapshot) {
-        return new MarketDataSnapshotAssert(snapshot);
-    }
-
-    /// Creates an assertion for a MarketDataSnapshotFullRefresh captured as a
-    /// [FixView] — the Artio-side overload used by tests migrated onto
-    /// `ArtioMarketDataTestClient.awaitSnapshot*` (T-0131 MD-client foundation).
-    /// Behaviour matches the `Message`-taking overload tag-for-tag.
+    /// Creates an assertion for a `MarketDataSnapshotFullRefresh` captured
+    /// as a [FixView].
     ///
     /// @param snapshot the snapshot captured as a [FixView]
     /// @return a new assertion instance

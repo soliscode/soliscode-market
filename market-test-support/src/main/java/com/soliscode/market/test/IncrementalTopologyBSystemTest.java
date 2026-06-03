@@ -124,16 +124,11 @@ public abstract class IncrementalTopologyBSystemTest {
             int oePort = env.getRequiredProperty("market.order-entry.port", Integer.class);
             int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
 
-            orderEntryClient = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(oePort, "IBCLIENT1", "IBMARKET"),
-                    "IBCLIENT1", "IBMARKET");
+            orderEntryClient = new FixTestClient("localhost", oePort, "IBCLIENT1", "IBMARKET");
             orderEntryClient.start();
 
-            marketDataClient = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(
-                            mdPort, "MDIBCLIENT1", "IBMARKET",
-                            /*relaxedFieldValidation=*/true),
-                    "MDIBCLIENT1", "IBMARKET");
+            marketDataClient = new MarketDataTestClient("localhost",
+                            mdPort, "MDIBCLIENT1", "IBMARKET");
             marketDataClient.start();
 
             initialized = true;

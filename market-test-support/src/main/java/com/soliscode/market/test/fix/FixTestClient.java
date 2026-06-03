@@ -1,755 +1,590 @@
 package com.soliscode.market.test.fix;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 
+import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import quickfix.Application;
-import quickfix.ConfigError;
-import quickfix.DefaultMessageFactory;
-import quickfix.DoNotSend;
-import quickfix.FieldNotFound;
-import quickfix.IncorrectDataFormat;
-import quickfix.IncorrectTagValue;
-import quickfix.MemoryStoreFactory;
-import quickfix.Message;
-import quickfix.RejectLogon;
-import quickfix.Session;
-import quickfix.SessionID;
-import quickfix.SessionSettings;
-import quickfix.SocketInitiator;
-import quickfix.UnsupportedMessageType;
-import quickfix.field.ClOrdID;
-import quickfix.field.ExecType;
-import quickfix.field.MsgType;
-import quickfix.field.OrigClOrdID;
+import com.soliscode.market.session.artiogen.builder.HeartbeatEncoder;
+import com.soliscode.market.session.artiogen.builder.LogonEncoder;
+import com.soliscode.market.session.artiogen.builder.LogoutEncoder;
+import com.soliscode.market.session.artiogen.builder.TestRequestEncoder;
 
-/// QuickFIX/J Initiator wrapper for order entry system tests.
+import uk.co.real_logic.artio.builder.Encoder;
+import uk.co.real_logic.artio.builder.SessionHeaderEncoder;
+import uk.co.real_logic.artio.util.MutableAsciiBuffer;
+
+/// TCP-based FIX 4.4 initiator for system / perf / container tests.
 ///
-/// Maintains a `ConcurrentHashMap<String, CompletableFuture<Message>>`
-/// keyed on `ClOrdID` (tag 11). When `.send(Message)` is called, the client
-/// extracts the ClOrdID and registers a new CompletableFuture before writing the message
-/// to the QuickFIX/J session. The QFJ callback thread completes the future when an
-/// ExecutionReport (35=8) or OrderCancelReject (35=9) with a matching ClOrdID arrives.
+/// **T-0131 closure** — this class replaces the previous QuickFIX/J-based
+/// implementation. It speaks FIX 4.4 over raw TCP using Artio's encoders
+/// to construct outbound bytes (including framing tags 8/9/10 and
+/// checksum) and Artio's `OtfParser` (via [ArtioFixView]) to parse
+/// inbound bytes. Zero `quickfix.*` references.
 ///
-/// Thread safety: send/await methods are safe to call from the test thread.
-/// The QFJ callback thread completes futures.
-public class FixTestClient implements Application {
+/// **Why not [ArtioFixTestClient]?** That client uses Artio's
+/// `FixLibrary` which requires a shared Aeron channel between the
+/// library and the engine; for tests where the venue runs in a separate
+/// process (Docker container, multi-JVM perf tests) the Aeron coupling
+/// is impractical. This class talks plain FIX over TCP and is suitable
+/// for any deployment where the venue exposes a FIX-over-TCP endpoint.
+public class FixTestClient {
+
+    /// Default heartbeat interval matching the QFJ-side client's
+    /// historical setting. Tests can override with the 5-arg ctor.
+    public static final int DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30;
 
     private static final Logger log = LoggerFactory.getLogger(FixTestClient.class);
-
+    private static final char SOH = '';
+    private static final DateTimeFormatter SENDING_TIME_FMT =
+            DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS");
+    private static final int OUTBOUND_BUFFER_SIZE = 16 * 1024;
     private static final int HEARTBEAT_ARRIVAL_RING_SIZE = 32;
 
-    private final SessionSettings settings;
+    private final String host;
+    private final int port;
     private final String senderCompId;
     private final String targetCompId;
+    private final int heartbeatIntervalSeconds;
 
-    private final ConcurrentHashMap<String, java.util.concurrent.LinkedBlockingQueue<Message>>
-        messageQueues = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, MultiReportCollector> multiRequests =
-        new ConcurrentHashMap<>();
-    private final CopyOnWriteArrayList<Message> capturedMessages = new CopyOnWriteArrayList<>();
+    private final AtomicInteger outboundSeqNum = new AtomicInteger(1);
+    private final ConcurrentHashMap<String, LinkedBlockingQueue<FixView>> messageQueues =
+            new ConcurrentHashMap<>();
+    private final CopyOnWriteArrayList<FixView> capturedMessages = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<String, Long> arrivalTimesNs = new ConcurrentHashMap<>();
-    /// T-0071: first-fill arrival time per `clOrdId`. Records the moment
-    /// the first `35=8 ExecutionReport` with `ExecType='F' (Trade)`
-    /// arrives for the given clOrdId. The general `arrivalTimesNs` map
-    /// records the *first* ER regardless of type, which for a crossing
-    /// order is the `NEW` ack — not the FILL — so it doesn't measure
-    /// "send → first fill". This map fills that gap.
     private final ConcurrentHashMap<String, Long> firstFillArrivalTimesNs = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> testRequestSendTimesNs = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> testRequestArrivalTimesNs = new ConcurrentHashMap<>();
+    private final ConcurrentLinkedDeque<Long> heartbeatArrivalsNs = new ConcurrentLinkedDeque<>();
 
-    /// T-0072: session-lifecycle taps. Each `*SendTimeNs` field records
-    /// the wall-clock nanos at which the client emitted the corresponding
-    /// admin message (in `toAdmin`); each `*ArrivalTimeNs` field records
-    /// the moment its counterpart from the venue arrived (in `fromAdmin`).
-    /// All fields are 0 until a message of the given type is observed,
-    /// and are reset by {@link #clearLifecycleTaps()}.
     private volatile long logonSendTimeNs;
     private volatile long logonArrivalTimeNs;
     private volatile long logoutSendTimeNs;
     private volatile long logoutArrivalTimeNs;
-    /// Per-`TestReqID` send and arrival times for `35=1 TestRequest` →
-    /// `35=0 Heartbeat (with TestReqID)` round-trip measurements.
-    private final ConcurrentHashMap<String, Long> testRequestSendTimesNs = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Long> testRequestArrivalTimesNs = new ConcurrentHashMap<>();
-    /// All observed `35=0 Heartbeat` arrival nanos (most recent first).
-    /// Used to derive heartbeat inter-arrival and to assert keepalive is
-    /// flowing. Bounded to the last 32 arrivals so it does not grow
-    /// without bound during long-running tests.
-    private final java.util.concurrent.ConcurrentLinkedDeque<Long> heartbeatArrivalsNs =
-        new java.util.concurrent.ConcurrentLinkedDeque<>();
 
-    private volatile @Nullable SessionID sessionId;
-    private volatile @Nullable SocketInitiator initiator;
+    private volatile @Nullable Socket socket;
+    private volatile @Nullable Thread readerThread;
+    private volatile @Nullable Thread heartbeatThread;
+    private volatile boolean running;
     private volatile CountDownLatch logonLatch = new CountDownLatch(1);
     private volatile CountDownLatch logoutLatch = new CountDownLatch(1);
+    private final Object writeLock = new Object();
 
-    /// Creates a FIX test client with the given session configuration.
-    ///
-    /// @param settingsArg QuickFIX/J session settings for the initiator
-    /// @param senderCompIdArg SenderCompID for the test session
-    /// @param targetCompIdArg TargetCompID (the market acceptor)
-    public FixTestClient(final SessionSettings settingsArg, final String senderCompIdArg,
-                         final String targetCompIdArg) {
-        this.settings = settingsArg;
+    /// Convenience constructor with [#DEFAULT_HEARTBEAT_INTERVAL_SECONDS].
+    public FixTestClient(final String hostArg, final int portArg,
+                          final String senderCompIdArg, final String targetCompIdArg) {
+        this(hostArg, portArg, senderCompIdArg, targetCompIdArg, DEFAULT_HEARTBEAT_INTERVAL_SECONDS);
+    }
+
+    /// Full constructor.
+    public FixTestClient(final String hostArg, final int portArg,
+                          final String senderCompIdArg, final String targetCompIdArg,
+                          final int heartbeatSeconds) {
+        this.host = hostArg;
+        this.port = portArg;
         this.senderCompId = senderCompIdArg;
         this.targetCompId = targetCompIdArg;
+        this.heartbeatIntervalSeconds = heartbeatSeconds;
     }
 
-    /// Starts the QFJ initiator and blocks until Logon is confirmed (up to 20 s).
-    ///
-    /// @throws RuntimeException if logon does not complete within 20 seconds
+    // --- Lifecycle ---
+
+    /// Opens the TCP socket, sends Logon, awaits Logon ack, starts the
+    /// reader + heartbeat threads.
     public void start() {
-        log.info("FixTestClient starting: sender={}, target={}", senderCompId, targetCompId);
+        final Socket s;
         try {
-            initiator = new SocketInitiator(this, new MemoryStoreFactory(),
-                    settings, new DefaultMessageFactory());
-            initiator.start();
-            awaitLogon(Duration.ofSeconds(20));
-            log.info("FixTestClient logon complete: sender={}", senderCompId);
-        } catch (ConfigError e) {
-            throw new RuntimeException("QFJ config error for sender=" + senderCompId, e);
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to start FixTestClient sender=" + senderCompId, e);
+            s = new Socket();
+            s.setTcpNoDelay(true);
+            s.connect(new InetSocketAddress(host, port), 5_000);
+            s.setSoTimeout(0);
+        } catch (IOException e) {
+            throw new RuntimeException("Failed to connect to " + host + ":" + port, e);
         }
-    }
+        this.socket = s;
+        this.running = true;
 
-    /// Drops the TCP layer without destroying the QFJ session or MemoryStore.
-    /// The SocketInitiator will automatically reconnect after ReconnectInterval (1 s).
-    /// Use this for reconnect-scenario tests where seqnums must be preserved; call
-    /// {@link #awaitLogon(Duration)} afterwards to wait for re-establishment.
-    public void disconnect() {
-        Session session = Session.lookupSession(sessionId);
-        if (session != null) {
-            try {
-                session.disconnect("test-initiated disconnect", false);
-            } catch (java.io.IOException e) {
-                log.warn("Error disconnecting session {}: {}", sessionId, e.getMessage());
+        Thread reader = new Thread(this::readerLoop, "FixTestClient-reader-" + senderCompId);
+        reader.setDaemon(true);
+        reader.start();
+        this.readerThread = reader;
+
+        outboundSeqNum.set(1);
+        LogonEncoder logon = new LogonEncoder();
+        logon.encryptMethod(0);
+        logon.heartBtInt(heartbeatIntervalSeconds);
+        logon.resetSeqNumFlag(true);
+        logonSendTimeNs = System.nanoTime();
+        try {
+            sendInternal(logon);
+        } catch (IOException e) {
+            throw new RuntimeException("Failed to send Logon", e);
+        }
+
+        try {
+            if (!logonLatch.await(20, TimeUnit.SECONDS)) {
+                throw new RuntimeException("Timed out waiting for Logon ack from " + targetCompId);
             }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted waiting for Logon", e);
         }
+
+        Thread hb = new Thread(this::heartbeatLoop, "FixTestClient-heartbeat-" + senderCompId);
+        hb.setDaemon(true);
+        hb.start();
+        this.heartbeatThread = hb;
     }
 
-    /// Sends Logout and tears down the initiator.
+    /// Sends Logout, awaits Logout ack (up to 5s), closes the socket.
     public void stop() {
-        log.info("FixTestClient stopping: sender={}", senderCompId);
+        if (socket == null || !running) {
+            return;
+        }
         try {
-            if (initiator != null) {
-                initiator.stop(true); // force stop with logout
-                initiator = null;
-                // Pause to let the acceptor fully process the logout and
-                // release the session for reuse by a subsequent test
-                Thread.sleep(1000);
+            LogoutEncoder logout = new LogoutEncoder();
+            logoutSendTimeNs = System.nanoTime();
+            try {
+                sendInternal(logout);
+            } catch (IOException e) {
+                log.warn("Failed to send Logout: {}", e.toString());
+            }
+            try {
+                logoutLatch.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        } finally {
+            running = false;
+            Thread r = readerThread;
+            if (r != null) {
+                r.interrupt();
+            }
+            Thread hb = heartbeatThread;
+            if (hb != null) {
+                hb.interrupt();
+            }
+            try {
+                Socket s = socket;
+                if (s != null) {
+                    s.close();
+                }
+            } catch (IOException e) {
+                // ignore
+            }
+            socket = null;
+            readerThread = null;
+            heartbeatThread = null;
+        }
+    }
+
+    /// Drops the underlying connection without sending Logout.
+    public void disconnect() {
+        Socket s = socket;
+        if (s != null) {
+            try {
+                s.close();
+            } catch (IOException e) {
+                // ignore
+            }
+        }
+        running = false;
+    }
+
+    /// Alias of [#disconnect] (QFJ-side API compatibility).
+    public void simulateDisconnect() {
+        disconnect();
+    }
+
+    /// Blocks until Logon ack arrives or `timeout` expires.
+    public void awaitLogon(final Duration timeout) {
+        try {
+            if (!logonLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                throw new RuntimeException("Timed out waiting for Logon after " + timeout);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (Exception e) {
-            log.warn("Error stopping FixTestClient: {}", e.getMessage());
-        }
-        messageQueues.clear();
-        multiRequests.clear();
-    }
-
-    /// Sends a FIX message. If the message contains a ClOrdID (tag 11),
-    /// registers a CompletableFuture for correlation.
-    ///
-    /// @param message the FIX message to send
-    public void send(final Message message) {
-        try {
-            if (message.isSetField(ClOrdID.FIELD)) {
-                String clOrdId = message.getString(ClOrdID.FIELD);
-                messageQueues.putIfAbsent(clOrdId,
-                        new java.util.concurrent.LinkedBlockingQueue<>());
-            }
-        } catch (FieldNotFound ignored) {
-            // No ClOrdID — send without correlation
-        }
-        try {
-            Session.sendToTarget(message, sessionId);
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to send FIX message", e);
+            throw new RuntimeException("Interrupted waiting for Logon", e);
         }
     }
 
-    /// Blocks until an ExecutionReport for the given ClOrdID arrives.
-    ///
-    /// @param clOrdId the ClOrdID to correlate on
-    /// @param timeout maximum wait duration
-    /// @return the received ExecutionReport message
-    public Message awaitExecReport(final String clOrdId, final Duration timeout) {
-        java.util.concurrent.LinkedBlockingQueue<Message> queue =
-                messageQueues.computeIfAbsent(clOrdId,
-                        k -> new java.util.concurrent.LinkedBlockingQueue<>());
+    /// Blocks until Logout ack arrives or `timeout` expires.
+    public void awaitLogout(final Duration timeout) {
         try {
-            Message msg = queue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
-            if (msg == null) {
-                throw new AssertionError(
-                    "No ExecutionReport received for ClOrdID=" + clOrdId
-                    + " within " + timeout);
+            if (!logoutLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                throw new RuntimeException("Timed out waiting for Logout after " + timeout);
             }
-            return msg;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted awaiting report for " + clOrdId, e);
+            throw new RuntimeException("Interrupted waiting for Logout", e);
         }
     }
 
-    /// Blocks until an ExecutionReport with the specified ExecType arrives.
-    ///
-    /// @param clOrdId the ClOrdID to correlate on
-    /// @param execType the expected ExecType character
-    /// @param timeout maximum wait duration
-    /// @return the matching ExecutionReport message
-    public Message awaitExecReportWithType(final String clOrdId, final char execType, final Duration timeout) {
+    // --- Send ---
+
+    /// Sends a populated Artio encoder over the TCP socket. The session
+    /// header (BeginString, SenderCompID, TargetCompID, MsgSeqNum,
+    /// SendingTime) is injected per outbound message.
+    public void send(final Encoder encoder) {
+        try {
+            sendInternal(encoder);
+        } catch (IOException e) {
+            throw new RuntimeException("Send failed for MsgType=" + encoder.messageType(), e);
+        }
+    }
+
+    /// Sends an Artio encoder and pre-registers a correlation queue for
+    /// the supplied `clOrdId` so the test can [#awaitExecReport].
+    public void send(final Encoder encoder, final String clOrdId) {
+        messageQueues.computeIfAbsent(clOrdId, k -> new LinkedBlockingQueue<>());
+        send(encoder);
+    }
+
+    /// Sends a `TestRequest (35=1)` with the supplied TestReqID and
+    /// records the send timestamp for [#testRequestSendTimeNs].
+    public void sendTestRequest(final String testReqId) {
+        testRequestSendTimesNs.put(testReqId, System.nanoTime());
+        TestRequestEncoder req = new TestRequestEncoder();
+        req.testReqID(testReqId);
+        send(req);
+    }
+
+    private void sendInternal(final Encoder encoder) throws IOException {
+        SessionHeaderEncoder header = encoder.header();
+        header.beginString("FIX.4.4");
+        header.senderCompID(senderCompId);
+        header.targetCompID(targetCompId);
+        header.msgSeqNum(outboundSeqNum.getAndIncrement());
+        header.sendingTime(SENDING_TIME_FMT.format(LocalDateTime.now(ZoneOffset.UTC))
+                .getBytes(StandardCharsets.US_ASCII));
+
+        byte[] backing = new byte[OUTBOUND_BUFFER_SIZE];
+        UnsafeBuffer buf = new UnsafeBuffer(backing);
+        MutableAsciiBuffer ascii = new MutableAsciiBuffer(buf);
+        long result = encoder.encode(ascii, 0);
+        int offset = Encoder.offset(result);
+        int length = Encoder.length(result);
+
+        Socket s = socket;
+        if (s == null) {
+            throw new IOException("Socket not connected");
+        }
+        synchronized (writeLock) {
+            OutputStream out = s.getOutputStream();
+            out.write(backing, offset, length);
+            out.flush();
+        }
+    }
+
+    // --- Await / correlate ---
+
+    /// Blocks on the per-ClOrdID queue for the next ER / OCR FIX message.
+    public FixView awaitExecReport(final String clOrdId, final Duration timeout) {
+        LinkedBlockingQueue<FixView> queue =
+                messageQueues.computeIfAbsent(clOrdId, k -> new LinkedBlockingQueue<>());
+        try {
+            FixView m = queue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (m == null) {
+                throw new RuntimeException("Timed out waiting for ExecReport(clOrdId=" + clOrdId
+                        + ") after " + timeout);
+            }
+            return m;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted waiting for ExecReport(clOrdId=" + clOrdId + ")", e);
+        }
+    }
+
+    /// Blocks on the per-ClOrdID queue filtered for a specific
+    /// `ExecType` char. Re-queues non-matching messages.
+    public FixView awaitExecReportWithType(final String clOrdId, final char execType,
+                                            final Duration timeout) {
+        long deadline = System.currentTimeMillis() + timeout.toMillis();
+        LinkedBlockingQueue<FixView> queue =
+                messageQueues.computeIfAbsent(clOrdId, k -> new LinkedBlockingQueue<>());
+        try {
+            while (System.currentTimeMillis() < deadline) {
+                long remaining = deadline - System.currentTimeMillis();
+                FixView m = queue.poll(remaining, TimeUnit.MILLISECONDS);
+                if (m == null) {
+                    break;
+                }
+                if (m.isSetField(FixTags.EXEC_TYPE) && m.getChar(FixTags.EXEC_TYPE) == execType) {
+                    return m;
+                }
+                queue.offer(m);
+            }
+            throw new RuntimeException("Timed out waiting for ExecReport(clOrdId=" + clOrdId
+                    + ", execType=" + execType + ") after " + timeout);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(
+                    "Interrupted waiting for ExecReport(clOrdId=" + clOrdId + ")", e);
+        }
+    }
+
+    /// Blocks until any inbound message with the given MsgType arrives.
+    public FixView awaitMessage(final String msgType, final Duration timeout) {
         long deadline = System.currentTimeMillis() + timeout.toMillis();
         while (System.currentTimeMillis() < deadline) {
-            long remaining = deadline - System.currentTimeMillis();
-            if (remaining <= 0) {
-                break;
-            }
-            Message msg = awaitExecReport(clOrdId, Duration.ofMillis(remaining));
-            try {
-                if (msg.isSetField(ExecType.FIELD)
-                        && msg.getChar(ExecType.FIELD) == execType) {
-                    return msg;
+            for (FixView m : capturedMessages) {
+                if (msgType.equals(m.msgType())) {
+                    return m;
                 }
-            } catch (FieldNotFound ignored) {
-                // fall through
             }
-            // Wrong ExecType — keep waiting for the right one
+            LockSupport.parkNanos(5_000_000L);
         }
-        throw new AssertionError("No ExecutionReport with ExecType=" + execType
-                + " received for ClOrdID=" + clOrdId + " within " + timeout);
+        throw new RuntimeException("Timed out waiting for message(msgType=" + msgType + ") after " + timeout);
     }
 
-    /// Blocks until an OrderCancelReject (35=9) for the given ClOrdID arrives.
-    ///
-    /// @param clOrdId the ClOrdID to correlate on
-    /// @param timeout maximum wait duration
-    /// @return the received OrderCancelReject message
-    public Message awaitOrderCancelReject(final String clOrdId, final Duration timeout) {
-        return awaitExecReport(clOrdId, timeout);
+    // --- Capture / introspection ---
+
+    public List<FixView> capturedMessages() {
+        return new ArrayList<>(capturedMessages);
     }
 
-    /// Blocks until exactly `count` ExecutionReports for the given ClOrdID arrive.
-    ///
-    /// @param clOrdId the ClOrdID to correlate on
-    /// @param count number of reports to collect
-    /// @param timeout maximum wait duration for all reports
-    /// @return list of received ExecutionReport messages
-    public List<Message> awaitReports(final String clOrdId, final int count, final Duration timeout) {
-        MultiReportCollector collector = multiRequests.computeIfAbsent(
-            clOrdId, k -> new MultiReportCollector(count));
-        // Seed the collector with any reports that arrived before awaitReports was
-        // invoked. Without this, if all N reports arrive before the collector is
-        // registered (fast matching + small message counts), awaitReports would
-        // hang until timeout even though the messages were already delivered.
-        for (Message prior : capturedMessages) {
-            try {
-                String msgType = prior.getHeader().getString(MsgType.FIELD);
-                if (!("8".equals(msgType) || "9".equals(msgType))) {
-                    continue;
-                }
-                String id = resolveCorrelationId(prior);
-                if (clOrdId.equals(id) && !collector.collected.contains(prior)) {
-                    collector.add(prior);
-                }
-            } catch (FieldNotFound ignored) {
-                // skip
-            }
-        }
-        try {
-            return collector.future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (TimeoutException e) {
-            throw new AssertionError("Did not receive " + count
-                + " reports for ClOrdID=" + clOrdId + " within " + timeout
-                + " (received " + collector.collected.size() + ")", e);
-        } catch (Exception e) {
-            throw new RuntimeException("Error awaiting reports for " + clOrdId, e);
-        }
+    public void clearCaptured() {
+        capturedMessages.clear();
+        messageQueues.clear();
     }
 
-    /// Returns all messages received since last `clearCaptured()` call.
-    ///
-    /// @return an immutable copy of captured messages
-    public List<Message> capturedMessages() {
-        return List.copyOf(capturedMessages);
-    }
-
-    /// Resets the captured message list.
     public void clearArrivalTimes() {
         arrivalTimesNs.clear();
         firstFillArrivalTimesNs.clear();
     }
 
-    public void clearCaptured() {
-        capturedMessages.clear();
-    }
-
-    /// Waits for a message with the given MsgType to appear in the captured list.
-    /// Polls every 50 ms until the timeout elapses.
-    ///
-    /// @param msgType the FIX MsgType to wait for
-    /// @param timeout maximum wait duration
-    /// @return the first matching message, or throws if none arrives
-    public Message awaitMessage(final String msgType, final Duration timeout) {
-        Message result = awaitMessageOrNull(msgType, timeout);
-        if (result == null) {
-            throw new AssertionError("No message with MsgType=" + msgType
-                    + " received within " + timeout);
-        }
-        return result;
-    }
-
-    /// Waits for a message with the given MsgType. Returns null if none arrives.
-    ///
-    /// @param msgType the FIX MsgType to wait for
-    /// @param timeout maximum wait duration
-    /// @return the first matching message, or null if none arrives
-    public @Nullable Message awaitMessageOrNull(final String msgType, final Duration timeout) {
-        long deadline = System.currentTimeMillis() + timeout.toMillis();
-        int lastChecked = 0;
-        while (System.currentTimeMillis() < deadline) {
-            List<Message> snapshot = capturedMessages();
-            for (int i = lastChecked; i < snapshot.size(); i++) {
-                try {
-                    String mt = snapshot.get(i).getHeader().getString(MsgType.FIELD);
-                    if (msgType.equals(mt)) {
-                        return snapshot.get(i);
-                    }
-                } catch (Exception e) {
-                    // skip
-                }
-            }
-            lastChecked = snapshot.size();
-            java.util.concurrent.locks.LockSupport.parkNanos(50_000_000L); // 50ms
-        }
-        return null;
-    }
-
-    /// Drops the TCP connection without sending Logout.
-    /// Used for cancel-on-disconnect tests.
-    public void simulateDisconnect() {
-        log.info("Simulating disconnect for sender={}", senderCompId);
-        if (sessionId != null) {
-            Session session = Session.lookupSession(sessionId);
-            if (session != null) {
-                try {
-                    session.disconnect("Simulated disconnect", false);
-                } catch (java.io.IOException e) {
-                    log.warn("Error during simulated disconnect: {}", e.getMessage());
-                }
-            }
-        }
-    }
-
-    /// Returns the QFJ SessionID for this client.
-    ///
-    /// @return the session ID
-    public @Nullable SessionID getSessionId() {
-        return sessionId;
-    }
-
-    /// Returns the SenderCompID for this client.
-    ///
-    /// @return the sender comp ID
-    public String getSenderCompId() {
-        return senderCompId;
-    }
-
-    /// -------------------------------------------------------------------------
-    /// QuickFIX/J Application callbacks
-    /// -------------------------------------------------------------------------
-
-    @Override
-    public void onCreate(final SessionID sessionIdArg) {
-        this.sessionId = sessionIdArg;
-    }
-
-    @Override
-    public void onLogon(final SessionID sessionIdArg) {
-        log.info("Logon confirmed: {}", sessionIdArg);
-        logonLatch.countDown();
-    }
-
-    @Override
-    public void onLogout(final SessionID sessionIdArg) {
-        log.info("Logout: {}", sessionIdArg);
-        logoutLatch.countDown();
-        logonLatch = new CountDownLatch(1); // reset for next reconnect cycle
-    }
-
-    /// Blocks until the FIX session reaches Logon state or the timeout elapses.
-    /// Safe to call multiple times across reconnect cycles — each Logout resets
-    /// the latch so the next Logon decrements a fresh one.
-    ///
-    /// @param timeout maximum wait duration
-    /// @throws AssertionError if Logon is not confirmed within {@code timeout}
-    public void awaitLogon(final Duration timeout) {
-        try {
-            boolean signalled = logonLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
-            if (!signalled) {
-                throw new AssertionError(
-                    "FIX Logon not confirmed within " + timeout
-                    + " for sender=" + senderCompId);
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new RuntimeException(
-                "Interrupted awaiting Logon for sender=" + senderCompId, e);
-        }
-    }
-
-    /// Blocks until the server-side forces a logout (or the timeout elapses).
-    /// Useful for testing operator-initiated session removal: add a session,
-    /// log in, remove the session via the admin API, then call this to confirm
-    /// the connection was torn down.
-    ///
-    /// @param timeout maximum wait duration
-    /// @throws AssertionError if the session is not logged out within {@code timeout}
-    public void awaitLogout(final java.time.Duration timeout) {
-        try {
-            boolean signalled = logoutLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
-            if (!signalled) {
-                throw new AssertionError(
-                        "Session was not logged out within " + timeout
-                        + " for sender=" + senderCompId);
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted awaiting logout for sender=" + senderCompId, e);
-        }
-    }
-
-    @Override
-    public void toAdmin(final Message message, final SessionID sessionIdArg) {
-        // T-0072: capture send timestamps for session-lifecycle messages.
-        // QFJ owns Logon/Logout/Heartbeat/TestRequest message construction,
-        // so `toAdmin` is the only point at which the client can timestamp
-        // the *send* of these admin messages.
-        try {
-            String msgType = message.getHeader().getString(MsgType.FIELD);
-            long now = System.nanoTime();
-            switch (msgType) {
-                case "A" -> logonSendTimeNs = now;
-                case "5" -> logoutSendTimeNs = now;
-                case "1" -> {
-                    if (message.isSetField(quickfix.field.TestReqID.FIELD)) {
-                        testRequestSendTimesNs.put(
-                            message.getString(quickfix.field.TestReqID.FIELD), now);
-                    }
-                }
-                default -> { /* not a tap'd type */ }
-            }
-        } catch (FieldNotFound ignored) {
-            // ignore — non-fatal for tap capture
-        }
-    }
-
-    @Override
-    public void fromAdmin(final Message message, final SessionID sessionIdArg)
-            throws FieldNotFound, IncorrectDataFormat, IncorrectTagValue, RejectLogon {
-        // Capture admin messages (Reject, BusinessMessageReject, etc.)
-        String msgType = message.getHeader().getString(MsgType.FIELD);
-        if ("3".equals(msgType) || "j".equals(msgType)) {
-            capturedMessages.add(message);
-        }
-        // T-0072: capture arrival timestamps for session-lifecycle messages.
-        long now = System.nanoTime();
-        switch (msgType) {
-            case "A" -> logonArrivalTimeNs = now;
-            case "5" -> logoutArrivalTimeNs = now;
-            case "0" -> {
-                // Heartbeat — may carry TestReqID when emitted in response
-                // to a 35=1 TestRequest, in which case it is the response
-                // side of the TestRequest RTT measurement.
-                heartbeatArrivalsNs.addFirst(now);
-                while (heartbeatArrivalsNs.size() > HEARTBEAT_ARRIVAL_RING_SIZE) {
-                    heartbeatArrivalsNs.pollLast();
-                }
-                try {
-                    if (message.isSetField(quickfix.field.TestReqID.FIELD)) {
-                        testRequestArrivalTimesNs.put(
-                            message.getString(quickfix.field.TestReqID.FIELD), now);
-                    }
-                } catch (FieldNotFound ignored) {
-                    // ignore — heartbeat without TestReqID is the regular keepalive
-                }
-            }
-            default -> { /* not a tap'd type */ }
-        }
-    }
-
-    @Override
-    public void toApp(final Message message, final SessionID sessionIdArg) throws DoNotSend {
-        // No-op
-    }
-
-    @Override
-    public void fromApp(final Message message, final SessionID sessionIdArg)
-            throws FieldNotFound, IncorrectDataFormat, IncorrectTagValue,
-                   UnsupportedMessageType {
-        capturedMessages.add(message);
-
-        String msgType = message.getHeader().getString(MsgType.FIELD);
-        // T-0071: also capture arrival of session-layer response messages
-        // that carry a ClOrdID — 35=r OrderMassCancelReport (mass-cancel
-        // ack) so latency tests can read the arrival time directly out
-        // of the in-band callback rather than polling `awaitMessage`
-        // (which has 50 ms poll jitter).
-        if ("r".equals(msgType) && message.isSetField(ClOrdID.FIELD)) {
-            try {
-                arrivalTimesNs.putIfAbsent(message.getString(ClOrdID.FIELD), System.nanoTime());
-            } catch (FieldNotFound ignored) {
-                // ignore
-            }
-        }
-        if ("8".equals(msgType) || "9".equals(msgType)) {
-            // ExecutionReport or OrderCancelReject — correlate on ClOrdID
-            String clOrdId = resolveCorrelationId(message);
-            if (clOrdId != null) {
-                arrivalTimesNs.putIfAbsent(clOrdId, System.nanoTime());
-                // T-0071: record first-fill arrival separately. For a
-                // crossing order the first ER is NEW (a separate ack
-                // from the FILL); the SLI for "NewOrder (crossing) →
-                // first fill" specifically measures the FILL arrival.
-                if ("8".equals(msgType)) {
-                    try {
-                        if (message.isSetField(quickfix.field.ExecType.FIELD)
-                                && message.getChar(quickfix.field.ExecType.FIELD) == 'F') {
-                            firstFillArrivalTimesNs.putIfAbsent(clOrdId, System.nanoTime());
-                        }
-                    } catch (FieldNotFound ignored) {
-                        // fall through — non-fatal for arrival capture
-                    }
-                }
-
-                // Check multi-report collectors first
-                MultiReportCollector collector = multiRequests.get(clOrdId);
-                if (collector != null) {
-                    collector.add(message);
-                }
-
-                // Enqueue for awaitExecReport / awaitExecReportWithType
-                java.util.concurrent.LinkedBlockingQueue<Message> queue =
-                        messageQueues.computeIfAbsent(clOrdId,
-                                k -> new java.util.concurrent.LinkedBlockingQueue<>());
-                queue.offer(message);
-            }
-        }
-    }
-
-    /// Returns `System.nanoTime()` recorded at the moment the first ExecutionReport
-    /// or OrderCancelReject for the given ClOrdID arrived at this client, or
-    /// {@code null} if none has been observed yet. Used by latency benchmarks
-    /// that need true arrival timing rather than the time at which a test thread
-    /// later calls `awaitExecReport`.
-    public @Nullable Long arrivalTimeNs(final String clOrdId) {
-        return arrivalTimesNs.get(clOrdId);
-    }
-
-    /// T-0071: returns the `System.nanoTime()` recorded at the moment
-    /// the first `ExecType='F' (Trade)` ER for the given ClOrdID arrived
-    /// at this client, or `null` if no fill has been observed. Used by
-    /// the §4.3 "NewOrder (crossing) → first fill" measurement.
-    public @Nullable Long firstFillArrivalNs(final String clOrdId) {
-        return firstFillArrivalTimesNs.get(clOrdId);
-    }
-
-    // -------------------------------------------------------------------------
-    // T-0072: session-lifecycle accessors
-    // -------------------------------------------------------------------------
-
-    /// `System.nanoTime()` at which the client last emitted a `35=A Logon`
-    /// (captured in `toAdmin`), or 0 if none has been emitted since the
-    /// last {@link #clearLifecycleTaps()}.
-    public long logonSendTimeNs() {
-        return logonSendTimeNs;
-    }
-
-    /// `System.nanoTime()` at which the client last received a `35=A Logon`
-    /// from the venue, or 0 if none has been received since the last
-    /// {@link #clearLifecycleTaps()}.
-    public long logonArrivalTimeNs() {
-        return logonArrivalTimeNs;
-    }
-
-    /// `System.nanoTime()` at which the client last emitted a `35=5 Logout`.
-    public long logoutSendTimeNs() {
-        return logoutSendTimeNs;
-    }
-
-    /// `System.nanoTime()` at which the client last received a `35=5 Logout`
-    /// echo from the venue.
-    public long logoutArrivalTimeNs() {
-        return logoutArrivalTimeNs;
-    }
-
-    /// Returns the `System.nanoTime()` at which the client sent the
-    /// `35=1 TestRequest` carrying the given `TestReqID`, or `null` if
-    /// none was emitted.
-    public @Nullable Long testRequestSendTimeNs(final String testReqId) {
-        return testRequestSendTimesNs.get(testReqId);
-    }
-
-    /// Returns the `System.nanoTime()` at which the venue's `35=0
-    /// Heartbeat` echoing the given `TestReqID` arrived, or `null` if
-    /// no such heartbeat has arrived yet.
-    public @Nullable Long testRequestArrivalTimeNs(final String testReqId) {
-        return testRequestArrivalTimesNs.get(testReqId);
-    }
-
-    /// Returns the most recent `35=0 Heartbeat` arrival `System.nanoTime()`,
-    /// or `null` if none has been observed.
-    public @Nullable Long lastHeartbeatArrivalNs() {
-        return heartbeatArrivalsNs.peekFirst();
-    }
-
-    /// Returns the number of `35=0 Heartbeat` messages observed since the
-    /// last {@link #clearLifecycleTaps()} call (bounded by the ring buffer).
-    public int heartbeatArrivalCount() {
-        return heartbeatArrivalsNs.size();
-    }
-
-    /// Resets all T-0072 session-lifecycle tap state. Call between
-    /// measurement iterations to ensure the next observed Logon /
-    /// Logout / Heartbeat / TestRequest writes fresh timestamps.
     public void clearLifecycleTaps() {
-        logonSendTimeNs = 0L;
-        logonArrivalTimeNs = 0L;
-        logoutSendTimeNs = 0L;
-        logoutArrivalTimeNs = 0L;
+        logonSendTimeNs = 0;
+        logonArrivalTimeNs = 0;
+        logoutSendTimeNs = 0;
+        logoutArrivalTimeNs = 0;
         testRequestSendTimesNs.clear();
         testRequestArrivalTimesNs.clear();
         heartbeatArrivalsNs.clear();
     }
 
-    /// Sends a `35=1 TestRequest` with the given `TestReqID`. The venue
-    /// is required to reply with a `35=0 Heartbeat` echoing the same
-    /// `TestReqID`; the round-trip is observable via
-    /// {@link #testRequestSendTimeNs(String)} /
-    /// {@link #testRequestArrivalTimeNs(String)}.
-    public void sendTestRequest(final String testReqId) {
-        quickfix.fix44.TestRequest tr =
-            new quickfix.fix44.TestRequest(new quickfix.field.TestReqID(testReqId));
+    public long arrivalTimeNs(final String clOrdId) {
+        Long v = arrivalTimesNs.get(clOrdId);
+        return v == null ? 0L : v;
+    }
+
+    public long firstFillArrivalNs(final String clOrdId) {
+        Long v = firstFillArrivalTimesNs.get(clOrdId);
+        return v == null ? 0L : v;
+    }
+
+    public long testRequestSendTimeNs(final String testReqId) {
+        Long v = testRequestSendTimesNs.get(testReqId);
+        return v == null ? 0L : v;
+    }
+
+    public long testRequestArrivalTimeNs(final String testReqId) {
+        Long v = testRequestArrivalTimesNs.get(testReqId);
+        return v == null ? 0L : v;
+    }
+
+    public long logonSendTimeNs() {
+        return logonSendTimeNs;
+    }
+
+    public long logonArrivalTimeNs() {
+        return logonArrivalTimeNs;
+    }
+
+    public long logoutSendTimeNs() {
+        return logoutSendTimeNs;
+    }
+
+    public long logoutArrivalTimeNs() {
+        return logoutArrivalTimeNs;
+    }
+
+    public int heartbeatArrivalCount() {
+        return heartbeatArrivalsNs.size();
+    }
+
+    public long lastHeartbeatArrivalNs() {
+        Long v = heartbeatArrivalsNs.peekLast();
+        return v == null ? 0L : v;
+    }
+
+    public String senderCompId() {
+        return senderCompId;
+    }
+
+    // --- Internal: reader + heartbeat loops ---
+
+    private void readerLoop() {
+        Socket s = socket;
+        if (s == null) {
+            return;
+        }
         try {
-            Session.sendToTarget(tr, sessionId);
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to send TestRequest", e);
+            InputStream in = s.getInputStream();
+            byte[] buffer = new byte[64 * 1024];
+            int filled = 0;
+            while (running && !Thread.currentThread().isInterrupted()) {
+                int read = in.read(buffer, filled, buffer.length - filled);
+                if (read < 0) {
+                    break;
+                }
+                filled += read;
+                int consumed = 0;
+                while (true) {
+                    int msgEnd = findMessageEnd(buffer, consumed, filled);
+                    if (msgEnd < 0) {
+                        break;
+                    }
+                    int msgLen = msgEnd - consumed;
+                    onMessage(buffer, consumed, msgLen);
+                    consumed = msgEnd;
+                }
+                if (consumed > 0) {
+                    System.arraycopy(buffer, consumed, buffer, 0, filled - consumed);
+                    filled -= consumed;
+                }
+                if (filled == buffer.length) {
+                    log.warn("Inbound buffer full without message terminator; resetting");
+                    filled = 0;
+                }
+            }
+        } catch (IOException e) {
+            if (running) {
+                log.warn("Reader loop terminated: {}", e.toString());
+            }
+        } catch (RuntimeException e) {
+            log.warn("Reader loop terminated unexpectedly: {}", e.toString());
         }
     }
 
-    /// Resolves the correlation ID from a message. Tries ClOrdID first,
-    /// then OrigClOrdID for cancel-related messages.
-    private @Nullable String resolveCorrelationId(final Message message) {
-        try {
-            if (message.isSetField(ClOrdID.FIELD)) {
-                return message.getString(ClOrdID.FIELD);
-            }
-        } catch (FieldNotFound ignored) {}
-        try {
-            if (message.isSetField(OrigClOrdID.FIELD)) {
-                return message.getString(OrigClOrdID.FIELD);
-            }
-        } catch (FieldNotFound ignored) {}
-        return null;
-    }
-
-    /// -------------------------------------------------------------------------
-    /// Multi-report collector
-    /// -------------------------------------------------------------------------
-
-    private static class MultiReportCollector {
-        final int expected;
-        final CopyOnWriteArrayList<Message> collected = new CopyOnWriteArrayList<>();
-        final CompletableFuture<List<Message>> future = new CompletableFuture<>();
-
-        MultiReportCollector(final int expectedArg) {
-            this.expected = expectedArg;
-        }
-
-        void add(final Message msg) {
-            collected.add(msg);
-            if (collected.size() >= expected) {
-                future.complete(new ArrayList<>(collected));
+    /// Locates the end (exclusive) of the next complete FIX message
+    /// starting at `from` within `buffer[from..to)`. A FIX message ends
+    /// immediately after the SOH following `10=NNN`.
+    private static int findMessageEnd(final byte[] buffer, final int from, final int to) {
+        for (int i = from; i + 7 <= to; i++) {
+            if (buffer[i] == SOH && i + 7 <= to
+                    && buffer[i + 1] == '1' && buffer[i + 2] == '0' && buffer[i + 3] == '=') {
+                for (int j = i + 4; j < to; j++) {
+                    if (buffer[j] == SOH) {
+                        return j + 1;
+                    }
+                }
+                return -1;
             }
         }
+        return -1;
     }
 
-    // -------------------------------------------------------------------------
-    // Static factory for building initiator SessionSettings
-    // -------------------------------------------------------------------------
-
-    /// Builds QFJ SessionSettings for a test initiator connecting to the given port
-    /// with `ResetOnLogon=Y`.
-    ///
-    /// @param port the acceptor port to connect to
-    /// @param senderCompId the test client's SenderCompID
-    /// @param targetCompId the market acceptor's TargetCompID
-    /// @return configured SessionSettings
-    public static SessionSettings buildInitiatorSettings(final int port, final String senderCompId,
-                                                          final String targetCompId) {
-        return buildInitiatorSettings(port, senderCompId, targetCompId, true);
-    }
-
-    /// Variant that lets a caller disable `ResetOnLogon` -- needed for the
-    /// drop-copy reconnect/resend scenario where the client must preserve
-    /// seqnums across a disconnect so the server (backed by `FileStore`)
-    /// can replay missed messages via standard FIX ResendRequest / GapFill.
-    ///
-    /// @param port the acceptor port to connect to
-    /// @param senderCompId the test client's SenderCompID
-    /// @param targetCompId the market acceptor's TargetCompID
-    /// @param resetOnLogon whether to reset sequence numbers on logon
-    /// @return configured SessionSettings
-    public static SessionSettings buildInitiatorSettings(final int port, final String senderCompId,
-                                                          final String targetCompId,
-                                                          final boolean resetOnLogon) {
+    private void onMessage(final byte[] bytes, final int offset, final int length) {
+        long arrivalNs = System.nanoTime();
+        FixView view;
         try {
-            SessionSettings settings = new SessionSettings();
+            view = new ArtioFixView(bytes, offset, length);
+        } catch (RuntimeException e) {
+            log.warn("Failed to decode inbound FIX message (len={}): {}", length, e.toString());
+            return;
+        }
+        String msgType = view.msgType();
+        if (msgType == null) {
+            return;
+        }
 
-            String resetFlag = resetOnLogon ? "Y" : "N";
-            quickfix.Dictionary defaults = new quickfix.Dictionary();
-            defaults.setString("ConnectionType", "initiator");
-            defaults.setString("HeartBtInt", "30");
-            defaults.setString("ReconnectInterval", "1");
-            defaults.setString("StartTime", "00:00:00");
-            defaults.setString("EndTime", "00:00:00");
-            defaults.setString("UseDataDictionary", "N");
-            defaults.setString("ResetOnLogon", resetFlag);
-            // T-0037: TCP_NODELAY explicitly on. QFJ default is `true`
-            // but make it explicit so loopback latency tests aren't at
-            // the mercy of version-default drift.
-            defaults.setString("SocketTcpNoDelay", "Y");
-            settings.set(defaults);
+        switch (msgType) {
+            case "A" -> {
+                logonArrivalTimeNs = arrivalNs;
+                logonLatch.countDown();
+            }
+            case "5" -> {
+                logoutArrivalTimeNs = arrivalNs;
+                logoutLatch.countDown();
+            }
+            case "0" -> {
+                recordHeartbeat(arrivalNs);
+                if (view.isSetField(FixTags.TEST_REQ_ID)) {
+                    testRequestArrivalTimesNs.putIfAbsent(view.getString(FixTags.TEST_REQ_ID), arrivalNs);
+                }
+            }
+            case "1" -> {
+                if (view.isSetField(FixTags.TEST_REQ_ID)) {
+                    HeartbeatEncoder hb = new HeartbeatEncoder();
+                    hb.testReqID(view.getString(FixTags.TEST_REQ_ID));
+                    try {
+                        sendInternal(hb);
+                    } catch (IOException e) {
+                        log.warn("Failed to reply to TestRequest: {}", e.toString());
+                    }
+                }
+            }
+            default -> {
+                // application message
+            }
+        }
 
-            SessionID sid = new SessionID("FIX.4.4", senderCompId, targetCompId);
-            quickfix.Dictionary sessionDict = new quickfix.Dictionary();
-            sessionDict.setString("ConnectionType", "initiator");
-            sessionDict.setString("SocketConnectHost", "localhost");
-            sessionDict.setString("SocketConnectPort", String.valueOf(port));
-            sessionDict.setString("HeartBtInt", "30");
-            sessionDict.setString("StartTime", "00:00:00");
-            sessionDict.setString("EndTime", "00:00:00");
-            sessionDict.setString("BeginString", "FIX.4.4");
-            sessionDict.setString("SenderCompID", senderCompId);
-            sessionDict.setString("TargetCompID", targetCompId);
-            sessionDict.setString("UseDataDictionary", "N");
-            sessionDict.setString("ResetOnLogon", resetFlag);
-            settings.set(sid, sessionDict);
+        captureInbound(view, arrivalNs);
+    }
 
-            return settings;
-        } catch (ConfigError e) {
-            throw new RuntimeException("Failed to build initiator settings", e);
+    private void captureInbound(final FixView view, final long nowNs) {
+        capturedMessages.add(view);
+        String msgType = view.msgType();
+        if (msgType == null) {
+            return;
+        }
+        if ("8".equals(msgType) || "9".equals(msgType)) {
+            if (view.isSetField(FixTags.CL_ORD_ID)) {
+                String clOrdId = view.getString(FixTags.CL_ORD_ID);
+                arrivalTimesNs.putIfAbsent(clOrdId, nowNs);
+                if ("8".equals(msgType) && view.isSetField(FixTags.EXEC_TYPE)
+                        && view.getChar(FixTags.EXEC_TYPE) == 'F') {
+                    firstFillArrivalTimesNs.putIfAbsent(clOrdId, nowNs);
+                }
+                LinkedBlockingQueue<FixView> queue =
+                        messageQueues.computeIfAbsent(clOrdId, k -> new LinkedBlockingQueue<>());
+                queue.offer(view);
+            }
+        }
+    }
+
+    private void recordHeartbeat(final long nowNs) {
+        heartbeatArrivalsNs.offer(nowNs);
+        while (heartbeatArrivalsNs.size() > HEARTBEAT_ARRIVAL_RING_SIZE) {
+            heartbeatArrivalsNs.pollFirst();
+        }
+    }
+
+    private void heartbeatLoop() {
+        long intervalNanos = (long) heartbeatIntervalSeconds * 1_000_000_000L;
+        while (running && !Thread.currentThread().isInterrupted()) {
+            LockSupport.parkNanos(intervalNanos);
+            if (!running) {
+                break;
+            }
+            try {
+                sendInternal(new HeartbeatEncoder());
+            } catch (IOException e) {
+                log.warn("Failed to send Heartbeat: {}", e.toString());
+                break;
+            }
         }
     }
 }

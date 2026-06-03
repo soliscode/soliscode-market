@@ -16,10 +16,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.LatencyTaps;
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
-import quickfix.fix44.NewOrderSingle;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -161,7 +161,7 @@ class MarketDataLatencyTopologyCIT extends TopologyCRelaySystemTest {
             BigDecimal price = (i % 2 == 0)
                     ? new BigDecimal("90.00")
                     : new BigDecimal("110.00");
-            NewOrderSingle nos = NewOrderSingleBuilder.create()
+            NewOrderSingleEncoder nos = ArtioNewOrderSingleBuilder.create()
                     .clOrdId("MD-PUSHC-" + i)
                     .symbol(SYMBOL).side(side)
                     .orderType('2').quantity(new BigDecimal("1"))
@@ -224,7 +224,7 @@ class MarketDataLatencyTopologyCIT extends TopologyCRelaySystemTest {
             }
             nextNs += intervalNs;
             char side = (i % 2 == 0) ? '1' : '2';
-            NewOrderSingle warm = NewOrderSingleBuilder.create()
+            NewOrderSingleEncoder warm = ArtioNewOrderSingleBuilder.create()
                     .clOrdId("MDC-WU-" + i).symbol(SYMBOL).side(side)
                     .orderType('2').quantity(new BigDecimal("1"))
                     .price(new BigDecimal("100.00"))

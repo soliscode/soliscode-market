@@ -19,11 +19,9 @@ import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.SessionRegistry;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
-import quickfix.field.ExecType;
-import quickfix.field.OrdStatus;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -119,10 +117,10 @@ class AdminEventLatencyTopologyBIT extends com.soliscode.market.test.Incremental
                     .withInstrumentId(AAPL_INSTRUMENT_ID)
                     .withCorrelationId(i),
                 "test");
-            orderEntryClient.send(NewOrderSingleBuilder.create()
+            orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("90").build());
-            Message er = orderEntryClient.awaitExecReport(clOrdId, ORDER_TIMEOUT);
+            FixView er = orderEntryClient.awaitExecReport(clOrdId, ORDER_TIMEOUT);
             assertExecTypeRejected(er, i, "HALT");
             Long arrivalNs = orderEntryClient.arrivalTimeNs(clOrdId);
             assertThat(arrivalNs).as("rejection arrival (iter %d)", i).isNotNull();
@@ -159,10 +157,10 @@ class AdminEventLatencyTopologyBIT extends com.soliscode.market.test.Incremental
                     .withInstrumentId(AAPL_INSTRUMENT_ID)
                     .withCorrelationId(i),
                 "test");
-            orderEntryClient.send(NewOrderSingleBuilder.create()
+            orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("90").build());
-            Message er = orderEntryClient.awaitExecReport(clOrdId, ORDER_TIMEOUT);
+            FixView er = orderEntryClient.awaitExecReport(clOrdId, ORDER_TIMEOUT);
             assertExecTypeRejected(er, i, "SUSPEND");
             Long arrivalNs = orderEntryClient.arrivalTimeNs(clOrdId);
             assertThat(arrivalNs).as("rejection arrival (iter %d)", i).isNotNull();
@@ -206,7 +204,7 @@ class AdminEventLatencyTopologyBIT extends com.soliscode.market.test.Incremental
             String[] restingIds = new String[KILL_SWITCH_N_ORDERS];
             for (int j = 0; j < KILL_SWITCH_N_ORDERS; j++) {
                 restingIds[j] = "ks-rest-" + i + "-" + j + "-" + UUID.randomUUID();
-                orderEntryClient.send(NewOrderSingleBuilder.create()
+                orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(restingIds[j]).symbol("AAPL").side('1').orderType('2')
                     .quantity("10").price(String.valueOf(50 + (j % 20)))
                     .build());
@@ -220,10 +218,10 @@ class AdminEventLatencyTopologyBIT extends com.soliscode.market.test.Incremental
             // The block decision is observable to PreTradeValidator the
             // moment the registry write completes. Verify by submitting
             // a probe new order and awaiting the rejection.
-            orderEntryClient.send(NewOrderSingleBuilder.create()
+            orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(probeId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("90").build());
-            Message er = orderEntryClient.awaitExecReport(probeId, ORDER_TIMEOUT);
+            FixView er = orderEntryClient.awaitExecReport(probeId, ORDER_TIMEOUT);
             assertExecTypeRejected(er, i, "KILL_SWITCH");
             Long arrivalNs = orderEntryClient.arrivalTimeNs(probeId);
             assertThat(arrivalNs).as("kill-switch rejection arrival (iter %d)", i)
@@ -253,10 +251,10 @@ class AdminEventLatencyTopologyBIT extends com.soliscode.market.test.Incremental
             String clOrdId = "phase-rej-" + i + "-" + UUID.randomUUID();
             long t0 = System.nanoTime();
             marketStateManager.close();
-            orderEntryClient.send(NewOrderSingleBuilder.create()
+            orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side('1').orderType('2')
                 .quantity("100").price("90").build());
-            Message er = orderEntryClient.awaitExecReport(clOrdId, ORDER_TIMEOUT);
+            FixView er = orderEntryClient.awaitExecReport(clOrdId, ORDER_TIMEOUT);
             assertExecTypeRejected(er, i, "PHASE_CHANGE");
             Long arrivalNs = orderEntryClient.arrivalTimeNs(clOrdId);
             assertThat(arrivalNs).as("phase-change rejection arrival (iter %d)", i)
@@ -273,20 +271,17 @@ class AdminEventLatencyTopologyBIT extends com.soliscode.market.test.Incremental
             .isLessThan(PHASE_CHANGE_P99_DEV_SLO_MS);
     }
 
-    private static void assertExecTypeRejected(final Message msg, final int iter, final String label) {
-        try {
-            char execType = msg.getChar(ExecType.FIELD);
-            char ordStatus = msg.getChar(OrdStatus.FIELD);
+    private static void assertExecTypeRejected(final FixView msg, final int iter, final String label) {
+
+            char execType = msg.getChar(FixTags.EXEC_TYPE);
+            char ordStatus = msg.getChar(FixTags.ORD_STATUS);
             assertThat(execType)
                 .as("%s iter %d ExecType expected REJECTED ('8')", label, iter)
                 .isEqualTo('8');
             assertThat(ordStatus)
                 .as("%s iter %d OrdStatus expected REJECTED ('8')", label, iter)
                 .isEqualTo('8');
-        } catch (quickfix.FieldNotFound e) {
-            throw new AssertionError(label + " iter " + iter
-                + " — ExecType/OrdStatus missing in: " + msg, e);
-        }
+
     }
 
     private static double percentile(final long[] samplesNs, final double p) {

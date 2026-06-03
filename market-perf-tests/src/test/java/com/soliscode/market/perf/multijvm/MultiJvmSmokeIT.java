@@ -5,9 +5,8 @@ import java.time.Duration;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -25,7 +24,7 @@ class MultiJvmSmokeIT extends TopologyBMultiJvmPerfBase {
     @Test
     void roundTrip_throughCrossProcessChronicleMatchingChannel() throws Exception {
         String clOrdId = "smoke-" + System.nanoTime();
-        orderEntryClient.send(NewOrderSingleBuilder.create()
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
             .clOrdId(clOrdId)
             .symbol("AAPL")
             .side('1')
@@ -33,7 +32,7 @@ class MultiJvmSmokeIT extends TopologyBMultiJvmPerfBase {
             .quantity("100")
             .price("100")
             .build());
-        Message exec = orderEntryClient.awaitExecReport(clOrdId, EXEC_TIMEOUT);
+        FixView exec = orderEntryClient.awaitExecReport(clOrdId, EXEC_TIMEOUT);
         assertThat(exec).isNotNull();
     }
 }

@@ -10,12 +10,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
 import com.soliscode.market.test.IncrementalTopologyASystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
-
-import quickfix.Message;
-import quickfix.fix44.NewOrderSingle;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -64,17 +64,14 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
         marketDataClient.awaitSnapshot("AAPL", AWAIT);
 
         submitBookChange();
-        Message xPhaseA = marketDataClient.awaitIncremental("AAPL", AWAIT);
+        FixView xPhaseA = marketDataClient.awaitIncremental("AAPL", AWAIT);
         assertThat(xPhaseA).as("Phase A: base client should receive 35=X "
                 + "after subscribe + one book-change order").isNotNull();
         log.info("REPRO PhaseA: base received 35=X");
 
         // ---- Phase B: transient sub2 subscribe, one event, both receive ----
         int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
-        MarketDataTestClient sub2 = new MarketDataTestClient(
-                MarketDataTestClient.buildInitiatorSettings(
-                        mdPort, "MDICLIENT2", "IMARKET", /*relaxedFieldValidation=*/true),
-                "MDICLIENT2", "IMARKET");
+        MarketDataTestClient sub2 = new MarketDataTestClient("localhost", mdPort, "MDICLIENT2", "IMARKET");
         sub2.start();
         try {
             sub2.subscribeIncremental("AAPL");
@@ -84,8 +81,8 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
             sub2.clearCaptured();
 
             submitBookChange();
-            Message xPhaseBSub2 = sub2.awaitIncremental("AAPL", AWAIT);
-            Message xPhaseBBase = marketDataClient.awaitIncremental("AAPL", AWAIT);
+            FixView xPhaseBSub2 = sub2.awaitIncremental("AAPL", AWAIT);
+            FixView xPhaseBBase = marketDataClient.awaitIncremental("AAPL", AWAIT);
             assertThat(xPhaseBSub2).as("Phase B: sub2 should receive 35=X")
                     .isNotNull();
             assertThat(xPhaseBBase).as("Phase B: base should still receive 35=X "
@@ -102,7 +99,7 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
         marketDataClient.clearCaptured();
 
         submitBookChange();
-        Message xPhaseC = marketDataClient.awaitIncremental("AAPL", AWAIT);
+        FixView xPhaseC = marketDataClient.awaitIncremental("AAPL", AWAIT);
         assertThat(xPhaseC).as("Phase C: after transient sub2 stop()d, base "
                 + "client should STILL receive 35=X for new book changes. "
                 + "If this assertion fails, the venue's substrate routing "
@@ -182,16 +179,12 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
     /// `RptSeq` seen.
     private long collectMaxRptSeq(final String symbol) {
         long max = 0;
-        for (Message m : drainCapturedIncrementals(symbol)) {
-            try {
-                if (m.isSetField(quickfix.field.RptSeq.FIELD)) {
-                    long r = m.getInt(quickfix.field.RptSeq.FIELD);
-                    if (r > max) {
-                        max = r;
-                    }
+        for (FixView m : drainCapturedIncrementals(symbol)) {
+            if (m.isSetField(FixTags.RPT_SEQ)) {
+                long r = m.getInt(FixTags.RPT_SEQ);
+                if (r > max) {
+                    max = r;
                 }
-            } catch (quickfix.FieldNotFound ignored) {
-                // skip
             }
         }
         return max;
@@ -200,27 +193,23 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
     private long collectMinRptSeq(final String symbol) {
         long min = Long.MAX_VALUE;
         boolean seen = false;
-        for (Message m : drainCapturedIncrementals(symbol)) {
-            try {
-                if (m.isSetField(quickfix.field.RptSeq.FIELD)) {
-                    long r = m.getInt(quickfix.field.RptSeq.FIELD);
-                    if (r < min) {
-                        min = r;
-                    }
-                    seen = true;
+        for (FixView m : drainCapturedIncrementals(symbol)) {
+            if (m.isSetField(FixTags.RPT_SEQ)) {
+                long r = m.getInt(FixTags.RPT_SEQ);
+                if (r < min) {
+                    min = r;
                 }
-            } catch (quickfix.FieldNotFound ignored) {
-                // skip
+                seen = true;
             }
         }
         return seen ? min : 0;
     }
 
-    private java.util.List<Message> drainCapturedIncrementals(final String symbol) {
-        java.util.List<Message> out = new java.util.ArrayList<>();
+    private java.util.List<FixView> drainCapturedIncrementals(final String symbol) {
+        java.util.List<FixView> out = new java.util.ArrayList<>();
         while (true) {
             try {
-                Message m = marketDataClient.awaitIncremental(symbol,
+                FixView m = marketDataClient.awaitIncremental(symbol,
                         Duration.ofMillis(50));
                 out.add(m);
             } catch (AssertionError noMore) {
@@ -238,10 +227,7 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
         int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
 
         // ---- Phase 1: simulate aaMultiInstrument ----
-        MarketDataTestClient n2 = new MarketDataTestClient(
-                MarketDataTestClient.buildInitiatorSettings(
-                        mdPort, "MDICLIENT2", "IMARKET", /*relaxedFieldValidation=*/true),
-                "MDICLIENT2", "IMARKET");
+        MarketDataTestClient n2 = new MarketDataTestClient("localhost", mdPort, "MDICLIENT2", "IMARKET");
         n2.start();
         try {
             n2.subscribeIncremental("AAPL");
@@ -267,18 +253,9 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
         LockSupport.parkNanos(Duration.ofMillis(800).toNanos());
 
         // ---- Phase 2: simulate abSubscriberCount (reuses MDICLIENT2) ----
-        MarketDataTestClient sub1 = new MarketDataTestClient(
-                MarketDataTestClient.buildInitiatorSettings(
-                        mdPort, "MDICLIENT2", "IMARKET", /*relaxedFieldValidation=*/true),
-                "MDICLIENT2", "IMARKET");
-        MarketDataTestClient sub2 = new MarketDataTestClient(
-                MarketDataTestClient.buildInitiatorSettings(
-                        mdPort, "MDICLIENT3", "IMARKET", /*relaxedFieldValidation=*/true),
-                "MDICLIENT3", "IMARKET");
-        MarketDataTestClient sub3 = new MarketDataTestClient(
-                MarketDataTestClient.buildInitiatorSettings(
-                        mdPort, "MDICLIENT4", "IMARKET", /*relaxedFieldValidation=*/true),
-                "MDICLIENT4", "IMARKET");
+        MarketDataTestClient sub1 = new MarketDataTestClient("localhost", mdPort, "MDICLIENT2", "IMARKET");
+        MarketDataTestClient sub2 = new MarketDataTestClient("localhost", mdPort, "MDICLIENT3", "IMARKET");
+        MarketDataTestClient sub3 = new MarketDataTestClient("localhost", mdPort, "MDICLIENT4", "IMARKET");
         sub1.start();
         sub2.start();
         sub3.start();
@@ -315,7 +292,7 @@ class MdLifecycleReproducerIT extends IncrementalTopologyASystemTest {
         BigDecimal price = (orderClOrdIdCounter % 2 == 0)
                 ? new BigDecimal("90.00")
                 : new BigDecimal("110.00");
-        NewOrderSingle nos = NewOrderSingleBuilder.create()
+        NewOrderSingleEncoder nos = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId).symbol("AAPL").side(side)
                 .orderType('2').quantity(new BigDecimal("1"))
                 .price(price)

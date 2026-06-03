@@ -178,16 +178,12 @@ public abstract class TopologyBSystemTest {
             // colliding keys across contexts cause every TopologyA-base class
             // that runs after this one to fail with `SessionNotFound` once a
             // TopologyB context closes and evicts the shared entries.
-            orderEntryClient = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(
-                            oePort, "TBCLIENT1", "TBMARKET"),
-                    "TBCLIENT1", "TBMARKET");
+            orderEntryClient = new FixTestClient("localhost",
+                            oePort, "TBCLIENT1", "TBMARKET");
             orderEntryClient.start();
 
-            marketDataClient = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(
-                            mdPort, "TBMDCLIENT1", "TBMARKET"),
-                    "TBMDCLIENT1", "TBMARKET");
+            marketDataClient = new MarketDataTestClient("localhost",
+                            mdPort, "TBMDCLIENT1", "TBMARKET");
             marketDataClient.start();
 
             // T-0131 — Artio siblings of the two QFJ clients. CompIDs
@@ -275,11 +271,8 @@ public abstract class TopologyBSystemTest {
     /// @return a started FixTestClient
     protected FixTestClient additionalOrderEntryClient(
             final String senderCompId) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(
-                        SharedPorts.OE_PORT, senderCompId,
-                        "TBMARKET"),
-                senderCompId, "TBMARKET");
+        FixTestClient client = new FixTestClient("localhost",
+                        SharedPorts.OE_PORT, senderCompId, "TBMARKET");
         client.start();
         return client;
     }
@@ -334,33 +327,6 @@ public abstract class TopologyBSystemTest {
                 return;
             }
         }
-    }
-
-    /// Creates a drop-copy client that connects to the dedicated DC
-    /// port.
-    ///
-    /// @param senderCompId the SenderCompID for the drop-copy client
-    /// @return a started FixTestClient connected to the drop-copy
-    ///     port
-    protected FixTestClient dropCopyClient(final String senderCompId) {
-        return dropCopyClient(senderCompId, true);
-    }
-
-    /// Overload that lets callers disable `ResetOnLogon`.
-    ///
-    /// @param senderCompId the SenderCompID for the drop-copy client
-    /// @param resetOnLogon whether to reset sequence numbers on logon
-    /// @return a started FixTestClient connected to the drop-copy
-    ///     port
-    protected FixTestClient dropCopyClient(
-            final String senderCompId, final boolean resetOnLogon) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(
-                        SharedPorts.DC_PORT, senderCompId,
-                        "TBMARKET", resetOnLogon),
-                senderCompId, "TBMARKET");
-        client.start();
-        return client;
     }
 
     /// Finds a free port by binding a server socket to port 0 and

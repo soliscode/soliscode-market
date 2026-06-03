@@ -9,9 +9,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
 import com.soliscode.market.containertests.ContainerTestBase;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
@@ -44,7 +44,7 @@ class HappyPathContainerTest extends ContainerTestBase {
         String sellId = UUID.randomUUID().toString().substring(0, 8);
 
         // Resting buy 100@100
-        Message buy = NewOrderSingleBuilder.create()
+        NewOrderSingleEncoder buy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol(SYMBOL)
                 .side('1')
@@ -58,7 +58,7 @@ class HappyPathContainerTest extends ContainerTestBase {
         orderEntryClient.awaitExecReportWithType(buyId, '0', TEST_TIMEOUT);
 
         // Aggressor sell 100@100 — crosses with resting buy
-        Message sell = NewOrderSingleBuilder.create()
+        NewOrderSingleEncoder sell = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol(SYMBOL)
                 .side('2')
@@ -69,8 +69,8 @@ class HappyPathContainerTest extends ContainerTestBase {
         orderEntryClient.send(sell);
 
         // Both sides receive fill (ExecType=F)
-        Message buyFill = orderEntryClient.awaitExecReportWithType(buyId, 'F', TEST_TIMEOUT);
-        Message sellFill = orderEntryClient.awaitExecReportWithType(sellId, 'F', TEST_TIMEOUT);
+        FixView buyFill = orderEntryClient.awaitExecReportWithType(buyId, 'F', TEST_TIMEOUT);
+        FixView sellFill = orderEntryClient.awaitExecReportWithType(sellId, 'F', TEST_TIMEOUT);
 
         assertThat(buyFill).isFill()
                 .hasCumQty(new BigDecimal("100"))
@@ -85,7 +85,7 @@ class HappyPathContainerTest extends ContainerTestBase {
                 .hasFillQty(new BigDecimal("100"));
 
         // Book is empty after the cross — relay delivers an empty snapshot
-        Message snapshot = marketDataClient.awaitSnapshotWith(SYMBOL, 0, 0, TEST_TIMEOUT);
+        FixView snapshot = marketDataClient.awaitSnapshotWith(SYMBOL, 0, 0, TEST_TIMEOUT);
         assertThatSnapshot(snapshot).hasEmptyBook();
     }
 }

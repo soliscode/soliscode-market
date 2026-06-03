@@ -1,11 +1,11 @@
 package com.soliscode.market.session;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -20,27 +20,15 @@ import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
+import com.soliscode.market.session.artiogen.builder.OrderCancelRequestEncoder;
 
-import quickfix.Message;
-import quickfix.field.ClOrdID;
-import quickfix.field.HandlInst;
-import quickfix.field.MsgType;
-import quickfix.field.OrdType;
-import quickfix.field.OrderQty;
-import quickfix.field.OrigClOrdID;
-import quickfix.field.Price;
-import quickfix.field.Side;
-import quickfix.field.StopPx;
-import quickfix.field.Symbol;
-import quickfix.field.TimeInForce;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Mirror of [FIXTranslatorNewOrderTest] exercising [ArtioFixTranslator].
-/// Same scenarios, same fixtures (QFJ message builders), only the
-/// translator's underlying decoder changes — verifies the Artio-side
-/// translator produces identical [MatchingCommand]s + rejection
-/// outcomes for the same FIX bytes.
+/// Mirror of `FIXTranslatorNewOrderTest` exercising [ArtioFixTranslator] —
+/// Artio-native message construction (T-0131 closure, zero-QFJ).
 @Tag("unit")
 class ArtioFixTranslatorNewOrderTest {
 
@@ -98,11 +86,15 @@ class ArtioFixTranslatorNewOrderTest {
         rejections = new ArrayList<>();
     }
 
-    @Test
-    void translateNewOrder_happyPath_returnsMatchingCommand() throws Exception {
-        Message nos = buildNos("C-001", "AAPL", 1 /*Buy*/, 2 /*Limit*/, 100.0, 10.0);
+    private ArtioOutboundTestSupport.EncodedFrame encode(final Encoder enc) {
+        return ArtioOutboundTestSupport.encode(enc);
+    }
 
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(nos);
+    @Test
+    void translateNewOrder_happyPath_returnsMatchingCommand() {
+        NewOrderSingleEncoder nos = buildNos("C-001", "AAPL", '1', '2', 100L, "10");
+
+        ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
         MatchingCommand cmd = Objects.requireNonNull(translator.translateNewOrder(
                 f.buffer(), f.offset(), f.length(),
                 1, 1L, 0, "CLIENT1", 0, null, rejectCallback()));
@@ -114,10 +106,10 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_unknownSymbol_rejectsOrder() throws Exception {
-        Message nos = buildNos("C-002", "ZZZZ", 1, 2, 100.0, 10.0);
+    void translateNewOrder_unknownSymbol_rejectsOrder() {
+        NewOrderSingleEncoder nos = buildNos("C-002", "ZZZZ", '1', '2', 100L, "10");
 
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(nos);
+        ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
         MatchingCommand cmd = translator.translateNewOrder(
                 f.buffer(), f.offset(), f.length(),
                 1, 2L, 0, "CLIENT1", 0, null, rejectCallback());
@@ -128,11 +120,11 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_handlInstNotOne_rejectsOrder() throws Exception {
-        Message nos = buildNos("C-003", "AAPL", 1, 2, 100.0, 10.0);
-        nos.setInt(HandlInst.FIELD, 2);
+    void translateNewOrder_handlInstNotOne_rejectsOrder() {
+        NewOrderSingleEncoder nos = buildNos("C-003", "AAPL", '1', '2', 100L, "10");
+        nos.handlInst('2');
 
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(nos);
+        ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
         MatchingCommand cmd = translator.translateNewOrder(
                 f.buffer(), f.offset(), f.length(),
                 1, 3L, 0, "CLIENT1", 0, null, rejectCallback());
@@ -143,11 +135,11 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_stopIoc_rejectsOrder() throws Exception {
-        Message nos = buildNosWithTif("C-004", "AAPL", 1, 3, 3, 0.0, 10.0);
-        nos.setDecimal(StopPx.FIELD, new BigDecimal("9.5"));
+    void translateNewOrder_stopIoc_rejectsOrder() {
+        NewOrderSingleEncoder nos = buildNosWithTif("C-004", "AAPL", '1', '3', '3', 0L, "10");
+        nos.stopPx(95L, 1);
 
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(nos);
+        ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
         MatchingCommand cmd = translator.translateNewOrder(
                 f.buffer(), f.offset(), f.length(),
                 1, 4L, 0, "CLIENT1", 0, null, rejectCallback());
@@ -158,11 +150,11 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_stopFok_rejectsOrder() throws Exception {
-        Message nos = buildNosWithTif("C-005", "AAPL", 1, 3, 4, 0.0, 10.0);
-        nos.setDecimal(StopPx.FIELD, new BigDecimal("9.5"));
+    void translateNewOrder_stopFok_rejectsOrder() {
+        NewOrderSingleEncoder nos = buildNosWithTif("C-005", "AAPL", '1', '3', '4', 0L, "10");
+        nos.stopPx(95L, 1);
 
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(nos);
+        ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
         MatchingCommand cmd = translator.translateNewOrder(
                 f.buffer(), f.offset(), f.length(),
                 1, 5L, 0, "CLIENT1", 0, null, rejectCallback());
@@ -172,15 +164,15 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_duplicateClOrdId_rejectsOrder() throws Exception {
-        Message nos1 = buildNos("C-006", "AAPL", 1, 2, 100.0, 10.0);
-        ArtioFixTranslatorTestSupport.Frame f1 = ArtioFixTranslatorTestSupport.toBuffer(nos1);
+    void translateNewOrder_duplicateClOrdId_rejectsOrder() {
+        NewOrderSingleEncoder nos1 = buildNos("C-006", "AAPL", '1', '2', 100L, "10");
+        ArtioOutboundTestSupport.EncodedFrame f1 = encode(nos1);
         translator.translateNewOrder(f1.buffer(), f1.offset(), f1.length(),
                 1, 6L, 0, "CLIENT1", 0, null, rejectCallback());
         rejections.clear();
 
-        Message nos2 = buildNos("C-006", "AAPL", 1, 2, 50.0, 10.0);
-        ArtioFixTranslatorTestSupport.Frame f2 = ArtioFixTranslatorTestSupport.toBuffer(nos2);
+        NewOrderSingleEncoder nos2 = buildNos("C-006", "AAPL", '1', '2', 50L, "10");
+        ArtioOutboundTestSupport.EncodedFrame f2 = encode(nos2);
         MatchingCommand cmd = translator.translateNewOrder(
                 f2.buffer(), f2.offset(), f2.length(),
                 1, 7L, 0, "CLIENT1", 0, null, rejectCallback());
@@ -191,10 +183,10 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_sellSide_setsDomainSideToOne() throws Exception {
-        Message nos = buildNos("C-007", "AAPL", 2, 2, 100.0, 10.0);
+    void translateNewOrder_sellSide_setsDomainSideToOne() {
+        NewOrderSingleEncoder nos = buildNos("C-007", "AAPL", '2', '2', 100L, "10");
 
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(nos);
+        ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
         MatchingCommand cmd = Objects.requireNonNull(translator.translateNewOrder(
                 f.buffer(), f.offset(), f.length(),
                 1, 8L, 0, "CLIENT1", 0, null, rejectCallback()));
@@ -203,10 +195,10 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateNewOrder_marketOrder_returnsCommand() throws Exception {
-        Message nos = buildNos("C-008", "AAPL", 1, 1, 0.0, 10.0);
+    void translateNewOrder_marketOrder_returnsCommand() {
+        NewOrderSingleEncoder nos = buildNos("C-008", "AAPL", '1', '1', 100L, null);
 
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(nos);
+        ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
         MatchingCommand cmd = translator.translateNewOrder(
                 f.buffer(), f.offset(), f.length(),
                 1, 9L, 0, "CLIENT1", 0, null, rejectCallback());
@@ -215,10 +207,10 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateCancel_unknownOrigClOrdId_rejectsCancel() throws Exception {
-        Message ocr = buildCancel("C-001", "C-UNKNOWN", "AAPL");
+    void translateCancel_unknownOrigClOrdId_rejectsCancel() {
+        OrderCancelRequestEncoder ocr = buildCancel("C-001", "C-UNKNOWN", "AAPL");
 
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(ocr);
+        ArtioOutboundTestSupport.EncodedFrame f = encode(ocr);
         MatchingCommand cmd = translator.translateCancel(
                 f.buffer(), f.offset(), f.length(), 1, rejectCallback());
 
@@ -228,11 +220,11 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateCancel_symbolMismatch_rejectsCancel() throws Exception {
+    void translateCancel_symbolMismatch_rejectsCancel() {
         seedOrder(10L, "C-010", "AAPL", 100L);
 
-        Message ocr = buildCancel("C-010-CANCEL", "C-010", "MSFT");
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(ocr);
+        OrderCancelRequestEncoder ocr = buildCancel("C-010-CANCEL", "C-010", "MSFT");
+        ArtioOutboundTestSupport.EncodedFrame f = encode(ocr);
         MatchingCommand cmd = translator.translateCancel(
                 f.buffer(), f.offset(), f.length(), 1, rejectCallback());
 
@@ -241,11 +233,11 @@ class ArtioFixTranslatorNewOrderTest {
     }
 
     @Test
-    void translateCancel_validCancel_returnsCommand() throws Exception {
+    void translateCancel_validCancel_returnsCommand() {
         seedOrder(11L, "C-011", "AAPL", 100L);
 
-        Message ocr = buildCancel("C-011-CANCEL", "C-011", "AAPL");
-        ArtioFixTranslatorTestSupport.Frame f = ArtioFixTranslatorTestSupport.toBuffer(ocr);
+        OrderCancelRequestEncoder ocr = buildCancel("C-011-CANCEL", "C-011", "AAPL");
+        ArtioOutboundTestSupport.EncodedFrame f = encode(ocr);
         MatchingCommand cmd = Objects.requireNonNull(translator.translateCancel(
                 f.buffer(), f.offset(), f.length(), 1, rejectCallback()));
 
@@ -270,37 +262,47 @@ class ArtioFixTranslatorNewOrderTest {
         };
     }
 
-    private static Message buildNos(final String clOrdId, final String symbol, final int side,
-                                     final int ordType, final double qty, final double price) throws Exception {
-        return buildNosWithTif(clOrdId, symbol, side, ordType, 0, qty, price);
+    private static NewOrderSingleEncoder buildNos(final String clOrdId, final String symbol,
+                                                   final char side, final char ordType,
+                                                   final long qty, final @Nullable String price) {
+        return buildNosWithTif(clOrdId, symbol, side, ordType, '\0', qty, price);
     }
 
-    private static Message buildNosWithTif(final String clOrdId, final String symbol, final int side,
-                                            final int ordType, final int tif, final double qty,
-                                            final double price) throws Exception {
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "D");
-        msg.setString(ClOrdID.FIELD, clOrdId);
-        msg.setString(Symbol.FIELD, symbol);
-        msg.setInt(Side.FIELD, side);
-        msg.setInt(OrdType.FIELD, ordType);
-        msg.setInt(TimeInForce.FIELD, tif);
-        msg.setDouble(OrderQty.FIELD, qty);
-        if (price > 0) {
-            msg.setDecimal(Price.FIELD, new BigDecimal(price));
+    private static NewOrderSingleEncoder buildNosWithTif(final String clOrdId, final String symbol,
+                                                          final char side, final char ordType,
+                                                          final char tif, final long qty,
+                                                          final @Nullable String price) {
+        NewOrderSingleEncoder enc = new NewOrderSingleEncoder();
+        enc.clOrdID(clOrdId);
+        enc.handlInst('1');
+        enc.instrument().symbol(symbol);
+        enc.side(side);
+        enc.ordType(ordType);
+        if (tif != '\0') {
+            enc.timeInForce(tif);
         }
-        return msg;
+        if (qty > 0) {
+            enc.orderQtyData().orderQty(qty, 0);
+        }
+        if (price != null) {
+            enc.price(Long.parseLong(price), 0);
+        }
+        // TransactTime is required by the strict encoder; the translator
+        // under test reads it via OtfParser but the field's presence is
+        // what matters, not the value.
+        enc.transactTime("20260101-00:00:00.000".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        return enc;
     }
 
-    private static Message buildCancel(final String clOrdId, final String origClOrdId, final String symbol)
-            throws Exception {
-        Message msg = new Message();
-        msg.getHeader().setString(MsgType.FIELD, "F");
-        msg.setString(ClOrdID.FIELD, clOrdId);
-        msg.setString(OrigClOrdID.FIELD, origClOrdId);
-        msg.setString(Symbol.FIELD, symbol);
-        msg.setInt(Side.FIELD, 1);
-        return msg;
+    private static OrderCancelRequestEncoder buildCancel(final String clOrdId, final String origClOrdId,
+                                                          final String symbol) {
+        OrderCancelRequestEncoder enc = new OrderCancelRequestEncoder();
+        enc.clOrdID(clOrdId);
+        enc.origClOrdID(origClOrdId);
+        enc.instrument().symbol(symbol);
+        enc.side('1');
+        enc.transactTime("20260101-00:00:00.000".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        return enc;
     }
 
     private void seedOrder(final long orderId, final String clOrdId, final String symbol, final long qty) {

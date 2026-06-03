@@ -21,8 +21,6 @@ import org.testcontainers.utility.MountableFile;
 import com.soliscode.market.test.fix.FixTestClient;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
 
-import quickfix.SessionSettings;
-
 /// Abstract JUnit 5 base class for Phase 1 Topology C container tests.
 ///
 /// Manages the two-container topology (matching-primary + relay), a shared
@@ -122,15 +120,13 @@ public abstract class ContainerTestBase {
 
     static void initFixClients() {
         int oePort = primaryContainer.getMappedPort(OE_PORT);
-        SessionSettings oeSettings = FixTestClient.buildInitiatorSettings(
-                oePort, "TEST-OE", "MARKET");
-        orderEntryClient = new FixTestClient(oeSettings, "TEST-OE", "MARKET");
+        String host = primaryContainer.getHost();
+        orderEntryClient = new FixTestClient(host, oePort, "TEST-OE", "MARKET");
         orderEntryClient.start();
 
         int mdPort = relayContainer.getMappedPort(MD_PORT);
-        SessionSettings mdSettings = MarketDataTestClient.buildInitiatorSettings(
-                mdPort, "TEST-MD", "MARKET-MD");
-        marketDataClient = new MarketDataTestClient(mdSettings, "TEST-MD", "MARKET-MD");
+        String mdHost = relayContainer.getHost();
+        marketDataClient = new MarketDataTestClient(mdHost, mdPort, "TEST-MD", "MARKET-MD");
         marketDataClient.start();
     }
 

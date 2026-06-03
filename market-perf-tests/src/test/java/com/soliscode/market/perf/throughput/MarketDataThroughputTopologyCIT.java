@@ -12,11 +12,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.marketdata.fixmd.MdArtioFixWriter;
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
 import com.soliscode.market.test.TopologyCRelaySystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
 
-import quickfix.fix44.NewOrderSingle;
 
 /// T-0126 sub-scope A — Topology C (Aeron-relay) sustained-throughput
 /// measurement. Sibling to `MarketDataThroughputTopologyBRelayIT`
@@ -122,7 +122,7 @@ class MarketDataThroughputTopologyCIT extends TopologyCRelaySystemTest {
             final BigDecimal price = (ordersSent % 2 == 0)
                     ? new BigDecimal("90.00")
                     : new BigDecimal("110.00");
-            final NewOrderSingle nos = NewOrderSingleBuilder.create()
+            final NewOrderSingleEncoder nos = ArtioNewOrderSingleBuilder.create()
                     .clOrdId(lastClOrdId)
                     .symbol(SYMBOL).side(side)
                     .orderType('2').quantity(new BigDecimal("1"))
@@ -177,10 +177,7 @@ class MarketDataThroughputTopologyCIT extends TopologyCRelaySystemTest {
         for (int i = 1; i < count; i++) {
             final String senderCompId = "CMDCLIENT" + (i + 1);
             final MarketDataTestClient extra = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(
-                            mdPort, senderCompId, "CMARKET",
-                            /*relaxedFieldValidation=*/ true),
-                    senderCompId, "CMARKET");
+                    "localhost", mdPort, senderCompId, "CMARKET");
             extra.start();
             extra.subscribeIncremental(SYMBOL);
             extra.awaitSnapshot(SYMBOL, Duration.ofSeconds(5));

@@ -108,14 +108,10 @@ public abstract class OtrRejectTopologyASystemTest {
             int oePort = env.getRequiredProperty("market.order-entry.port", Integer.class);
             int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
 
-            orderEntryClient = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(oePort, "OTRCLIENT1", "OTRMARKET"),
-                    "OTRCLIENT1", "OTRMARKET");
+            orderEntryClient = new FixTestClient("localhost", oePort, "OTRCLIENT1", "OTRMARKET");
             orderEntryClient.start();
 
-            marketDataClient = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(mdPort, "MDOTRCLIENT1", "OTRMARKET"),
-                    "MDOTRCLIENT1", "OTRMARKET");
+            marketDataClient = new MarketDataTestClient("localhost", mdPort, "MDOTRCLIENT1", "OTRMARKET");
             marketDataClient.start();
 
             ArtioFixTestClient artioOe = new ArtioFixTestClient(
@@ -170,9 +166,7 @@ public abstract class OtrRejectTopologyASystemTest {
     /// @param senderCompId the SenderCompID for the new client
     /// @return a started FixTestClient
     protected FixTestClient additionalOrderEntryClient(final String senderCompId) {
-        FixTestClient client = new FixTestClient(
-                FixTestClient.buildInitiatorSettings(SharedPorts.oePort(), senderCompId, "OTRMARKET"),
-                senderCompId, "OTRMARKET");
+        FixTestClient client = new FixTestClient("localhost", SharedPorts.oePort(), senderCompId, "OTRMARKET");
         client.start();
         return client;
     }

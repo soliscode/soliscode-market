@@ -9,10 +9,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
 import com.soliscode.market.containertests.ContainerTestBase;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
+import com.soliscode.market.session.artiogen.builder.OrderCancelRequestEncoder;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThatSnapshot;
 
@@ -42,7 +43,7 @@ class MarketDataRelayContainerTest extends ContainerTestBase {
         String buyId = UUID.randomUUID().toString().substring(0, 8);
 
         // Submit resting buy limit 50@99
-        Message buy = NewOrderSingleBuilder.create()
+        NewOrderSingleEncoder buy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol(SYMBOL)
                 .side('1')
@@ -56,14 +57,14 @@ class MarketDataRelayContainerTest extends ContainerTestBase {
         orderEntryClient.awaitExecReportWithType(buyId, '0', TEST_TIMEOUT);
 
         // Relay delivers a snapshot with one bid level at 99
-        Message snapshotWithBid = marketDataClient.awaitSnapshotWith(SYMBOL, 1, 0, TEST_TIMEOUT);
+        FixView snapshotWithBid = marketDataClient.awaitSnapshotWith(SYMBOL, 1, 0, TEST_TIMEOUT);
         assertThatSnapshot(snapshotWithBid)
                 .hasBidLevels(1)
                 .hasAskLevels(0)
                 .hasBidAtPrice(new BigDecimal("99"), new BigDecimal("50"));
 
         // Cancel the resting order
-        Message cancel = OrderCancelRequestBuilder.create()
+        OrderCancelRequestEncoder cancel = ArtioOrderCancelRequestBuilder.create()
                 .clOrdId(UUID.randomUUID().toString().substring(0, 8))
                 .origClOrdId(buyId)
                 .symbol(SYMBOL)
@@ -74,7 +75,7 @@ class MarketDataRelayContainerTest extends ContainerTestBase {
         orderEntryClient.awaitExecReportWithType(buyId, '4', TEST_TIMEOUT);
 
         // Relay reflects the empty book
-        Message emptySnapshot = marketDataClient.awaitSnapshotWith(SYMBOL, 0, 0, TEST_TIMEOUT);
+        FixView emptySnapshot = marketDataClient.awaitSnapshotWith(SYMBOL, 0, 0, TEST_TIMEOUT);
         assertThatSnapshot(emptySnapshot).hasEmptyBook();
     }
 }

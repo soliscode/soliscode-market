@@ -20,11 +20,10 @@ import org.springframework.context.ConfigurableApplicationContext;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.config.TestResetService;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.FixTestClient;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 /// Standalone characterization harness for the market order-entry + matching path.
 ///
@@ -192,7 +191,7 @@ public class BenchmarkHarness {
 
             FixTestClient client = clients[i % clients.length];
             String symbol        = symbols[i % symbols.length];
-            Message order = buildOrder(clOrdIds[i], symbol, i);
+            NewOrderSingleEncoder order = buildOrder(clOrdIds[i], symbol, i);
             sendTimesNs[i] = System.nanoTime();
             client.send(order);
         }
@@ -205,11 +204,12 @@ public class BenchmarkHarness {
         return latenciesNs;
     }
 
-    private static Message buildOrder(final String clOrdId, final String symbol, final int index) {
+    private static NewOrderSingleEncoder buildOrder(final String clOrdId, final String symbol,
+                                                     final int index) {
         // Alternate far bid / ask prices so orders never cross.
         char side   = (index % 2 == 0) ? '1' : '2';
         String price = (index % 2 == 0) ? "90" : "110";
-        return NewOrderSingleBuilder.create()
+        return ArtioNewOrderSingleBuilder.create()
                 .clOrdId(clOrdId)
                 .symbol(symbol)
                 .side(side)
@@ -226,9 +226,7 @@ public class BenchmarkHarness {
     private static FixTestClient[] createClients(final BenchmarkConfig config, final int oePort) {
         FixTestClient[] clients = new FixTestClient[config.sessionCount()];
         for (int i = 0; i < config.sessionCount(); i++) {
-            clients[i] = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(oePort, CLIENT_IDS[i], ACCEPTOR),
-                    CLIENT_IDS[i], ACCEPTOR);
+            clients[i] = new FixTestClient("localhost", oePort, CLIENT_IDS[i], ACCEPTOR);
             clients[i].start();
             log.info("Connected: {}", CLIENT_IDS[i]);
         }

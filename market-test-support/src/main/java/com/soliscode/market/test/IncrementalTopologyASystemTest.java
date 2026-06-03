@@ -104,18 +104,13 @@ public abstract class IncrementalTopologyASystemTest {
             int oePort = env.getRequiredProperty("market.order-entry.port", Integer.class);
             int mdPort = env.getRequiredProperty("market.market-data.port", Integer.class);
 
-            orderEntryClient = new FixTestClient(
-                    FixTestClient.buildInitiatorSettings(oePort, "ICLIENT1", "IMARKET"),
-                    "ICLIENT1", "IMARKET");
+            orderEntryClient = new FixTestClient("localhost", oePort, "ICLIENT1", "IMARKET");
             orderEntryClient.start();
 
             // Relax QFJ's strict FIX 4.4 validation so it accepts the
             // top-level RptSeq (tag 83) on 35=X messages.
-            marketDataClient = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(
-                            mdPort, "MDICLIENT1", "IMARKET",
-                            /*relaxedFieldValidation=*/true),
-                    "MDICLIENT1", "IMARKET");
+            marketDataClient = new MarketDataTestClient("localhost",
+                            mdPort, "MDICLIENT1", "IMARKET");
             marketDataClient.start();
 
             ArtioFixTestClient artioOe = new ArtioFixTestClient(
@@ -174,11 +169,8 @@ public abstract class IncrementalTopologyASystemTest {
 
     /// Creates an additional MD client.
     protected MarketDataTestClient additionalMarketDataClient(final String senderCompId) {
-        MarketDataTestClient client = new MarketDataTestClient(
-                MarketDataTestClient.buildInitiatorSettings(
-                        SharedPorts.mdPort(), senderCompId, "IMARKET",
-                        /*relaxedFieldValidation=*/true),
-                senderCompId, "IMARKET");
+        MarketDataTestClient client = new MarketDataTestClient("localhost",
+                        SharedPorts.mdPort(), senderCompId, "IMARKET");
         client.start();
         return client;
     }
