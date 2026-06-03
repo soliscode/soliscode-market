@@ -1,6 +1,6 @@
 # BOARD
 
-Next task ID: T-0137
+Next task ID: T-0138
 Reconcile history: see [BOARD-CHANGELOG.md](BOARD-CHANGELOG.md)
 
 Outstanding tasks for the market trading platform. Each task is one heading block — column membership (Planned / In Progress / Blocked / Done) is determined by which `##` heading a task appears under, not by a status field.
@@ -37,6 +37,8 @@ created: 2026-05-22
 updated: 2026-06-03
 
 **Started 2026-06-03 (blocker overridden, user-directed). Branch `T-0130-ha-warm-standby-rto`** (off the `T-0131-final-close` tip so the reactor compiles — that branch carries the perf/container test-harness migration not yet on master). Per user direction, started ahead of the formal `blocked-by: [T-0129]`: T-0129's *production* Artio session path is complete (the OE/DropCopy/RFQ session-layer shim is retired, `market-app` is Artio-only); T-0129 remains In Progress only for its accepted-flaky system-test tail, which is not a technical prerequisite for the warm-standby work this task exercises. This is the load-bearing AC-7 of the T-0123 umbrella — its closure (plus T-0129's system-test box) is the last gate on T-0131 / the umbrella / T-0124.
+
+**Scope decision 2026-06-03 (user-directed, Option 1).** This task is delivered **test-first on the existing Topology-C HA infrastructure** — the etcd-lease matching warm-standby (Feature 012) + session fast-restart (Feature 014), already exercised by `CrashAndPromoteContainerTest` / `HaContainerTestBase` (market-container-tests/phase2). `SessionLayerWarmStandbyRtoIT` boots primary + standby + relay (+ etcd), drives sustained ~50/s OE traffic, SIGKILLs the primary, and measures wall-clock RTO across the three scenarios; the lease TTL is tuned toward the sub-second bar. The architecturally richer **full Path-B warm-standby** (Aeron Archive session-state replication + `Library.release`/`acquire` + virtual-IP socket takeover for *zero participant reconnect*) is **split off to T-0137** (Planned) — it is partially-undesigned and an order of magnitude larger; T-0130's empirical RTO numbers establish the baseline that tells us how much Path-B actually buys. If T-0130's measured RTO cannot meet the sub-second bar on the existing infra, escalate per T-0137 before claiming the gate green.
 
 **Origin.** Fourth sub-task of the T-0123 decomposition. The load-bearing AC-7 from the original T-0123: "warm-standby Artio engine consumes the matching event log + serves FIX subscribers with sub-second RTO under a primary kill." ADR-024's HA-topology re-open trigger has no QFJ-only solution, so closure of the umbrella cannot land without it.
 
@@ -518,6 +520,60 @@ Implementation is a follow-on task, blocked on completed and reviewed design doc
 ---
 
 ## Planned
+
+---
+
+### T-0137 Session-layer warm-standby Path-B — Aeron Archive replication + Library/Engine virtual-IP handoff (zero participant reconnect)
+
+id: T-0137
+feature: none (cross-cutting infrastructure)
+component: C-SESSION, C-APP
+tags: artio, fix-engine, ha-topology, warm-standby, aeron-archive, virtual-ip, zero-reconnect, path-b, adr-032, split-from-t-0130
+blocked-by: []
+created: 2026-06-03
+updated: 2026-06-03
+
+**Origin.** Split off from T-0130 on 2026-06-03 by user direction. T-0130 delivers the *smoke-test + RTO measurement* on the existing Topology-C HA infrastructure (matching warm-standby via etcd lease + session fast-restart). This task captures the **full Path-B session-layer warm-standby** described in ADR 032 Q3 / ADR 024's HA-topology axis — the architecturally richer "zero participant reconnect" design that T-0130's pragmatic path does not build. File it Planned; promote/schedule after T-0130 establishes the empirical RTO baseline (T-0130's numbers tell us how much Path-B actually buys over fast-restart, and whether the sub-second bar already holds without it).
+
+**Design intent (ADR 032 Q3 "Path B", ADR 024 HA-topology axis).**
+
+- The active node runs the Artio `FixEngine`; the standby runs an Artio `FixLibrary` client that consumes session state (FIX inbound/outbound sequence numbers, participant connection metadata, pending outbound buffers) via **Aeron Archive replication**, staying warm continuously.
+- On failover: `Library.release(session)` on the old primary → `Library.acquire(session)` on the standby, resuming under the **same FIX session identities and sequence numbers**, with an **OS-level virtual-IP failover** (keepalived / cloud LB) moving the OE/DC/Admin listening sockets so the participant TCP connection is preserved — **zero application-level participant reconnect**.
+
+**Open design questions (flagged in docs as deferred to T-0130; carry here).** These must be resolved (likely a tech-design pass / ADR addendum) before/within this build:
+
+1. **Aeron Archive deployment topology** — co-located with sequencer vs. remote vs. replicated; retention/rotation policy; recovery from Archive corruption. (`session-coexistence-shim.md` deferred Archive setup here; T-0121's in-memory persistence is the current placeholder.)
+2. **Library/Engine session-state contract** — exactly what session metadata Archive replicates and how `Library.acquire()` re-hydrates an `Engine.Session` (seq numbers, participant IP, pending outbound buffers, TRIGGERED_PENDING stop state).
+3. **Virtual-IP failover mechanism** — integration with keepalived / cloud LB; DNS TTL implications; reconcile the apparent contradiction between ADR 032's "zero reconnect" and Architecture §3.9 Phase-2's "participants reconnect to same IP" (clarify whether the guarantee is zero *application-level* reconnect with TCP preserved).
+4. **`intSessionId` continuity across failover** — the standby must resume the venue-internal `intSessionId` allocator past the primary's high-water (durable counter), else matching-layer orderId collisions; today this is reset-to-1 on restart and re-seeded from `OrderContextStore.maxOrderIdCounter()`.
+5. **Split-brain / leader election** — lease-check-on-write for the Artio Engine; GC-pause tuning for the session layer (Architecture §3.9 Phase-2 residual-risk note).
+
+**Scope**
+
+- Resolve the open design questions above (tech-design + ADR 032 addendum).
+- Build the standby session-layer subsystem: warm Aeron Archive subscriber, durable session-identity / `intSessionId` continuity, the `Library.release`/`acquire` promotion path, and the virtual-IP socket-takeover integration point.
+- Extend `SessionLayerWarmStandbyRtoIT` (or add a sibling) to assert **zero participant reconnect** (FIX sequence-number continuity across the kill, same TCP session) — the property T-0130's fast-restart path cannot meet.
+- Update the HA design docs with the Path-B operational picture (T-0130 documents the fast-restart picture).
+
+**Acceptance**
+
+- [ ] Open design questions 1–5 resolved in a tech-design doc + ADR 032 addendum.
+- [ ] Standby consumes FIX session state via Aeron Archive and stays warm (lag metric exposed).
+- [ ] Promotion via `Library.release`/`acquire` resumes the same FIX session identities + sequence numbers.
+- [ ] Virtual-IP socket-takeover integration point implemented (or stubbed with a documented operational runbook if the LB layer is out-of-process).
+- [ ] A test asserts zero application-level participant reconnect (sequence-number continuity across a primary kill).
+- [ ] Full reactor `mvn install` + `mvn test` green across all 18 modules.
+
+**Estimate**
+
+Large / multi-session. Partially-undesigned; the design pass is a prerequisite.
+
+**Related**
+
+- T-0130 (delivers the pragmatic RTO smoke test on existing HA infra; establishes the empirical baseline this task improves on).
+- T-0123 (umbrella) / ADR 032 Q3 / ADR 024 HA-topology axis.
+- Feature 012 (matching warm-standby — the proven lease-driven pattern to mirror).
+- Feature 014 (session HA — documents why session layer currently fast-restarts rather than warm-stands-by).
 
 ---
 
