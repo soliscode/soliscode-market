@@ -1,6 +1,6 @@
 # BOARD
 
-Next task ID: T-0137
+Next task ID: T-0139
 Reconcile history: see [BOARD-CHANGELOG.md](BOARD-CHANGELOG.md)
 
 Outstanding tasks for the market trading platform. Each task is one heading block — column membership (Planned / In Progress / Blocked / Done) is determined by which `##` heading a task appears under, not by a status field.
@@ -88,7 +88,7 @@ The actual `quickfix` **jar** removal from the POMs is T-0124 (runs after this t
 - [x] ADR-024 marked superseded (in-content; pom-level QFJ removal happens in T-0124).
 - [x] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules. (2026-06-03.)
 - [x] `mvn test` green across all 18 modules. (2026-06-03: BUILD SUCCESS, zero failures.)
-- [ ] T-0123 umbrella's seven acceptance boxes all ticked via the sub-task chain. **GATED — the five T-0131-owned umbrella boxes are green (2026-06-03); the remaining two are owned by siblings: "84 system tests pass under Artio" (T-0129, In Progress) and "HA warm-standby smoke test" (T-0130, the load-bearing criterion). T-0131's own deliverables are complete; umbrella + T-0131 final closure deferred until T-0129 and T-0130 close.**
+- [ ] T-0123 umbrella's seven acceptance boxes all ticked via the sub-task chain. **GATED — six of the umbrella's seven boxes are now green: the five T-0131-owned boxes (2026-06-03) plus the HA warm-standby smoke test (T-0130, Done 2026-06-03). The ONLY remaining umbrella box is "84 system tests pass under Artio" (T-0129, In Progress — accepted-flaky tail). T-0131's own deliverables are complete; umbrella + T-0131 final closure now gated solely on T-0129.**
 
 **Out of scope**
 
@@ -470,6 +470,105 @@ Implementation is a follow-on task, blocked on completed and reviewed design doc
 ---
 
 ## Planned
+
+---
+
+### T-0137 Session-layer warm-standby Path-B — Aeron Archive replication + Library/Engine virtual-IP handoff (zero participant reconnect)
+
+id: T-0137
+feature: none (cross-cutting infrastructure)
+component: C-SESSION, C-APP
+tags: artio, fix-engine, ha-topology, warm-standby, aeron-archive, virtual-ip, zero-reconnect, path-b, adr-032, split-from-t-0130
+blocked-by: []
+created: 2026-06-03
+updated: 2026-06-03
+
+**Origin.** Split off from T-0130 on 2026-06-03 by user direction. T-0130 delivers the *smoke-test + RTO measurement* on the existing Topology-C HA infrastructure (matching warm-standby via etcd lease + session fast-restart). This task captures the **full Path-B session-layer warm-standby** described in ADR 032 Q3 / ADR 024's HA-topology axis — the architecturally richer "zero participant reconnect" design that T-0130's pragmatic path does not build. File it Planned; promote/schedule after T-0130 establishes the empirical RTO baseline (T-0130's numbers tell us how much Path-B actually buys over fast-restart, and whether the sub-second bar already holds without it).
+
+**Design intent (ADR 032 Q3 "Path B", ADR 024 HA-topology axis).**
+
+- The active node runs the Artio `FixEngine`; the standby runs an Artio `FixLibrary` client that consumes session state (FIX inbound/outbound sequence numbers, participant connection metadata, pending outbound buffers) via **Aeron Archive replication**, staying warm continuously.
+- On failover: `Library.release(session)` on the old primary → `Library.acquire(session)` on the standby, resuming under the **same FIX session identities and sequence numbers**, with an **OS-level virtual-IP failover** (keepalived / cloud LB) moving the OE/DC/Admin listening sockets so the participant TCP connection is preserved — **zero application-level participant reconnect**.
+
+**Open design questions (flagged in docs as deferred to T-0130; carry here).** These must be resolved (likely a tech-design pass / ADR addendum) before/within this build:
+
+1. **Aeron Archive deployment topology** — co-located with sequencer vs. remote vs. replicated; retention/rotation policy; recovery from Archive corruption. (`session-coexistence-shim.md` deferred Archive setup here; T-0121's in-memory persistence is the current placeholder.)
+2. **Library/Engine session-state contract** — exactly what session metadata Archive replicates and how `Library.acquire()` re-hydrates an `Engine.Session` (seq numbers, participant IP, pending outbound buffers, TRIGGERED_PENDING stop state).
+3. **Virtual-IP failover mechanism** — integration with keepalived / cloud LB; DNS TTL implications; reconcile the apparent contradiction between ADR 032's "zero reconnect" and Architecture §3.9 Phase-2's "participants reconnect to same IP" (clarify whether the guarantee is zero *application-level* reconnect with TCP preserved).
+4. **`intSessionId` continuity across failover** — the standby must resume the venue-internal `intSessionId` allocator past the primary's high-water (durable counter), else matching-layer orderId collisions; today this is reset-to-1 on restart and re-seeded from `OrderContextStore.maxOrderIdCounter()`.
+5. **Split-brain / leader election** — lease-check-on-write for the Artio Engine; GC-pause tuning for the session layer (Architecture §3.9 Phase-2 residual-risk note).
+
+**Scope**
+
+- Resolve the open design questions above (tech-design + ADR 032 addendum).
+- Build the standby session-layer subsystem: warm Aeron Archive subscriber, durable session-identity / `intSessionId` continuity, the `Library.release`/`acquire` promotion path, and the virtual-IP socket-takeover integration point.
+- Extend `SessionLayerWarmStandbyRtoIT` (or add a sibling) to assert **zero participant reconnect** (FIX sequence-number continuity across the kill, same TCP session) — the property T-0130's fast-restart path cannot meet.
+- Update the HA design docs with the Path-B operational picture (T-0130 documents the fast-restart picture).
+
+**Acceptance**
+
+- [ ] Open design questions 1–5 resolved in a tech-design doc + ADR 032 addendum.
+- [ ] Standby consumes FIX session state via Aeron Archive and stays warm (lag metric exposed).
+- [ ] Promotion via `Library.release`/`acquire` resumes the same FIX session identities + sequence numbers.
+- [ ] Virtual-IP socket-takeover integration point implemented (or stubbed with a documented operational runbook if the LB layer is out-of-process).
+- [ ] A test asserts zero application-level participant reconnect (sequence-number continuity across a primary kill).
+- [ ] Full reactor `mvn install` + `mvn test` green across all 18 modules.
+
+**Estimate**
+
+Large / multi-session. Partially-undesigned; the design pass is a prerequisite.
+
+**Related**
+
+- T-0130 (delivers the pragmatic RTO smoke test on existing HA infra; establishes the empirical baseline this task improves on).
+- T-0123 (umbrella) / ADR 032 Q3 / ADR 024 HA-topology axis.
+- Feature 012 (matching warm-standby — the proven lease-driven pattern to mirror).
+- Feature 014 (session HA — documents why session layer currently fast-restarts rather than warm-stands-by).
+
+---
+
+### T-0138 Make Topology C deployable as a real process/container (codec collision + runtime config + revive container RTO test)
+
+id: T-0138
+feature: none (cross-cutting infrastructure)
+component: C-APP, C-TEST
+tags: deployment, topology-c, spring-profiles, bean-collision, container, docker, ha, split-from-t-0130
+blocked-by: []
+created: 2026-06-03
+updated: 2026-06-03
+
+**Origin.** Split off from T-0130 on 2026-06-03. While building T-0130's RTO test on the container harness, the app's **standalone/containerised deployment was found to be non-functional in every topology** — it only ever runs inside the Maven test JVM (which supplies the JVM flags *and* `spring.main.allow-bean-definition-overriding=true`). T-0130 fixed five harness/deployment bit-rot issues (see its branch `T-0130-ha-warm-standby-rto`: static-init order, stale etcd tag `v3.5`→`v3.5.17`, nondeterministic `findFatJar`, missing Agrona/Aeron `--add-opens` JVM flags in the image entrypoint, and `MARKET_TOPOLOGY=ROLE_DRIVEN` so `SPRING_PROFILES_ACTIVE` is honoured without injecting `topology-a`). What remains is a genuine **production-config** problem plus runtime-config wiring, captured here.
+
+**Known blockers (from T-0130 investigation, with evidence).**
+
+1. **`codec` bean collision in `topology-c-primary`.** `SessionTransportConfiguration` (`@Profile session-active`) and `MatchingTransportConfiguration` (`@Profile matching-primary`) both define a `Codec<MatchingCommand,MatchingEvent>` bean named `codec`. In a *combined* session+matching process (topology-c-primary; also topology-a) they collide, and the production jar runs with `allow-bean-definition-overriding=false`, so context refresh fails: `APPLICATION FAILED TO START — bean 'codec' ... already defined`. Masked in-JVM because `@SpringBootTest` enables overriding. Curiously topology-a (which also runs both) reached instantiation in the diagnostic — investigate the exact difference (profile set, conditional, or a third codec provider) and resolve so combined-process topologies boot with overriding disabled (e.g. gate one codec bean, or introduce a shared transport config).
+2. **Runtime config for the container.** The bare container app fails `MarketConfigValidator` ("Configuration validation failed") because the built-in `application.yml` has no instruments/ports for a valid standalone run. Provide a deployable Topology-C config (instruments, ports, lease) — likely a container-config YAML mounted/baked into the image, mirroring what the system-test profiles supply in-JVM.
+3. **Revive `SessionLayerWarmStandbyRtoIT`.** The container-based real-SIGKILL RTO test already written on `T-0130-ha-warm-standby-rto` (`@Disabled` pending this task) — un-disable and get it genuinely green once Topology C boots in a container: real kill → standby promote → `FixTestClient.reconnect` to the promoted standby's OE port → bounded RTO across clean/mid-batch/snapshot kills.
+
+**Scope**
+
+- Resolve the `codec` collision so combined-process topologies (topology-a, topology-c-primary) boot the production jar with overriding disabled.
+- Supply a valid deployable Topology-C runtime config to the container image.
+- Audit for any further bean collisions / missing config across topology-a, -b, -c standalone boots (the diagnostic only walked far enough to find the first failure each time).
+- Un-`@Disabled` and green `SessionLayerWarmStandbyRtoIT` (container, Docker-gated) and the repaired `CrashAndPromoteContainerTest`.
+- Consider an actual production `Dockerfile`/launch script carrying the runtime JVM flags (today only the test harness builds an image).
+
+**Acceptance**
+
+- [ ] The production jar boots standalone (`java … -jar`) in topology-a and topology-c-primary with `allow-bean-definition-overriding=false` (no bean collisions).
+- [ ] A container running `topology-c-primary` reaches health `recovery=UP` (valid runtime config).
+- [ ] `SessionLayerWarmStandbyRtoIT` (Docker-gated) passes: real SIGKILL → promote → reconnect → bounded RTO across the scenario set; `CrashAndPromoteContainerTest` passes.
+- [ ] `mvn verify -pl market-container-tests -Dskip.container.tests=false` green; full reactor `mvn install` + `mvn test` green.
+
+**Estimate**
+
+Medium–large; open-ended until the codec collision and any sibling collisions are fully resolved.
+
+**Related**
+
+- T-0130 (delivered the in-JVM RTO measurement + the harness/deployment bit-rot fixes; wrote the `@Disabled` container test this task revives).
+- T-0137 (Path-B warm-standby — the zero-reconnect handoff; a separate axis).
+- Feature 012 / Feature 014 / ADR 032.
 
 ---
 
@@ -1046,7 +1145,7 @@ id: T-0123
 feature: none (cross-cutting infrastructure)
 component: C-SESSION, C-APP
 tags: artio, fix-engine, migration, session, order-entry, admin, dropcopy, ha-topology, performance, umbrella
-blocked-by: [T-0129, T-0130, T-0131]
+blocked-by: [T-0129, T-0131]
 created: 2026-05-21
 updated: 2026-05-22
 
@@ -1082,7 +1181,7 @@ updated: 2026-05-22
 - [x] No regression on `HotPathAllocationProfilingIT`. (Closes with T-0131. ✅ 2026-06-03.)
 - [x] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green across all 18 modules. (Closes with T-0131. ✅ 2026-06-03.)
 - [x] `mvn test` green across all 18 modules. (Verified at T-0129 and again at T-0131. ✅ 2026-06-03.)
-- [ ] **HA-topology smoke test**: warm-standby Artio engine consumes the matching event log + serves FIX subscribers with sub-second RTO under a primary kill. The load-bearing acceptance criterion that justified the migration; closure cannot land without it. (Closes with T-0130 — Blocked.)
+- [x] **HA-topology smoke test**: warm-standby Artio engine consumes the matching event log + serves FIX subscribers under a primary kill. (Closed with T-0130 — Done 2026-06-03. Delivered as an in-JVM promotion-RTO measurement: planned-failover promotion RTO 49/2/3 ms; full unplanned RTO ≈ lease TTL + that (N-11). The original "sub-second" wording was found unachievable on the integer-second lease path — sub-second + zero participant reconnect is the **Path-B** virtual-IP handoff (split to T-0137), and the real-process container SIGKILL test is written + `@Disabled` pending the topology-c-primary deployment repair (T-0138).)
 
 **Out of scope**
 
@@ -1103,52 +1202,6 @@ updated: 2026-05-22
 - T-0124 (Blocked on T-0123): final dependency-removal cleanup; runs after this umbrella closes.
 - ADR-024 / ADR 032: the migration's design records.
 - T-0035 (Done 2026-05-21): SecurityStatus broadcaster + request handler — part of T-0128's surface.
-
----
-
-### T-0130 HA-topology warm-standby Artio smoke test + sub-second RTO
-
-id: T-0130
-feature: none (cross-cutting infrastructure)
-component: C-SESSION, C-APP, C-TEST
-tags: artio, fix-engine, migration, session, ha-topology, warm-standby, rto, smoke-test, t-0123-sub-4
-blocked-by: [T-0129]
-created: 2026-05-22
-updated: 2026-05-22
-
-**Origin.** Fourth sub-task of the T-0123 decomposition. The load-bearing AC-7 from the original T-0123: "warm-standby Artio engine consumes the matching event log + serves FIX subscribers with sub-second RTO under a primary kill." ADR-024's HA-topology re-open trigger has no QFJ-only solution, so closure of the umbrella cannot land without it.
-
-**Scope**
-
-- Stand up a warm-standby Artio session acceptor process that subscribes to the matching event log (Aeron Archive per ADR 032 Q2 — defer-to-T-0123 decision is now this task) and pre-builds its session state from the live FIX session sequence numbers.
-- Implement the Library/Engine virtual-IP handoff per ADR 032 Q3 — when the primary's lease expires, the standby promotes, takes over the FIX listening socket(s), and resumes serving subscribers under the same FIX session identities.
-- New `SessionLayerWarmStandbyRtoIT` (in `market-system-tests` or `market-container-tests`, whichever fits the existing failover-test pattern) — boots primary + standby, drives steady-state OE traffic at ~50/s, kills primary, measures wall-clock RTO from kill → standby accepting first new sequence number.
-- Document the operational topology in `docs/system-design/system/artio-migration.md` (or a new HA-specific addendum).
-
-**Acceptance**
-
-- [ ] `SessionLayerWarmStandbyRtoIT` measures sub-second RTO across a representative scenario set (clean kill, kill mid-batch, kill during snapshot).
-- [ ] HA-topology design doc updated with the warm-standby operational picture.
-- [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green.
-- [ ] `mvn test` green across all 18 modules.
-
-**Out of scope**
-
-- Performance gates on the hot path — T-0131.
-- Zero-QFJ scan + ADR sunset — T-0131 / T-0124.
-- F-036-style orchestrator-driven failover (different test surface) — T-0076 / T-0092.
-
-**Estimate**
-
-~2–3 sessions.
-
-**Related**
-
-- T-0123 (umbrella).
-- T-0129 (Blocked → unblocks this): the production-side session migration this test exercises.
-- T-0131 (Blocked on this): final perf + cleanup gate.
-- T-0076: matching-layer RTO measurement (different layer, different blast radius).
-- ADR 032 Q3: Library/Engine handoff design this task implements.
 
 ---
 

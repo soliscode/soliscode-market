@@ -27,7 +27,6 @@ class CrashAndPromoteContainerTest extends HaContainerTestBase {
 
     private static final String SYMBOL = "TSLA";
     private static final Duration PROMOTION_TIMEOUT = Duration.ofSeconds(60);
-    private static final Duration RECONNECT_TIMEOUT = Duration.ofSeconds(60);
     private static final Duration SYNC_TIMEOUT = Duration.ofSeconds(30);
 
     @BeforeAll
@@ -64,8 +63,11 @@ class CrashAndPromoteContainerTest extends HaContainerTestBase {
         // 4. Standby promotes to primary role
         awaitPromotion(PROMOTION_TIMEOUT);
 
-        // 5. FIX initiator reconnects to the promoted standby (now listening on OE port)
-        orderEntryClient.awaitLogon(RECONNECT_TIMEOUT);
+        // 5. FIX initiator reconnects to the promoted standby's OE acceptor.
+        // The primary it was connected to is dead; the standby serves OE on a
+        // distinct host-mapped port (no virtual-IP — Path-B / T-0137), so the
+        // client must re-point and re-establish the session.
+        reconnectOrderEntryClientToStandby();
 
         // 6. Submit opposing sell — if the resting buy survived promotion, it crosses
         String sellId = UUID.randomUUID().toString().substring(0, 8);

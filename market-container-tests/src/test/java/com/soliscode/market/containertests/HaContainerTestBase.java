@@ -31,6 +31,14 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
 
     protected static final int ETCD_CLIENT_PORT = 2379;
 
+    /// Default etcd lease TTL / heartbeat for HA container tests. The
+    /// validator requires {@code ttl >= 2 && heartbeat < ttl/2} (integer
+    /// seconds), so these are the floor-ish defaults. RTO-sensitive tests
+    /// override via {@link #startPhase2Containers(int, int)} to shrink the
+    /// unplanned-failover lease-expiry window.
+    protected static final int DEFAULT_LEASE_TTL_SECONDS = 10;
+    protected static final int DEFAULT_LEASE_HEARTBEAT_SECONDS = 3;
+
     protected static GenericContainer<?> etcdContainer;
     protected static GenericContainer<?> standbyContainer;
     protected static String sharedVolumeName;
@@ -47,13 +55,24 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
     /// 4. Start matching-standby (same volume, standby role); await liveness.
     /// 5. Start relay; await {@code relayReadiness} UP.
     /// 6. Await standby lag metric availability; init FIX clients.
-    @SuppressWarnings("unchecked")
     protected static void startPhase2Containers() throws Exception {
+        startPhase2Containers(DEFAULT_LEASE_TTL_SECONDS, DEFAULT_LEASE_HEARTBEAT_SECONDS);
+    }
+
+    /// Variant allowing the etcd lease TTL + heartbeat to be tuned. RTO tests
+    /// pass a short TTL (e.g. 2 s) to bound the unplanned-failover lease-expiry
+    /// wait; the validator constraint is {@code ttl >= 2 && heartbeat < ttl/2}.
+    ///
+    /// @param leaseTtlSeconds       etcd lease TTL in seconds (>= 2)
+    /// @param leaseHeartbeatSeconds primary heartbeat interval (< ttl/2)
+    @SuppressWarnings("unchecked")
+    protected static void startPhase2Containers(final int leaseTtlSeconds,
+                                                final int leaseHeartbeatSeconds) throws Exception {
         network = Network.newNetwork();
         sharedVolumeName = "market-ct-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
 
         // 1. Start etcd
-        etcdContainer = new GenericContainer<>("quay.io/coreos/etcd:v3.5")
+        etcdContainer = new GenericContainer<>("quay.io/coreos/etcd:v3.5.17")
                 .withNetwork(network)
                 .withNetworkAliases("etcd")
                 .withCommand("etcd",
@@ -71,11 +90,16 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
         primaryContainer = new GenericContainer<>(MARKET_IMAGE)
                 .withNetwork(network)
                 .withNetworkAliases("matching-primary")
+                // ROLE_DRIVEN so MarketApplication honours SPRING_PROFILES_ACTIVE and
+                // does not inject topology-a (the MARKET_TOPOLOGY default), which would
+                // collide with the topology-c-primary bean set.
+                .withEnv("MARKET_TOPOLOGY", "ROLE_DRIVEN")
                 .withEnv("SPRING_PROFILES_ACTIVE", "topology-c-primary")
                 .withEnv("MARKET_LEASE_TYPE", "ETCD")
                 .withEnv("MARKET_LEASE_ETCD_ENDPOINTS", "http://etcd:" + ETCD_CLIENT_PORT)
-                .withEnv("MARKET_LEASE_ETCD_TTL_SECONDS", "10")
-                .withEnv("MARKET_LEASE_ETCD_HEARTBEAT_INTERVAL_SECONDS", "3")
+                .withEnv("MARKET_LEASE_ETCD_TTL_SECONDS", Integer.toString(leaseTtlSeconds))
+                .withEnv("MARKET_LEASE_ETCD_HEARTBEAT_INTERVAL_SECONDS",
+                        Integer.toString(leaseHeartbeatSeconds))
                 .withCreateContainerCmdModifier(cmd ->
                         cmd.withHostConfig(new HostConfig().withBinds(sharedBind)))
                 .withExposedPorts(OE_PORT, MANAGEMENT_PORT)
@@ -94,13 +118,19 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
         standbyContainer = new GenericContainer<>(MARKET_IMAGE)
                 .withNetwork(network)
                 .withNetworkAliases("matching-standby")
+                .withEnv("MARKET_TOPOLOGY", "ROLE_DRIVEN")
                 .withEnv("SPRING_PROFILES_ACTIVE", "topology-c-primary")
                 .withEnv("MARKET_MATCHING_ROLE", "standby")
                 .withEnv("MARKET_LEASE_TYPE", "ETCD")
                 .withEnv("MARKET_LEASE_ETCD_ENDPOINTS", "http://etcd:" + ETCD_CLIENT_PORT)
+                .withEnv("MARKET_LEASE_ETCD_TTL_SECONDS", Integer.toString(leaseTtlSeconds))
+                .withEnv("MARKET_LEASE_ETCD_HEARTBEAT_INTERVAL_SECONDS",
+                        Integer.toString(leaseHeartbeatSeconds))
                 .withCreateContainerCmdModifier(cmd ->
                         cmd.withHostConfig(new HostConfig().withBinds(sharedBind)))
-                .withExposedPorts(MANAGEMENT_PORT)
+                // Expose the OE port so an HA failover test can re-point its FIX
+                // client at the promoted standby's order-entry acceptor (T-0130).
+                .withExposedPorts(OE_PORT, MANAGEMENT_PORT)
                 .waitingFor(Wait.forHttp("/actuator/health/liveness")
                         .forPort(MANAGEMENT_PORT)
                         .withStartupTimeout(STARTUP_TIMEOUT));
@@ -112,6 +142,7 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
         relayContainer = new GenericContainer<>(MARKET_IMAGE)
                 .withNetwork(network)
                 .withNetworkAliases("relay")
+                .withEnv("MARKET_TOPOLOGY", "ROLE_DRIVEN")
                 .withEnv("SPRING_PROFILES_ACTIVE", "topology-c-relay")
                 .withEnv("MARKET_MARKETDATA_RELAY_CHANNEL_AERON_ENDPOINT", primaryAeronMdUri)
                 .withExposedPorts(MD_PORT, MANAGEMENT_PORT)
@@ -138,6 +169,46 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
                 .killContainerCmd(primaryContainer.getContainerId())) {
             killCmd.exec();
         }
+    }
+
+    /// Gracefully stops the matching-primary container (SIGTERM, then SIGKILL
+    /// after {@code graceSeconds}). Unlike {@link #triggerPrimaryKill()}, this
+    /// gives the primary's Spring context a chance to shut down cleanly and
+    /// **voluntarily release its etcd lease** — modelling a *planned* failover,
+    /// whose RTO skips the TTL-expiry wait (the standby acquires on its next
+    /// poll). Returns immediately.
+    ///
+    /// @param graceSeconds seconds Docker waits after SIGTERM before SIGKILL
+    protected static void triggerPrimaryGracefulStop(final int graceSeconds) {
+        log.info("SIGTERM (graceful stop) matching-primary: container={}",
+                primaryContainer.getContainerId());
+        primaryContainer.getDockerClient()
+                .stopContainerCmd(primaryContainer.getContainerId())
+                .withTimeout(graceSeconds)
+                .exec();
+    }
+
+    /// Re-points the shared order-entry FIX client at the promoted standby's
+    /// OE acceptor and re-establishes the session. Call after
+    /// {@link #awaitPromotion(Duration)}. The standby serves OE on the same
+    /// internal {@link #OE_PORT} but a distinct host-mapped port (no virtual-IP
+    /// — the zero-reconnect handoff is Path-B / T-0137), so the client must
+    /// reconnect to a new endpoint.
+    protected static void reconnectOrderEntryClientToStandby() {
+        String host = standbyContainer.getHost();
+        int oePort = standbyContainer.getMappedPort(OE_PORT);
+        log.info("Reconnecting order-entry client to promoted standby at {}:{}", host, oePort);
+        orderEntryClient.reconnect(host, oePort);
+    }
+
+    /// Host the standby's OE acceptor is reachable on (mapped from {@link #OE_PORT}).
+    protected static String standbyOrderEntryHost() {
+        return standbyContainer.getHost();
+    }
+
+    /// Host-mapped port for the standby's OE acceptor.
+    protected static int standbyOrderEntryPort() {
+        return standbyContainer.getMappedPort(OE_PORT);
     }
 
     /// Polls the standby's lag metric until its value is &lt;= {@code threshold}.
@@ -171,6 +242,15 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
     /// so the inherited {@code ContainerTestBase.tearDownPhase1()} skips them.
     @AfterAll
     static void tearDownPhase2() throws Exception {
+        stopPhase2Containers();
+    }
+
+    /// Stops the four Phase 2 containers in reverse startup order, removes the
+    /// shared named volume, and nulls all references. Idempotent — safe to call
+    /// from an {@code @AfterEach} (for tests that boot a fresh topology per
+    /// method, e.g. destructive kill-scenario RTO tests) and again from the
+    /// inherited {@code @AfterAll} teardown.
+    protected static void stopPhase2Containers() throws Exception {
         stopClientQuietly(orderEntryClient);
         orderEntryClient = null;
         stopClientQuietly(marketDataClient);

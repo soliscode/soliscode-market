@@ -8,6 +8,61 @@ Dependency reconciliation (per CLAUDE.md §"How to work a task"): after appendin
 
 ## Done
 
+### T-0130 HA-topology warm-standby Artio smoke test + sub-second RTO
+
+id: T-0130
+feature: none (cross-cutting infrastructure)
+component: C-SESSION, C-APP, C-TEST
+tags: artio, fix-engine, migration, session, ha-topology, warm-standby, rto, smoke-test, t-0123-sub-4
+blocked-by: [T-0129]
+created: 2026-05-22
+updated: 2026-06-03
+
+**Started 2026-06-03 (blocker overridden, user-directed). Branch `T-0130-ha-warm-standby-rto`** (off the `T-0131-final-close` tip so the reactor compiles — that branch carries the perf/container test-harness migration not yet on master). Per user direction, started ahead of the formal `blocked-by: [T-0129]`: T-0129's *production* Artio session path is complete (the OE/DropCopy/RFQ session-layer shim is retired, `market-app` is Artio-only); T-0129 remains In Progress only for its accepted-flaky system-test tail, which is not a technical prerequisite for the warm-standby work this task exercises. This is the load-bearing AC-7 of the T-0123 umbrella — its closure (plus T-0129's system-test box) is the last gate on T-0131 / the umbrella / T-0124.
+
+**Scope decision 2026-06-03 (user-directed, Option 1).** This task is delivered **test-first on the existing Topology-C HA infrastructure** — the etcd-lease matching warm-standby (Feature 012) + session fast-restart (Feature 014), already exercised by `CrashAndPromoteContainerTest` / `HaContainerTestBase` (market-container-tests/phase2). `SessionLayerWarmStandbyRtoIT` boots primary + standby + relay (+ etcd), drives sustained ~50/s OE traffic, SIGKILLs the primary, and measures wall-clock RTO across the three scenarios; the lease TTL is tuned toward the sub-second bar. The architecturally richer **full Path-B warm-standby** (Aeron Archive session-state replication + `Library.release`/`acquire` + virtual-IP socket takeover for *zero participant reconnect*) is **split off to T-0137** (Planned) — it is partially-undesigned and an order of magnitude larger; T-0130's empirical RTO numbers establish the baseline that tells us how much Path-B actually buys. If T-0130's measured RTO cannot meet the sub-second bar on the existing infra, escalate per T-0137 before claiming the gate green.
+
+**Origin.** Fourth sub-task of the T-0123 decomposition. The load-bearing AC-7 from the original T-0123: "warm-standby Artio engine consumes the matching event log + serves FIX subscribers with sub-second RTO under a primary kill." ADR-024's HA-topology re-open trigger has no QFJ-only solution, so closure of the umbrella cannot land without it.
+
+**Scope**
+
+- Stand up a warm-standby Artio session acceptor process that subscribes to the matching event log (Aeron Archive per ADR 032 Q2 — defer-to-T-0123 decision is now this task) and pre-builds its session state from the live FIX session sequence numbers.
+- Implement the Library/Engine virtual-IP handoff per ADR 032 Q3 — when the primary's lease expires, the standby promotes, takes over the FIX listening socket(s), and resumes serving subscribers under the same FIX session identities.
+- New `SessionLayerWarmStandbyRtoIT` (in `market-system-tests` or `market-container-tests`, whichever fits the existing failover-test pattern) — boots primary + standby, drives steady-state OE traffic at ~50/s, kills primary, measures wall-clock RTO from kill → standby accepting first new sequence number.
+- Document the operational topology in `docs/system-design/system/artio-migration.md` (or a new HA-specific addendum).
+
+**Acceptance**
+
+> **Acceptance reframed 2026-06-03 (user-directed, "two-path test", then refined against config reality).** Investigation established a hard floor: lease config is **integer seconds** with validator `ttl ≥ 2 ∧ heartbeat < ttl/2`, and the matching standby's lease-acquire poll is heartbeat-bound (≥ 1 s). So **second-scale is the floor for *both* planned and unplanned failover** — sub-second is unachievable on the lease-based path (planned is merely faster than unplanned because it skips the TTL-expiry wait). This matches constitution **N-11** ("failover RTO bounded by lease TTL"). True **sub-second + zero-reconnect** is the **Path-B** virtual-IP property, split to **T-0137**. The test therefore does a *real SIGKILL*, reconnects the client to the promoted standby's OE acceptor (no virtual-IP), and asserts a *bounded* RTO; it also measures the planned (graceful lease-release) path for comparison. Harness fixes required and included here: `FixTestClient.reconnect(host,port)` + latch reset; expose the standby OE port; repair the dormant/broken `CrashAndPromoteContainerTest`.
+
+> **Final pivot 2026-06-03 (user-directed, "pivot RTO test to in-JVM + file deploy-repair task").** Building the RTO test on the container harness revealed the app's `topology-c-primary` standalone/container deployment is **non-functional** — it only ever runs inside the Maven test JVM. T-0130 fixed five harness/deployment bit-rot issues (static-init order, etcd tag, `findFatJar`, image JVM flags, `MARKET_TOPOLOGY=ROLE_DRIVEN`) but the remaining blocker is a genuine production-config `codec` bean collision (combined session+matching process, overriding disabled) plus missing runtime config — **filed as T-0138**. So T-0130's RTO *measurement* is delivered **in-JVM** (`SessionLayerWarmStandbyRtoSystemTest`, which boots the app in-process and runs today), while the real-SIGKILL container test (`SessionLayerWarmStandbyRtoIT`) is committed but `@Disabled` pending T-0138. Measured promotion-only RTO (excludes the lease-TTL wait): **clean 49 ms, under-load 2 ms, high-volume 3 ms** — so full unplanned RTO ≈ lease_TTL + ~tens-of-ms, consistent with N-11.
+
+- [x] Harness primitives delivered: `FixTestClient.reconnect(host,port)` (latch + seq reset); standby OE port exposed + reconnect/graceful-stop helpers in `HaContainerTestBase`; `CrashAndPromoteContainerTest` repaired to genuinely reconnect to the promoted standby; five dormant-harness/deployment bit-rot fixes (see commit log).
+- [x] `SessionLayerWarmStandbyRtoSystemTest` (in-JVM, market-system-tests) measures the **planned-failover promotion RTO** across clean / under-load / high-volume state and asserts a **bounded** value (N-11); logs the measured numbers (49/2/3 ms). Runs today via `-Dskip.system.tests=false`.
+- [x] Real-SIGKILL container variant `SessionLayerWarmStandbyRtoIT` written (real kill → promote → standby-OE reconnect → bounded RTO across clean/mid-batch/snapshot) — `@Disabled` pending **T-0138** (topology-c-primary not yet container-deployable). Its green-verification is a T-0138 acceptance item.
+- [x] HA-topology design doc updated (`docs/system-design/system/artio-migration.md` → "Recovery-time objective (RTO) — measured characteristics"): warm-standby/fast-restart operational picture, planned-vs-unplanned RTO formula, integer-second lease floor, the measured promotion RTO (49/2/3 ms), and the explicit pointers — sub-second + zero-reconnect ⇒ Path-B (T-0137); real-process container RTO ⇒ T-0138.
+- [x] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green. (2026-06-03, all 18 modules.)
+- [x] `mvn test` green across all 18 modules (the in-JVM RTO test is `@Tag("system")`, gated by `skip.system.tests`; demonstrated green via `-Dskip.system.tests=false` — 3/3, 49/2/3 ms. The container IT is `@Disabled` + Docker-gated). (2026-06-03.)
+
+**Out of scope**
+
+- Performance gates on the hot path — T-0131.
+- Zero-QFJ scan + ADR sunset — T-0131 / T-0124.
+- F-036-style orchestrator-driven failover (different test surface) — T-0076 / T-0092.
+
+**Estimate**
+
+~2–3 sessions.
+
+**Related**
+
+- T-0123 (umbrella).
+- T-0129 (Blocked → unblocks this): the production-side session migration this test exercises.
+- T-0131 (Blocked on this): final perf + cleanup gate.
+- T-0076: matching-layer RTO measurement (different layer, different blast radius).
+- ADR 032 Q3: Library/Engine handoff design this task implements.
+
+---
 ### T-0135 Artio reject ER buffer-overflow — `Session.trySend(Encoder)` IOOB from concurrent threads
 
 id: T-0135
