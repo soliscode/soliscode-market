@@ -159,8 +159,7 @@ public abstract class TopologyBMultiJvmPerfBase {
             bootElapsedMs, this.getClass().getSimpleName());
 
         orderEntryClient = new FixTestClient(
-            FixTestClient.buildInitiatorSettings(orderEntryPort, senderCompId(), acceptorCompId()),
-            senderCompId(), acceptorCompId());
+            "localhost", orderEntryPort, senderCompId(), acceptorCompId());
         orderEntryClient.start();
         orderEntryClient.awaitLogon(FIX_LOGON_TIMEOUT);
     }

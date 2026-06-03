@@ -11,11 +11,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.LatencyTaps;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelReplaceRequestBuilder;
-import com.soliscode.market.test.fix.builder.OrderCancelRequestBuilder;
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
+import com.soliscode.market.session.artiogen.builder.OrderCancelReplaceRequestEncoder;
+import com.soliscode.market.session.artiogen.builder.OrderCancelRequestEncoder;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelReplaceRequestBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
-import quickfix.fix44.NewOrderSingle;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -97,7 +99,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
                 String wid = "WU-" + i;
                 // Crossing orders @ 100 — fill on opposite side and don't rest.
                 char wside = (i % 2 == 0) ? '1' : '2';
-                NewOrderSingle warm = NewOrderSingleBuilder.create()
+                NewOrderSingleEncoder warm = ArtioNewOrderSingleBuilder.create()
                         .clOrdId(wid).symbol("AAPL").side(wside)
                         .orderType('2')
                         .quantity(new BigDecimal("1"))
@@ -135,7 +137,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
                     : new BigDecimal("110.00");
             char side = (i % 2 == 0) ? '1' : '2'; // alternate bid/ask far from each other
 
-            NewOrderSingle order = NewOrderSingleBuilder.create()
+            NewOrderSingleEncoder order = ArtioNewOrderSingleBuilder.create()
                     .clOrdId(clOrdIds[i])
                     .symbol("AAPL")
                     .side(side)
@@ -292,7 +294,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
         // ---- Setup phase: pre-position TOTAL_ORDERS resting sells at $100 ----
         for (int i = 0; i < TOTAL_ORDERS; i++) {
             String wid = "CR-SET-" + i;
-            NewOrderSingle sell = NewOrderSingleBuilder.create()
+            NewOrderSingleEncoder sell = ArtioNewOrderSingleBuilder.create()
                     .clOrdId(wid).symbol("AAPL").side('2')
                     .orderType('2').quantity(new BigDecimal("1"))
                     .price(new BigDecimal("100.00"))
@@ -321,7 +323,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
             nextSendNs += intervalNs;
 
             clOrdIds[i] = "CR-" + i;
-            NewOrderSingle buy = NewOrderSingleBuilder.create()
+            NewOrderSingleEncoder buy = ArtioNewOrderSingleBuilder.create()
                     .clOrdId(clOrdIds[i]).symbol("AAPL").side('1')
                     .orderType('2').quantity(new BigDecimal("1"))
                     .price(new BigDecimal("100.00"))
@@ -360,7 +362,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
             origClOrdIds[i] = "CN-ORD-" + i;
             char side = (i % 2 == 0) ? '1' : '2';
             BigDecimal price = (i % 2 == 0) ? new BigDecimal("90.00") : new BigDecimal("110.00");
-            NewOrderSingle nos = NewOrderSingleBuilder.create()
+            NewOrderSingleEncoder nos = ArtioNewOrderSingleBuilder.create()
                     .clOrdId(origClOrdIds[i]).symbol("AAPL").side(side)
                     .orderType('2').quantity(new BigDecimal("1")).price(price)
                     .build();
@@ -388,7 +390,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
 
             cancelClOrdIds[i] = "CN-CXL-" + i;
             char side = (i % 2 == 0) ? '1' : '2';
-            quickfix.fix44.OrderCancelRequest ocr = OrderCancelRequestBuilder.create()
+            OrderCancelRequestEncoder ocr = ArtioOrderCancelRequestBuilder.create()
                     .origClOrdId(origClOrdIds[i]).clOrdId(cancelClOrdIds[i])
                     .symbol("AAPL").side(side).build();
             sendTimesNs[i] = System.nanoTime();
@@ -423,7 +425,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
             origClOrdIds[i] = "CR-ORD-" + i;
             char side = (i % 2 == 0) ? '1' : '2';
             BigDecimal price = (i % 2 == 0) ? new BigDecimal("90.00") : new BigDecimal("110.00");
-            NewOrderSingle nos = NewOrderSingleBuilder.create()
+            NewOrderSingleEncoder nos = ArtioNewOrderSingleBuilder.create()
                     .clOrdId(origClOrdIds[i]).symbol("AAPL").side(side)
                     .orderType('2').quantity(new BigDecimal("2")).price(price)
                     .build();
@@ -452,7 +454,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
             replaceClOrdIds[i] = "CR-RPL-" + i;
             char side = (i % 2 == 0) ? '1' : '2';
             BigDecimal price = (i % 2 == 0) ? new BigDecimal("90.00") : new BigDecimal("110.00");
-            quickfix.fix44.OrderCancelReplaceRequest ocrr = OrderCancelReplaceRequestBuilder.create()
+            OrderCancelReplaceRequestEncoder ocrr = ArtioOrderCancelReplaceRequestBuilder.create()
                     .origClOrdId(origClOrdIds[i]).clOrdId(replaceClOrdIds[i])
                     .symbol("AAPL").side(side).orderType('2')
                     .quantity(new BigDecimal("1")).price(price)
@@ -493,7 +495,7 @@ class SustainedThroughputMultiJvmIT extends TopologyBMultiJvmPerfBase {
             nextWarmNs += warmIntervalNs;
             String wid = "WU-" + i;
             char wside = (i % 2 == 0) ? '1' : '2';
-            NewOrderSingle warm = NewOrderSingleBuilder.create()
+            NewOrderSingleEncoder warm = ArtioNewOrderSingleBuilder.create()
                     .clOrdId(wid).symbol("AAPL").side(wside)
                     .orderType('2').quantity(new BigDecimal("1"))
                     .price(new BigDecimal("100.00"))

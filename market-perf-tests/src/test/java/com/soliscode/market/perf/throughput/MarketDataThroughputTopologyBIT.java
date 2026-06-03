@@ -160,10 +160,7 @@ class MarketDataThroughputTopologyBIT extends IncrementalTopologyBSystemTest {
         for (int i = 1; i < count; i++) {
             final String senderCompId = "MDIBCLIENT" + (i + 1);
             final MarketDataTestClient extra = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(
-                            mdPort, senderCompId, "IBMARKET",
-                            /*relaxedFieldValidation=*/ true),
-                    senderCompId, "IBMARKET");
+                    "localhost", mdPort, senderCompId, "IBMARKET");
             extra.start();
             extra.subscribeIncremental(SYMBOL);
             extra.awaitSnapshot(SYMBOL, Duration.ofSeconds(5));

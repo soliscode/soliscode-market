@@ -159,7 +159,7 @@ class SessionLifecycleLatencyMultiJvmIT extends TopologyBMultiJvmPerfBase {
     private void awaitTestRequest(final String testReqId) {
         long deadline = System.nanoTime() + AWAIT_TESTREQUEST_TIMEOUT.toNanos();
         while (System.nanoTime() < deadline) {
-            if (orderEntryClient.testRequestArrivalTimeNs(testReqId) != null) {
+            if (orderEntryClient.testRequestArrivalTimeNs(testReqId) != 0L) {
                 return;
             }
             LockSupport.parkNanos(200_000L);

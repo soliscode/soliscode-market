@@ -10,9 +10,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
 import com.soliscode.market.containertests.HaContainerTestBase;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
-
-import quickfix.Message;
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -44,7 +44,7 @@ class CrashAndPromoteContainerTest extends HaContainerTestBase {
     void sigkillPrimaryStandbyPromotesAndOrderBookSurvives() {
         // 1. Submit resting buy order to primary
         String buyId = UUID.randomUUID().toString().substring(0, 8);
-        Message buy = NewOrderSingleBuilder.create()
+        NewOrderSingleEncoder buy = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(buyId)
                 .symbol(SYMBOL)
                 .side('1')
@@ -69,7 +69,7 @@ class CrashAndPromoteContainerTest extends HaContainerTestBase {
 
         // 6. Submit opposing sell — if the resting buy survived promotion, it crosses
         String sellId = UUID.randomUUID().toString().substring(0, 8);
-        Message sell = NewOrderSingleBuilder.create()
+        NewOrderSingleEncoder sell = ArtioNewOrderSingleBuilder.create()
                 .clOrdId(sellId)
                 .symbol(SYMBOL)
                 .side('2')
@@ -80,7 +80,7 @@ class CrashAndPromoteContainerTest extends HaContainerTestBase {
         orderEntryClient.send(sell);
 
         // 7. Fill on the sell side proves the resting buy survived
-        Message sellFill = orderEntryClient.awaitExecReportWithType(sellId, 'F', TEST_TIMEOUT);
+        FixView sellFill = orderEntryClient.awaitExecReportWithType(sellId, 'F', TEST_TIMEOUT);
         assertThat(sellFill).isFill()
                 .hasCumQty(new BigDecimal("75"))
                 .hasLeavesQty(new BigDecimal("0"))

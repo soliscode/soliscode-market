@@ -193,10 +193,7 @@ class MarketDataThroughputIT extends IncrementalTopologyASystemTest {
         for (int i = 1; i < count; i++) {
             final String senderCompId = "MDICLIENT" + (i + 1);
             final MarketDataTestClient extra = new MarketDataTestClient(
-                    MarketDataTestClient.buildInitiatorSettings(
-                            mdPort, senderCompId, "IMARKET",
-                            /*relaxedFieldValidation=*/ true),
-                    senderCompId, "IMARKET");
+                    "localhost", mdPort, senderCompId, "IMARKET");
             extra.start();
             extra.subscribeIncremental(SYMBOL);
             extra.awaitSnapshot(SYMBOL, Duration.ofSeconds(5));

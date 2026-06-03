@@ -19,11 +19,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 
 import com.soliscode.market.api.LatencyTaps;
+import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
 import com.soliscode.market.test.IncrementalTopologyASystemTest;
-import com.soliscode.market.test.fix.builder.NewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
-
-import quickfix.fix44.NewOrderSingle;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -147,13 +146,15 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
 
     private void sendMassCancel(final String symbol) {
         try {
-            quickfix.Message msg = new quickfix.Message();
-            msg.getHeader().setField(new quickfix.field.MsgType("q"));
-            msg.setString(quickfix.field.ClOrdID.FIELD,
-                    "MD-IT-CLEAN-" + symbol + "-" + System.nanoTime());
-            msg.setChar(quickfix.field.MassCancelRequestType.FIELD, '1');
-            msg.setString(quickfix.field.Symbol.FIELD, symbol);
-            orderEntryClient.send(msg);
+            com.soliscode.market.session.artiogen.builder.OrderMassCancelRequestEncoder enc =
+                    new com.soliscode.market.session.artiogen.builder.OrderMassCancelRequestEncoder();
+            enc.clOrdID("MD-IT-CLEAN-" + symbol + "-" + System.nanoTime());
+            enc.massCancelRequestType('1');
+            enc.instrument().symbol(symbol);
+            enc.transactTime(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).format(
+                    java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS"))
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            orderEntryClient.send(enc);
         } catch (RuntimeException ignored) {
             // best-effort cleanup; per-test setup will mass-cancel again
         }
@@ -244,10 +245,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
         // requires the ORIGINAL MDReqID to tear down a specific
         // subscription, and the base test client doesn't track that —
         // using a separate client + stop() is the clean teardown.
-        MarketDataTestClient n2Client = new MarketDataTestClient(
-                MarketDataTestClient.buildInitiatorSettings(
-                        mdPort, "MDICLIENT2", "IMARKET", /*relaxedFieldValidation=*/true),
-                "MDICLIENT2", "IMARKET");
+        MarketDataTestClient n2Client = new MarketDataTestClient("localhost", mdPort, "MDICLIENT2", "IMARKET");
         n2Client.start();
         try {
             n2Client.clearLatencyTaps();
@@ -288,7 +286,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
             BigDecimal price = ((i / 2) % 2 == 0)
                     ? new BigDecimal("90.00")
                     : new BigDecimal("110.00");
-            NewOrderSingle nos = NewOrderSingleBuilder.create()
+            NewOrderSingleEncoder nos = ArtioNewOrderSingleBuilder.create()
                     .clOrdId("MD-PUSH2-" + i)
                     .symbol(sym).side(side)
                     .orderType('2').quantity(new BigDecimal("1"))
@@ -374,18 +372,9 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
         // untouched across tests. Each transient client is stopped in
         // the finally block, fully tearing down its FIX session and
         // any active subscription with it.
-        MarketDataTestClient sub1 = new MarketDataTestClient(
-                MarketDataTestClient.buildInitiatorSettings(
-                        mdPort, "MDICLIENT2", "IMARKET", /*relaxedFieldValidation=*/true),
-                "MDICLIENT2", "IMARKET");
-        MarketDataTestClient sub2 = new MarketDataTestClient(
-                MarketDataTestClient.buildInitiatorSettings(
-                        mdPort, "MDICLIENT3", "IMARKET", /*relaxedFieldValidation=*/true),
-                "MDICLIENT3", "IMARKET");
-        MarketDataTestClient sub3 = new MarketDataTestClient(
-                MarketDataTestClient.buildInitiatorSettings(
-                        mdPort, "MDICLIENT4", "IMARKET", /*relaxedFieldValidation=*/true),
-                "MDICLIENT4", "IMARKET");
+        MarketDataTestClient sub1 = new MarketDataTestClient("localhost", mdPort, "MDICLIENT2", "IMARKET");
+        MarketDataTestClient sub2 = new MarketDataTestClient("localhost", mdPort, "MDICLIENT3", "IMARKET");
+        MarketDataTestClient sub3 = new MarketDataTestClient("localhost", mdPort, "MDICLIENT4", "IMARKET");
         sub1.start();
         sub2.start();
         sub3.start();
@@ -421,7 +410,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
                 BigDecimal price = (i % 2 == 0)
                         ? new BigDecimal("90.00")
                         : new BigDecimal("110.00");
-                NewOrderSingle nos = NewOrderSingleBuilder.create()
+                NewOrderSingleEncoder nos = ArtioNewOrderSingleBuilder.create()
                         .clOrdId("MD-PUSHK-" + i)
                         .symbol(SYMBOL).side(side)
                         .orderType('2').quantity(new BigDecimal("1"))
@@ -536,7 +525,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
             BigDecimal price = (i % 2 == 0)
                     ? new BigDecimal("90.00")
                     : new BigDecimal("110.00");
-            NewOrderSingle nos = NewOrderSingleBuilder.create()
+            NewOrderSingleEncoder nos = ArtioNewOrderSingleBuilder.create()
                     .clOrdId("MD-PUSH-" + i)
                     .symbol(SYMBOL).side(side)
                     .orderType('2').quantity(new BigDecimal("1"))
@@ -610,7 +599,7 @@ class MarketDataLatencyIT extends IncrementalTopologyASystemTest {
             }
             nextNs += intervalNs;
             char side = (i % 2 == 0) ? '1' : '2';
-            NewOrderSingle warm = NewOrderSingleBuilder.create()
+            NewOrderSingleEncoder warm = ArtioNewOrderSingleBuilder.create()
                     .clOrdId("MD-WU-" + i).symbol(SYMBOL).side(side)
                     .orderType('2').quantity(new BigDecimal("1"))
                     .price(new BigDecimal("100.00"))
