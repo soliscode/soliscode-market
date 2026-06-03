@@ -168,6 +168,24 @@ The Aeron Archive (deferred to T-0123) adds:
 
 The HA-topology re-open trigger that activated this migration is satisfied at T-0123 close, not T-0121 close.
 
+### Recovery-time objective (RTO) — measured characteristics (T-0130)
+
+The lease-based HA path (matching warm-standby via etcd lease, Feature 012; session-layer fast-restart, Feature 014) has an RTO with two components:
+
+```
+unplanned-failover RTO  ≈  lease_TTL_expiry_wait  +  promotion_and_first_accept
+planned-failover  RTO   ≈                            promotion_and_first_accept   (no TTL wait — primary releases the lease voluntarily)
+```
+
+- **Lease-TTL floor is second-scale.** etcd leases are integer-second granularity (minimum TTL 2 s per `MarketConfigValidator`: `ttl ≥ 2 ∧ heartbeat < ttl/2`), and the matching standby's lease-acquire poll is heartbeat-bound (≥ 1 s). An *unplanned* (crash) failover must wait out the dead primary's lease expiry, so its RTO is **bounded by the lease TTL** — consistent with constitution **N-11** ("failover RTO bounded by lease TTL"). Sub-second-under-kill is therefore **not** achievable on this path.
+- **The promotion component is fast.** The in-JVM `SessionLayerWarmStandbyRtoSystemTest` measures the promotion + first-order-accept latency (the non-TTL part) via a planned lease release → re-acquire → promote cycle: **~49 ms clean-state, ~2–3 ms under load / after high volume**. So a real unplanned failover lands at roughly `lease_TTL (2–10 s) + tens-of-ms`.
+- **Session layer fast-restarts; it does not warm-stand-by** (Feature 014). On failover the participant's TCP connection to the dead primary drops and the client reconnects to the promoted node's OE acceptor (a fresh FIX session). The test client's `FixTestClient.reconnect(host,port)` models this re-point.
+
+**What requires further work (not the lease path):**
+
+- **Sub-second RTO + zero participant reconnect** needs the **Path-B** Artio `Library.release`/`acquire` handoff with virtual-IP socket takeover (Aeron Archive session-state replication). Tracked as **T-0137**.
+- **Real-process (container) RTO verification** under an OS-level SIGKILL is written as `SessionLayerWarmStandbyRtoIT` (market-container-tests) but `@Disabled` until the app's `topology-c-primary` standalone deployment is repaired (a `codec` bean collision under `allow-bean-definition-overriding=false`, plus runtime config). Tracked as **T-0138**.
+
 ## Risks + mitigations
 
 - **Artio API version churn.** Real Logic releases Artio actively; we pin to a specific version in T-0120 and re-pin only on explicit upgrade tasks.

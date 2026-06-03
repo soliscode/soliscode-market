@@ -1,6 +1,6 @@
 # BOARD
 
-Next task ID: T-0138
+Next task ID: T-0139
 Reconcile history: see [BOARD-CHANGELOG.md](BOARD-CHANGELOG.md)
 
 Outstanding tasks for the market trading platform. Each task is one heading block — column membership (Planned / In Progress / Blocked / Done) is determined by which `##` heading a task appears under, not by a status field.
@@ -53,12 +53,14 @@ updated: 2026-06-03
 
 > **Acceptance reframed 2026-06-03 (user-directed, "two-path test", then refined against config reality).** Investigation established a hard floor: lease config is **integer seconds** with validator `ttl ≥ 2 ∧ heartbeat < ttl/2`, and the matching standby's lease-acquire poll is heartbeat-bound (≥ 1 s). So **second-scale is the floor for *both* planned and unplanned failover** — sub-second is unachievable on the lease-based path (planned is merely faster than unplanned because it skips the TTL-expiry wait). This matches constitution **N-11** ("failover RTO bounded by lease TTL"). True **sub-second + zero-reconnect** is the **Path-B** virtual-IP property, split to **T-0137**. The test therefore does a *real SIGKILL*, reconnects the client to the promoted standby's OE acceptor (no virtual-IP), and asserts a *bounded* RTO; it also measures the planned (graceful lease-release) path for comparison. Harness fixes required and included here: `FixTestClient.reconnect(host,port)` + latch reset; expose the standby OE port; repair the dormant/broken `CrashAndPromoteContainerTest`.
 
-- [ ] `FixTestClient.reconnect(host,port)` (latch + seq reset) added; standby OE port exposed in `HaContainerTestBase`; `CrashAndPromoteContainerTest` repaired to genuinely exercise OE-after-promotion (reconnect to standby).
-- [ ] `SessionLayerWarmStandbyRtoIT` does a **real SIGKILL** of the primary across the scenario set (clean kill, kill mid-batch, kill during snapshot), reconnects the OE client to the promoted standby, and asserts a **bounded** wall-clock RTO (≈ lease TTL + catch-up + reconnect) consistent with N-11; logs the measured numbers.
-- [ ] `SessionLayerWarmStandbyRtoIT` also measures the **planned** (graceful lease-release) failover RTO for comparison (faster — no TTL-expiry wait — but still second-scale).
-- [ ] HA-topology design doc updated: warm-standby/fast-restart operational picture, planned-vs-unplanned RTO characteristics, integer-second lease floor, and the explicit pointer that sub-second + zero-reconnect requires Path-B (T-0137).
+> **Final pivot 2026-06-03 (user-directed, "pivot RTO test to in-JVM + file deploy-repair task").** Building the RTO test on the container harness revealed the app's `topology-c-primary` standalone/container deployment is **non-functional** — it only ever runs inside the Maven test JVM. T-0130 fixed five harness/deployment bit-rot issues (static-init order, etcd tag, `findFatJar`, image JVM flags, `MARKET_TOPOLOGY=ROLE_DRIVEN`) but the remaining blocker is a genuine production-config `codec` bean collision (combined session+matching process, overriding disabled) plus missing runtime config — **filed as T-0138**. So T-0130's RTO *measurement* is delivered **in-JVM** (`SessionLayerWarmStandbyRtoSystemTest`, which boots the app in-process and runs today), while the real-SIGKILL container test (`SessionLayerWarmStandbyRtoIT`) is committed but `@Disabled` pending T-0138. Measured promotion-only RTO (excludes the lease-TTL wait): **clean 49 ms, under-load 2 ms, high-volume 3 ms** — so full unplanned RTO ≈ lease_TTL + ~tens-of-ms, consistent with N-11.
+
+- [x] Harness primitives delivered: `FixTestClient.reconnect(host,port)` (latch + seq reset); standby OE port exposed + reconnect/graceful-stop helpers in `HaContainerTestBase`; `CrashAndPromoteContainerTest` repaired to genuinely reconnect to the promoted standby; five dormant-harness/deployment bit-rot fixes (see commit log).
+- [x] `SessionLayerWarmStandbyRtoSystemTest` (in-JVM, market-system-tests) measures the **planned-failover promotion RTO** across clean / under-load / high-volume state and asserts a **bounded** value (N-11); logs the measured numbers (49/2/3 ms). Runs today via `-Dskip.system.tests=false`.
+- [x] Real-SIGKILL container variant `SessionLayerWarmStandbyRtoIT` written (real kill → promote → standby-OE reconnect → bounded RTO across clean/mid-batch/snapshot) — `@Disabled` pending **T-0138** (topology-c-primary not yet container-deployable). Its green-verification is a T-0138 acceptance item.
+- [x] HA-topology design doc updated (`docs/system-design/system/artio-migration.md` → "Recovery-time objective (RTO) — measured characteristics"): warm-standby/fast-restart operational picture, planned-vs-unplanned RTO formula, integer-second lease floor, the measured promotion RTO (49/2/3 ms), and the explicit pointers — sub-second + zero-reconnect ⇒ Path-B (T-0137); real-process container RTO ⇒ T-0138.
 - [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green.
-- [ ] `mvn test` green across all 18 modules (the new container IT is Docker-gated `skip.container.tests`; demonstrated green via `mvn verify -pl market-container-tests -Dskip.container.tests=false`).
+- [ ] `mvn test` green across all 18 modules (the in-JVM RTO test is `@Tag("system")`, gated by `skip.system.tests`; demonstrated green via `-Dskip.system.tests=false`. The container IT is `@Disabled` + Docker-gated).
 
 **Out of scope**
 
@@ -578,6 +580,51 @@ Large / multi-session. Partially-undesigned; the design pass is a prerequisite.
 - T-0123 (umbrella) / ADR 032 Q3 / ADR 024 HA-topology axis.
 - Feature 012 (matching warm-standby — the proven lease-driven pattern to mirror).
 - Feature 014 (session HA — documents why session layer currently fast-restarts rather than warm-stands-by).
+
+---
+
+### T-0138 Make Topology C deployable as a real process/container (codec collision + runtime config + revive container RTO test)
+
+id: T-0138
+feature: none (cross-cutting infrastructure)
+component: C-APP, C-TEST
+tags: deployment, topology-c, spring-profiles, bean-collision, container, docker, ha, split-from-t-0130
+blocked-by: []
+created: 2026-06-03
+updated: 2026-06-03
+
+**Origin.** Split off from T-0130 on 2026-06-03. While building T-0130's RTO test on the container harness, the app's **standalone/containerised deployment was found to be non-functional in every topology** — it only ever runs inside the Maven test JVM (which supplies the JVM flags *and* `spring.main.allow-bean-definition-overriding=true`). T-0130 fixed five harness/deployment bit-rot issues (see its branch `T-0130-ha-warm-standby-rto`: static-init order, stale etcd tag `v3.5`→`v3.5.17`, nondeterministic `findFatJar`, missing Agrona/Aeron `--add-opens` JVM flags in the image entrypoint, and `MARKET_TOPOLOGY=ROLE_DRIVEN` so `SPRING_PROFILES_ACTIVE` is honoured without injecting `topology-a`). What remains is a genuine **production-config** problem plus runtime-config wiring, captured here.
+
+**Known blockers (from T-0130 investigation, with evidence).**
+
+1. **`codec` bean collision in `topology-c-primary`.** `SessionTransportConfiguration` (`@Profile session-active`) and `MatchingTransportConfiguration` (`@Profile matching-primary`) both define a `Codec<MatchingCommand,MatchingEvent>` bean named `codec`. In a *combined* session+matching process (topology-c-primary; also topology-a) they collide, and the production jar runs with `allow-bean-definition-overriding=false`, so context refresh fails: `APPLICATION FAILED TO START — bean 'codec' ... already defined`. Masked in-JVM because `@SpringBootTest` enables overriding. Curiously topology-a (which also runs both) reached instantiation in the diagnostic — investigate the exact difference (profile set, conditional, or a third codec provider) and resolve so combined-process topologies boot with overriding disabled (e.g. gate one codec bean, or introduce a shared transport config).
+2. **Runtime config for the container.** The bare container app fails `MarketConfigValidator` ("Configuration validation failed") because the built-in `application.yml` has no instruments/ports for a valid standalone run. Provide a deployable Topology-C config (instruments, ports, lease) — likely a container-config YAML mounted/baked into the image, mirroring what the system-test profiles supply in-JVM.
+3. **Revive `SessionLayerWarmStandbyRtoIT`.** The container-based real-SIGKILL RTO test already written on `T-0130-ha-warm-standby-rto` (`@Disabled` pending this task) — un-disable and get it genuinely green once Topology C boots in a container: real kill → standby promote → `FixTestClient.reconnect` to the promoted standby's OE port → bounded RTO across clean/mid-batch/snapshot kills.
+
+**Scope**
+
+- Resolve the `codec` collision so combined-process topologies (topology-a, topology-c-primary) boot the production jar with overriding disabled.
+- Supply a valid deployable Topology-C runtime config to the container image.
+- Audit for any further bean collisions / missing config across topology-a, -b, -c standalone boots (the diagnostic only walked far enough to find the first failure each time).
+- Un-`@Disabled` and green `SessionLayerWarmStandbyRtoIT` (container, Docker-gated) and the repaired `CrashAndPromoteContainerTest`.
+- Consider an actual production `Dockerfile`/launch script carrying the runtime JVM flags (today only the test harness builds an image).
+
+**Acceptance**
+
+- [ ] The production jar boots standalone (`java … -jar`) in topology-a and topology-c-primary with `allow-bean-definition-overriding=false` (no bean collisions).
+- [ ] A container running `topology-c-primary` reaches health `recovery=UP` (valid runtime config).
+- [ ] `SessionLayerWarmStandbyRtoIT` (Docker-gated) passes: real SIGKILL → promote → reconnect → bounded RTO across the scenario set; `CrashAndPromoteContainerTest` passes.
+- [ ] `mvn verify -pl market-container-tests -Dskip.container.tests=false` green; full reactor `mvn install` + `mvn test` green.
+
+**Estimate**
+
+Medium–large; open-ended until the codec collision and any sibling collisions are fully resolved.
+
+**Related**
+
+- T-0130 (delivered the in-JVM RTO measurement + the harness/deployment bit-rot fixes; wrote the `@Disabled` container test this task revives).
+- T-0137 (Path-B warm-standby — the zero-reconnect handoff; a separate axis).
+- Feature 012 / Feature 014 / ADR 032.
 
 ---
 
