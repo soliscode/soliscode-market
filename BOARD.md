@@ -51,10 +51,14 @@ updated: 2026-06-03
 
 **Acceptance**
 
-- [ ] `SessionLayerWarmStandbyRtoIT` measures sub-second RTO across a representative scenario set (clean kill, kill mid-batch, kill during snapshot).
-- [ ] HA-topology design doc updated with the warm-standby operational picture.
+> **Acceptance reframed 2026-06-03 (user-directed, "two-path test", then refined against config reality).** Investigation established a hard floor: lease config is **integer seconds** with validator `ttl ≥ 2 ∧ heartbeat < ttl/2`, and the matching standby's lease-acquire poll is heartbeat-bound (≥ 1 s). So **second-scale is the floor for *both* planned and unplanned failover** — sub-second is unachievable on the lease-based path (planned is merely faster than unplanned because it skips the TTL-expiry wait). This matches constitution **N-11** ("failover RTO bounded by lease TTL"). True **sub-second + zero-reconnect** is the **Path-B** virtual-IP property, split to **T-0137**. The test therefore does a *real SIGKILL*, reconnects the client to the promoted standby's OE acceptor (no virtual-IP), and asserts a *bounded* RTO; it also measures the planned (graceful lease-release) path for comparison. Harness fixes required and included here: `FixTestClient.reconnect(host,port)` + latch reset; expose the standby OE port; repair the dormant/broken `CrashAndPromoteContainerTest`.
+
+- [ ] `FixTestClient.reconnect(host,port)` (latch + seq reset) added; standby OE port exposed in `HaContainerTestBase`; `CrashAndPromoteContainerTest` repaired to genuinely exercise OE-after-promotion (reconnect to standby).
+- [ ] `SessionLayerWarmStandbyRtoIT` does a **real SIGKILL** of the primary across the scenario set (clean kill, kill mid-batch, kill during snapshot), reconnects the OE client to the promoted standby, and asserts a **bounded** wall-clock RTO (≈ lease TTL + catch-up + reconnect) consistent with N-11; logs the measured numbers.
+- [ ] `SessionLayerWarmStandbyRtoIT` also measures the **planned** (graceful lease-release) failover RTO for comparison (faster — no TTL-expiry wait — but still second-scale).
+- [ ] HA-topology design doc updated: warm-standby/fast-restart operational picture, planned-vs-unplanned RTO characteristics, integer-second lease floor, and the explicit pointer that sub-second + zero-reconnect requires Path-B (T-0137).
 - [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green.
-- [ ] `mvn test` green across all 18 modules.
+- [ ] `mvn test` green across all 18 modules (the new container IT is Docker-gated `skip.container.tests`; demonstrated green via `mvn verify -pl market-container-tests -Dskip.container.tests=false`).
 
 **Out of scope**
 

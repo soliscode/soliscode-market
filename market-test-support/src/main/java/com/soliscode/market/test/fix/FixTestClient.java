@@ -62,8 +62,8 @@ public class FixTestClient {
     private static final int OUTBOUND_BUFFER_SIZE = 16 * 1024;
     private static final int HEARTBEAT_ARRIVAL_RING_SIZE = 32;
 
-    private final String host;
-    private final int port;
+    private volatile String host;
+    private volatile int port;
     private final String senderCompId;
     private final String targetCompId;
     private final int heartbeatIntervalSeconds;
@@ -113,6 +113,28 @@ public class FixTestClient {
     /// Opens the TCP socket, sends Logon, awaits Logon ack, starts the
     /// reader + heartbeat threads.
     public void start() {
+        connectAndLogon();
+    }
+
+    /// Re-points this client at a new FIX endpoint (e.g. a promoted
+    /// warm-standby on a different host/port after a primary kill) and
+    /// re-establishes the session: tears down the dead connection and its
+    /// threads, resets the Logon/Logout latches and outbound sequence
+    /// number, then connects + logs on to `newHost`/`newPort`.
+    ///
+    /// Used by HA failover tests to measure RTO across a real process kill,
+    /// where the standby serves the same FIX session identity on a distinct
+    /// socket (no virtual-IP — that zero-reconnect handoff is Path-B / T-0137).
+    public void reconnect(final String newHost, final int newPort) {
+        teardownConnection();
+        this.host = newHost;
+        this.port = newPort;
+        this.logonLatch = new CountDownLatch(1);
+        this.logoutLatch = new CountDownLatch(1);
+        connectAndLogon();
+    }
+
+    private void connectAndLogon() {
         final Socket s;
         try {
             s = new Socket();
@@ -155,6 +177,29 @@ public class FixTestClient {
         hb.setDaemon(true);
         hb.start();
         this.heartbeatThread = hb;
+    }
+
+    private void teardownConnection() {
+        running = false;
+        Thread r = readerThread;
+        if (r != null) {
+            r.interrupt();
+        }
+        Thread hb = heartbeatThread;
+        if (hb != null) {
+            hb.interrupt();
+        }
+        Socket s = socket;
+        if (s != null) {
+            try {
+                s.close();
+            } catch (IOException e) {
+                // ignore
+            }
+        }
+        socket = null;
+        readerThread = null;
+        heartbeatThread = null;
     }
 
     /// Sends Logout, awaits Logout ack (up to 5s), closes the socket.
