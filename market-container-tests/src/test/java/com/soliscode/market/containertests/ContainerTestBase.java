@@ -59,6 +59,11 @@ public abstract class ContainerTestBase {
     // Built once and shared across all container test classes; ImageFromDockerfile
     // caches the image tag between test runs so a rebuild only happens when the
     // Dockerfile or the fat JAR changes.
+    //
+    // NOTE: this field initializes before `log` (static initializers run in source
+    // order, and DeclarationOrder requires the package-private field ahead of the
+    // private one), so buildImage() must NOT reference `log` — it uses a local
+    // logger instead.
     static final ImageFromDockerfile MARKET_IMAGE = buildImage();
 
     private static final Logger log = LoggerFactory.getLogger(ContainerTestBase.class);
@@ -86,6 +91,10 @@ public abstract class ContainerTestBase {
         primaryContainer = new GenericContainer<>(MARKET_IMAGE)
                 .withNetwork(network)
                 .withNetworkAliases("matching-primary")
+                // ROLE_DRIVEN: MarketApplication must NOT inject a topology profile
+                // from MARKET_TOPOLOGY (default SINGLE_PROCESS -> topology-a), which
+                // would collide with the topology-c-primary profile set here.
+                .withEnv("MARKET_TOPOLOGY", "ROLE_DRIVEN")
                 .withEnv("SPRING_PROFILES_ACTIVE", "topology-c-primary")
                 .withEnv("MARKET_LEASE_TYPE", "IN_MEMORY")
                 .withExposedPorts(OE_PORT, MANAGEMENT_PORT)
@@ -103,6 +112,7 @@ public abstract class ContainerTestBase {
         relayContainer = new GenericContainer<>(MARKET_IMAGE)
                 .withNetwork(network)
                 .withNetworkAliases("relay")
+                .withEnv("MARKET_TOPOLOGY", "ROLE_DRIVEN")
                 .withEnv("SPRING_PROFILES_ACTIVE", "topology-c-relay")
                 .withEnv("MARKET_MARKETDATA_RELAY_CHANNEL_AERON_ENDPOINT", primaryAeronMdUri)
                 .withExposedPorts(MD_PORT, MANAGEMENT_PORT)
@@ -250,12 +260,28 @@ public abstract class ContainerTestBase {
 
     private static ImageFromDockerfile buildImage() {
         Path fatJar = findFatJar();
-        log.info("Building container image from fat JAR: {}", fatJar);
+        // Local logger: this runs during MARKET_IMAGE's static init, before the
+        // `log` field is initialized (see the note on MARKET_IMAGE).
+        LoggerFactory.getLogger(ContainerTestBase.class)
+                .info("Building container image from fat JAR: {}", fatJar);
         return new ImageFromDockerfile("market-app:test-snapshot", /*deleteOnExit=*/false)
                 .withDockerfileFromBuilder(builder -> builder
                         .from("eclipse-temurin:25-jre")
                         .copy("market-app.jar", "/app/market-app.jar")
-                        .entryPoint("java", "--enable-preview",
+                        // The app needs the same JVM flags the Maven argLines supply
+                        // (Agrona/Aeron reach jdk.internal.misc.Unsafe etc.); without
+                        // them the containerized app dies on IllegalAccessError before
+                        // any topology can boot. Keep in sync with the module argLines.
+                        .entryPoint("java",
+                                "--enable-preview",
+                                "--sun-misc-unsafe-memory-access=allow",
+                                "-XX:+EnableDynamicAgentLoading",
+                                "-Xshare:off",
+                                "--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED",
+                                "--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED",
+                                "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
+                                "--add-opens=java.base/java.lang.reflect=ALL-UNNAMED",
+                                "--add-opens=java.base/java.lang=ALL-UNNAMED",
                                 "-jar", "/app/market-app.jar")
                         .build())
                 .withFileFromPath("market-app.jar", fatJar);
@@ -270,15 +296,20 @@ public abstract class ContainerTestBase {
                 ? candidate
                 : Paths.get(System.getProperty("user.dir"), "market-app", "target");
         try (Stream<Path> stream = Files.list(targetDir)) {
+            // The spring-boot-maven-plugin repackages with <classifier>boot</classifier>,
+            // so the runnable fat JAR is market-app-<ver>-boot.jar; the plain
+            // market-app-<ver>.jar is the thin (non-executable) main artifact.
+            // Match the boot classifier explicitly so we never pick the thin JAR
+            // when both are present.
             return stream
                     .filter(p -> {
                         String name = p.getFileName().toString();
-                        return name.startsWith("market-app-") && name.endsWith(".jar")
+                        return name.startsWith("market-app-") && name.endsWith("-boot.jar")
                                 && !name.contains("sources") && !name.contains("javadoc");
                     })
                     .findFirst()
                     .orElseThrow(() -> new IllegalStateException(
-                            "market-app fat JAR not found in " + targetDir
+                            "market-app boot JAR (market-app-*-boot.jar) not found in " + targetDir
                             + " — run 'mvn package -pl market-app -am' first"));
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to list " + targetDir, e);

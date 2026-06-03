@@ -72,7 +72,7 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
         sharedVolumeName = "market-ct-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
 
         // 1. Start etcd
-        etcdContainer = new GenericContainer<>("quay.io/coreos/etcd:v3.5")
+        etcdContainer = new GenericContainer<>("quay.io/coreos/etcd:v3.5.17")
                 .withNetwork(network)
                 .withNetworkAliases("etcd")
                 .withCommand("etcd",
@@ -90,6 +90,10 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
         primaryContainer = new GenericContainer<>(MARKET_IMAGE)
                 .withNetwork(network)
                 .withNetworkAliases("matching-primary")
+                // ROLE_DRIVEN so MarketApplication honours SPRING_PROFILES_ACTIVE and
+                // does not inject topology-a (the MARKET_TOPOLOGY default), which would
+                // collide with the topology-c-primary bean set.
+                .withEnv("MARKET_TOPOLOGY", "ROLE_DRIVEN")
                 .withEnv("SPRING_PROFILES_ACTIVE", "topology-c-primary")
                 .withEnv("MARKET_LEASE_TYPE", "ETCD")
                 .withEnv("MARKET_LEASE_ETCD_ENDPOINTS", "http://etcd:" + ETCD_CLIENT_PORT)
@@ -114,6 +118,7 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
         standbyContainer = new GenericContainer<>(MARKET_IMAGE)
                 .withNetwork(network)
                 .withNetworkAliases("matching-standby")
+                .withEnv("MARKET_TOPOLOGY", "ROLE_DRIVEN")
                 .withEnv("SPRING_PROFILES_ACTIVE", "topology-c-primary")
                 .withEnv("MARKET_MATCHING_ROLE", "standby")
                 .withEnv("MARKET_LEASE_TYPE", "ETCD")
@@ -137,6 +142,7 @@ public abstract class HaContainerTestBase extends ContainerTestBase {
         relayContainer = new GenericContainer<>(MARKET_IMAGE)
                 .withNetwork(network)
                 .withNetworkAliases("relay")
+                .withEnv("MARKET_TOPOLOGY", "ROLE_DRIVEN")
                 .withEnv("SPRING_PROFILES_ACTIVE", "topology-c-relay")
                 .withEnv("MARKET_MARKETDATA_RELAY_CHANNEL_AERON_ENDPOINT", primaryAeronMdUri)
                 .withExposedPorts(MD_PORT, MANAGEMENT_PORT)
