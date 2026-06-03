@@ -26,6 +26,54 @@ Completed feature history is in git log and [`docs/tech-design/features/`](docs/
 
 ---
 
+### T-0130 HA-topology warm-standby Artio smoke test + sub-second RTO
+
+id: T-0130
+feature: none (cross-cutting infrastructure)
+component: C-SESSION, C-APP, C-TEST
+tags: artio, fix-engine, migration, session, ha-topology, warm-standby, rto, smoke-test, t-0123-sub-4
+blocked-by: [T-0129]
+created: 2026-05-22
+updated: 2026-06-03
+
+**Started 2026-06-03 (blocker overridden, user-directed). Branch `T-0130-ha-warm-standby-rto`** (off the `T-0131-final-close` tip so the reactor compiles — that branch carries the perf/container test-harness migration not yet on master). Per user direction, started ahead of the formal `blocked-by: [T-0129]`: T-0129's *production* Artio session path is complete (the OE/DropCopy/RFQ session-layer shim is retired, `market-app` is Artio-only); T-0129 remains In Progress only for its accepted-flaky system-test tail, which is not a technical prerequisite for the warm-standby work this task exercises. This is the load-bearing AC-7 of the T-0123 umbrella — its closure (plus T-0129's system-test box) is the last gate on T-0131 / the umbrella / T-0124.
+
+**Origin.** Fourth sub-task of the T-0123 decomposition. The load-bearing AC-7 from the original T-0123: "warm-standby Artio engine consumes the matching event log + serves FIX subscribers with sub-second RTO under a primary kill." ADR-024's HA-topology re-open trigger has no QFJ-only solution, so closure of the umbrella cannot land without it.
+
+**Scope**
+
+- Stand up a warm-standby Artio session acceptor process that subscribes to the matching event log (Aeron Archive per ADR 032 Q2 — defer-to-T-0123 decision is now this task) and pre-builds its session state from the live FIX session sequence numbers.
+- Implement the Library/Engine virtual-IP handoff per ADR 032 Q3 — when the primary's lease expires, the standby promotes, takes over the FIX listening socket(s), and resumes serving subscribers under the same FIX session identities.
+- New `SessionLayerWarmStandbyRtoIT` (in `market-system-tests` or `market-container-tests`, whichever fits the existing failover-test pattern) — boots primary + standby, drives steady-state OE traffic at ~50/s, kills primary, measures wall-clock RTO from kill → standby accepting first new sequence number.
+- Document the operational topology in `docs/system-design/system/artio-migration.md` (or a new HA-specific addendum).
+
+**Acceptance**
+
+- [ ] `SessionLayerWarmStandbyRtoIT` measures sub-second RTO across a representative scenario set (clean kill, kill mid-batch, kill during snapshot).
+- [ ] HA-topology design doc updated with the warm-standby operational picture.
+- [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green.
+- [ ] `mvn test` green across all 18 modules.
+
+**Out of scope**
+
+- Performance gates on the hot path — T-0131.
+- Zero-QFJ scan + ADR sunset — T-0131 / T-0124.
+- F-036-style orchestrator-driven failover (different test surface) — T-0076 / T-0092.
+
+**Estimate**
+
+~2–3 sessions.
+
+**Related**
+
+- T-0123 (umbrella).
+- T-0129 (Blocked → unblocks this): the production-side session migration this test exercises.
+- T-0131 (Blocked on this): final perf + cleanup gate.
+- T-0076: matching-layer RTO measurement (different layer, different blast radius).
+- ADR 032 Q3: Library/Engine handoff design this task implements.
+
+---
+
 ### T-0131 Session-layer Artio migration — final perf gate + zero-QFJ scan + ADR sunset
 
 id: T-0131
@@ -1103,52 +1151,6 @@ updated: 2026-05-22
 - T-0124 (Blocked on T-0123): final dependency-removal cleanup; runs after this umbrella closes.
 - ADR-024 / ADR 032: the migration's design records.
 - T-0035 (Done 2026-05-21): SecurityStatus broadcaster + request handler — part of T-0128's surface.
-
----
-
-### T-0130 HA-topology warm-standby Artio smoke test + sub-second RTO
-
-id: T-0130
-feature: none (cross-cutting infrastructure)
-component: C-SESSION, C-APP, C-TEST
-tags: artio, fix-engine, migration, session, ha-topology, warm-standby, rto, smoke-test, t-0123-sub-4
-blocked-by: [T-0129]
-created: 2026-05-22
-updated: 2026-05-22
-
-**Origin.** Fourth sub-task of the T-0123 decomposition. The load-bearing AC-7 from the original T-0123: "warm-standby Artio engine consumes the matching event log + serves FIX subscribers with sub-second RTO under a primary kill." ADR-024's HA-topology re-open trigger has no QFJ-only solution, so closure of the umbrella cannot land without it.
-
-**Scope**
-
-- Stand up a warm-standby Artio session acceptor process that subscribes to the matching event log (Aeron Archive per ADR 032 Q2 — defer-to-T-0123 decision is now this task) and pre-builds its session state from the live FIX session sequence numbers.
-- Implement the Library/Engine virtual-IP handoff per ADR 032 Q3 — when the primary's lease expires, the standby promotes, takes over the FIX listening socket(s), and resumes serving subscribers under the same FIX session identities.
-- New `SessionLayerWarmStandbyRtoIT` (in `market-system-tests` or `market-container-tests`, whichever fits the existing failover-test pattern) — boots primary + standby, drives steady-state OE traffic at ~50/s, kills primary, measures wall-clock RTO from kill → standby accepting first new sequence number.
-- Document the operational topology in `docs/system-design/system/artio-migration.md` (or a new HA-specific addendum).
-
-**Acceptance**
-
-- [ ] `SessionLayerWarmStandbyRtoIT` measures sub-second RTO across a representative scenario set (clean kill, kill mid-batch, kill during snapshot).
-- [ ] HA-topology design doc updated with the warm-standby operational picture.
-- [ ] Full reactor `mvn install` BUILD SUCCESS with Checkstyle + ErrorProne + NullAway green.
-- [ ] `mvn test` green across all 18 modules.
-
-**Out of scope**
-
-- Performance gates on the hot path — T-0131.
-- Zero-QFJ scan + ADR sunset — T-0131 / T-0124.
-- F-036-style orchestrator-driven failover (different test surface) — T-0076 / T-0092.
-
-**Estimate**
-
-~2–3 sessions.
-
-**Related**
-
-- T-0123 (umbrella).
-- T-0129 (Blocked → unblocks this): the production-side session migration this test exercises.
-- T-0131 (Blocked on this): final perf + cleanup gate.
-- T-0076: matching-layer RTO measurement (different layer, different blast radius).
-- ADR 032 Q3: Library/Engine handoff design this task implements.
 
 ---
 
