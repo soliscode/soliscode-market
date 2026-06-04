@@ -114,23 +114,34 @@ public final class MemberIdLeasePool {
         long deadline = System.currentTimeMillis() + ACQUIRE_TIMEOUT_MS;
         while (true) {
             long now = System.currentTimeMillis();
-            int freeIdx = -1;
+            // Prefer a never-used (fresh) slot so every slot is exercised once
+            // before any is recycled; only then recycle the *longest-idle* slot.
+            // Picking the lowest-index free slot instead would re-hand-out a
+            // just-released slot the instant its cooldown elapses — racing a
+            // still-lingering engine session (the residual DUPLICATE_SESSION).
+            int freshIdx = -1;
+            int lruIdx = -1;
+            long lruReleasedAt = Long.MAX_VALUE;
             long soonestReadyAt = Long.MAX_VALUE;
             for (int i = 0; i < perForkSize; i++) {
                 long s = state[i];
                 if (s == AVAILABLE) {
-                    freeIdx = i;
+                    freshIdx = i;
                     break;
                 }
                 if (s != LEASED) {
                     long readyAt = s + cooldownMs;
                     if (readyAt <= now) {
-                        freeIdx = i;
-                        break;
+                        if (s < lruReleasedAt) {
+                            lruReleasedAt = s;
+                            lruIdx = i;
+                        }
+                    } else {
+                        soonestReadyAt = Math.min(soonestReadyAt, readyAt);
                     }
-                    soonestReadyAt = Math.min(soonestReadyAt, readyAt);
                 }
             }
+            int freeIdx = (freshIdx >= 0) ? freshIdx : lruIdx;
             if (freeIdx >= 0) {
                 state[freeIdx] = LEASED;
                 return new Lease(role, forkSlotBase + freeIdx, freeIdx);

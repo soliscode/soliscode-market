@@ -110,6 +110,12 @@ public abstract class TopologyCRelaySystemTest {
     /// already running for the relay channel.
     private static volatile @Nullable ArtioFixTestClient cachedArtioOrderEntryClient;
     private static volatile @Nullable ArtioMarketDataTestClient cachedArtioMarketDataClient;
+    /// T-0139 — the Artio MD client leases a unique CompID slot from the
+    /// per-fork {@link MemberIdLeasePool} instead of the fixed `ARTIOCMDCLIENT1`,
+    /// so a bucket-transition re-create never collides with the prior (still
+    /// closing) session. The MD engine accepts any CompID (no auth strategy),
+    /// so no venue registration is needed — only uniqueness + cooldown.
+    private static volatile MemberIdLeasePool.@Nullable Lease cachedArtioMdLease;
     private static final java.util.concurrent.ConcurrentHashMap<String, ArtioFixTestClient>
             ADDITIONAL_ARTIO_CLIENT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -375,6 +381,13 @@ public abstract class TopologyCRelaySystemTest {
             try { cachedArtioMarketDataClient.stop(); } catch (Exception ignore) { /* shutdown */ }
             cachedArtioMarketDataClient = null;
         }
+        // T-0139: return the MD CompID slot to the pool (the client's stop()
+        // already awaited clean disconnect); the cooldown bars immediate reuse.
+        MemberIdLeasePool.Lease mdLease = cachedArtioMdLease;
+        if (mdLease != null) {
+            MemberIdLeasePool.forRole(MemberIdLeasePool.Role.MARKET_DATA).release(mdLease);
+            cachedArtioMdLease = null;
+        }
         if (relayContext != null) {
             relayContext.close();
             relayContext = null;
@@ -418,8 +431,11 @@ public abstract class TopologyCRelaySystemTest {
             cachedArtioOrderEntryClient = c;
         }
         if (cachedArtioMarketDataClient == null) {
+            MemberIdLeasePool.Lease lease =
+                    MemberIdLeasePool.forRole(MemberIdLeasePool.Role.MARKET_DATA).acquire();
+            cachedArtioMdLease = lease;
             ArtioMarketDataTestClient c = new ArtioMarketDataTestClient(
-                    "localhost", SharedPorts.MD_PORT, "ARTIOCMDCLIENT1", "CMARKET",
+                    "localhost", SharedPorts.MD_PORT, lease.compId("ARTIOCMDPOOL"), "CMARKET",
                     ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
                     Objects.requireNonNull(mediaDriver).aeronDirectoryName());
             c.start();
