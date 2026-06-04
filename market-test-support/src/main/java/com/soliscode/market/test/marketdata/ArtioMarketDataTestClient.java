@@ -118,6 +118,12 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     private volatile boolean running;
     private final CountDownLatch logonLatch = new CountDownLatch(1);
     private int reqIdCounter;
+    /// Internal same-CompID logon retry budget. Defaults to 10 (helps
+    /// fixed-CompID callers under load). Pooled callers set this to 1 and retry
+    /// at the harness level with a *fresh* CompID instead — a same-CompID retry
+    /// after a "Disconnected before session active" first attempt collides with
+    /// its own half-created engine session (T-0139).
+    private volatile int maxStartAttempts = 10;
 
     /// Production ctor.
     ///
@@ -152,8 +158,14 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// back `DUPLICATE_SESSION` ("Currently owned by ...") or "Disconnected
     /// before session active". These clear once the stale session is reaped, so
     /// we tear down the partial library and retry rather than failing the test.
+    /// Sets the internal same-CompID logon retry budget (see field doc). Pooled
+    /// callers set this to 1 so the harness can retry with a fresh CompID.
+    public void setMaxStartAttempts(final int attempts) {
+        this.maxStartAttempts = Math.max(1, attempts);
+    }
+
     public void start() {
-        final int maxAttempts = 10;
+        final int maxAttempts = maxStartAttempts;
         IllegalStateException last = null;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
