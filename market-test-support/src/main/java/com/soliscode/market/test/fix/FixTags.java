@@ -2,8 +2,8 @@ package com.soliscode.market.test.fix;
 
 /// Numeric FIX 4.4 tag constants used by `market-test-support` and the
 /// `market-system-tests` suite. Replaces direct references to QFJ's
-/// `quickfix.field.<X>.FIELD` constants so the test code can compile
-/// once `quickfix.*` retires from the test classpath (T-0131 closure
+/// `QuickFIX/J field.<X>.FIELD` constants so the test code can compile
+/// once `QuickFIX/J *` retires from the test classpath (T-0131 closure
 /// gate).
 ///
 /// **Coverage scope.** Only tags actually referenced by tests via the

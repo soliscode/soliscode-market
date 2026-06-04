@@ -29,7 +29,7 @@ import com.soliscode.market.marketdata.spi.MdSbeSnapshotProvider;
 /// adapter), initial-snapshot delivery (via {@link MdSbeSnapshotProvider}
 /// + the format-plugin's {@code onBookChanged}), and a
 /// channel-access query API. The actual QFJ-FIX-acceptor wiring (a
-/// `quickfix.Application` impl that parses inbound `35=V`, calls into
+/// `QuickFIX/J Application` impl that parses inbound `35=V`, calls into
 /// `requestSubscribe`, and emits `35=Y` / subscribe-accept reply with
 /// the F-037 custom tags 10000+) is a thin adapter the M6 follow-up
 /// will land. The split lets unit tests verify the contract without

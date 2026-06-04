@@ -26,7 +26,7 @@ import uk.co.real_logic.artio.builder.Encoder;
 /// **Session identity.** Per `session-coexistence-shim.md` §5, sessions
 /// are identified by the string projection
 /// (`"FIX.4.4:SENDER->TARGET"`). The QFJ
-/// [quickfix.SessionID] parameter shrinks to a plain [String] for the
+/// [QuickFIX/J SessionID] parameter shrinks to a plain [String] for the
 /// Artio sibling.
 ///
 /// Thread safety: same as [KillSwitchNotifier] — admin command-listener

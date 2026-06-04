@@ -41,7 +41,7 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 /// implementation. It speaks FIX 4.4 over raw TCP using Artio's encoders
 /// to construct outbound bytes (including framing tags 8/9/10 and
 /// checksum) and Artio's `OtfParser` (via [ArtioFixView]) to parse
-/// inbound bytes. Zero `quickfix.*` references.
+/// inbound bytes. Zero `QuickFIX/J *` references.
 ///
 /// **Why not [ArtioFixTestClient]?** That client uses Artio's
 /// `FixLibrary` which requires a shared Aeron channel between the

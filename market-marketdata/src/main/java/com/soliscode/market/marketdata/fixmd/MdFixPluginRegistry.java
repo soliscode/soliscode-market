@@ -39,7 +39,7 @@ import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
 ///     configuration validators);
 ///   - dictionary merging via [DictionaryMerger] + boot-time XML
 ///     well-formedness validation (Decision 8 — historical: was a
-///     `quickfix.DataDictionary` parse; T-0122 swapped it for
+///     `QuickFIX/J DataDictionary` parse; T-0122 swapped it for
 ///     [DocumentBuilder] so QFJ stays off the F-038 plugin SPI surface);
 ///   - wrapping every plugin in a [SafePluginProxy];
 ///   - sequential lifecycle (`start` / `stop`) in load order.

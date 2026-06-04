@@ -15,7 +15,7 @@ import com.soliscode.market.api.fixmd.spi.MergedFixDictionary;
 /// confirmed zero external callers, so the wrapping QFJ instance is dead
 /// weight. Plugins always saw only the SPI view ([MergedFixDictionary] —
 /// `formatId`, `xmlBytes`, `tagCount`, `overlayAddedTagCount`); the rename
-/// + field removal eliminates the last `quickfix.*` import on the F-038
+/// + field removal eliminates the last `QuickFIX/J *` import on the F-038
 /// plugin SPI surface.
 public final class MergedFixDictionaryImpl implements MergedFixDictionary {
 

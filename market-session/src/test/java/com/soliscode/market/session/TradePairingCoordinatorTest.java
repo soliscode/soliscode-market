@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `TradePairingCoordinator` now hands off immutable
 /// [DropCopyTradeRecord] instances to the dispatcher; assertions
 /// inspect the queued records directly. The earlier QFJ
-/// `quickfix.Message` round-trip has been removed.
+/// `QuickFIX/J Message` round-trip has been removed.
 @Tag("unit")
 class TradePairingCoordinatorTest {
 

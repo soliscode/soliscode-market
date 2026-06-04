@@ -6,7 +6,7 @@ import java.io.InputStream;
 /// [StartupContext#effectiveDictionary()].
 ///
 /// Exposes only the merged XML bytes so plugins can construct an engine-specific
-/// dictionary (e.g. `quickfix.DataDictionary`) once during `start` without forcing
+/// dictionary (e.g. `QuickFIX/J DataDictionary`) once during `start` without forcing
 /// `market-api` to depend on any specific FIX engine. The platform retains its own
 /// pre-parsed dictionary internally for QuickFIX/J session binding; that
 /// representation is not exposed here.

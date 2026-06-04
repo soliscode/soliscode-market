@@ -11,6 +11,5 @@
     <orderEntry type="module" module-name="test8" />
     <orderEntry type="module" module-name="main11" />
     <orderEntry type="library" scope="TEST" name="Maven: org.junit.jupiter:junit-jupiter-api:5.12.2" level="project" />
-    <orderEntry type="library" scope="TEST" name="Maven: org.quickfixj:quickfixj-core:2.3.1" level="project" />
   </component>
 </module>

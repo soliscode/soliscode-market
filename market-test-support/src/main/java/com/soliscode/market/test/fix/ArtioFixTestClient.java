@@ -291,7 +291,7 @@ public final class ArtioFixTestClient implements SessionHandler {
     /// Artio-native outbound: publishes the encoder directly via
     /// `Session.trySend(Encoder)` and registers a correlation queue for the
     /// supplied `clOrdId` so tests can [#awaitExecReport(String, Duration)]. The
-    /// outbound half of T-0131's test-harness migration off `quickfix.*`;
+    /// outbound half of T-0131's test-harness migration off `QuickFIX/J *`;
     /// callers build the encoder via [ArtioNewOrderSingleBuilder] (and
     /// siblings) instead of the QFJ message builders.
     ///

@@ -109,7 +109,7 @@ class ArtioSecurityStatusRequestHandlerTest {
     /// Builds a `SecurityStatusRequest` decoder by round-tripping
     /// through Artio's own encoder. This is the moral equivalent of
     /// the QFJ-side `buildRequest(...)` which creates a
-    /// `quickfix.Message` and hands it to the handler directly: here
+    /// `QuickFIX/J Message` and hands it to the handler directly: here
     /// we encode then decode so the test exercises the full
     /// strict-decode path the production `ArtioSessionHandler` will
     /// take in T-0129.

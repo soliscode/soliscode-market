@@ -13,8 +13,8 @@ import com.soliscode.market.test.fix.FixView;
 /// `hasOrderId`, `hasFillPrice`, `hasFillQty`, `hasCumQty`, `hasLeavesQty`,
 /// `hasOrdRejReason`, `hasSymbol`, `isNew`/`isPartialFill`/`isFill`/`isCancelled`/
 /// `isRejected`, `hasNoFill`) but reads via `FixView.getXxx(tag)` and tag
-/// constants from [FixTags] so no `quickfix.*` imports are required. Part of
-/// the T-0131 test-harness migration off `quickfix.*`.
+/// constants from [FixTags] so no `QuickFIX/J *` imports are required. Part of
+/// the T-0131 test-harness migration off `QuickFIX/J *`.
 ///
 /// Field-presence semantics match the QFJ sibling: missing required tags fail
 /// the assertion with a clear message via the [FixView#isSetField] guard.

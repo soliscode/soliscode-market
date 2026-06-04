@@ -27,13 +27,13 @@ import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecode
 /// [SecurityStatusRequestDecoder]. The future `ArtioSessionHandler.onMessage`
 /// will run the decoder over the inbound buffer and hand it here —
 /// mirroring how QFJ's `Application.fromApp` hands a parsed
-/// [quickfix.Message].
+/// [QuickFIX/J Message].
 public final class ArtioSecurityStatusRequestHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ArtioSecurityStatusRequestHandler.class);
 
     /// SubscriptionRequestType FIX-char codes (mirrors
-    /// `quickfix.field.SubscriptionRequestType.{SNAPSHOT,SNAPSHOT_UPDATES,
+    /// `QuickFIX/J field.SubscriptionRequestType.{SNAPSHOT,SNAPSHOT_UPDATES,
     /// DISABLE_PREVIOUS_SNAPSHOT_UPDATE_REQUEST}`).
     private static final char SNAPSHOT = '0';
     private static final char SNAPSHOT_UPDATES = '1';

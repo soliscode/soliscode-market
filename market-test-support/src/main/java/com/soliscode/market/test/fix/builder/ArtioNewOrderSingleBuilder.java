@@ -15,12 +15,12 @@ import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
 /// API-compatible with [NewOrderSingleBuilder] (the QFJ-backed sibling) so the
 /// 106 system-test call sites that build a NOS can migrate via a class rename:
 /// `NewOrderSingleBuilder.create()...build()` → `ArtioNewOrderSingleBuilder
-/// .create()...build()`. The QFJ version produced `quickfix.fix44.NewOrderSingle`;
+/// .create()...build()`. The QFJ version produced `QuickFIX/J fix44.NewOrderSingle`;
 /// this one produces an Artio `NewOrderSingleEncoder` that
 /// [com.soliscode.market.test.fix.ArtioFixTestClient#send(uk.co.real_logic.artio.builder.Encoder)]
-/// publishes directly via `Session.trySend(Encoder)` — no `quickfix.Message`
+/// publishes directly via `Session.trySend(Encoder)` — no `QuickFIX/J Message`
 /// round-trip. This is the outbound half of T-0131's test-harness migration off
-/// `quickfix.*`; the inbound half is the existing
+/// `QuickFIX/J *`; the inbound half is the existing
 /// [com.soliscode.market.test.fix.FixView] adapter.
 ///
 /// **Numeric encoding.** Artio's `NewOrderSingleEncoder` exposes

@@ -38,7 +38,7 @@ import uk.co.real_logic.artio.session.Session;
 /// piece — the analogue of T-0131's (2/2) order-entry work, but for
 /// the MD port. Preserves the subset of `MarketDataTestClient`'s public
 /// API that the ~10 MD-touching system tests actually use, while
-/// retiring the QFJ initiator backend and `quickfix.Message` return
+/// retiring the QFJ initiator backend and `QuickFIX/J Message` return
 /// types.
 ///
 /// **What's preserved**:
@@ -62,7 +62,7 @@ import uk.co.real_logic.artio.session.Session;
 /// - The static throughput counters and `setThroughputLeanMode` — these
 ///   are only used by `MdThroughputBenchmark` which can stay on the QFJ
 ///   client until benchmark migration becomes worth its own foundation.
-/// - The `send(quickfix.Message)` escape hatch — outbound is always
+/// - The `send(QuickFIX/J Message)` escape hatch — outbound is always
 ///   Artio-native via the internal `sendMarketDataRequest` helper.
 public final class ArtioMarketDataTestClient implements SessionHandler {
 

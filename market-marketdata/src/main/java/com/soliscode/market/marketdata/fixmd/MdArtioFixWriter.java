@@ -18,7 +18,7 @@ import uk.co.real_logic.artio.session.Session;
 /// hands them to the subscriber's Artio [Session] via
 /// [Session#trySend(org.agrona.DirectBuffer, int, int, int, long)].
 ///
-/// **Replaces** the legacy [MdFixWriter] which wrapped a `quickfix.Message`
+/// **Replaces** the legacy [MdFixWriter] which wrapped a `QuickFIX/J Message`
 /// for QFJ's `Session.sendToTarget` path. Production wiring swaps in the
 /// new writer in Step 4 of the T-0121 migration. Until then both classes
 /// coexist on this branch.

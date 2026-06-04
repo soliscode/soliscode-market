@@ -8,6 +8,55 @@ Dependency reconciliation (per CLAUDE.md §"How to work a task"): after appendin
 
 ## Done
 
+### T-0124 Drop QFJ dependency + final cleanup
+
+id: T-0124
+feature: none (cross-cutting infrastructure)
+component: C-APP, C-MARKETDATA, C-SESSION, C-TEST
+tags: artio, fix-engine, migration, cleanup, dependency-management, post-t-0123
+blocked-by: []
+created: 2026-05-21
+updated: 2026-05-21
+
+**Unblocked 2026-06-04** — T-0123 umbrella closed (Done). Promoted Blocked → Planned. See "What is left to remove QFJ" assessment 2026-06-04: source is already 100% QFJ-free; this task is pom-level dep removal + the stray `quickfix/fix44/TradingSessionStatus.class` artifact + javadoc scrub + ADR-024 retirement.
+
+**Origin.** Phase 2 / step 2. After T-0123 closes (no QFJ references anywhere on the source surface), drop the QFJ dependency from `pom.xml` and finalise the migration record.
+
+**Scope**
+
+- Remove `org.quickfixj:quickfixj-core`, `quickfixj-messages-fix44`, etc. from `pom.xml` dependency management.
+- Delete any remaining test-support / system-test code that imported QFJ (last sweep after T-0123's primary rewire).
+- Update `docs/tech-design/reference/dependency-management.md` — QFJ row removed; Artio + Aeron rows reflect the live stack.
+- Sunset ADR-024 (mark "Superseded by" the migration ADR from T-0119).
+
+**Closed 2026-06-04** (started + completed same session, branch `T-0124-drop-qfj-dependency`). Removed the `quickfixj` deps from all 5 POMs (root dep-mgmt + version property; market-session, market-admin, market-test-support, market-marketdata); re-bundled the QFJ `FIX44.xml` dictionary as a `market-marketdata` test resource so `FixMdRegistryBootFailureTest` no longer needs the QFJ jar (4/4 green); deleted the stray committed `quickfix/fix44/TradingSessionStatus.class`; scrubbed all 24 javadoc `quickfix.*` mentions → `QuickFIX/J`; removed the stale QFJ library line from `market-session/src/test/test.iml`; updated `dependency-management.md` (QFJ rows removed, Artio rationale added) and retired ADR-024. **The QuickFIX/J → Artio migration is fully complete — zero `quickfix` anywhere in source, zero QFJ jars in the build.**
+
+**Acceptance**
+
+- [x] `grep -r "quickfix" market-*/src` returns no matches. (0 matches.)
+- [x] `quickfixj` jars no longer in `mvn dependency:tree`. (0 refs across all modules.)
+- [x] All 18 modules build green; full reactor + perf-IT triad green. (`mvn install` + `mvn test` 18-module BUILD SUCCESS; `BrokerPathLatencyIT` 22.0 ns/op, `HotPathAllocationProfilingIT` 2/2.)
+- [x] ADR-024 marked superseded; migration ADR cross-references it. (ADR-024 SUPERSEDED + RETIRED; ADR-032 "Supersedes ADR 024".)
+
+**Out of scope**
+
+- None — this is the final task in the migration sequence.
+
+**Estimate**
+
+~1 session.
+
+**Related**
+
+- T-0123 (Blocked): the migration this cleanup follows.
+- ADR-024: the parking memo being formally retired by this task.
+
+---
+
+---
+
+---
+
 ### T-0123 Migrate session layer (OE + Admin + DropCopy) to Artio + validate perf — umbrella
 
 id: T-0123

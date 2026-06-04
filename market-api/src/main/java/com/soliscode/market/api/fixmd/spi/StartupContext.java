@@ -29,7 +29,7 @@ public interface StartupContext {
 
     /// Returns a JDK-only view over the post-merge FIX dictionary effective for this
     /// plugin. Plugins that drive their encoder off the dictionary may construct a
-    /// `quickfix.DataDictionary` (or any other engine-specific representation) from
+    /// `QuickFIX/J DataDictionary` (or any other engine-specific representation) from
     /// [MergedFixDictionary#xmlBytes()] once during `start` — this is a one-time boot
     /// cost. The platform retains its own pre-parsed dictionary internally for
     /// QuickFIX/J session binding.

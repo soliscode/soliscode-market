@@ -15,7 +15,7 @@ import uk.co.real_logic.artio.session.Session;
 /// session's MPSC queue concurrently — hence each `DropCopySessionState`
 /// uses `MpscArrayQueue`.
 ///
-/// T-0129 slice 4c2g — migrated from QFJ `SessionID` + `quickfix.Message`
+/// T-0129 slice 4c2g — migrated from QFJ `SessionID` + `QuickFIX/J Message`
 /// queues to Artio `Session` + [DropCopyTradeRecord] queues. The consumer
 /// thread builds the `TradeCaptureReportEncoder` from the record before
 /// calling `Session.trySend`.

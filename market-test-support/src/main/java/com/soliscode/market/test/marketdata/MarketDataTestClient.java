@@ -43,7 +43,7 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 /// **T-0131 closure** — this class replaces the previous QuickFIX/J-based
 /// implementation. It speaks FIX 4.4 over raw TCP using Artio's encoders
 /// for outbound bytes and [ArtioFixView] (`OtfParser`-backed) for
-/// inbound, with zero `quickfix.*` references.
+/// inbound, with zero `QuickFIX/J *` references.
 ///
 /// **Surface preserved** from the QFJ version: subscribe / subscribeIncremental
 /// (and `*AndReturnReqId` variants), `unsubscribe`, `awaitSnapshot`,
@@ -56,7 +56,7 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 /// (`THROUGHPUT_RECEIVED_INCREMENTAL` / `_SNAPSHOT`,
 /// `setThroughputLeanMode`, `resetThroughputCounters`).
 ///
-/// Return type for inbound messages is [FixView] (not `quickfix.Message`).
+/// Return type for inbound messages is [FixView] (not `QuickFIX/J Message`).
 public class MarketDataTestClient {
 
     /// T-0125 throughput-measurement counters. **Static, shared across every
