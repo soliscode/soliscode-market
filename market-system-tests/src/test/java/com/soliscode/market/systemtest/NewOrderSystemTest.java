@@ -22,7 +22,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// T-0131 wave-1 migration — uses the Artio-side
 /// `artioOrderEntryClient` (identity `ARTIOCLIENT1/MARKET`) from
 /// [TopologyASystemTest]; `FixTestClient` / `NewOrderSingleBuilder` /
-/// `quickfix.Message` retired in favour of their Artio siblings.
+/// `QuickFIX/J Message` retired in favour of their Artio siblings.
 class NewOrderSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);

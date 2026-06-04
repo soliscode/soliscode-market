@@ -1,6 +1,6 @@
 # Decision 024 — Defer QuickFIX/J → Artio migration pending T-0037 profiling
 
-**Status: SUPERSEDED 2026-05-21 by [ADR 032 — Artio migration](032-artio-migration.md). Migration executed via T-0129 (session-layer Spring flip + QFJ coexistence-shim retirement) and T-0131 (production zero-`import quickfix` across the five session-layer modules) — see the *Migration closure (2026-05-28)* section at the end of this file for the executed-state record.**
+**Status: SUPERSEDED 2026-05-21 by [ADR 032 — Artio migration](032-artio-migration.md), and RETIRED 2026-06-04 with the close of T-0124 — the QuickFIX/J dependency is removed from all POMs, there are zero `quickfix` references in any `market-*/src`, and no `quickfixj` jars remain in the build. Migration executed via T-0129 (session-layer Spring flip + QFJ coexistence-shim retirement), T-0131 (production zero-`import quickfix` across the five session-layer modules), and T-0124 (dependency + final-artifact removal) — see the *Migration closure (2026-05-28)* section at the end of this file for the executed-state record.**
 
 This ADR is preserved as historical record. The "deferred" decision held from 2026-05-11 through 2026-05-21; the HA-topology re-open trigger (originally promoted to a first-class trigger on 2026-05-12) fired on 2026-05-21 with a committed warm-standby requirement, and the latency tail anchor in `performance-targets.md §4.5` (binary-venue 50–200 µs p99) reinforced the case. See the "Update — 2026-05-21" section at the end of this file and ADR 032 for the migration plan.
 

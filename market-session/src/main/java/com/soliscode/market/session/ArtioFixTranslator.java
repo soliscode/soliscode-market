@@ -61,7 +61,7 @@ import uk.co.real_logic.artio.otf.OtfParser;
 /// the QFJ-based sibling.
 ///
 /// **Rejection callbacks.** The QFJ [FIXTranslator.RejectionCallback]
-/// hands `quickfix.Message originalMessage` to the callback so the
+/// hands `QuickFIX/J Message originalMessage` to the callback so the
 /// session layer can build a FIX `Reject` from the original bytes.
 /// Artio's equivalent doesn't need the original Message — the future
 /// `ArtioSessionHandler` will hold the inbound buffer directly. The
@@ -1292,7 +1292,7 @@ public final class ArtioFixTranslator {
     }
 
     /// Callback for sending rejections — mirror of
-    /// [FIXTranslator.RejectionCallback] minus the `quickfix.Message`
+    /// [FIXTranslator.RejectionCallback] minus the `QuickFIX/J Message`
     /// parameter (the future `ArtioSessionHandler` holds the inbound
     /// buffer directly and does not need it handed back).
     public interface RejectionCallback {

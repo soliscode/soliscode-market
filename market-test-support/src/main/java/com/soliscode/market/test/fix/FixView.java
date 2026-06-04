@@ -1,12 +1,12 @@
 package com.soliscode.market.test.fix;
 
 /// Read-only tag-based view of a captured FIX 4.4 message, used by
-/// system tests as a `quickfix.Message`-free replacement.
+/// system tests as a `QuickFIX/J Message`-free replacement.
 ///
 /// **Origin.** T-0129 / T-0127 design — see
 /// `docs/tech-design/artio-migration/test-support-coexistence.md` §4
 /// (Option B `FixView` tag-based adapter). The goal is to retire
-/// `quickfix.Message` from `market-test-support` and the ~111
+/// `QuickFIX/J Message` from `market-test-support` and the ~111
 /// system-test files in `market-system-tests` while preserving the
 /// existing test assertion shape (`m.getString(tag)`,
 /// `m.getInt(tag)`, …). Concrete impl is [ArtioFixView] wrapping a

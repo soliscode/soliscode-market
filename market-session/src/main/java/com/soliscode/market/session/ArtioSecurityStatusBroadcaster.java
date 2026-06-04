@@ -34,7 +34,7 @@ import uk.co.real_logic.artio.builder.Encoder;
 ///
 /// **Session identity.** Per `session-coexistence-shim.md` §5,
 /// sessions are identified by the string projection
-/// (`"FIX.4.4:SENDER->TARGET"`) rather than [quickfix.SessionID]; the
+/// (`"FIX.4.4:SENDER->TARGET"`) rather than [QuickFIX/J SessionID]; the
 /// per-session opt-out map keys on String.
 ///
 /// **HaltReason.** FIX 327 is char-typed in the FIX 4.4 dictionary. The

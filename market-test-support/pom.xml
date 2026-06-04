@@ -52,16 +52,6 @@
             <artifactId>market-matching</artifactId>
         </dependency>
 
-        <!-- QuickFIX/J for FIX test clients -->
-        <dependency>
-            <groupId>org.quickfixj</groupId>
-            <artifactId>quickfixj-core</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.quickfixj</groupId>
-            <artifactId>quickfixj-messages-fix44</artifactId>
-        </dependency>
-
         <!-- Test frameworks (compile scope here since this IS test support) -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>

@@ -13,7 +13,7 @@ import org.jspecify.annotations.Nullable;
 /// [ArtioTradeCaptureReportBuilder].
 ///
 /// T-0129 slice 4c2g — replaces the QFJ-side path where the dispatcher
-/// queued pre-built `quickfix.Message` instances. The Artio-side
+/// queued pre-built `QuickFIX/J Message` instances. The Artio-side
 /// `Session.trySend(Encoder)` API requires building the encoder on the
 /// consumer thread (Artio encoders carry their own backing buffer and
 /// are not safe to publish across threads).

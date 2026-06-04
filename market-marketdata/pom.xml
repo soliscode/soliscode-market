@@ -77,15 +77,6 @@
             <groupId>uk.co.real-logic</groupId>
             <artifactId>artio-codecs</artifactId>
         </dependency>
-        <!-- T-0122: test-only QFJ dictionary jar — `FixMdRegistryBootFailureTest`
-             loads `FIX44.xml` from the QFJ messages classpath resource to
-             exercise dictionary-merge boot validation. No `quickfix.*` import
-             in test code; only the dictionary resource is used. -->
-        <dependency>
-            <groupId>org.quickfixj</groupId>
-            <artifactId>quickfixj-messages-fix44</artifactId>
-            <scope>test</scope>
-        </dependency>
         <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>

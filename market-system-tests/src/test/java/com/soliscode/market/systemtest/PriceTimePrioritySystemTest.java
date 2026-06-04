@@ -20,7 +20,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// the earlier order is filled first (FIFO).
 ///
 /// T-0131 test-harness migration (2/2) — pilot port from
-/// `FixTestClient`/`NewOrderSingleBuilder`/`quickfix.Message` onto
+/// `FixTestClient`/`NewOrderSingleBuilder`/`QuickFIX/J Message` onto
 /// `ArtioFixTestClient`/`ArtioNewOrderSingleBuilder`/`FixView`. The
 /// primary client comes from `TopologyASystemTest.artioOrderEntryClient`
 /// (identity `ARTIOCLIENT1/MARKET`); the two additional sides come from

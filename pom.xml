@@ -36,7 +36,6 @@
 
         <!-- Dependency versions -->
         <spring.boot.version>3.5.13</spring.boot.version>
-        <quickfixj.version>2.3.1</quickfixj.version>
         <jctools.version>4.0.5</jctools.version>
         <sbe.version>1.37.1</sbe.version>
         <agrona.version>2.4.0</agrona.version>
@@ -177,18 +176,6 @@
                 <groupId>com.soliscode</groupId>
                 <artifactId>market-perf-tests</artifactId>
                 <version>${project.version}</version>
-            </dependency>
-
-            <!-- QuickFIX/J -->
-            <dependency>
-                <groupId>org.quickfixj</groupId>
-                <artifactId>quickfixj-core</artifactId>
-                <version>${quickfixj.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>org.quickfixj</groupId>
-                <artifactId>quickfixj-messages-fix44</artifactId>
-                <version>2.3.2</version>
             </dependency>
 
             <!-- JCTools -->
