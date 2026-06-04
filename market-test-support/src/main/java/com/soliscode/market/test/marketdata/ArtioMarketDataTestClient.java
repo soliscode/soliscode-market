@@ -31,6 +31,7 @@ import uk.co.real_logic.artio.library.OnMessageInfo;
 import uk.co.real_logic.artio.library.SessionConfiguration;
 import uk.co.real_logic.artio.library.SessionHandler;
 import uk.co.real_logic.artio.messages.DisconnectReason;
+import uk.co.real_logic.artio.messages.SessionState;
 import uk.co.real_logic.artio.session.Session;
 
 /// Artio sibling of [MarketDataTestClient]. T-0131 MD-client foundation
@@ -144,7 +145,36 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// Boots the `FixLibrary`, awaits its handshake with the MD engine,
     /// and initiates the FIX session. Blocks up to 20s for the round-trip
     /// Logon.
+    ///
+    /// Retries *transient* logon failures with backoff: when many heavy
+    /// shared-context test classes churn (bucket transitions) faster than the
+    /// engine releases the prior session for this CompID, the initiate can come
+    /// back `DUPLICATE_SESSION` ("Currently owned by ...") or "Disconnected
+    /// before session active". These clear once the stale session is reaped, so
+    /// we tear down the partial library and retry rather than failing the test.
     public void start() {
+        final int maxAttempts = 10;
+        IllegalStateException last = null;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                startOnce();
+                return;
+            } catch (IllegalStateException e) {
+                last = e;
+                cleanupAfterFailedStart();
+                if (!isTransientLogonFailure(e) || attempt == maxAttempts) {
+                    throw e;
+                }
+                LOG.warn("ArtioMarketDataTestClient logon attempt {}/{} failed transiently"
+                                + " (sender={}): {} — retrying",
+                        attempt, maxAttempts, senderCompId, e.getMessage());
+                LockSupport.parkNanos(Duration.ofMillis(500L * attempt).toNanos());
+            }
+        }
+        throw last; // unreachable: the loop either returns or throws on the last attempt
+    }
+
+    private void startOnce() {
         LibraryConfiguration cfg = new LibraryConfiguration();
         cfg.libraryAeronChannels(List.of("aeron:ipc"));
         cfg.sessionAcquireHandler((acquiredSession, info) -> this);
@@ -177,6 +207,31 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         LOG.info("ArtioMarketDataTestClient logon complete: sender={}", senderCompId);
     }
 
+    /// True for logon errors that resolve once the engine reaps a stale session
+    /// for this CompID — safe to retry.
+    private static boolean isTransientLogonFailure(final IllegalStateException e) {
+        String msg = e.getMessage();
+        return msg != null
+                && (msg.contains("DUPLICATE_SESSION")
+                || msg.contains("Disconnected before session active"));
+    }
+
+    /// Tears down a partially-started library + poll thread so a retry of
+    /// {@link #startOnce()} begins from a clean slate.
+    private void cleanupAfterFailedStart() {
+        stopPollThread();
+        FixLibrary lib = library;
+        if (lib != null) {
+            try {
+                lib.close();
+            } catch (RuntimeException e) {
+                LOG.warn("FixLibrary.close (failed-start cleanup) threw: {}", e.toString());
+            }
+            library = null;
+        }
+        session = null;
+    }
+
     /// Logout, disconnect, and shut down the poll thread + library.
     public void stop() {
         LOG.info("ArtioMarketDataTestClient stopping: sender={}", senderCompId);
@@ -187,6 +242,11 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             } catch (RuntimeException e) {
                 LOG.warn("logoutAndDisconnect threw: {}", e.toString());
             }
+            // Keep the poll thread running while the logout/disconnect propagates
+            // to the engine, so it releases this CompID's session before the next
+            // (bucket-transition) client logs on — otherwise the re-logon races the
+            // stale session and the engine answers DUPLICATE_SESSION.
+            awaitDisconnected(s, Duration.ofSeconds(5));
         }
         stopPollThread();
         FixLibrary lib = library;
@@ -654,6 +714,18 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                 Thread.currentThread().interrupt();
             }
             pollThread = null;
+        }
+    }
+
+    /// Waits (bounded) for {@code s} to reach {@link SessionState#DISCONNECTED}
+    /// after a logout request. The poll thread must still be running so it can
+    /// process the disconnect. Returns early once disconnected; falls through on
+    /// timeout (best-effort — teardown proceeds regardless).
+    private void awaitDisconnected(final Session s, final Duration timeout) {
+        long deadlineNs = System.nanoTime() + timeout.toNanos();
+        while (running && s.state() != SessionState.DISCONNECTED
+                && System.nanoTime() < deadlineNs) {
+            LockSupport.parkNanos(1_000_000L);
         }
     }
 
