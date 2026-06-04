@@ -129,7 +129,8 @@ public abstract class TopologyASystemTest {
 
         static synchronized void ensureStarted(final Environment env,
                 final com.soliscode.market.session.MarketStateManager marketStateManager,
-                final MediaDriver mediaDriver) {
+                final MediaDriver mediaDriver,
+                final org.springframework.context.ConfigurableApplicationContext ctx) {
             if (initialized) {
                 return;
             }
@@ -146,31 +147,17 @@ public abstract class TopologyASystemTest {
                     "localhost", mdPort, "MDCLIENT1", "MARKET");
             marketDataClient.start();
 
-            // T-0131 test-harness migration (2/2): bring up the Artio
-            // sibling client on the same OE port, identity ARTIOCLIENT1.
-            // The Aeron directory must match the venue's embedded
-            // MediaDriver so the FixLibrary connects over IPC; the OE
-            // engine pins to stream IDs 13/14 (T-0129 slice 4c2b) so the
-            // library must match.
-            ArtioFixTestClient artioClient = new ArtioFixTestClient(
-                    "localhost", oePort, "ARTIOCLIENT1", "MARKET",
-                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
-                    mediaDriver.aeronDirectoryName());
-            artioClient.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
-            artioClient.start();
-            artioOrderEntryClient = artioClient;
+            // T-0139: lease unique, never-reused pooled CompIDs (registered at
+            // runtime for OE; MD needs none) so parallel/reuseForks runs never
+            // collide on a fixed CompID. The OE engine pins stream IDs 13/14.
+            artioOrderEntryClient = PooledArtioClientSupport.startOeClient(
+                    "localhost", oePort, "ARTIOAPOOLOE", "MARKET",
+                    mediaDriver.aeronDirectoryName(),
+                    OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, ctx);
 
-            // T-0131 MD-client foundation: bring up the Artio MD sibling on
-            // the same MD port, identity ARTIOMDCLIENT1. The MD engine uses
-            // Artio default stream IDs (1/2) per
-            // `ArtioInfrastructureConfiguration.artioFixEngine`, so no
-            // libraryStreamIds override is needed.
-            ArtioMarketDataTestClient artioMdClient = new ArtioMarketDataTestClient(
-                    "localhost", mdPort, "ARTIOMDCLIENT1", "MARKET",
-                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+            artioMarketDataClient = PooledArtioClientSupport.startMdClient(
+                    "localhost", mdPort, "ARTIOAPOOLMD", "MARKET",
                     mediaDriver.aeronDirectoryName());
-            artioMdClient.start();
-            artioMarketDataClient = artioMdClient;
 
             initialized = true;
         }
@@ -195,9 +182,10 @@ public abstract class TopologyASystemTest {
             final @Autowired Environment env,
             final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
             final @Autowired MediaDriver mediaDriver,
+            final @Autowired org.springframework.context.ConfigurableApplicationContext ctx,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
-        SharedClients.ensureStarted(env, marketStateManager, mediaDriver);
+        SharedClients.ensureStarted(env, marketStateManager, mediaDriver, ctx);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
         this.artioOrderEntryClient = Objects.requireNonNull(SharedClients.artioOrderEntryClient);

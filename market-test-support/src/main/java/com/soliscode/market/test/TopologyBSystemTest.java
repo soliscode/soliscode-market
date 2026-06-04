@@ -160,7 +160,8 @@ public abstract class TopologyBSystemTest {
                 final Environment env,
                 final com.soliscode.market.session.MarketStateManager
                         marketStateManager,
-                final MediaDriver mediaDriver) {
+                final MediaDriver mediaDriver,
+                final org.springframework.context.ConfigurableApplicationContext ctx) {
             if (initialized) {
                 return;
             }
@@ -186,24 +187,16 @@ public abstract class TopologyBSystemTest {
                             mdPort, "TBMDCLIENT1", "TBMARKET");
             marketDataClient.start();
 
-            // T-0131 — Artio siblings of the two QFJ clients. CompIDs
-            // prefixed with `ARTIO` so both initiators can coexist in the
-            // same JVM without colliding on QFJ's session registry (which
-            // is keyed on (FIXVersion, SenderCompID, TargetCompID)).
-            ArtioFixTestClient artioOe = new ArtioFixTestClient(
-                    "localhost", oePort, "ARTIOTBCLIENT1", "TBMARKET",
-                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
-                    mediaDriver.aeronDirectoryName());
-            artioOe.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
-            artioOe.start();
-            artioOrderEntryClient = artioOe;
+            // T-0139: pooled, never-reused CompIDs (OE registered at runtime;
+            // MD needs none) so parallel/reuseForks runs never collide.
+            artioOrderEntryClient = PooledArtioClientSupport.startOeClient(
+                    "localhost", oePort, "ARTIOTBPOOLOE", "TBMARKET",
+                    mediaDriver.aeronDirectoryName(),
+                    OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, ctx);
 
-            ArtioMarketDataTestClient artioMd = new ArtioMarketDataTestClient(
-                    "localhost", mdPort, "ARTIOTBMDCLIENT1", "TBMARKET",
-                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+            artioMarketDataClient = PooledArtioClientSupport.startMdClient(
+                    "localhost", mdPort, "ARTIOTBPOOLMD", "TBMARKET",
                     mediaDriver.aeronDirectoryName());
-            artioMd.start();
-            artioMarketDataClient = artioMd;
 
             initialized = true;
         }
@@ -240,10 +233,11 @@ public abstract class TopologyBSystemTest {
             final @Autowired com.soliscode.market.session
                     .MarketStateManager marketStateManager,
             final @Autowired MediaDriver mediaDriver,
+            final @Autowired org.springframework.context.ConfigurableApplicationContext ctx,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService
                     testResetService) {
-        SharedClients.ensureStarted(env, marketStateManager, mediaDriver);
+        SharedClients.ensureStarted(env, marketStateManager, mediaDriver, ctx);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
         this.artioOrderEntryClient = Objects.requireNonNull(SharedClients.artioOrderEntryClient);

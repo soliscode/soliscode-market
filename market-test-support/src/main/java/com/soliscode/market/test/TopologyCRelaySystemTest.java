@@ -110,32 +110,12 @@ public abstract class TopologyCRelaySystemTest {
     /// already running for the relay channel.
     private static volatile @Nullable ArtioFixTestClient cachedArtioOrderEntryClient;
     private static volatile @Nullable ArtioMarketDataTestClient cachedArtioMarketDataClient;
-    /// T-0139 — the Artio MD client leases a unique CompID slot from the
-    /// per-fork {@link MemberIdLeasePool} instead of the fixed `ARTIOCMDCLIENT1`,
-    /// so a bucket-transition re-create never collides with the prior (still
-    /// closing) session. The MD engine accepts any CompID (no auth strategy),
-    /// so no venue registration is needed — only uniqueness + cooldown.
-    private static volatile MemberIdLeasePool.@Nullable Lease cachedArtioMdLease;
-    /// T-0139 — the Artio OE client likewise leases a unique CompID. Unlike MD,
-    /// the OE engine enforces membership, so the leased CompID is registered at
-    /// runtime via {@link com.soliscode.market.api.MembershipService} before
-    /// logon (re-registered after each context incarnation).
-    private static volatile MemberIdLeasePool.@Nullable Lease cachedArtioOeLease;
-
-    /// Harness-level fresh-CompID retry budget for pooled client start. Each
-    /// attempt uses a brand-new CompID, so retries never self-collide; the
-    /// budget only needs to outlast momentary "Disconnected before session
-    /// active" logon-handshake contention.
-    private static final int POOLED_START_ATTEMPTS = 12;
-
-    /// Backoff between pooled-start attempts, letting transient logon-handshake
-    /// contention subside before the next attempt.
-    private static final long POOLED_START_BACKOFF_MS = 400L;
-
-    /// Principal used for the harness's runtime pool-session registrations.
-    private static final com.soliscode.market.api.Principal POOL_PRINCIPAL =
-            new com.soliscode.market.api.Principal(
-                    "t0139-pool", java.util.Set.of("VENUE_OPERATOR"), "t0139:member-pool");
+    /// T-0139 — the cached Artio OE/MD clients lease a unique, never-reused
+    /// CompID per fork from {@link MemberIdLeasePool} (via
+    /// {@link PooledArtioClientSupport}) instead of the fixed `ARTIOCCLIENT1` /
+    /// `ARTIOCMDCLIENT1`, so a bucket-transition re-create never collides with a
+    /// still-closing prior session. Monotonic allocation means there is nothing
+    /// to return on teardown.
     private static final java.util.concurrent.ConcurrentHashMap<String, ArtioFixTestClient>
             ADDITIONAL_ARTIO_CLIENT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -397,23 +377,9 @@ public abstract class TopologyCRelaySystemTest {
             try { cachedArtioOrderEntryClient.stop(); } catch (Exception ignore) { /* shutdown */ }
             cachedArtioOrderEntryClient = null;
         }
-        // T-0139: return the OE CompID slot to the pool (client stop() awaited
-        // clean disconnect; cooldown bars immediate reuse).
-        MemberIdLeasePool.Lease oeLease = cachedArtioOeLease;
-        if (oeLease != null) {
-            MemberIdLeasePool.forRole(MemberIdLeasePool.Role.ORDER_ENTRY).release(oeLease);
-            cachedArtioOeLease = null;
-        }
         if (cachedArtioMarketDataClient != null) {
             try { cachedArtioMarketDataClient.stop(); } catch (Exception ignore) { /* shutdown */ }
             cachedArtioMarketDataClient = null;
-        }
-        // T-0139: return the MD CompID slot to the pool (the client's stop()
-        // already awaited clean disconnect); the cooldown bars immediate reuse.
-        MemberIdLeasePool.Lease mdLease = cachedArtioMdLease;
-        if (mdLease != null) {
-            MemberIdLeasePool.forRole(MemberIdLeasePool.Role.MARKET_DATA).release(mdLease);
-            cachedArtioMdLease = null;
         }
         if (relayContext != null) {
             relayContext.close();
@@ -449,10 +415,15 @@ public abstract class TopologyCRelaySystemTest {
         // targets the relay's MD Artio engine. Both use stream IDs
         // pinned to OE=13/14 (the engine-side defaults are MD=1/2).
         if (cachedArtioOrderEntryClient == null) {
-            cachedArtioOrderEntryClient = startPooledArtioOeClient();
+            cachedArtioOrderEntryClient = PooledArtioClientSupport.startOeClient(
+                    "localhost", SharedPorts.OE_PORT, "ARTIOCPOOLOE", "CMARKET",
+                    Objects.requireNonNull(mediaDriver).aeronDirectoryName(),
+                    OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, primaryContext());
         }
         if (cachedArtioMarketDataClient == null) {
-            cachedArtioMarketDataClient = startPooledArtioMdClient();
+            cachedArtioMarketDataClient = PooledArtioClientSupport.startMdClient(
+                    "localhost", SharedPorts.MD_PORT, "ARTIOCMDPOOL", "CMARKET",
+                    Objects.requireNonNull(mediaDriver).aeronDirectoryName());
         }
         this.orderEntryClient = Objects.requireNonNull(cachedOrderEntryClient);
         this.marketDataClient = Objects.requireNonNull(cachedMarketDataClient);
@@ -537,95 +508,6 @@ public abstract class TopologyCRelaySystemTest {
         });
         cached.clearCaptured();
         return cached;
-    }
-
-    /// T-0139 — registers a leased order-entry CompID with the running venue at
-    /// runtime (so the membership-enforcing OE acceptor accepts the logon),
-    /// idempotently: a no-op if already present in the current context
-    /// incarnation; re-applied after a bucket-transition context reboot. Uses
-    /// the existing `MembershipService.addSession` API under firm 1.
-    protected static void registerPooledOeSession(final String clientCompId) {
-        com.soliscode.market.api.MembershipService svc = primaryContext()
-                .getBeanProvider(com.soliscode.market.api.MembershipService.class)
-                .getIfAvailable();
-        if (svc == null) {
-            return;
-        }
-        if (svc.findSession("CMARKET", clientCompId).isPresent()) {
-            return;
-        }
-        try {
-            svc.addSession(new com.soliscode.market.api.NewSessionRequest(
-                            clientCompId, "CMARKET", /*firmId=*/ 1,
-                            com.soliscode.market.api.SessionType.ORDER_ENTRY,
-                            java.util.Set.of(), /*cancelOnDisconnect=*/ false),
-                    POOL_PRINCIPAL, "T-0139 pooled OE session").get();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted registering " + clientCompId, e);
-        } catch (java.util.concurrent.ExecutionException e) {
-            throw new IllegalStateException("Failed to register pooled OE session "
-                    + clientCompId, e.getCause());
-        }
-        waitForArtioVenueSessionRegistered(clientCompId);
-    }
-
-    /// T-0139 — starts the cached Artio MD client, retrying transient logon
-    /// failures with a **fresh leased CompID** each attempt. The MD client does
-    /// a single internal attempt; a same-CompID retry after a "Disconnected
-    /// before session active" first attempt collides with its own half-created
-    /// engine session, so the retry must re-lease. MD needs no venue
-    /// registration (the MD engine accepts any CompID).
-    private static ArtioMarketDataTestClient startPooledArtioMdClient() {
-        RuntimeException last = null;
-        for (int i = 0; i < POOLED_START_ATTEMPTS; i++) {
-            MemberIdLeasePool.Lease lease =
-                    MemberIdLeasePool.forRole(MemberIdLeasePool.Role.MARKET_DATA).acquire();
-            ArtioMarketDataTestClient c = new ArtioMarketDataTestClient(
-                    "localhost", SharedPorts.MD_PORT, lease.compId("ARTIOCMDPOOL"), "CMARKET",
-                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
-                    Objects.requireNonNull(mediaDriver).aeronDirectoryName());
-            c.setMaxStartAttempts(1);
-            try {
-                c.start();
-                cachedArtioMdLease = lease;
-                return c;
-            } catch (RuntimeException e) {
-                last = e;
-                try { c.stop(); } catch (RuntimeException ignore) { /* half-session */ }
-                java.util.concurrent.locks.LockSupport.parkNanos(POOLED_START_BACKOFF_MS * 1_000_000L);
-            }
-        }
-        throw new IllegalStateException("Pooled MD client failed to start after "
-                + POOLED_START_ATTEMPTS + " attempts", last);
-    }
-
-    /// T-0139 — starts the cached Artio OE client, retrying transient logon
-    /// failures with a fresh leased + registered CompID each attempt.
-    private static ArtioFixTestClient startPooledArtioOeClient() {
-        RuntimeException last = null;
-        for (int i = 0; i < POOLED_START_ATTEMPTS; i++) {
-            MemberIdLeasePool.Lease lease =
-                    MemberIdLeasePool.forRole(MemberIdLeasePool.Role.ORDER_ENTRY).acquire();
-            String oeCompId = lease.compId("ARTIOCPOOLOE");
-            registerPooledOeSession(oeCompId);
-            ArtioFixTestClient c = new ArtioFixTestClient(
-                    "localhost", SharedPorts.OE_PORT, oeCompId, "CMARKET",
-                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
-                    Objects.requireNonNull(mediaDriver).aeronDirectoryName());
-            c.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
-            try {
-                c.start();
-                cachedArtioOeLease = lease;
-                return c;
-            } catch (RuntimeException e) {
-                last = e;
-                try { c.stop(); } catch (RuntimeException ignore) { /* half-session */ }
-                java.util.concurrent.locks.LockSupport.parkNanos(POOLED_START_BACKOFF_MS * 1_000_000L);
-            }
-        }
-        throw new IllegalStateException("Pooled OE client failed to start after "
-                + POOLED_START_ATTEMPTS + " attempts", last);
     }
 
     private static void waitForArtioVenueSessionRegistered(final String senderCompId) {
