@@ -185,19 +185,32 @@ updated: 2026-06-04
 
 Prior partial fixes already landed (do not redo): T-0047/T-0053 shared-bundle + MediaDriver-per-JVM, T-0063 per-fork port sub-ranges, PollIdle park strategy, and (T-0129, commit `8012d5c`) `ArtioMarketDataTestClient` clean-logout-await + transient-logon retry (fixes the `Disconnected`-race and the leak under moderate load).
 
-**Scope (investigate + fix the harness, not the product — the product is correct).**
+**Design — agreed 2026-06-04 (discussion before start).** Keep the fast warm-fork model (`reuseForks=true`); fix the two failure classes as follows.
 
-- **Cross-fork / cross-class CompID collisions.** Make the Artio test-client CompIDs fork- and bucket-unique (e.g. derive from `surefire.forkNumber` + bucket key, mirroring the existing per-fork port sub-range), and/or configure the relay MD acceptor engine to *displace* a stale session on re-logon. Verify the venue accepts the derived CompIDs (FullyRestricted profiles register CompIDs explicitly).
-- **MediaDriver liveness race under `reuseForks=false`.** Make per-JVM embedded-driver startup/teardown robust so a fresh-JVM-per-class runner does not hang (coherent `clientLivenessTimeoutNs`/`publicationUnblockTimeoutNs`, clean `/dev/shm` + `/tmp/aeron-*` reclamation, startup gating).
-- **CPU-contention timing tail.** Reduce accumulated poller CPU under `reuseForks=true` (cap cached contexts / shut down idle pollers) OR adopt a supported lower-contention runner; widen or make adaptive the 20s await windows only where justified.
-- **Goal:** a documented, CI-runnable full-suite invocation that is reliably green (with at most bounded flaky-rerun), plus a short `docs/tech-design` note on the supported execution model.
+*(1) Member-ID lease pool — kills the `DUPLICATE_SESSION` / `Disconnected` class (~57/75).* Root cause: tests reuse a fixed CompID (`ARTIOCMDCLIENT1` etc.) so a re-logon races the prior, not-yet-reaped session — both within a JVM (cached-context bucket transition) and across concurrent forks. Build a harness mechanism that **leases unique member CompIDs from a bounded, pre-registered pool**:
+- **Per-fork partition** — each fork owns a disjoint ID sub-range keyed off `surefire.forkNumber` (reuse the T-0063 port-sub-range mechanism); no cross-process coordinator needed. Pool sized per fork (≥ peak concurrent live sessions/fork + headroom for `additional*Client`s; ~16/fork start).
+- **Role-split** — distinct OE (ORDER_ENTRY) and MD (MARKET_DATA) sub-pools; a test typically holds one of each.
+- **Bounded + recycled** (the venue accepts only a registered set, so unbounded unique IDs are not an option). **V1: register the pool CompIDs in the topology YAMLs** — topology-agnostic sender naming (e.g. `POOLOE-f{fork}-{nn}` / `POOLMD-f{fork}-{nn}`) added to every `application-topology-*.yml` against that profile's target + role. (V2, later: expand the admin service with **member CRUD** so tests register/deregister members dynamically and the YAML registration goes away.)
+- **Lease lifecycle** — acquire per **test class** (`@BeforeAll`); **auto-return** on `@AfterAll` via a JUnit extension / `AutoCloseable` handle (never a manual return — a failing test must not leak its ID). **Return = clean-logout-await** (already in `ArtioMarketDataTestClient.stop()`, T-0129) **+ a short cooldown timer** before the ID re-enters circulation, so a recycled ID's prior session is fully closed first. The T-0129 transient-logon retry stays as a backstop.
+
+*(2) CPU-contention timing tail — kills the `AssertionError`/`Timed out` class (~15/75).* Under `reuseForks=true` each fork accumulates ~10 cached Spring contexts, each spinning matching/outbound/MD/book-change/RFQ poller threads → oversubscribes the CPUs → events miss the 20 s window. Fix by **reducing accumulated poller CPU**: cap the Spring test-context cache and/or shut down (park hard) idle pollers in non-active cached contexts. Tune carefully — a naive `spring.test.context.cache.maxSize=3` previously *added* failures via eviction churn (T-0129 finding); prefer idle-poller suppression over aggressive eviction.
+
+**Scope**
+
+- Member-ID lease-pool harness (per-fork partition, role-split, JUnit-extension auto-return, clean-close + cooldown); wire `TopologyA/B/CRelaySystemTest` client creation through it.
+- Register the V1 pool CompIDs across the ~15 `application-topology-*.yml` profiles (OE + MD, per-fork sub-ranges).
+- Contention fix under `reuseForks=true` (idle-poller suppression / bounded context cache), measured against the eviction-churn pitfall.
+- Re-measure the full suite; document the supported CI invocation + execution model in `docs/tech-design`.
+- (Explicitly deferred to a V2 follow-up: admin-service member CRUD for dynamic pool registration.)
 
 **Acceptance**
 
-- [ ] A documented full-suite invocation runs green in CI (reliably, with at most a bounded `rerunFailingTestsCount`), with the model written up in tech-design.
-- [ ] `DUPLICATE_SESSION` (within-JVM and cross-fork) eliminated under the chosen model.
-- [ ] No multi-hour hangs under any supported config.
-- [ ] Full reactor `mvn install` + `mvn test` green.
+- [ ] Member-ID lease pool implemented (per-fork partition, role-split, auto-return on teardown, clean-close + cooldown before reuse); all system-test client creation goes through it.
+- [ ] V1 pool CompIDs registered across the topology YAML profiles.
+- [ ] `DUPLICATE_SESSION` / `Disconnected before session active` eliminated at the default `reuseForks=true` fork config.
+- [ ] CPU-contention timing failures (`AssertionError` / `Timed out` past the await window) eliminated or reduced to a bounded flaky-rerun under `reuseForks=true`.
+- [ ] A documented full-suite invocation runs reliably green (at most a bounded `rerunFailingTestsCount`); supported execution model written up in tech-design.
+- [ ] No multi-hour hangs. Full reactor `mvn install` + `mvn test` green.
 
 **Estimate**
 
