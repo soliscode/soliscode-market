@@ -452,16 +452,16 @@ public final class InstrumentProcessor implements Runnable {
         this.commandLogger = logger;
     }
 
-    /// T-0111 wiring hook: inject the unified `MatchingEventListener`
-    /// fired synchronously on the matching-dispatch thread alongside the
-    /// Feature 026 `marketDataTransport.send(...)` path. Default is a
-    /// no-op listener; Spring's `MatchingConfiguration` sets this to
-    /// `MatchingEventBroker.asListener()` so the matching thread fans
-    /// out to every registered listener (`DepthCacheUpdater`,
-    /// `MdFixAcceptorBridge`, `MdSbeEventDispatcher`,
-    /// `RelayMatchingEventPublisher` in primaries). Passing `null`
-    /// resets to a no-op listener. Volatile write; safe to call once at
-    /// Spring init before the matching thread starts.
+    /// Listener slot for the trade / security-state bridges (T-0143 /
+    /// ADR-033). Default is a no-op listener; Spring's
+    /// `MatchingConfiguration` sets this to the `MdEventChannel`
+    /// producer, which enqueues each event for the MD event pump — the
+    /// matching thread performs no listener fan-out. Book events do not
+    /// pass through this slot at all; they travel via the
+    /// `marketDataTransport` / delta-emission transports (which the
+    /// same channel backs in production wiring). Passing `null` resets
+    /// to a no-op listener. Volatile write; safe to call once at Spring
+    /// init before the matching thread starts.
     ///
     /// Also registers a `TradePrintListener` on the matching engine and
     /// a `TransitionListener` on the instrument-state store so
@@ -1408,19 +1408,10 @@ public final class InstrumentProcessor implements Runnable {
             bookSeqNo--;
             return;
         }
-        // F-037 fan-out — fire any registered plugin pipeline AFTER the
-        // existing Feature 026 path has accepted the buffer. The
-        // listener defaults to NOOP when F-037 is not configured; the
-        // matching thread MUST NOT block here per Rule PLG-5.
-        try {
-            matchingEventListener.onBookChanged(buf.instrumentId(), buf);
-        } catch (RuntimeException e) {
-            // Per Rule PLG-6 — listener failures must not affect the
-            // matching thread or the Feature 026 path. The broker's
-            // exception-isolation already catches per-listener failures;
-            // this guard exists for any unexpected error in the broker
-            // itself.
-        }
+        // T-0143 / ADR-033: a successful send transfers buffer ownership
+        // into the MD event channel; the MD event pump fans the event to
+        // every registered listener off the matching thread and returns
+        // the buffer to the pool. No listener work happens here.
     }
 
     /// Attempts to emit a `BookDelta` describing per-level changes between the
@@ -1475,13 +1466,9 @@ public final class InstrumentProcessor implements Runnable {
             bookSeqNo--;
             return false;
         }
-        // T-0111 fan-out: matching thread invokes the broker via the
-        // listener slot. The broker fans out to all registered listeners.
-        try {
-            matchingEventListener.onBookDelta(delta.instrumentId(), delta);
-        } catch (RuntimeException e) {
-            // Broker exception-isolation already catches per-listener failures.
-        }
+        // T-0143 / ADR-033: ownership of the delta buffer transferred to
+        // the MD event channel on successful send; fan-out happens on the
+        // MD event pump thread.
         return true;
     }
 

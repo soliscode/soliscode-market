@@ -4,12 +4,15 @@ package com.soliscode.market.api;
 /// matching event (`BookDelta`, `BookChanged`, plus the rarer
 /// `Trade`, `SecurityState`, `SystemEvent` notifications).
 ///
-/// **Threading.** Listeners run on the broker's calling thread —
-/// either the matching dispatch thread (Topology A) or the standby
-/// relay-drain thread (Topology B/C). Implementations MUST be
-/// allocation-free on the hot path and MUST NOT block. Any work that
-/// allocates or blocks (transport publish, log write, FIX send) is
-/// off-loaded by the listener itself onto its own thread.
+/// **Threading (T-0143 / ADR-033).** Listeners run on the broker's
+/// calling thread — the MD event pump thread in primary roles, or the
+/// standby relay-drain thread (Topology B/C standby). Listeners never
+/// run on the matching-dispatch thread: the matching thread only
+/// claims, populates, and enqueues pooled event envelopes
+/// (`MdEventChannel`). Implementations should still avoid allocation
+/// and unbounded blocking — a slow listener now delays market-data
+/// propagation rather than matching, but the pump is shared by every
+/// listener.
 ///
 /// **Event lifetime.** Each callback receives flyweight references
 /// that are valid only for the duration of the call. Implementations

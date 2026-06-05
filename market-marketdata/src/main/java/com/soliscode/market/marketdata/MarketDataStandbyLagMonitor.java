@@ -5,7 +5,7 @@ import org.slf4j.LoggerFactory;
 
 /// Monitors standby lag between the BookChanged stream tail and the last-applied position.
 ///
-/// Runs within the BookChangeConsumer event loop (called at ~1-second intervals via
+/// Runs within the MD-side event loop (called at ~1-second intervals via
 /// checkLag()). Computes the lag between the stream tail and the standby's last-applied
 /// event position. Emits a WARN log when lag exceeds the configured threshold.
 ///
@@ -30,9 +30,9 @@ public class MarketDataStandbyLagMonitor {
         this.lagAlertThreshold = lagAlertThresholdArg;
     }
 
-    /// Checks and updates current lag. Called periodically from BookChangeConsumer.
+    /// Checks and updates current lag. Called periodically from the MD event loop.
     ///
-    /// @param lastAppliedPosition the last event position applied by BookChangeConsumer
+    /// @param lastAppliedPosition the last event position applied by the MD event loop
     public void checkLag(final long lastAppliedPosition) {
         long tail = positionProvider.tailPosition();
         long lag = tail - lastAppliedPosition;

@@ -11,8 +11,8 @@ import com.soliscode.market.api.MatchingEventListener;
 /// invocation.
 ///
 /// Single-threaded: instances run on whichever thread is currently driving
-/// the broker (matching-dispatch on Topology A primary; relay-drain on
-/// Topology B/C standby).
+/// the broker (MD event pump in primaries — T-0143 / ADR-033; relay-drain
+/// on Topology B/C standby).
 public final class DepthCacheUpdater implements MatchingEventListener {
 
     private final DepthCacheStore depthCacheStore;

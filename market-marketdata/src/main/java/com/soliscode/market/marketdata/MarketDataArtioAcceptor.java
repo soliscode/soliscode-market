@@ -26,12 +26,13 @@ import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 ///     subscribe-driven enqueue unparks the drain thread (parity with
 ///     the QFJ acceptor's T-0113 wake-on-pending behaviour).
 ///
-/// **Threading** — the drain thread (`md-snapshot-delivery`) runs the
-/// same `LockSupport.parkNanos(1_000_000_000L)` heartbeat as the QFJ
-/// acceptor; the wake callback shortens the latency to a thread-wakeup
-/// round-trip. The matching-dispatch thread invokes the bridge's
-/// `onBook*` callbacks directly via the broker — this acceptor does
-/// not pump that path.
+/// **Threading (T-0143 / ADR-033)** — in primary roles the
+/// [MdEventPump] owns both the broker fan-out and the initial-snapshot
+/// drain on one thread; wiring calls [#setExternalSnapshotDrain] before
+/// [#start()] so this acceptor skips its own drain thread and forwards
+/// the bridge's wake callback to the pump. In relay/standby processes
+/// (no pump) the acceptor spawns the legacy `md-snapshot-delivery`
+/// thread with its `parkNanos(1s)` heartbeat + wake-on-pending loop.
 public class MarketDataArtioAcceptor {
 
     private static final Logger LOG = LoggerFactory.getLogger(MarketDataArtioAcceptor.class);
@@ -42,6 +43,11 @@ public class MarketDataArtioAcceptor {
 
     private volatile @Nullable Thread snapshotThread;
     private volatile boolean running = true;
+
+    /// When non-null, an external single-threaded driver (the MD event
+    /// pump) owns the snapshot drain; [#start()] skips the local drain
+    /// thread and routes the bridge wakeup here instead.
+    private volatile @Nullable Runnable externalDrainWake;
 
     /// Creates the acceptor. The writer pool is started in [#start()];
     /// the bridge is shared with the matching-dispatch path so no state
@@ -61,14 +67,34 @@ public class MarketDataArtioAcceptor {
         this.leaseHolder = Objects.requireNonNull(leaseHolderArg, "leaseHolder");
     }
 
-    /// Starts the writer pool, the snapshot-delivery thread, and wires
-    /// the wake-on-pending callback. Idempotent.
+    /// Hands the snapshot drain to an external single-threaded driver
+    /// (T-0143: the MD event pump). Must be called before [#start()].
+    /// The pump runs `drainPendingInitialSnapshots` in its loop; the
+    /// bridge's pending-snapshot wakeup is routed to the given wake
+    /// callback so subscribes are served at thread-wakeup latency.
+    ///
+    /// @param wake unparks the external driver thread
+    public void setExternalSnapshotDrain(final Runnable wake) {
+        this.externalDrainWake = Objects.requireNonNull(wake, "wake");
+    }
+
+    /// Starts the writer pool and wires the wake-on-pending callback.
+    /// Spawns the local snapshot-delivery thread unless an external
+    /// drain driver was registered via [#setExternalSnapshotDrain].
+    /// Idempotent.
     public void start() {
         if (snapshotThread != null) {
             return;
         }
         writerPool.start();
         running = true;
+
+        final Runnable externalWake = this.externalDrainWake;
+        if (externalWake != null) {
+            bridge.setPendingSnapshotWakeup(externalWake);
+            LOG.info("MarketDataArtioAcceptor started (snapshot drain owned by MD event pump)");
+            return;
+        }
 
         final Thread thread = new Thread(this::snapshotDeliveryLoop, "md-snapshot-delivery");
         thread.setDaemon(true);

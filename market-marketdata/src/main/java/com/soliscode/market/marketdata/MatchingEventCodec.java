@@ -50,7 +50,7 @@ import com.soliscode.market.api.TradingState;
 /// thread (T-0110 §6).
 ///
 /// **Thread safety.** Not safe for concurrent use. One codec per encoding
-/// thread (primary's `BookChangeConsumer`) and one per decoding thread
+/// thread (primary's `MdEventPump`) and one per decoding thread
 /// (standby's `RelayMatchingEventConsumer`).
 public final class MatchingEventCodec {
 

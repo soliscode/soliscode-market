@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import org.jctools.queues.SpscArrayQueue;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
@@ -26,11 +25,10 @@ import com.soliscode.market.api.PostCloseMode;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.marketdata.FieldGroup;
-import com.soliscode.market.marketdata.MatchingEventBroker;
+import com.soliscode.market.marketdata.MdEventChannel;
 import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.matching.ArrayDequePool;
 import com.soliscode.market.matching.AuctionManager;
-import com.soliscode.market.matching.BookChangedBuffer;
 import com.soliscode.market.matching.BookChangedBufferPool;
 import com.soliscode.market.matching.BookChangedLogWriter;
 import com.soliscode.market.matching.BookDeltaBufferPool;
@@ -55,7 +53,6 @@ import com.soliscode.market.matching.MarketOrderPriceProtection;
 import com.soliscode.market.matching.MatchingRecoveryCoordinator;
 import com.soliscode.market.matching.MatchingThreadPool;
 import com.soliscode.market.matching.MaxVolumeAuctionStrategy;
-import com.soliscode.market.matching.MutableBookDelta;
 import com.soliscode.market.matching.OrderEntry;
 import com.soliscode.market.matching.OrderEntryPool;
 import com.soliscode.market.matching.OrderManager;
@@ -69,7 +66,6 @@ import com.soliscode.market.matching.StopEntryPool;
 import com.soliscode.market.matching.StopList;
 import com.soliscode.market.matching.SyntheticMatchingCommand;
 import com.soliscode.market.matching.WatermarkStore;
-import com.soliscode.market.transport.inprocess.SpscQueueTransport;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
@@ -125,7 +121,8 @@ public class MatchingConfiguration {
     /// @param marketData market data properties
     /// @param instrumentsProps instrument catalog properties
     /// @param matchingSideTransport matching-side transport
-    /// @param bookChangedQueue BookChanged event queue
+    /// @param mdEventChannel MD event channel (T-0143 / ADR-033); null in
+    ///     contexts without a market-data pipeline
     /// @param bookChangedPool buffer pool
     /// @param leaseManager matching lease manager
     /// @param instrumentStateStores per-shard state stores
@@ -134,7 +131,6 @@ public class MatchingConfiguration {
     ///     (null in Topology A)
     /// @param snapshotWriter snapshot writer (null in Topology A)
     /// @param watermarkStore watermark store (null in Topology A)
-    /// @param bookDeltaQueue BookDelta event queue (Feature 026)
     /// @param bookDeltaPool BookDelta buffer pool (Feature 026)
     /// @return list of instrument processors
     @Bean
@@ -146,7 +142,7 @@ public class MatchingConfiguration {
             final @Qualifier("matchingSideTransport")
             Transport<MatchingCommand, MatchingEvent> matchingSideTransport,
             final @Autowired(required = false)
-            SpscArrayQueue<BookChangedBuffer> bookChangedQueue,
+            MdEventChannel mdEventChannel,
             final BookChangedBufferPool bookChangedPool,
             final @Qualifier("matchingLeaseManager") LeaseManager leaseManager,
             final List<InstrumentStateStore> instrumentStateStores,
@@ -158,8 +154,6 @@ public class MatchingConfiguration {
             SnapshotWriter snapshotWriter,
             final @Autowired(required = false)
             WatermarkStore watermarkStore,
-            final @Autowired(required = false)
-            SpscArrayQueue<MutableBookDelta> bookDeltaQueue,
             final @Autowired(required = false)
             BookDeltaBufferPool bookDeltaPool,
             final @Autowired(required = false)
@@ -239,21 +233,25 @@ public class MatchingConfiguration {
                     new Transport[maxSessions];
             Arrays.fill(sessionTransports, matchingSideTransport);
 
-            // Market data transport: wrap the SpscArrayQueue as a Transport.
-            // BookChangedBuffer implements BookChanged; cast is safe.
-            Transport<?, BookChanged> marketDataTransport =
-                    (Transport<?, BookChanged>) (Transport<?, ?>)
-                    new SpscQueueTransport<>(bookChangedQueue);
+            // T-0143 / ADR-033: book events cross to the MD event pump via
+            // the channel's Transport facades — claim + populate + enqueue
+            // is all the matching thread does. A null channel (context
+            // without a market-data pipeline) gets a small disconnected
+            // channel so emission sites stay null-free; nothing drains it
+            // and book emission stops at pool exhaustion, matching the
+            // pre-T-0143 no-consumer behaviour in such contexts.
+            MdEventChannel channel = mdEventChannel != null
+                    ? mdEventChannel
+                    : new MdEventChannel(16);
+            Transport<?, BookChanged> marketDataTransport = channel.bookChangedTransport();
 
-            // Feature 026: wire delta emission when incremental is enabled in
-            // config AND the topology provides both a delta queue and a pool.
+            // Feature 026: wire delta emission when incremental is enabled
+            // in config AND the topology provides a delta pool.
             MarketDataProperties.Incremental incrementalProps = marketData.incremental();
             BookDeltaEmission deltaEmission = null;
             if (incrementalProps != null && incrementalProps.enabled()
-                    && bookDeltaQueue != null && bookDeltaPool != null) {
-                Transport<?, BookDelta> deltaTransport =
-                        (Transport<?, BookDelta>) (Transport<?, ?>)
-                        new SpscQueueTransport<>(bookDeltaQueue);
+                    && bookDeltaPool != null) {
+                Transport<?, BookDelta> deltaTransport = channel.bookDeltaTransport();
                 boolean orderCount = marketData.fields() != null
                         && marketData.fields().contains(FieldGroup.ORDER_COUNT);
                 deltaEmission = new BookDeltaEmission(
@@ -330,16 +328,16 @@ public class MatchingConfiguration {
     public InstrumentRouter instrumentRouter(
             final List<InstrumentProcessor> instrumentProcessors,
             final AdminCommandProcessor adminCommandProcessor,
-            @Autowired(required = false) final MatchingEventBroker matchingEventBroker) {
+            @Autowired(required = false) final MdEventChannel mdEventChannel) {
         InstrumentProcessor[] arr = instrumentProcessors.toArray(new InstrumentProcessor[0]);
-        // T-0111: wire the unified matching-event broker into each
-        // processor's listener slot. The broker fans synchronously to
-        // every registered listener (DepthCacheUpdater, MdFixAcceptorBridge,
-        // MdSbeEventDispatcher, RelayMatchingEventPublisher). When no
-        // broker bean is present (test contexts without the market-data
-        // pipeline), the slot stays at the default no-op listener.
-        MatchingEventListener listener = matchingEventBroker != null
-                ? matchingEventBroker.asListener()
+        // T-0143 / ADR-033: wire the MD event channel's producer into each
+        // processor's listener slot so trade / security-state events are
+        // enqueued for the MD event pump — no listener fan-out runs on the
+        // matching thread. When no channel bean is present (test contexts
+        // without the market-data pipeline), the slot stays at the default
+        // no-op listener.
+        MatchingEventListener listener = mdEventChannel != null
+                ? mdEventChannel.producer()
                 : null;
         for (InstrumentProcessor processor : arr) {
             processor.setAdminCommandProcessor(adminCommandProcessor);

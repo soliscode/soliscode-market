@@ -11,20 +11,21 @@ import com.soliscode.market.api.MatchingEventListener;
 import com.soliscode.market.api.TradingState;
 
 /// Single-threaded fan-out of matching events to every registered
-/// `MatchingEventListener` (T-0110 §2 item 3).
+/// `MatchingEventListener` (T-0110 §2 item 3; thread placement revised
+/// by T-0143 / ADR-033).
 ///
-/// **Topology A primary.** `BookChangeConsumer` invokes the broker on
-/// the matching-dispatch thread. The broker fans every event to its
-/// registered listeners: depth-cache applier, `MdFixAcceptorBridge`,
-/// optionally `MdSbeEventDispatcher`, future ITCH / OUCH listeners.
+/// **Primary roles (Topology A, B, C single-JVM and B/C primary
+/// processes).** The [MdEventPump] is the broker's sole driver: it
+/// drains the matching-layer `MdEventChannel` in emission order and
+/// fans each event to the registered listeners — depth-cache applier
+/// first, then `MdFixAcceptorBridge` / `MdSbeEventDispatcher` /
+/// `RelayMatchingEventPublisher` as wired for the role. The
+/// matching-dispatch thread never invokes the broker.
 ///
 /// **Topology B/C standby.** The relay-drain thread decodes inbound
 /// `MATCHING_EVENT` frames via `MatchingEventCodec` and routes them
 /// to the broker, which fans them to the standby's listener set
 /// (`DepthCacheStore` + `MdFixAcceptorBridge`; no `RelayPublisher`).
-///
-/// **Topology B/C primary.** The matching-dispatch thread fans to
-/// `DepthCacheStore` + `RelayPublisher` (no FIX bridge in-process).
 ///
 /// **Allocation policy.** Listener storage is a primitive
 /// `MatchingEventListener[]` iterated by index — never an `Iterator`
@@ -39,9 +40,9 @@ import com.soliscode.market.api.TradingState;
 ///
 /// **Thread safety.** `register` is intended to be called only
 /// during boot; the dispatch methods are not safe for concurrent use
-/// from multiple threads. Either Topology A's matching-dispatch
-/// thread OR the standby's relay-drain thread owns the broker at any
-/// given time.
+/// from multiple threads. Either the MD event pump thread (primaries)
+/// OR the standby's relay-drain thread owns the broker at any given
+/// time.
 public final class MatchingEventBroker {
 
     private static final Logger log = LoggerFactory.getLogger(MatchingEventBroker.class);

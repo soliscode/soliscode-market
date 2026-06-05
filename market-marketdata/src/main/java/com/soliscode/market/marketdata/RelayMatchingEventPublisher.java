@@ -20,8 +20,7 @@ import com.soliscode.market.api.TradingState;
 /// Zero heap allocation per event on the calling thread.
 ///
 /// Thread safety: single-threaded. Owned by whichever thread drives the
-/// broker (matching-dispatch on Topology A; primary's broker thread on
-/// Topology B/C).
+/// broker — the MD event pump thread (T-0143 / ADR-033).
 public final class RelayMatchingEventPublisher implements MatchingEventListener {
 
     private final RelayPublisher relayPublisher;
