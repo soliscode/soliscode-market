@@ -6,15 +6,28 @@ import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Import;
 
+import com.soliscode.market.app.config.AdminProperties;
 import com.soliscode.market.app.config.ArtioInfrastructureConfiguration;
 import com.soliscode.market.app.config.ConfigBroadcastConfiguration;
+import com.soliscode.market.app.config.ConfigSourceProperties;
+import com.soliscode.market.app.config.FirmsProperties;
+import com.soliscode.market.app.config.InstrumentGroupsProperties;
+import com.soliscode.market.app.config.InstrumentsProperties;
+import com.soliscode.market.app.config.LeaseProperties;
 import com.soliscode.market.app.config.MarketDataConfiguration;
+import com.soliscode.market.app.config.MarketDataProperties;
 import com.soliscode.market.app.config.MarketDataRelayAeronConfiguration;
 import com.soliscode.market.app.config.MarketDataRelayConfiguration;
 import com.soliscode.market.app.config.MarketDataStandbyConfiguration;
+import com.soliscode.market.app.config.MatchingProperties;
 import com.soliscode.market.app.config.MdArtioLibraryConfiguration;
 import com.soliscode.market.app.config.MdFixConfiguration;
+import com.soliscode.market.app.config.PersistenceProperties;
+import com.soliscode.market.app.config.QuiescenceProperties;
 import com.soliscode.market.app.config.RelayConfigServiceSupport;
+import com.soliscode.market.app.config.SessionsProperties;
+import com.soliscode.market.app.config.TopologyProperties;
+import com.soliscode.market.app.config.TransportProperties;
 import com.soliscode.market.app.membership.MembershipConfiguration;
 
 /// Feature 026 Phase E2a: dedicated Spring Boot entry point for the
@@ -46,7 +59,23 @@ import com.soliscode.market.app.membership.MembershipConfiguration;
 /// → `topology-b-relay`, `MULTI_MACHINE_RELAY` → `topology-c-relay`.
 @SpringBootConfiguration
 @EnableAutoConfiguration
-@EnableConfigurationProperties(MarketProperties.class)
+// T-0145: per-subsystem properties split — the relay context registers the
+// subset of properties roots its imported configurations consume.
+@EnableConfigurationProperties({
+        TopologyProperties.class,
+        ConfigSourceProperties.class,
+        MatchingProperties.class,
+        MarketDataProperties.class,
+        TransportProperties.class,
+        PersistenceProperties.class,
+        SessionsProperties.class,
+        LeaseProperties.class,
+        AdminProperties.class,
+        InstrumentsProperties.class,
+        FirmsProperties.class,
+        QuiescenceProperties.class,
+        InstrumentGroupsProperties.class
+})
 @Import({
         MarketDataConfiguration.class,
         MarketDataRelayConfiguration.class,

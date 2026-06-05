@@ -20,7 +20,8 @@ import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
-import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.app.config.FirmsProperties;
+import com.soliscode.market.app.config.SessionsProperties;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
@@ -121,7 +122,8 @@ public class MembershipConfiguration {
     ///
     /// @param overlay         the in-memory overlay to seed
     /// @param sessionRegistry the session-layer registry to keep in sync
-    /// @param props           market properties (source of `market.firms[]`)
+    /// @param firms           firm catalog properties (source of `market.firms[]`)
+    /// @param sessions        session policy properties (acceptor CompID)
     /// @return the bootstrap runner
     @Bean
     public MembershipBootstrap membershipBootstrap(
@@ -130,11 +132,12 @@ public class MembershipConfiguration {
                     SessionRegistry sessionRegistry,
             final @Autowired(required = false)
                     ArtioMarketAcceptor marketAcceptor,
-            final MarketProperties props) {
-        return new MembershipBootstrap(overlay, sessionRegistry, marketAcceptor, props);
+            final FirmsProperties firms,
+            final SessionsProperties sessions) {
+        return new MembershipBootstrap(overlay, sessionRegistry, marketAcceptor, firms, sessions);
     }
 
-    /// Reads `market.firms[]` from `MarketProperties`, seeds firms + their
+    /// Reads `market.firms[]` from `FirmsProperties`, seeds firms + their
     /// sessions into `InMemoryMembershipService`, and bridges
     /// `MembershipService` session events into the session-layer
     /// `SessionRegistry`. Runs on both primary and relay.
@@ -143,7 +146,8 @@ public class MembershipConfiguration {
         private final InMemoryMembershipService overlay;
         private final @Nullable SessionRegistry sessionRegistry;
         private final @Nullable ArtioMarketAcceptor marketAcceptor;
-        private final MarketProperties props;
+        private final FirmsProperties firms;
+        private final SessionsProperties sessions;
 
         /// Creates the bootstrap runner.
         ///
@@ -152,15 +156,18 @@ public class MembershipConfiguration {
         ///                        optional (null on relay processes that don't run a FIX acceptor)
         /// @param marketAcceptorArg  acceptor used to force-logout active sessions on removal;
         ///                        optional (null on relay processes)
-        /// @param propsArg           market properties
+        /// @param firmsArg           firm catalog properties
+        /// @param sessionsArg        session policy properties
         public MembershipBootstrap(final InMemoryMembershipService overlayArg,
                                    final @Nullable SessionRegistry sessionRegistryArg,
                                    final @Nullable ArtioMarketAcceptor marketAcceptorArg,
-                                   final MarketProperties propsArg) {
+                                   final FirmsProperties firmsArg,
+                                   final SessionsProperties sessionsArg) {
             this.overlay = overlayArg;
             this.sessionRegistry = sessionRegistryArg;
             this.marketAcceptor = marketAcceptorArg;
-            this.props = propsArg;
+            this.firms = firmsArg;
+            this.sessions = sessionsArg;
         }
 
         /// Called by Spring after construction; wires the listener bridge
@@ -191,12 +198,12 @@ public class MembershipConfiguration {
             });
 
             // 2. Seed firms + sessions from YAML (events flow through the listener above).
-            if (props.firms() == null) {
+            if (firms.firms() == null) {
                 return;
             }
-            String acceptorCompId = resolveAcceptorCompId(props);
+            String acceptorCompId = resolveAcceptorCompId(sessions);
             int nextAutoId = 1;
-            for (MarketProperties.Firm y : props.firms()) {
+            for (FirmsProperties.Firm y : firms.firms()) {
                 if (y == null || y.name() == null) {
                     continue;
                 }
@@ -214,7 +221,7 @@ public class MembershipConfiguration {
                 if (y.sessions() == null) {
                     continue;
                 }
-                for (MarketProperties.SessionConfig sc : y.sessions()) {
+                for (SessionsProperties.SessionConfig sc : y.sessions()) {
                     if (sc == null || sc.targetCompId() == null) {
                         continue;
                     }
@@ -247,7 +254,7 @@ public class MembershipConfiguration {
                     session.cancelOnDisconnect());
         }
 
-        private static SessionType resolveSessionType(final MarketProperties.SessionConfig session) {
+        private static SessionType resolveSessionType(final SessionsProperties.SessionConfig session) {
             // Null `session-type` defaults to ORDER_ENTRY (the common
             // case). MARKET_DATA / DROP_COPY / RFQ must be set
             // explicitly — the legacy "starts-with MD ⇒ MARKET_DATA"
@@ -264,9 +271,9 @@ public class MembershipConfiguration {
             };
         }
 
-        private static String resolveAcceptorCompId(final MarketProperties props) {
-            if (props.sessions() != null && props.sessions().acceptorCompId() != null) {
-                return props.sessions().acceptorCompId();
+        private static String resolveAcceptorCompId(final SessionsProperties sessions) {
+            if (sessions.acceptorCompId() != null) {
+                return sessions.acceptorCompId();
             }
             return "MARKET";
         }

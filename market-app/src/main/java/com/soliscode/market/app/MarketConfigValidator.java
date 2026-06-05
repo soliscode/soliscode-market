@@ -36,47 +36,133 @@ import com.soliscode.market.api.features.QuoteFeature;
 import com.soliscode.market.api.features.SessionLayerFeature;
 import com.soliscode.market.api.features.SideFeature;
 import com.soliscode.market.api.features.TifFeature;
+import com.soliscode.market.app.config.AdminProperties;
+import com.soliscode.market.app.config.CodecProperties;
+import com.soliscode.market.app.config.ConfigSourceProperties;
+import com.soliscode.market.app.config.DropCopyProperties;
 import com.soliscode.market.app.config.FeatureSetValidator;
+import com.soliscode.market.app.config.InstrumentGroupsProperties;
+import com.soliscode.market.app.config.InstrumentsProperties;
+import com.soliscode.market.app.config.LeaseProperties;
 import com.soliscode.market.app.config.LegacyFeatureAliasResolver;
+import com.soliscode.market.app.config.MarketDataProperties;
+import com.soliscode.market.app.config.MatchingProperties;
+import com.soliscode.market.app.config.PersistenceProperties;
+import com.soliscode.market.app.config.PreTradeProperties;
+import com.soliscode.market.app.config.QuiescenceProperties;
+import com.soliscode.market.app.config.RfqProperties;
+import com.soliscode.market.app.config.SessionStoreProperties;
+import com.soliscode.market.app.config.SessionsProperties;
+import com.soliscode.market.app.config.TopologyProperties;
+import com.soliscode.market.app.config.TransportProperties;
 import com.soliscode.market.marketdata.FieldGroup;
 
-/// Validates `MarketProperties` during `ApplicationContext` refresh,
-/// after all singleton beans have been instantiated but before any domain processing starts.
+/// Validates the per-subsystem market properties during `ApplicationContext`
+/// refresh, after all singleton beans have been instantiated but before any
+/// domain processing starts.
+///
+/// T-0145: the former monolithic `MarketProperties` root is split into
+/// per-subsystem `@ConfigurationProperties` records; this validator injects
+/// the individual roots and runs the same cross-subsystem checks as before.
 ///
 /// All validation failures are collected and reported together in a single
-/// `IllegalStateException`. Warning-level issues (e.g. Topology C admin TLS disabled)
-/// are logged but do not abort startup.
+/// `IllegalStateException`. Warning-level issues (e.g. Topology C admin TLS
+/// disabled) are logged but do not abort startup.
 @Component
 public class MarketConfigValidator implements SmartInitializingSingleton {
 
     private static final Logger log = LoggerFactory.getLogger(MarketConfigValidator.class);
 
-    private final MarketProperties props;
+    private final @Nullable MarketTopology topology;
+    private final TransportProperties transport;
+    private final CodecProperties codec;
+    private final MatchingProperties matching;
+    private final MarketDataProperties marketData;
+    private final PreTradeProperties preTrade;
+    private final SessionStoreProperties sessionStore;
+    private final SessionsProperties sessions;
+    private final PersistenceProperties persistence;
+    private final ConfigSourceProperties configSource;
+    private final LeaseProperties lease;
+    private final InstrumentsProperties instrumentsProps;
+    private final RfqProperties rfq;
+    private final AdminProperties admin;
+    private final DropCopyProperties dropCopy;
+    private final QuiescenceProperties quiescence;
+    private final InstrumentGroupsProperties instrumentGroups;
     private final SystemConfigService systemConfigService;
     private final MarketFeatureSet featureSet;
     private final FeatureSetValidator featureSetValidator;
     private final @Nullable Environment environment;
 
-    /// Creates a config validator for the given properties. Feature 031
-    /// Phase 2: `systemConfigService` supplies the catalog + baseline
-    /// snapshot for typed-key validation at startup. Feature 034:
+    /// Creates a config validator over the per-subsystem properties roots.
+    /// Feature 031 Phase 2: `systemConfigService` supplies the catalog +
+    /// baseline snapshot for typed-key validation at startup. Feature 034:
     /// `featureSet` and `featureSetValidator` enforce the venue feature
     /// catalog dependency rules at startup; `environment` lets the
     /// validator detect legacy-key contradictions by inspecting raw
     /// property sources (the [LegacyFeatureAliasResolver] projection
-    /// hides them from `props`).
+    /// hides them from the bound records).
     ///
-    /// @param propsArg               market properties to validate
+    /// @param topologyProps          topology selector
+    /// @param transportArg           transport properties
+    /// @param codecArg               codec properties
+    /// @param matchingArg            matching properties
+    /// @param marketDataArg          market data properties
+    /// @param preTradeArg            pre-trade properties
+    /// @param sessionStoreArg        session-store properties
+    /// @param sessionsArg            session policy properties
+    /// @param persistenceArg         persistence properties
+    /// @param configSourceArg        config-source properties
+    /// @param leaseArg               lease properties
+    /// @param instrumentsArg         instrument catalog properties
+    /// @param rfqArg                 RFQ properties
+    /// @param adminArg               admin properties
+    /// @param dropCopyArg            drop-copy properties
+    /// @param quiescenceArg          quiescence properties
+    /// @param instrumentGroupsArg    instrument-groups properties
     /// @param systemConfigServiceArg the typed-key service (providing catalog + snapshot)
     /// @param featureSetArg          resolved venue feature catalog
     /// @param featureSetValidatorArg dependency-rule validator for the catalog
     /// @param environmentArg         Spring environment for raw property-source inspection
-    public MarketConfigValidator(final MarketProperties propsArg,
+    public MarketConfigValidator(final TopologyProperties topologyProps,
+                                 final TransportProperties transportArg,
+                                 final CodecProperties codecArg,
+                                 final MatchingProperties matchingArg,
+                                 final MarketDataProperties marketDataArg,
+                                 final PreTradeProperties preTradeArg,
+                                 final SessionStoreProperties sessionStoreArg,
+                                 final SessionsProperties sessionsArg,
+                                 final PersistenceProperties persistenceArg,
+                                 final ConfigSourceProperties configSourceArg,
+                                 final LeaseProperties leaseArg,
+                                 final InstrumentsProperties instrumentsArg,
+                                 final RfqProperties rfqArg,
+                                 final AdminProperties adminArg,
+                                 final DropCopyProperties dropCopyArg,
+                                 final QuiescenceProperties quiescenceArg,
+                                 final InstrumentGroupsProperties instrumentGroupsArg,
                                  final SystemConfigService systemConfigServiceArg,
                                  final MarketFeatureSet featureSetArg,
                                  final FeatureSetValidator featureSetValidatorArg,
                                  final @Nullable Environment environmentArg) {
-        this.props = propsArg;
+        this.topology = topologyProps.topology();
+        this.transport = transportArg;
+        this.codec = codecArg;
+        this.matching = matchingArg;
+        this.marketData = marketDataArg;
+        this.preTrade = preTradeArg;
+        this.sessionStore = sessionStoreArg;
+        this.sessions = sessionsArg;
+        this.persistence = persistenceArg;
+        this.configSource = configSourceArg;
+        this.lease = leaseArg;
+        this.instrumentsProps = instrumentsArg;
+        this.rfq = rfqArg;
+        this.admin = adminArg;
+        this.dropCopy = dropCopyArg;
+        this.quiescence = quiescenceArg;
+        this.instrumentGroups = instrumentGroupsArg;
         this.systemConfigService = systemConfigServiceArg;
         this.featureSet = featureSetArg;
         this.featureSetValidator = featureSetValidatorArg;
@@ -109,7 +195,6 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
         validatePriceLevelCap(errors);
         validateStopTriggerBatchSize(errors);
         validateAdminRestBindAddress(errors);
-        validateMtlsTruststore(errors);
         validateDropCopyStorePath(errors);
         validatePegConfig(errors);
         validateQuiescenceConfig(errors);
@@ -135,71 +220,59 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     /// -------------------------------------------------------------------------
 
     private void validateTopologyTransportCompatibility(final List<String> errors) {
-        if (props.topology() == null || props.transport()
-            == null
-                || props.transport().type() == null) {
+        if (topology == null || transport.type() == null) {
             return;
         }
         // ROLE_DRIVEN (T-0091): role profile is the source of truth; the
         // JVM's transport type is dictated by its role-gated transport
         // config, not by a topology-bundle expectation.
-        if (props.topology() == MarketProperties.Topology.ROLE_DRIVEN) {
+        if (topology == MarketTopology.ROLE_DRIVEN) {
             return;
         }
-        if (props.topology()
-            == MarketProperties.Topology.SINGLE_PROCESS
-                && props.transport().type() != MarketProperties.TransportConfig.TransportType.IN_PROCESS) {
+        if (topology == MarketTopology.SINGLE_PROCESS
+                && transport.type() != TransportProperties.TransportType.IN_PROCESS) {
             errors.add("Topology A requires transport.type=IN_PROCESS");
         }
-        if (props.topology()
-            != MarketProperties.Topology.SINGLE_PROCESS
-                && props.transport().type() == MarketProperties.TransportConfig.TransportType.IN_PROCESS) {
+        if (topology != MarketTopology.SINGLE_PROCESS
+                && transport.type() == TransportProperties.TransportType.IN_PROCESS) {
             errors.add("Topology B/C requires transport.type=SOCKET or HIGH_PERF");
         }
     }
 
     private void validateTopologyPersistenceCompatibility(final List<String> errors) {
-        if (props.topology() == null || props.persistence()
-            == null) {
+        if (topology == null) {
             return;
         }
         // ROLE_DRIVEN: persistence is a per-role concern, not topology-wide.
-        if (props.topology() == MarketProperties.Topology.ROLE_DRIVEN) {
+        if (topology == MarketTopology.ROLE_DRIVEN) {
             return;
         }
-        if (props.topology()
-            == MarketProperties.Topology.SINGLE_PROCESS
-                && props.persistence().enabled()) {
+        if (topology == MarketTopology.SINGLE_PROCESS
+                && persistence.enabled()) {
             errors.add("Persistence is not supported in Topology A (single-process)");
         }
-        if (props.topology()
-            != MarketProperties.Topology.SINGLE_PROCESS
-                && !props.persistence().enabled()) {
+        if (topology != MarketTopology.SINGLE_PROCESS
+                && !persistence.enabled()) {
             errors.add("Persistence must be enabled in Topology B/C");
         }
     }
 
     private void validateCodecCompatibility(final List<String> errors) {
-        if (props.transport() == null || props.codec()
-            == null) {
+        if (transport.type() == null || codec.type() == null) {
             return;
         }
-        if (props.transport().type()
-            == MarketProperties.TransportConfig.TransportType.HIGH_PERF
-                && props.codec().type() == MarketProperties.CodecConfig.CodecType.TEXT) {
+        if (transport.type() == TransportProperties.TransportType.HIGH_PERF
+                && codec.type() == CodecProperties.CodecType.TEXT) {
             errors.add("TEXT codec is not compatible with HIGH_PERF transport"
                     + " (requires fixed-size binary frames)");
         }
     }
 
     private void validateCollarConfig(final List<String> errors) {
-        if (props.matching() == null) {
-            return;
-        }
-        if (props.matching().marketOrderPriceProtection()
-                == MarketProperties.Matching.MarketOrderPriceProtection.COLLAR) {
-            int widthBps = (props.matching().marketOrderCollar() != null)
-                    ? props.matching().marketOrderCollar().widthBps()
+        if (matching.marketOrderPriceProtection()
+                == MatchingProperties.MarketOrderPriceProtection.COLLAR) {
+            int widthBps = (matching.marketOrderCollar() != null)
+                    ? matching.marketOrderCollar().widthBps()
                     : 0;
             if (widthBps < 1) {
                 errors.add("Collar width-bps must be >= 1; zero-width collar is not permitted"
@@ -209,49 +282,46 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     }
 
     private void validatePriceBandConfig(final List<String> errors) {
-        if (props.preTrade() == null || props.preTrade().priceBand() == null) {
+        if (preTrade.priceBand() == null) {
             return;
         }
-        if (props.preTrade().priceBand().enabled()
-                && props.preTrade().priceBand().widthBps() < 1) {
+        if (preTrade.priceBand().enabled()
+                && preTrade.priceBand().widthBps() < 1) {
             errors.add("Price band width-bps must be >= 1;"
                     + " zero-width band is not permitted (disable price-band instead)");
         }
     }
 
     private void validatePoolSizes(final List<String> errors) {
-        if (props.matching() == null || props.preTrade() == null) {
-            return;
-        }
-        int poolSize = props.matching().orderStatePoolSize();
-        int maxResting = props.preTrade().maxRestingOrders();
+        int poolSize = matching.orderStatePoolSize();
+        int maxResting = preTrade.maxRestingOrders();
         if (poolSize > 0 && maxResting > 0 && poolSize < maxResting) {
             errors.add("order-state-pool-size must be >= max-resting-orders");
         }
     }
 
     private void validateReferencePricePath(final List<String> errors) {
-        if (props.session() == null || props.session().referencePrice() == null) {
+        if (sessionStore.referencePrice() == null) {
             return;
         }
-        if (props.session().referencePrice().storeType()
-                == MarketProperties.SessionStore.ReferencePrice.ReferencePriceStoreType.FILE
-                && (props.session().referencePrice().filePath() == null
-                        || props.session().referencePrice().filePath().isBlank())) {
+        if (sessionStore.referencePrice().storeType()
+                == SessionStoreProperties.ReferencePrice.ReferencePriceStoreType.FILE
+                && (sessionStore.referencePrice().filePath() == null
+                        || sessionStore.referencePrice().filePath().isBlank())) {
             errors.add("reference-price.file-path is required when store-type=FILE");
         }
     }
 
     private void validatePersistencePaths(final List<String> errors) {
-        if (props.persistence() == null || !props.persistence().enabled()) {
+        if (!persistence.enabled()) {
             return;
         }
-        boolean commandLogMissing = props.persistence().commandLogPath() == null
-                || props.persistence().commandLogPath().isBlank();
-        boolean eventLogMissing   = props.persistence().eventLogPath() == null
-                || props.persistence().eventLogPath().isBlank();
-        boolean snapshotMissing   = props.persistence().snapshotPath() == null
-                || props.persistence().snapshotPath().isBlank();
+        boolean commandLogMissing = persistence.commandLogPath() == null
+                || persistence.commandLogPath().isBlank();
+        boolean eventLogMissing   = persistence.eventLogPath() == null
+                || persistence.eventLogPath().isBlank();
+        boolean snapshotMissing   = persistence.snapshotPath() == null
+                || persistence.snapshotPath().isBlank();
         if (commandLogMissing || eventLogMissing || snapshotMissing) {
             errors.add("persistence paths (commandLogPath, eventLogPath, snapshotPath)"
                     + " are required when persistence is enabled");
@@ -259,37 +329,29 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     }
 
     private void validateJdbcDatasource(final List<String> errors) {
-        if (props.config()
-            == null
-                || props.config().source() != MarketProperties.ConfigSource.Source.JDBC) {
+        if (configSource.source() != ConfigSourceProperties.Source.JDBC) {
             return;
         }
-        if (props.config().datasource()
-            == null
-                || props.config().datasource().url() == null
-                || props.config().datasource().url().isBlank()) {
+        if (configSource.datasource() == null
+                || configSource.datasource().url() == null
+                || configSource.datasource().url().isBlank()) {
             errors.add("datasource.url is required when config.source=JDBC");
         }
     }
 
     private void validateEtcdEndpoints(final List<String> errors) {
-        if (props.topology() == null
-                || props.topology()
-                == MarketProperties.Topology.SINGLE_PROCESS) {
+        if (topology == null
+                || topology == MarketTopology.SINGLE_PROCESS) {
             return;
         }
         // etcd endpoints only required when lease type is ETCD.
         // Topology B with IN_MEMORY leases does not need etcd.
-        if (props.lease() != null
-                && props.lease().type()
-                == MarketProperties.Lease.LeaseType.IN_MEMORY) {
+        if (lease.type() == LeaseProperties.LeaseType.IN_MEMORY) {
             return;
         }
-        if (props.lease() == null || props.lease().etcd()
-                == null
-                || props.lease().etcd().endpoints() == null
-                || props.lease().etcd().endpoints()
-                        .isEmpty()) {
+        if (lease.etcd() == null
+                || lease.etcd().endpoints() == null
+                || lease.etcd().endpoints().isEmpty()) {
             errors.add(
                     "lease.etcd.endpoints required for"
                             + " Topology B/C with etcd lease");
@@ -297,28 +359,27 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     }
 
     private void validateInstrumentUniqueness(final List<String> errors) {
-        if (props.instruments() == null) {
+        if (instrumentsProps.instruments() == null) {
             return;
         }
         Set<Integer> ids     = new HashSet<>();
         Set<String>  symbols = new HashSet<>();
-        for (var inst : props.instruments()) {
+        for (var inst : instrumentsProps.instruments()) {
             if (!ids.add(inst.id())) {
                 errors.add("Duplicate instrument id: " + inst.id());
             }
-            if (inst.symbol()
-                != null && !symbols.add(inst.symbol())) {
+            if (inst.symbol() != null && !symbols.add(inst.symbol())) {
                 errors.add("Duplicate instrument symbol: " + inst.symbol());
             }
         }
     }
 
     private void validateSessionUniqueness(final List<String> errors) {
-        if (props.sessions() == null || props.sessions().list() == null) {
+        if (sessions.list() == null) {
             return;
         }
         Set<String> pairs = new HashSet<>();
-        for (var sess : props.sessions().list()) {
+        for (var sess : sessions.list()) {
             String key = sess.senderCompId() + ":" + sess.targetCompId();
             if (!pairs.add(key)) {
                 errors.add("Duplicate session: " + key);
@@ -327,8 +388,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     }
 
     private void validateMarketDataDepth(final List<String> errors) {
-        if (props.marketData() != null && props.marketData().depth()
-            < 1) {
+        if (marketData.depth() < 1) {
             errors.add("market-data.depth must be >= 1");
         }
     }
@@ -339,12 +399,11 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     /// matching layer still emits `BookDelta` events but the market-data
     /// layer discards them (Rule IMD-14).
     private void validateIncrementalConfig(final List<String> errors) {
-        if (props.marketData() == null
-                || props.marketData().incremental() == null
-                || !props.marketData().incremental().enabled()) {
+        if (marketData.incremental() == null
+                || !marketData.incremental().enabled()) {
             return;
         }
-        var inc = props.marketData().incremental();
+        var inc = marketData.incremental();
 
         if (inc.maxDeltaEntries() < 1) {
             errors.add("market-data.incremental.max-delta-entries must be >= 1");
@@ -361,8 +420,8 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
             // Tech-design §3.1 buffer formula:
             //   header (20 bytes) + max-delta-entries × per-entry-size
             //   per-entry-size = 28 if ORDER_COUNT enabled, else 20
-            boolean orderCount = props.marketData().fields() != null
-                    && props.marketData().fields().contains(
+            boolean orderCount = marketData.fields() != null
+                    && marketData.fields().contains(
                             FieldGroup.ORDER_COUNT);
             int perEntry = orderCount ? 28 : 20;
             int minSize = 20 + inc.maxDeltaEntries() * perEntry;
@@ -382,11 +441,10 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     /// `max-subscriptions-per-session` is configured it must be a positive
     /// integer. Absent (`null`) means unlimited and is the default.
     private void validateSubscriptionLimitConfig(final List<String> errors) {
-        if (props.marketData() == null
-                || props.marketData().maxSubscriptionsPerSession() == null) {
+        if (marketData.maxSubscriptionsPerSession() == null) {
             return;
         }
-        if (props.marketData().maxSubscriptionsPerSession() < 1) {
+        if (marketData.maxSubscriptionsPerSession() < 1) {
             errors.add(
                     "market-data.max-subscriptions-per-session must be >= 1"
                             + " when configured (omit the key for unlimited)");
@@ -397,11 +455,10 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     /// `max-symbols-per-request` is configured it must be a positive integer.
     /// Absent (`null`) means unlimited and is the default.
     private void validateSymbolsPerRequestConfig(final List<String> errors) {
-        if (props.marketData() == null
-                || props.marketData().maxSymbolsPerRequest() == null) {
+        if (marketData.maxSymbolsPerRequest() == null) {
             return;
         }
-        if (props.marketData().maxSymbolsPerRequest() < 1) {
+        if (marketData.maxSymbolsPerRequest() < 1) {
             errors.add(
                     "market-data.max-symbols-per-request must be >= 1"
                             + " when configured (omit the key for unlimited)");
@@ -409,77 +466,61 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     }
 
     private void validateMatchingThreadCount(final List<String> errors) {
-        if (props.matching() != null && props.matching().threadCount()
-            < 1) {
+        if (matching.threadCount() < 1) {
             errors.add("matching.thread-count must be >= 1");
         }
     }
 
     private void validateLeaseTtl(final List<String> errors) {
-        if (props.lease() == null) {
+        if (lease.ttlSeconds() == 0 && lease.heartbeatIntervalSeconds() == 0) {
+            // Absent market.lease block (T-0145: the bean always exists;
+            // all-zero is the absent-block signature) — skip, matching the
+            // pre-split null-block behaviour.
             return;
         }
-        int ttl       = props.lease().ttlSeconds();
-        int heartbeat = props.lease().heartbeatIntervalSeconds();
+        int ttl       = lease.ttlSeconds();
+        int heartbeat = lease.heartbeatIntervalSeconds();
         if (ttl < 2 || heartbeat >= ttl / 2) {
             errors.add("lease heartbeat-interval must be < ttl / 2");
         }
     }
 
     private void validateRfqPoolSize(final List<String> errors) {
-        if (props.rfq() == null || !props.rfq().enabled()) {
+        if (!rfq.enabled()) {
             return;
         }
-        if (props.rfq().maxConcurrentRfqs()
-            < 1) {
+        if (rfq.maxConcurrentRfqs() < 1) {
             errors.add("rfq.max-concurrent-rfqs must be >= 1");
         }
     }
 
     private void validatePriceLevelCap(final List<String> errors) {
-        if (props.matching() != null && props.matching().maxPriceLevelsPerInstrument()
-            < 1) {
+        if (matching.maxPriceLevelsPerInstrument() < 1) {
             errors.add("max-price-levels-per-instrument must be >= 1");
         }
     }
 
     private void validateStopTriggerBatchSize(final List<String> errors) {
-        if (props.matching() == null) {
-            return;
-        }
-        if (props.matching().stopTriggerMode()
-                == MarketProperties.Matching.StopTriggerMode.DEFERRED
-                && props.matching().stopTriggerBatchSize() < 1) {
+        if (matching.stopTriggerMode()
+                == MatchingProperties.StopTriggerMode.DEFERRED
+                && matching.stopTriggerBatchSize() < 1) {
             errors.add("stop-trigger-batch-size must be >= 1");
         }
     }
 
     private void validateAdminRestBindAddress(final List<String> errors) {
-        if (props.topology()
-            == null
-                || props.topology() == MarketProperties.Topology.SINGLE_PROCESS) {
+        if (topology == null || topology == MarketTopology.SINGLE_PROCESS) {
             return;
         }
-        if (props.admin() == null || props.admin().rest() == null) {
+        if (admin.rest() == null) {
             return;
         }
-        String bindAddress = props.admin().rest().bindAddress();
+        String bindAddress = admin.rest().bindAddress();
         if ("0.0.0.0".equals(bindAddress)
             || "::".equals(bindAddress)) {
             errors.add("Admin REST bind-address must not be a wildcard (0.0.0.0 or ::) in"
                     + " Topology B/C — bind to a management network interface");
         }
-    }
-
-    @SuppressWarnings("UnusedVariable") // errors reserved for future truststore-validation accumulation
-    private void validateMtlsTruststore(final List<String> errors) {
-        if (props.sessions() == null) {
-            return;
-        }
-        // TLS config is at the top level; check indirectly via presence of tls record
-        // Full TLS record validation is done if tls bean is present
-        // Lightweight check: if a tls record exists with requireClientCert=true, truststore is needed
-        // (MarketProperties.Tls is not yet in the current record; skipped until implemented)
     }
 
     /// Drop-copy is persistence-backed: `FileStoreFactory` needs a concrete
@@ -488,11 +529,10 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     /// configured, since missing config would silently fall back to whatever
     /// QFJ decides (typically cwd) and lose the intended persistence guarantee.
     private void validateDropCopyStorePath(final List<String> errors) {
-        MarketProperties.DropCopy dc = props.dropCopy();
-        if (dc == null || !dc.enabled()) {
+        if (!dropCopy.enabled()) {
             return;
         }
-        if (dc.storePath() == null || dc.storePath().isBlank()) {
+        if (dropCopy.storePath() == null || dropCopy.storePath().isBlank()) {
             errors.add("market.drop-copy.store-path must be set when drop-copy "
                     + "is enabled (FileStore persistence requires a configured directory)");
         }
@@ -547,10 +587,10 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     }
 
     private void validatePegConfig(final List<String> errors) {
-        if (props.matching() == null || props.matching().peg() == null) {
+        if (matching.peg() == null) {
             return;
         }
-        MarketProperties.Matching.Peg peg = props.matching().peg();
+        MatchingProperties.Peg peg = matching.peg();
         if (!peg.enabled()) {
             return;
         }
@@ -575,14 +615,13 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     /// (3) the reserved DEFAULT group cannot be redeclared with diverging values
     /// (WARN, not FATAL — operators may have legitimate reasons).
     private void validateInstrumentGroups(final List<String> errors) {
-        MarketProperties.InstrumentGroups ig = props.instrumentGroups();
         Set<String> known = new HashSet<>();
         // DEFAULT is always implicitly known.
-        known.add(ig != null ? ig.defaultGroupIdOrDefault() : "DEFAULT");
+        known.add(instrumentGroups.defaultGroupIdOrDefault());
 
-        if (ig != null && ig.groups() != null) {
+        if (instrumentGroups.groups() != null) {
             Set<String> seen = new HashSet<>();
-            for (MarketProperties.InstrumentGroups.GroupConfig g : ig.groups()) {
+            for (InstrumentGroupsProperties.GroupConfig g : instrumentGroups.groups()) {
                 if (g == null) {
                     continue;
                 }
@@ -604,8 +643,8 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
             }
         }
 
-        if (props.instruments() != null) {
-            for (MarketProperties.InstrumentConfig inst : props.instruments()) {
+        if (instrumentsProps.instruments() != null) {
+            for (InstrumentsProperties.InstrumentConfig inst : instrumentsProps.instruments()) {
                 if (inst == null) {
                     continue;
                 }
@@ -628,15 +667,14 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     }
 
     private void warnAdminTransportTlsTopologyC() {
-        if (props.topology() != MarketProperties.Topology.MULTI_MACHINE) {
+        if (topology != MarketTopology.MULTI_MACHINE) {
             return;
         }
-        if (props.admin() == null || props.admin().transport()
-            == null
-                || props.admin().transport().tls() == null) {
+        if (admin.transport() == null
+                || admin.transport().tls() == null) {
             return;
         }
-        if (!props.admin().transport().tls().enabled()) {
+        if (!admin.transport().tls().enabled()) {
             log.warn("Admin transport TLS is disabled in Topology C"
                     + " — admin commands will traverse the network unencrypted");
         }
@@ -656,26 +694,22 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     /// layer was deliberately rejected (T-0049) because it would defeat the
     /// fail-fast guarantee in production.
     private void validateQuiescenceConfig(final List<String> errors) {
-        if (props.topology() == null
-                || props.topology() == MarketProperties.Topology.SINGLE_PROCESS) {
+        if (topology == null || topology == MarketTopology.SINGLE_PROCESS) {
             return;
         }
-        if (props.quiescence() == null || props.quiescence().minQuietSeconds() <= 0) {
+        if (quiescence.minQuietSeconds() <= 0) {
             errors.add("quiescence.min-quiet-seconds is required in Topology B/C"
                     + " (must be > 0)");
         }
     }
 
     private void warnRecoveryTimeoutMismatch() {
-        if (props.quiescence() == null) {
-            return;
-        }
-        if (props.quiescence().matchingRecoveryTimeoutSeconds() > 0
-                && props.quiescence().sessionRecoveryTimeoutSeconds() == 0) {
+        if (quiescence.matchingRecoveryTimeoutSeconds() > 0
+                && quiescence.sessionRecoveryTimeoutSeconds() == 0) {
             log.warn("Recovery timeout mismatch: matching-recovery-timeout-seconds={} but"
                     + " session-recovery-timeout-seconds=0 — session catch-up has no timeout"
                     + " and may hang if the event log is unavailable",
-                    props.quiescence().matchingRecoveryTimeoutSeconds());
+                    quiescence.matchingRecoveryTimeoutSeconds());
         }
     }
 
@@ -690,7 +724,7 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     /// `true` while the corresponding `market.features.*` entry is
     /// *explicitly* disabled (i.e. present in YAML and missing the
     /// expected value). The [LegacyFeatureAliasResolver] projection
-    /// hides explicit-empty cases from `props.features()`, so we have
+    /// hides explicit-empty cases from the bound records, so we have
     /// to inspect raw property sources to see the operator's literal
     /// YAML. Skipped when no environment is supplied (test isolation).
     private void detectLegacyAliasContradictions(final List<String> errors) {

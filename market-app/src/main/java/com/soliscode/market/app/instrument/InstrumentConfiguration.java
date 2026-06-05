@@ -17,7 +17,7 @@ import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
-import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 
@@ -89,13 +89,13 @@ public class InstrumentConfiguration {
     /// their tailer.
     ///
     /// @param overlay the in-memory overlay to seed
-    /// @param props   market properties (source of `market.instruments[]`)
+    /// @param instrumentsProps instrument catalog properties (source of `market.instruments[]`)
     /// @return the bootstrap runner
     @Bean
     public InstrumentBootstrap instrumentBootstrap(
             final InMemoryInstrumentService overlay,
-            final MarketProperties props) {
-        return new InstrumentBootstrap(overlay, props);
+            final InstrumentsProperties instrumentsProps) {
+        return new InstrumentBootstrap(overlay, instrumentsProps);
     }
 
     /// Seeds `market.instruments[]` into `InMemoryInstrumentService` at
@@ -103,26 +103,26 @@ public class InstrumentConfiguration {
     public static final class InstrumentBootstrap {
 
         private final InMemoryInstrumentService overlay;
-        private final MarketProperties props;
+        private final InstrumentsProperties instrumentsProps;
 
         /// Creates the bootstrap runner.
         ///
         /// @param overlayArg the service to seed
-        /// @param propsArg   market properties
+        /// @param instrumentsPropsArg instrument catalog properties
         public InstrumentBootstrap(final InMemoryInstrumentService overlayArg,
-                                   final MarketProperties propsArg) {
+                                   final InstrumentsProperties instrumentsPropsArg) {
             this.overlay = overlayArg;
-            this.props = propsArg;
+            this.instrumentsProps = instrumentsPropsArg;
         }
 
         /// Called by Spring after construction; seeds `market.instruments[]`
         /// into the overlay.
         @PostConstruct
         public void seed() {
-            if (props.instruments() == null) {
+            if (instrumentsProps.instruments() == null) {
                 return;
             }
-            for (MarketProperties.InstrumentConfig cfg : props.instruments()) {
+            for (InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
                 if (cfg == null || cfg.symbol() == null || cfg.symbol().isBlank()) {
                     continue;
                 }

@@ -16,7 +16,6 @@ import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.matching.InMemoryLeaseManager;
 import com.soliscode.market.transport.chronicle.ChronicleQueueTransport;
 import com.soliscode.market.transport.chronicle.ChronicleQueueTransportMatchingSide;
@@ -92,14 +91,13 @@ public class MatchingTransportConfiguration {
     @Bean
     @Primary
     public Transport<MatchingCommand, MatchingEvent> matchingTransport(
-            final MarketProperties props, final Codec<MatchingCommand, MatchingEvent> codec) {
+            final TransportProperties transport, final Codec<MatchingCommand, MatchingEvent> codec) {
         if ("CHRONICLE".equalsIgnoreCase(channelType)) {
             Path root = requireChroniclePath();
             log.info("Matching transport: CHRONICLE rootDir={}", root);
             return new ChronicleQueueTransport<>(root, codec);
         }
-        int capacity = props.transport() != null
-                ? props.transport().inboundQueueCapacity() : 4096;
+        int capacity = transport.inboundQueueCapacity();
         log.info("Matching transport: IN_PROCESS capacity={}", capacity);
         return new InProcessTransport<>(capacity, InProcessTransport.QueueMode.MPSC);
     }

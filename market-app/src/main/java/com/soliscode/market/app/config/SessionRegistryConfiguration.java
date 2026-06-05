@@ -13,7 +13,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.InMemoryMembershipService;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.FirmConfigLoader;
 import com.soliscode.market.session.SessionRegistry;
 
@@ -53,14 +52,14 @@ public class SessionRegistryConfiguration {
     public FirmConfigLoader firmConfigLoader(
             final InMemoryMembershipService membershipService,
             final SessionRegistry sessionRegistry,
-            final MarketProperties props,
+            final ConfigSourceProperties configSource,
+            final SessionsProperties sessions,
             final @Autowired(required = false)
             DataSource dataSource) {
 
         FirmConfigLoader loader = new FirmConfigLoader(membershipService, sessionRegistry);
 
-        boolean useJdbc = props.config() != null
-                && props.config().source() == MarketProperties.ConfigSource.Source.JDBC;
+        boolean useJdbc = configSource.source() == ConfigSourceProperties.Source.JDBC;
 
         if (useJdbc && dataSource != null) {
             try (Connection conn = dataSource.getConnection()) {
@@ -76,10 +75,9 @@ public class SessionRegistryConfiguration {
         // (market.sessions.list[], firmId=0) are registered here since they
         // don't belong to any firm and thus have no MembershipService entity.
         if (!useJdbc
-                && props.sessions() != null
-                && props.sessions().list() != null) {
-            String acceptorCompId = resolveAcceptorCompId(props);
-            for (var session : props.sessions().list()) {
+                && sessions.list() != null) {
+            String acceptorCompId = resolveAcceptorCompId(sessions);
+            for (var session : sessions.list()) {
                 String senderCompId = session.senderCompId() != null
                         ? session.senderCompId() : acceptorCompId;
                 registerSession(sessionRegistry, senderCompId, session, 0);
@@ -96,7 +94,7 @@ public class SessionRegistryConfiguration {
     /// heuristic was removed because it could mis-route a non-MD
     /// session that happened to share the prefix.
     private static SessionRegistry.SessionType resolveSessionType(
-            final MarketProperties.SessionConfig session) {
+            final SessionsProperties.SessionConfig session) {
         if (session.sessionType() == null) {
             return SessionRegistry.SessionType.ORDER_ENTRY;
         }
@@ -111,9 +109,9 @@ public class SessionRegistryConfiguration {
 
     /// Resolves the shared acceptor CompID. Defaults to "MARKET" if not
     /// configured in `market.sessions.acceptor-comp-id`.
-    private static String resolveAcceptorCompId(final MarketProperties props) {
-        if (props.sessions() != null && props.sessions().acceptorCompId() != null) {
-            return props.sessions().acceptorCompId();
+    private static String resolveAcceptorCompId(final SessionsProperties sessions) {
+        if (sessions.acceptorCompId() != null) {
+            return sessions.acceptorCompId();
         }
         return "MARKET";
     }
@@ -122,7 +120,7 @@ public class SessionRegistryConfiguration {
     private static void registerSession(
             final SessionRegistry registry,
             final String senderCompId,
-            final MarketProperties.SessionConfig session,
+            final SessionsProperties.SessionConfig session,
             final int firmId) {
         Set<Integer> allowedInstruments = Set.of();
         SessionRegistry.SessionType sessionType = resolveSessionType(session);

@@ -1,0 +1,190 @@
+package com.soliscode.market.app.config;
+
+import java.time.Duration;
+import java.time.LocalTime;
+import java.util.List;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
+
+/// Binds the `market.instruments` list of per-instrument definitions
+/// (T-0145 — formerly the `MarketProperties.instruments` root component
+/// and `MarketProperties.InstrumentConfig` nested record). The prefix is
+/// `market` because the list is keyed directly under `market:`; the
+/// binder only binds the declared `instruments` component.
+///
+/// @param instruments instrument definitions; null when the list is absent
+@ConfigurationProperties(prefix = "market")
+public record InstrumentsProperties(
+        @Nullable List<InstrumentConfig> instruments
+) {
+    /// Per-instrument configuration.
+    ///
+    /// @param id instrument ID
+    /// @param symbol instrument symbol
+    /// @param tickSize minimum tick size
+    /// @param minPrice minimum price
+    /// @param maxPrice maximum price
+    /// @param minQty minimum order quantity
+    /// @param maxQty maximum order quantity
+    /// @param lotSize lot size
+    /// @param priceBand per-instrument price band settings
+    /// @param minDisplayQty minimum display quantity for iceberg orders
+    /// @param shard matching shard assignment
+    /// @param tradingMode trading mode (ORDER, RFQ, BOTH)
+    /// @param rfq per-instrument RFQ settings
+    /// @param groupId Feature 033 instrument-group assignment; null →
+    ///        `InstrumentGroup.DEFAULT_GROUP_ID`
+    /// @param schedule Feature 035 per-instrument trading schedule;
+    ///        null = inherit `Schedule.equityDefaults()`
+    public record InstrumentConfig(
+            int id,
+            String symbol,
+            int tickSize,
+            @Nullable Long minPrice,
+            @Nullable Long maxPrice,
+            @Nullable Long minQty,
+            @Nullable Long maxQty,
+            @Nullable Integer lotSize,
+            @Nullable PriceBandInstrument priceBand,
+            @Nullable Integer minDisplayQty,
+            int shard,
+            @Nullable String tradingMode,
+            @Nullable RfqInstrumentConfig rfq,
+            @Nullable String groupId,
+            @Nullable Schedule schedule
+    ) {
+        /// Canonical constructor — `@ConstructorBinding` is required
+        /// because the record declares additional convenience
+        /// constructors; without it Spring's record binding silently
+        /// produces null under mixed CLI+YAML sources.
+        @ConstructorBinding
+        public InstrumentConfig { }
+
+        /// Pre-Feature-035 convenience constructor preserving the
+        /// 14-arg shape (no `schedule`). Defaults `schedule` to null;
+        /// callers should resolve via [#scheduleOrDefault()] which
+        /// returns equity-style defaults when absent.
+        public InstrumentConfig(final int idArg,
+                                final String symbolArg,
+                                final int tickSizeArg,
+                                final @Nullable Long minPriceArg,
+                                final @Nullable Long maxPriceArg,
+                                final @Nullable Long minQtyArg,
+                                final @Nullable Long maxQtyArg,
+                                final @Nullable Integer lotSizeArg,
+                                final @Nullable PriceBandInstrument priceBandArg,
+                                final @Nullable Integer minDisplayQtyArg,
+                                final int shardArg,
+                                final @Nullable String tradingModeArg,
+                                final @Nullable RfqInstrumentConfig rfqArg,
+                                final @Nullable String groupIdArg) {
+            this(idArg, symbolArg, tickSizeArg, minPriceArg, maxPriceArg, minQtyArg, maxQtyArg,
+                    lotSizeArg, priceBandArg, minDisplayQtyArg, shardArg, tradingModeArg,
+                    rfqArg, groupIdArg, null);
+        }
+
+        /// Returns the resolved per-instrument schedule, falling back
+        /// to [Schedule#equityDefaults()] when not configured.
+        public Schedule scheduleOrDefault() {
+            return schedule != null ? schedule : Schedule.equityDefaults();
+        }
+
+        /// Per-instrument trading schedule (Feature 035 / TD-24).
+        /// All times are in the venue zone supplied by
+        /// `market.trading-schedule.timezone`. The `intradayAuctionTimes`
+        /// list may be empty for instruments without intraday auctions.
+        ///
+        /// @param openTime               opening continuous-trading start
+        /// @param openingUncrossTime     opening-auction uncross moment
+        /// @param preCloseTime           pre-close phase start
+        /// @param closingUncrossTime     closing-auction uncross moment
+        /// @param postCloseEndTime       post-close phase end (CLOSED)
+        /// @param intradayAuctionTimes   ordered list of intraday auction times
+        public record Schedule(
+                LocalTime openTime,
+                LocalTime openingUncrossTime,
+                LocalTime preCloseTime,
+                LocalTime closingUncrossTime,
+                LocalTime postCloseEndTime,
+                @Nullable List<LocalTime> intradayAuctionTimes
+        ) {
+            /// Canonical constructor — `@ConstructorBinding` is required
+            /// because the record exposes a convenience constructor; per
+            /// the project's nested-record fragility note.
+            @ConstructorBinding
+            public Schedule {
+                if (intradayAuctionTimes == null) {
+                    intradayAuctionTimes = List.of();
+                }
+            }
+
+            /// Returns equity-style US-ET defaults: 09:30 open,
+            /// 09:30:30 opening-uncross, 15:55 pre-close, 16:00
+            /// closing-uncross, 16:30 post-close end, no intraday
+            /// auctions.
+            public static Schedule equityDefaults() {
+                return new Schedule(
+                        LocalTime.of(9, 30),
+                        LocalTime.of(9, 30, 30),
+                        LocalTime.of(15, 55),
+                        LocalTime.of(16, 0),
+                        LocalTime.of(16, 30),
+                        List.of());
+            }
+
+            /// Returns the resolved intraday auction list, never null.
+            public List<LocalTime> intradayAuctionTimesOrEmpty() {
+                return intradayAuctionTimes != null ? intradayAuctionTimes : List.of();
+            }
+        }
+
+        /// Per-instrument price band settings.
+        ///
+        /// @param enabled whether price bands are enabled
+        /// @param reference price band reference source
+        /// @param widthBps band width in basis points
+        public record PriceBandInstrument(
+                boolean enabled,
+                @Nullable PriceBandReference reference,
+                int widthBps
+        ) {
+            /// Price band reference source.
+            public enum PriceBandReference {
+                /// Use last trade price.
+                LAST_TRADE,
+                /// Use best opposite price.
+                BEST_OPPOSITE
+            }
+        }
+
+        /// Per-instrument RFQ configuration.
+        ///
+        /// @param dealers     CompIDs of dealers eligible for this instrument
+        /// @param quoteWindow optional per-instrument RFQ quote-window override
+        ///                    (Feature 033 / T-0012). Wins over the group-tier
+        ///                    override and the venue default when set.
+        public record RfqInstrumentConfig(
+                @Nullable List<String> dealers,
+                @Nullable Duration quoteWindow
+        ) {
+
+            /// Canonical constructor — must be `@ConstructorBinding` per the
+            /// `feedback_record_constructor_binding.md` auto-memory: any
+            /// properties record with multiple constructors silently binds
+            /// nested fields to null without it.
+            @ConstructorBinding
+            public RfqInstrumentConfig {}
+
+            /// Legacy constructor preserving the pre-T-0012 single-arg shape
+            /// so existing call sites and tests don't break. Defaults
+            /// `quoteWindow` to null (no per-instrument override).
+            ///
+            /// @param dealersArg CompIDs of dealers eligible for this instrument
+            public RfqInstrumentConfig(final @Nullable List<String> dealersArg) {
+                this(dealersArg, null);
+            }
+        }
+    }
+}

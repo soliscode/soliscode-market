@@ -13,7 +13,6 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.FieldGroup;
 import com.soliscode.market.matching.BookChangedBuffer;
 import com.soliscode.market.matching.BookDeltaBufferPool;
@@ -40,12 +39,12 @@ public class TopologyAConfiguration {
     /// Inbound transport: session threads to matching thread (MPSC).
     /// No codec needed -- objects passed by reference.
     ///
-    /// @param props market properties
+    /// @param transport transport properties
     /// @return matching transport
     @Bean
     @Primary
-    public Transport<MatchingCommand, MatchingEvent> matchingTransport(final MarketProperties props) {
-        int capacity = props.transport() != null ? props.transport().inboundQueueCapacity() : 4096;
+    public Transport<MatchingCommand, MatchingEvent> matchingTransport(final TransportProperties transport) {
+        int capacity = transport.inboundQueueCapacity();
         return new InProcessTransport<>(capacity, InProcessTransport.QueueMode.MPSC);
     }
 
@@ -73,11 +72,11 @@ public class TopologyAConfiguration {
 
     /// Off-path queue: matching to market data consumer (in-memory SPSC).
     ///
-    /// @param props market properties
+    /// @param transport transport properties
     /// @return BookChanged event queue
     @Bean
-    public SpscArrayQueue<BookChangedBuffer> bookChangedQueue(final MarketProperties props) {
-        int capacity = props.transport() != null ? props.transport().outboundQueueCapacity() : 4096;
+    public SpscArrayQueue<BookChangedBuffer> bookChangedQueue(final TransportProperties transport) {
+        int capacity = transport.outboundQueueCapacity();
         return new SpscArrayQueue<>(capacity);
     }
 
@@ -85,11 +84,11 @@ public class TopologyAConfiguration {
     /// (Feature 026, Rule IMD-02). Independent of `bookChangedQueue` so each
     /// event type has its own pool-return backpressure.
     ///
-    /// @param props market properties
+    /// @param transport transport properties
     /// @return BookDelta event queue
     @Bean
-    public SpscArrayQueue<MutableBookDelta> bookDeltaQueue(final MarketProperties props) {
-        int capacity = props.transport() != null ? props.transport().outboundQueueCapacity() : 4096;
+    public SpscArrayQueue<MutableBookDelta> bookDeltaQueue(final TransportProperties transport) {
+        int capacity = transport.outboundQueueCapacity();
         return new SpscArrayQueue<>(capacity);
     }
 
@@ -98,16 +97,15 @@ public class TopologyAConfiguration {
     /// minimal pool is created (InstrumentProcessor will not emit deltas unless
     /// `BookDeltaEmission` is wired).
     ///
-    /// @param props market properties
+    /// @param md market data properties
     /// @return BookDelta buffer pool
     @Bean
-    public BookDeltaBufferPool bookDeltaBufferPool(final MarketProperties props) {
-        MarketProperties.MarketData md = props.marketData();
+    public BookDeltaBufferPool bookDeltaBufferPool(final MarketDataProperties md) {
         int poolSize = md != null && md.poolSize() > 0 ? md.poolSize() : 256;
-        MarketProperties.MarketData.Incremental inc =
+        MarketDataProperties.Incremental inc =
                 md != null && md.incremental() != null
                     ? md.incremental()
-                    : MarketProperties.MarketData.Incremental.disabled();
+                    : MarketDataProperties.Incremental.disabled();
         boolean orderCountEnabled = md != null && md.fields() != null
                 && md.fields().contains(FieldGroup.ORDER_COUNT);
         return new BookDeltaBufferPool(poolSize, inc.maxDeltaEntries(),
@@ -116,22 +114,22 @@ public class TopologyAConfiguration {
 
     /// Off-path queue: matching to audit consumer (in-memory SPSC).
     ///
-    /// @param props market properties
+    /// @param transport transport properties
     /// @return audit event queue
     @Bean
-    public SpscArrayQueue<MatchingEvent> auditQueue(final MarketProperties props) {
-        int capacity = props.transport() != null ? props.transport().outboundQueueCapacity() : 4096;
+    public SpscArrayQueue<MatchingEvent> auditQueue(final TransportProperties transport) {
+        int capacity = transport.outboundQueueCapacity();
         return new SpscArrayQueue<>(capacity);
     }
 
     /// RFQ inbound transport (Topology A -- in-process, no RFQ sequencer).
     ///
-    /// @param props market properties
+    /// @param transport transport properties
     /// @return RFQ transport
     @Bean
     @ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")
-    public Transport<RfqCommand, RfqEvent> rfqTransport(final MarketProperties props) {
-        int capacity = props.transport() != null ? props.transport().inboundQueueCapacity() : 4096;
+    public Transport<RfqCommand, RfqEvent> rfqTransport(final TransportProperties transport) {
+        int capacity = transport.inboundQueueCapacity();
         return new InProcessTransport<>(capacity, InProcessTransport.QueueMode.MPSC);
     }
 

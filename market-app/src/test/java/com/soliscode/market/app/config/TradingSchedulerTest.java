@@ -17,7 +17,6 @@ import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.SessionTradingStateCache;
@@ -49,8 +48,8 @@ final class TradingSchedulerTest {
     void should_scheduleOpenAtConfiguredTime() {
         Clock clock = Clock.fixed(
                 ZonedDateTime.of(2026, 5, 4, 8, 0, 0, 0, NY).toInstant(), NY);
-        Map<Integer, MarketProperties.InstrumentConfig.Schedule> schedules = Map.of(
-                1, MarketProperties.InstrumentConfig.Schedule.equityDefaults());
+        Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = Map.of(
+                1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults());
         newScheduler(schedules, clock);
         scheduler.start();
         assertTrue(scheduler.scheduledTaskCount() > 0,
@@ -61,8 +60,8 @@ final class TradingSchedulerTest {
     void should_scheduleOpeningUncrossAtConfiguredTime() {
         Clock clock = Clock.fixed(
                 ZonedDateTime.of(2026, 5, 4, 8, 0, 0, 0, NY).toInstant(), NY);
-        Map<Integer, MarketProperties.InstrumentConfig.Schedule> schedules = Map.of(
-                1, MarketProperties.InstrumentConfig.Schedule.equityDefaults());
+        Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = Map.of(
+                1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults());
         newScheduler(schedules, clock);
         scheduler.start();
         // Equity defaults: open + opening-uncross + pre-close + closing-uncross + post-close = 5.
@@ -74,7 +73,7 @@ final class TradingSchedulerTest {
     void should_advanceTimeViaInjectedClock_inTests() {
         Clock t0 = Clock.fixed(
                 ZonedDateTime.of(2026, 5, 4, 8, 0, 0, 0, NY).toInstant(), NY);
-        newScheduler(Map.of(1, MarketProperties.InstrumentConfig.Schedule.equityDefaults()), t0);
+        newScheduler(Map.of(1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()), t0);
         assertEquals(NY, scheduler.zoneId());
         assertEquals(t0.instant(), scheduler.clock().instant());
     }
@@ -83,8 +82,8 @@ final class TradingSchedulerTest {
     void should_emitStateTransitionCommands_atScheduledBoundaries() {
         Clock clock = Clock.fixed(
                 ZonedDateTime.of(2026, 5, 4, 8, 0, 0, 0, NY).toInstant(), NY);
-        Map<Integer, MarketProperties.InstrumentConfig.Schedule> schedules = Map.of(
-                1, MarketProperties.InstrumentConfig.Schedule.equityDefaults());
+        Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = Map.of(
+                1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults());
         newScheduler(schedules, clock);
         // Direct programmatic invocation (no executor needed).
         scheduler.transition(1, TradingState.OPENING_AUCTION,
@@ -109,7 +108,7 @@ final class TradingSchedulerTest {
     }
 
     private void newScheduler(
-            final Map<Integer, MarketProperties.InstrumentConfig.Schedule> schedules,
+            final Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules,
             final Clock clock) {
         transport = new RecordingTransport();
         cache = new SessionTradingStateCache();
@@ -133,7 +132,7 @@ final class TradingSchedulerTest {
             final @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
         Clock clock = Clock.fixed(
                 ZonedDateTime.of(2026, 5, 4, 8, 0, 0, 0, NY).toInstant(), NY);
-        newScheduler(Map.of(1, MarketProperties.InstrumentConfig.Schedule.equityDefaults()), clock);
+        newScheduler(Map.of(1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()), clock);
         // Single-arg constructor (used here) wires no admin channel.
 
         long idx = scheduler.publishMarketStateOpen("scheduler", "test");
@@ -156,7 +155,7 @@ final class TradingSchedulerTest {
             scheduler = new TradingScheduler(
                     transport, cache, List.of(1),
                     new OrderContextStore(), new DailyVolumeStore(),
-                    Map.of(1, MarketProperties.InstrumentConfig.Schedule.equityDefaults()),
+                    Map.of(1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()),
                     NY, clock, writer);
 
             long idx = scheduler.publishMarketStateOpen("scheduler", "scheduled open");
@@ -199,7 +198,7 @@ final class TradingSchedulerTest {
             scheduler = new TradingScheduler(
                     transport, cache, List.of(1),
                     new OrderContextStore(), new DailyVolumeStore(),
-                    Map.of(1, MarketProperties.InstrumentConfig.Schedule.equityDefaults()),
+                    Map.of(1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()),
                     NY, clock, writer);
 
             scheduler.publishMarketStateClose("scheduler", "scheduled close");

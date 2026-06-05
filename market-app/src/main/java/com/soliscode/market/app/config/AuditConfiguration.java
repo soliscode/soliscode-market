@@ -12,7 +12,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.MatchingEvent;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.audit.AuditEventConsumer;
 import com.soliscode.market.audit.AuditEventLogWatermark;
 import com.soliscode.market.audit.AuditMetrics;
@@ -38,15 +37,15 @@ public class AuditConfiguration {
 
     /// Topology A / persistence disabled: file-based trade record writer.
     ///
-    /// @param props market properties
+    /// @param eod end-of-day properties (audit output dir)
     /// @return file-based trade record writer
     @Bean
     @ConditionalOnProperty(
             name = "market.persistence.enabled",
             havingValue = "false",
             matchIfMissing = true)
-    public FileTradeRecordWriter fileTradeRecordWriter(final MarketProperties props) {
-        Path outputDir = resolveAuditDir(props);
+    public FileTradeRecordWriter fileTradeRecordWriter(final EodProperties eod) {
+        Path outputDir = resolveAuditDir(eod);
         return new FileTradeRecordWriter(outputDir, TradeRecordFormatter.Format.CSV, new AuditMetrics());
     }
 
@@ -66,7 +65,8 @@ public class AuditConfiguration {
     /// Topology A audit event consumer using file-based writer.
     ///
     /// @param tradeRecordWriter file trade record writer
-    /// @param props market properties
+    /// @param persistence persistence properties
+    /// @param eod end-of-day properties
     /// @return audit event consumer
     @Bean
     @ConditionalOnProperty(
@@ -75,59 +75,61 @@ public class AuditConfiguration {
             matchIfMissing = true)
     public AuditEventConsumer auditEventConsumerTopologyA(
             final FileTradeRecordWriter tradeRecordWriter,
-            final MarketProperties props) {
-        return buildConsumer(tradeRecordWriter, props);
+            final PersistenceProperties persistence, final EodProperties eod) {
+        return buildConsumer(tradeRecordWriter, persistence, eod);
     }
 
     /// Topology B/C audit event consumer using JDBC writer.
     ///
     /// @param tradeRecordWriter JDBC trade record writer
-    /// @param props market properties
+    /// @param persistence persistence properties
+    /// @param eod end-of-day properties
     /// @return audit event consumer
     @Bean
     @ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")
     public AuditEventConsumer auditEventConsumerTopologyBC(
             final JdbcTradeRecordWriter tradeRecordWriter,
-            final MarketProperties props) {
-        return buildConsumer(tradeRecordWriter, props);
+            final PersistenceProperties persistence, final EodProperties eod) {
+        return buildConsumer(tradeRecordWriter, persistence, eod);
     }
 
-    private AuditEventConsumer buildConsumer(final FileTradeRecordWriter writer, final MarketProperties props) {
+    private AuditEventConsumer buildConsumer(final FileTradeRecordWriter writer,
+            final PersistenceProperties persistence, final EodProperties eod) {
         Supplier<MatchingEvent> eventSource = () -> null;
-        AuditEventLogWatermark watermark = buildWatermark(props);
+        AuditEventLogWatermark watermark = buildWatermark(persistence, eod);
         AuditMetrics metrics = new AuditMetrics();
         int batchSize = 64;
         return new AuditEventConsumer(eventSource, writer, watermark, metrics, batchSize);
     }
 
-    private AuditEventConsumer buildConsumer(final JdbcTradeRecordWriter writer, final MarketProperties props) {
+    private AuditEventConsumer buildConsumer(final JdbcTradeRecordWriter writer,
+            final PersistenceProperties persistence, final EodProperties eod) {
         Supplier<MatchingEvent> eventSource = () -> null;
-        AuditEventLogWatermark watermark = buildWatermark(props);
+        AuditEventLogWatermark watermark = buildWatermark(persistence, eod);
         AuditMetrics metrics = new AuditMetrics();
         int batchSize = 64;
         return new AuditEventConsumer(eventSource, writer, watermark, metrics, batchSize);
     }
 
-    private AuditEventLogWatermark buildWatermark(final MarketProperties props) {
-        if (props.persistence() != null && props.persistence().enabled()
-                && props.persistence().eventLogPath() != null) {
+    private AuditEventLogWatermark buildWatermark(
+            final PersistenceProperties persistence, final EodProperties eod) {
+        if (persistence.enabled() && persistence.eventLogPath() != null) {
             return new FileAuditEventLogWatermark(
-                    Path.of(props.persistence().eventLogPath()), 0);
+                    Path.of(persistence.eventLogPath()), 0);
         }
         // Persistence disabled — use a file-backed watermark in the output dir,
         // or a no-op if no output dir configured.
-        if (props.eod() != null && props.eod().outputDir() != null) {
+        if (eod.outputDir() != null) {
             return new FileAuditEventLogWatermark(
-                    Path.of(props.eod().outputDir(), "audit-watermark"), 0);
+                    Path.of(eod.outputDir(), "audit-watermark"), 0);
         }
         return new FileAuditEventLogWatermark(
                 Path.of(System.getProperty("java.io.tmpdir"), "market-audit-watermark"), 0);
     }
 
-    private Path resolveAuditDir(final MarketProperties props) {
-        if (props.eod() != null && props.eod().outputDir()
-            != null) {
-            return Path.of(props.eod().outputDir(), "audit");
+    private Path resolveAuditDir(final EodProperties eod) {
+        if (eod.outputDir() != null) {
+            return Path.of(eod.outputDir(), "audit");
         }
         return Path.of(System.getProperty("java.io.tmpdir"), "market-audit");
     }

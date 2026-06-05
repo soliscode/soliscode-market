@@ -28,7 +28,6 @@ import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.MarketFeatureSet;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.session.ArtioExecutionReportBuilder;
@@ -147,11 +146,10 @@ public class SessionConfiguration {
     /// @param props market properties
     /// @return session trading state cache
     @Bean
-    public SessionTradingStateCache sessionTradingStateCache(final MarketProperties props) {
+    public SessionTradingStateCache sessionTradingStateCache(final InstrumentsProperties instrumentsProps) {
         var cache = new SessionTradingStateCache();
-        if (props.instruments()
-            != null) {
-            props.instruments().forEach(i -> cache.setState(i.id(), TradingState.CONTINUOUS));
+        if (instrumentsProps.instruments() != null) {
+            instrumentsProps.instruments().forEach(i -> cache.setState(i.id(), TradingState.CONTINUOUS));
         }
         return cache;
     }
@@ -177,7 +175,7 @@ public class SessionConfiguration {
     /// @param props market properties
     /// @return exec ID generator
     @Bean
-    public ExecIdGenerator execIdGenerator(final MarketProperties props) {
+    public ExecIdGenerator execIdGenerator() {
         // Topology A: in-memory counter starting at 1.
         // Topology B/C: ExecIdGenerator reads initial value from persistence (handled in
         // PersistenceConfiguration recovery flow).
@@ -189,8 +187,8 @@ public class SessionConfiguration {
     /// @param props market properties
     /// @return duplicate event filter
     @Bean
-    public DuplicateEventFilter duplicateEventFilter(final MarketProperties props) {
-        int shardCount = (props.matching() != null) ? props.matching().threadCount() : 1;
+    public DuplicateEventFilter duplicateEventFilter(final MatchingProperties matching) {
+        int shardCount = matching.threadCount();
         return new DuplicateEventFilter(shardCount);
     }
 
@@ -207,9 +205,8 @@ public class SessionConfiguration {
     /// @param props market properties
     /// @return the configured reject-code mapper
     @Bean
-    public RejectCodeMapper rejectCodeMapper(final MarketProperties props) {
-        return buildRejectCodeMapper(
-                props.session() != null ? props.session().rejectCodes() : null);
+    public RejectCodeMapper rejectCodeMapper(final SessionStoreProperties sessionStore) {
+        return buildRejectCodeMapper(sessionStore.rejectCodes());
     }
 
     /// Static helper extracted for direct unit testing; the
@@ -221,7 +218,7 @@ public class SessionConfiguration {
     ///            permitted (= FIX-spec defaults)
     /// @return the configured reject-code mapper
     static RejectCodeMapper buildRejectCodeMapper(
-            final MarketProperties.SessionStore.@Nullable
+            final SessionStoreProperties.@Nullable
             RejectCodes cfg) {
         RejectCodePreset preset =
                 RejectCodePreset.FIX_SPEC;
@@ -245,10 +242,11 @@ public class SessionConfiguration {
     @Bean
     @SuppressWarnings("unchecked")
     public SessionDispatcher sessionDispatcher(
-            final MarketProperties props,
+            final MatchingProperties matching,
+            final InstrumentsProperties instrumentsProps,
             final Transport<MatchingCommand, MatchingEvent> matchingTransport) {
 
-        int shardCount = (props.matching() != null) ? props.matching().threadCount() : 1;
+        int shardCount = matching.threadCount();
         // In Topology A all instruments route to shard 0 via the single InProcessTransport.
         Transport<MatchingCommand, MatchingEvent>[] shards =
                 (Transport<MatchingCommand, MatchingEvent>[]) new Transport[shardCount];
@@ -257,16 +255,14 @@ public class SessionConfiguration {
         }
 
         int maxInstrumentId = 0;
-        if (props.instruments()
-            != null) {
-            for (var instr : props.instruments()) {
+        if (instrumentsProps.instruments() != null) {
+            for (var instr : instrumentsProps.instruments()) {
                 maxInstrumentId = Math.max(maxInstrumentId, instr.id());
             }
         }
         int[] instrumentToShardMap = new int[maxInstrumentId + 1];
-        if (props.instruments()
-            != null) {
-            for (var instr : props.instruments()) {
+        if (instrumentsProps.instruments() != null) {
+            for (var instr : instrumentsProps.instruments()) {
                 instrumentToShardMap[instr.id()] = instr.shard() % shardCount;
             }
         }
@@ -391,7 +387,7 @@ public class SessionConfiguration {
             final PreTradeValidator preTradeValidator,
             final MarketFeatureSet featureSet,
             final RejectCodeMapper rejectCodeMapper,
-            final MarketProperties props) {
+            final SessionStoreProperties sessionStore) {
 
         ArtioFixTranslator.MatchingCommandFactory commandFactory =
                 new ArtioFixTranslator.MatchingCommandFactory() {
@@ -469,9 +465,9 @@ public class SessionConfiguration {
                 };
 
         ExecInstCancelReplacePolicy policy = ExecInstCancelReplacePolicy.REJECT_ON_CHANGE;
-        if (props.session() != null && props.session().execInst() != null
-                && props.session().execInst().cancelReplacePolicy() != null) {
-            policy = props.session().execInst().cancelReplacePolicy();
+        if (sessionStore.execInst() != null
+                && sessionStore.execInst().cancelReplacePolicy() != null) {
+            policy = sessionStore.execInst().cancelReplacePolicy();
         }
 
         return new ArtioFixTranslator(
@@ -518,7 +514,7 @@ public class SessionConfiguration {
             final Transport<MatchingCommand, MatchingEvent> matchingTransport,
             final @Autowired(required = false) SessionRateLimitContextFactory rateLimitContextFactory,
             final ConcurrentHashMap<String, Integer> dealerIdMap,
-            final MarketProperties props,
+            final SessionStoreProperties sessionStore,
             final ScheduledExecutorService massCancelTimeoutExecutor,
             final @Autowired(required = false) ParticipantIdAllocator participantIdAllocator) {
         // Topology A: single shared transport. Per-session map kept as empty
@@ -532,8 +528,7 @@ public class SessionConfiguration {
         // T-0041 mass-cancel TotalAffectedOrders semantics. Nested-record
         // binding can yield null under mixed config sources, so default
         // defensively to DISPATCHED / 5s.
-        MarketProperties.SessionStore.@Nullable MassCancel massCancel =
-                props.session() != null ? props.session().massCancel() : null;
+        SessionStoreProperties.@Nullable MassCancel massCancel = sessionStore.massCancel();
         MassCancelTotalAffectedSemantics massCancelSemantics =
                 massCancel != null && massCancel.totalAffectedSemantics() != null
                         ? massCancel.totalAffectedSemantics()
@@ -766,8 +761,8 @@ public class SessionConfiguration {
     /// @return opened watermark
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")
-    public SessionEventLogWatermark sessionEventLogWatermark(final MarketProperties props) {
-        String path = props.persistence().eventLogPath() + "-session-watermark";
+    public SessionEventLogWatermark sessionEventLogWatermark(final PersistenceProperties persistence) {
+        String path = persistence.eventLogPath() + "-session-watermark";
         var watermark = new SessionEventLogWatermark(path);
         try {
             watermark.open();
@@ -796,8 +791,8 @@ public class SessionConfiguration {
     /// @return opened allocator
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")
-    public OrderIdAllocator orderIdAllocator(final MarketProperties props) {
-        String path = props.persistence().eventLogPath() + "-orderid-watermark";
+    public OrderIdAllocator orderIdAllocator(final PersistenceProperties persistence) {
+        String path = persistence.eventLogPath() + "-orderid-watermark";
         var allocator = new OrderIdAllocator(path);
         try {
             allocator.open();
@@ -825,8 +820,8 @@ public class SessionConfiguration {
     /// @return opened allocator
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")
-    public ParticipantIdAllocator participantIdAllocator(final MarketProperties props) {
-        String path = props.persistence().eventLogPath() + "-participant-id-map";
+    public ParticipantIdAllocator participantIdAllocator(final PersistenceProperties persistence) {
+        String path = persistence.eventLogPath() + "-participant-id-map";
         var allocator = new ParticipantIdAllocator(path);
         try {
             allocator.open();
@@ -885,12 +880,12 @@ public class SessionConfiguration {
             final ArtioExecutionReportBuilder artioExecutionReportBuilder,
             final DuplicateEventFilter duplicateEventFilter,
             final @Autowired(required = false) EventLogTailerSupplier tailerSupplier,
-            final MarketProperties props) {
+            final MatchingProperties matching) {
         if (tailerSupplier == null) {
             throw new IllegalStateException(
                     "EventLogTailerSupplier bean is required when persistence.enabled=true");
         }
-        int shardCount = props.matching() != null ? props.matching().threadCount() : 1;
+        int shardCount = matching.threadCount();
         return new EventLogCatchUpReader(
                 watermark, orderContextStore, artioExecutionReportBuilder,
                 duplicateEventFilter, shardCount, tailerSupplier);

@@ -15,7 +15,6 @@ import com.soliscode.market.api.BustEventListener;
 import com.soliscode.market.api.EodEventSource;
 import com.soliscode.market.api.InjectionResult;
 import com.soliscode.market.api.SequencerInjectionPort;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.eod.BusinessCalendar;
 import com.soliscode.market.eod.ContinuousSettlementJob;
 import com.soliscode.market.eod.CsvSettlementFormat;
@@ -108,7 +107,7 @@ public class EodConfiguration {
     /// @param eodWatermark watermark tracker
     /// @param settlementPositionAccumulator position accumulator
     /// @param settlementFormat output format
-    /// @param props market properties
+    /// @param eod end-of-day properties
     /// @param eodMetrics metrics collector
     /// @return EOD processor
     @Bean
@@ -117,9 +116,9 @@ public class EodConfiguration {
             final InMemoryEodWatermark eodWatermark,
             final SettlementPositionAccumulator settlementPositionAccumulator,
             final SettlementFormat settlementFormat,
-            final MarketProperties props,
+            final EodProperties eod,
             final EodMetrics eodMetrics) {
-        Path outputDir = resolveOutputDir(props);
+        Path outputDir = resolveOutputDir(eod);
         return new EodProcessor(
                 eodEventSource,
                 eodWatermark,
@@ -135,7 +134,7 @@ public class EodConfiguration {
     /// @param settlementPositionAccumulator position accumulator
     /// @param settlementFormat output format
     /// @param businessCalendar business calendar
-    /// @param props market properties
+    /// @param eod end-of-day properties
     /// @param eodMetrics metrics collector
     /// @return continuous settlement job
     @Bean
@@ -144,9 +143,9 @@ public class EodConfiguration {
             final SettlementPositionAccumulator settlementPositionAccumulator,
             final SettlementFormat settlementFormat,
             final BusinessCalendar businessCalendar,
-            final MarketProperties props,
+            final EodProperties eod,
             final EodMetrics eodMetrics) {
-        Path outputDir = resolveOutputDir(props);
+        Path outputDir = resolveOutputDir(eod);
         return new ContinuousSettlementJob(
                 eodEventSource,
                 settlementPositionAccumulator,
@@ -163,7 +162,7 @@ public class EodConfiguration {
     /// @param eodProcessor EOD processor
     /// @param eodEventSource event source
     /// @param eodResetScheduler EOD reset scheduler for next-day init callback
-    /// @param props market properties
+    /// @param eod end-of-day properties
     /// @return EOD controller
     @Bean
     public EodController eodController(
@@ -171,8 +170,8 @@ public class EodConfiguration {
             final EodProcessor eodProcessor,
             final EodEventSource eodEventSource,
             final EodResetScheduler eodResetScheduler,
-            final MarketProperties props) {
-        Path outputDir = resolveOutputDir(props);
+            final EodProperties eod) {
+        Path outputDir = resolveOutputDir(eod);
         EodController.EodControllerConfig config = new EodController.EodControllerConfig(
                 EodController.EodControllerConfig.TriggerMode.SCHEDULED_CLOSE,
                 "17:00",    // default admin-cut time
@@ -209,10 +208,9 @@ public class EodConfiguration {
     /// Helpers
     /// -------------------------------------------------------------------------
 
-    private Path resolveOutputDir(final MarketProperties props) {
-        if (props.eod() != null && props.eod().outputDir()
-            != null) {
-            return Path.of(props.eod().outputDir());
+    private Path resolveOutputDir(final EodProperties eod) {
+        if (eod.outputDir() != null) {
+            return Path.of(eod.outputDir());
         }
         return Path.of(System.getProperty("java.io.tmpdir"), "market-eod");
     }

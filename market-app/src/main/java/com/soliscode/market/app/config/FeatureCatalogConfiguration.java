@@ -24,12 +24,10 @@ import com.soliscode.market.api.features.QuoteFeature;
 import com.soliscode.market.api.features.SessionLayerFeature;
 import com.soliscode.market.api.features.SideFeature;
 import com.soliscode.market.api.features.TifFeature;
-import com.soliscode.market.app.MarketProperties;
-import com.soliscode.market.app.MarketProperties.FeaturesConfig;
 
 /// Wires the resolved [MarketFeatureSet] bean (Feature 034).
 ///
-/// Reads `MarketProperties.FeaturesConfig` (`market.features.*`),
+/// Reads `FeaturesProperties` (`market.features.*`),
 /// converts each `List<String>` into a typed `EnumSet<*Feature>`,
 /// and publishes the immutable set as a Spring bean. Misspelt enum
 /// values produce an `IllegalStateException` at startup naming the
@@ -46,13 +44,11 @@ public class FeatureCatalogConfiguration {
     /// The resolved venue feature catalog. Constructed once at
     /// `ApplicationContext` refresh; immutable thereafter.
     ///
-    /// @param props market properties (carries the `features` block)
+    /// @param features feature catalog properties (carries the `features` block)
     /// @return the resolved feature set
     @Bean
-    public MarketFeatureSet marketFeatureSet(final MarketProperties props) {
-        FeaturesConfig f = props.features() != null
-                ? props.features()
-                : FeaturesConfig.empty();
+    public MarketFeatureSet marketFeatureSet(final FeaturesProperties features) {
+        FeaturesProperties f = features;
         return new MarketFeatureSet(
                 parseSet(f.orderTypes(),        OrderTypeFeature.class,     FeatureCategory.ORDER_TYPES),
                 parseSet(f.timeInForce(),       TifFeature.class,           FeatureCategory.TIME_IN_FORCE),

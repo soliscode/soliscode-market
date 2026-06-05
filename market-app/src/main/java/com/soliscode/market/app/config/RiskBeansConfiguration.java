@@ -17,7 +17,6 @@ import com.soliscode.market.api.InMemoryConfigProvider;
 import com.soliscode.market.api.InMemorySystemConfigService;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.SystemConfigService;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.FirmOpenOrderTracker;
 import com.soliscode.market.session.LimitResolver;
@@ -65,18 +64,18 @@ public class RiskBeansConfiguration {
     public RiskBeansConfiguration() {}
 
     /// Creates the shared `ConfigProvider` singleton and seeds it with the
-    /// initial risk limit values from `MarketProperties.Risk`.
+    /// initial risk limit values from `RiskProperties`.
     ///
     /// This bean is injected into both `LimitResolver` (session layer) and
     /// `AdminCommandProcessor` (matching layer) so that config updates
     /// written by the matching thread are visible to the session thread.
     ///
-    /// @param props market properties
+    /// @param risk risk properties
     /// @return the seeded config provider
     @Bean
-    public ConfigProvider configProvider(final MarketProperties props) {
+    public ConfigProvider configProvider(final RiskProperties risk) {
         InMemoryConfigProvider provider = new InMemoryConfigProvider();
-        RiskConfig initial = riskConfig(props);
+        RiskConfig initial = riskConfig(risk);
         for (LimitType type : LimitType.values()) {
             provider.set(type.configKey(), initial.limitFor(type));
         }
@@ -153,14 +152,19 @@ public class RiskBeansConfiguration {
 
     /// Creates the risk config from market properties.
     ///
-    /// @param props market properties
+    /// @param r risk properties
     /// @return risk config
     @Bean
-    public RiskConfig riskConfig(final MarketProperties props) {
-        if (props.risk() == null) {
+    public RiskConfig riskConfig(final RiskProperties r) {
+        boolean configured = r.maxNetLongPosition() != 0 || r.maxNetShortPosition() != 0
+                || r.maxGrossPosition() != 0 || r.maxDailyQty() != 0
+                || r.maxDailyNotional() != 0 || r.maxOpenExposure() != 0
+                || r.maxFirmOpenExposure() != 0 || r.maxOrderNotional() != 0;
+        if (!configured) {
+            // Absent (or empty) market.risk block — all limits disabled,
+            // matching the pre-split null-block semantics (T-0145).
             return RiskConfig.NONE;
         }
-        MarketProperties.Risk r = props.risk();
         return new RiskConfig(
                 r.maxNetLongPosition(),
                 r.maxNetShortPosition(),
@@ -175,7 +179,7 @@ public class RiskBeansConfiguration {
     /// Creates the limit resolver backed by the typed `SystemConfigService`
     /// (Feature 031 Phase 3 migration). Production reads fall through the
     /// overlay → legacy-`ConfigProvider` bridge → `ConfigKey.defaultValue()`
-    /// chain, so YAML-seeded values bound via `configProvider(MarketProperties)`
+    /// chain, so YAML-seeded values bound via `configProvider(RiskProperties)`
     /// remain visible to `LimitResolver.resolve(...)`.
     ///
     /// @param systemConfigService the typed-key service
@@ -200,29 +204,31 @@ public class RiskBeansConfiguration {
 
     /// Creates the open order tracker for per-session exposure.
     ///
-    /// @param props market properties
+    /// @param preTrade pre-trade properties
+    /// @param risk risk properties
     /// @return open order tracker
     @Bean
-    public OpenOrderTracker openOrderTracker(final MarketProperties props) {
-        int maxRestingOrders = props.preTrade() != null
-                ? props.preTrade().maxRestingOrders()
+    public OpenOrderTracker openOrderTracker(
+            final PreTradeProperties preTrade, final RiskProperties risk) {
+        int maxRestingOrders = preTrade.maxRestingOrders() > 0
+                ? preTrade.maxRestingOrders()
                 : 1000;
-        long maxOpenExposure = props.risk() != null
-                ? props.risk().maxOpenExposure()
+        long maxOpenExposure = risk.maxOpenExposure() > 0
+                ? risk.maxOpenExposure()
                 : -1L;
         return new OpenOrderTracker(maxRestingOrders, maxOpenExposure);
     }
 
     /// Creates the firm open order tracker for per-firm exposure.
     ///
-    /// @param props market properties
+    /// @param risk risk properties
     /// @param sessionRegistry participant registry
     /// @return firm open order tracker
     @Bean
     public FirmOpenOrderTracker firmOpenOrderTracker(
-            final MarketProperties props, final SessionRegistry sessionRegistry) {
-        long globalFirmLimit = props.risk() != null
-                ? props.risk().maxFirmOpenExposure()
+            final RiskProperties risk, final SessionRegistry sessionRegistry) {
+        long globalFirmLimit = risk.maxFirmOpenExposure() > 0
+                ? risk.maxFirmOpenExposure()
                 : -1L;
         // Build a firmId -> limit map. In YAML mode every session gets a
         // monotonically-assigned firmId in SessionRegistryConfiguration; the

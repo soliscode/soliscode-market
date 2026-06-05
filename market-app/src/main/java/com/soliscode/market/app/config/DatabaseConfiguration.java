@@ -8,7 +8,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import com.soliscode.market.app.MarketProperties;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 
@@ -26,14 +25,13 @@ public class DatabaseConfiguration {
 
     /// Creates the HikariCP connection pool data source.
     ///
-    /// @param props market properties
+    /// @param configSource config-source properties
     /// @return pooled data source
     @Bean(destroyMethod = "close")
-    public DataSource dataSource(final MarketProperties props) {
+    public DataSource dataSource(final ConfigSourceProperties configSource) {
         HikariConfig cfg = new HikariConfig();
-        if (props.config() != null && props.config().datasource()
-            != null) {
-            MarketProperties.DatasourceConfig ds = props.config().datasource();
+        if (configSource.datasource() != null) {
+            ConfigSourceProperties.DatasourceConfig ds = configSource.datasource();
             cfg.setJdbcUrl(ds.url());
             cfg.setUsername(ds.username());
             cfg.setPassword(ds.password());

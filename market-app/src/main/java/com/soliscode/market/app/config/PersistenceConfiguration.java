@@ -18,7 +18,6 @@ import com.soliscode.market.api.CommandLogReplayer;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingCommandLogger;
 import com.soliscode.market.api.MatchingEvent;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.audit.AuditEventLogWatermark;
 import com.soliscode.market.audit.FileAuditEventLogWatermark;
 import com.soliscode.market.audit.JdbcAuditEventLogWatermark;
@@ -63,77 +62,76 @@ public class PersistenceConfiguration {
     /// an event-log path is configured, otherwise falls back to
     /// JdbcAuditEventLogWatermark using the application DataSource.
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties
     /// @param dataSource application data source (optional)
     /// @return audit event log watermark
     @Bean
     public AuditEventLogWatermark auditEventLogWatermark(
-            final MarketProperties props,
+            final PersistenceProperties persistence,
             final @Autowired(required = false) DataSource dataSource) {
-        if (props.persistence() != null
-                && props.persistence().eventLogPath() != null) {
+        if (persistence.eventLogPath() != null) {
             return new FileAuditEventLogWatermark(
-                    Path.of(props.persistence().eventLogPath()), 0);
+                    Path.of(persistence.eventLogPath()), 0);
         }
         return new JdbcAuditEventLogWatermark(dataSource, 0);
     }
 
     /// Creates the event log writer for matching events.
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties
     /// @return event log writer
     @Bean(destroyMethod = "close")
-    public EventLogWriter eventLogWriter(final MarketProperties props) {
+    public EventLogWriter eventLogWriter(final PersistenceProperties persistence) {
         return new EventLogWriter(
-                Objects.requireNonNull(props.persistence().eventLogPath()));
+                Objects.requireNonNull(persistence.eventLogPath()));
     }
 
     /// Creates the book-changed log writer. The log directory is
     /// derived as a `book-changed` subdirectory under the event
     /// log path.
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties
     /// @return book-changed log writer
     @Bean(destroyMethod = "close")
     public BookChangedLogWriter bookChangedLogWriter(
-            final MarketProperties props) {
-        String dir = Objects.requireNonNull(props.persistence().eventLogPath())
+            final PersistenceProperties persistence) {
+        String dir = Objects.requireNonNull(persistence.eventLogPath())
                 + "/book-changed";
         return new BookChangedLogWriter(dir);
     }
 
     /// Creates the snapshot writer with a pre-allocated buffer.
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties
     /// @return snapshot writer
     @Bean
-    public SnapshotWriter snapshotWriter(final MarketProperties props) {
+    public SnapshotWriter snapshotWriter(final PersistenceProperties persistence) {
         int capacity = SnapshotWriter.computeBufferCapacity(
                 DEFAULT_MAX_ORDERS, DEFAULT_MAX_STOPS);
         return new SnapshotWriter(
-                Path.of(Objects.requireNonNull(props.persistence().snapshotPath())),
+                Path.of(Objects.requireNonNull(persistence.snapshotPath())),
                 capacity);
     }
 
     /// Creates the snapshot loader for recovery.
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties
     /// @return snapshot loader
     @Bean
-    public SnapshotLoader snapshotLoader(final MarketProperties props) {
+    public SnapshotLoader snapshotLoader(final PersistenceProperties persistence) {
         return new SnapshotLoader(
-                Path.of(Objects.requireNonNull(props.persistence().snapshotPath())));
+                Path.of(Objects.requireNonNull(persistence.snapshotPath())));
     }
 
     /// Creates the watermark store. The watermark file is stored
     /// under the event log directory as `watermark`.
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties
     /// @return watermark store
     @Bean
-    public WatermarkStore watermarkStore(final MarketProperties props) {
+    public WatermarkStore watermarkStore(final PersistenceProperties persistence) {
         return new WatermarkStore(
-                Path.of(Objects.requireNonNull(props.persistence().eventLogPath()),
+                Path.of(Objects.requireNonNull(persistence.eventLogPath()),
                         "watermark"));
     }
 
@@ -142,15 +140,15 @@ public class PersistenceConfiguration {
     /// `CommandLogReplayer` so the matching layer depends only
     /// on the API interface.
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties
     /// @param codec codec for decoding command payloads
     /// @return command log replayer
     @Bean(destroyMethod = "close")
     public CommandLogReplayer commandLogReplayer(
-            final MarketProperties props,
+            final PersistenceProperties persistence,
             final Codec<MatchingCommand, MatchingEvent> codec) {
         return new SequencerLogReplayer(
-                Objects.requireNonNull(props.persistence().commandLogPath()), codec);
+                Objects.requireNonNull(persistence.commandLogPath()), codec);
     }
 
     /// Creates the matching recovery coordinator. Recovery runs
@@ -187,15 +185,15 @@ public class PersistenceConfiguration {
     /// execution causes the command to be re-applied on recovery (idempotency
     /// guard in `processCommand` prevents double-application on clean restarts).
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties
     /// @param codec codec for encoding commands to bytes
     /// @return command logger
     @Bean(destroyMethod = "close")
     public MatchingCommandLogger matchingCommandLogger(
-            final MarketProperties props,
+            final PersistenceProperties persistence,
             final Codec<MatchingCommand, MatchingEvent> codec) {
         String path = Objects.requireNonNull(
-                props.persistence().commandLogPath());
+                persistence.commandLogPath());
         return new PersistentCommandLogger(path, codec);
     }
 
@@ -208,15 +206,15 @@ public class PersistenceConfiguration {
     /// Call `orderContextStore.replay()` before
     /// `EventLogCatchUpReader.catchUp()` to rebuild session state on restart.
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties
     /// @param orderContextStore the store to attach the writer to
     /// @return the order-context log writer
     @Bean(destroyMethod = "close")
     public OrderContextLogWriter orderContextLogWriter(
-            final MarketProperties props,
+            final PersistenceProperties persistence,
             final OrderContextStore orderContextStore) {
         String contextLogPath = Objects.requireNonNull(
-                props.persistence().eventLogPath()) + "/session-context";
+                persistence.eventLogPath()) + "/session-context";
         OrderContextLogWriter writer = new OrderContextLogWriter(contextLogPath);
         orderContextStore.setLogWriter(writer);
         return writer;

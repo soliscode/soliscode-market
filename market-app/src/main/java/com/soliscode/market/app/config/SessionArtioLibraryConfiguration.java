@@ -15,7 +15,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
 
@@ -80,7 +79,7 @@ public class SessionArtioLibraryConfiguration {
     /// @return launched FixEngine
     @Bean(destroyMethod = "close")
     public FixEngine artioOeEngine(final ArtioProperties properties,
-                                    final MarketProperties marketProperties,
+                                    final OrderEntryProperties orderEntry,
                                     final OrderEntryAuthenticationStrategy authStrategy,
                                     final @Autowired(required = false) MediaDriver mediaDriver) {
         // Bind the OE engine to the embedded driver's aeronDirectory when present
@@ -94,8 +93,8 @@ public class SessionArtioLibraryConfiguration {
         // property (the test infrastructure sets it via SharedPortAllocator), not
         // from `market.artio.session.order-entry-port`. Mirrors the MD engine pattern
         // in ArtioInfrastructureConfiguration which reads `market.market-data.port`.
-        final int oePort = marketProperties.orderEntry() != null
-                ? marketProperties.orderEntry().port()
+        final int oePort = orderEntry.port() > 0
+                ? orderEntry.port()
                 : properties.session().orderEntryPort();
         return launchEngine("oe", properties.engine().acceptorBindHost(),
                 oePort, aeronDir, authStrategy,
@@ -114,14 +113,14 @@ public class SessionArtioLibraryConfiguration {
     @ConditionalOnProperty(
             name = "market.drop-copy.enabled", havingValue = "true")
     public FixEngine artioDcEngine(final ArtioProperties properties,
-                                    final MarketProperties marketProperties,
+                                    final DropCopyProperties dropCopy,
                                     final OrderEntryAuthenticationStrategy authStrategy,
                                     final @Autowired(required = false) MediaDriver mediaDriver) {
         final String aeronDir = mediaDriver != null
                 ? mediaDriver.aeronDirectoryName()
                 : properties.aeronDirectory();
-        final int dcPort = marketProperties.dropCopy() != null
-                ? marketProperties.dropCopy().port()
+        final int dcPort = dropCopy.port() > 0
+                ? dropCopy.port()
                 : properties.session().dropCopyPort();
         return launchEngine("dc", properties.engine().acceptorBindHost(),
                 dcPort, aeronDir, authStrategy,

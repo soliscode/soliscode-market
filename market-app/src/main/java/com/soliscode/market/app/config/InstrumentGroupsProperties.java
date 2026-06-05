@@ -1,0 +1,85 @@
+package com.soliscode.market.app.config;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Set;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
+
+/// `market.instrument-groups.*` — Feature 033 instrument-groups
+/// configuration block (T-0145 — formerly the
+/// `MarketProperties.InstrumentGroups` nested record).
+///
+/// Defines the venue-wide group catalog and the assignment between
+/// instruments and groups. The implicit `DEFAULT` group is
+/// auto-materialized at startup; YAML may declare `DEFAULT` explicitly
+/// (a WARN fires if its values diverge from venue defaults — see
+/// `MarketConfigValidator`).
+///
+/// @param defaultGroupId       implicit-DEFAULT group id (default `"DEFAULT"`)
+/// @param propagationTimeoutMs wait bound on `CompletableFuture` returned
+///                             from create/update/delete (default 5000ms)
+/// @param groups               YAML-declared group catalog
+@ConfigurationProperties(prefix = "market.instrument-groups")
+public record InstrumentGroupsProperties(
+        @Nullable String defaultGroupId,
+        @Nullable Long propagationTimeoutMs,
+        @Nullable List<GroupConfig> groups
+) {
+
+    /// Canonical constructor — Spring Boot's `@ConstructorBinding` is
+    /// required. Per the auto-memory note `feedback_record_constructor_binding.md`,
+    /// any properties record with multiple constructors silently binds
+    /// nested fields to null without it.
+    @ConstructorBinding
+    public InstrumentGroupsProperties {}
+
+    /// Returns the effective default group id with the implicit fallback applied.
+    public String defaultGroupIdOrDefault() {
+        return defaultGroupId != null ? defaultGroupId : "DEFAULT";
+    }
+
+    /// Returns the effective propagation timeout with the implicit fallback applied.
+    public long propagationTimeoutMsOrDefault() {
+        return propagationTimeoutMs != null ? propagationTimeoutMs : 5000L;
+    }
+
+    /// Per-group YAML record — mirrors the closed group-able field set on
+    /// `com.soliscode.market.api.InstrumentGroup`. All fields are nullable
+    /// at the YAML tier; null means "no override at the group tier" and
+    /// `InstrumentEffectiveConfigResolver` resolves through to the venue
+    /// default for instruments assigned to this group.
+    ///
+    /// @param groupId               group identifier (non-blank, alnum + `_` + `-`)
+    /// @param name                  operator-readable group name
+    /// @param tradingScheduleJson   optional schedule override (opaque JSON)
+    /// @param rfqQuoteWindow        optional RFQ quote-window override
+    /// @param rfqDealers            optional RFQ dealer allow-list (CompId set)
+    /// @param priceBandJson         optional price-band override (opaque JSON)
+    /// @param riskLimits            optional risk-limit overrides
+    /// @param sessionTypeEligibility optional session-type eligibility filter
+    public record GroupConfig(
+            String groupId,
+            String name,
+            @Nullable String tradingScheduleJson,
+            @Nullable Duration rfqQuoteWindow,
+            @Nullable Set<String> rfqDealers,
+            @Nullable String priceBandJson,
+            @Nullable RiskLimitsYaml riskLimits,
+            @Nullable Set<String> sessionTypeEligibility
+    ) {}
+
+    /// YAML view of `com.soliscode.market.api.RiskLimitsConfig`. v1
+    /// placeholder shape — F-018 owns the schema.
+    ///
+    /// @param maxOrderNotional optional cap on a single order's notional value
+    /// @param maxDailyNotional optional cap on cumulative daily notional
+    /// @param maxOrderRate     optional cap on order rate (orders per second)
+    public record RiskLimitsYaml(
+            @Nullable Long maxOrderNotional,
+            @Nullable Long maxDailyNotional,
+            @Nullable Integer maxOrderRate
+    ) {}
+}

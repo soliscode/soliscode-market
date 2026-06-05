@@ -5,7 +5,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.FirmTokenBucket;
 import com.soliscode.market.session.FirmTokenBucketRegistry;
 import com.soliscode.market.session.MessageWeightTable;
@@ -32,15 +31,14 @@ public class RateLimitConfiguration {
 
     /// Creates the message weight table from configuration.
     ///
-    /// @param props market properties
+    /// @param rateLimit rate-limit properties
     /// @return message weight table
     @Bean
-    public MessageWeightTable messageWeightTable(final MarketProperties props) {
-        if (props.rateLimit() == null || props.rateLimit().weights()
-            == null) {
+    public MessageWeightTable messageWeightTable(final RateLimitProperties rateLimit) {
+        if (rateLimit.weights() == null) {
             return MessageWeightTable.allOnes();
         }
-        MarketProperties.RateLimit.Weights w = props.rateLimit().weights();
+        RateLimitProperties.Weights w = rateLimit.weights();
         return MessageWeightTable.of(
                 w.newOrder(),
                 w.cancel(),
@@ -53,17 +51,16 @@ public class RateLimitConfiguration {
 
     /// Creates the firm token bucket registry with eager bucket population.
     ///
-    /// @param props market properties
+    /// @param rateLimit rate-limit properties
     /// @param sessionRegistry participant registry
     /// @return firm token bucket registry
     @Bean
     public FirmTokenBucketRegistry firmTokenBucketRegistry(
-            final MarketProperties props, final SessionRegistry sessionRegistry) {
+            final RateLimitProperties rateLimit, final SessionRegistry sessionRegistry) {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         /// Eagerly create a firm bucket for every firm known from the YAML session
         /// list. FirmIds are assigned sequentially (1..N) by SessionRegistryConfiguration.
-        var rateLimit = props.rateLimit();
-        if (rateLimit != null && rateLimit.firm() != null && rateLimit.firm().enabled()) {
+        if (rateLimit.firm() != null && rateLimit.firm().enabled()) {
             Integer cap = rateLimit.firm().capacity();
             double capacity = cap != null ? cap : 100.0;
             Integer ref = rateLimit.firm().refillPerSecond();
@@ -77,29 +74,24 @@ public class RateLimitConfiguration {
 
     /// Creates the rate limit checker.
     ///
-    /// @param props market properties
+    /// @param rateLimit rate-limit properties
     /// @param messageWeightTable message weight table
     /// @param firmTokenBucketRegistry firm bucket registry
     /// @return rate limit checker
     @Bean
     public RateLimitChecker rateLimitChecker(
-            final MarketProperties props,
+            final RateLimitProperties rateLimit,
             final MessageWeightTable messageWeightTable,
             final FirmTokenBucketRegistry firmTokenBucketRegistry) {
 
-        boolean firmEnabled = props.rateLimit() != null
-                && props.rateLimit().firm() != null
-                && props.rateLimit().firm().enabled();
-        Double warningThresholdPct = props.rateLimit() != null
-                ? props.rateLimit().warningThresholdPct()
-                : null;
-        Double otrMaxRatio = (props.rateLimit() != null && props.rateLimit().otr() != null)
-                ? props.rateLimit().otr().maxRatio()
+        boolean firmEnabled = rateLimit.firm() != null && rateLimit.firm().enabled();
+        Double warningThresholdPct = rateLimit.warningThresholdPct();
+        Double otrMaxRatio = rateLimit.otr() != null
+                ? rateLimit.otr().maxRatio()
                 : null;
         RateLimitChecker.OtrAction otrAction =
-                (props.rateLimit() != null && props.rateLimit().otr() != null
-                        && props.rateLimit().otr().action() != null)
-                        ? props.rateLimit().otr().action()
+                (rateLimit.otr() != null && rateLimit.otr().action() != null)
+                        ? rateLimit.otr().action()
                         : RateLimitChecker.OtrAction.MONITOR;
 
         return new RateLimitChecker(
@@ -117,28 +109,27 @@ public class RateLimitConfiguration {
     /// session list and supports lazy creation at runtime when
     /// `market.rate-limit.firm.allow-lazy-buckets=true`.
     ///
-    /// @param props market properties
+    /// @param rl rate-limit properties
     /// @param firmBucketRegistry firm bucket registry
     /// @return session rate limit context factory
     @Bean
     public SessionRateLimitContextFactory sessionRateLimitContextFactory(
-            final MarketProperties props, final FirmTokenBucketRegistry firmBucketRegistry) {
+            final RateLimitProperties rl, final FirmTokenBucketRegistry firmBucketRegistry) {
 
-        MarketProperties.RateLimit rl = props.rateLimit();
-        double sessionCapacity = rl != null && rl.session() != null && rl.session().capacity() != null
+        double sessionCapacity = rl.session() != null && rl.session().capacity() != null
                 ? rl.session().capacity() : 100;
-        double sessionRefill = rl != null && rl.session() != null && rl.session().refillPerSecond() != null
+        double sessionRefill = rl.session() != null && rl.session().refillPerSecond() != null
                 ? rl.session().refillPerSecond() : 50;
 
-        int otrWindow = rl != null && rl.otr() != null ? rl.otr().windowSeconds() : 60;
-        boolean otrEnabled = rl != null && rl.otr() != null && rl.otr().maxRatio() != null;
+        int otrWindow = rl.otr() != null ? rl.otr().windowSeconds() : 60;
+        boolean otrEnabled = rl.otr() != null && rl.otr().maxRatio() != null;
 
-        boolean firmEnabled = rl != null && rl.firm() != null && rl.firm().enabled();
-        double firmCapacity = rl != null && rl.firm() != null && rl.firm().capacity() != null
+        boolean firmEnabled = rl.firm() != null && rl.firm().enabled();
+        double firmCapacity = rl.firm() != null && rl.firm().capacity() != null
                 ? rl.firm().capacity() : 100;
-        double firmRefill = rl != null && rl.firm() != null && rl.firm().refillPerSecond() != null
+        double firmRefill = rl.firm() != null && rl.firm().refillPerSecond() != null
                 ? rl.firm().refillPerSecond() : 50;
-        boolean allowLazy = rl != null && rl.firm() != null && rl.firm().allowLazyBuckets();
+        boolean allowLazy = rl.firm() != null && rl.firm().allowLazyBuckets();
 
         return new SessionRateLimitContextFactory(
                 sessionCapacity, sessionRefill,
