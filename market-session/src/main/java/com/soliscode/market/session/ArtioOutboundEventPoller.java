@@ -146,17 +146,19 @@ public final class ArtioOutboundEventPoller implements Runnable {
 
     @Override
     public void run() {
+        final PollIdle.Idler idler = PollIdle.newIdler();
         while (running) {
             try {
                 if (paused) {
-                    PollIdle.idle();
+                    idler.idle(0);
                     continue;
                 }
                 MatchingEvent event = sharedTransport.poll();
                 if (event != null) {
                     route(event);
+                    idler.idle(1);
                 } else {
-                    PollIdle.idle();
+                    idler.idle(0);
                 }
             } catch (RuntimeException e) {
                 LOG.warn("Error processing outbound event", e);

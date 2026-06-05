@@ -579,15 +579,14 @@ public final class InstrumentProcessor implements Runnable {
                 log.error("Error processing command on shard {}", instrumentId, e);
             }
         };
+        final PollIdle.Idler idler = PollIdle.newIdler();
         while (running) {
             if (promotionPending) {
                 onLeaseAcquired();
                 promotionPending = false;
             }
             int drained = inboundTransport.drain(rawHandler, 256);
-            if (drained == 0) {
-                PollIdle.idle();
-            }
+            idler.idle(drained);
         }
         inboundTransport.drain(rawHandler, Integer.MAX_VALUE);
     }

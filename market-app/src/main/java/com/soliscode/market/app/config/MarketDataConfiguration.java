@@ -98,7 +98,15 @@ public class MarketDataConfiguration {
     /// T-0111 `BookChangeConsumer`. Recycles pooled buffers + observability
     /// sink + lag monitor; the matching thread drives the broker directly
     /// via `InstrumentProcessor`'s `matchingEventListener` slot.
-    @Bean
+    ///
+    /// T-0139: `destroyMethod = "stop"` so the `book-change-consumer` daemon
+    /// poll loop terminates when the context closes. This is the in-process
+    /// (Topology A / B) MD path; without the hook every `@DirtiesContext`- and
+    /// Topology-C-bundle-torn-down context leaked its consumer thread, and the
+    /// accumulated idle pollers (42+ per fork) oversubscribed the test cores
+    /// and starved the still-live context's MD pipeline — MD snapshots then
+    /// missed their await windows and the suite crawled under `rerunFailingTestsCount`.
+    @Bean(destroyMethod = "stop")
     public BookChangeConsumer bookChangeConsumer(
             final DepthCacheStore depthCacheStore) {
         Supplier<BookChanged> bookChangedSource = () -> null;

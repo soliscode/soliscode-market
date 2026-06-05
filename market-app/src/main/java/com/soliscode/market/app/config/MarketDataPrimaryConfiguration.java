@@ -117,7 +117,12 @@ public class MarketDataPrimaryConfiguration {
 
     /// T-0111 primary `BookChangeConsumer`. Recycles pooled buffers; the
     /// matching thread drives the broker via `InstrumentProcessor`.
-    @Bean
+    ///
+    /// T-0139: `destroyMethod = "stop"` so the daemon poll loop terminates when
+    /// the context closes. Without it the thread leaked across
+    /// `@DirtiesContext`-torn-down test contexts, accumulating idle
+    /// poll-spinning threads per fork and oversubscribing the test cores.
+    @Bean(destroyMethod = "stop")
     public BookChangeConsumer bookChangeConsumer(
             final DepthCacheStore depthCacheStore,
             final SpscArrayQueue<BookChangedBuffer> bookChangedQueue,
