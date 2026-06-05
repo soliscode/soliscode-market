@@ -122,7 +122,11 @@ public class MarketDataPrimaryAeronConfiguration {
     /// T-0111 primary `BookChangeConsumer` (Aeron variant). Recycles
     /// pooled buffers; the matching thread drives the broker via
     /// `InstrumentProcessor`.
-    @Bean
+    ///
+    /// T-0139: `destroyMethod = "stop"` so the daemon poll loop terminates when
+    /// the context closes (see the non-Aeron primary config for the leak this
+    /// fixes).
+    @Bean(destroyMethod = "stop")
     public BookChangeConsumer bookChangeConsumer(
             final DepthCacheStore depthCacheStore,
             final SpscArrayQueue<BookChangedBuffer> bookChangedQueue,

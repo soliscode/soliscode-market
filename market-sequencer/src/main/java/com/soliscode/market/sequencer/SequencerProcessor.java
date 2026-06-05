@@ -85,11 +85,10 @@ public final class SequencerProcessor implements Runnable {
     public void run() {
         Thread.currentThread().setName("sequencer-" + shardId);
         log.info("SequencerProcessor started: shardId={} nextSeqNo={}", shardId, nextSequenceNumber);
+        final PollIdle.Idler idler = PollIdle.newIdler();
         while (running) {
             int drained = drainBatch();
-            if (drained == 0) {
-                PollIdle.idle();
-            }
+            idler.idle(drained);
         }
         // Graceful shutdown: drain remaining commands
         drainBatch();

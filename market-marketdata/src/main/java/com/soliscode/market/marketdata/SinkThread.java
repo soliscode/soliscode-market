@@ -29,12 +29,14 @@ public class SinkThread implements Runnable {
 
     @Override
     public void run() {
+        final PollIdle.Idler idler = PollIdle.newIdler();
         while (running) {
             MarketDataPoint point = queue.poll();
             if (point != null) {
                 sink.accept(point);
+                idler.idle(1);
             } else {
-                PollIdle.idle();
+                idler.idle(0);
             }
         }
         // Drain remaining on shutdown

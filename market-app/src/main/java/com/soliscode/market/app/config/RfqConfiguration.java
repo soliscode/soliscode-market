@@ -311,9 +311,18 @@ public class RfqConfiguration {
 
     /// Daemon thread running the RFQ engine's command drain loop.
     ///
+    /// T-0139: `destroyMethod = "interrupt"` so the loop — which runs until its
+    /// thread is interrupted ([RfqEngine#run] checks
+    /// `Thread.currentThread().isInterrupted()`) — terminates when the context
+    /// closes. Without it every `@DirtiesContext`- and Topology-C-bundle-torn-
+    /// down context leaked its `rfq-engine` daemon, and the accumulated idle
+    /// pollers oversubscribed the test cores alongside the book-change leak.
+    /// `LockSupport.parkNanos` (the idle action) returns on interrupt, so the
+    /// loop observes the interrupt promptly.
+    ///
     /// @param rfqEngine RFQ engine
     /// @return RFQ engine daemon thread
-    @Bean
+    @Bean(destroyMethod = "interrupt")
     public Thread rfqEngineThread(final RfqEngine rfqEngine) {
         Thread t = new Thread(rfqEngine::run, "rfq-engine");
         t.setDaemon(true);

@@ -127,11 +127,10 @@ public class RfqEngine {
     /// Main processing loop. Called from the consumer thread.
     /// Drains the inbound transport and dispatches each command.
     public void run() {
+        final PollIdle.Idler idler = PollIdle.newIdler();
         while (!Thread.currentThread().isInterrupted()) {
             int drained = commandConsumer.drain(this::onCommand, DRAIN_LIMIT);
-            if (drained == 0) {
-                PollIdle.idle();
-            }
+            idler.idle(drained);
         }
     }
 

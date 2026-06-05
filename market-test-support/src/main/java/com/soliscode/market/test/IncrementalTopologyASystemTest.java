@@ -96,7 +96,8 @@ public abstract class IncrementalTopologyASystemTest {
         static volatile @Nullable ArtioMarketDataTestClient artioMarketDataClient;
         static volatile boolean initialized;
 
-        static synchronized void ensureStarted(final Environment env, final MediaDriver mediaDriver) {
+        static synchronized void ensureStarted(final Environment env, final MediaDriver mediaDriver,
+                final org.springframework.context.ConfigurableApplicationContext ctx) {
             if (initialized) {
                 return;
             }
@@ -113,20 +114,15 @@ public abstract class IncrementalTopologyASystemTest {
                             mdPort, "MDICLIENT1", "IMARKET");
             marketDataClient.start();
 
-            ArtioFixTestClient artioOe = new ArtioFixTestClient(
-                    "localhost", oePort, "ARTIOICLIENT1", "IMARKET",
-                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
-                    mediaDriver.aeronDirectoryName());
-            artioOe.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
-            artioOe.start();
-            artioOrderEntryClient = artioOe;
+            // T-0139: pooled, never-reused CompIDs (OE registered at runtime).
+            artioOrderEntryClient = PooledArtioClientSupport.startOeClient(
+                    "localhost", oePort, "ARTIOIPOOLOE", "IMARKET",
+                    mediaDriver.aeronDirectoryName(),
+                    OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, ctx);
 
-            ArtioMarketDataTestClient artioMd = new ArtioMarketDataTestClient(
-                    "localhost", mdPort, "ARTIOMDICLIENT1", "IMARKET",
-                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+            artioMarketDataClient = PooledArtioClientSupport.startMdClient(
+                    "localhost", mdPort, "ARTIOIPOOLMD", "IMARKET",
                     mediaDriver.aeronDirectoryName());
-            artioMd.start();
-            artioMarketDataClient = artioMd;
 
             initialized = true;
         }
@@ -146,9 +142,10 @@ public abstract class IncrementalTopologyASystemTest {
             final @Autowired Environment env,
             final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
             final @Autowired MediaDriver mediaDriver,
+            final @Autowired org.springframework.context.ConfigurableApplicationContext ctx,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
-        SharedClients.ensureStarted(env, mediaDriver);
+        SharedClients.ensureStarted(env, mediaDriver, ctx);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
         this.artioOrderEntryClient = Objects.requireNonNull(SharedClients.artioOrderEntryClient);

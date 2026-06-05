@@ -26,6 +26,7 @@ import com.soliscode.market.api.fixmd.spi.events.SnapshotEvent;
 import com.soliscode.market.api.fixmd.spi.events.TradePrintEvent;
 import com.soliscode.market.api.fixmd.spi.events.TradingSessionStatusEvent;
 import com.soliscode.market.marketdata.DepthCacheEntry;
+import com.soliscode.market.marketdata.DepthCacheSnapshotProvider;
 import com.soliscode.market.marketdata.DepthCacheStore;
 
 import uk.co.real_logic.artio.session.CompositeKey;
@@ -52,11 +53,29 @@ import uk.co.real_logic.artio.session.CompositeKey;
 ///     pre-allocated flyweights.
 public final class MdFixAcceptorBridge implements MatchingEventListener {
 
+    /// Generous default book-depth used to size the initial-snapshot reader's
+    /// flyweight when constructed without an explicit `maxDepth` (test and
+    /// non-config wiring). Comfortably exceeds any test book depth; production
+    /// passes the configured `market.market-data.depth` via the four-arg form.
+    public static final int DEFAULT_INITIAL_SNAPSHOT_MAX_DEPTH = 256;
+
     private final Logger log = LoggerFactory.getLogger(MdFixAcceptorBridge.class);
 
     private final MdFixEventDispatcher dispatcher;
     private final MdFixSubscriber subscriber;
     private final DepthCacheStore depthCacheStore;
+
+    /// T-0139 — dedicated seq-lock-consistent reader for the initial-snapshot
+    /// drain. The drain runs on the `md-snapshot-delivery` thread, which is not
+    /// the writer thread, so reading [DepthCacheEntry] fields directly has no
+    /// happens-before with the matching thread's writes and can observe a torn
+    /// or stale (empty) book — the initial snapshot then misses an order that
+    /// already rested before the subscribe, and nothing re-snapshots it. Reading
+    /// through [DepthCacheSnapshotProvider#bookChangedFor] brackets the read with
+    /// the entry's volatile `generation`, giving both a consistent (non-torn) and
+    /// visible view. Owned per-bridge (single-threaded use on the drain thread),
+    /// satisfying the provider's not-thread-safe flyweight contract.
+    private final DepthCacheSnapshotProvider initialSnapshotProvider;
 
     /// Synthetic `InitialSnapshotRequest` queue. The QFJ session thread enqueues
     /// after a successful subscribe; the matching-dispatch thread drains in the
@@ -98,13 +117,25 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     private final TradeFlyweight tradeFlyweight = new TradeFlyweight();
     private final SystemEventFlyweight systemEventFlyweight = new SystemEventFlyweight();
 
+    /// Backward-compatible constructor (tests / non-config wiring): sizes the
+    /// initial-snapshot reader to [#DEFAULT_INITIAL_SNAPSHOT_MAX_DEPTH].
     public MdFixAcceptorBridge(
             final MdFixEventDispatcher dispatcherArg,
             final MdFixSubscriber subscriberArg,
             final DepthCacheStore depthCacheStoreArg) {
+        this(dispatcherArg, subscriberArg, depthCacheStoreArg,
+                DEFAULT_INITIAL_SNAPSHOT_MAX_DEPTH);
+    }
+
+    public MdFixAcceptorBridge(
+            final MdFixEventDispatcher dispatcherArg,
+            final MdFixSubscriber subscriberArg,
+            final DepthCacheStore depthCacheStoreArg,
+            final int maxDepth) {
         this.dispatcher = Objects.requireNonNull(dispatcherArg, "dispatcher");
         this.subscriber = Objects.requireNonNull(subscriberArg, "subscriber");
         this.depthCacheStore = Objects.requireNonNull(depthCacheStoreArg, "depthCacheStore");
+        this.initialSnapshotProvider = new DepthCacheSnapshotProvider(depthCacheStoreArg, maxDepth);
         // Self-wire the snapshot-event source: the bridge owns the depth-cache
         // view; the dispatcher consumes it on the pre-overflow coalesce path.
         // Done in ctor to avoid a circular bean dependency at the Spring layer
@@ -379,7 +410,19 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
                         pending.instrumentId);
                 continue;
             }
-            snapFlyweight.wrap(pending.instrumentId, entry);
+            // T-0139: read depth via the seq-lock-consistent provider rather than
+            // the entry directly, so the cross-thread read sees the committed
+            // (non-torn, visible) book. `entry` still supplies symbol + halt
+            // status (set at registration / changed rarely). On the rare
+            // seq-lock cap-exhaustion the provider returns null; fall back to the
+            // direct entry read so the subscriber still gets an initial snapshot.
+            final BookChanged consistentDepth =
+                    initialSnapshotProvider.bookChangedFor(pending.instrumentId);
+            if (consistentDepth != null) {
+                snapFlyweight.wrap(pending.instrumentId, consistentDepth, entry);
+            } else {
+                snapFlyweight.wrap(pending.instrumentId, entry);
+            }
             dispatcher.dispatchInitialSnapshotFor(pending.subscription, snapFlyweight);
             n++;
         }

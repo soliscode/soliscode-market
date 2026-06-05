@@ -118,6 +118,12 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     private volatile boolean running;
     private final CountDownLatch logonLatch = new CountDownLatch(1);
     private int reqIdCounter;
+    /// Internal same-CompID logon retry budget. Defaults to 10 (helps
+    /// fixed-CompID callers under load). Pooled callers set this to 1 and retry
+    /// at the harness level with a *fresh* CompID instead — a same-CompID retry
+    /// after a "Disconnected before session active" first attempt collides with
+    /// its own half-created engine session (T-0139).
+    private volatile int maxStartAttempts = 10;
 
     /// Production ctor.
     ///
@@ -152,8 +158,14 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// back `DUPLICATE_SESSION` ("Currently owned by ...") or "Disconnected
     /// before session active". These clear once the stale session is reaped, so
     /// we tear down the partial library and retry rather than failing the test.
+    /// Sets the internal same-CompID logon retry budget (see field doc). Pooled
+    /// callers set this to 1 so the harness can retry with a fresh CompID.
+    public void setMaxStartAttempts(final int attempts) {
+        this.maxStartAttempts = Math.max(1, attempts);
+    }
+
     public void start() {
-        final int maxAttempts = 10;
+        final int maxAttempts = maxStartAttempts;
         IllegalStateException last = null;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
@@ -376,8 +388,16 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                                       final int askLevels, final Duration timeout) {
         BlockingQueue<FixView> queue = snapshotQueues.computeIfAbsent(
                 symbol, k -> new LinkedBlockingQueue<>());
-        long deadline = System.currentTimeMillis() + timeout.toMillis();
+        long start = System.currentTimeMillis();
+        long deadline = start + timeout.toMillis();
         FixView lastMatch = null;
+        // T-0139 diagnostic: record every snapshot observed during the wait so a
+        // timeout can distinguish "nothing delivered" (MD pipeline starved) from
+        // "delivered but wrong book shape" (order never rested) from a late arrival.
+        int observed = 0;
+        long firstSeenMs = -1L;
+        long lastSeenMs = -1L;
+        final StringBuilder shapes = new StringBuilder();
 
         while (System.currentTimeMillis() < deadline) {
             long remaining = deadline - System.currentTimeMillis();
@@ -395,6 +415,16 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                 }
                 int bids = countEntries(msg, '0');
                 int asks = countEntries(msg, '1');
+                long sinceStart = System.currentTimeMillis() - start;
+                observed++;
+                if (firstSeenMs < 0L) {
+                    firstSeenMs = sinceStart;
+                }
+                lastSeenMs = sinceStart;
+                if (shapes.length() < 400) {
+                    shapes.append(bids).append('/').append(asks)
+                          .append('@').append(sinceStart).append("ms ");
+                }
                 if (bids == bidLevels && asks == askLevels) {
                     lastMatch = msg;
                 }
@@ -408,7 +438,12 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             return lastMatch;
         }
         throw new AssertionError("No snapshot with " + bidLevels + " bids and "
-                + askLevels + " asks for symbol=" + symbol + " within " + timeout);
+                + askLevels + " asks for symbol=" + symbol + " within " + timeout
+                + " [T-0139 diag: observed=" + observed + " snapshots"
+                + (observed == 0 ? " (NONE delivered — MD pipeline starved or not subscribed)"
+                        : " firstSeen=" + firstSeenMs + "ms lastSeen=" + lastSeenMs
+                          + "ms shapes(bids/asks@ms)=[" + shapes.toString().trim() + "]")
+                + "]");
     }
 
     /// Next `MarketDataIncrementalRefresh (35=X)` for the symbol.

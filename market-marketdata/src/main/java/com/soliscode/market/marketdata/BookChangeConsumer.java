@@ -107,11 +107,10 @@ public class BookChangeConsumer {
 
     /// Main loop. Blocks until `stop()` is called.
     public void run() {
+        final PollIdle.Idler idler = PollIdle.newIdler();
         while (running) {
             int work = processEvents();
-            if (work == 0) {
-                PollIdle.idle();
-            }
+            idler.idle(work);
         }
     }
 

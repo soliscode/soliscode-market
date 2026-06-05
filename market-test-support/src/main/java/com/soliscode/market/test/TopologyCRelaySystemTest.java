@@ -110,6 +110,12 @@ public abstract class TopologyCRelaySystemTest {
     /// already running for the relay channel.
     private static volatile @Nullable ArtioFixTestClient cachedArtioOrderEntryClient;
     private static volatile @Nullable ArtioMarketDataTestClient cachedArtioMarketDataClient;
+    /// T-0139 — the cached Artio OE/MD clients lease a unique, never-reused
+    /// CompID per fork from {@link MemberIdLeasePool} (via
+    /// {@link PooledArtioClientSupport}) instead of the fixed `ARTIOCCLIENT1` /
+    /// `ARTIOCMDCLIENT1`, so a bucket-transition re-create never collides with a
+    /// still-closing prior session. Monotonic allocation means there is nothing
+    /// to return on teardown.
     private static final java.util.concurrent.ConcurrentHashMap<String, ArtioFixTestClient>
             ADDITIONAL_ARTIO_CLIENT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -409,21 +415,15 @@ public abstract class TopologyCRelaySystemTest {
         // targets the relay's MD Artio engine. Both use stream IDs
         // pinned to OE=13/14 (the engine-side defaults are MD=1/2).
         if (cachedArtioOrderEntryClient == null) {
-            ArtioFixTestClient c = new ArtioFixTestClient(
-                    "localhost", SharedPorts.OE_PORT, "ARTIOCCLIENT1", "CMARKET",
-                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
-                    Objects.requireNonNull(mediaDriver).aeronDirectoryName());
-            c.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
-            c.start();
-            cachedArtioOrderEntryClient = c;
+            cachedArtioOrderEntryClient = PooledArtioClientSupport.startOeClient(
+                    "localhost", SharedPorts.OE_PORT, "ARTIOCPOOLOE", "CMARKET",
+                    Objects.requireNonNull(mediaDriver).aeronDirectoryName(),
+                    OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, primaryContext());
         }
         if (cachedArtioMarketDataClient == null) {
-            ArtioMarketDataTestClient c = new ArtioMarketDataTestClient(
-                    "localhost", SharedPorts.MD_PORT, "ARTIOCMDCLIENT1", "CMARKET",
-                    ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+            cachedArtioMarketDataClient = PooledArtioClientSupport.startMdClient(
+                    "localhost", SharedPorts.MD_PORT, "ARTIOCMDPOOL", "CMARKET",
                     Objects.requireNonNull(mediaDriver).aeronDirectoryName());
-            c.start();
-            cachedArtioMarketDataClient = c;
         }
         this.orderEntryClient = Objects.requireNonNull(cachedOrderEntryClient);
         this.marketDataClient = Objects.requireNonNull(cachedMarketDataClient);
