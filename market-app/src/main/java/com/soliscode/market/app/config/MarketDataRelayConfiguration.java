@@ -16,7 +16,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.LeaseManager;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.ChronicleRelayChannel;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.DepthCacheUpdater;
@@ -61,11 +60,11 @@ public class MarketDataRelayConfiguration {
     /// start of the queue so frames written by the primary before the
     /// relay attaches are replayed on first poll.
     ///
-    /// @param props market properties
+    /// @param marketData market data properties
     /// @return the relay-side relay channel
     @Bean(destroyMethod = "close")
-    public RelayChannel relayChannel(final MarketProperties props) {
-        var channel = requireChronicleSettings(props);
+    public RelayChannel relayChannel(final MarketDataProperties marketData) {
+        var channel = requireChronicleSettings(marketData);
         int maxBodyBytes = 4096;
         return new ChronicleRelayChannel(Path.of(channel.path()),
                 LegacyRollCycles.valueOf(channel.rollCycle()),
@@ -155,17 +154,16 @@ public class MarketDataRelayConfiguration {
     // helpers
     // ------------------------------------------------------------------
 
-    private static MarketProperties.MarketData.RelayChannel.Chronicle
-            requireChronicleSettings(final MarketProperties props) {
-        MarketProperties.MarketData md = props.marketData();
-        if (md == null || md.relayChannel() == null
+    private static MarketDataProperties.RelayChannel.Chronicle
+            requireChronicleSettings(final MarketDataProperties md) {
+        if (md.relayChannel() == null
                 || md.relayChannel().chronicle() == null) {
             throw new IllegalStateException(
                     "topology-b-relay requires market.market-data.relay-channel."
                             + "chronicle.{path,rollCycle,sourceId}");
         }
         if (md.relayChannel().mode()
-                != MarketProperties.MarketData.RelayChannel.Mode.CHRONICLE) {
+                != MarketDataProperties.RelayChannel.Mode.CHRONICLE) {
             throw new IllegalStateException(
                     "topology-b-relay requires relay-channel.mode=CHRONICLE; got "
                             + md.relayChannel().mode());

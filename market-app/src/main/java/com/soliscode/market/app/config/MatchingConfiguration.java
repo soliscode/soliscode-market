@@ -2,13 +2,9 @@ package com.soliscode.market.app.config;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
 
 import org.jctools.queues.SpscArrayQueue;
-import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
@@ -25,15 +21,10 @@ import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingCommandLogger;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.MatchingEventListener;
-import com.soliscode.market.api.NonContPhaseAction;
-import com.soliscode.market.api.OffsetMode;
 import com.soliscode.market.api.PegConfig;
-import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.PostCloseMode;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.api.UnavailableRefAction;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.FieldGroup;
 import com.soliscode.market.marketdata.MatchingEventBroker;
 import com.soliscode.market.matching.AdminCommandProcessor;
@@ -88,43 +79,37 @@ import io.micrometer.core.instrument.MeterRegistry;
 /// [com.soliscode.market.matching.OrderBook], `StopList`,
 /// `InstrumentStateStore`, `AuctionManager`, and `CircuitBreakerMonitor`
 /// for its assigned instruments.
+///
+/// T-0145: subsystem defaults live in [MatchingProperties]'s canonical
+/// constructor and config-enum → engine-enum translation lives in
+/// [MatchingPolicyResolver]; this class only constructs the bean graph.
 @Configuration
 @Profile({"matching-primary", "matching-standby"})
 public class MatchingConfiguration {
-
-    private static final int DEFAULT_MAX_PRICE_LEVELS = 500;
-    private static final int DEFAULT_MAX_ORDERS_PER_LEVEL = 100;
-    private static final int DEFAULT_STOP_MAX_LEVELS = 200;
-    private static final int DEFAULT_STOP_MAX_ORDERS = 2000;
-    private static final int DEFAULT_POOL_SIZE = 10_000;
-    private static final int DEFAULT_BOOK_CHANGED_POOL_SIZE = 256;
-    private static final int DEFAULT_MAX_DEPTH = 10;
 
     /// Creates matching configuration.
     public MatchingConfiguration() {}
 
     /// Creates the BookChanged buffer pool.
     ///
+    /// @param matching matching properties
     /// @return buffer pool
     @Bean
-    public BookChangedBufferPool bookChangedBufferPool() {
-        return new BookChangedBufferPool(DEFAULT_BOOK_CHANGED_POOL_SIZE, DEFAULT_MAX_DEPTH);
+    public BookChangedBufferPool bookChangedBufferPool(final MatchingProperties matching) {
+        return new BookChangedBufferPool(
+                matching.bookChangedPoolSize(), matching.bookChangedMaxDepth());
     }
 
     /// Creates per-shard instrument state stores.
     ///
-    /// @param props market properties
+    /// @param matching matching properties
     /// @return list of state stores
     @Bean
-    public List<InstrumentStateStore> instrumentStateStores(final MarketProperties props) {
-        int shardCount = (props.matching() != null) ? props.matching().threadCount() : 1;
-        long newOrderFreezeNanos = 0L;
-        long cancelFreezeNanos   = 0L;
-        if (props.matching() != null && props.matching().auction() != null) {
-            MarketProperties.Matching.Auction auction = props.matching().auction();
-            newOrderFreezeNanos = auction.newOrderFreezeMillis() * 1_000_000L;
-            cancelFreezeNanos   = auction.cancelFreezeMillis()   * 1_000_000L;
-        }
+    public List<InstrumentStateStore> instrumentStateStores(final MatchingProperties matching) {
+        int shardCount = matching.threadCount();
+        MatchingProperties.Auction auction = matching.auction();
+        long newOrderFreezeNanos = auction.newOrderFreezeMillis() * 1_000_000L;
+        long cancelFreezeNanos   = auction.cancelFreezeMillis()   * 1_000_000L;
         List<InstrumentStateStore> stores = new ArrayList<>(shardCount);
         for (int shard = 0; shard < shardCount; shard++) {
             stores.add(new InstrumentStateStore(shard,
@@ -136,7 +121,9 @@ public class MatchingConfiguration {
 
     /// Creates per-shard instrument processors with their order books and engines.
     ///
-    /// @param props market properties
+    /// @param matching matching properties
+    /// @param marketData market data properties
+    /// @param instrumentsProps instrument catalog properties
     /// @param matchingSideTransport matching-side transport
     /// @param bookChangedQueue BookChanged event queue
     /// @param bookChangedPool buffer pool
@@ -153,7 +140,9 @@ public class MatchingConfiguration {
     @Bean
     @SuppressWarnings("unchecked")
     public List<InstrumentProcessor> instrumentProcessors(
-            final MarketProperties props,
+            final MatchingProperties matching,
+            final MarketDataProperties marketData,
+            final InstrumentsProperties instrumentsProps,
             final @Qualifier("matchingSideTransport")
             Transport<MatchingCommand, MatchingEvent> matchingSideTransport,
             final @Autowired(required = false)
@@ -178,27 +167,22 @@ public class MatchingConfiguration {
             final @Autowired(required = false)
             MeterRegistry meterRegistry) {
 
-        int shardCount = (props.matching() != null) ? props.matching().threadCount() : 1;
-        int maxPriceLevels = (props.matching() != null)
-                ? props.matching().maxPriceLevelsPerInstrument()
-                : DEFAULT_MAX_PRICE_LEVELS;
-        int poolSize = (props.matching() != null)
-                ? props.matching().orderStatePoolSize()
-                : DEFAULT_POOL_SIZE;
-        int cascadeDepth = (props.matching() != null)
-                ? props.matching().stopCascadeDepthLimit()
-                : 8;
+        int shardCount = matching.threadCount();
+        int maxPriceLevels = matching.maxPriceLevelsPerInstrument();
+        int poolSize = matching.orderStatePoolSize();
+        int cascadeDepth = matching.stopCascadeDepthLimit();
 
         // Shared engine config
-        CancelReplacePriority crPriority = resolveCancelReplacePriority(props);
-        SelfMatchPrevention smp = resolveSelfMatchPrevention(props);
-        MarketOrderNoLiquidity noLiquidity = resolveMarketOrderNoLiquidity(props);
-        MarketOrderPriceProtection priceProtection = resolveMarketOrderPriceProtection(props);
-        int collarWidthBps = (props.matching() != null && props.matching().marketOrderCollar() != null)
-                ? props.matching().marketOrderCollar().widthBps()
+        CancelReplacePriority crPriority = MatchingPolicyResolver.resolveCancelReplacePriority(matching);
+        SelfMatchPrevention smp = MatchingPolicyResolver.resolveSelfMatchPrevention(matching);
+        MarketOrderNoLiquidity noLiquidity = MatchingPolicyResolver.resolveMarketOrderNoLiquidity(matching);
+        MarketOrderPriceProtection priceProtection =
+                MatchingPolicyResolver.resolveMarketOrderPriceProtection(matching);
+        int collarWidthBps = (matching.marketOrderCollar() != null)
+                ? matching.marketOrderCollar().widthBps()
                 : 0;
-        CollarReference collarRef = resolveCollarReference(props);
-        IcebergPriorityMode icebergMode = resolveIcebergPriorityMode(props);
+        CollarReference collarRef = MatchingPolicyResolver.resolveCollarReference(matching);
+        IcebergPriorityMode icebergMode = MatchingPolicyResolver.resolveIcebergPriorityMode(matching);
 
         // Shared pools per shard
         ClosingPriceStore closingPriceStore = new ClosingPriceStore(1024);
@@ -217,13 +201,13 @@ public class MatchingConfiguration {
             OrderEntryPool orderEntryPool = new OrderEntryPool(poolSize);
 
             StopList stopList = new StopList(
-                    DEFAULT_STOP_MAX_LEVELS, DEFAULT_STOP_MAX_ORDERS,
+                    matching.stopMaxLevels(), matching.stopMaxOrders(),
                     stopEntryPool, stopDequePool, cascadeDepth);
 
             OrderManager orderManager = new OrderManager(poolSize, statePool, stopList);
 
             ClobMatchingEngine engine = new ClobMatchingEngine(
-                    maxPriceLevels, DEFAULT_MAX_ORDERS_PER_LEVEL,
+                    maxPriceLevels, matching.maxOrdersPerLevel(),
                     crPriority, icebergMode,
                     IcebergDisplayChangePriority.RESET,
                     IcebergHiddenChangePriority.PRESERVE,
@@ -263,19 +247,15 @@ public class MatchingConfiguration {
 
             // Feature 026: wire delta emission when incremental is enabled in
             // config AND the topology provides both a delta queue and a pool.
-            MarketProperties.MarketData mdProps = props.marketData();
-            MarketProperties.MarketData.Incremental incrementalProps =
-                    mdProps != null && mdProps.incremental() != null
-                            ? mdProps.incremental()
-                            : null;
+            MarketDataProperties.Incremental incrementalProps = marketData.incremental();
             BookDeltaEmission deltaEmission = null;
             if (incrementalProps != null && incrementalProps.enabled()
                     && bookDeltaQueue != null && bookDeltaPool != null) {
                 Transport<?, BookDelta> deltaTransport =
                         (Transport<?, BookDelta>) (Transport<?, ?>)
                         new SpscQueueTransport<>(bookDeltaQueue);
-                boolean orderCount = mdProps.fields() != null
-                        && mdProps.fields().contains(FieldGroup.ORDER_COUNT);
+                boolean orderCount = marketData.fields() != null
+                        && marketData.fields().contains(FieldGroup.ORDER_COUNT);
                 deltaEmission = new BookDeltaEmission(
                         bookDeltaPool, deltaTransport,
                         incrementalProps.maxDeltaEntries(),
@@ -285,14 +265,9 @@ public class MatchingConfiguration {
             SyntheticMatchingCommand syntheticCommand = new MutableSyntheticMatchingCommand();
 
             // Feature 035 — auction entry policy + pending-queue capacity.
-            EntryPolicy entryPolicy =
-                    EntryPolicy.STRICT;
-            int pendingQueueCapacity = 4096;
-            if (props.matching() != null && props.matching().auction() != null) {
-                MarketProperties.Matching.Auction auction = props.matching().auction();
-                entryPolicy = auction.resolvedEntryPolicy();
-                pendingQueueCapacity = auction.pendingQueueCapacity();
-            }
+            MatchingProperties.Auction auction = matching.auction();
+            EntryPolicy entryPolicy = auction.resolvedEntryPolicy();
+            int pendingQueueCapacity = auction.pendingQueueCapacity();
 
             InstrumentProcessor processor = new InstrumentProcessor(
                     shard,
@@ -330,12 +305,13 @@ public class MatchingConfiguration {
             }
 
             // Feature 025: wire peg support when configured
-            if (props.matching() != null && props.matching().peg() != null) {
-                MarketProperties.Matching.Peg pegProps = props.matching().peg();
-                PegConfig pegConfig = buildPegConfig(pegProps);
+            if (matching.peg() != null) {
+                MatchingProperties.Peg pegProps = matching.peg();
+                PegConfig pegConfig = MatchingPolicyResolver.buildPegConfig(pegProps);
                 DormantEntryPool dormantPool = new DormantEntryPool(poolSize);
                 DormantPegList dormantPegList = new DormantPegList(poolSize, dormantPool);
-                long tickSize = resolveTickSize(props, shard, pegProps);
+                long tickSize = MatchingPolicyResolver.resolveTickSize(
+                        instrumentsProps.instruments(), shard, pegProps);
                 processor.initPegSupport(pegConfig, dormantPegList, poolSize, tickSize);
             }
 
@@ -376,19 +352,20 @@ public class MatchingConfiguration {
 
     /// Creates the admin command processor for matching-layer state mutations.
     ///
+    /// @param matching matching properties
     /// @param instrumentProcessors per-shard processors
     /// @param instrumentStateStores per-shard state stores
     /// @param configProvider shared config provider for UPDATE_CONFIG commands
     /// @return admin command processor
     @Bean
     public AdminCommandProcessor adminCommandProcessor(
-            final MarketProperties props,
+            final MatchingProperties matching,
             final List<InstrumentProcessor> instrumentProcessors,
             final List<InstrumentStateStore> instrumentStateStores,
             final ConfigProvider configProvider) {
         InstrumentProcessor[] arr = instrumentProcessors.toArray(new InstrumentProcessor[0]);
         InstrumentStateStore[] stores = instrumentStateStores.toArray(new InstrumentStateStore[0]);
-        int fillPoolSize = (props.matching() != null) ? props.matching().orderStatePoolSize() : DEFAULT_POOL_SIZE;
+        int fillPoolSize = matching.orderStatePoolSize();
         FillEntryPool fillPool = new FillEntryPool(fillPoolSize);
         return new AdminCommandProcessor(stores, arr, fillPool, fillPoolSize, configProvider);
     }
@@ -417,149 +394,5 @@ public class MatchingConfiguration {
                 instrumentProcessors.toArray(
                         new InstrumentProcessor[0]);
         return new MatchingThreadPool(arr.length, arr);
-    }
-
-    // -------------------------------------------------------------------------
-    // Config resolution helpers
-    // -------------------------------------------------------------------------
-
-    private CancelReplacePriority resolveCancelReplacePriority(final MarketProperties props) {
-        if (props.matching() == null || props.matching().cancelReplacePriority()
-            == null) {
-            return CancelReplacePriority.PRESERVE_ON_DECREASE;
-        }
-        return switch (props.matching().cancelReplacePriority()) {
-            case RESET_ON_ANY_CHANGE       -> CancelReplacePriority.ALWAYS_RESET;
-            case PRESERVE_ON_DECREASE_ONLY -> CancelReplacePriority.PRESERVE_ON_DECREASE;
-        };
-    }
-
-    private SelfMatchPrevention resolveSelfMatchPrevention(final MarketProperties props) {
-        if (props.matching() == null || props.matching().selfMatchPrevention()
-            == null) {
-            return SelfMatchPrevention.NONE;
-        }
-        return switch (props.matching().selfMatchPrevention()) {
-            case NONE              -> SelfMatchPrevention.NONE;
-            case CANCEL_AGGRESSIVE -> SelfMatchPrevention.CANCEL_AGGRESSIVE;
-            case CANCEL_RESTING    -> SelfMatchPrevention.CANCEL_RESTING;
-            case CANCEL_BOTH       -> SelfMatchPrevention.CANCEL_BOTH;
-        };
-    }
-
-    private MarketOrderNoLiquidity resolveMarketOrderNoLiquidity(final MarketProperties props) {
-        if (props.matching() == null || props.matching().marketOrderNoLiquidity()
-            == null) {
-            return MarketOrderNoLiquidity.CANCEL;
-        }
-        return switch (props.matching().marketOrderNoLiquidity()) {
-            case CANCEL        -> MarketOrderNoLiquidity.CANCEL;
-            case HOLD          -> MarketOrderNoLiquidity.REJECT;   // map HOLD -> REJECT (closest)
-            case REJECT_IF_EMPTY -> MarketOrderNoLiquidity.REJECT;
-        };
-    }
-
-    private MarketOrderPriceProtection resolveMarketOrderPriceProtection(final MarketProperties props) {
-        if (props.matching() == null || props.matching().marketOrderPriceProtection()
-            == null) {
-            return MarketOrderPriceProtection.NONE;
-        }
-        return switch (props.matching().marketOrderPriceProtection()) {
-            case NONE   -> MarketOrderPriceProtection.NONE;
-            case COLLAR -> MarketOrderPriceProtection.COLLAR;
-        };
-    }
-
-    private CollarReference resolveCollarReference(final MarketProperties props) {
-        if (props.matching() == null || props.matching().marketOrderCollar() == null
-                || props.matching().marketOrderCollar().reference() == null) {
-            return CollarReference.LAST_TRADE;
-        }
-        return switch (props.matching().marketOrderCollar().reference()) {
-            case LAST_TRADE    -> CollarReference.LAST_TRADE;
-            case BEST_OPPOSITE -> CollarReference.BEST_OPPOSITE;
-        };
-    }
-
-    private IcebergPriorityMode resolveIcebergPriorityMode(final MarketProperties props) {
-        if (props.matching() == null || props.matching().iceberg()
-            == null
-                || props.matching().iceberg().displayPriorityRule() == null) {
-            return IcebergPriorityMode.SAME_PRIORITY;
-        }
-        return switch (props.matching().iceberg().displayPriorityRule()) {
-            case SAME_PRIORITY -> IcebergPriorityMode.SAME_PRIORITY;
-            case DISPLAY_FIRST -> IcebergPriorityMode.DISPLAY_FIRST;
-        };
-    }
-
-    private static long resolveTickSize(final MarketProperties props, final int shard,
-                                         final MarketProperties.Matching.Peg peg) {
-        if (props.instruments() != null) {
-            for (MarketProperties.InstrumentConfig cfg : props.instruments()) {
-                if (cfg.shard() == shard && cfg.tickSize() > 0) {
-                    return (long) cfg.tickSize();
-                }
-            }
-        }
-        long defaultTick = peg.defaultTickSize();
-        return defaultTick > 0 ? defaultTick : 1L;
-    }
-
-    private static PegConfig buildPegConfig(final MarketProperties.Matching.Peg peg) {
-        Set<Byte> enabledTypes = resolveEnabledPegTypes(peg.enabledTypes());
-        OffsetMode offsetMode = peg.offsetMode() != null
-                ? mapOffsetMode(peg.offsetMode()) : OffsetMode.NO_OFFSET;
-        UnavailableRefAction unavailableRefAction = peg.unavailableReferenceAction() != null
-                ? mapUnavailableRefAction(peg.unavailableReferenceAction())
-                : UnavailableRefAction.ACCEPT_AND_HOLD;
-        NonContPhaseAction nonContPhaseAction = peg.nonContinuousPhaseAction() != null
-                ? mapNonContPhaseAction(peg.nonContinuousPhaseAction())
-                : NonContPhaseAction.HOLD_DORMANT;
-        int cascadeDepth = peg.repriceCascadeDepthLimit() > 0 ? peg.repriceCascadeDepthLimit() : 8;
-        return new PegConfig(peg.enabled(), enabledTypes, offsetMode, unavailableRefAction,
-                nonContPhaseAction, cascadeDepth);
-    }
-
-    private static Set<Byte> resolveEnabledPegTypes(final @Nullable List<String> names) {
-        if (names == null || names.isEmpty()) {
-            return Set.of(PegType.BID_PEG.wireValue(), PegType.ASK_PEG.wireValue(),
-                    PegType.MID_PEG.wireValue(), PegType.MARKET_PEG.wireValue());
-        }
-        Set<Byte> result = new HashSet<>();
-        for (String name : names) {
-            switch (name.trim().toUpperCase(Locale.ROOT)) {
-                case "BID_PEG"    -> result.add(PegType.BID_PEG.wireValue());
-                case "ASK_PEG"    -> result.add(PegType.ASK_PEG.wireValue());
-                case "MID_PEG"    -> result.add(PegType.MID_PEG.wireValue());
-                case "MARKET_PEG" -> result.add(PegType.MARKET_PEG.wireValue());
-                default -> { /* unknown type ignored */ }
-            }
-        }
-        return result;
-    }
-
-    private static OffsetMode mapOffsetMode(final MarketProperties.Matching.Peg.OffsetMode mode) {
-        return switch (mode) {
-            case NO_OFFSET     -> OffsetMode.NO_OFFSET;
-            case POSITIVE_ONLY -> OffsetMode.POSITIVE_ONLY;
-            case ANY_OFFSET    -> OffsetMode.ANY_OFFSET;
-        };
-    }
-
-    private static UnavailableRefAction mapUnavailableRefAction(
-            final MarketProperties.Matching.Peg.UnavailableReferenceAction action) {
-        return switch (action) {
-            case ACCEPT_AND_HOLD -> UnavailableRefAction.ACCEPT_AND_HOLD;
-            case REJECT          -> UnavailableRefAction.REJECT;
-        };
-    }
-
-    private static NonContPhaseAction mapNonContPhaseAction(
-            final MarketProperties.Matching.Peg.NonContinuousPhaseAction action) {
-        return switch (action) {
-            case HOLD_DORMANT -> NonContPhaseAction.HOLD_DORMANT;
-            case REJECT       -> NonContPhaseAction.REJECT;
-        };
     }
 }

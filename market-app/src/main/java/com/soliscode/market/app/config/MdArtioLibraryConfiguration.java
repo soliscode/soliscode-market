@@ -14,7 +14,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.marketdata.MarketDataLeaseHolder;
@@ -45,7 +44,7 @@ import uk.co.real_logic.artio.library.SessionExistsHandler;
 /// `MarketDataFIXAcceptor`. This configuration is now the only MD
 /// acceptor path; it activates whenever the F-038 plugin subsystem
 /// (`market.md-fix.enabled=true`) is on. The Artio engine binds to
-/// `market.market-data.port` (sourced via `MarketProperties`, not
+/// `market.market-data.port` (sourced via `MarketDataProperties`, not
 /// `market.artio.market-data.port`) so existing test configurations
 /// don't have to duplicate the port number.
 @Configuration
@@ -73,19 +72,11 @@ public class MdArtioLibraryConfiguration {
     public MdRequestReceiver mdArtioRequestReceiver(
             final MdFixAcceptorBridge bridge,
             final DepthCacheStore depthCacheStore,
-            final MarketProperties properties) {
-        final MarketProperties.MarketData.Incremental inc =
-                properties.marketData() != null
-                        && properties.marketData().incremental() != null
-                ? properties.marketData().incremental()
-                : null;
+            final MarketDataProperties marketData) {
+        final MarketDataProperties.Incremental inc = marketData.incremental();
         final boolean incrementalEnabled = inc != null && inc.enabled();
-        final Integer maxSubsPerSession = properties.marketData() != null
-                ? properties.marketData().maxSubscriptionsPerSession()
-                : null;
-        final Integer maxSymsPerReq = properties.marketData() != null
-                ? properties.marketData().maxSymbolsPerRequest()
-                : null;
+        final Integer maxSubsPerSession = marketData.maxSubscriptionsPerSession();
+        final Integer maxSymsPerReq = marketData.maxSymbolsPerRequest();
         return new MdArtioRequestAdapter(
                 bridge, depthCacheStore,
                 incrementalEnabled, maxSubsPerSession, maxSymsPerReq);

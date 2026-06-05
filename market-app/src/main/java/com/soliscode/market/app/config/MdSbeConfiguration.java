@@ -21,7 +21,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import com.soliscode.market.api.MembershipService;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.DepthCacheSnapshotProvider;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.sbe.AeronChannelBinding;
@@ -354,14 +353,14 @@ public class MdSbeConfiguration {
     /// uses its own adapter instance on a dedicated thread.
     ///
     /// @param store the per-instrument depth cache (required)
-    /// @param props market properties — used to size the flyweight to the
+    /// @param marketData market data properties — used to size the flyweight to the
     ///              configured depth
     /// @return the snapshot provider
     @Bean
     public MdSbeSnapshotProvider depthCacheSnapshotProvider(
             final DepthCacheStore store,
-            final MarketProperties props) {
-        final int depth = props.marketData() != null ? props.marketData().depth() : 10;
+            final MarketDataProperties marketData) {
+        final int depth = marketData.depth() > 0 ? marketData.depth() : 10;
         return new DepthCacheSnapshotProvider(store, depth);
     }
 
@@ -660,7 +659,7 @@ public class MdSbeConfiguration {
     ///
     /// @param plugin     the SBE default plugin (consumes `onSnapshotRefresh`)
     /// @param store      the depth cache (instrument list + snapshot source)
-    /// @param props      market properties — used to size the flyweight
+    /// @param marketData market data properties — used to size the flyweight
     /// @param properties bound SBE configuration (refresh interval)
     /// @return the snapshot refresher
     @Bean(initMethod = "start", destroyMethod = "stop")
@@ -669,9 +668,9 @@ public class MdSbeConfiguration {
     public SnapshotRefresher snapshotRefresher(
             final SbeDefaultPlugin plugin,
             final DepthCacheStore store,
-            final MarketProperties props,
+            final MarketDataProperties marketData,
             final MdSbeProperties properties) {
-        final int depth = props.marketData() != null ? props.marketData().depth() : 10;
+        final int depth = marketData.depth() > 0 ? marketData.depth() : 10;
         final DepthCacheSnapshotProvider refresherProvider =
                 new DepthCacheSnapshotProvider(store, depth);
         final Duration interval = Duration.ofSeconds(

@@ -18,7 +18,6 @@ import org.springframework.context.annotation.Profile;
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
 import com.soliscode.market.api.LeaseManager;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.BookChangeConsumer;
 import com.soliscode.market.marketdata.ChronicleRelayChannel;
 import com.soliscode.market.marketdata.DepthCacheEntry;
@@ -54,14 +53,16 @@ public class MarketDataPrimaryConfiguration {
 
     /// Creates the primary's local `DepthCacheStore`.
     @Bean
-    public DepthCacheStore depthCacheStore(final MarketProperties props) {
-        int instrumentCount = props.instruments() != null
-                ? props.instruments().size() : 0;
+    public DepthCacheStore depthCacheStore(
+            final MarketDataProperties marketData,
+            final InstrumentsProperties instrumentsProps) {
+        int instrumentCount = instrumentsProps.instruments() != null
+                ? instrumentsProps.instruments().size() : 0;
         var store = new DepthCacheStore(instrumentCount);
-        Set<FieldGroup> enabledGroups = resolveFieldGroups(props);
-        int depth = props.marketData() != null ? props.marketData().depth() : 10;
-        if (props.instruments() != null) {
-            for (var instrument : props.instruments()) {
+        Set<FieldGroup> enabledGroups = resolveFieldGroups(marketData);
+        int depth = marketData.depth() > 0 ? marketData.depth() : 10;
+        if (instrumentsProps.instruments() != null) {
+            for (var instrument : instrumentsProps.instruments()) {
                 store.register(instrument.id(),
                         new DepthCacheEntry(depth, instrument.symbol(), enabledGroups));
             }
@@ -78,8 +79,8 @@ public class MarketDataPrimaryConfiguration {
 
     /// Opens the Chronicle Queue as the primary-side writer.
     @Bean(destroyMethod = "close")
-    public RelayChannel relayChannel(final MarketProperties props) {
-        var channel = requireChronicleSettings(props);
+    public RelayChannel relayChannel(final MarketDataProperties marketData) {
+        var channel = requireChronicleSettings(marketData);
         int maxBodyBytes = 4096;
         return new ChronicleRelayChannel(Path.of(channel.path()),
                 LegacyRollCycles.valueOf(channel.rollCycle()),
@@ -100,14 +101,11 @@ public class MarketDataPrimaryConfiguration {
             final DepthCacheStore depthCacheStore,
             final RelayPublisher relayPublisher,
             final MarketDataLeaseHolder leaseHolder,
-            final MarketProperties props) {
+            final MarketDataProperties marketData) {
         final MatchingEventBroker broker = new MatchingEventBroker();
         broker.register(new DepthCacheUpdater(depthCacheStore));
-        int maxDepth = props.marketData() != null ? props.marketData().depth() : 10;
-        MarketProperties.MarketData.Incremental inc =
-                props.marketData() != null
-                        && props.marketData().incremental() != null
-                ? props.marketData().incremental() : null;
+        int maxDepth = marketData.depth() > 0 ? marketData.depth() : 10;
+        MarketDataProperties.Incremental inc = marketData.incremental();
         int maxDeltaEntries = inc != null && inc.maxDeltaEntries() > 0
                 ? inc.maxDeltaEntries() : 32;
         broker.register(new RelayMatchingEventPublisher(
@@ -179,17 +177,16 @@ public class MarketDataPrimaryConfiguration {
     // helpers
     // ------------------------------------------------------------------
 
-    private static MarketProperties.MarketData.RelayChannel.Chronicle
-            requireChronicleSettings(final MarketProperties props) {
-        MarketProperties.MarketData md = props.marketData();
-        if (md == null || md.relayChannel() == null
+    private static MarketDataProperties.RelayChannel.Chronicle
+            requireChronicleSettings(final MarketDataProperties md) {
+        if (md.relayChannel() == null
                 || md.relayChannel().chronicle() == null) {
             throw new IllegalStateException(
                     "topology-b-primary requires market.market-data.relay-channel."
                             + "chronicle.{path,rollCycle,sourceId}");
         }
         if (md.relayChannel().mode()
-                != MarketProperties.MarketData.RelayChannel.Mode.CHRONICLE) {
+                != MarketDataProperties.RelayChannel.Mode.CHRONICLE) {
             throw new IllegalStateException(
                     "topology-b-primary requires relay-channel.mode=CHRONICLE; got "
                             + md.relayChannel().mode());
@@ -197,12 +194,12 @@ public class MarketDataPrimaryConfiguration {
         return md.relayChannel().chronicle();
     }
 
-    private static Set<FieldGroup> resolveFieldGroups(final MarketProperties props) {
-        if (props.marketData() == null || props.marketData().fields() == null
-                || props.marketData().fields().isEmpty()) {
+    private static Set<FieldGroup> resolveFieldGroups(final MarketDataProperties marketData) {
+        if (marketData.fields() == null
+                || marketData.fields().isEmpty()) {
             return EnumSet.of(FieldGroup.DEPTH);
         }
-        Set<FieldGroup> groups = EnumSet.copyOf(props.marketData().fields());
+        Set<FieldGroup> groups = EnumSet.copyOf(marketData.fields());
         groups.add(FieldGroup.DEPTH);
         return groups;
     }

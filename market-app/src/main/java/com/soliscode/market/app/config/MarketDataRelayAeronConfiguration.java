@@ -13,7 +13,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.LeaseManager;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.AeronRelayChannel;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.DepthCacheUpdater;
@@ -45,11 +44,11 @@ public class MarketDataRelayAeronConfiguration {
 
     /// Connects to the Aeron MediaDriver.
     ///
-    /// @param props market properties
+    /// @param marketData market data properties
     /// @return connected Aeron client
     @Bean(destroyMethod = "close")
-    public Aeron aeronClient(final MarketProperties props) {
-        MarketProperties.MarketData.RelayChannel.Aeron cfg = requireAeronSettings(props);
+    public Aeron aeronClient(final MarketDataProperties marketData) {
+        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
         Aeron.Context ctx = new Aeron.Context();
         String dir = cfg.mediaDriverDir();
         if (dir != null && !dir.isEmpty()) {
@@ -73,11 +72,11 @@ public class MarketDataRelayAeronConfiguration {
     /// Opens an Aeron `Subscription` for the relay-side read path.
     ///
     /// @param aeronClient Aeron client
-    /// @param props market properties
+    /// @param marketData market data properties
     /// @return relay-side relay channel
     @Bean(destroyMethod = "close")
-    public RelayChannel relayChannel(final Aeron aeronClient, final MarketProperties props) {
-        MarketProperties.MarketData.RelayChannel.Aeron cfg = requireAeronSettings(props);
+    public RelayChannel relayChannel(final Aeron aeronClient, final MarketDataProperties marketData) {
+        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
         if (cfg.archive() != null) {
             // AeronArchiveReplay owns the subscription; a real (unpolled)
             // subscription here would accumulate back-pressure on the primary.
@@ -104,11 +103,11 @@ public class MarketDataRelayAeronConfiguration {
 
     /// Archive replay completion flag.
     ///
-    /// @param props market properties
+    /// @param marketData market data properties
     /// @return archive replay completion flag
     @Bean("archiveReplayComplete")
-    public AtomicBoolean archiveReplayComplete(final MarketProperties props) {
-        MarketProperties.MarketData.RelayChannel.Aeron cfg = requireAeronSettings(props);
+    public AtomicBoolean archiveReplayComplete(final MarketDataProperties marketData) {
+        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
         return new AtomicBoolean(cfg.archive() == null);
     }
 
@@ -156,7 +155,7 @@ public class MarketDataRelayAeronConfiguration {
     /// @param channel relay channel (no-op placeholder when archive is used)
     /// @param consumer matching-event consumer
     /// @param aeronClient Aeron client
-    /// @param props market properties
+    /// @param marketData market data properties
     /// @param archiveReplayComplete flag set to true once replay merges to live
     /// @param relayReady flag set to true once the relay is ready to serve clients
     /// @return the running poll driver
@@ -165,10 +164,10 @@ public class MarketDataRelayAeronConfiguration {
             final RelayChannel channel,
             final RelayMatchingEventConsumer consumer,
             final Aeron aeronClient,
-            final MarketProperties props,
+            final MarketDataProperties marketData,
             final @Qualifier("archiveReplayComplete") AtomicBoolean archiveReplayComplete,
             final @Qualifier("relayReady") AtomicBoolean relayReady) {
-        MarketProperties.MarketData.RelayChannel.Aeron cfg = requireAeronSettings(props);
+        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
         if (cfg.archive() != null) {
             var arc = cfg.archive();
             AeronArchiveReplay replay = new AeronArchiveReplay(
@@ -192,17 +191,16 @@ public class MarketDataRelayAeronConfiguration {
     // helpers
     // ------------------------------------------------------------------
 
-    private static MarketProperties.MarketData.RelayChannel.Aeron
-            requireAeronSettings(final MarketProperties props) {
-        MarketProperties.MarketData md = props.marketData();
-        if (md == null || md.relayChannel() == null
+    private static MarketDataProperties.RelayChannel.Aeron
+            requireAeronSettings(final MarketDataProperties md) {
+        if (md.relayChannel() == null
                 || md.relayChannel().aeron() == null) {
             throw new IllegalStateException(
                     "topology-c-relay requires market.market-data.relay-channel."
                             + "aeron.{channel,stream-id}");
         }
         if (md.relayChannel().mode()
-                != MarketProperties.MarketData.RelayChannel.Mode.AERON) {
+                != MarketDataProperties.RelayChannel.Mode.AERON) {
             throw new IllegalStateException(
                     "topology-c-relay requires relay-channel.mode=AERON; got "
                             + md.relayChannel().mode());

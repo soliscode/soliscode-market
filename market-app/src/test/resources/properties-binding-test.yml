@@ -1,0 +1,18 @@
+# T-0145 — fixture for PropertiesBindingTest. Exercises YAML-sourced
+# nested blocks on the matching and session roots; the test adds CLI
+# (command-line argument) overrides on top to reproduce the historic
+# mixed-source binding fragility (see feedback_record_constructor_binding.md).
+market:
+  matching:
+    order-state-pool-size: 2048
+    auction:
+      entry-policy: STAGED
+      new-order-freeze-millis: 250
+      pending-queue-capacity: 512
+  sessions:
+    acceptor-comp-id: BINDTEST
+    min-heartbeat-interval: 15
+  session:
+    store-type: MEMORY
+    exec-inst:
+      cancel-replace-policy: REJECT_ON_CHANGE

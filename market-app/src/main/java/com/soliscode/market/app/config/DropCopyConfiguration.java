@@ -5,7 +5,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.ArtioTradeCaptureReportBuilder;
 import com.soliscode.market.session.DropCopyConsumerThread;
 import com.soliscode.market.session.DropCopyDispatcher;
@@ -47,9 +46,9 @@ public class DropCopyConfiguration {
 
     /// Creates the drop copy event dispatcher.
     @Bean
-    public DropCopyDispatcher dropCopyDispatcher(final MarketProperties props) {
-        int queueCapacity = props.dropCopy() != null && props.dropCopy().queueSize() > 0
-                ? props.dropCopy().queueSize()
+    public DropCopyDispatcher dropCopyDispatcher(final DropCopyProperties dropCopy) {
+        int queueCapacity = dropCopy.queueSize() > 0
+                ? dropCopy.queueSize()
                 : 4096;
         return new DropCopyDispatcher(queueCapacity);
     }

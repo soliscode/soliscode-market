@@ -26,7 +26,6 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.FieldGroup;
 import com.soliscode.market.matching.BookChangedBuffer;
 import com.soliscode.market.matching.BookDeltaBufferPool;
@@ -78,10 +77,8 @@ public class TopologyBCConfiguration {
     /// @return matching codec
     @Bean
     public Codec<MatchingCommand, MatchingEvent> codec(
-            final MarketProperties props) {
-        if (props.codec() != null
-                && props.codec().type()
-                == MarketProperties.CodecConfig.CodecType.TEXT) {
+            final CodecProperties codec) {
+        if (codec.type() == CodecProperties.CodecType.TEXT) {
             log.info("Using TextCodec for Topology B/C");
             return new TextCodec();
         }
@@ -99,9 +96,8 @@ public class TopologyBCConfiguration {
     @Bean
     @Primary
     public Transport<MatchingCommand, MatchingEvent> matchingTransport(
-            final MarketProperties props) {
-        int capacity = props.transport() != null
-                ? props.transport().inboundQueueCapacity() : 4096;
+            final TransportProperties transport) {
+        int capacity = transport.inboundQueueCapacity();
         return new InProcessTransport<>(
                 capacity, InProcessTransport.QueueMode.MPSC);
     }
@@ -124,9 +120,8 @@ public class TopologyBCConfiguration {
     /// @return BookChanged event queue
     @Bean
     public SpscArrayQueue<BookChangedBuffer> bookChangedQueue(
-            final MarketProperties props) {
-        int capacity = props.transport() != null
-                ? props.transport().outboundQueueCapacity() : 4096;
+            final TransportProperties transport) {
+        int capacity = transport.outboundQueueCapacity();
         return new SpscArrayQueue<>(capacity);
     }
 
@@ -137,9 +132,8 @@ public class TopologyBCConfiguration {
     /// @return BookDelta event queue
     @Bean
     public SpscArrayQueue<MutableBookDelta> bookDeltaQueue(
-            final MarketProperties props) {
-        int capacity = props.transport() != null
-                ? props.transport().outboundQueueCapacity() : 4096;
+            final TransportProperties transport) {
+        int capacity = transport.outboundQueueCapacity();
         return new SpscArrayQueue<>(capacity);
     }
 
@@ -148,14 +142,13 @@ public class TopologyBCConfiguration {
     /// @param props market properties
     /// @return BookDelta buffer pool
     @Bean
-    public BookDeltaBufferPool bookDeltaBufferPool(final MarketProperties props) {
-        MarketProperties.MarketData md = props.marketData();
-        int poolSize = md != null && md.poolSize() > 0 ? md.poolSize() : 256;
-        MarketProperties.MarketData.Incremental inc =
-                md != null && md.incremental() != null
+    public BookDeltaBufferPool bookDeltaBufferPool(final MarketDataProperties md) {
+        int poolSize = md.poolSize() > 0 ? md.poolSize() : 256;
+        MarketDataProperties.Incremental inc =
+                md.incremental() != null
                     ? md.incremental()
-                    : MarketProperties.MarketData.Incremental.disabled();
-        boolean orderCountEnabled = md != null && md.fields() != null
+                    : MarketDataProperties.Incremental.disabled();
+        boolean orderCountEnabled = md.fields() != null
                 && md.fields().contains(FieldGroup.ORDER_COUNT);
         return new BookDeltaBufferPool(poolSize, inc.maxDeltaEntries(),
                 orderCountEnabled);
@@ -167,9 +160,8 @@ public class TopologyBCConfiguration {
     /// @return audit event queue
     @Bean
     public SpscArrayQueue<MatchingEvent> auditQueue(
-            final MarketProperties props) {
-        int capacity = props.transport() != null
-                ? props.transport().outboundQueueCapacity() : 4096;
+            final TransportProperties transport) {
+        int capacity = transport.outboundQueueCapacity();
         return new SpscArrayQueue<>(capacity);
     }
 
@@ -182,9 +174,8 @@ public class TopologyBCConfiguration {
     @ConditionalOnProperty(
             name = "market.rfq.enabled", havingValue = "true")
     public Transport<RfqCommand, RfqEvent> rfqTransport(
-            final MarketProperties props) {
-        int capacity = props.transport() != null
-                ? props.transport().inboundQueueCapacity() : 4096;
+            final TransportProperties transport) {
+        int capacity = transport.inboundQueueCapacity();
         return new InProcessTransport<>(
                 capacity, InProcessTransport.QueueMode.MPSC);
     }
@@ -238,8 +229,8 @@ public class TopologyBCConfiguration {
             name = "market.persistence.enabled",
             havingValue = "true")
     public EventLogTailerSupplier eventLogTailerSupplier(
-            final MarketProperties props) {
-        String eventLogPath = props.persistence().eventLogPath();
+            final PersistenceProperties persistence) {
+        String eventLogPath = persistence.eventLogPath();
         return position -> {
             ChronicleQueue queue = ChronicleQueue.singleBuilder(
                             Path.of(eventLogPath))
@@ -267,8 +258,8 @@ public class TopologyBCConfiguration {
             name = "market.persistence.enabled",
             havingValue = "true")
     public EventLogRelayServer eventLogRelayServer(
-            final MarketProperties props) {
-        String eventLogPath = props.persistence().eventLogPath();
+            final PersistenceProperties persistence) {
+        String eventLogPath = persistence.eventLogPath();
         ChronicleQueue relayQueue = ChronicleQueue.singleBuilder(
                         Path.of(eventLogPath))
                 .rollCycle(LegacyRollCycles.DAILY)

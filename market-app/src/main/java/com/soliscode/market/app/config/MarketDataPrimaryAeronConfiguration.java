@@ -16,7 +16,6 @@ import org.springframework.context.annotation.Profile;
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
 import com.soliscode.market.api.LeaseManager;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.AeronRelayChannel;
 import com.soliscode.market.marketdata.BookChangeConsumer;
 import com.soliscode.market.marketdata.DepthCacheEntry;
@@ -47,8 +46,8 @@ public class MarketDataPrimaryAeronConfiguration {
 
     /// Connects to the Aeron MediaDriver.
     @Bean(destroyMethod = "close")
-    public Aeron aeronClient(final MarketProperties props) {
-        MarketProperties.MarketData.RelayChannel.Aeron cfg = requireAeronSettings(props);
+    public Aeron aeronClient(final MarketDataProperties marketData) {
+        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
         Aeron.Context ctx = new Aeron.Context();
         String dir = cfg.mediaDriverDir();
         if (dir != null && !dir.isEmpty()) {
@@ -62,8 +61,8 @@ public class MarketDataPrimaryAeronConfiguration {
 
     /// Opens an `ExclusivePublication` on the Aeron channel.
     @Bean(destroyMethod = "close")
-    public RelayChannel relayChannel(final Aeron aeronClient, final MarketProperties props) {
-        MarketProperties.MarketData.RelayChannel.Aeron cfg = requireAeronSettings(props);
+    public RelayChannel relayChannel(final Aeron aeronClient, final MarketDataProperties marketData) {
+        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
         return AeronRelayChannel.forPrimary(aeronClient,
                 cfg.channel(), cfg.streamId(), 4096);
     }
@@ -77,14 +76,16 @@ public class MarketDataPrimaryAeronConfiguration {
 
     /// Creates the primary's local `DepthCacheStore`.
     @Bean
-    public DepthCacheStore depthCacheStore(final MarketProperties props) {
-        int instrumentCount = props.instruments() != null
-                ? props.instruments().size() : 0;
+    public DepthCacheStore depthCacheStore(
+            final MarketDataProperties marketData,
+            final InstrumentsProperties instrumentsProps) {
+        int instrumentCount = instrumentsProps.instruments() != null
+                ? instrumentsProps.instruments().size() : 0;
         var store = new DepthCacheStore(instrumentCount);
-        Set<FieldGroup> enabledGroups = resolveFieldGroups(props);
-        int depth = props.marketData() != null ? props.marketData().depth() : 10;
-        if (props.instruments() != null) {
-            for (var instrument : props.instruments()) {
+        Set<FieldGroup> enabledGroups = resolveFieldGroups(marketData);
+        int depth = marketData.depth() > 0 ? marketData.depth() : 10;
+        if (instrumentsProps.instruments() != null) {
+            for (var instrument : instrumentsProps.instruments()) {
                 store.register(instrument.id(),
                         new DepthCacheEntry(depth, instrument.symbol(), enabledGroups));
             }
@@ -104,14 +105,11 @@ public class MarketDataPrimaryAeronConfiguration {
             final DepthCacheStore depthCacheStore,
             final RelayPublisher relayPublisher,
             final MarketDataLeaseHolder leaseHolder,
-            final MarketProperties props) {
+            final MarketDataProperties marketData) {
         final MatchingEventBroker broker = new MatchingEventBroker();
         broker.register(new DepthCacheUpdater(depthCacheStore));
-        int maxDepth = props.marketData() != null ? props.marketData().depth() : 10;
-        MarketProperties.MarketData.Incremental inc =
-                props.marketData() != null
-                        && props.marketData().incremental() != null
-                ? props.marketData().incremental() : null;
+        int maxDepth = marketData.depth() > 0 ? marketData.depth() : 10;
+        MarketDataProperties.Incremental inc = marketData.incremental();
         int maxDeltaEntries = inc != null && inc.maxDeltaEntries() > 0
                 ? inc.maxDeltaEntries() : 32;
         broker.register(new RelayMatchingEventPublisher(
@@ -183,8 +181,8 @@ public class MarketDataPrimaryAeronConfiguration {
     @Bean
     @Nullable
     public AeronArchiveRecorder archiveRecorder(final Aeron aeronClient,
-                                                final MarketProperties props) {
-        MarketProperties.MarketData.RelayChannel.Aeron cfg = requireAeronSettings(props);
+                                                final MarketDataProperties marketData) {
+        MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
         if (cfg.archive() == null) {
             return null;
         }
@@ -202,17 +200,16 @@ public class MarketDataPrimaryAeronConfiguration {
     // helpers
     // ------------------------------------------------------------------
 
-    private static MarketProperties.MarketData.RelayChannel.Aeron
-            requireAeronSettings(final MarketProperties props) {
-        MarketProperties.MarketData md = props.marketData();
-        if (md == null || md.relayChannel() == null
+    private static MarketDataProperties.RelayChannel.Aeron
+            requireAeronSettings(final MarketDataProperties md) {
+        if (md.relayChannel() == null
                 || md.relayChannel().aeron() == null) {
             throw new IllegalStateException(
                     "topology-c-primary requires market.market-data.relay-channel."
                             + "aeron.{channel,stream-id}");
         }
         if (md.relayChannel().mode()
-                != MarketProperties.MarketData.RelayChannel.Mode.AERON) {
+                != MarketDataProperties.RelayChannel.Mode.AERON) {
             throw new IllegalStateException(
                     "topology-c-primary requires relay-channel.mode=AERON; got "
                             + md.relayChannel().mode());
@@ -220,12 +217,12 @@ public class MarketDataPrimaryAeronConfiguration {
         return md.relayChannel().aeron();
     }
 
-    private static Set<FieldGroup> resolveFieldGroups(final MarketProperties props) {
-        if (props.marketData() == null || props.marketData().fields() == null
-                || props.marketData().fields().isEmpty()) {
+    private static Set<FieldGroup> resolveFieldGroups(final MarketDataProperties marketData) {
+        if (marketData.fields() == null
+                || marketData.fields().isEmpty()) {
             return EnumSet.of(FieldGroup.DEPTH);
         }
-        Set<FieldGroup> groups = EnumSet.copyOf(props.marketData().fields());
+        Set<FieldGroup> groups = EnumSet.copyOf(marketData.fields());
         groups.add(FieldGroup.DEPTH);
         return groups;
     }

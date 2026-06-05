@@ -27,7 +27,6 @@ import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.matching.AuctionUncrossDeadlineCalculator;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.OrderContextStore;
@@ -81,7 +80,7 @@ public class TradingScheduler {
     /// `market.instruments[*].schedule`, falling back to
     /// `Schedule.equityDefaults()` per instrument). Empty for the
     /// pre-Feature-035 constructor.
-    private final Map<Integer, MarketProperties.InstrumentConfig.Schedule> schedules;
+    private final Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules;
 
     /// F-035 / TD-22 — wall-clock source. `Clock.systemUTC()` (or
     /// equivalent) in production, `Clock.fixed(...)` /
@@ -165,7 +164,7 @@ public class TradingScheduler {
             final List<Integer> allInstrumentIdsArg,
             final OrderContextStore orderContextStoreArg,
             final DailyVolumeStore dailyVolumeStoreArg,
-            final Map<Integer, MarketProperties.InstrumentConfig.Schedule> schedulesArg,
+            final Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedulesArg,
             final ZoneId zoneIdArg,
             final Clock clockArg) {
         this(matchingTransportArg, sessionTradingStateCacheArg, allInstrumentIdsArg,
@@ -184,7 +183,7 @@ public class TradingScheduler {
             final List<Integer> allInstrumentIdsArg,
             final OrderContextStore orderContextStoreArg,
             final DailyVolumeStore dailyVolumeStoreArg,
-            final Map<Integer, MarketProperties.InstrumentConfig.Schedule> schedulesArg,
+            final Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedulesArg,
             final ZoneId zoneIdArg,
             final Clock clockArg,
             final @Nullable AdminBroadcastChannel
@@ -203,9 +202,9 @@ public class TradingScheduler {
 
     /// Returns the resolved per-instrument schedule for the given
     /// instrument, or `equityDefaults()` when not configured.
-    public MarketProperties.InstrumentConfig.Schedule scheduleFor(final int instrumentId) {
-        MarketProperties.InstrumentConfig.Schedule s = schedules.get(instrumentId);
-        return s != null ? s : MarketProperties.InstrumentConfig.Schedule.equityDefaults();
+    public InstrumentsProperties.InstrumentConfig.Schedule scheduleFor(final int instrumentId) {
+        InstrumentsProperties.InstrumentConfig.Schedule s = schedules.get(instrumentId);
+        return s != null ? s : InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults();
     }
 
     /// Returns the venue zone the scheduler is bound to. Test-only.
@@ -274,7 +273,7 @@ public class TradingScheduler {
     /// the executor. Each task fires the corresponding transition and
     /// then re-arms itself for the next occurrence.
     private void scheduleAllBoundariesFor(final int instrumentId) {
-        MarketProperties.InstrumentConfig.Schedule s = scheduleFor(instrumentId);
+        InstrumentsProperties.InstrumentConfig.Schedule s = scheduleFor(instrumentId);
         // Open continuous trading
         scheduleBoundary(instrumentId, s.openTime(),
                 () -> transition(instrumentId, TradingState.CONTINUOUS,

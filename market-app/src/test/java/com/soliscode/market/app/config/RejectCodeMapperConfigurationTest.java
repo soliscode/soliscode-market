@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.RejectCause;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.RejectCodeMapper;
 import com.soliscode.market.session.RejectCodePreset;
 
@@ -35,7 +34,7 @@ class RejectCodeMapperConfigurationTest {
     @Test
     void presetWithoutOverrides_appliesPresetTable() {
         RejectCodeMapper mapper = SessionConfiguration.buildRejectCodeMapper(
-                new MarketProperties.SessionStore.RejectCodes(
+                new SessionStoreProperties.RejectCodes(
                         RejectCodePreset.NYSE_STYLE, (java.util.Map<RejectCause, Integer>) null));
         assertThat(mapper.ordRejReason(RejectCause.WRONG_TRADING_PHASE)).isEqualTo(8);
         assertThat(mapper.ordRejReason(RejectCause.AUCTION_FREEZE)).isEqualTo(8);
@@ -45,7 +44,7 @@ class RejectCodeMapperConfigurationTest {
     @Test
     void overridesWithoutPreset_appliesFixSpecPlusOverrides() {
         RejectCodeMapper mapper = SessionConfiguration.buildRejectCodeMapper(
-                new MarketProperties.SessionStore.RejectCodes(
+                new SessionStoreProperties.RejectCodes(
                         (RejectCodePreset) null,
                         Map.of(RejectCause.UNKNOWN_SYMBOL, 99)));
         // FIX-spec default for UNKNOWN_SYMBOL is 1; override flips to 99.
@@ -57,7 +56,7 @@ class RejectCodeMapperConfigurationTest {
     @Test
     void presetAndOverrides_overridesWin() {
         RejectCodeMapper mapper = SessionConfiguration.buildRejectCodeMapper(
-                new MarketProperties.SessionStore.RejectCodes(
+                new SessionStoreProperties.RejectCodes(
                         RejectCodePreset.NYSE_STYLE,
                         Map.of(RejectCause.AUCTION_FREEZE, 99)));
         // NYSE preset says AUCTION_FREEZE = 8; operator override forces 99.
@@ -69,7 +68,7 @@ class RejectCodeMapperConfigurationTest {
     @Test
     void emptyRejectCodesBlock_yieldsFixSpecDefaults() {
         RejectCodeMapper mapper = SessionConfiguration.buildRejectCodeMapper(
-                new MarketProperties.SessionStore.RejectCodes(
+                new SessionStoreProperties.RejectCodes(
                         (RejectCodePreset) null, (java.util.Map<RejectCause, Integer>) null));
         assertThat(mapper.ordRejReason(RejectCause.WRONG_TRADING_PHASE)).isEqualTo(4);
     }
@@ -77,7 +76,7 @@ class RejectCodeMapperConfigurationTest {
     @Test
     void cmePreset_picksUpExecInstOverride() {
         RejectCodeMapper mapper = SessionConfiguration.buildRejectCodeMapper(
-                new MarketProperties.SessionStore.RejectCodes(
+                new SessionStoreProperties.RejectCodes(
                         RejectCodePreset.CME_STYLE, (java.util.Map<RejectCause, Integer>) null));
         assertThat(mapper.ordRejReason(RejectCause.UNSUPPORTED_EXEC_INST)).isEqualTo(99);
     }

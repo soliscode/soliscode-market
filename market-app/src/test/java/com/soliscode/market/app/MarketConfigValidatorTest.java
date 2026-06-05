@@ -7,14 +7,32 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.features.MarketFeatureSet;
-import com.soliscode.market.app.config.FeatureCatalogConfiguration;
+import com.soliscode.market.app.config.AdminProperties;
+import com.soliscode.market.app.config.CodecProperties;
+import com.soliscode.market.app.config.ConfigSourceProperties;
+import com.soliscode.market.app.config.DropCopyProperties;
 import com.soliscode.market.app.config.FeatureSetValidator;
+import com.soliscode.market.app.config.InstrumentGroupsProperties;
+import com.soliscode.market.app.config.InstrumentsProperties;
+import com.soliscode.market.app.config.LeaseProperties;
+import com.soliscode.market.app.config.MarketDataProperties;
+import com.soliscode.market.app.config.MatchingProperties;
+import com.soliscode.market.app.config.PersistenceProperties;
+import com.soliscode.market.app.config.PreTradeProperties;
+import com.soliscode.market.app.config.QuiescenceProperties;
+import com.soliscode.market.app.config.RfqProperties;
+import com.soliscode.market.app.config.SessionStoreProperties;
+import com.soliscode.market.app.config.SessionsProperties;
+import com.soliscode.market.app.config.TopologyProperties;
+import com.soliscode.market.app.config.TransportProperties;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// Unit tests for MarketConfigValidator validation rules.
-/// Tests use MarketProperties directly (no Spring context needed).
+/// Tests construct the per-subsystem properties records directly
+/// (no Spring context needed) — T-0145 replacement for the old
+/// monolithic `MarketProperties` fixtures.
 @Tag("unit")
 class MarketConfigValidatorTest {
 
@@ -23,104 +41,138 @@ class MarketConfigValidatorTest {
     /// -------------------------------------------------------------------------
 
     @SuppressWarnings("NullAway")
-    private static MarketProperties.TransportConfig inProcess() {
-        return new MarketProperties.TransportConfig(
-                MarketProperties.TransportConfig.TransportType.IN_PROCESS,
+    private static TransportProperties inProcess() {
+        return new TransportProperties(
+                TransportProperties.TransportType.IN_PROCESS,
                 null, 0, null, 0, 4096, 4096);
     }
 
     @SuppressWarnings("NullAway")
-    private static MarketProperties.Persistence noPersistence() {
-        return new MarketProperties.Persistence(false, 0, null, null, null);
+    private static TransportProperties socketTransport() {
+        return new TransportProperties(
+                TransportProperties.TransportType.SOCKET,
+                "localhost", 7001, "localhost", 7002, 4096, 4096);
     }
 
     @SuppressWarnings("NullAway")
-    private static MarketProperties.Lease validLease() {
-        return new MarketProperties.Lease(
-                MarketProperties.Lease.LeaseType.IN_MEMORY,
+    private static PersistenceProperties noPersistence() {
+        return new PersistenceProperties(false, 0, null, null, null);
+    }
+
+    private static PersistenceProperties validPersistence() {
+        return new PersistenceProperties(
+                true, 60, "/tmp/cmd", "/tmp/evt", "/tmp/snap");
+    }
+
+    @SuppressWarnings("NullAway")
+    private static LeaseProperties validLease() {
+        return new LeaseProperties(
+                LeaseProperties.LeaseType.IN_MEMORY,
                 30, 5, null);
     }
 
-    @SuppressWarnings("NullAway")
-    private static MarketProperties.Matching validMatching() {
-        return new MarketProperties.Matching(
-                1,
-                MarketProperties.Matching.CancelReplacePriority.RESET_ON_ANY_CHANGE,
-                MarketProperties.Matching.SelfMatchPrevention.NONE,
-                MarketProperties.Matching.MarketOrderNoLiquidity.CANCEL,
-                MarketProperties.Matching.MarketOrderPriceProtection.NONE,
-                null,
-                1000,
-                MarketProperties.Matching.PoolExhaustionPolicy.REJECT,
-                100,
-                MarketProperties.Matching.StopTriggerMode.DEFERRED,
-                10,
-                5,
-                10,
-                null, null);
+    private static LeaseProperties etcdLease() {
+        return new LeaseProperties(
+                LeaseProperties.LeaseType.ETCD,
+                30, 5,
+                new LeaseProperties.EtcdConfig(List.of("localhost:2379")));
     }
 
     @SuppressWarnings("NullAway")
-    private static MarketProperties.MarketData validMarketData() {
-        return new MarketProperties.MarketData(
+    private static MatchingProperties validMatching() {
+        return MarketPropertiesStubs.defaultMatching();
+    }
+
+    @SuppressWarnings("NullAway")
+    private static MatchingProperties matching(
+            final @Nullable Integer threadCount,
+            final @Nullable Integer orderStatePoolSize,
+            final @Nullable Integer maxPriceLevels,
+            final int stopTriggerBatchSize,
+            final MatchingProperties.@Nullable MarketOrderCollar collar,
+            final MatchingProperties.MarketOrderPriceProtection protection) {
+        return new MatchingProperties(
+                threadCount,
+                MatchingProperties.CancelReplacePriority.RESET_ON_ANY_CHANGE,
+                MatchingProperties.SelfMatchPrevention.NONE,
+                MatchingProperties.MarketOrderNoLiquidity.CANCEL,
+                protection,
+                collar,
+                orderStatePoolSize,
+                MatchingProperties.PoolExhaustionPolicy.REJECT,
+                maxPriceLevels,
+                null,
+                MatchingProperties.StopTriggerMode.DEFERRED,
+                stopTriggerBatchSize,
+                5, 10, null, null, null, null, null, null, null);
+    }
+
+    @SuppressWarnings("NullAway")
+    private static MarketDataProperties validMarketData() {
+        return new MarketDataProperties(
                 0, 5, 1, 256, 4096, List.of(), 256, null);
     }
 
+    /// Mutable per-subsystem fixture; defaults form a valid Topology A
+    /// configuration. Tests override individual roots before validating.
     @SuppressWarnings("NullAway")
-    private static MarketProperties topologyA() {
-        return new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS,
-                null,
-                validMatching(),
-                null,
-                validMarketData(),
-                null,
-                inProcess(),
-                null,
-                null,
-                noPersistence(),
-                null,
-                null,
-                null,
-                validLease(),
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null, null, null, null, null, null);
+    private static final class Cfg {
+        private @Nullable MarketTopology topology = MarketTopology.SINGLE_PROCESS;
+        private TransportProperties transport = inProcess();
+        private CodecProperties codec = new CodecProperties(null);
+        private MatchingProperties matching = validMatching();
+        private MarketDataProperties marketData = validMarketData();
+        private PreTradeProperties preTrade = new PreTradeProperties(0, null, null);
+        private SessionStoreProperties sessionStore =
+                new SessionStoreProperties(null, null, null, null);
+        private SessionsProperties sessions = new SessionsProperties(
+                null, null, null, 0, 0, 0, 0, null, null);
+        private PersistenceProperties persistence = noPersistence();
+        private ConfigSourceProperties configSource = new ConfigSourceProperties(null, null);
+        private LeaseProperties lease = validLease();
+        private InstrumentsProperties instruments = new InstrumentsProperties(null);
+        private RfqProperties rfq = new RfqProperties(
+                false, 0, 0, null, null, null, null, null, 0, false);
+        private AdminProperties admin = new AdminProperties(
+                false, null, null, null, 0, null);
+        private DropCopyProperties dropCopy = new DropCopyProperties(false, 0, 0, null);
+        private QuiescenceProperties quiescence = new QuiescenceProperties(0, 0, 0);
+        private InstrumentGroupsProperties instrumentGroups =
+                new InstrumentGroupsProperties(null, null, null);
+
+        /// Switches the fixture to a valid Topology B shape (socket
+        /// transport, etcd lease, persistence enabled, quiescence set).
+        private Cfg topologyB() {
+            topology = MarketTopology.MULTI_PROCESS_LOCAL;
+            transport = socketTransport();
+            lease = etcdLease();
+            persistence = validPersistence();
+            quiescence = new QuiescenceProperties(5, 0, 0);
+            return this;
+        }
+
+        private MarketConfigValidator validator() {
+            return new MarketConfigValidator(
+                    new TopologyProperties(topology),
+                    transport, codec, matching, marketData, preTrade,
+                    sessionStore, sessions, persistence, configSource,
+                    lease, instruments, rfq, admin, dropCopy, quiescence,
+                    instrumentGroups,
+                    new com.soliscode.market.api.InMemorySystemConfigService(),
+                    MarketFeatureSet.empty(), new FeatureSetValidator(),
+                    /* environment */ null);
+        }
     }
 
-    private void assertValidates(final MarketProperties props) {
-        MarketConfigValidator validator = new MarketConfigValidator(
-                props, newInMemoryConfigService(),
-                resolveFeatureSet(props), new FeatureSetValidator(),
-                /* environment */ null);
-        assertThatCode(validator::afterSingletonsInstantiated).doesNotThrowAnyException();
+    private void assertValidates(final Cfg cfg) {
+        assertThatCode(cfg.validator()::afterSingletonsInstantiated)
+                .doesNotThrowAnyException();
     }
 
-    private void assertFails(final MarketProperties props, final String messageFragment) {
-        MarketConfigValidator validator = new MarketConfigValidator(
-                props, newInMemoryConfigService(),
-                resolveFeatureSet(props), new FeatureSetValidator(),
-                /* environment */ null);
-        assertThatThrownBy(validator::afterSingletonsInstantiated)
+    private void assertFails(final Cfg cfg, final String messageFragment) {
+        assertThatThrownBy(cfg.validator()::afterSingletonsInstantiated)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining(messageFragment);
-    }
-
-    private static com.soliscode.market.api.SystemConfigService newInMemoryConfigService() {
-        return new com.soliscode.market.api.InMemorySystemConfigService();
-    }
-
-    /// Builds the resolved venue feature catalog from the props block,
-    /// or [MarketFeatureSet#empty] when `props.features()` is null.
-    /// Mirrors what `FeatureCatalogConfiguration#marketFeatureSet` does
-    /// in production wiring, so the validator under test sees the same
-    /// resolved set it would see in a real Spring context.
-    private static MarketFeatureSet resolveFeatureSet(final MarketProperties props) {
-        return new FeatureCatalogConfiguration().marketFeatureSet(props);
     }
 
     /// -------------------------------------------------------------------------
@@ -129,144 +181,86 @@ class MarketConfigValidatorTest {
 
     @Test
     void should_pass_when_topologyA_withInProcessTransport() {
-        assertValidates(topologyA());
+        assertValidates(new Cfg());
     }
 
     @Test
     void should_fail_when_topologyA_withSocketTransport() {
-        var transport = new MarketProperties.TransportConfig(
-                MarketProperties.TransportConfig.TransportType.SOCKET,
-                null, 0, null, 0, 4096, 4096);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, transport, null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "Topology A requires transport.type=IN_PROCESS");
+        Cfg cfg = new Cfg();
+        cfg.transport = socketTransport();
+        assertFails(cfg, "Topology A requires transport.type=IN_PROCESS");
     }
 
     @Test
     void should_fail_when_topologyA_withPersistenceEnabled() {
-        var persistence = new MarketProperties.Persistence(
-                true, 60, "/tmp/cmd", "/tmp/evt", "/tmp/snap");
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, persistence,
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "Persistence is not supported in Topology A");
+        Cfg cfg = new Cfg();
+        cfg.persistence = validPersistence();
+        assertFails(cfg, "Persistence is not supported in Topology A");
     }
 
     @Test
     void should_fail_when_collarWidthBpsIsZero() {
-        var collar = new MarketProperties.Matching.MarketOrderCollar(
-                MarketProperties.Matching.MarketOrderCollar.CollarReference.LAST_TRADE, 0);
-        var matching = new MarketProperties.Matching(
-                1,
-                MarketProperties.Matching.CancelReplacePriority.RESET_ON_ANY_CHANGE,
-                MarketProperties.Matching.SelfMatchPrevention.NONE,
-                MarketProperties.Matching.MarketOrderNoLiquidity.CANCEL,
-                MarketProperties.Matching.MarketOrderPriceProtection.COLLAR,
-                collar,
-                1000,
-                MarketProperties.Matching.PoolExhaustionPolicy.REJECT,
-                100,
-                MarketProperties.Matching.StopTriggerMode.DEFERRED,
-                10,
-                5,
-                10,
-                null, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, matching, null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "Collar width-bps must be >= 1");
+        Cfg cfg = new Cfg();
+        cfg.matching = matching(1, 1000, 100, 10,
+                new MatchingProperties.MarketOrderCollar(
+                        MatchingProperties.MarketOrderCollar.CollarReference.LAST_TRADE, 0),
+                MatchingProperties.MarketOrderPriceProtection.COLLAR);
+        assertFails(cfg, "Collar width-bps must be >= 1");
     }
 
     @Test
     void should_fail_when_marketDataDepthIsZero() {
-        var marketData = new MarketProperties.MarketData(
+        Cfg cfg = new Cfg();
+        cfg.marketData = new MarketDataProperties(
                 0, 0, 1, 256, 4096, List.of(), 256, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                marketData, null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "market-data.depth must be >= 1");
+        assertFails(cfg, "market-data.depth must be >= 1");
     }
 
     @Test
-    @SuppressWarnings("NullAway")
     void should_fail_when_matchingThreadCountIsZero() {
-        var matching = new MarketProperties.Matching(
-                0,
-                MarketProperties.Matching.CancelReplacePriority.RESET_ON_ANY_CHANGE,
-                MarketProperties.Matching.SelfMatchPrevention.NONE,
-                MarketProperties.Matching.MarketOrderNoLiquidity.CANCEL,
-                MarketProperties.Matching.MarketOrderPriceProtection.NONE,
-                null,
-                1000,
-                MarketProperties.Matching.PoolExhaustionPolicy.REJECT,
-                100,
-                MarketProperties.Matching.StopTriggerMode.DEFERRED,
-                10,
-                5,
-                10,
-                null, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, matching, null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "matching.thread-count must be >= 1");
+        Cfg cfg = new Cfg();
+        cfg.matching = matching(0, 1000, 100, 10, null,
+                MatchingProperties.MarketOrderPriceProtection.NONE);
+        assertFails(cfg, "matching.thread-count must be >= 1");
     }
 
     @Test
-    @SuppressWarnings("NullAway")
     void should_fail_when_leaseTtlTooShort() {
         // heartbeat=5, ttl=9 => heartbeat >= ttl/2 (5 >= 4.5) => fail
-        var lease = new MarketProperties.Lease(
-                MarketProperties.Lease.LeaseType.IN_MEMORY, 9, 5, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, lease, null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "lease heartbeat-interval must be < ttl / 2");
+        Cfg cfg = new Cfg();
+        cfg.lease = new LeaseProperties(
+                LeaseProperties.LeaseType.IN_MEMORY, 9, 5, null);
+        assertFails(cfg, "lease heartbeat-interval must be < ttl / 2");
     }
 
     @Test
     void should_fail_when_leaseTtlLessThan2() {
-        var lease = new MarketProperties.Lease(
-                MarketProperties.Lease.LeaseType.IN_MEMORY, 1, 0, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, lease, null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "lease heartbeat-interval must be < ttl / 2");
+        Cfg cfg = new Cfg();
+        cfg.lease = new LeaseProperties(
+                LeaseProperties.LeaseType.IN_MEMORY, 1, 0, null);
+        assertFails(cfg, "lease heartbeat-interval must be < ttl / 2");
     }
 
     @Test
     void should_fail_when_duplicateInstrumentIds() {
-        var inst1 = new MarketProperties.InstrumentConfig(
+        var inst1 = new InstrumentsProperties.InstrumentConfig(
                 1, "AAPL", 1, null, null, null, null, null, null, null, 0, null, null, null);
-        var inst2 = new MarketProperties.InstrumentConfig(
+        var inst2 = new InstrumentsProperties.InstrumentConfig(
                 1, "MSFT", 1, null, null, null, null, null, null, null, 0, null, null, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null,
-                List.of(inst1, inst2), null, null, null, null, null);
-        assertFails(props, "Duplicate instrument id: 1");
+        Cfg cfg = new Cfg();
+        cfg.instruments = new InstrumentsProperties(List.of(inst1, inst2));
+        assertFails(cfg, "Duplicate instrument id: 1");
     }
 
     @Test
     void should_fail_when_duplicateInstrumentSymbols() {
-        var inst1 = new MarketProperties.InstrumentConfig(
+        var inst1 = new InstrumentsProperties.InstrumentConfig(
                 1, "AAPL", 1, null, null, null, null, null, null, null, 0, null, null, null);
-        var inst2 = new MarketProperties.InstrumentConfig(
+        var inst2 = new InstrumentsProperties.InstrumentConfig(
                 2, "AAPL", 1, null, null, null, null, null, null, null, 0, null, null, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null,
-                List.of(inst1, inst2), null, null, null, null, null);
-        assertFails(props, "Duplicate instrument symbol: AAPL");
+        Cfg cfg = new Cfg();
+        cfg.instruments = new InstrumentsProperties(List.of(inst1, inst2));
+        assertFails(cfg, "Duplicate instrument symbol: AAPL");
     }
 
     // ------------------------------------------------------------------
@@ -275,181 +269,135 @@ class MarketConfigValidatorTest {
 
     @Test
     void should_fail_when_duplicateGroupIds() {
-        var g1 = new MarketProperties.InstrumentGroups.GroupConfig(
+        var g1 = new InstrumentGroupsProperties.GroupConfig(
                 "G1", "Group 1", null, null, null, null, null, null);
-        var g2 = new MarketProperties.InstrumentGroups.GroupConfig(
+        var g2 = new InstrumentGroupsProperties.GroupConfig(
                 "G1", "Group 1 again", null, null, null, null, null, null);
-        var ig = new MarketProperties.InstrumentGroups(null, null, List.of(g1, g2));
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null,
-                null, null, null, null, ig, null);
-        assertFails(props, "Duplicate instrument-group id: G1");
+        Cfg cfg = new Cfg();
+        cfg.instrumentGroups = new InstrumentGroupsProperties(null, null, List.of(g1, g2));
+        assertFails(cfg, "Duplicate instrument-group id: G1");
     }
 
     @Test
     void should_fail_when_blankGroupName() {
-        var g = new MarketProperties.InstrumentGroups.GroupConfig(
+        var g = new InstrumentGroupsProperties.GroupConfig(
                 "G1", "", null, null, null, null, null, null);
-        var ig = new MarketProperties.InstrumentGroups(null, null, List.of(g));
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null,
-                null, null, null, null, ig, null);
-        assertFails(props, "name must not be blank");
+        Cfg cfg = new Cfg();
+        cfg.instrumentGroups = new InstrumentGroupsProperties(null, null, List.of(g));
+        assertFails(cfg, "name must not be blank");
     }
 
     @Test
     void should_fail_when_instrumentReferencesUnknownGroup() {
-        var inst = new MarketProperties.InstrumentConfig(
+        var inst = new InstrumentsProperties.InstrumentConfig(
                 1, "AAPL", 1, null, null, null, null, null, null, null, 0, null, null,
                 "UNKNOWN_GROUP");
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null,
-                List.of(inst), null, null, null, null, null);
-        assertFails(props, "references unknown group: UNKNOWN_GROUP");
+        Cfg cfg = new Cfg();
+        cfg.instruments = new InstrumentsProperties(List.of(inst));
+        assertFails(cfg, "references unknown group: UNKNOWN_GROUP");
     }
 
     @Test
     void should_pass_when_instrumentInDeclaredGroup() {
-        var g = new MarketProperties.InstrumentGroups.GroupConfig(
+        var g = new InstrumentGroupsProperties.GroupConfig(
                 "US_LC", "US Large Cap", null, null, null, null, null, null);
-        var ig = new MarketProperties.InstrumentGroups(null, null, List.of(g));
-        var inst = new MarketProperties.InstrumentConfig(
+        var inst = new InstrumentsProperties.InstrumentConfig(
                 1, "AAPL", 1, null, null, null, null, null, null, null, 0, null, null,
                 "US_LC");
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null,
-                List.of(inst), null, null, null, ig, null);
-        assertValidates(props);
+        Cfg cfg = new Cfg();
+        cfg.instrumentGroups = new InstrumentGroupsProperties(null, null, List.of(g));
+        cfg.instruments = new InstrumentsProperties(List.of(inst));
+        assertValidates(cfg);
     }
 
     @Test
     void should_fail_when_perInstrumentRfqWindowIsZero() {
-        var rfq = new MarketProperties.InstrumentConfig.RfqInstrumentConfig(
+        var rfq = new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(
                 List.of(), java.time.Duration.ZERO);
-        var inst = new MarketProperties.InstrumentConfig(
+        var inst = new InstrumentsProperties.InstrumentConfig(
                 1, "AAPL", 1, null, null, null, null, null, null, null, 0, null, rfq,
                 null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null,
-                List.of(inst), null, null, null, null, null);
-        assertFails(props, "rfq.quote-window must be a positive duration");
+        Cfg cfg = new Cfg();
+        cfg.instruments = new InstrumentsProperties(List.of(inst));
+        assertFails(cfg, "rfq.quote-window must be a positive duration");
     }
 
     @Test
     void should_fail_when_perInstrumentRfqWindowIsNegative() {
-        var rfq = new MarketProperties.InstrumentConfig.RfqInstrumentConfig(
+        var rfq = new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(
                 List.of(), java.time.Duration.ofSeconds(-5));
-        var inst = new MarketProperties.InstrumentConfig(
+        var inst = new InstrumentsProperties.InstrumentConfig(
                 1, "AAPL", 1, null, null, null, null, null, null, null, 0, null, rfq,
                 null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null,
-                List.of(inst), null, null, null, null, null);
-        assertFails(props, "rfq.quote-window must be a positive duration");
+        Cfg cfg = new Cfg();
+        cfg.instruments = new InstrumentsProperties(List.of(inst));
+        assertFails(cfg, "rfq.quote-window must be a positive duration");
     }
 
     @Test
     void should_pass_when_perInstrumentRfqWindowIsPositive() {
-        var rfq = new MarketProperties.InstrumentConfig.RfqInstrumentConfig(
+        var rfq = new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(
                 List.of(), java.time.Duration.ofSeconds(10));
-        var inst = new MarketProperties.InstrumentConfig(
+        var inst = new InstrumentsProperties.InstrumentConfig(
                 1, "AAPL", 1, null, null, null, null, null, null, null, 0, null, rfq,
                 null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null,
-                List.of(inst), null, null, null, null, null);
-        assertValidates(props);
+        Cfg cfg = new Cfg();
+        cfg.instruments = new InstrumentsProperties(List.of(inst));
+        assertValidates(cfg);
     }
 
     @Test
     void should_pass_when_instrumentImplicitlyInDefault() {
-        var inst = new MarketProperties.InstrumentConfig(
+        var inst = new InstrumentsProperties.InstrumentConfig(
                 1, "AAPL", 1, null, null, null, null, null, null, null, 0, null, null,
                 null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null,
-                List.of(inst), null, null, null, null, null);
-        assertValidates(props);
+        Cfg cfg = new Cfg();
+        cfg.instruments = new InstrumentsProperties(List.of(inst));
+        assertValidates(cfg);
     }
 
     @Test
     void should_fail_when_duplicateSessions() {
-        var sess1 = new MarketProperties.SessionConfig("MARKET", "TRADER1", 30, false, null, null);
-        var sess2 = new MarketProperties.SessionConfig("MARKET", "TRADER1", 30, false, null, null);
-        var sessions = new MarketProperties.Sessions(
-                MarketProperties.Sessions.HeartbeatPolicy.SERVER_WINS,
-                MarketProperties.Sessions.SeqNumResetPolicy.CONTINUE,
-                MarketProperties.Sessions.DoubleLogonPolicy.REJECT_NEW,
+        var sess1 = new SessionsProperties.SessionConfig("MARKET", "TRADER1", 30, false, null, null);
+        var sess2 = new SessionsProperties.SessionConfig("MARKET", "TRADER1", 30, false, null, null);
+        Cfg cfg = new Cfg();
+        cfg.sessions = new SessionsProperties(
+                SessionsProperties.HeartbeatPolicy.SERVER_WINS,
+                SessionsProperties.SeqNumResetPolicy.CONTINUE,
+                SessionsProperties.DoubleLogonPolicy.REJECT_NEW,
                 10, 3, 60, 300,
                 "MARKET",
                 List.of(sess1, sess2));
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                sessions, null, null, validLease(), null, null, null, null, null, null,
-                null, null, null, null, null, null);
-        assertFails(props, "Duplicate session: MARKET:TRADER1");
+        assertFails(cfg, "Duplicate session: MARKET:TRADER1");
     }
 
     @Test
     void should_fail_when_rfqEnabled_withZeroMaxConcurrentRfqs() {
-        var rfq = new MarketProperties.Rfq(
+        Cfg cfg = new Cfg();
+        cfg.rfq = new RfqProperties(
                 true, 0, 5, null, null, null, null, null, 30, false);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, rfq, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "rfq.max-concurrent-rfqs must be >= 1");
+        assertFails(cfg, "rfq.max-concurrent-rfqs must be >= 1");
     }
 
     @Test
     void should_fail_when_priceBandEnabled_withZeroWidthBps() {
-        var priceBand = new MarketProperties.PreTrade.PriceBand(
-                true, MarketProperties.PreTrade.PriceBand.PriceBandReference.LAST_TRADE, 0);
-        var preTrade = new MarketProperties.PreTrade(1000, priceBand, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), preTrade, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "Price band width-bps must be >= 1");
+        var priceBand = new PreTradeProperties.PriceBand(
+                true, PreTradeProperties.PriceBand.PriceBandReference.LAST_TRADE, 0);
+        Cfg cfg = new Cfg();
+        cfg.preTrade = new PreTradeProperties(1000, priceBand, null);
+        assertFails(cfg, "Price band width-bps must be >= 1");
     }
 
     @Test
     void should_collectMultipleErrors_when_multipleValidationsFail() {
-        var matching = new MarketProperties.Matching(
-                0, // thread-count 0 — error
-                MarketProperties.Matching.CancelReplacePriority.RESET_ON_ANY_CHANGE,
-                MarketProperties.Matching.SelfMatchPrevention.NONE,
-                MarketProperties.Matching.MarketOrderNoLiquidity.CANCEL,
-                MarketProperties.Matching.MarketOrderPriceProtection.NONE,
-                null, 1000,
-                MarketProperties.Matching.PoolExhaustionPolicy.REJECT,
-                0, // price-level-cap 0 — error
-                MarketProperties.Matching.StopTriggerMode.DEFERRED,
-                10, 5, 10, null, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, matching, null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertThatThrownBy(new MarketConfigValidator(props, newInMemoryConfigService(),
-                resolveFeatureSet(props), new FeatureSetValidator(), null)
-                ::afterSingletonsInstantiated)
+        Cfg cfg = new Cfg();
+        cfg.matching = matching(
+                0,    // thread-count 0 — error
+                1000,
+                0,    // price-level-cap 0 — error
+                10, null,
+                MatchingProperties.MarketOrderPriceProtection.NONE);
+        assertThatThrownBy(cfg.validator()::afterSingletonsInstantiated)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("matching.thread-count must be >= 1")
                 .hasMessageContaining("max-price-levels-per-instrument must be >= 1");
@@ -457,293 +405,153 @@ class MarketConfigValidatorTest {
 
     @Test
     void should_fail_when_jdbcSource_withoutDatasourceUrl() {
-        var config = new MarketProperties.ConfigSource(
-                MarketProperties.ConfigSource.Source.JDBC,
-                new MarketProperties.DatasourceConfig(null, null, null));
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, config, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "datasource.url is required when config.source=JDBC");
+        Cfg cfg = new Cfg();
+        cfg.configSource = new ConfigSourceProperties(
+                ConfigSourceProperties.Source.JDBC,
+                new ConfigSourceProperties.DatasourceConfig(null, null, null));
+        assertFails(cfg, "datasource.url is required when config.source=JDBC");
     }
 
     @Test
+    @SuppressWarnings("NullAway")
     void should_fail_when_persistenceEnabled_withMissingPaths() {
-        var persistence = new MarketProperties.Persistence(
+        Cfg cfg = new Cfg().topologyB();
+        cfg.persistence = new PersistenceProperties(
                 true, 60, null, null, null); // missing paths
-        // also need non-A topology to avoid persistence-not-supported-in-A error
-        var transport = new MarketProperties.TransportConfig(
-                MarketProperties.TransportConfig.TransportType.SOCKET,
-                "localhost", 7001, "localhost", 7002, 4096, 4096);
-        var lease = new MarketProperties.Lease(
-                MarketProperties.Lease.LeaseType.ETCD,
-                30, 5,
-                new MarketProperties.Lease.EtcdConfig(List.of("localhost:2379")));
-        var props = new MarketProperties(
-                MarketProperties.Topology.MULTI_PROCESS_LOCAL, null, validMatching(), null,
-                validMarketData(), null, transport, null, null, persistence,
-                null, null, null, lease, null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "persistence paths");
+        assertFails(cfg, "persistence paths");
     }
 
     @Test
+    @SuppressWarnings("NullAway")
     void should_fail_when_referencePriceFileStore_withoutFilePath() {
-        var refPrice = new MarketProperties.SessionStore.ReferencePrice(
-                MarketProperties.SessionStore.ReferencePrice.ReferencePriceStoreType.FILE, null);
-        var sessionStore = new MarketProperties.SessionStore(
-                MarketProperties.SessionStore.StoreType.MEMORY, null, null, refPrice);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, sessionStore, null, validLease(), null, null, null, null, null, null,
-                null, null, null, null, null, null);
-        assertFails(props, "reference-price.file-path is required");
+        var refPrice = new SessionStoreProperties.ReferencePrice(
+                SessionStoreProperties.ReferencePrice.ReferencePriceStoreType.FILE, null);
+        Cfg cfg = new Cfg();
+        cfg.sessionStore = new SessionStoreProperties(
+                SessionStoreProperties.StoreType.MEMORY, null, null, refPrice);
+        assertFails(cfg, "reference-price.file-path is required");
     }
 
     @Test
     void should_fail_when_poolSizeSmallerThanMaxRestingOrders() {
-        var matching = new MarketProperties.Matching(
-                1,
-                MarketProperties.Matching.CancelReplacePriority.RESET_ON_ANY_CHANGE,
-                MarketProperties.Matching.SelfMatchPrevention.NONE,
-                MarketProperties.Matching.MarketOrderNoLiquidity.CANCEL,
-                MarketProperties.Matching.MarketOrderPriceProtection.NONE,
-                null,
-                100, // pool size
-                MarketProperties.Matching.PoolExhaustionPolicy.REJECT,
-                100,
-                MarketProperties.Matching.StopTriggerMode.DEFERRED,
-                10, 5, 10, null, null);
-        var preTrade = new MarketProperties.PreTrade(200, null, null); // max-resting > pool
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, matching, null,
-                validMarketData(), preTrade, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "order-state-pool-size must be >= max-resting-orders");
+        Cfg cfg = new Cfg();
+        cfg.matching = matching(1, 100, 100, 10, null,
+                MatchingProperties.MarketOrderPriceProtection.NONE);
+        cfg.preTrade = new PreTradeProperties(200, null, null); // max-resting > pool
+        assertFails(cfg, "order-state-pool-size must be >= max-resting-orders");
     }
 
     @Test
+    @SuppressWarnings("NullAway")
     void should_fail_when_topologyA_withHighPerfTransport() {
-        var transport = new MarketProperties.TransportConfig(
-                MarketProperties.TransportConfig.TransportType.HIGH_PERF,
+        Cfg cfg = new Cfg();
+        cfg.transport = new TransportProperties(
+                TransportProperties.TransportType.HIGH_PERF,
                 null, 0, null, 0, 4096, 4096);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, transport, null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "Topology A requires transport.type=IN_PROCESS");
+        assertFails(cfg, "Topology A requires transport.type=IN_PROCESS");
     }
 
     @Test
     void should_fail_when_topologyBC_withInProcessTransport() {
-        var lease = new MarketProperties.Lease(
-                MarketProperties.Lease.LeaseType.ETCD,
-                30, 5,
-                new MarketProperties.Lease.EtcdConfig(java.util.List.of("localhost:2379")));
-        var persistence = new MarketProperties.Persistence(
-                true, 60, "/tmp/cmd", "/tmp/evt", "/tmp/snap");
-        var props = new MarketProperties(
-                MarketProperties.Topology.MULTI_PROCESS_LOCAL, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, persistence,
-                null, null, null, lease, null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "Topology B/C requires transport.type=SOCKET or HIGH_PERF");
+        Cfg cfg = new Cfg().topologyB();
+        cfg.transport = inProcess();
+        assertFails(cfg, "Topology B/C requires transport.type=SOCKET or HIGH_PERF");
     }
 
     @Test
     void should_fail_when_topologyBC_withPersistenceDisabled() {
-        var transport = new MarketProperties.TransportConfig(
-                MarketProperties.TransportConfig.TransportType.SOCKET,
-                "localhost", 7001, "localhost", 7002, 4096, 4096);
-        var lease = new MarketProperties.Lease(
-                MarketProperties.Lease.LeaseType.ETCD,
-                30, 5,
-                new MarketProperties.Lease.EtcdConfig(java.util.List.of("localhost:2379")));
-        var props = new MarketProperties(
-                MarketProperties.Topology.MULTI_PROCESS_LOCAL, null, validMatching(), null,
-                validMarketData(), null, transport, null, null, noPersistence(),
-                null, null, null, lease, null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "Persistence must be enabled in Topology B/C");
+        Cfg cfg = new Cfg().topologyB();
+        cfg.persistence = noPersistence();
+        assertFails(cfg, "Persistence must be enabled in Topology B/C");
     }
 
     @Test
     void should_fail_when_highPerf_withTextCodec() {
-        var transport = new MarketProperties.TransportConfig(
-                MarketProperties.TransportConfig.TransportType.HIGH_PERF,
+        Cfg cfg = new Cfg().topologyB();
+        cfg.transport = new TransportProperties(
+                TransportProperties.TransportType.HIGH_PERF,
                 "localhost", 7001, "localhost", 7002, 4096, 4096);
-        var codecConfig = new MarketProperties.CodecConfig(
-                MarketProperties.CodecConfig.CodecType.TEXT);
-        var lease = new MarketProperties.Lease(
-                MarketProperties.Lease.LeaseType.ETCD,
-                30, 5,
-                new MarketProperties.Lease.EtcdConfig(java.util.List.of("localhost:2379")));
-        var persistence = new MarketProperties.Persistence(
-                true, 60, "/tmp/cmd", "/tmp/evt", "/tmp/snap");
-        var props = new MarketProperties(
-                MarketProperties.Topology.MULTI_PROCESS_LOCAL, null, validMatching(), null,
-                validMarketData(), null, transport, codecConfig, null, persistence,
-                null, null, null, lease, null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "TEXT codec is not compatible with HIGH_PERF transport");
+        cfg.codec = new CodecProperties(CodecProperties.CodecType.TEXT);
+        assertFails(cfg, "TEXT codec is not compatible with HIGH_PERF transport");
     }
 
     @Test
     void should_pass_when_highPerf_withSbeCodec() {
-        var transport = new MarketProperties.TransportConfig(
-                MarketProperties.TransportConfig.TransportType.HIGH_PERF,
+        Cfg cfg = new Cfg().topologyB();
+        cfg.transport = new TransportProperties(
+                TransportProperties.TransportType.HIGH_PERF,
                 "localhost", 7001, "localhost", 7002, 4096, 4096);
-        var codecConfig = new MarketProperties.CodecConfig(
-                MarketProperties.CodecConfig.CodecType.SBE);
-        var lease = new MarketProperties.Lease(
-                MarketProperties.Lease.LeaseType.ETCD,
-                30, 5,
-                new MarketProperties.Lease.EtcdConfig(java.util.List.of("localhost:2379")));
-        var persistence = new MarketProperties.Persistence(
-                true, 60, "/tmp/cmd", "/tmp/evt", "/tmp/snap");
-        var quiescence = new MarketProperties.Quiescence(5, 0, 0);
-        var props = new MarketProperties(
-                MarketProperties.Topology.MULTI_PROCESS_LOCAL, null, validMatching(), null,
-                validMarketData(), null, transport, codecConfig, null, persistence,
-                null, null, null, lease, null, null, null, null, null, null, null, null, null, quiescence, null, null);
-        assertValidates(props);
+        cfg.codec = new CodecProperties(CodecProperties.CodecType.SBE);
+        assertValidates(cfg);
     }
 
     @Test
     void should_fail_when_collarEnabled_andWidthBpsNegative() {
-        var collar = new MarketProperties.Matching.MarketOrderCollar(
-                MarketProperties.Matching.MarketOrderCollar.CollarReference.LAST_TRADE, -1);
-        var matching = new MarketProperties.Matching(
-                1,
-                MarketProperties.Matching.CancelReplacePriority.RESET_ON_ANY_CHANGE,
-                MarketProperties.Matching.SelfMatchPrevention.NONE,
-                MarketProperties.Matching.MarketOrderNoLiquidity.CANCEL,
-                MarketProperties.Matching.MarketOrderPriceProtection.COLLAR,
-                collar,
-                1000,
-                MarketProperties.Matching.PoolExhaustionPolicy.REJECT,
-                100,
-                MarketProperties.Matching.StopTriggerMode.DEFERRED,
-                10,
-                5,
-                10,
-                null, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, matching, null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "Collar width-bps must be >= 1");
+        Cfg cfg = new Cfg();
+        cfg.matching = matching(1, 1000, 100, 10,
+                new MatchingProperties.MarketOrderCollar(
+                        MatchingProperties.MarketOrderCollar.CollarReference.LAST_TRADE, -1),
+                MatchingProperties.MarketOrderPriceProtection.COLLAR);
+        assertFails(cfg, "Collar width-bps must be >= 1");
     }
 
     @Test
     void should_pass_when_collarEnabled_andWidthBpsOne() {
-        var collar = new MarketProperties.Matching.MarketOrderCollar(
-                MarketProperties.Matching.MarketOrderCollar.CollarReference.LAST_TRADE, 1);
-        var matching = new MarketProperties.Matching(
-                1,
-                MarketProperties.Matching.CancelReplacePriority.RESET_ON_ANY_CHANGE,
-                MarketProperties.Matching.SelfMatchPrevention.NONE,
-                MarketProperties.Matching.MarketOrderNoLiquidity.CANCEL,
-                MarketProperties.Matching.MarketOrderPriceProtection.COLLAR,
-                collar,
-                1000,
-                MarketProperties.Matching.PoolExhaustionPolicy.REJECT,
-                100,
-                MarketProperties.Matching.StopTriggerMode.DEFERRED,
-                10,
-                5,
-                10,
-                null, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, matching, null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertValidates(props);
+        Cfg cfg = new Cfg();
+        cfg.matching = matching(1, 1000, 100, 10,
+                new MatchingProperties.MarketOrderCollar(
+                        MatchingProperties.MarketOrderCollar.CollarReference.LAST_TRADE, 1),
+                MatchingProperties.MarketOrderPriceProtection.COLLAR);
+        assertValidates(cfg);
     }
 
     @Test
     void should_pass_when_poolSizeEqualsMaxRestingOrders() {
-        var matching = new MarketProperties.Matching(
-                1,
-                MarketProperties.Matching.CancelReplacePriority.RESET_ON_ANY_CHANGE,
-                MarketProperties.Matching.SelfMatchPrevention.NONE,
-                MarketProperties.Matching.MarketOrderNoLiquidity.CANCEL,
-                MarketProperties.Matching.MarketOrderPriceProtection.NONE,
-                null,
-                100, // pool size equals max-resting
-                MarketProperties.Matching.PoolExhaustionPolicy.REJECT,
-                100,
-                MarketProperties.Matching.StopTriggerMode.DEFERRED,
-                10, 5, 10, null, null);
-        var preTrade = new MarketProperties.PreTrade(100, null, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, matching, null,
-                validMarketData(), preTrade, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertValidates(props);
+        Cfg cfg = new Cfg();
+        cfg.matching = matching(1, 100, 100, 10, null,
+                MatchingProperties.MarketOrderPriceProtection.NONE);
+        cfg.preTrade = new PreTradeProperties(100, null, null);
+        assertValidates(cfg);
     }
 
     @Test
+    @SuppressWarnings("NullAway")
     void should_pass_when_referencePriceFile_andPathPresent() {
-        var refPrice = new MarketProperties.SessionStore.ReferencePrice(
-                MarketProperties.SessionStore.ReferencePrice.ReferencePriceStoreType.FILE, "/tmp/ref.dat");
-        var sessionStore = new MarketProperties.SessionStore(
-                MarketProperties.SessionStore.StoreType.MEMORY, null, null, refPrice);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, sessionStore, null, validLease(), null, null, null, null, null, null,
-                null, null, null, null, null, null);
-        assertValidates(props);
+        var refPrice = new SessionStoreProperties.ReferencePrice(
+                SessionStoreProperties.ReferencePrice.ReferencePriceStoreType.FILE,
+                "/tmp/ref.dat");
+        Cfg cfg = new Cfg();
+        cfg.sessionStore = new SessionStoreProperties(
+                SessionStoreProperties.StoreType.MEMORY, null, null, refPrice);
+        assertValidates(cfg);
     }
 
     @Test
     void should_fail_when_topologyBC_andEtcdEndpointsEmpty() {
-        var transport = new MarketProperties.TransportConfig(
-                MarketProperties.TransportConfig.TransportType.SOCKET,
-                "localhost", 7001, "localhost", 7002, 4096, 4096);
-        var persistence = new MarketProperties.Persistence(
-                true, 60, "/tmp/cmd", "/tmp/evt", "/tmp/snap");
-        var lease = new MarketProperties.Lease(
-                MarketProperties.Lease.LeaseType.ETCD,
+        Cfg cfg = new Cfg().topologyB();
+        cfg.lease = new LeaseProperties(
+                LeaseProperties.LeaseType.ETCD,
                 30, 5,
-                new MarketProperties.Lease.EtcdConfig(java.util.List.of()));
-        var props = new MarketProperties(
-                MarketProperties.Topology.MULTI_PROCESS_LOCAL, null, validMatching(), null,
-                validMarketData(), null, transport, null, null, persistence,
-                null, null, null, lease, null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "lease.etcd.endpoints required for Topology B/C");
+                new LeaseProperties.EtcdConfig(List.of()));
+        assertFails(cfg, "lease.etcd.endpoints required for Topology B/C");
     }
 
     @Test
     void should_fail_when_heartbeatIntervalTooLarge() {
         // heartbeat=10, ttl=20 => heartbeat >= ttl/2 (10 >= 10) => fail
-        var lease = new MarketProperties.Lease(
-                MarketProperties.Lease.LeaseType.IN_MEMORY, 20, 10, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, validMatching(), null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, lease, null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "lease heartbeat-interval must be < ttl / 2");
+        Cfg cfg = new Cfg();
+        cfg.lease = new LeaseProperties(
+                LeaseProperties.LeaseType.IN_MEMORY, 20, 10, null);
+        assertFails(cfg, "lease heartbeat-interval must be < ttl / 2");
     }
 
     @Test
     void should_fail_when_stopTriggerDeferred_withZeroBatchSize() {
-        var matching = new MarketProperties.Matching(
-                1,
-                MarketProperties.Matching.CancelReplacePriority.RESET_ON_ANY_CHANGE,
-                MarketProperties.Matching.SelfMatchPrevention.NONE,
-                MarketProperties.Matching.MarketOrderNoLiquidity.CANCEL,
-                MarketProperties.Matching.MarketOrderPriceProtection.NONE,
-                null,
-                1000,
-                MarketProperties.Matching.PoolExhaustionPolicy.REJECT,
-                100,
-                MarketProperties.Matching.StopTriggerMode.DEFERRED,
+        Cfg cfg = new Cfg();
+        cfg.matching = matching(1, 1000, 100,
                 0, // batch-size = 0 — error
-                5, 10, null, null);
-        var props = new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, matching, null,
-                validMarketData(), null, inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null, null, null, null, null, null, null, null, null);
-        assertFails(props, "stop-trigger-batch-size must be >= 1");
+                null, MatchingProperties.MarketOrderPriceProtection.NONE);
+        assertFails(cfg, "stop-trigger-batch-size must be >= 1");
     }
 
     /// -------------------------------------------------------------------------
@@ -751,32 +559,29 @@ class MarketConfigValidatorTest {
     /// -------------------------------------------------------------------------
 
     @SuppressWarnings("NullAway")
-    private static MarketProperties.MarketData marketDataWithIncremental(
-            final MarketProperties.MarketData.Incremental inc) {
-        return new MarketProperties.MarketData(
+    private static MarketDataProperties marketDataWithIncremental(
+            final MarketDataProperties.Incremental inc) {
+        return new MarketDataProperties(
                 0, 5, 1, 256, 4096, List.of(), 256, null, inc);
     }
 
-    private static MarketProperties.MarketData marketDataWithLimit(
+    @SuppressWarnings("NullAway")
+    private static MarketDataProperties marketDataWithLimit(
             final @Nullable Integer maxSubscriptionsPerSession) {
-        return new MarketProperties.MarketData(
+        return new MarketDataProperties(
                 0, 5, 1, 256, 4096, List.of(), 256, null, null,
                 maxSubscriptionsPerSession);
     }
 
-    @SuppressWarnings("NullAway")
-    private static MarketProperties topologyAWith(final MarketProperties.MarketData md) {
-        return new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS,
-                null, validMatching(), null, md, null,
-                inProcess(), null, null, noPersistence(),
-                null, null, null, validLease(), null, null, null, null,
-                null, null, null, null, null, null, null, null);
+    private static Cfg topologyAWith(final MarketDataProperties md) {
+        Cfg cfg = new Cfg();
+        cfg.marketData = md;
+        return cfg;
     }
 
     @Test
     void should_pass_when_incrementalEnabled_withValidConfig() {
-        var inc = new MarketProperties.MarketData.Incremental(
+        var inc = new MarketDataProperties.Incremental(
                 /*enabled=*/true, /*maxDeltaEntries=*/32,
                 /*deltaBufferSize=*/0, /*relayDeltaQueueCapacity=*/64);
         assertValidates(topologyAWith(marketDataWithIncremental(inc)));
@@ -784,7 +589,7 @@ class MarketConfigValidatorTest {
 
     @Test
     void should_fail_when_incrementalEnabled_withZeroMaxDeltaEntries() {
-        var inc = new MarketProperties.MarketData.Incremental(
+        var inc = new MarketDataProperties.Incremental(
                 true, 0, 0, 64);
         assertFails(topologyAWith(marketDataWithIncremental(inc)),
                 "market-data.incremental.max-delta-entries must be >= 1");
@@ -792,7 +597,7 @@ class MarketConfigValidatorTest {
 
     @Test
     void should_fail_when_incrementalEnabled_withNegativeDeltaBufferSize() {
-        var inc = new MarketProperties.MarketData.Incremental(
+        var inc = new MarketDataProperties.Incremental(
                 true, 32, -1, 64);
         assertFails(topologyAWith(marketDataWithIncremental(inc)),
                 "market-data.incremental.delta-buffer-size must be >= 0");
@@ -801,7 +606,7 @@ class MarketConfigValidatorTest {
     @Test
     void should_fail_when_incrementalEnabled_withDeltaBufferSizeBelowMinimum() {
         // max-delta-entries=32, ORDER_COUNT disabled → minimum = 20 + 32*20 = 660
-        var inc = new MarketProperties.MarketData.Incremental(
+        var inc = new MarketDataProperties.Incremental(
                 true, 32, /*deltaBufferSize=*/100, 64);
         assertFails(topologyAWith(marketDataWithIncremental(inc)),
                 "below the computed minimum (660 bytes for max-delta-entries=32");
@@ -809,7 +614,7 @@ class MarketConfigValidatorTest {
 
     @Test
     void should_fail_when_incrementalEnabled_withZeroRelayQueueCapacity() {
-        var inc = new MarketProperties.MarketData.Incremental(
+        var inc = new MarketDataProperties.Incremental(
                 true, 32, 0, 0);
         assertFails(topologyAWith(marketDataWithIncremental(inc)),
                 "market-data.incremental.relay-delta-queue-capacity must be >= 1");
@@ -818,7 +623,7 @@ class MarketConfigValidatorTest {
     @Test
     void should_skip_incrementalValidation_whenDisabled() {
         // enabled=false: any maxDeltaEntries / buffer-size value is ignored.
-        var inc = new MarketProperties.MarketData.Incremental(
+        var inc = new MarketDataProperties.Incremental(
                 false, 0, -1, 0);
         assertValidates(topologyAWith(marketDataWithIncremental(inc)));
     }
@@ -845,9 +650,10 @@ class MarketConfigValidatorTest {
                 "market-data.max-subscriptions-per-session must be >= 1");
     }
 
-    private static MarketProperties.MarketData marketDataWithSymbolLimit(
+    @SuppressWarnings("NullAway")
+    private static MarketDataProperties marketDataWithSymbolLimit(
             final @Nullable Integer maxSymbolsPerRequest) {
-        return new MarketProperties.MarketData(
+        return new MarketDataProperties(
                 0, 5, 1, 256, 4096, List.of(), 256, null, null, null,
                 maxSymbolsPerRequest);
     }
@@ -878,44 +684,30 @@ class MarketConfigValidatorTest {
     /// Feature 014 / T-0003 — quiescence config validation
     /// -------------------------------------------------------------------------
 
-    @SuppressWarnings("NullAway")
-    private static MarketProperties topologyBWith(
-            final MarketProperties.@org.jspecify.annotations.Nullable Quiescence quiescence) {
-        var transport = new MarketProperties.TransportConfig(
-                MarketProperties.TransportConfig.TransportType.SOCKET,
-                "localhost", 7001, "localhost", 7002, 4096, 4096);
-        var lease = new MarketProperties.Lease(
-                MarketProperties.Lease.LeaseType.ETCD,
-                30, 5,
-                new MarketProperties.Lease.EtcdConfig(java.util.List.of("localhost:2379")));
-        var persistence = new MarketProperties.Persistence(
-                true, 60, "/tmp/cmd", "/tmp/evt", "/tmp/snap");
-        return new MarketProperties(
-                MarketProperties.Topology.MULTI_PROCESS_LOCAL, null, validMatching(), null,
-                validMarketData(), null, transport, null, null, persistence,
-                null, null, null, lease, null, null, null, null, null, null, null, null, null,
-                quiescence, null, null);
-    }
-
     @Test
-    void should_fail_when_topologyBC_andQuiescenceNull() {
-        assertFails(topologyBWith(null),
-                "quiescence.min-quiet-seconds is required in Topology B/C");
+    void should_fail_when_topologyBC_andQuiescenceAbsent() {
+        Cfg cfg = new Cfg().topologyB();
+        // T-0145: an absent market.quiescence block binds all-zero.
+        cfg.quiescence = new QuiescenceProperties(0, 0, 0);
+        assertFails(cfg, "quiescence.min-quiet-seconds is required in Topology B/C");
     }
 
     @Test
     void should_fail_when_topologyBC_andMinQuietSecondsZero() {
-        assertFails(topologyBWith(new MarketProperties.Quiescence(0, 0, 0)),
-                "quiescence.min-quiet-seconds is required in Topology B/C");
+        Cfg cfg = new Cfg().topologyB();
+        cfg.quiescence = new QuiescenceProperties(0, 0, 0);
+        assertFails(cfg, "quiescence.min-quiet-seconds is required in Topology B/C");
     }
 
     @Test
     void should_pass_when_topologyBC_andQuiescenceValid() {
-        assertValidates(topologyBWith(new MarketProperties.Quiescence(5, 30, 30)));
+        Cfg cfg = new Cfg().topologyB();
+        cfg.quiescence = new QuiescenceProperties(5, 30, 30);
+        assertValidates(cfg);
     }
 
     @Test
-    void should_pass_when_topologyA_andQuiescenceNull() {
-        assertValidates(topologyA());
+    void should_pass_when_topologyA_andQuiescenceAbsent() {
+        assertValidates(new Cfg());
     }
 }

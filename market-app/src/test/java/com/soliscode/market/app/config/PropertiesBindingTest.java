@@ -1,0 +1,157 @@
+package com.soliscode.market.app.config;
+
+import java.lang.reflect.Constructor;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
+import org.springframework.context.ConfigurableApplicationContext;
+
+import com.soliscode.market.api.EntryPolicy;
+import com.soliscode.market.session.ExecInstCancelReplacePolicy;
+import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0145 acceptance — verifies the per-subsystem properties roots bind
+/// correctly under **mixed CLI + YAML** property sources, the scenario
+/// that historically produced silent nulls for multi-constructor records
+/// (see `feedback_record_constructor_binding.md` /
+/// `feedback_spring_nested_record_binding.md`).
+///
+/// The context boots a real `SpringApplication` so the property-source
+/// stack is production-shaped: command-line args (highest precedence) >
+/// `properties-binding-test.yml` (via `spring.config.additional-location`)
+/// > the module's `application.yml`.
+@Tag("unit")
+class PropertiesBindingTest {
+
+    /// Minimal registration of the roots under test.
+    @EnableConfigurationProperties({
+            MatchingProperties.class,
+            SessionsProperties.class,
+            SessionStoreProperties.class
+    })
+    static class TestConfig { }
+
+    private static ConfigurableApplicationContext boot(final String... extraArgs) {
+        List<String> args = new ArrayList<>(List.of(
+                "--spring.config.additional-location=classpath:/properties-binding-test.yml",
+                "--spring.main.banner-mode=off"));
+        args.addAll(List.of(extraArgs));
+        return new SpringApplicationBuilder(TestConfig.class)
+                .web(WebApplicationType.NONE)
+                .run(args.toArray(new String[0]));
+    }
+
+    @Test
+    void matchingRoot_bindsNonNull_underMixedCliAndYaml() {
+        try (ConfigurableApplicationContext ctx = boot(
+                "--market.matching.thread-count=7")) {
+            MatchingProperties matching = ctx.getBean(MatchingProperties.class);
+
+            // CLI wins for the overridden key.
+            assertThat(matching.threadCount()).isEqualTo(7);
+            // YAML keys on the same root still bind (the historic failure
+            // mode was the whole record silently binding to null/defaults).
+            assertThat(matching.orderStatePoolSize()).isEqualTo(2048);
+            // Multi-constructor nested record (Auction) bound from YAML.
+            assertThat(matching.auction()).isNotNull();
+            assertThat(matching.auction().resolvedEntryPolicy())
+                    .isEqualTo(EntryPolicy.STAGED);
+            assertThat(matching.auction().newOrderFreezeMillis()).isEqualTo(250L);
+            assertThat(matching.auction().pendingQueueCapacity()).isEqualTo(512);
+            // Unset keys take the in-record defaults.
+            assertThat(matching.maxPriceLevelsPerInstrument()).isEqualTo(500);
+            assertThat(matching.stopMaxLevels()).isEqualTo(200);
+        }
+    }
+
+    @Test
+    void sessionRoots_bindNonNull_underMixedCliAndYaml() {
+        try (ConfigurableApplicationContext ctx = boot(
+                "--market.sessions.max-auth-failures=9",
+                "--market.session.mass-cancel.total-affected-semantics=CONFIRMED")) {
+            SessionsProperties sessions = ctx.getBean(SessionsProperties.class);
+            // YAML value survives alongside the CLI override.
+            assertThat(sessions.acceptorCompId()).isEqualTo("BINDTEST");
+            assertThat(sessions.minHeartbeatInterval()).isEqualTo(15);
+            assertThat(sessions.maxAuthFailures()).isEqualTo(9);
+
+            SessionStoreProperties sessionStore = ctx.getBean(SessionStoreProperties.class);
+            assertThat(sessionStore.storeType())
+                    .isEqualTo(SessionStoreProperties.StoreType.MEMORY);
+            // Multi-constructor nested record (ExecInst) bound from YAML.
+            assertThat(sessionStore.execInst()).isNotNull();
+            assertThat(sessionStore.execInst().cancelReplacePolicy())
+                    .isEqualTo(ExecInstCancelReplacePolicy.REJECT_ON_CHANGE);
+            // Multi-constructor nested record (MassCancel) created purely
+            // from a CLI arg — the other historic failure mode.
+            assertThat(sessionStore.massCancel()).isNotNull();
+            assertThat(sessionStore.massCancel().totalAffectedSemantics())
+                    .isEqualTo(MassCancelTotalAffectedSemantics.CONFIRMED);
+        }
+    }
+
+    /// Locks in the `feedback_record_constructor_binding.md` invariant:
+    /// every properties record (root or nested, recursively) that declares
+    /// more than one constructor must mark its canonical constructor
+    /// `@ConstructorBinding`, otherwise Spring's binder silently produces
+    /// null under mixed CLI+YAML sources.
+    @Test
+    void everyMultiConstructorPropertiesRecord_carriesConstructorBinding() {
+        List<Class<?>> roots = List.of(
+                TopologyProperties.class, ConfigSourceProperties.class,
+                MatchingProperties.class, OrderEntryProperties.class,
+                MarketDataProperties.class, PreTradeProperties.class,
+                TransportProperties.class, CodecProperties.class,
+                MetricsProperties.class, PersistenceProperties.class,
+                SessionsProperties.class, SessionStoreProperties.class,
+                RfqProperties.class, LeaseProperties.class,
+                SequencerProperties.class, AdminProperties.class,
+                RateLimitProperties.class, RiskProperties.class,
+                DropCopyProperties.class, EodProperties.class,
+                InstrumentsProperties.class, FirmsProperties.class,
+                TradingScheduleProperties.class, QuiescenceProperties.class,
+                InstrumentGroupsProperties.class, FeaturesProperties.class);
+
+        List<String> violations = new ArrayList<>();
+        Deque<Class<?>> queue = new ArrayDeque<>(roots);
+        while (!queue.isEmpty()) {
+            Class<?> cls = queue.poll();
+            for (Class<?> nested : cls.getDeclaredClasses()) {
+                if (nested.isRecord()) {
+                    queue.add(nested);
+                }
+            }
+            if (!cls.isRecord()) {
+                continue;
+            }
+            Constructor<?>[] ctors = cls.getDeclaredConstructors();
+            if (ctors.length <= 1) {
+                continue;
+            }
+            boolean annotated = false;
+            for (Constructor<?> c : ctors) {
+                if (c.isAnnotationPresent(ConstructorBinding.class)) {
+                    annotated = true;
+                    break;
+                }
+            }
+            if (!annotated) {
+                violations.add(cls.getName());
+            }
+        }
+        assertThat(violations)
+                .as("records with >1 constructor missing @ConstructorBinding"
+                        + " (silent-null binding hazard)")
+                .isEmpty();
+    }
+}

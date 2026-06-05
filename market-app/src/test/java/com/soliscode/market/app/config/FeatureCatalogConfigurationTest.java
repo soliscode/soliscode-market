@@ -10,8 +10,6 @@ import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.api.features.OrderTypeFeature;
 import com.soliscode.market.api.features.QuoteFeature;
 import com.soliscode.market.api.features.TifFeature;
-import com.soliscode.market.app.MarketProperties.FeaturesConfig;
-import com.soliscode.market.app.MarketPropertiesStubs;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -23,14 +21,15 @@ class FeatureCatalogConfigurationTest {
 
     @Test
     void absentFeaturesBlockYieldsEmptySet() {
-        MarketFeatureSet set = cfg.marketFeatureSet(
-                MarketPropertiesStubs.topologyAWithFeatures(null));
+        // T-0145: an absent market.features block binds to an all-null
+        // FeaturesProperties instance — equivalent to empty().
+        MarketFeatureSet set = cfg.marketFeatureSet(FeaturesProperties.empty());
         assertThat(set).isEqualTo(MarketFeatureSet.empty());
     }
 
     @Test
     void typicalConfigBindsCorrectly() {
-        FeaturesConfig f = new FeaturesConfig(
+        FeaturesProperties f = new FeaturesProperties(
                 List.of("LIMIT", "MARKET"),
                 List.of("DAY", "IOC"),
                 List.of("BUY", "SELL"),
@@ -40,7 +39,7 @@ class FeatureCatalogConfigurationTest {
                 List.of("SNAPSHOT", "INCREMENTAL"),
                 null, null, null);
         MarketFeatureSet set = cfg.marketFeatureSet(
-                MarketPropertiesStubs.topologyAWithFeatures(f));
+                f);
         assertThat(set.supports(OrderTypeFeature.LIMIT)).isTrue();
         assertThat(set.supports(OrderTypeFeature.MARKET)).isTrue();
         assertThat(set.supports(OrderTypeFeature.STOP)).isFalse();
@@ -51,11 +50,11 @@ class FeatureCatalogConfigurationTest {
 
     @Test
     void misspeltEnumValueThrowsWithLegalValuesListed() {
-        FeaturesConfig f = new FeaturesConfig(
+        FeaturesProperties f = new FeaturesProperties(
                 List.of("LIMITT"),  // typo
                 null, null, null, null, null, null, null, null, null, null, null, null);
         assertThatThrownBy(() -> cfg.marketFeatureSet(
-                MarketPropertiesStubs.topologyAWithFeatures(f)))
+                f))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Unknown value 'LIMITT'")
                 .hasMessageContaining("market.features.order-types")
@@ -65,11 +64,11 @@ class FeatureCatalogConfigurationTest {
 
     @Test
     void valuesAreCaseAndWhitespaceTolerant() {
-        FeaturesConfig f = new FeaturesConfig(
+        FeaturesProperties f = new FeaturesProperties(
                 List.of("limit", "  STOP  "),
                 null, null, null, null, null, null, null, null, null, null, null, null);
         MarketFeatureSet set = cfg.marketFeatureSet(
-                MarketPropertiesStubs.topologyAWithFeatures(f));
+                f);
         assertThat(set.supports(OrderTypeFeature.LIMIT)).isTrue();
         assertThat(set.supports(OrderTypeFeature.STOP)).isTrue();
     }
@@ -77,7 +76,7 @@ class FeatureCatalogConfigurationTest {
     @Test
     void emptyFeaturesConfigYieldsEmptySet() {
         MarketFeatureSet set = cfg.marketFeatureSet(
-                MarketPropertiesStubs.topologyAWithFeatures(FeaturesConfig.empty()));
+                FeaturesProperties.empty());
         assertThat(set).isEqualTo(MarketFeatureSet.empty());
     }
 }

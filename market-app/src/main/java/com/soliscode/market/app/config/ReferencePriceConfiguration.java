@@ -8,7 +8,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.FileReferencePriceStore;
 import com.soliscode.market.session.JdbcReferencePriceStore;
 import com.soliscode.market.session.LastTradePriceCache;
@@ -30,20 +29,19 @@ public class ReferencePriceConfiguration {
 
     /// Creates the reference price store based on configured store type.
     ///
-    /// @param props market properties
+    /// @param sessionStore session-store properties
     /// @param dataSource application data source (optional)
     /// @return reference price store
     @Bean
     public ReferencePriceStore referencePriceStore(
-            final MarketProperties props,
+            final SessionStoreProperties sessionStore,
             final @Autowired(required = false) DataSource dataSource) {
 
-        if (props.session() == null || props.session().referencePrice()
-            == null) {
+        if (sessionStore.referencePrice() == null) {
             return noOpStore();
         }
 
-        MarketProperties.SessionStore.ReferencePrice rp = props.session().referencePrice();
+        SessionStoreProperties.ReferencePrice rp = sessionStore.referencePrice();
         return switch (rp.storeType()) {
             case NONE -> noOpStore();
             case FILE -> new FileReferencePriceStore(

@@ -39,7 +39,6 @@ import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.TradingState;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.session.AdminCommandHandler;
 import com.soliscode.market.session.KillSwitchRegistry;
@@ -86,11 +85,11 @@ public class AdminConfiguration {
 
     /// Creates the rate limiter for admin commands.
     ///
-    /// @param props market properties
+    /// @param admin admin properties
     /// @return rate limiter
     @Bean
-    public AdminCommandRateLimiter adminCommandRateLimiter(final MarketProperties props) {
-        int rateLimit = (props.admin() != null) ? props.admin().commandRateLimit() : 20;
+    public AdminCommandRateLimiter adminCommandRateLimiter(final AdminProperties admin) {
+        int rateLimit = admin.commandRateLimit() > 0 ? admin.commandRateLimit() : 20;
         return new AdminCommandRateLimiter(rateLimit);
     }
 
@@ -168,13 +167,13 @@ public class AdminConfiguration {
     ///
     /// @param adminCommandProcessor matching-layer admin command processor
     /// @param sessionTradingStateCache session trading state cache
-    /// @param props market properties
+    /// @param instrumentsProps instrument catalog properties
     /// @return sequencer admin transport
     @Bean
     public static AdminTransport sequencerAdminTransport(
             final AdminCommandProcessor adminCommandProcessor,
             final SessionTradingStateCache sessionTradingStateCache,
-            final MarketProperties props) {
+            final InstrumentsProperties instrumentsProps) {
         return new InProcessAdminTransport("sequencer", command -> {
             // Dispatch to the matching-layer admin processor.
             adminCommandProcessor.onCommand(0L, command);
@@ -186,8 +185,8 @@ public class AdminConfiguration {
                     resolveAdminTargetState(command.commandType());
             if (targetState != null) {
                 if (instrumentId == -1) {
-                    if (props.instruments() != null) {
-                        props.instruments().forEach(cfg ->
+                    if (instrumentsProps.instruments() != null) {
+                        instrumentsProps.instruments().forEach(cfg ->
                                 sessionTradingStateCache.setState(cfg.id(), targetState));
                     }
                 } else {
@@ -248,7 +247,7 @@ public class AdminConfiguration {
     /// @param sessionAdminTransport session transport
     /// @param matchingAdminTransport matching transport
     /// @param marketDataAdminTransport market data transport
-    /// @param props market properties
+    /// @param admin admin properties
     /// @return health aggregator
     @Bean
     public AdminHealthAggregator adminHealthAggregator(
@@ -256,9 +255,9 @@ public class AdminConfiguration {
             final @Qualifier("sessionAdminTransport") AdminTransport sessionAdminTransport,
             final @Qualifier("matchingAdminTransport") AdminTransport matchingAdminTransport,
             final @Qualifier("marketDataAdminTransport") AdminTransport marketDataAdminTransport,
-            final MarketProperties props) {
-        long timeoutMs = (props.admin() != null && props.admin().transport() != null)
-                ? props.admin().transport().timeoutMs()
+            final AdminProperties admin) {
+        long timeoutMs = admin.transport() != null
+                ? admin.transport().timeoutMs()
                 : 5000L;
         return new AdminHealthAggregator(
                 sequencerAdminTransport,
@@ -380,24 +379,22 @@ public class AdminConfiguration {
     /// when set (multi-user YAML file); falls back to the single-user
     /// Phase 2 `api-key` + `principal-name` + `roles` fields otherwise.
     ///
-    /// @param props market properties
+    /// @param admin admin properties
     /// @return filter registration bean
     @Bean
     @ConditionalOnExpression(
             "!'${market.admin.rest.api-key:}'.isEmpty()"
             + " or !'${market.admin.rest.credentials-path:}'.isEmpty()")
-    public FilterRegistrationBean<AdminApiKeyFilter> adminApiKeyFilter(final MarketProperties props) {
-        AdminCredentialsStore store = buildCredentialsStore(props);
+    public FilterRegistrationBean<AdminApiKeyFilter> adminApiKeyFilter(final AdminProperties admin) {
+        AdminCredentialsStore store = buildCredentialsStore(admin);
         var registration = new FilterRegistrationBean<>(new AdminApiKeyFilter(store));
         registration.addUrlPatterns("/admin/*");
         registration.setOrder(1);
         return registration;
     }
 
-    private static AdminCredentialsStore buildCredentialsStore(final MarketProperties props) {
-        MarketProperties.Admin admin = props.admin();
-        MarketProperties.Admin.AdminRest rest =
-                admin != null ? admin.rest() : null;
+    private static AdminCredentialsStore buildCredentialsStore(final AdminProperties admin) {
+        AdminProperties.AdminRest rest = admin.rest();
         if (rest == null) {
             return AdminCredentialsStore.singleUser("", "", List.of());
         }

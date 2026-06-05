@@ -19,7 +19,6 @@ import com.soliscode.market.api.OffsetMode;
 import com.soliscode.market.api.PegConfig;
 import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.UnavailableRefAction;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.BestPriceCache;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.FirmOpenOrderTracker;
@@ -68,7 +67,8 @@ public class PreTradeConfiguration {
     /// @param limitResolver limit resolver
     /// @param positionStore position store
     /// @param dailyVolumeStore daily volume store
-    /// @param props market properties
+    /// @param preTrade pre-trade properties
+    /// @param matching matching properties
     /// @return pre-trade validator
     @Bean
     public PreTradeValidator preTradeValidator(
@@ -86,20 +86,17 @@ public class PreTradeConfiguration {
             final LimitResolver limitResolver,
             final PositionStore positionStore,
             final DailyVolumeStore dailyVolumeStore,
-            final MarketProperties props) {
+            final PreTradeProperties preTrade,
+            final MatchingProperties matching) {
 
-        int maxRestingOrders = props.preTrade() != null
-                ? props.preTrade().maxRestingOrders()
+        int maxRestingOrders = preTrade.maxRestingOrders() > 0
+                ? preTrade.maxRestingOrders()
                 : 1000;
         long transactTimeStalenessMs = 30_000L;
         long transactTimeFutureSkewMs = 5_000L;
 
         // Feature 035 — pass the venue-wide auction entry policy.
-        EntryPolicy entryPolicy =
-                EntryPolicy.STRICT;
-        if (props.matching() != null && props.matching().auction() != null) {
-            entryPolicy = props.matching().auction().resolvedEntryPolicy();
-        }
+        EntryPolicy entryPolicy = matching.auction().resolvedEntryPolicy();
 
         PreTradeValidator validator = new PreTradeValidator(
                 instrumentService,
@@ -122,13 +119,13 @@ public class PreTradeConfiguration {
                 entryPolicy);
 
         // Feature 025: wire peg config if present
-        if (props.matching() != null && props.matching().peg() != null) {
-            validator.setPegConfig(buildPegConfig(props.matching().peg()));
+        if (matching.peg() != null) {
+            validator.setPegConfig(buildPegConfig(matching.peg()));
         }
         return validator;
     }
 
-    private static PegConfig buildPegConfig(final MarketProperties.Matching.Peg peg) {
+    private static PegConfig buildPegConfig(final MatchingProperties.Peg peg) {
         Set<Byte> enabledTypes = resolveEnabledTypes(peg.enabledTypes());
         OffsetMode offsetMode = peg.offsetMode() != null
                 ? mapOffsetMode(peg.offsetMode()) : OffsetMode.NO_OFFSET;
@@ -161,7 +158,7 @@ public class PreTradeConfiguration {
         return result;
     }
 
-    private static OffsetMode mapOffsetMode(final MarketProperties.Matching.Peg.OffsetMode mode) {
+    private static OffsetMode mapOffsetMode(final MatchingProperties.Peg.OffsetMode mode) {
         return switch (mode) {
             case NO_OFFSET      -> OffsetMode.NO_OFFSET;
             case POSITIVE_ONLY  -> OffsetMode.POSITIVE_ONLY;
@@ -170,7 +167,7 @@ public class PreTradeConfiguration {
     }
 
     private static UnavailableRefAction mapUnavailableRefAction(
-            final MarketProperties.Matching.Peg.UnavailableReferenceAction action) {
+            final MatchingProperties.Peg.UnavailableReferenceAction action) {
         return switch (action) {
             case ACCEPT_AND_HOLD -> UnavailableRefAction.ACCEPT_AND_HOLD;
             case REJECT          -> UnavailableRefAction.REJECT;
@@ -178,7 +175,7 @@ public class PreTradeConfiguration {
     }
 
     private static NonContPhaseAction mapNonContPhaseAction(
-            final MarketProperties.Matching.Peg.NonContinuousPhaseAction action) {
+            final MatchingProperties.Peg.NonContinuousPhaseAction action) {
         return switch (action) {
             case HOLD_DORMANT -> NonContPhaseAction.HOLD_DORMANT;
             case REJECT       -> NonContPhaseAction.REJECT;

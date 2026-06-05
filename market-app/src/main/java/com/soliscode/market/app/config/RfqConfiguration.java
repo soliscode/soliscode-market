@@ -28,7 +28,6 @@ import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.rfq.DealerRouter;
 import com.soliscode.market.rfq.QuoteTypeEnforcer;
 import com.soliscode.market.rfq.RfqCommandConsumer;
@@ -86,15 +85,14 @@ public class RfqConfiguration {
 
     /// Creates the quote type enforcer.
     ///
-    /// @param props market properties
+    /// @param rfq RFQ properties
     /// @return quote type enforcer
     @Bean
-    public QuoteTypeEnforcer quoteTypeEnforcer(final MarketProperties props) {
+    public QuoteTypeEnforcer quoteTypeEnforcer(final RfqProperties rfq) {
         boolean requireSpec = false;
         int defaultQuoteType = 1; // INDICATIVE
-        if (props.rfq() != null && props.rfq().quoteType()
-            != null) {
-            defaultQuoteType = switch (props.rfq().quoteType().defaultValue()) {
+        if (rfq.quoteType() != null && rfq.quoteType().defaultValue() != null) {
+            defaultQuoteType = switch (rfq.quoteType().defaultValue()) {
                 case INDICATIVE -> 1;
                 case TRADEABLE  -> 2;
             };
@@ -104,13 +102,13 @@ public class RfqConfiguration {
 
     /// Creates the RFQ processor pool.
     ///
-    /// @param props market properties
+    /// @param rfq RFQ properties
     /// @param quoteTypeEnforcer quote type enforcer
     /// @return RFQ processor pool
     @Bean
-    public RfqProcessorPool rfqProcessorPool(final MarketProperties props, final QuoteTypeEnforcer quoteTypeEnforcer) {
-        int maxRfqs = props.rfq() != null ? props.rfq().maxConcurrentRfqs() : DEFAULT_MAX_CONCURRENT_RFQS;
-        int maxDealers = props.rfq() != null ? props.rfq().maxDealers() : DEFAULT_MAX_DEALERS;
+    public RfqProcessorPool rfqProcessorPool(final RfqProperties rfq, final QuoteTypeEnforcer quoteTypeEnforcer) {
+        int maxRfqs = rfq.maxConcurrentRfqs() > 0 ? rfq.maxConcurrentRfqs() : DEFAULT_MAX_CONCURRENT_RFQS;
+        int maxDealers = rfq.maxDealers() > 0 ? rfq.maxDealers() : DEFAULT_MAX_DEALERS;
         return new RfqProcessorPool(maxRfqs, maxDealers, quoteTypeEnforcer);
     }
 
@@ -166,7 +164,8 @@ public class RfqConfiguration {
 
     /// Creates and populates the dealer list loader.
     ///
-    /// @param props market properties
+    /// @param configSource config-source properties
+    /// @param instrumentsProps instrument catalog properties
     /// @param sessionRegistry participant registry
     /// @param firmConfigLoader firm config loader
     /// @param dataSource application data source (optional)
@@ -174,7 +173,8 @@ public class RfqConfiguration {
     @Bean
     @DependsOn("membershipBootstrap")
     public DealerListLoader dealerListLoader(
-            final MarketProperties props,
+            final ConfigSourceProperties configSource,
+            final InstrumentsProperties instrumentsProps,
             final SessionRegistry sessionRegistry,
             final FirmConfigLoader firmConfigLoader,
             final @Autowired(required = false) DataSource dataSource,
@@ -183,8 +183,7 @@ public class RfqConfiguration {
         /// we try to resolve dealer CompIDs to session IDs.
         var loader = new DealerListLoader(sessionRegistry, dealerIdMap);
 
-        boolean useJdbc = props.config() != null
-                && props.config().source() == MarketProperties.ConfigSource.Source.JDBC;
+        boolean useJdbc = configSource.source() == ConfigSourceProperties.Source.JDBC;
         if (useJdbc && dataSource != null) {
             try (Connection conn = dataSource.getConnection()) {
                 loader.loadFromJdbc(conn);
@@ -194,8 +193,8 @@ public class RfqConfiguration {
         }
 
         // Load from YAML instrument configs
-        if (!useJdbc && props.instruments() != null) {
-            for (var inst : props.instruments()) {
+        if (!useJdbc && instrumentsProps.instruments() != null) {
+            for (var inst : instrumentsProps.instruments()) {
                 if (inst.rfq() != null && inst.rfq().dealers() != null) {
                     for (String dealerCompId : inst.rfq().dealers()) {
                         loader.addDealer(inst.id(), dealerCompId);
@@ -233,7 +232,7 @@ public class RfqConfiguration {
 
     /// Creates the RFQ engine with all strategies and configuration.
     ///
-    /// @param props market properties
+    /// @param rfq RFQ properties
     /// @param processorPool RFQ processor pool
     /// @param commandConsumer command consumer
     /// @param eventPublisher event publisher
@@ -245,7 +244,7 @@ public class RfqConfiguration {
     /// @return RFQ engine
     @Bean
     public RfqEngine rfqEngine(
-            final MarketProperties props,
+            final RfqProperties rfq,
             final RfqProcessorPool processorPool,
             final RfqCommandConsumer commandConsumer,
             final RfqEventPublisher eventPublisher,
@@ -256,14 +255,14 @@ public class RfqConfiguration {
             final QuoteTypeEnforcer quoteTypeEnforcer,
             final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver) {
 
-        MarketProperties.Rfq rfq = props.rfq();
-        int maxRfqs = rfq != null ? rfq.maxConcurrentRfqs() : DEFAULT_MAX_CONCURRENT_RFQS;
+        int maxRfqs = rfq.maxConcurrentRfqs() > 0 ? rfq.maxConcurrentRfqs() : DEFAULT_MAX_CONCURRENT_RFQS;
         boolean allowDealerQuoteUpdate = false;
-        boolean allowNegotiation = rfq != null && rfq.executionMode() == MarketProperties.Rfq.ExecutionMode.EXPLICIT;
-        boolean doneAwayNotification = rfq != null && rfq.doneAwayNotification();
+        boolean allowNegotiation = rfq.executionMode() == RfqProperties.ExecutionMode.EXPLICIT;
+        boolean doneAwayNotification = rfq.doneAwayNotification();
         int quantityMatchingPolicy = 0; // FULL_FILL
-        int executionMode = rfq != null && rfq.executionMode() == MarketProperties.Rfq.ExecutionMode.AUTO_BEST ? 1 : 0;
-        int selectionTimeoutSeconds = rfq != null ? rfq.selectionTimeoutSeconds() : DEFAULT_SELECTION_TIMEOUT_SECONDS;
+        int executionMode = rfq.executionMode() == RfqProperties.ExecutionMode.AUTO_BEST ? 1 : 0;
+        int selectionTimeoutSeconds = rfq.selectionTimeoutSeconds() > 0
+                ? rfq.selectionTimeoutSeconds() : DEFAULT_SELECTION_TIMEOUT_SECONDS;
         int negotiationTimeoutSeconds = DEFAULT_NEGOTIATION_TIMEOUT_SECONDS;
 
         // Quote window strategy — Feature 033 wires the per-instrument
@@ -353,12 +352,12 @@ public class RfqConfiguration {
     /// -------------------------------------------------------------------------
 
     private QuoteWindowStrategy resolveWindowStrategy(
-            final MarketProperties.@Nullable Rfq rfq,
+            final @Nullable RfqProperties rfq,
             final @Nullable InstrumentEffectiveConfigResolver resolver) {
         long timerSeconds = DEFAULT_TIMER_SECONDS;
         int minDealers = 1;
-        MarketProperties.Rfq.QuoteWindow.WindowType type =
-                MarketProperties.Rfq.QuoteWindow.WindowType.TIMER;
+        RfqProperties.QuoteWindow.WindowType type =
+                RfqProperties.QuoteWindow.WindowType.TIMER;
         if (rfq != null && rfq.quoteWindow() != null) {
             timerSeconds = rfq.quoteWindow().timerSeconds();
             minDealers = Math.max(1, rfq.quoteWindow().minDealers());
@@ -375,7 +374,7 @@ public class RfqConfiguration {
     }
 
     private QuoteSelectionStrategy resolveSelectionStrategy(
-            final MarketProperties.@Nullable Rfq rfq) {
+            final @Nullable RfqProperties rfq) {
         if (rfq == null || rfq.quoteSelection()
             == null) {
             return new BestPriceStrategy();
@@ -388,7 +387,7 @@ public class RfqConfiguration {
     }
 
     private AnonymizationStrategy resolveAnonymizationStrategy(
-            final MarketProperties.@Nullable Rfq rfq) {
+            final @Nullable RfqProperties rfq) {
         if (rfq == null || rfq.anonymization()
             == null) {
             return new AnonymousStrategy();

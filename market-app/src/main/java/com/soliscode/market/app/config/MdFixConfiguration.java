@@ -15,7 +15,6 @@ import org.springframework.context.annotation.Configuration;
 
 import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
 import com.soliscode.market.api.fixmd.spi.PluginManifest;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.fixmd.DictionaryMerger;
 import com.soliscode.market.marketdata.fixmd.FrameSlotWriterPool;
@@ -174,10 +173,10 @@ public class MdFixConfiguration {
             final MdFixEventDispatcher dispatcher,
             final MdFixSubscriber subscriber,
             final DepthCacheStore depthCacheStore,
-            final MarketProperties props) {
+            final MarketDataProperties marketData) {
         // T-0139: size the bridge's seq-lock-consistent initial-snapshot reader
         // to the configured market-data depth (mirrors the SBE provider).
-        final int depth = props.marketData() != null ? props.marketData().depth() : 10;
+        final int depth = marketData.depth() > 0 ? marketData.depth() : 10;
         return new MdFixAcceptorBridge(dispatcher, subscriber, depthCacheStore, depth);
     }
 

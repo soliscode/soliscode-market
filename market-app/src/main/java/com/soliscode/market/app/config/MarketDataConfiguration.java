@@ -13,7 +13,6 @@ import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.LeaseManager;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.marketdata.BookChangeConsumer;
 import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
@@ -51,14 +50,17 @@ public class MarketDataConfiguration {
 
     /// Creates the depth cache store and registers all instruments.
     @Bean
-    public DepthCacheStore depthCacheStore(final MarketProperties props) {
-        int instrumentCount = props.instruments() != null ? props.instruments().size() : 0;
+    public DepthCacheStore depthCacheStore(
+            final MarketDataProperties marketData,
+            final InstrumentsProperties instrumentsProps) {
+        int instrumentCount = instrumentsProps.instruments() != null
+                ? instrumentsProps.instruments().size() : 0;
         var store = new DepthCacheStore(instrumentCount);
-        Set<FieldGroup> enabledGroups = resolveFieldGroups(props);
-        int depth = props.marketData() != null ? props.marketData().depth() : 10;
+        Set<FieldGroup> enabledGroups = resolveFieldGroups(marketData);
+        int depth = marketData.depth() > 0 ? marketData.depth() : 10;
 
-        if (props.instruments() != null) {
-            for (var instrument : props.instruments()) {
+        if (instrumentsProps.instruments() != null) {
+            for (var instrument : instrumentsProps.instruments()) {
                 store.register(
                         instrument.id(),
                         new DepthCacheEntry(depth, instrument.symbol(), enabledGroups));
@@ -151,12 +153,12 @@ public class MarketDataConfiguration {
     // over TCP is portable — Artio's `EngineConfiguration.bindTo(...)` on
     // `market.market-data.port` answers the same Logon + 35=V flow.
 
-    private Set<FieldGroup> resolveFieldGroups(final MarketProperties props) {
-        if (props.marketData() == null || props.marketData().fields() == null
-                || props.marketData().fields().isEmpty()) {
+    private Set<FieldGroup> resolveFieldGroups(final MarketDataProperties marketData) {
+        if (marketData.fields() == null
+                || marketData.fields().isEmpty()) {
             return EnumSet.of(FieldGroup.DEPTH);
         }
-        Set<FieldGroup> groups = EnumSet.copyOf(props.marketData().fields());
+        Set<FieldGroup> groups = EnumSet.copyOf(marketData.fields());
         groups.add(FieldGroup.DEPTH);
         return groups;
     }

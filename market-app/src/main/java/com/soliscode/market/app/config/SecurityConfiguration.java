@@ -3,7 +3,6 @@ package com.soliscode.market.app.config;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.AuthFailureThrottler;
 import com.soliscode.market.session.CertificateCompIdValidator;
 import com.soliscode.market.session.PasswordAuthenticator;
@@ -30,24 +29,23 @@ public class SecurityConfiguration {
 
     /// Validates CN-to-CompID binding when mTLS is enabled (Rule S-08).
     ///
-    /// @param props market properties
     /// @return certificate CompID validator
     @Bean
-    public CertificateCompIdValidator certificateCompIdValidator(final MarketProperties props) {
+    public CertificateCompIdValidator certificateCompIdValidator() {
         // mTLS driven by tls.require-client-cert; default conservative.
         // TODO: once CertificateCompIdValidator accepts an enabled flag,
-        // derive it from props.admin().transport().tls().enabled().
+        // derive it from AdminProperties.transport().tls().enabled().
         return new CertificateCompIdValidator(false);
     }
 
     /// Per-CompID auth failure throttler (Rule S-09).
     /// Lockout threshold from `market.sessions.max-auth-failures`.
     ///
-    /// @param props market properties
+    /// @param sessions session policy properties
     /// @return auth failure throttler
     @Bean
-    public AuthFailureThrottler authFailureThrottler(final MarketProperties props) {
-        int maxFailures = props.sessions() != null ? props.sessions().maxAuthFailures() : 5;
+    public AuthFailureThrottler authFailureThrottler(final SessionsProperties sessions) {
+        int maxFailures = sessions.maxAuthFailures() > 0 ? sessions.maxAuthFailures() : 5;
         return new AuthFailureThrottler(maxFailures);
     }
 }

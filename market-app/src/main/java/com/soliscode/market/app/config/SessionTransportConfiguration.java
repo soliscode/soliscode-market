@@ -16,7 +16,6 @@ import com.soliscode.market.api.Codec;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.SessionTradingStateCache;
@@ -86,14 +85,13 @@ public class SessionTransportConfiguration {
     @Bean
     @Primary
     public Transport<MatchingCommand, MatchingEvent> matchingTransport(
-            final MarketProperties props, final Codec<MatchingCommand, MatchingEvent> codec) {
+            final TransportProperties transport, final Codec<MatchingCommand, MatchingEvent> codec) {
         if ("CHRONICLE".equalsIgnoreCase(channelType)) {
             Path root = requireChroniclePath();
             log.info("Session matching transport: CHRONICLE rootDir={}", root);
             return new ChronicleQueueTransport<>(root, codec);
         }
-        int capacity = props.transport() != null
-                ? props.transport().inboundQueueCapacity() : 4096;
+        int capacity = transport.inboundQueueCapacity();
         log.info("Session matching transport: IN_PROCESS capacity={} (queues are JVM-local)",
             capacity);
         return new InProcessTransport<>(capacity, InProcessTransport.QueueMode.MPSC);

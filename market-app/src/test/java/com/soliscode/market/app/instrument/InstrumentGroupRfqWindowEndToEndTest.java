@@ -14,7 +14,9 @@ import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
-import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.app.config.InstrumentGroupsProperties;
+import com.soliscode.market.app.config.InstrumentsProperties;
+import com.soliscode.market.app.config.RfqProperties;
 import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -22,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// T-0012 end-to-end test: exercises three-tier RFQ quote-window
 /// resolution (instrument-level → group-level → venue-level) all the way
 /// through `TimerWindowStrategy.onRfqOpened`. Constructs the production
-/// `InstrumentGroupConfiguration` beans against real `MarketProperties`
+/// `InstrumentGroupConfiguration` beans against real properties records
 /// instances so the per-instrument YAML override path is exercised.
 @Tag("unit")
 class InstrumentGroupRfqWindowEndToEndTest {
@@ -39,7 +41,7 @@ class InstrumentGroupRfqWindowEndToEndTest {
 
     @Test
     void venueDefault_appliesWhenNoOverride() {
-        MarketProperties props = propsWithRfqWindow(15);
+        Cfg props = propsWithRfqWindow(15);
 
         InstrumentEffectiveConfigResolver resolver = wireResolver(props);
         seedInstrument(1, "AAPL", "DEFAULT");
@@ -55,7 +57,7 @@ class InstrumentGroupRfqWindowEndToEndTest {
 
     @Test
     void groupTier_winsOverVenue() {
-        MarketProperties props = propsWithGroups(15,
+        Cfg props = propsWithGroups(15,
                 groupConfig("FAST", Duration.ofSeconds(7)));
 
         InstrumentEffectiveConfigResolver resolver = wireResolver(props);
@@ -74,7 +76,7 @@ class InstrumentGroupRfqWindowEndToEndTest {
 
     @Test
     void instrumentTier_winsOverGroupAndVenue() {
-        MarketProperties props = propsBuilder(15,
+        Cfg props = propsBuilder(15,
                 List.of(groupConfig("FAST", Duration.ofSeconds(7))),
                 List.of(instrumentConfig(1, "AAPL", "FAST", Duration.ofSeconds(3))));
 
@@ -94,7 +96,7 @@ class InstrumentGroupRfqWindowEndToEndTest {
 
     @Test
     void twoInstrumentsInDifferentGroups_resolveDifferentWindows() {
-        MarketProperties props = propsBuilder(15,
+        Cfg props = propsBuilder(15,
                 List.of(
                         groupConfig("FAST", Duration.ofSeconds(5)),
                         groupConfig("SLOW", Duration.ofSeconds(60))),
@@ -125,7 +127,7 @@ class InstrumentGroupRfqWindowEndToEndTest {
     void instrumentOverride_winsEvenWhenInstrumentHasNoGroup() {
         // Instrument is in DEFAULT group (no group override) but has an
         // explicit per-instrument override. Tier-1 (instrument) > tier-3 (venue).
-        MarketProperties props = propsBuilder(15,
+        Cfg props = propsBuilder(15,
                 List.of(),
                 List.of(instrumentConfig(1, "AAPL", null, Duration.ofSeconds(2))));
 
@@ -142,11 +144,19 @@ class InstrumentGroupRfqWindowEndToEndTest {
 
     // --- helpers ---
 
-    private InstrumentEffectiveConfigResolver wireResolver(final MarketProperties props) {
+    private InstrumentEffectiveConfigResolver wireResolver(final Cfg props) {
         InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(
-                instrumentService, props);
-        return cfg.instrumentEffectiveConfigResolver(instrumentService, groupSvc, props);
+                instrumentService, props.groups());
+        return cfg.instrumentEffectiveConfigResolver(
+                instrumentService, groupSvc, props.rfq(), props.instruments());
     }
+
+    /// Per-subsystem property roots the wiring under test consumes (T-0145
+    /// replacement for the old monolithic MarketProperties test fixture).
+    private record Cfg(
+            RfqProperties rfq,
+            InstrumentGroupsProperties groups,
+            InstrumentsProperties instruments) { }
 
     private void seedInstrument(final int id, final String symbol, final String groupId) {
         Instrument inst = new Instrument(
@@ -155,53 +165,48 @@ class InstrumentGroupRfqWindowEndToEndTest {
         instrumentService.applyInstrumentCreated(inst, Principal.SYSTEM);
     }
 
-    private static MarketProperties.InstrumentGroups.GroupConfig groupConfig(
+    private static InstrumentGroupsProperties.GroupConfig groupConfig(
             final String groupId, final Duration window) {
-        return new MarketProperties.InstrumentGroups.GroupConfig(
+        return new InstrumentGroupsProperties.GroupConfig(
                 groupId, groupId, null, window, null, null, null, null);
     }
 
-    private static MarketProperties.InstrumentConfig instrumentConfig(
+    private static InstrumentsProperties.InstrumentConfig instrumentConfig(
             final int id, final String symbol, final @org.jspecify.annotations.Nullable String groupId,
             final @org.jspecify.annotations.Nullable Duration perInstrumentWindow) {
-        MarketProperties.InstrumentConfig.RfqInstrumentConfig rfq =
+        InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig rfq =
                 perInstrumentWindow != null
-                        ? new MarketProperties.InstrumentConfig.RfqInstrumentConfig(
+                        ? new InstrumentsProperties.InstrumentConfig.RfqInstrumentConfig(
                                 List.of(), perInstrumentWindow)
                         : null;
-        return new MarketProperties.InstrumentConfig(
+        return new InstrumentsProperties.InstrumentConfig(
                 id, symbol, 100, null, null, null, null, null, null, null,
                 0, "BOTH", rfq, groupId);
     }
 
-    private static MarketProperties propsWithRfqWindow(final int venueWindowSeconds) {
+    private static Cfg propsWithRfqWindow(final int venueWindowSeconds) {
         return propsBuilder(venueWindowSeconds, List.of(), List.of());
     }
 
-    private static MarketProperties propsWithGroups(final int venueWindowSeconds,
-            final MarketProperties.InstrumentGroups.GroupConfig... groups) {
+    private static Cfg propsWithGroups(final int venueWindowSeconds,
+            final InstrumentGroupsProperties.GroupConfig... groups) {
         return propsBuilder(venueWindowSeconds, List.of(groups), List.of());
     }
 
-    @SuppressWarnings("NullAway")
-    private static MarketProperties propsBuilder(
+    private static Cfg propsBuilder(
             final int venueWindowSeconds,
-            final List<MarketProperties.InstrumentGroups.GroupConfig> groups,
-            final List<MarketProperties.InstrumentConfig> instruments) {
-        MarketProperties.Rfq rfq = new MarketProperties.Rfq(
+            final List<InstrumentGroupsProperties.GroupConfig> groups,
+            final List<InstrumentsProperties.InstrumentConfig> instruments) {
+        RfqProperties rfq = new RfqProperties(
                 true, 100, 5,
-                new MarketProperties.Rfq.QuoteWindow(
-                        MarketProperties.Rfq.QuoteWindow.WindowType.TIMER,
+                new RfqProperties.QuoteWindow(
+                        RfqProperties.QuoteWindow.WindowType.TIMER,
                         venueWindowSeconds, 1),
                 null, null, null, null, 30, false);
-        MarketProperties.InstrumentGroups ig = groups.isEmpty()
-                ? null
-                : new MarketProperties.InstrumentGroups(null, null, groups);
-        return new MarketProperties(
-                MarketProperties.Topology.SINGLE_PROCESS, null, null, null, null, null,
-                null, null, null, null, null, null,
-                rfq, null, null, null, null, null, null, null,
-                instruments.isEmpty() ? null : instruments,
-                null, null, null, ig, null);
+        InstrumentGroupsProperties ig = groups.isEmpty()
+                ? new InstrumentGroupsProperties(null, null, null)
+                : new InstrumentGroupsProperties(null, null, groups);
+        return new Cfg(rfq, ig,
+                new InstrumentsProperties(instruments.isEmpty() ? null : instruments));
     }
 }

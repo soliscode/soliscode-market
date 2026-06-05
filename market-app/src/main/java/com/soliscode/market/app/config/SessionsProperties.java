@@ -1,0 +1,122 @@
+package com.soliscode.market.app.config;
+
+import java.util.List;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
+
+/// `market.sessions.*` FIX session policies (T-0145 — formerly the
+/// `MarketProperties.Sessions` nested record). The nested
+/// [SessionConfig] record is also referenced by
+/// [FirmsProperties.Firm] for firm-nested session lists.
+///
+/// @param heartbeatPolicy heartbeat negotiation policy
+/// @param seqNumResetPolicy sequence number reset policy
+/// @param doubleLogonPolicy duplicate logon policy
+/// @param minHeartbeatInterval minimum heartbeat interval
+/// @param maxAuthFailures max auth failures before lockout
+/// @param authFailureWindowSeconds auth failure window
+/// @param authLockoutSeconds lockout duration
+/// @param acceptorCompId default acceptor CompID
+/// @param list infrastructure session list
+/// @param gtcCarryOver Feature 029 / ADR-019. When `true` (default),
+///        GTC orders survive the EOD `CANCEL_ALL_DAY` boundary and
+///        are re-validated at next-day PRE_OPEN. When `false`, GTC
+///        is treated equivalently to DAY and cancelled at EOD cut.
+///        The `true` default matches FIX 4.4 GTC semantics and
+///        industry convention (NYSE/Nasdaq/LSE). Pre-existing F-029
+///        tests authored against the prior `false` default need an
+///        explicit `gtc-carry-over: false` profile override.
+@ConfigurationProperties(prefix = "market.sessions")
+public record SessionsProperties(
+        HeartbeatPolicy heartbeatPolicy,
+        SeqNumResetPolicy seqNumResetPolicy,
+        DoubleLogonPolicy doubleLogonPolicy,
+        int minHeartbeatInterval,
+        int maxAuthFailures,
+        int authFailureWindowSeconds,
+        int authLockoutSeconds,
+        String acceptorCompId,
+        List<SessionConfig> list,
+        @Nullable Boolean gtcCarryOver
+) {
+    /// Canonical constructor — `@ConstructorBinding` is required
+    /// because the record declares an additional convenience
+    /// constructor below; without it Spring's record binding
+    /// silently produces null under mixed CLI+YAML sources. See
+    /// `feedback_record_constructor_binding.md`.
+    @ConstructorBinding
+    public SessionsProperties { }
+
+    /// Pre-Feature-035 convenience constructor that defaults
+    /// `gtcCarryOver` to null (interpreted as the new default
+    /// `true` per [#gtcCarryOverOrDefault()]). Preserves
+    /// source compatibility with existing call sites.
+    public SessionsProperties(final HeartbeatPolicy heartbeatPolicyArg,
+                              final SeqNumResetPolicy seqNumResetPolicyArg,
+                              final DoubleLogonPolicy doubleLogonPolicyArg,
+                              final int minHeartbeatIntervalArg,
+                              final int maxAuthFailuresArg,
+                              final int authFailureWindowSecondsArg,
+                              final int authLockoutSecondsArg,
+                              final String acceptorCompIdArg,
+                              final List<SessionConfig> listArg) {
+        this(heartbeatPolicyArg, seqNumResetPolicyArg, doubleLogonPolicyArg,
+                minHeartbeatIntervalArg, maxAuthFailuresArg,
+                authFailureWindowSecondsArg, authLockoutSecondsArg,
+                acceptorCompIdArg, listArg, null);
+    }
+
+    /// Returns the resolved `gtcCarryOver` flag, defaulting to
+    /// `true` when null (ADR-019).
+    ///
+    /// @return resolved gtc-carry-over policy
+    public boolean gtcCarryOverOrDefault() {
+        return gtcCarryOver == null ? true : gtcCarryOver;
+    }
+
+    /// Heartbeat interval negotiation policy.
+    public enum HeartbeatPolicy {
+        /// Server value wins.
+        SERVER_WINS,
+        /// Client value wins.
+        CLIENT_WINS
+    }
+
+    /// Sequence number reset policy at logon.
+    public enum SeqNumResetPolicy {
+        /// Continue from last known.
+        CONTINUE,
+        /// Reset on every logon.
+        RESET_ON_LOGON,
+        /// Honor the ResetSeqNumFlag in Logon.
+        HONOR_RESET_FLAG
+    }
+
+    /// Policy for duplicate logon from the same CompID.
+    public enum DoubleLogonPolicy {
+        /// Force logout the existing session.
+        FORCE_LOGOUT_OLD,
+        /// Reject the new logon.
+        REJECT_NEW
+    }
+
+    /// Session configuration for a single FIX session (used in both
+    /// firm-nested and infrastructure session lists).
+    ///
+    /// @param senderCompId acceptor CompID (sender side)
+    /// @param targetCompId initiator CompID (target side)
+    /// @param heartbeatInterval heartbeat interval in seconds
+    /// @param cancelOnDisconnect whether to cancel orders on disconnect
+    /// @param allowedInstruments comma-separated allowed instrument IDs
+    /// @param sessionType session type (ORDER_ENTRY, MARKET_DATA, DROP_COPY)
+    public record SessionConfig(
+            @Nullable String senderCompId,
+            String targetCompId,
+            int heartbeatInterval,
+            boolean cancelOnDisconnect,
+            @Nullable String allowedInstruments,
+            @Nullable String sessionType
+    ) {}
+}

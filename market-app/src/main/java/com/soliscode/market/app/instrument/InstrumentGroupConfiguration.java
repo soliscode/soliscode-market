@@ -27,7 +27,9 @@ import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
-import com.soliscode.market.app.MarketProperties;
+import com.soliscode.market.app.config.InstrumentGroupsProperties;
+import com.soliscode.market.app.config.InstrumentsProperties;
+import com.soliscode.market.app.config.RfqProperties;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 
@@ -68,18 +70,17 @@ public class InstrumentGroupConfiguration {
     ///
     /// @param instrumentService the instrument service (used to maintain
     ///                          the group-membership index)
-    /// @param props             market properties (source of YAML group config)
+    /// @param instrumentGroups  instrument-groups properties (source of YAML group config)
     /// @return the seeded group service
     @Bean
     public InMemoryInstrumentGroupService inMemoryInstrumentGroupService(
             final InMemoryInstrumentService instrumentService,
-            final MarketProperties props) {
+            final InstrumentGroupsProperties ig) {
         InMemoryInstrumentGroupService svc = new InMemoryInstrumentGroupService();
 
         // Seed YAML-declared groups (bypass ingress validation — local config).
-        MarketProperties.InstrumentGroups ig = props.instrumentGroups();
-        if (ig != null && ig.groups() != null) {
-            for (MarketProperties.InstrumentGroups.GroupConfig g : ig.groups()) {
+        if (ig.groups() != null) {
+            for (InstrumentGroupsProperties.GroupConfig g : ig.groups()) {
                 if (g == null || g.groupId() == null || g.groupId().isBlank()) {
                     continue;
                 }
@@ -126,13 +127,15 @@ public class InstrumentGroupConfiguration {
     /// @param instrumentService instrument service (lookup source)
     /// @param groupService      group service (catalog source + change
     ///                          listener target)
-    /// @param props             market properties (venue defaults)
+    /// @param rfq               RFQ properties (venue defaults)
+    /// @param instrumentsProps  instrument catalog properties (per-instrument overrides)
     /// @return the resolver bean
     @Bean
     public InstrumentEffectiveConfigResolver instrumentEffectiveConfigResolver(
             final InMemoryInstrumentService instrumentService,
             final InMemoryInstrumentGroupService groupService,
-            final MarketProperties props) {
+            final RfqProperties rfq,
+            final InstrumentsProperties instrumentsProps) {
 
         // T-0012 — read per-instrument YAML overrides into the
         // InstrumentOverrides tier so they win over the group tier.
@@ -140,7 +143,7 @@ public class InstrumentGroupConfiguration {
         // (`market.instruments[].rfq.quote-window`); the other group-able
         // fields will follow as their consumers migrate (Phase C+ scope).
         Map<Integer, Duration> rfqWindowsBySymbol =
-                buildPerInstrumentRfqWindows(props);
+                buildPerInstrumentRfqWindows(instrumentsProps);
 
         InstrumentEffectiveConfigResolver.InstrumentOverridesLookup overrides = id -> {
             return instrumentService.findInstrument(id)
@@ -153,7 +156,7 @@ public class InstrumentGroupConfiguration {
         };
 
         InstrumentEffectiveConfigResolver.VenueDefaultsLookup venueDefaults =
-                new VenueDefaultsFromProperties(props);
+                new VenueDefaultsFromProperties(rfq);
 
         InstrumentEffectiveConfigResolver resolver =
                 new InstrumentEffectiveConfigResolver(overrides, groupService.catalog(), venueDefaults);
@@ -226,12 +229,12 @@ public class InstrumentGroupConfiguration {
     /// declared under `market.instruments[].rfq.quote-window` (T-0012).
     /// Returns an empty map when no per-instrument override is set.
     private static Map<Integer, Duration> buildPerInstrumentRfqWindows(
-            final MarketProperties props) {
-        if (props.instruments() == null) {
+            final InstrumentsProperties instrumentsProps) {
+        if (instrumentsProps.instruments() == null) {
             return Map.of();
         }
         Map<Integer, Duration> result = new HashMap<>();
-        for (MarketProperties.InstrumentConfig cfg : props.instruments()) {
+        for (InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
             if (cfg == null || cfg.rfq() == null || cfg.rfq().quoteWindow() == null) {
                 continue;
             }
@@ -242,7 +245,7 @@ public class InstrumentGroupConfiguration {
 
     @Nullable
     private static RiskLimitsConfig toRiskLimits(
-            final MarketProperties.InstrumentGroups.@Nullable RiskLimitsYaml y) {
+            final InstrumentGroupsProperties.@Nullable RiskLimitsYaml y) {
         if (y == null) {
             return null;
         }
@@ -270,16 +273,16 @@ public class InstrumentGroupConfiguration {
         return result;
     }
 
-    /// Reads venue defaults from `MarketProperties` plus a few static fallbacks.
+    /// Reads venue defaults from `RfqProperties` plus a few static fallbacks.
     /// Returns non-null values for every field — the venue tier is the floor
     /// of resolution.
     private static final class VenueDefaultsFromProperties
             implements InstrumentEffectiveConfigResolver.VenueDefaultsLookup {
 
-        private final MarketProperties props;
+        private final RfqProperties rfq;
 
-        VenueDefaultsFromProperties(final MarketProperties propsArg) {
-            this.props = propsArg;
+        VenueDefaultsFromProperties(final RfqProperties rfqArg) {
+            this.rfq = rfqArg;
         }
 
         @Override
@@ -289,8 +292,8 @@ public class InstrumentGroupConfiguration {
 
         @Override
         public Duration rfqQuoteWindow() {
-            if (props.rfq() != null && props.rfq().quoteWindow() != null) {
-                int seconds = props.rfq().quoteWindow().timerSeconds();
+            if (rfq.quoteWindow() != null) {
+                int seconds = rfq.quoteWindow().timerSeconds();
                 if (seconds > 0) {
                     return Duration.ofSeconds(seconds);
                 }
@@ -320,8 +323,7 @@ public class InstrumentGroupConfiguration {
     }
 
     /// Read-only convenience accessor for tests; not used by production wiring.
-    static List<MarketProperties.InstrumentGroups.GroupConfig> declaredGroups(final MarketProperties props) {
-        MarketProperties.InstrumentGroups ig = props.instrumentGroups();
-        return ig != null && ig.groups() != null ? ig.groups() : List.of();
+    static List<InstrumentGroupsProperties.GroupConfig> declaredGroups(final InstrumentGroupsProperties ig) {
+        return ig.groups() != null ? ig.groups() : List.of();
     }
 }

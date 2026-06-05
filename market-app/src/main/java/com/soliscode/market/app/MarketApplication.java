@@ -6,6 +6,33 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.retry.annotation.EnableRetry;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
+import com.soliscode.market.app.config.AdminProperties;
+import com.soliscode.market.app.config.CodecProperties;
+import com.soliscode.market.app.config.ConfigSourceProperties;
+import com.soliscode.market.app.config.DropCopyProperties;
+import com.soliscode.market.app.config.EodProperties;
+import com.soliscode.market.app.config.FeaturesProperties;
+import com.soliscode.market.app.config.FirmsProperties;
+import com.soliscode.market.app.config.InstrumentGroupsProperties;
+import com.soliscode.market.app.config.InstrumentsProperties;
+import com.soliscode.market.app.config.LeaseProperties;
+import com.soliscode.market.app.config.MarketDataProperties;
+import com.soliscode.market.app.config.MatchingProperties;
+import com.soliscode.market.app.config.MetricsProperties;
+import com.soliscode.market.app.config.OrderEntryProperties;
+import com.soliscode.market.app.config.PersistenceProperties;
+import com.soliscode.market.app.config.PreTradeProperties;
+import com.soliscode.market.app.config.QuiescenceProperties;
+import com.soliscode.market.app.config.RateLimitProperties;
+import com.soliscode.market.app.config.RfqProperties;
+import com.soliscode.market.app.config.RiskProperties;
+import com.soliscode.market.app.config.SequencerProperties;
+import com.soliscode.market.app.config.SessionStoreProperties;
+import com.soliscode.market.app.config.SessionsProperties;
+import com.soliscode.market.app.config.TopologyProperties;
+import com.soliscode.market.app.config.TradingScheduleProperties;
+import com.soliscode.market.app.config.TransportProperties;
+
 /// Spring Boot entry point for the electronic market application.
 ///
 /// Sets the active Spring profile from the `market.topology` system property or
@@ -15,8 +42,38 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 ///
 /// Spring annotations are confined to this module; domain modules
 /// (`market-session`, `market-matching`, etc.) are annotation-free.
+///
+/// T-0145: the former monolithic `MarketProperties` root is split into
+/// per-subsystem `@ConfigurationProperties` records, all registered here.
 @SpringBootApplication
-@EnableConfigurationProperties(MarketProperties.class)
+@EnableConfigurationProperties({
+        TopologyProperties.class,
+        ConfigSourceProperties.class,
+        MatchingProperties.class,
+        OrderEntryProperties.class,
+        MarketDataProperties.class,
+        PreTradeProperties.class,
+        TransportProperties.class,
+        CodecProperties.class,
+        MetricsProperties.class,
+        PersistenceProperties.class,
+        SessionsProperties.class,
+        SessionStoreProperties.class,
+        RfqProperties.class,
+        LeaseProperties.class,
+        SequencerProperties.class,
+        AdminProperties.class,
+        RateLimitProperties.class,
+        RiskProperties.class,
+        DropCopyProperties.class,
+        EodProperties.class,
+        InstrumentsProperties.class,
+        FirmsProperties.class,
+        TradingScheduleProperties.class,
+        QuiescenceProperties.class,
+        InstrumentGroupsProperties.class,
+        FeaturesProperties.class
+})
 @EnableRetry
 @EnableScheduling
 public final class MarketApplication {

@@ -17,7 +17,6 @@ import org.springframework.context.annotation.Profile;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.app.MarketProperties;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.SessionTradingStateCache;
@@ -43,7 +42,8 @@ public class TradingScheduleConfiguration {
     /// @param sessionTradingStateCache session trading state cache
     /// @param orderContextStore order context store
     /// @param dailyVolumeStore daily volume store
-    /// @param props market properties
+    /// @param instrumentsProps instrument catalog properties
+    /// @param tradingSchedule trading schedule properties
     /// @param injectedClock optional clock override (test harnesses);
     ///        falls back to `Clock.systemUTC()` when absent
     /// @return trading scheduler
@@ -53,7 +53,8 @@ public class TradingScheduleConfiguration {
             final SessionTradingStateCache sessionTradingStateCache,
             final OrderContextStore orderContextStore,
             final DailyVolumeStore dailyVolumeStore,
-            final MarketProperties props,
+            final InstrumentsProperties instrumentsProps,
+            final TradingScheduleProperties tradingSchedule,
             final @Autowired(required = false) @Nullable Clock injectedClock,
             // T-0091 Phase C-3: optional admin broadcast for market-state
             // commands. Absent in Topology A and any deploy where the
@@ -67,22 +68,22 @@ public class TradingScheduleConfiguration {
             // relies on schedule-driven firing.
             final @Value("${market.trading-scheduler.publish-market-open-on-start:false}")
             boolean publishMarketOpenOnStart) {
-        List<Integer> instrumentIds = props.instruments() != null
-                ? props.instruments().stream()
-                        .map(MarketProperties.InstrumentConfig::id)
+        List<Integer> instrumentIds = instrumentsProps.instruments() != null
+                ? instrumentsProps.instruments().stream()
+                        .map(InstrumentsProperties.InstrumentConfig::id)
                         .collect(Collectors.toList())
                 : List.of();
 
-        Map<Integer, MarketProperties.InstrumentConfig.Schedule> schedules = new LinkedHashMap<>();
-        if (props.instruments() != null) {
-            for (MarketProperties.InstrumentConfig cfg : props.instruments()) {
+        Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedules = new LinkedHashMap<>();
+        if (instrumentsProps.instruments() != null) {
+            for (InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
                 schedules.put(cfg.id(), cfg.scheduleOrDefault());
             }
         }
 
         ZoneId zoneId;
-        if (props.tradingSchedule() != null && props.tradingSchedule().timezone() != null) {
-            zoneId = ZoneId.of(props.tradingSchedule().timezone());
+        if (tradingSchedule.timezone() != null) {
+            zoneId = ZoneId.of(tradingSchedule.timezone());
         } else {
             zoneId = ZoneId.of("UTC");
         }
