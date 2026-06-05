@@ -42,14 +42,16 @@ import uk.co.real_logic.artio.session.CompositeKey;
 ///   - the synthetic-`InitialSnapshotRequest` queue (per design.md §4.4.2)
 ///     consumed by the snapshot-delivery thread;
 ///   - flyweight [IncrementalRefreshEvent] / [SnapshotEvent] views over
-///     matching-layer events (matching-dispatch thread only).
+///     matching-layer events (broker-driver thread only).
 ///
-/// **Threading model.**
+/// **Threading model (T-0143 / ADR-033).**
 ///   - `onSubscribeArtio` / `onUnsubscribeArtio` / `onSessionDisconnectArtio`
 ///     run on the FixLibrary poll thread; they may allocate.
-///   - `deliverIncrementalRefresh` / `deliverSnapshotFullRefresh` /
-///     `drainPendingInitialSnapshots` run on the matching-dispatch thread
-///     (currently `MarketDataArtioAcceptor.snapshotDeliveryLoop`) and reuse
+///   - The `onBook*` / `onTrade` / `onSecurityState` fan-out callbacks AND
+///     `drainPendingInitialSnapshots` run on the broker's driver thread —
+///     the MD event pump in primaries (one thread for both, restoring the
+///     `MdFixEventDispatcher` single-driver invariant) or the relay-drain /
+///     `md-snapshot-delivery` pair on relay shapes — and reuse
 ///     pre-allocated flyweights.
 public final class MdFixAcceptorBridge implements MatchingEventListener {
 

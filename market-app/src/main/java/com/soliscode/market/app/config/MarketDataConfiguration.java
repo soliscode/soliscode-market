@@ -3,7 +3,6 @@ package com.soliscode.market.app.config;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -11,9 +10,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
-import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.LeaseManager;
-import com.soliscode.market.marketdata.BookChangeConsumer;
 import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.DepthCacheUpdater;
@@ -21,9 +18,14 @@ import com.soliscode.market.marketdata.FieldGroup;
 import com.soliscode.market.marketdata.MarketDataLeaseHolder;
 import com.soliscode.market.marketdata.MarketDataStandbyLagMonitor;
 import com.soliscode.market.marketdata.MatchingEventBroker;
+import com.soliscode.market.marketdata.MdEventChannel;
+import com.soliscode.market.marketdata.MdEventPump;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 import com.soliscode.market.marketdata.spi.MdSbeEventDispatcher;
 import com.soliscode.market.matching.BookChangedBuffer;
+import com.soliscode.market.matching.BookChangedBufferPool;
+import com.soliscode.market.matching.BookDeltaBufferPool;
+import com.soliscode.market.matching.MutableBookDelta;
 
 /// Wires the market data broadcast layer beans for Topology A (single
 /// process) and the standby leg of B/C.
@@ -97,38 +99,40 @@ public class MarketDataConfiguration {
         return broker;
     }
 
-    /// T-0111 `BookChangeConsumer`. Recycles pooled buffers + observability
-    /// sink + lag monitor; the matching thread drives the broker directly
-    /// via `InstrumentProcessor`'s `matchingEventListener` slot.
+    /// T-0143 / ADR-033 `MdEventPump` — the broker's sole driver in the
+    /// single-JVM primary shapes (Topology A / B / C). Drains the
+    /// matching-layer MD event channel, fans each event to the broker,
+    /// and recycles the pooled book buffers. Gated on `matching-primary`
+    /// because the channel and pools only exist where matching runs
+    /// (relay/standby shapes drive their broker from the relay-drain
+    /// thread instead).
     ///
-    /// T-0139: `destroyMethod = "stop"` so the `book-change-consumer` daemon
-    /// poll loop terminates when the context closes. This is the in-process
-    /// (Topology A / B) MD path; without the hook every `@DirtiesContext`- and
-    /// Topology-C-bundle-torn-down context leaked its consumer thread, and the
-    /// accumulated idle pollers (42+ per fork) oversubscribed the test cores
-    /// and starved the still-live context's MD pipeline — MD snapshots then
-    /// missed their await windows and the suite crawled under `rerunFailingTestsCount`.
+    /// T-0139 lineage: `destroyMethod = "stop"` so the pump's poll loop
+    /// terminates when the context closes — cached test contexts must not
+    /// leak idle pollers.
     @Bean(destroyMethod = "stop")
-    public BookChangeConsumer bookChangeConsumer(
-            final DepthCacheStore depthCacheStore) {
-        Supplier<BookChanged> bookChangedSource = () -> null;
-        Consumer<Object> bufferReleaser = obj -> {
-            if (obj instanceof BookChangedBuffer) {
-                // Pool is managed by InstrumentProcessor; no-op here.
-            }
-        };
-        return new BookChangeConsumer(
-                depthCacheStore,
-                bookChangedSource,
-                bufferReleaser,
-                /*sinkQueue=*/null,
-                /*lagMonitor=*/null);
+    @Profile("matching-primary")
+    public MdEventPump mdEventPump(
+            final MdEventChannel mdEventChannel,
+            final MatchingEventBroker matchingEventBroker,
+            final BookChangedBufferPool bookChangedBufferPool,
+            final BookDeltaBufferPool bookDeltaBufferPool) {
+        Consumer<Object> bookChangedReleaser = obj ->
+                bookChangedBufferPool.release((BookChangedBuffer) obj);
+        Consumer<Object> bookDeltaReleaser = obj ->
+                bookDeltaBufferPool.release((MutableBookDelta) obj);
+        return new MdEventPump(mdEventChannel, matchingEventBroker,
+                bookChangedReleaser, bookDeltaReleaser);
     }
 
-    /// Starts the BookChangeConsumer on a dedicated daemon thread.
+    /// Starts the MdEventPump on a dedicated daemon thread.
+    ///
+    /// @param mdEventPump the pump to run
+    /// @return the started pump thread
     @Bean
-    public Thread bookChangeConsumerThread(final BookChangeConsumer bookChangeConsumer) {
-        Thread thread = new Thread(bookChangeConsumer::run, "book-change-consumer");
+    @Profile("matching-primary")
+    public Thread mdEventPumpThread(final MdEventPump mdEventPump) {
+        Thread thread = new Thread(mdEventPump::run, "md-event-pump");
         thread.setDaemon(true);
         thread.start();
         return thread;

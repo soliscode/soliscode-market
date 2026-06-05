@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -17,6 +18,7 @@ import org.springframework.context.annotation.Configuration;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.marketdata.MarketDataLeaseHolder;
+import com.soliscode.market.marketdata.MdEventPump;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixWriterPool;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
@@ -115,21 +117,41 @@ public class MdArtioLibraryConfiguration {
     }
 
     /// Production [MarketDataArtioAcceptor] — owns the writer-pool
-    /// lifecycle and the synthetic-initial-snapshot drain thread.
+    /// lifecycle and the synthetic-initial-snapshot drain.
     /// Replaces [com.soliscode.market.marketdata.MarketDataFIXAcceptor]
     /// on the Artio path; the QFJ acceptor bean is suppressed when
     /// `market.artio.market-data.enabled=true`.
     ///
+    /// T-0143 / ADR-033: in primary shapes (an [MdEventPump] bean is
+    /// present) the pump owns the snapshot drain on the same thread that
+    /// drives the broker fan-out, restoring the `MdFixEventDispatcher`
+    /// single-driver invariant; the acceptor skips its own
+    /// `md-snapshot-delivery` thread and the bridge's pending-snapshot
+    /// wakeup unparks the pump. In relay/standby shapes (no pump) the
+    /// acceptor spawns its legacy drain thread as before.
+    ///
     /// @param writerPool   the Artio writer pool
     /// @param bridge       the F-038 acceptor bridge
     /// @param leaseHolder  market-data lease holder
+    /// @param mdEventPump  the MD event pump (primary shapes only)
     /// @return the acceptor
     @Bean(initMethod = "start", destroyMethod = "stop")
     public MarketDataArtioAcceptor marketDataArtioAcceptor(
             final MdArtioFixWriterPool writerPool,
             final MdFixAcceptorBridge bridge,
-            final MarketDataLeaseHolder leaseHolder) {
-        return new MarketDataArtioAcceptor(writerPool, bridge, leaseHolder);
+            final MarketDataLeaseHolder leaseHolder,
+            final @Autowired(required = false) MdEventPump mdEventPump) {
+        MarketDataArtioAcceptor acceptor =
+                new MarketDataArtioAcceptor(writerPool, bridge, leaseHolder);
+        if (mdEventPump != null) {
+            acceptor.setExternalSnapshotDrain(mdEventPump::wake);
+            mdEventPump.setAuxiliary(() -> {
+                if (leaseHolder.isHeld()) {
+                    bridge.drainPendingInitialSnapshots();
+                }
+            });
+        }
+        return acceptor;
     }
 
     /// `SessionAcquireHandler` that hands every acquired session a fresh

@@ -8,11 +8,10 @@
 ///
 /// ## Key classes
 ///
-///   - `BookChangeConsumer` - Single-threaded event loop. Drains `BookChanged`
-///       buffers from the matching-layer transport, updates `DepthCacheStore`, triggers
-///       `SnapshotEncoder` and `IoDispatcher`, and releases buffers back to the
-///       pool. Also drains fill-event and phase-change queues when optional field groups are
-///       enabled.
+///   - `MdEventPump` - Single-threaded event loop (T-0143 / ADR-033). Drains
+///     the matching-layer `MdEventChannel` in emission order, drives the
+///     `MatchingEventBroker` fan-out, runs the FIX initial-snapshot drain,
+///     and recycles pooled buffers.
 ///   - `DepthCacheStore` - Per-instrument depth state: pre-allocated `long[]`
 ///       arrays for bid/ask prices and quantities. Optionally holds order-count, last-trade,
 ///       trading-status, and session-statistics fields depending on configured field groups.

@@ -3,9 +3,7 @@ package com.soliscode.market.app.config;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 
-import org.jctools.queues.SpscArrayQueue;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -13,11 +11,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
-import com.soliscode.market.api.BookChanged;
-import com.soliscode.market.api.BookDelta;
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.marketdata.AeronRelayChannel;
-import com.soliscode.market.marketdata.BookChangeConsumer;
 import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.DepthCacheUpdater;
@@ -25,6 +20,8 @@ import com.soliscode.market.marketdata.FieldGroup;
 import com.soliscode.market.marketdata.MarketDataLeaseHolder;
 import com.soliscode.market.marketdata.MarketDataPoint;
 import com.soliscode.market.marketdata.MatchingEventBroker;
+import com.soliscode.market.marketdata.MdEventChannel;
+import com.soliscode.market.marketdata.MdEventPump;
 import com.soliscode.market.marketdata.RelayChannel;
 import com.soliscode.market.marketdata.RelayMatchingEventPublisher;
 import com.soliscode.market.marketdata.RelayPublisher;
@@ -117,61 +114,41 @@ public class MarketDataPrimaryAeronConfiguration {
         return broker;
     }
 
-    /// T-0111 primary `BookChangeConsumer` (Aeron variant). Recycles
-    /// pooled buffers; the matching thread drives the broker via
-    /// `InstrumentProcessor`.
+    /// T-0143 / ADR-033 `MdEventPump` — the broker's sole driver in this
+    /// primary shape. Drains the matching-layer MD event channel, fans
+    /// each event to the broker (`DepthCacheUpdater` then
+    /// `RelayMatchingEventPublisher`), and recycles the pooled buffers.
     ///
-    /// T-0139: `destroyMethod = "stop"` so the daemon poll loop terminates when
-    /// the context closes (see the non-Aeron primary config for the leak this
-    /// fixes).
+    /// T-0139 lineage: `destroyMethod = "stop"` so the daemon poll loop
+    /// terminates when the context closes.
     @Bean(destroyMethod = "stop")
-    public BookChangeConsumer bookChangeConsumer(
-            final DepthCacheStore depthCacheStore,
-            final SpscArrayQueue<BookChangedBuffer> bookChangedQueue,
+    public MdEventPump mdEventPump(
+            final MdEventChannel mdEventChannel,
+            final MatchingEventBroker matchingEventBroker,
             final BookChangedBufferPool bookChangedPool,
             final @Autowired(required = false)
-            SpscArrayQueue<MutableBookDelta> bookDeltaQueue,
-            final @Autowired(required = false)
             BookDeltaBufferPool bookDeltaPool) {
-
-        Supplier<BookChanged> bookChangedSource = bookChangedQueue::poll;
-        Consumer<Object> bufferReleaser = obj -> {
+        Consumer<Object> bookChangedReleaser = obj -> {
             if (obj instanceof BookChangedBuffer buf) {
                 bookChangedPool.release(buf);
             }
         };
-
-        Supplier<BookDelta> bookDeltaSource;
-        Consumer<BookDelta> bookDeltaReleaser;
-        if (bookDeltaQueue != null && bookDeltaPool != null) {
-            final SpscArrayQueue<MutableBookDelta> q = bookDeltaQueue;
-            final BookDeltaBufferPool pool = bookDeltaPool;
-            bookDeltaSource = q::poll;
-            bookDeltaReleaser = event -> {
-                if (event instanceof MutableBookDelta buf) {
-                    pool.release(buf);
-                }
-            };
-        } else {
-            bookDeltaSource = () -> null;
-            bookDeltaReleaser = delta -> { };
-        }
-
-        return new BookChangeConsumer(
-                depthCacheStore,
-                bookChangedSource,
-                bufferReleaser,
-                bookDeltaSource,
-                bookDeltaReleaser,
-                /*sinkQueue=*/null,
-                /*lagMonitor=*/null);
+        Consumer<Object> bookDeltaReleaser = obj -> {
+            if (bookDeltaPool != null && obj instanceof MutableBookDelta buf) {
+                bookDeltaPool.release(buf);
+            }
+        };
+        return new MdEventPump(mdEventChannel, matchingEventBroker,
+                bookChangedReleaser, bookDeltaReleaser);
     }
 
-    /// Starts the primary `BookChangeConsumer` on a dedicated daemon thread.
+    /// Starts the MdEventPump on a dedicated daemon thread.
+    ///
+    /// @param mdEventPump the pump to run
+    /// @return the started pump thread
     @Bean
-    public Thread bookChangeConsumerThread(final BookChangeConsumer bookChangeConsumer) {
-        Thread thread = new Thread(bookChangeConsumer::run,
-                "book-change-consumer-primary-c");
+    public Thread mdEventPumpThread(final MdEventPump mdEventPump) {
+        Thread thread = new Thread(mdEventPump::run, "md-event-pump");
         thread.setDaemon(true);
         thread.start();
         return thread;

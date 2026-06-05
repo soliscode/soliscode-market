@@ -8,7 +8,8 @@ import org.agrona.collections.Int2ObjectHashMap;
 /// without boxing. Initialised at startup with one entry per
 /// configured instrument.
 ///
-/// Thread safety: accessed only by the single BookChangeConsumer thread.
+/// Thread safety: written only by the single MD event pump thread
+/// (relay-drain thread on B/C standby).
 public class DepthCacheStore {
 
     private final Int2ObjectHashMap<DepthCacheEntry> entries;
@@ -52,7 +53,7 @@ public class DepthCacheStore {
     /// `Int2ObjectHashMap`'s probe sequence).
     ///
     /// Thread safety: the backing map's invariant is "writer on the
-    /// `BookChangeConsumer` thread only" (set up at boot via `register`),
+    /// MD event pump thread only" (set up at boot via `register`),
     /// so this method should be called after registration is complete and
     /// before runtime mutation — typically at Spring `@PostConstruct`
     /// time on the snapshot-refresh path.

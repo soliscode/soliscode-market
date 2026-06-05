@@ -22,11 +22,15 @@ import com.soliscode.market.marketdata.DepthCacheUpdater;
 import com.soliscode.market.marketdata.FieldGroup;
 import com.soliscode.market.marketdata.MatchingEventBroker;
 
-/// JMH benchmark — Topology A primary matching-dispatch path. Broker
-/// fan-out of a pre-built `BookDelta` to a one-listener registry. The
-/// listener is the cache-applier — the same listener type the production
-/// wiring uses first. Asserts zero per-event allocation under the `gc`
-/// profiler (handoff §6).
+/// JMH benchmark — broker fan-out of a pre-built `BookDelta` to a
+/// one-listener registry. The listener is the cache-applier — the same
+/// listener type the production wiring uses first. Asserts zero per-event
+/// allocation under the `gc` profiler (handoff §6).
+///
+/// T-0143 / ADR-033: this path now runs on the MD event pump thread, not
+/// the matching-dispatch thread; the score measures pump-side fan-out
+/// cost. The matching-thread boundary cost is covered by
+/// [MdFanOutIsolationBenchmark].
 @State(Scope.Benchmark)
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)

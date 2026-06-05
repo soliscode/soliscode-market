@@ -14,10 +14,9 @@ import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.marketdata.FieldGroup;
-import com.soliscode.market.matching.BookChangedBuffer;
+import com.soliscode.market.marketdata.MdEventChannel;
 import com.soliscode.market.matching.BookDeltaBufferPool;
 import com.soliscode.market.matching.InMemoryLeaseManager;
-import com.soliscode.market.matching.MutableBookDelta;
 import com.soliscode.market.sequencer.EmbeddedSequencer;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
 import com.soliscode.market.transport.inprocess.InProcessTransportMatchingSide;
@@ -70,26 +69,23 @@ public class TopologyAConfiguration {
         return new EmbeddedSequencer();
     }
 
-    /// Off-path queue: matching to market data consumer (in-memory SPSC).
+    /// Off-path MD event channel: matching to the MD event pump (T-0143 /
+    /// ADR-033). Carries all five matching-event types in emission order;
+    /// sized so in-flight book events (bounded by the buffer pools) can
+    /// never overflow it.
     ///
     /// @param transport transport properties
-    /// @return BookChanged event queue
+    /// @param matching matching properties (book pools bound the sizing)
+    /// @param md market data properties (delta pool sizing)
+    /// @return the MD event channel
     @Bean
-    public SpscArrayQueue<BookChangedBuffer> bookChangedQueue(final TransportProperties transport) {
-        int capacity = transport.outboundQueueCapacity();
-        return new SpscArrayQueue<>(capacity);
-    }
-
-    /// Off-path queue: matching to market data consumer for `BookDelta` events
-    /// (Feature 026, Rule IMD-02). Independent of `bookChangedQueue` so each
-    /// event type has its own pool-return backpressure.
-    ///
-    /// @param transport transport properties
-    /// @return BookDelta event queue
-    @Bean
-    public SpscArrayQueue<MutableBookDelta> bookDeltaQueue(final TransportProperties transport) {
-        int capacity = transport.outboundQueueCapacity();
-        return new SpscArrayQueue<>(capacity);
+    public MdEventChannel mdEventChannel(final TransportProperties transport,
+                                         final MatchingProperties matching,
+                                         final MarketDataProperties md) {
+        int deltaPoolSize = md.poolSize() > 0 ? md.poolSize() : 256;
+        int capacity = Math.max(transport.outboundQueueCapacity(),
+                matching.bookChangedPoolSize() + deltaPoolSize + 1024);
+        return new MdEventChannel(capacity);
     }
 
     /// Per-shard `BookDelta` buffer pool (Feature 026). Sized from

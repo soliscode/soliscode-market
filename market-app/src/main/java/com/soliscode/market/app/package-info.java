@@ -25,7 +25,7 @@
 ///       `OrderManager`, and `ClobMatchingEngine`.
 ///   - `RfqConfiguration` - Wires the RFQ engine components; conditional on
 ///       `market.rfq.enabled=true`.
-///   - `MarketDataConfiguration` - Wires `BookChangeConsumer`,
+///   - `MarketDataConfiguration` - Wires `MdEventPump`,
 ///       `DepthCacheStore`, `MarketDataAcceptor`, and `SnapshotPublisher`.
 ///   - `AuditConfiguration` - Wires `AuditEventConsumer` and
 ///       `TradeRecordWriter`.

@@ -11,7 +11,7 @@ import com.soliscode.market.marketdata.spi.MdSbeSnapshotProvider;
 /// `MdSbeSnapshotProvider` implementation backed by `DepthCacheStore` (T-0104).
 ///
 /// Adapts the per-instrument `DepthCacheEntry` mutated by the
-/// `BookChangeConsumer` thread into a `BookChanged` flyweight readable by
+/// MD event pump thread into a `BookChanged` flyweight readable by
 /// off-thread callers — `FixControlPlane.deliverSnapshot()` on a QFJ session
 /// thread, and the periodic-refresh thread (T-0099 N5).
 ///

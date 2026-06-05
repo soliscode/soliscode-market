@@ -19,9 +19,9 @@ import com.soliscode.market.api.TradingState;
 /// signatures and a private direct-listener slot on `InstrumentProcessor`).
 /// It now implements the unified `MatchingEventListener` and is registered
 /// on the `MatchingEventBroker` alongside `DepthCacheUpdater` and
-/// `MdFixAcceptorBridge`. The broker is driven by the matching dispatch
-/// thread (Topology A primary, Topology B/C primary) or the standby
-/// relay-drain thread (Topology B/C standby).
+/// `MdFixAcceptorBridge`. The broker is driven by the MD event pump
+/// thread in primaries (T-0143 / ADR-033) or the standby relay-drain
+/// thread (Topology B/C standby).
 ///
 /// Per Rule PLG-6, callback failures from one plugin do not affect
 /// other plugins or the matching thread — each callback runs inside a

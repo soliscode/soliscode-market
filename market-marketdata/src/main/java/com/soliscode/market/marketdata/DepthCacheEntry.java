@@ -13,7 +13,8 @@ import com.soliscode.market.api.BookDelta;
 /// Arrays are sized to `depth` at construction. All updates
 /// are in-place overwrites — no allocation after startup.
 ///
-/// Thread safety: accessed only by the single BookChangeConsumer thread.
+/// Thread safety: written only by the single MD event pump thread
+/// (relay-drain thread on B/C standby).
 ///
 /// The `generation` field is incremented twice per mutator — odd value while
 /// a write is in progress, even when quiescent — implementing the T-0104
@@ -65,7 +66,7 @@ public class DepthCacheEntry {
     /// to detect torn reads. Odd value means "write in progress"; even means
     /// "quiescent". Readers retry until two volatile reads return the same
     /// even value bracketing their payload reads. Single writer
-    /// (`BookChangeConsumer` thread) means a plain increment is sufficient.
+    /// (MD event pump thread) means a plain increment is sufficient.
     private volatile int generation;
 
     /// Creates a new depth cache entry for the given instrument.
