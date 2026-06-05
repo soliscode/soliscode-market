@@ -65,43 +65,42 @@ Key files:
 - **Before writing any code**, read `docs/system-design/system/constitution.md` and `docs/system-design/system/architecture.md`
 - **Before designing or implementing a feature**, read `docs/system-design/system/constitution.md` and the relevant `docs/system-design/features/NNN/` folder
 - **Java implementation details** (class names, libraries, Spring annotations) are in `docs/tech-design/` — not in `docs/system-design/system/`
-- **After completing any task**, update `BOARD.md` (move the task to `## Done` and tick its acceptance criteria checkboxes)
+- **After completing any task**, close its GitLab issue (tick every acceptance checkbox in the description first — see "Task Tracking")
 
 ## Task Tracking
 
-All outstanding work lives in [`BOARD.md`](BOARD.md) at the repo root. It is the single source of truth for what needs to be done, what is in flight, and what is blocked. Completed tasks are archived in [`BOARD-DONE.md`](BOARD-DONE.md) (see below); per-session reconcile-history paragraphs are appended to [`BOARD-CHANGELOG.md`](BOARD-CHANGELOG.md) (newest at the top) so `BOARD.md` itself stays scannable.
+All work is tracked as **GitLab issues** in [`soliscode/soliscode-market`](https://gitlab.com/soliscode/soliscode-market) (project ID `82409862`, group `soliscode`). The [issue board](https://gitlab.com/soliscode/soliscode-market/-/boards) is the single source of truth for what needs to be done, what is in flight, and what is blocked. Use the GitLab MCP tools (`list_issues`, `get_issue`, `create_issue`, `update_issue`, `create_issue_link`, …) to read and edit tasks.
+
+**Task identity**: issue IID = task number; the task tag is `T-<IID zero-padded to 4>` (issue `#141` ↔ `T-0141`). Tasks T-0001…T-0140 were migrated from the legacy `BOARD.md` files on 2026-06-05 with IIDs preserved (`#20`/`#30` never existed); each migrated issue keeps its original front-matter in a fenced metadata block. The pre-migration files are archived under `docs/archive/`.
 
 ### Structure
 
-Tasks are `### T-####` heading blocks. A task's status is determined solely by which `## Column` heading it sits under — there is no separate status field.
+A task's status is its issue state plus a `workflow::` label:
 
-| Column | File | Meaning |
-|--------|------|---------|
-| `## Planned` | BOARD.md | Ready to start; no unresolved blockers |
-| `## In Progress` | BOARD.md | Actively being worked on |
-| `## Blocked` | BOARD.md | Has a `blocked-by:` entry pointing to a non-Done task |
-| `## Done` | BOARD-DONE.md | Complete; acceptance criteria ticked |
+| Column | Representation |
+|--------|----------------|
+| Planned | open + `workflow::planned` |
+| In Progress | open + `workflow::in-progress` |
+| Blocked | open + `workflow::blocked` + a `**Blocked by:** #N` line at the top of the description + a *relates to* link to each blocker |
+| Done | closed (no `workflow::` label); acceptance checkboxes all ticked |
 
-`BOARD.md`'s own `## Done` heading is just a pointer to `BOARD-DONE.md` — the archive split keeps the active board at a manageable length while preserving the historical record.
+The board has label lists for the three open columns plus the built-in Closed list. Moving a card between lists swaps the `workflow::` label automatically.
 
-Each task has a small front-matter block (plain key-value, no fenced code):
+> Free-tier note: native "blocks / is blocked by" links are a GitLab Premium feature. The blocked convention here is the label + *relates to* link + `**Blocked by:**` description line — all three together, never one without the others.
 
-```
-id: T-####
-feature: F-###
-component: C-XXX
-tags: tag1, tag2
-blocked-by: [T-####, ...]   ← empty [] when not blocked
-created: YYYY-MM-DD
-updated: YYYY-MM-DD
-```
+**Metadata** (group-level labels):
+- `feature::F-###` — the feature the task belongs to (maps to `docs/system-design/features/NNN-*/`)
+- `component:C-XXX` — one per affected component (C-MATCH, C-SESSION, C-RFQ, …)
+- plain topical labels (`performance`, `design`, `artio`, …) — curated; rarely-used tags live only in the issue text
+
+**Acceptance criteria** are a markdown task list (`- [ ]`) in the issue description; GitLab tracks completion natively.
 
 ### How to work a task
 
-1. **Starting work** — create a git branch for the task (see "Git branching per task" below); move the task block from `## Planned` to `## In Progress` in `BOARD.md`; update the `updated:` date.
-2. **Finishing work** — **append** the block at the top of `BOARD-DONE.md`'s `## Done` section (newest completion first); tick every acceptance-criteria checkbox (`- [x]`); update `updated:`; remove the block from `BOARD.md`.
-3. **Dependency reconciliation** — after appending a task to `BOARD-DONE.md`, scan `BOARD.md`'s `## Blocked` for tasks whose entire `blocked-by:` list is now in `BOARD-DONE.md` and promote them to `## Planned` in `BOARD.md`.
-4. **Reconcile-history paragraph** — prepend a single paragraph to [`BOARD-CHANGELOG.md`](BOARD-CHANGELOG.md) (newest at the top) summarising the move: which tasks closed / promoted / filed, which `blocked-by` chains shrunk, gates green, branch name, anything that future-you would want to recover at a glance. Lead the paragraph with `Last reconciled: <YYYY-MM-DD> — Nth pass: ...` (and demote the previous file-top entry's prefix to `Previous reconcile:` if you want the newest-at-top ordering to read fluently — or just leave prior prefixes alone since they're historical). Do **not** add reconcile paragraphs to `BOARD.md`.
+1. **Starting work** — create a git branch for the task (see "Git branching per task" below); swap the issue's label from `workflow::planned` to `workflow::in-progress`.
+2. **Finishing work** — tick every acceptance-criteria checkbox in the issue description (`- [x]`), remove the `workflow::` label, and close the issue (via `Closes #N` in the merge commit or `update_issue` with `state_event: close`).
+3. **Dependency reconciliation** — after closing an issue, list open `workflow::blocked` issues; for any whose `**Blocked by:**` references are now all closed, swap the label to `workflow::planned` and annotate the description line (e.g. `**Blocked by:** #91 — cleared 2026-06-05`).
+4. **Progress notes** — session-level checkpoints, closure rationale, and reconcile summaries go as **comments on the issue** (`create_issue_note`), not in repo files. The issue activity stream replaces the old BOARD-CHANGELOG.
 
 ### Git branching per task
 
@@ -111,13 +110,13 @@ updated: YYYY-MM-DD
 - `T-0121-marketdata-artio-migration`
 - `T-0035-security-status-broadcast`
 
-**When to branch.** At task-start time (step 1 of "How to work a task" above), before any code, design, or ledger edits. The very first action when picking up a task is `git checkout -b T-####-<slug>` off the current main branch tip. The task's `## Planned → ## In Progress` ledger move belongs on this branch, not on main.
+**When to branch.** At task-start time (step 1 of "How to work a task" above), before any code or design edits. The very first action when picking up a task is `git checkout -b T-####-<slug>` off the current main branch tip (the label swap to `workflow::in-progress` happens in GitLab at the same moment).
 
-**Scope of the branch.** All work for the task — code changes, design docs, BOARD-edits moving the task from Planned → In Progress, BOARD-DONE updates moving it to Done, reconciliation note, sibling-link annotations on related tasks — lives on the task branch. Any out-of-band fix discovered during execution that the task body covers stays on the task branch too (per the no-decomposition rule).
+**Scope of the branch.** All repo work for the task — code changes, design docs, related annotations — lives on the task branch. Any out-of-band fix discovered during execution that the task body covers stays on the task branch too (per the no-decomposition rule). Issue-side bookkeeping (labels, checkboxes, comments) happens in GitLab as work proceeds.
 
-**Merging.** Land the branch back to main only after every acceptance checkbox is ticked and BOARD-DONE.md has the closing entry. Use a regular merge or squash per the user's preference; either way the branch name preserves the T-#### tag in `git log --first-parent`.
+**Merging.** Land the branch back to main only after every acceptance checkbox in the issue is ticked. Use a regular merge or squash per the user's preference; either way the branch name preserves the T-#### tag in `git log --first-parent`, and a `Closes #N` in the merge/squash commit closes the issue on push to a connected remote (or close it via `update_issue`).
 
-**Sub-tasks / handoff branches.** Sub-tasks created mid-execution to track session-level progress (the harness `TaskCreate` items) live entirely on the parent task's branch; they don't get their own branches. The "one branch per top-level task" rule applies only to tasks filed in BOARD.md.
+**Sub-tasks / handoff branches.** Sub-tasks created mid-execution to track session-level progress (the harness `TaskCreate` items) live entirely on the parent task's branch; they don't get their own branches. The "one branch per top-level task" rule applies only to filed GitLab issues.
 
 **Design-only tasks.** Tasks that only edit docs (e.g. T-0119) still get their own branch — same rule. Branch name still starts with the task tag.
 
@@ -125,14 +124,13 @@ updated: YYYY-MM-DD
 
 ### How to create a task
 
-1. Read the `Next task ID: T-####` line at the top of `BOARD.md`.
-2. Use that ID, then increment the line — **both in the same edit** to prevent collisions.
-3. Place the new block under the appropriate column heading.
-4. If the task has a blocker, set `blocked-by: [T-####]` **and** place the block under `## Blocked` — never one without the other.
+1. `create_issue` with the title, a description containing the task body and its `- [ ]` acceptance-criteria list, and labels (`workflow::planned` or `workflow::blocked`, plus `feature::`/`component:`/topical labels). GitLab assigns the next IID automatically — no ID counter to maintain.
+2. The returned IID defines the task tag: prefix the title with it (`T-0142: <title>`) via `update_issue` so titles, branch names, and search stay consistent.
+3. If the task has a blocker: apply `workflow::blocked`, add the `**Blocked by:** #N` line at the top of the description, **and** `create_issue_link` (`relates_to`) to each blocker — all three, never a subset.
 
-### Locating and editing tasks
+### Locating tasks
 
-Always anchor `str_replace` on `### T-####` — it is globally unique. A "move within BOARD.md" is two steps: cut the block (from its `### T-####` heading through the line before the next `###` or `##`), then paste under the target column heading. A "move to BOARD-DONE.md" cuts from BOARD.md and prepends to BOARD-DONE.md's `## Done` section. Update `updated:` in the same edit.
+`get_issue` by IID (the T-number), `list_issues` filtered by `labels`/`state`/`search`, or the board UI. Title and description edits go through `update_issue`; when ticking acceptance checkboxes, edit only the `[ ]` → `[x]` characters and leave the rest of the description byte-identical.
 
 ### No unilateral decomposition — ship the full acceptance list
 
@@ -143,13 +141,13 @@ When the user instructs you to execute a filed task ("proceed with T-####", "do 
 - Filing a "follow-up" task for work the original task already enumerated.
 - Filing a "carryover" task that defers any acceptance criterion the original task listed.
 - Labeling deferred work as "out of scope" when the original task body listed it as in scope.
-- Declaring closure (moving to BOARD-DONE) while any acceptance checkbox is unticked.
+- Declaring closure (closing the issue) while any acceptance checkbox is unticked.
 
 **Required posture**:
 - If the filed acceptance list is too large for one session, **say so before starting**. State which criteria will not fit, ask the user whether to (a) split into separate filed tasks before execution, (b) descope acceptance criteria from the original task, or (c) attempt the full scope anyway. Do not start until the user picks.
 - If a regression surfaces during execution (T-0110 → T-0112 pattern: the work exposes a pre-existing bug), the original task does not close until the regression is fixed. The fix is not a new task; it's part of the in-flight one.
 
-This rule overrides the natural impulse to ship a coherent slice and label the remainder. The user has consistently and explicitly stated: "don't stop before you are finished" and "no leaving work behind." Mechanically: a task in `## In Progress` with mixed-state acceptance (some `[x]`, some `[ ]`) is the failure footprint to avoid — either every box is ticked and the task moves to BOARD-DONE, or every box is empty and the task is unstarted.
+This rule overrides the natural impulse to ship a coherent slice and label the remainder. The user has consistently and explicitly stated: "don't stop before you are finished" and "no leaving work behind." Mechanically: an open `workflow::in-progress` issue with mixed-state acceptance (some `[x]`, some `[ ]`) is the failure footprint to avoid — either every box is ticked and the issue closes, or every box is empty and the task is unstarted.
 
 ## Build & Run Commands
 
@@ -188,8 +186,8 @@ Checkstyle, NullAway, and ErrorProne are **gates, not advisories**. Treat their 
 Prior approval on a different task **does not transfer**. If a gate fires on code you did not touch:
 
 1. Stop and tell the user. State which gate, which file, how many violations.
-2. Offer three options: (a) fix in-line, (b) open a focused cleanup task in `BOARD.md`, (c) accept a narrow time-boxed suppression.
-3. Default recommendation is (b). If (c) is chosen, the suppression **must** be paired with a `BOARD.md` task whose acceptance criteria include removing it — no bare suppressions.
+2. Offer three options: (a) fix in-line, (b) file a focused cleanup task (GitLab issue), (c) accept a narrow time-boxed suppression.
+3. Default recommendation is (b). If (c) is chosen, the suppression **must** be paired with a filed GitLab issue whose acceptance criteria include removing it — no bare suppressions.
 
 `errorprone.warnings.only=true` in the root POM exists for *staged tightening per module* as each module reaches zero findings; it is not a license to ship code that fails the gate.
 

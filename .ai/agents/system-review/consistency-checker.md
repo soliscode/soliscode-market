@@ -123,7 +123,7 @@ Specific keys to cross-check:
 
 ### 11. Progress and Status
 
-- [ ] `docs/system-design/features/_index.md` status column is consistent with the task states in `BOARD.md`.
+- [ ] `docs/system-design/features/_index.md` status column is consistent with the task states in the GitLab issue board (`soliscode/soliscode-market`; see CLAUDE.md §"Task Tracking").
 
 ## Output Format
 

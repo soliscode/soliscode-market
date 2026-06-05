@@ -331,7 +331,7 @@ For **`all`** (full team run), execute phases sequentially (no decision elicitat
    | AC ID | Feature | Reason | Test Tier |
    |-------|---------|--------|-----------|
 
-   At the end, update BOARD.md to reflect any task state changes (move to Done, tick checkboxes).
+   At the end, update the GitLab issue(s) to reflect any task state changes (tick acceptance checkboxes, close completed issues — see CLAUDE.md §"Task Tracking").
    ```
 5. Save output to `docs/tech-design/system-tests-scenarios.md`.
 
