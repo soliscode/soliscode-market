@@ -3,7 +3,9 @@ package com.soliscode.market.app.config;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -239,6 +241,8 @@ public class SessionArtioLibraryConfiguration {
                                               final @Nullable ArtioMarketAcceptor displacementSink,
                                               final int inboundStreamId, final int outboundStreamId) {
         final FixLibrary[] libRef = new FixLibrary[1];
+        // T-0155: session ids this library has acquired at least once.
+        final Set<Long> acquiredSessionIds = ConcurrentHashMap.newKeySet();
         SessionExistsHandler existsHandler = (lib, sessionId, localCompId, localSubId, localLocId,
                                               remoteCompId, remoteSubId, remoteLocId,
                                               logonReceivedSequenceNumber, logonSequenceIndex) -> {
@@ -258,25 +262,29 @@ public class SessionArtioLibraryConfiguration {
             }
             FixLibrary current = libRef[0];
             if (current != null) {
-                // T-0155: replay from the logon that triggered this
-                // notification (Artio's canonical acceptor pattern). With
-                // NO_MESSAGE_REPLAY, any business message the engine received
-                // between FIX logon completion and this library acquiring the
-                // session was silently skipped — under load (notably right
-                // after process boot, when the TCP logon races the
-                // library-engine handshake) a participant's first order
-                // vanished with no reject and no log. Replaying from
-                // (logonReceivedSequenceNumber, logonSequenceIndex) redelivers
-                // exactly the current connection epoch's gap messages and
-                // nothing earlier. Engine and library are co-located in this
-                // process (in-process Aeron IPC), so a library bounce without
-                // process death — the one scenario where this could redeliver
-                // already-processed messages — cannot occur.
-                current.requestSession(
-                        sessionId,
-                        logonReceivedSequenceNumber,
-                        logonSequenceIndex,
-                        5_000L);
+                // T-0155: on the FIRST acquisition of a session, replay from
+                // the logon that triggered this notification (Artio's
+                // canonical acceptor pattern). With NO_MESSAGE_REPLAY, any
+                // business message the engine received between FIX logon
+                // completion and the library acquiring the session was
+                // silently skipped — the proven loss case is process boot,
+                // where the client's TCP logon races the library-engine
+                // handshake and the session exists at the engine before the
+                // library does: the participant's first order vanished with
+                // no reject and no log (TopologyBMultiProcess child JVMs).
+                //
+                // Re-acquisitions (re-logons of a known session, displacement,
+                // restart reconnects) deliberately keep NO_MESSAGE_REPLAY:
+                // the library is connected and acquisition is immediate, so
+                // the gap is negligible there — and suite-wide soak testing
+                // showed unconditional replay destabilising exactly those
+                // re-logon-churn paths.
+                boolean firstAcquire = acquiredSessionIds.add(sessionId);
+                int resendSeq = firstAcquire
+                        ? logonReceivedSequenceNumber : FixLibrary.NO_MESSAGE_REPLAY;
+                int resendIdx = firstAcquire
+                        ? logonSequenceIndex : FixLibrary.NO_MESSAGE_REPLAY;
+                current.requestSession(sessionId, resendSeq, resendIdx, 5_000L);
             }
         };
         LibraryConfiguration cfg = new LibraryConfiguration()
