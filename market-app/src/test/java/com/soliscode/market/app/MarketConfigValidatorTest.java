@@ -104,7 +104,7 @@ class MarketConfigValidatorTest {
                 null,
                 MatchingProperties.StopTriggerMode.DEFERRED,
                 stopTriggerBatchSize,
-                5, 10, null, null, null, null, null, null, null);
+                5, 10, null, null, null, null, null, null, null, null);
     }
 
     @SuppressWarnings("NullAway")

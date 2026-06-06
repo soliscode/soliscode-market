@@ -208,6 +208,10 @@ public class MatchingConfiguration {
                     smp, SelfMatchPreventionKey.ACCOUNT,
                     noLiquidity, priceProtection, collarWidthBps, collarRef,
                     orderEntryPool, orderDequePool);
+            // T-0142: pre-size the engine's per-command result pool from
+            // config so steady-state growth (matching-thread allocation)
+            // is impossible; growth past it is surfaced via WARN.
+            engine.preSizeResultPool(matching.engineResultPoolSize());
 
             InstrumentStateStore stateStore = instrumentStateStores.get(shard);
 

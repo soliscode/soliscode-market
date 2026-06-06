@@ -78,6 +78,7 @@ public final class MarketPropertiesStubs {
                 /* stopMaxOrders */ 2_000,
                 /* bookChangedPoolSize */ 256,
                 /* bookChangedMaxDepth */ 10,
+                /* engineResultPoolSize */ 1_024,
                 /* iceberg */ null,
                 /* peg */ null,
                 new MatchingProperties.Auction());

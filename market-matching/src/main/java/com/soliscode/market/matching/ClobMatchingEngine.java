@@ -6,6 +6,8 @@ import java.util.Iterator;
 import java.util.List;
 
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
@@ -23,6 +25,12 @@ import com.soliscode.market.api.Side;
 /// `InstrumentProcessor`.
 public final class ClobMatchingEngine implements MatchingEngine {
 
+    private static final Logger log = LoggerFactory.getLogger(ClobMatchingEngine.class);
+
+    /// Default result-pool capacity when [#preSizeResultPool] is not
+    /// called (unit tests, non-Spring wiring). Production wiring
+    /// pre-sizes from `market.matching.engine-result-pool-size`
+    /// (T-0142) so steady-state growth is impossible.
     private static final int INITIAL_RESULT_CAPACITY = 16;
 
     /// Configuration (injected at construction, immutable)
@@ -110,6 +118,11 @@ public final class ClobMatchingEngine implements MatchingEngine {
 
     private int resultCount;
 
+    /// Number of times the result pool grew past its pre-sized capacity
+    /// (T-0142). Always zero in a correctly-sized deployment; growth is
+    /// allocation on the matching thread and is surfaced via WARN.
+    private long resultPoolGrowth;
+
     /// Constructs a `ClobMatchingEngine`.
     ///
     /// @param maxPriceLevels maximum distinct price levels per side
@@ -168,6 +181,29 @@ public final class ClobMatchingEngine implements MatchingEngine {
         this.lastTradePx = 0;
     }
 
+    /// Pre-sizes the result pool to the given capacity (T-0142). Called
+    /// by `MatchingConfiguration` at wiring time with
+    /// `market.matching.engine-result-pool-size` so that the largest
+    /// expected per-command event batch (one sweep's fills + acks) never
+    /// grows the pool on the matching thread. Only ever grows; calling
+    /// with a smaller value than the current size is a no-op.
+    ///
+    /// @param capacity the desired pre-allocated event count
+    public void preSizeResultPool(final int capacity) {
+        while (resultList.size() < capacity) {
+            resultList.add(new MutableMatchingEventImpl());
+        }
+    }
+
+    /// Returns how many times the result pool grew past its pre-sized
+    /// capacity (T-0142). Non-zero means the matching thread allocated;
+    /// resize `market.matching.engine-result-pool-size` accordingly.
+    ///
+    /// @return the growth count
+    public long resultPoolGrowth() {
+        return resultPoolGrowth;
+    }
+
     /// Sets the fill-pair listener. Called by InstrumentProcessor after construction.
     ///
     /// @param listener the listener, or null to disable
@@ -199,6 +235,25 @@ public final class ClobMatchingEngine implements MatchingEngine {
     @Override
     @SuppressWarnings("unchecked")
     public List<MatchingEvent> submit(final MatchingCommand command) {
+        int count = submitCounted(command);
+        // Return only the entries written this call. The result list is
+        // pre-allocated and reused across calls; restricting the view to
+        // [0, count) prevents callers from seeing ghost events from
+        // earlier submissions. NOTE: the subList view is an allocation —
+        // hot-path callers (OrderManager) use [#submitCounted] +
+        // [#resultAt] instead (T-0142); this method serves tests and
+        // non-hot-path callers.
+        return (List<MatchingEvent>) (List<?>) resultList.subList(0, count);
+    }
+
+    /// Allocation-free variant of [#submit]: processes the command and
+    /// returns the number of result events written this call; read them
+    /// back via [#resultAt] (T-0142). Entries are valid until the next
+    /// `submit`/`submitCounted` call.
+    ///
+    /// @param command the command to process
+    /// @return the number of result events written
+    public int submitCounted(final MatchingCommand command) {
         // Clear result list for this call
         clearResults();
 
@@ -223,12 +278,17 @@ public final class ClobMatchingEngine implements MatchingEngine {
         // Verify book is not crossed
         verifyNotCrossed();
 
-        // Return only the entries written this call. The result list is
-        // pre-allocated and reused across calls; if a previous submit() wrote
-        // more entries than this one, those trailing entries still hold stale
-        // data. Restricting to [0, resultCount) prevents callers from seeing
-        // ghost events from earlier submissions.
-        return (List<MatchingEvent>) (List<?>) resultList.subList(0, resultCount);
+        return resultCount;
+    }
+
+    /// Returns the i-th result event written by the most recent
+    /// `submit`/`submitCounted` call (T-0142 allocation-free read-back;
+    /// valid until the next submission).
+    ///
+    /// @param i the result index, `0 <= i < submitCounted(...)`'s return
+    /// @return the result event
+    public MatchingEvent resultAt(final int i) {
+        return resultList.get(i);
     }
 
     /// -------------------------------------------------------------------------
@@ -921,6 +981,16 @@ public final class ClobMatchingEngine implements MatchingEngine {
             MutableMatchingEventImpl event = resultList.get(resultCount++);
             event.reset();
             return event;
+        }
+        // T-0142: growth past the pre-sized capacity allocates on the
+        // matching thread. Surface it — never silent. The pool keeps the
+        // grown entry, so each high-water mark is paid at most once.
+        resultPoolGrowth++;
+        if (resultPoolGrowth == 1 || resultPoolGrowth % 64 == 0) {
+            log.warn("ClobMatchingEngine result pool grew past its pre-sized capacity "
+                    + "({} entries, growth #{}). Increase "
+                    + "market.matching.engine-result-pool-size.",
+                    resultList.size(), resultPoolGrowth);
         }
         MutableMatchingEventImpl event = new MutableMatchingEventImpl();
         resultList.add(event);

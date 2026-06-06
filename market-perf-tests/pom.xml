@@ -50,6 +50,20 @@
             <groupId>com.soliscode</groupId>
             <artifactId>market-marketdata</artifactId>
         </dependency>
+        <!-- T-0142: OrderLifecycleAllocationBenchmark imports OrderManager /
+             ClobMatchingEngine / MutableMatchingCommand directly. Both
+             modules reach this classpath transitively via
+             market-test-support -> market-app; declared explicitly to
+             document the import surface (same rationale as market-admin
+             below). -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-matching</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-transport</artifactId>
+        </dependency>
 
         <!-- Test infrastructure (compile scope: BenchmarkHarness main class uses FixTestClient) -->
         <dependency>

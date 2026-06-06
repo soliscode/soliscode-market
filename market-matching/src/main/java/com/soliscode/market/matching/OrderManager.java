@@ -8,6 +8,8 @@ import org.agrona.collections.Int2ObjectHashMap;
 import org.agrona.collections.Long2ObjectHashMap;
 import org.agrona.collections.LongArrayList;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.ExecType;
@@ -26,6 +28,8 @@ public final class OrderManager {
 
     /// Sentinel value: cancel all sessions (POST_CLOSE wind-down).
     static final int ALL_SESSIONS_SENTINEL = -1;
+
+    private static final Logger log = LoggerFactory.getLogger(OrderManager.class);
 
     // orderId -> OrderState
     private final Long2ObjectHashMap<OrderState> orderStates;
@@ -50,6 +54,18 @@ public final class OrderManager {
     // Pre-allocated result list for per-call events
     private final List<MatchingEvent> localResults = new ArrayList<>(32);
 
+    /// T-0142 — pre-allocated, reset-in-place pool backing the four
+    /// `emit*` event builders (mirrors `ClobMatchingEngine`'s result
+    /// pool). Sized to `maxOrders` at construction: the largest event
+    /// batch one command can produce is a cancel-all emitting one
+    /// CANCELLED per live order, and live orders are bounded by
+    /// `maxOrders`. Entries are reused in place each `process()` call;
+    /// growth past the pre-sized capacity allocates on the matching
+    /// thread and is surfaced via WARN + [#eventPoolGrowth()].
+    private final List<ClobMatchingEngine.MutableMatchingEventImpl> eventPool;
+    private int eventPoolUsed;
+    private long eventPoolGrowth;
+
     /// T-0044 — All-Or-None resting facility.
     /// Orders carrying `ExecInst='G'` that cannot fully fill on submission and
     /// are not IOC/FOK rest here off-ladder (not in the displayed book) and
@@ -72,6 +88,10 @@ public final class OrderManager {
         this.statePool      = statePoolArg;
         this.stopList       = stopListArg;
         this.syntheticEvent = new ClobMatchingEngine.MutableMatchingEventImpl();
+        this.eventPool      = new ArrayList<>(maxOrders);
+        for (int i = 0; i < maxOrders; i++) {
+            eventPool.add(new ClobMatchingEngine.MutableMatchingEventImpl());
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -86,6 +106,9 @@ public final class OrderManager {
     /// @return list of resulting events
     public List<MatchingEvent> process(final MatchingCommand command, final ClobMatchingEngine engine) {
         localResults.clear();
+        // T-0142: rewind the event pool — entries are reused in place each
+        // command, mirroring the engine's result-pool contract.
+        eventPoolUsed = 0;
 
         int commandType = command.commandType();
         // NEW_ORDER
@@ -370,9 +393,9 @@ public final class OrderManager {
         // Emit ExecType=New before matching (acknowledgement)
         emitNew(command.orderId(), command.quantity(), results);
 
-        // Submit to engine for matching
-        List<MatchingEvent> engineEvents = engine.submit(command);
-        mergeAndUpdateState(state, engineEvents, results);
+        // Submit to engine for matching (counted form — allocation-free, T-0142)
+        int engineEventCount = engine.submitCounted(command);
+        mergeAndUpdateState(state, engine, engineEventCount, results);
 
         // IOC residual cancellation
         if (orderType == OrderType.IOC.wireValue()
@@ -443,9 +466,9 @@ public final class OrderManager {
                 .orderType(command.orderType())
                 .price(command.price());
 
-        // Re-submit to engine
-        List<MatchingEvent> engineEvents = engine.submit(command);
-        mergeAndUpdateState(state, engineEvents, results);
+        // Re-submit to engine (counted form — allocation-free, T-0142)
+        int engineEventCount = engine.submitCounted(command);
+        mergeAndUpdateState(state, engine, engineEventCount, results);
     }
 
     private void processCancelAll(final int sessionId, final ClobMatchingEngine engine,
@@ -548,10 +571,13 @@ public final class OrderManager {
         }
     }
 
-    private void mergeAndUpdateState(final OrderState state, final List<MatchingEvent> engineEvents,
-                                     final List<MatchingEvent> results) {
+    private void mergeAndUpdateState(final OrderState state, final ClobMatchingEngine engine,
+                                     final int engineEventCount, final List<MatchingEvent> results) {
         boolean aggressorReleased = false;
-        for (MatchingEvent event : engineEvents) {
+        // Indexed read-back via engine.resultAt — no list view, no iterator
+        // (T-0142 zero-allocation contract for the steady-state hot path).
+        for (int i = 0; i < engineEventCount; i++) {
+            MatchingEvent event = engine.resultAt(i);
             if (event.orderId()
                     == state.orderId()) {
                 if (aggressorReleased) {
@@ -621,6 +647,15 @@ public final class OrderManager {
     /// Index management
     /// -------------------------------------------------------------------------
 
+    /// Adds an orderId to a per-key index bucket.
+    ///
+    /// T-0142 allocation note: bucket creation (first order ever seen for
+    /// a sessionId/firmId/accountId) and internal `LongArrayList` array
+    /// doubling are **warm-up-only** allocations. The key space is the
+    /// venue's participant population (bounded, small) and buckets are
+    /// never shrunk — `removeFromIndex` swap-removes in place — so each
+    /// bucket reaches its high-water capacity once and steady-state
+    /// processing performs no allocation here.
     private void addToIndex(final Int2ObjectHashMap<LongArrayList> index, final int key, final long orderId) {
         LongArrayList list = index.get(key);
         if (list == null) {
@@ -650,8 +685,39 @@ public final class OrderManager {
     /// Event builders
     /// -------------------------------------------------------------------------
 
+    /// Claims the next pre-allocated event from the pool, growing (with a
+    /// surfaced WARN) only if a single command emits more events than the
+    /// pre-sized capacity (T-0142).
+    private ClobMatchingEngine.MutableMatchingEventImpl claimEvent() {
+        if (eventPoolUsed < eventPool.size()) {
+            ClobMatchingEngine.MutableMatchingEventImpl event = eventPool.get(eventPoolUsed++);
+            event.reset();
+            return event;
+        }
+        eventPoolGrowth++;
+        if (eventPoolGrowth == 1 || eventPoolGrowth % 64 == 0) {
+            log.warn("OrderManager event pool grew past its pre-sized capacity "
+                    + "({} entries, growth #{}). Increase the order-state pool size "
+                    + "(market.matching.order-state-pool-size) that bounds it.",
+                    eventPool.size(), eventPoolGrowth);
+        }
+        ClobMatchingEngine.MutableMatchingEventImpl event =
+                new ClobMatchingEngine.MutableMatchingEventImpl();
+        eventPool.add(event);
+        eventPoolUsed++;
+        return event;
+    }
+
+    /// Returns how many times the event pool grew past its pre-sized
+    /// capacity (T-0142). Non-zero means the matching thread allocated.
+    ///
+    /// @return the growth count
+    public long eventPoolGrowth() {
+        return eventPoolGrowth;
+    }
+
     private void emitNew(final long orderId, final long quantity, final List<MatchingEvent> results) {
-        ClobMatchingEngine.MutableMatchingEventImpl event = new ClobMatchingEngine.MutableMatchingEventImpl();
+        ClobMatchingEngine.MutableMatchingEventImpl event = claimEvent();
         event.eventType(1).orderId(orderId).execType(ExecType.NEW.wireValue())
              .fillPrice(0).fillQuantity(0).leavesQuantity(quantity).cumulativeQuantity(0)
              .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
@@ -659,7 +725,7 @@ public final class OrderManager {
     }
 
     private void emitRejected(final long orderId, final long quantity, final List<MatchingEvent> results) {
-        ClobMatchingEngine.MutableMatchingEventImpl event = new ClobMatchingEngine.MutableMatchingEventImpl();
+        ClobMatchingEngine.MutableMatchingEventImpl event = claimEvent();
         event.eventType(1).orderId(orderId).execType(ExecType.REJECTED.wireValue())
              .fillPrice(0).fillQuantity(0).leavesQuantity(quantity).cumulativeQuantity(0)
              .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
@@ -681,7 +747,7 @@ public final class OrderManager {
 
     private void emitReplaceEvent(final long orderId, final long leavesQty, final long cumQty,
                                   final List<MatchingEvent> results) {
-        ClobMatchingEngine.MutableMatchingEventImpl event = new ClobMatchingEngine.MutableMatchingEventImpl();
+        ClobMatchingEngine.MutableMatchingEventImpl event = claimEvent();
         event.eventType(1).orderId(orderId).execType(ExecType.REPLACE.wireValue())
              .fillPrice(0).fillQuantity(0).leavesQuantity(leavesQty).cumulativeQuantity(cumQty)
              .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
@@ -690,7 +756,7 @@ public final class OrderManager {
 
     private void emitCancelledEvent(final long orderId, final long leavesQty, final long cumQty,
                                     final List<MatchingEvent> results) {
-        ClobMatchingEngine.MutableMatchingEventImpl event = new ClobMatchingEngine.MutableMatchingEventImpl();
+        ClobMatchingEngine.MutableMatchingEventImpl event = claimEvent();
         event.eventType(1).orderId(orderId).execType(ExecType.CANCELLED.wireValue())
              .fillPrice(0).fillQuantity(0).leavesQuantity(leavesQty).cumulativeQuantity(cumQty)
              .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
@@ -712,6 +778,7 @@ public final class OrderManager {
         restingAonByOrderId.clear();
         aonFifo.clear();
         localResults.clear();
+        eventPoolUsed = 0;
 
         // Clear the matching engine order book
         engine.reset();
@@ -805,8 +872,8 @@ public final class OrderManager {
             removeFromAonFacility(orderId);
             state.aonResting(false);
 
-            List<MatchingEvent> engineEvents = engine.submit(syntheticCommand);
-            mergeAndUpdateState(state, engineEvents, results);
+            int engineEventCount = engine.submitCounted(syntheticCommand);
+            mergeAndUpdateState(state, engine, engineEventCount, results);
         }
     }
 }

@@ -873,9 +873,11 @@ public final class InstrumentProcessor implements Runnable {
             PegSupport.removeFilledPegOrders(this, events, command.orderId());
         }
 
-        // 6. Route events
-        for (MatchingEvent event : events) {
-            routeEvent(event);
+        // 6. Route events (indexed — the list is the OrderManager's reused
+        // RandomAccess buffer; an enhanced-for would allocate an iterator
+        // per command, T-0142)
+        for (int i = 0; i < events.size(); i++) {
+            routeEvent(events.get(i));
         }
 
         // 7. Stop trigger check after fills
@@ -895,8 +897,8 @@ public final class InstrumentProcessor implements Runnable {
         if (orderManager.aonRestingCount() > 0) {
             aonResults.clear();
             orderManager.reEvaluateAonFacility(syntheticCommand, matchingEngine, aonResults);
-            for (MatchingEvent event : aonResults) {
-                routeEvent(event);
+            for (int i = 0; i < aonResults.size(); i++) {
+                routeEvent(aonResults.get(i));
             }
         }
 
@@ -1006,8 +1008,8 @@ public final class InstrumentProcessor implements Runnable {
             List<MatchingEvent> events =
                     orderManager.process(
                             syntheticCommand, matchingEngine);
-            for (MatchingEvent event : events) {
-                routeEvent(event);
+            for (int i = 0; i < events.size(); i++) {
+                routeEvent(events.get(i));
             }
         }
 
@@ -1275,8 +1277,8 @@ public final class InstrumentProcessor implements Runnable {
             }
 
             List<MatchingEvent> stopEvents = orderManager.process(syntheticCommand, matchingEngine);
-            for (MatchingEvent event : stopEvents) {
-                routeEvent(event);
+            for (int i = 0; i < stopEvents.size(); i++) {
+                routeEvent(stopEvents.get(i));
             }
 
             long newHigh = matchingEngine.sweepHighPx();
