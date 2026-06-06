@@ -13,8 +13,8 @@ import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
 import com.soliscode.market.api.Firm;
-import com.soliscode.market.api.InMemoryMembershipService;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.refdata.InMemoryMembershipService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

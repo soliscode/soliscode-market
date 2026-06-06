@@ -15,12 +15,12 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.Firm;
-import com.soliscode.market.api.InMemoryMembershipService;
 import com.soliscode.market.api.NewAccountRequest;
 import com.soliscode.market.api.NewFirmRequest;
 import com.soliscode.market.api.NewSessionRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.SessionType;
+import com.soliscode.market.refdata.InMemoryMembershipService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

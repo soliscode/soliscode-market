@@ -124,6 +124,12 @@
             <groupId>com.soliscode</groupId>
             <artifactId>market-api</artifactId>
         </dependency>
+        <!-- T-0144: test fixtures only -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-refdata</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>com.soliscode</groupId>
             <artifactId>market-transport</artifactId>

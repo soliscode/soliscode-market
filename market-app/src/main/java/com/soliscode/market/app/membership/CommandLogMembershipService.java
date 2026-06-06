@@ -17,7 +17,6 @@ import com.soliscode.market.api.AccountUpdate;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.FirmUpdate;
-import com.soliscode.market.api.InMemoryMembershipService;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.NewAccountRequest;
 import com.soliscode.market.api.NewFirmRequest;
@@ -25,6 +24,7 @@ import com.soliscode.market.api.NewSessionRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionUpdate;
+import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 

@@ -18,7 +18,6 @@ import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EntryPolicy;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
-import com.soliscode.market.api.LatencyTaps;
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingCommandLogger;

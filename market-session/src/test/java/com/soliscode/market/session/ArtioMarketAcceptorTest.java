@@ -7,10 +7,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import com.soliscode.market.api.InMemoryInstrumentService;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
 
 import uk.co.real_logic.artio.messages.DisconnectReason;
 import uk.co.real_logic.artio.session.CompositeKey;

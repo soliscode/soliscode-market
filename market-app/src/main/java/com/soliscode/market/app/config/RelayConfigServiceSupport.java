@@ -10,8 +10,8 @@ import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.ConfigKeyCatalog;
 import com.soliscode.market.api.ConfigKeyRegistrar;
-import com.soliscode.market.api.InMemorySystemConfigService;
 import com.soliscode.market.api.SystemConfigService;
+import com.soliscode.market.refdata.InMemorySystemConfigService;
 import com.soliscode.market.session.RiskKeysRegistrar;
 
 /// Minimal `ConfigKeyCatalog` + `InMemorySystemConfigService` wiring for

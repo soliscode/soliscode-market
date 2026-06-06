@@ -23,6 +23,11 @@
     </properties>
 
     <dependencies>
+        <!-- T-0144: in-memory reference-data implementations, wired here only -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-refdata</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.soliscode</groupId>
             <artifactId>market-session</artifactId>

@@ -1,4 +1,4 @@
-package com.soliscode.market.api;
+package com.soliscode.market.refdata;
 
 import java.time.Duration;
 import java.util.Objects;
@@ -10,6 +10,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.ConfigRole;
+import com.soliscode.market.api.FieldOverride;
+import com.soliscode.market.api.GroupUpdate;
+import com.soliscode.market.api.InstrumentGroup;
+import com.soliscode.market.api.NewGroupRequest;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RiskLimitsConfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

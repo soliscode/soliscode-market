@@ -8,13 +8,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import com.soliscode.market.api.InMemoryInstrumentService;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.features.MarketDataFeature;
 import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.session.artiogen.builder.SecurityStatusEncoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusDecoder;
 

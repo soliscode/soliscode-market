@@ -13,12 +13,12 @@ import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.api.AdminCommandType;
-import com.soliscode.market.api.InMemoryInstrumentService;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.InstrumentUpdate;
 import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 

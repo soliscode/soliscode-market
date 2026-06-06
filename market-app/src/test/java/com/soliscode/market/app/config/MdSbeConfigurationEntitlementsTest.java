@@ -8,13 +8,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 
 import com.soliscode.market.api.Firm;
-import com.soliscode.market.api.InMemoryMembershipService;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
 import com.soliscode.market.marketdata.sbe.FixControlPlane;
 import com.soliscode.market.marketdata.sbe.MembershipServiceEntitlements;
+import com.soliscode.market.refdata.InMemoryMembershipService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

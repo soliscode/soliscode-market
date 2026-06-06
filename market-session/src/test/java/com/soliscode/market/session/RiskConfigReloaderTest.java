@@ -3,8 +3,8 @@ package com.soliscode.market.session;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import com.soliscode.market.api.InMemoryConfigProvider;
-import com.soliscode.market.api.InMemorySystemConfigService;
+import com.soliscode.market.refdata.InMemoryConfigProvider;
+import com.soliscode.market.refdata.InMemorySystemConfigService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

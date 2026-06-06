@@ -158,7 +158,7 @@ class MarketConfigValidatorTest {
                     sessionStore, sessions, persistence, configSource,
                     lease, instruments, rfq, admin, dropCopy, quiescence,
                     instrumentGroups,
-                    new com.soliscode.market.api.InMemorySystemConfigService(),
+                    new com.soliscode.market.refdata.InMemorySystemConfigService(),
                     MarketFeatureSet.empty(), new FeatureSetValidator(),
                     /* environment */ null);
         }

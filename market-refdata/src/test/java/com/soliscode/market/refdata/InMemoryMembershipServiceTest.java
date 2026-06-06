@@ -1,4 +1,4 @@
-package com.soliscode.market.api;
+package com.soliscode.market.refdata;
 
 import java.util.List;
 import java.util.Objects;
@@ -9,6 +9,18 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.Account;
+import com.soliscode.market.api.AccountUpdate;
+import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.FirmUpdate;
+import com.soliscode.market.api.NewAccountRequest;
+import com.soliscode.market.api.NewFirmRequest;
+import com.soliscode.market.api.NewSessionRequest;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.Session;
+import com.soliscode.market.api.SessionType;
+import com.soliscode.market.api.SessionUpdate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

@@ -1,6 +1,6 @@
 # market-api Module Design
 
-> Java design for the `market-api` module -- the shared dependency root. Defines all cross-module interfaces, domain types, enums, and message structures. Every other module depends on `market-api` at compile time. This module contains no business logic, no I/O, no framework annotations, and no external dependencies.
+> Java design for the `market-api` module -- the shared dependency root. Defines all cross-module interfaces, domain types, enums, and message structures. Every other module depends on `market-api` at compile time. This module contains no business logic, no I/O, no framework annotations, and no external dependencies. Service implementations live in consuming modules: the in-memory reference-data services moved to `market-refdata` (T-0144); a small closed set of sanctioned cross-layer utilities remains (see §1).
 
 **Package:** `com.soliscode.market.api`
 
@@ -12,7 +12,7 @@
 |-----------|-----------|
 | Annotation-free | No Spring, no QuickFIX/J, no SBE, no Agrona annotations. All framework wiring happens in `market-app`. |
 | Dependency-free | No Maven dependency on any other `market-*` module or third-party library (except the JDK). This is the dependency root. |
-| Interfaces over classes | All cross-module contracts are expressed as interfaces. Concrete implementations belong in consuming modules. |
+| Interfaces over classes | All cross-module contracts are expressed as interfaces. Concrete implementations belong in consuming modules — the in-memory reference-data services live in `market-refdata` (T-0144). Sanctioned exceptions, all cross-layer and allocation-free: `SortedLongKeyMap` (appears in the `AuctionStrategy` contract), `PollIdle`, `ExecInstFlags`, `FeatureRejectText`, `PegConfig`, `GroupableField`, `ConfigValidationException`. |
 | Minimal surface area | Only types genuinely required by multiple modules are included. Module-internal types stay in their module. |
 | No SBE-generated types | SBE flyweight encoders/decoders are generated in `market-transport`. `market-api` defines the logical accessor interfaces that flyweight and POJO implementations both satisfy. |
 

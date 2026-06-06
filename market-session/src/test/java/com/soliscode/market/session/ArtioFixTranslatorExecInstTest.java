@@ -13,8 +13,6 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.Account;
 import com.soliscode.market.api.Firm;
-import com.soliscode.market.api.InMemoryInstrumentService;
-import com.soliscode.market.api.InMemoryMembershipService;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.OrderContext;
@@ -36,6 +34,8 @@ import com.soliscode.market.api.features.QuoteFeature;
 import com.soliscode.market.api.features.SessionLayerFeature;
 import com.soliscode.market.api.features.SideFeature;
 import com.soliscode.market.api.features.TifFeature;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
 import com.soliscode.market.session.artiogen.builder.OrderCancelReplaceRequestEncoder;
 

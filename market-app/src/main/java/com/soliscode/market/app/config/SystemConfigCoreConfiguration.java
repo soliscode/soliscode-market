@@ -9,9 +9,9 @@ import org.springframework.context.annotation.Configuration;
 import com.soliscode.market.api.ConfigKeyCatalog;
 import com.soliscode.market.api.ConfigKeyRegistrar;
 import com.soliscode.market.api.ConfigProvider;
-import com.soliscode.market.api.InMemoryConfigProvider;
-import com.soliscode.market.api.InMemorySystemConfigService;
 import com.soliscode.market.api.SystemConfigService;
+import com.soliscode.market.refdata.InMemoryConfigProvider;
+import com.soliscode.market.refdata.InMemorySystemConfigService;
 
 /// Always-active fallback for the `SystemConfigService` dependency surface so
 /// `MarketConfigValidator` (an unconditional `@Component`) can boot in any

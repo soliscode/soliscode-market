@@ -1,8 +1,11 @@
-package com.soliscode.market.api;
+package com.soliscode.market.refdata;
 
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+
+import com.soliscode.market.api.ConfigChangeListener;
+import com.soliscode.market.api.ConfigProvider;
 
 /// Thread-safe in-memory implementation of `ConfigProvider` backed by
 /// `ConcurrentHashMap`.

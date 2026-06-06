@@ -4,8 +4,8 @@ import java.time.Duration;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.EffectiveConfigLookup;
 import com.soliscode.market.api.GroupableField;
-import com.soliscode.market.api.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.api.QuoteWindowStrategy;
 
 /// Closes the window after a configured duration.
@@ -14,7 +14,7 @@ import com.soliscode.market.api.QuoteWindowStrategy;
 /// timer thread -> RfqTimerCommandPublisher -> sequencer -> consumer thread.
 ///
 /// **Per-instrument override (Feature 033).** When constructed with an
-/// `InstrumentEffectiveConfigResolver`, the timer duration is resolved
+/// `EffectiveConfigLookup`, the timer duration is resolved
 /// per-instrument from `GroupableField.RFQ_QUOTE_WINDOW`, walking the
 /// three-tier (instrument → group → venue) chain. If no override exists
 /// at any tier, the resolver returns the venue-default Duration which
@@ -26,7 +26,7 @@ import com.soliscode.market.api.QuoteWindowStrategy;
 public class TimerWindowStrategy implements QuoteWindowStrategy {
 
     private final long timerSeconds;
-    private final @Nullable InstrumentEffectiveConfigResolver resolver;
+    private final @Nullable EffectiveConfigLookup resolver;
 
     /// Creates a timer window strategy with the given static duration
     /// (legacy / test wiring; no per-instrument resolution).
@@ -44,7 +44,7 @@ public class TimerWindowStrategy implements QuoteWindowStrategy {
     /// @param timerSecondsArg   fallback window duration in seconds
     /// @param resolverArg       resolver for per-instrument overrides, or null
     public TimerWindowStrategy(final long timerSecondsArg,
-                               final @Nullable InstrumentEffectiveConfigResolver resolverArg) {
+                               final @Nullable EffectiveConfigLookup resolverArg) {
         this.timerSeconds = timerSecondsArg;
         this.resolver = resolverArg;
     }

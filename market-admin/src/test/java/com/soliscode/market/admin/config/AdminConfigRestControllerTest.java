@@ -22,11 +22,11 @@ import com.soliscode.market.admin.AdminApiKeyFilter;
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.ConfigKeyCatalog;
 import com.soliscode.market.api.ConfigRole;
-import com.soliscode.market.api.InMemorySystemConfigService;
 import com.soliscode.market.api.Mutability;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TakesEffect;
 import com.soliscode.market.api.Validator;
+import com.soliscode.market.refdata.InMemorySystemConfigService;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;

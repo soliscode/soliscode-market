@@ -23,6 +23,8 @@
     <file url="file://$PROJECT_DIR$/market-orchestrator/src/main/resources" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/market-perf-tests/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/market-perf-tests/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/market-refdata/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/market-refdata/src/main/resources" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/market-rfq/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/market-rfq/src/main/resources" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/market-sequencer/src/main/java" charset="UTF-8" />

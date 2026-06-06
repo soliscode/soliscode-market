@@ -1,4 +1,4 @@
-package com.soliscode.market.api;
+package com.soliscode.market.refdata;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -12,6 +12,19 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.Account;
+import com.soliscode.market.api.AccountUpdate;
+import com.soliscode.market.api.ConfigRole;
+import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.FirmUpdate;
+import com.soliscode.market.api.MembershipStore;
+import com.soliscode.market.api.NewAccountRequest;
+import com.soliscode.market.api.NewFirmRequest;
+import com.soliscode.market.api.NewSessionRequest;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.Session;
+import com.soliscode.market.api.SessionUpdate;
 
 /// In-memory `MembershipService` implementation.
 ///
@@ -35,7 +48,7 @@ import org.jspecify.annotations.Nullable;
 /// and are used by (a) primary-side `CommandLogMembershipService` after
 /// publishing to the broadcast channel, (b) the relay-side
 /// `MembershipBroadcastTailer`, and (c) YAML startup seeding.
-public class InMemoryMembershipService implements MembershipService {
+public class InMemoryMembershipService implements MembershipStore {
 
     private static final Logger LOG = Logger.getLogger(InMemoryMembershipService.class.getName());
 

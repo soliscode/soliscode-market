@@ -1,4 +1,4 @@
-package com.soliscode.market.api;
+package com.soliscode.market.refdata;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -10,6 +10,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.ChangeSource;
+import com.soliscode.market.api.EffectiveConfigLookup;
+import com.soliscode.market.api.GroupableField;
+import com.soliscode.market.api.InstrumentEffectiveConfig;
+import com.soliscode.market.api.InstrumentGroup;
+import com.soliscode.market.api.InstrumentGroupCatalog;
+import com.soliscode.market.api.ResolutionTier;
+import com.soliscode.market.api.RiskLimitsConfig;
+import com.soliscode.market.api.TradingMode;
 
 /// Three-tier (instrument → group → venue) effective-config resolver
 /// with per-instrument cached snapshots.
@@ -41,7 +51,7 @@ import org.jspecify.annotations.Nullable;
 /// (iii) `venueDefaults` — the venue-tier baseline values. Each lookup
 /// is a small functional interface so the resolver can be unit-tested
 /// without pulling in `InstrumentService` or `SystemConfigService`.
-public final class InstrumentEffectiveConfigResolver {
+public final class InstrumentEffectiveConfigResolver implements EffectiveConfigLookup {
 
     /// Per-instrument override lookup. The resolver calls this on every
     /// rebuild to pull tier-1 values; null returned for any field means
@@ -138,6 +148,7 @@ public final class InstrumentEffectiveConfigResolver {
     /// @param field        the typed field constant
     /// @param <T>          the field's value type
     /// @return the resolved value (may be null only for nullable fields)
+    @Override
     public <T> @Nullable T effectiveValue(final int instrumentId, final GroupableField<T> field) {
         return effective(instrumentId).value(field);
     }

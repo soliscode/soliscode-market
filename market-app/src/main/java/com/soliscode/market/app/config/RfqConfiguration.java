@@ -21,13 +21,13 @@ import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.AnonymizationStrategy;
-import com.soliscode.market.api.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.rfq.DealerRouter;
 import com.soliscode.market.rfq.QuoteTypeEnforcer;
 import com.soliscode.market.rfq.RfqCommandConsumer;

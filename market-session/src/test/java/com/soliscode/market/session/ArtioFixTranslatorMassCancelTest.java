@@ -12,11 +12,11 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
-import com.soliscode.market.api.InMemoryInstrumentService;
-import com.soliscode.market.api.InMemoryMembershipService;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.session.artiogen.builder.OrderMassCancelRequestEncoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
