@@ -18,7 +18,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 
-import com.soliscode.market.api.LatencyTaps;
+import com.soliscode.market.matching.LatencyTaps;
 import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
 import com.soliscode.market.test.IncrementalTopologyASystemTest;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;

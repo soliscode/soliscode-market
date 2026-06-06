@@ -1,4 +1,4 @@
-package com.soliscode.market.api;
+package com.soliscode.market.refdata;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -11,6 +11,18 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.ChangeSource;
+import com.soliscode.market.api.ConfigRole;
+import com.soliscode.market.api.FieldOverride;
+import com.soliscode.market.api.GroupUpdate;
+import com.soliscode.market.api.GroupableField;
+import com.soliscode.market.api.InstrumentEffectiveConfig;
+import com.soliscode.market.api.NewGroupRequest;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.ResolutionTier;
+import com.soliscode.market.api.RiskLimitsConfig;
+import com.soliscode.market.api.TradingMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

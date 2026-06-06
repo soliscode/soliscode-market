@@ -15,13 +15,13 @@ import org.springframework.context.annotation.Primary;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.api.Firm;
-import com.soliscode.market.api.InMemoryMembershipService;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
 import com.soliscode.market.app.config.FirmsProperties;
 import com.soliscode.market.app.config.SessionsProperties;
+import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;

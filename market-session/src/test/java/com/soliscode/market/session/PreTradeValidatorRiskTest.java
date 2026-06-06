@@ -9,9 +9,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import com.soliscode.market.api.InMemoryInstrumentService;
-import com.soliscode.market.api.InMemoryMembershipService;
-import com.soliscode.market.api.InMemorySystemConfigService;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.OrderType;
@@ -19,6 +16,9 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Side;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.refdata.InMemoryMembershipService;
+import com.soliscode.market.refdata.InMemorySystemConfigService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

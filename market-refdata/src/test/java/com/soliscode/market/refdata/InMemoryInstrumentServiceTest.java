@@ -1,4 +1,4 @@
-package com.soliscode.market.api;
+package com.soliscode.market.refdata;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -9,6 +9,12 @@ import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentUpdate;
+import com.soliscode.market.api.NewInstrumentRequest;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.TradingMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

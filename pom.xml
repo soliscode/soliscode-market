@@ -11,6 +11,7 @@
 
     <modules>
         <module>market-api</module>
+        <module>market-refdata</module>
         <module>market-transport</module>
         <module>market-session</module>
         <module>market-sequencer</module>
@@ -105,6 +106,11 @@
             <dependency>
                 <groupId>com.soliscode</groupId>
                 <artifactId>market-api</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-refdata</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

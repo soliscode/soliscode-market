@@ -13,9 +13,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import com.soliscode.market.api.AuctionSubPhase;
-import com.soliscode.market.api.LatencyTaps;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.config.TradingScheduler;
+import com.soliscode.market.matching.LatencyTaps;
 import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
 import com.soliscode.market.session.artiogen.builder.OrderCancelReplaceRequestEncoder;
 import com.soliscode.market.session.artiogen.builder.OrderCancelRequestEncoder;
@@ -23,7 +23,6 @@ import com.soliscode.market.test.IncrementalTopologyASystemTest;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 import com.soliscode.market.test.fix.builder.ArtioOrderCancelReplaceRequestBuilder;
 import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
-
 
 import static org.assertj.core.api.Assertions.assertThat;
 

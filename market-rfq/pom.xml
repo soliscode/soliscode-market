@@ -37,6 +37,12 @@
             <groupId>com.soliscode</groupId>
             <artifactId>market-api</artifactId>
         </dependency>
+        <!-- T-0144: test fixtures only — TimerWindowStrategy depends on the EffectiveConfigLookup interface -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-refdata</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- JSpecify @Nullable / @NonNull annotations interpreted by NullAway -->
         <dependency>
             <groupId>org.jspecify</groupId>

@@ -17,10 +17,7 @@ import org.springframework.context.annotation.Primary;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.api.ChangeSource;
-import com.soliscode.market.api.InMemoryInstrumentGroupService;
-import com.soliscode.market.api.InMemoryInstrumentService;
 import com.soliscode.market.api.Instrument;
-import com.soliscode.market.api.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.NewGroupRequest;
@@ -30,6 +27,9 @@ import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
 import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.app.config.RfqProperties;
+import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 

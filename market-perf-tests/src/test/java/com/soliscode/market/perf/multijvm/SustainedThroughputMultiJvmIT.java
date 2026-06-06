@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.soliscode.market.api.LatencyTaps;
+import com.soliscode.market.matching.LatencyTaps;
 import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
 import com.soliscode.market.session.artiogen.builder.OrderCancelReplaceRequestEncoder;
 import com.soliscode.market.session.artiogen.builder.OrderCancelRequestEncoder;

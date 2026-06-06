@@ -12,7 +12,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
-import com.soliscode.market.api.InMemoryMembershipService;
+import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.session.FirmConfigLoader;
 import com.soliscode.market.session.SessionRegistry;
 

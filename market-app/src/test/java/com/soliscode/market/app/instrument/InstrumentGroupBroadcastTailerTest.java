@@ -17,10 +17,10 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.soliscode.market.api.ChangeSource;
 import com.soliscode.market.api.FieldOverride;
 import com.soliscode.market.api.GroupUpdate;
-import com.soliscode.market.api.InMemoryInstrumentGroupService;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 
 import static org.assertj.core.api.Assertions.assertThat;

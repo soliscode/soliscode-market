@@ -10,13 +10,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.Firm;
-import com.soliscode.market.api.InMemoryMembershipService;
+import com.soliscode.market.api.MembershipStore;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
 
 /// Loads firm and session configuration from a JDBC source at startup.
-/// Populates the `InMemoryMembershipService` (firms) and `SessionRegistry`
+/// Populates the `MembershipStore` (firms) and `SessionRegistry`
 /// (sessions) via bypass-validation apply hooks — seeds are trusted local
 /// config, not runtime mutations, so they bypass the admin broadcast channel.
 ///
@@ -25,14 +25,14 @@ public final class FirmConfigLoader {
 
     private static final Logger log = LoggerFactory.getLogger(FirmConfigLoader.class);
 
-    private final InMemoryMembershipService membershipService;
+    private final MembershipStore membershipService;
     private final SessionRegistry sessionRegistry;
 
     /// Creates a loader wired to the given services.
     ///
     /// @param membershipServiceArg the membership service to seed with firms
     /// @param sessionRegistryArg   the registry to seed with sessions
-    public FirmConfigLoader(final InMemoryMembershipService membershipServiceArg,
+    public FirmConfigLoader(final MembershipStore membershipServiceArg,
                             final SessionRegistry sessionRegistryArg) {
         this.membershipService = membershipServiceArg;
         this.sessionRegistry = sessionRegistryArg;

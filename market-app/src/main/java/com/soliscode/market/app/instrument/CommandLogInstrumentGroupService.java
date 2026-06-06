@@ -16,12 +16,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.ChangeSource;
 import com.soliscode.market.api.GroupUpdate;
-import com.soliscode.market.api.InMemoryInstrumentGroupService;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.InstrumentGroupCatalog;
 import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 

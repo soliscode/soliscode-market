@@ -12,7 +12,7 @@ import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.ConfigKeyCatalog;
-import com.soliscode.market.api.InMemorySystemConfigService;
+import com.soliscode.market.refdata.InMemorySystemConfigService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 

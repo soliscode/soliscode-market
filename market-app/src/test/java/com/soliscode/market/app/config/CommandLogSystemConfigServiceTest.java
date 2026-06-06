@@ -16,12 +16,12 @@ import com.soliscode.market.api.ConfigKeyCatalog;
 import com.soliscode.market.api.ConfigRole;
 import com.soliscode.market.api.ConfigUpdate;
 import com.soliscode.market.api.ConfigValidationException;
-import com.soliscode.market.api.InMemorySystemConfigService;
 import com.soliscode.market.api.Mutability;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TakesEffect;
 import com.soliscode.market.api.ValidationResult;
 import com.soliscode.market.api.Validator;
+import com.soliscode.market.refdata.InMemorySystemConfigService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 

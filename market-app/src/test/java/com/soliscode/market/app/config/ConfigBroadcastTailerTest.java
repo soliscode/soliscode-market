@@ -15,11 +15,11 @@ import com.soliscode.market.api.ChangeSource;
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.ConfigKeyCatalog;
 import com.soliscode.market.api.ConfigRole;
-import com.soliscode.market.api.InMemorySystemConfigService;
 import com.soliscode.market.api.Mutability;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TakesEffect;
 import com.soliscode.market.api.Validator;
+import com.soliscode.market.refdata.InMemorySystemConfigService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 
 import static org.assertj.core.api.Assertions.assertThat;

@@ -10,9 +10,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.ChangeSource;
-import com.soliscode.market.api.InMemoryInstrumentGroupService;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 
 /// Per-record handler that decodes instrument-group `ENTITY_JSON` broadcast

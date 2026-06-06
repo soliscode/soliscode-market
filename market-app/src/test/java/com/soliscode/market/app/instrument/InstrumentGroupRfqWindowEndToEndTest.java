@@ -8,15 +8,15 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.GroupableField;
-import com.soliscode.market.api.InMemoryInstrumentGroupService;
-import com.soliscode.market.api.InMemoryInstrumentService;
 import com.soliscode.market.api.Instrument;
-import com.soliscode.market.api.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
 import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.app.config.RfqProperties;
+import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
 
 import static org.assertj.core.api.Assertions.assertThat;

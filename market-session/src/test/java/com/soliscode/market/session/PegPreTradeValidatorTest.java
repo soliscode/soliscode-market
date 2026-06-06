@@ -8,8 +8,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import com.soliscode.market.api.InMemoryInstrumentService;
-import com.soliscode.market.api.InMemoryMembershipService;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.NonContPhaseAction;
 import com.soliscode.market.api.OffsetMode;
@@ -23,6 +21,8 @@ import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.UnavailableRefAction;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.refdata.InMemoryMembershipService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

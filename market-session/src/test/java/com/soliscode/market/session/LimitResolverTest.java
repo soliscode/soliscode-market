@@ -8,9 +8,9 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.market.api.Account;
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.Firm;
-import com.soliscode.market.api.InMemoryMembershipService;
-import com.soliscode.market.api.InMemorySystemConfigService;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.refdata.InMemoryMembershipService;
+import com.soliscode.market.refdata.InMemorySystemConfigService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

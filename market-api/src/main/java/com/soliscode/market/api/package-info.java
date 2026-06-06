@@ -2,8 +2,11 @@
 ///
 /// This is the dependency root of the multi-module build. Every other module depends on
 /// `market-api` at compile time; this module depends on nothing except the JDK.
-/// Consequently, this package contains no framework annotations, no I/O, no business logic,
-/// and no concrete implementations.
+/// Consequently, this package contains no framework annotations, no I/O, and no business
+/// logic. Service implementations live in consuming modules — the in-memory reference-data
+/// services (membership, instruments, instrument groups, system config, effective-config
+/// resolution) moved to `market-refdata` under T-0144; only the **sanctioned concrete
+/// utilities** listed below remain.
 ///
 /// ## Key responsibilities
 ///
@@ -21,8 +24,20 @@
 ///       and [com.soliscode.market.api.EventType] define the vocabulary shared across all
 ///       modules. SBE wire values are encoded as small integers.
 ///   - **Allocation-free data structures:** [com.soliscode.market.api.SortedLongKeyMap]
-///       provides the backing structure for order-book price levels. It uses pre-allocated
-///       parallel arrays and binary-search insertion; no heap allocation after construction.
+///       provides the backing structure for order-book price levels (it appears in the
+///       [com.soliscode.market.api.AuctionStrategy] contract, which is why it lives here
+///       rather than in `market-matching`). It uses pre-allocated parallel arrays and
+///       binary-search insertion; no heap allocation after construction.
+///   - **Sanctioned concrete utilities (T-0144):** a small closed set of cross-layer,
+///       allocation-free helpers that multiple business-logic modules share and that no
+///       single module can own without creating an illegal inter-module dependency:
+///       [com.soliscode.market.api.PollIdle] (hot-loop idle strategy),
+///       [com.soliscode.market.api.features.ExecInstFlags] (ExecInst bit-flag codec),
+///       [com.soliscode.market.api.features.FeatureRejectText] (feature-catalog reject
+///       text), [com.soliscode.market.api.PegConfig] (immutable peg configuration value),
+///       [com.soliscode.market.api.GroupableField] (typed config-field keys), and
+///       [com.soliscode.market.api.ConfigValidationException]. Anything beyond this set
+///       belongs in a consuming module or `market-refdata`.
 ///   - **Extended features:** interfaces for the RFQ engine (`RfqCommand`,
 ///       `RfqEvent`), admin API (`AdminCommand`, `AdminResponse`), auction
 ///       strategies (`AuctionStrategy`), kill-switch coordination (`LeaseManager`),

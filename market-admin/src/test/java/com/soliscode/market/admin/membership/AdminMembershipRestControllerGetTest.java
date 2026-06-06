@@ -12,10 +12,10 @@ import org.springframework.http.ResponseEntity;
 
 import com.soliscode.market.api.Account;
 import com.soliscode.market.api.Firm;
-import com.soliscode.market.api.InMemoryMembershipService;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
+import com.soliscode.market.refdata.InMemoryMembershipService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
