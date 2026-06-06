@@ -3,9 +3,9 @@ package com.soliscode.market.app.config;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -185,6 +185,80 @@ public class SessionArtioLibraryConfiguration {
         return new MdArtioLibraryConfiguration.LibraryPoller(library, properties.session().libraryPollIdleMs());
     }
 
+    /// T-0155: binds the OE engine's acceptor port once the OE library is
+    /// connected. Depends on the poller bean so library polling (which
+    /// drives the connect handshake) is already running when this bean
+    /// initialises; created last in the chain, so clients can only log on
+    /// after the library owns the session plumbing.
+    ///
+    /// @param engine OE engine (launched unbound)
+    /// @param library OE library
+    /// @param poller OE library poller (dependency orders this bean after it)
+    /// @return the binder
+    @Bean(initMethod = "bindWhenLibraryConnected")
+    public EngineBinder artioOeEngineBinder(
+            @Qualifier("artioOeEngine") final FixEngine engine,
+            @Qualifier("artioOeLibrary") final FixLibrary library,
+            @Qualifier("artioOeLibraryPoller") final MdArtioLibraryConfiguration.LibraryPoller poller) {
+        return new EngineBinder("oe", engine, library);
+    }
+
+    /// T-0155: DC equivalent of [#artioOeEngineBinder].
+    ///
+    /// @param engine DC engine (launched unbound)
+    /// @param library DC library
+    /// @param poller DC library poller (dependency orders this bean after it)
+    /// @return the binder
+    @Bean(initMethod = "bindWhenLibraryConnected")
+    @ConditionalOnProperty(
+            name = "market.drop-copy.enabled", havingValue = "true")
+    public EngineBinder artioDcEngineBinder(
+            @Qualifier("artioDcEngine") final FixEngine engine,
+            @Qualifier("artioDcLibrary") final FixLibrary library,
+            @Qualifier("artioDcLibraryPoller") final MdArtioLibraryConfiguration.LibraryPoller poller) {
+        return new EngineBinder("dc", engine, library);
+    }
+
+    /// T-0155: defers an engine's acceptor-port bind until its library is
+    /// connected. Engines launch with `bindAtStartup(false)`; without this
+    /// ordering, a client could complete a FIX logon while the session was
+    /// still engine-managed, and any business message sent in that window
+    /// was unrecoverably dropped (no inbound archive to replay from —
+    /// ADR-032 defers Aeron Archive to T-0123).
+    public static final class EngineBinder {
+
+        private static final long CONNECT_TIMEOUT_MS = 10_000L;
+
+        private final String roleTag;
+        private final FixEngine engine;
+        private final FixLibrary library;
+
+        EngineBinder(final String roleTagArg, final FixEngine engineArg, final FixLibrary libraryArg) {
+            this.roleTag = roleTagArg;
+            this.engine = engineArg;
+            this.library = libraryArg;
+        }
+
+        /// Waits for the library-engine handshake to complete (driven by
+        /// the already-running poller thread), then binds the acceptor
+        /// port. Fails the context if the library never connects — an
+        /// unbound engine would otherwise hang every client logon.
+        public void bindWhenLibraryConnected() {
+            final long deadlineNs = System.nanoTime()
+                    + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MS);
+            while (!library.isConnected()) {
+                if (System.nanoTime() > deadlineNs) {
+                    throw new IllegalStateException(
+                            "Artio[" + roleTag + "] library did not connect within "
+                                    + CONNECT_TIMEOUT_MS + " ms; acceptor port left unbound");
+                }
+                LockSupport.parkNanos(1_000_000L);
+            }
+            engine.bind();
+            LOG.info("Session-layer Artio[{}] acceptor port bound (library connected)", roleTag);
+        }
+    }
+
     // -------------------------------------------------------------------
     // shared helpers
     // -------------------------------------------------------------------
@@ -221,6 +295,13 @@ public class SessionArtioLibraryConfiguration {
                 .monitoringFile(monitoringFile)
                 .inboundLibraryStream(inboundStreamId)
                 .outboundLibraryStream(outboundStreamId)
+                // T-0155: do NOT accept TCP connections yet. The port is
+                // bound by EngineBinder once the FixLibrary is connected,
+                // closing the logon-vs-library-handshake race in which a
+                // client's first business message reached an engine-managed
+                // session and was unrecoverably dropped (no inbound archive
+                // to replay it from — see the SessionExistsHandler note).
+                .bindAtStartup(false)
                 .bindTo(bindHost, port);
 
         if (!aeronDirectory.isBlank()) {
@@ -245,8 +326,6 @@ public class SessionArtioLibraryConfiguration {
                                               final @Nullable ArtioMarketAcceptor displacementSink,
                                               final int inboundStreamId, final int outboundStreamId) {
         final FixLibrary[] libRef = new FixLibrary[1];
-        // T-0155: session ids this library has acquired at least once.
-        final Set<Long> acquiredSessionIds = ConcurrentHashMap.newKeySet();
         SessionExistsHandler existsHandler = (lib, sessionId, localCompId, localSubId, localLocId,
                                               remoteCompId, remoteSubId, remoteLocId,
                                               logonReceivedSequenceNumber, logonSequenceIndex) -> {
@@ -266,29 +345,21 @@ public class SessionArtioLibraryConfiguration {
             }
             FixLibrary current = libRef[0];
             if (current != null) {
-                // T-0155: on the FIRST acquisition of a session, replay from
-                // the logon that triggered this notification (Artio's
-                // canonical acceptor pattern). With NO_MESSAGE_REPLAY, any
-                // business message the engine received between FIX logon
-                // completion and the library acquiring the session was
-                // silently skipped — the proven loss case is process boot,
-                // where the client's TCP logon races the library-engine
-                // handshake and the session exists at the engine before the
-                // library does: the participant's first order vanished with
-                // no reject and no log (TopologyBMultiProcess child JVMs).
-                //
-                // Re-acquisitions (re-logons of a known session, displacement,
-                // restart reconnects) deliberately keep NO_MESSAGE_REPLAY:
-                // the library is connected and acquisition is immediate, so
-                // the gap is negligible there — and suite-wide soak testing
-                // showed unconditional replay destabilising exactly those
-                // re-logon-churn paths.
-                boolean firstAcquire = acquiredSessionIds.add(sessionId);
-                int resendSeq = firstAcquire
-                        ? logonReceivedSequenceNumber : FixLibrary.NO_MESSAGE_REPLAY;
-                int resendIdx = firstAcquire
-                        ? logonSequenceIndex : FixLibrary.NO_MESSAGE_REPLAY;
-                current.requestSession(sessionId, resendSeq, resendIdx, 5_000L);
+                // T-0155: NO_MESSAGE_REPLAY is the only viable option here.
+                // Messages the engine receives between FIX logon completion
+                // and library acquisition cannot be replayed because the
+                // engines run with logInboundMessages(false) (no Aeron
+                // Archive until T-0123 / ADR-032) — there is no record to
+                // replay from; a replay request is a silent no-op. The gap
+                // is instead PREVENTED structurally: engines launch with
+                // bindAtStartup(false) and only bind their acceptor port
+                // after this library is connected (see EngineBinder), so a
+                // client logon can never race the library-engine handshake.
+                current.requestSession(
+                        sessionId,
+                        FixLibrary.NO_MESSAGE_REPLAY,
+                        FixLibrary.NO_MESSAGE_REPLAY,
+                        5_000L);
             }
         };
         LibraryConfiguration cfg = new LibraryConfiguration()
