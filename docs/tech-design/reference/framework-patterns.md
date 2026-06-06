@@ -13,7 +13,7 @@
 
 ## 1. Spring Boot Application Structure
 
-All Spring annotations are confined to `market-app`. Domain modules (`market-session`, `market-matching`, etc.) are annotation-free.
+Spring annotations are confined to the application/composition modules: `market-app` (all DI wiring), `market-admin`'s operator-facing REST/JMX surface (its beans are wired by `market-app`), and the standalone `market-orchestrator` app (ADR 026). Business-logic modules (`market-session`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`, `market-eod`, `market-transport`, `market-refdata`, `market-api`) contain zero Spring imports.
 
 ```java
 // Entry point
@@ -480,18 +480,18 @@ public class MetricsConfiguration {
         return new CountersManager(...);
     }
 
-    // No registry beans here — provided by market-metrics-* modules
+    // No registry beans here — planned market-metrics-* modules (not yet built)
 }
 ```
 
 Each metrics export backend lives in its own Maven module with a Spring Boot auto-configuration class. Only the module on the classpath is loaded — no unused registry drivers are instantiated.
 
 ```
-market-metrics-prometheus/
+market-metrics-prometheus/   (planned — not yet built)
   @ConditionalOnProperty(name = "market.metrics.export.type", havingValue = "prometheus")
   → creates PrometheusMeterRegistry bean
 
-market-metrics-statsd/
+market-metrics-statsd/   (planned — not yet built)
   @ConditionalOnProperty(name = "market.metrics.export.type", havingValue = "statsd")
   → creates StatsdMeterRegistry bean
 ```

@@ -222,24 +222,34 @@ Operations and when to use each:
 
 Historical note — do **not** re-introduce the old `mcp-language-server`-based MCP setup. That wrapper mismanaged the LSP lifecycle and corrupted its workspace cache on every start. [.mcp.json](.mcp.json) has been cleared.
 
-## Planned Module Structure
+## Module Structure
 
-The project will become a multi-module Maven build (see [`docs/tech-design/reference/build-and-test.md`](docs/tech-design/reference/build-and-test.md)). Each module enforces compile-time layer isolation:
+The project is a multi-module Maven build (see [`docs/tech-design/reference/build-and-test.md`](docs/tech-design/reference/build-and-test.md) §2 for the authoritative dependency graph). Each module enforces compile-time layer isolation:
 
 | Module | Responsibility |
 |--------|----------------|
-| `market-api` | Shared domain types and interfaces only — annotation-free |
+| `market-api` | Shared domain types and interfaces — the dependency root; only a closed, documented set of sanctioned concrete utilities |
+| `market-refdata` | In-memory reference-data implementations of the api service interfaces (membership, instruments, instrument groups, system config, effective-config resolution); wired by `market-app`, used by business modules at test scope only |
 | `market-transport` | `Transport` and `Codec` implementations (`InProcessTransport`, `SbeCodec`, `TextCodec`) |
-| `market-session` | FIX session layer — QuickFIX/J wiring, FIX↔Command translation, `OrderContextStore` |
+| `market-session` | FIX session layer — Artio wiring, FIX↔Command translation, `OrderContextStore`, pre-trade checks |
 | `market-sequencer` | Assigns monotonic sequence numbers; sole writer of durable command log; one instance per matching shard |
 | `market-matching` | Order lifecycle, CLOB engine, matching thread pool, stop list, persistence |
 | `market-rfq` | RFQ lifecycle engine — quote collection, selection, anonymization, execution; pluggable strategies |
-| `market-marketdata` | Depth-of-book broadcast on FIX port B |
+| `market-marketdata` | Depth-of-book broadcast (FIX/SBE feeds), MD event pump, HA relay |
 | `market-audit` | Off-critical-path async logging and trade records |
+| `market-eod` | End-of-day processing — settlement positions, file generation, daily volume reset |
+| `market-admin` | Admin interface (FIX 4.4 admin sessions + REST API + JMX) — kill switch, halt, participant management, runtime config reload |
 | `market-app` | Spring Boot entry point; DI wiring; selects Transport + Codec by topology |
-| `market-admin` | Admin interface (FIX 4.4 admin sessions + REST API) — kill switch, halt, participant management, runtime config reload |
+| `market-orchestrator` | Production orchestration — coordinator, agent, venue state machine (ADR 026); standalone Spring Boot app |
+| `market-test-support` | Shared test infrastructure (FIX/MD test clients, topology test base classes) |
+| `market-system-tests` | End-to-end system tests over the FIX wire (excluded from default `mvn test`) |
+| `market-container-tests` | Container/orchestration-level tests |
+| `market-perf-tests` | JMH benchmarks + latency/throughput/allocation gates |
+| `market-coverage` | Jacoco aggregation |
 
-`market-session`, `market-matching`, and `market-rfq` depend only on `market-api` — never on Transport or Codec implementations. All injection happens in `market-app`. `market-sequencer` is the sole exception: it depends on both `market-api` and `market-transport` because it wraps Chronicle Queue directly (see [ADR 010](docs/system-design/system/decisions/010-sequencer.md)).
+`market-session`, `market-matching`, `market-rfq`, and `market-marketdata` depend only on `market-api` at compile scope — never on Transport, Codec, or reference-data implementations. All injection happens in `market-app`. `market-sequencer` is the sole exception: it depends on both `market-api` and `market-transport` because it wraps Chronicle Queue directly (see [ADR 010](docs/system-design/system/decisions/010-sequencer.md)).
+
+**Spring annotation confinement**: Spring annotations live only in the application/composition modules — `market-app` (all DI wiring), `market-admin` (operator-facing `@RestController`/JMX `@Managed*` surface only; its beans are wired by `market-app`), and `market-orchestrator` (standalone Spring Boot app). All other modules contain zero Spring imports.
 
 ## Documentation Conventions
 
@@ -250,7 +260,7 @@ The project will become a multi-module Maven build (see [`docs/tech-design/refer
 - **Allocation-free hot path**: execution path (inbound queue → matching → outbound queue) must not allocate heap objects per order.
 - **Minimal matching payload**: `MatchingCommand` carries only matching-critical fields (~144 bytes SBE (~72 bytes matching-critical fields + ~72 bytes audit enrichment)); session context stays in `OrderContextStore`.
 - **Single-threaded per instrument**: each instrument's `OrderBook` and `StopList` are owned by one `InstrumentProcessor`; no locking needed.
-- **Layer isolation**: `market-session` and `market-matching` must remain annotation-free; no Spring/framework imports outside `market-app`.
+- **Layer isolation**: business-logic modules (`market-session`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`, `market-eod`, `market-transport`, `market-refdata`, `market-api`) must remain Spring-free. Spring annotations are confined to `market-app` (DI wiring), `market-admin`'s operator-facing REST/JMX surface, and the standalone `market-orchestrator` app.
 
 ## Java Coding Standards
 

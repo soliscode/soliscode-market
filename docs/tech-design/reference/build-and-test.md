@@ -21,9 +21,14 @@ All commands run from `market/`:
 
 ## 2. Module Graph
 
+> Regenerated from the root `pom.xml` `<modules>` list and each module's real
+> `pom.xml` dependencies (T-0146). If you add, remove, or re-wire a module,
+> update this section in the same change.
+
 ```mermaid
 graph TD
-    market_transport["market-transport"] --> market_api["market-api"]
+    market_refdata["market-refdata"] --> market_api["market-api"]
+    market_transport["market-transport"] --> market_api
     market_session["market-session"] --> market_api
     market_sequencer["market-sequencer"] --> market_api
     market_sequencer --> market_transport
@@ -31,60 +36,79 @@ graph TD
     market_rfq["market-rfq"] --> market_api
     market_marketdata["market-marketdata"] --> market_api
     market_audit["market-audit"] --> market_api
-    market_sink_questdb["market-sink-questdb"] --> market_marketdata
-    market_sink_timescaledb["market-sink-timescaledb"] --> market_marketdata
-    market_sink_influxdb["market-sink-influxdb"] --> market_marketdata
-    market_app["market-app"] --> market_session
+    market_admin["market-admin"] --> market_api
+    market_admin --> market_transport
+    market_eod["market-eod"] --> market_api
+    market_app["market-app"] --> market_refdata
+    market_app --> market_session
     market_app --> market_sequencer
     market_app --> market_matching
     market_app --> market_rfq
     market_app --> market_marketdata
     market_app --> market_audit
     market_app --> market_transport
-    market_app -.-> market_sink_questdb
-    market_app -.-> market_sink_timescaledb
-    market_app -.-> market_sink_influxdb
-    market_metrics_prometheus["market-metrics-prometheus"] --> market_api
-    market_metrics_statsd["market-metrics-statsd"] --> market_api
-    market_app -.-> market_metrics_prometheus
-    market_app -.-> market_metrics_statsd
-    market_admin["market-admin"] --> market_api
-    market_admin --> market_transport
-    market_eod["market-eod"] --> market_api
     market_app --> market_eod
-    market_test_support["market-test-support\n(test only)"] -.-> market_app
+    market_app --> market_admin
+    market_orchestrator["market-orchestrator"] --> market_api
+    market_orchestrator --> market_admin
+    market_test_support["market-test-support"] --> market_api
+    market_test_support --> market_app
+    market_test_support --> market_matching
     market_system_tests["market-system-tests\n(test only)"] -.-> market_app
+    market_system_tests -.-> market_admin
     market_system_tests -.-> market_test_support
+    market_container_tests["market-container-tests\n(test only)"] -.-> market_app
+    market_container_tests -.-> market_test_support
+    market_perf_tests["market-perf-tests"] --> market_marketdata
+    market_perf_tests --> market_matching
+    market_perf_tests --> market_transport
+    market_perf_tests --> market_test_support
+    market_coverage["market-coverage\n(aggregator)"] -.-> market_system_tests
 ```
 
-> Dashed arrows from `market-test-support` and `market-system-tests` represent test-scope dependencies only. Neither module has any production runtime dependency and neither is activated by `mvn test` from the root.
+> Dashed arrows are test-scope (or, for `market-container-tests` → `market-app`,
+> provided-scope) dependencies. Several business-logic modules additionally carry a
+> **test-scope** dependency on `market-refdata` for in-memory fixtures
+> (`market-session`, `market-rfq`, `market-marketdata`, `market-admin`); test-scope
+> edges inside business modules are omitted from the diagram for readability and
+> never affect the production classpath.
 
-| Module | Depends On | Description |
-|--------|-----------|-------------|
-| `market-api` | (none) | Shared domain types and interfaces |
+| Module | Depends On (compile) | Description |
+|--------|----------------------|-------------|
+| `market-api` | (none) | Shared domain types and interfaces — the dependency root |
+| `market-refdata` | market-api | In-memory reference-data implementations of the api service interfaces (membership, instruments, instrument groups, system config, effective-config resolution). Wired by `market-app`; business modules use it at test scope only (T-0144) |
 | `market-transport` | market-api | Transport and codec implementations |
 | `market-session` | market-api | FIX session layer |
-| `market-sequencer` | market-api, market-transport | Sequencer layer (sole exception to layer isolation — wraps Chronicle Queue directly) |
+| `market-sequencer` | market-api, market-transport | Sequencer layer (sole business-logic exception to layer isolation — wraps Chronicle Queue directly) |
 | `market-matching` | market-api | Matching layer |
 | `market-rfq` | market-api | RFQ engine |
 | `market-marketdata` | market-api | Market data broadcast |
 | `market-audit` | market-api | Off-critical-path audit services |
-| `market-sink-questdb` | market-marketdata | QuestDB time-series sink (optional) |
-| `market-sink-timescaledb` | market-marketdata | TimescaleDB time-series sink (optional) |
-| `market-sink-influxdb` | market-marketdata | InfluxDB time-series sink (optional) |
-| `market-metrics-prometheus` | market-api | Prometheus metrics export (optional) |
-| `market-metrics-statsd` | market-api | StatsD metrics export (optional) |
-| `market-admin` | market-api, market-transport | Admin interface |
+| `market-admin` | market-api, market-transport | Admin interface: FIX admin sessions, REST controllers, JMX MBeans (Spring web/JMX annotations sanctioned here — see "Spring annotation confinement" below). DI wiring still lives in `market-app` |
 | `market-eod` | market-api | End-of-day processing: settlement position computation, file generation, daily volume reset (Feature 029) |
-| `market-app` | market-session, market-sequencer, market-matching, market-rfq, market-marketdata, market-audit, market-transport | Spring Boot entry point, DI wiring |
-| `market-test-support` | market-app (test scope) | **Test only.** Shared test infrastructure: `FixTestClient`, `MarketDataTestClient`, FIX message builders, AssertJ assertion extensions, and Spring Boot test base classes (`TopologyASystemTest`, `TopologyBSystemTest`). Depended on by `market-system-tests` and by individual module integration test source sets. Never on the production classpath. |
-| `market-system-tests` | market-app, market-test-support (both test scope) | **Test only.** End-to-end system tests exercising the full application via the external FIX wire API. Excluded from `mvn test` by default; run via `mvn test -pl market-system-tests -Dskip.system.tests=false` (install the reactor first — the suite loads the built jars). See [system-tests.md](../system-tests.md) for design and [reference/system-test-execution-model.md](system-test-execution-model.md) for the supported parallel-fork CI invocation and execution model. |
+| `market-app` | market-refdata, market-session, market-sequencer, market-matching, market-rfq, market-marketdata, market-audit, market-transport, market-eod, market-admin | Spring Boot entry point, DI wiring |
+| `market-orchestrator` | market-api, market-admin | Production orchestration: coordinator + agent + venue state machine (ADR 026). A standalone Spring Boot application |
+| `market-test-support` | market-api, market-app, market-matching | Shared test infrastructure: `ArtioFixTestClient`, market-data test clients, FIX message builders, topology test base classes. Compile-scope deps because it is a published test-infra library; never on a production deployment classpath |
+| `market-system-tests` | market-app, market-admin, market-test-support (all test scope) | **Test only.** End-to-end system tests via the external FIX wire API. Excluded from `mvn test` by default; run via `mvn -pl market-system-tests test -Dskip.system.tests=false` (install the reactor first). See [system-tests.md](../system-tests.md) and [system-test-execution-model.md](system-test-execution-model.md) |
+| `market-container-tests` | market-app (provided), market-test-support (test) | **Test only.** Container/orchestration-level tests |
+| `market-perf-tests` | market-marketdata, market-matching, market-transport, market-test-support | JMH benchmarks + latency/throughput/allocation ITs. Gated behind `-Dskip.perf.tests=false` |
+| `market-coverage` | market-system-tests | Jacoco aggregation module |
 
-`market-session`, `market-matching`, and `market-rfq` depend only on `market-api`. They never reference a `Transport` or `Codec` implementation — those are injected by `market-app` at startup. This is the compile-time enforcement of the layer-decoupling rule.
+`market-session`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`, and `market-eod` depend only on `market-api` at compile scope. They never reference a `Transport`, `Codec`, or reference-data implementation — those are injected by `market-app` at startup. This is the compile-time enforcement of the layer-decoupling rule.
 
-`market-sequencer` is the sole exception: it depends on both `market-api` and `market-transport` because it wraps Chronicle Queue directly via `SequencerLogTransport` (see [ADR 010](../../system-design/system/decisions/010-sequencer.md)).
+`market-sequencer` is the sole business-logic exception: it depends on both `market-api` and `market-transport` because it wraps Chronicle Queue directly via `SequencerLogTransport` (see [ADR 010](../../system-design/system/decisions/010-sequencer.md)).
 
 `market-admin` depends on `market-api` and `market-transport` (for `AdminTransport` and SBE-encoded admin messages). It does not depend on any business-logic module — consistent with the layer isolation laws. In Topology A, `market-admin` components are embedded in `market-app`.
+
+### Spring annotation confinement
+
+Spring annotations are confined to the **application/composition modules**:
+
+- **`market-app`** — all DI wiring: `@Configuration`, `@Bean`, `@Component`, `@Scheduled`, `@ConditionalOnProperty`, `@Profile`, and the per-subsystem `@ConfigurationProperties` records.
+- **`market-admin`** — the operator-facing surface only: `@RestController` / `@*Mapping` / `ResponseEntity` for the admin REST API and `@ManagedResource` / `@ManagedOperation` for the JMX MBeans. No `@Configuration` or `@Component` — `market-app`'s `AdminConfiguration` wires the beans.
+- **`market-orchestrator`** — a standalone Spring Boot application (ADR 026), deployed separately from the venue JVMs.
+
+The business-logic modules (`market-session`, `market-sequencer`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`, `market-eod`, `market-transport`, `market-refdata`, `market-api`) contain **zero** Spring imports — verified per module; keep it that way.
 
 ### Persistence Modules (Optional)
 
@@ -92,50 +116,27 @@ Command log I/O (`SequencerLogWriter`, `SequencerLogReplayer`) lives in `market-
 
 The `OrderContextStore` persistence log in `market-session` follows the same Chronicle Queue pattern. On restart, the store is **fully** rebuilt by replaying the log from the beginning (hard requirement, P-08 — partial recovery is not acceptable). After the store rebuild, the session layer reads the matching-layer event log from its last watermark position to catch up on fills that arrived during the outage, then gates Logon requests until both replay steps are complete.
 
-### Time-Series Sink Modules (Optional)
+### Planned modules — designed but not yet built
 
-Three optional sink modules implement the `TimeSeriesSink` interface from `market-marketdata`. Each module is independent — only the module on the classpath is loaded at runtime via Spring Boot auto-configuration (`@ConditionalOnProperty`). Dashed arrows in the dependency graph indicate optional runtime dependencies.
+The following modules appear in the observability design (ADR 006 / Feature 010-observability, and the market-data sink design in Feature 006)
+but **do not exist in the repository**; they are listed here so the design intent
+is not lost and so nobody goes looking for them in the build (T-0146 removed them
+from the module graph above, where they were previously listed as if real):
 
-| Module | Database | Test Approach | Docker Required? |
-|--------|----------|---------------|-----------------|
-| `market-sink-questdb` | QuestDB (ILP) | Embedded `CairoEngine` — in-process, sub-second startup | No |
-| `market-sink-timescaledb` | TimescaleDB (JDBC) | Testcontainers with `timescaledb/timescaledb:latest-pg16` | Yes |
-| `market-sink-influxdb` | InfluxDB OSS v2 (HTTP) | Testcontainers with `influxdb:2.7` | Yes |
+| Planned module | Purpose | Status |
+|----------------|---------|--------|
+| `market-sink-questdb` | QuestDB time-series sink (`TimeSeriesSink` impl) | never created |
+| `market-sink-timescaledb` | TimescaleDB time-series sink | never created |
+| `market-sink-influxdb` | InfluxDB time-series sink | never created |
+| `market-metrics-prometheus` | Prometheus pull metrics registry | never created — Prometheus export currently rides Spring Boot Actuator in `market-app` |
+| `market-metrics-statsd` | StatsD push metrics registry | never created |
 
-To include a sink, add the module as a dependency of `market-app`:
-
-```xml
-<!-- market-app/pom.xml — include exactly one -->
-<dependency>
-  <groupId>com.soliscode</groupId>
-  <artifactId>market-sink-questdb</artifactId>
-  <optional>true</optional>
-</dependency>
-```
-
-The sink activates when `market.market-data.sink.enabled=true` and `market.market-data.sink.type` matches the module's auto-configuration property value (`questdb`, `timescaledb`, or `influxdb`).
-
-### Metrics Backend Modules (Optional)
-
-Metrics export backends follow the same auto-configuration pattern as time-series sinks. Each backend is an independent Maven module; only the module(s) on the classpath are loaded. Multiple backends can be active simultaneously.
-
-| Module | Backend | Registry |
-|--------|---------|----------|
-| `market-metrics-prometheus` | Prometheus pull (served at `/actuator/prometheus`) | `PrometheusMeterRegistry` |
-| `market-metrics-statsd` | StatsD push (UDP datagrams) | `StatsdMeterRegistry` |
-
-To include a backend, add the module as a dependency of `market-app`:
-
-```xml
-<!-- market-app/pom.xml — include one or both -->
-<dependency>
-  <groupId>com.soliscode</groupId>
-  <artifactId>market-metrics-prometheus</artifactId>
-  <optional>true</optional>
-</dependency>
-```
-
-Each module's auto-configuration creates the registry bean when it detects itself on the classpath. Spring Boot Actuator's `CompositeMeterRegistry` automatically aggregates all registry beans. `MetricsConfiguration` in `market-app` owns only the Agrona `CountersManager` and `MetricsReporter` bridge — it does not create any registry beans.
+When (if) these are built, each follows the auto-configuration pattern: an
+independent Maven module added as an `<optional>` dependency of `market-app`,
+activated by classpath presence plus its `market.market-data.sink.type` /
+metrics-export configuration. The `MarketDataPoint` sink queue hand-off in the
+MD event pump and `MetricsConfiguration`'s Agrona `CountersManager` bridge are
+the integration points.
 
 ## Queue Sizing Rationale
 

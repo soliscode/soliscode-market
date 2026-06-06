@@ -32,7 +32,7 @@
 | Domain Concept | Type | Tech Class | Module | Notes |
 |---------------|------|-----------|--------|-------|
 | Order | Entity | `OrderState` (matching-layer mutable state), `OrderEntry` (resting-order record in book) | `market-matching` | `OrderState` held in `LongHashMap<OrderState>` in `OrderManager`; `OrderEntry` stored in `ArrayDeque` per price level |
-| Instrument | Entity | Config-loaded; `InstrumentConfig` record in `MarketProperties` | `market-app` | `instrumentId` mapped from symbol at startup; no dedicated runtime entity class |
+| Instrument | Entity | Config-loaded; `InstrumentConfig` record in `InstrumentsProperties` (T-0145 split) | `market-app` | `instrumentId` mapped from symbol at startup; no dedicated runtime entity class |
 | Order Book | Aggregate | `ClobMatchingEngine` (bids: `SortedLongKeyMap<ArrayDeque<OrderEntry>>`, asks: same) | `market-matching` | One instance per instrument, owned by `InstrumentProcessor` |
 | Stop List | Entity | `StopList` | `market-matching` | Indexed by trigger price; owned by `InstrumentProcessor` |
 | Session | Entity | QFJ `SessionID` + `SessionHandler`; `sessionId` (16-bit) assigned by `MarketAcceptor` | `market-session` | Stateful FIX connection managed by QuickFIX/J |
@@ -175,7 +175,7 @@
 
 | Req ID | Requirement Summary | Tech Task / Class | Status |
 |--------|--------------------|--------------------|--------|
-| — | QuickFIX/J acceptor setup | `MarketAcceptor` + `SessionSettings` built from `MarketProperties` | Covered |
+| — | QuickFIX/J acceptor setup | `MarketAcceptor` + `SessionSettings` built from the per-subsystem `*Properties` records (T-0145) | Covered |
 | — | Logon gating (recovery, PendingCancelAll, auth) | `MarketAcceptor` 5-gate logon callback (recovery, pending-cancel-all, lockout, CN, password) | Covered |
 | S-07 | FIX password authentication (bcrypt) | `PasswordAuthenticator` verifying against `market_sessions.password_hash` | Covered |
 | S-08 | Certificate CN-to-CompID binding (mTLS) | `CertificateCompIdValidator` extracting CN from client cert Subject DN | Covered |
@@ -243,7 +243,7 @@
 | RFQ Engine | RFQ lifecycle: quote collection, selection, anonymization, execution | `market-rfq` | `RfqEngine`, `RfqProcessor`, `RfqRegistry`, `QuoteWindowManager`, `QuoteCollector`, `QuoteSelector`, `AnonymizationFilter`, `DealerRouter`, `RfqEventPublisher` | Depends only on `market-api` |
 | — (Shared types) | Domain types, interfaces, data structures | `market-api` | `MatchingCommand`, `MatchingEvent`, `OrderContext`, `MatchingEngine`, `Transport<C,E>`, `Codec<C,E>`, `Side`, `OrderType`, `ExecType`, `SortedLongKeyMap`, `LeaseManager` | No dependencies; annotation-free |
 | — (Transport/Codec) | Transport and codec implementations | `market-transport` | `InProcessTransport`, `SocketTransport`, `HighPerfTransport`, `SequencerLogTransport`, `SbeCodec`, `TextCodec` | Implements `market-api` interfaces |
-| — (Application) | Spring Boot entry point; DI wiring; config | `market-app` | `MarketApplication`, `TopologyAConfiguration`, `TopologyBCConfiguration`, `MarketProperties`, `MarketConfigLoader`, `MetricsConfiguration`, `SnapshotScheduler`, `TradingScheduler`, `RecoveryHealthIndicator`, `MarketConfigValidator` | All Spring annotations confined here |
+| — (Application) | Spring Boot entry point; DI wiring; config | `market-app` | `MarketApplication`, `TopologyAConfiguration`, `TopologyBCConfiguration`, per-subsystem `*Properties` records (T-0145), `MetricsConfiguration`, `SnapshotScheduler`, `TradingScheduler`, `RecoveryHealthIndicator`, `MarketConfigValidator` | Spring wiring annotations confined here (admin REST/JMX surface and orchestrator are the sanctioned exceptions — see build-and-test.md §2) |
 
 ### Interface Mapping
 

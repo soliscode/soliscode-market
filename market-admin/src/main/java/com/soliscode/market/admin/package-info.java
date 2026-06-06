@@ -1,17 +1,27 @@
 /// Operator admin API for the Electronic Market — REST and FIX 4.4 admin session interfaces.
 ///
-/// This module exposes a dual-interface admin surface: a Spring `@RestController`
-/// serving `/admin/**` HTTP endpoints, and a QuickFIX/J acceptor for FIX admin sessions
-/// (port C). Both interfaces route commands through `AdminCommandRouter`, which dispatches
-/// each `AdminCommand` to the correct target process via `AdminTransport`.
+/// This module exposes a dual-interface admin surface: Spring `@RestController`s
+/// serving `/admin/**` HTTP endpoints (plus JMX `@ManagedResource` MBeans), and a
+/// FIX acceptor for admin sessions (port C). Both interfaces route commands through
+/// `AdminCommandRouter`, which dispatches each `AdminCommand` to the correct target
+/// process via `AdminTransport`.
+///
+/// **Spring annotation confinement (T-0146).** This module is one of the two
+/// sanctioned exceptions to the "Spring lives in `market-app`" rule: it may use
+/// Spring **web and JMX** annotations (`@RestController`, `@*Mapping`,
+/// `@ManagedResource`, …) for the operator-facing surface, but no wiring
+/// annotations — `@Configuration` / `@Bean` / `@Component` stay in `market-app`'s
+/// `AdminConfiguration`, which constructs and registers every bean in this module.
 ///
 /// ## Key classes
 ///
 ///   - `AdminCommandRouter` - Routes each `AdminCommand` to the correct
 ///       `AdminTransport` target. Enforces the two-step kill-switch protocol
 ///       (BLOCK_TARGET before KILL_SWITCH) and fans out `QUERY_SYSTEM_HEALTH`.
-///   - `AdminRestController` - Spring `@RestController` for all `/admin/**`
-///       HTTP endpoints. The only class in this module with Spring annotations.
+///   - `AdminRestController` - Spring `@RestController` for the core `/admin/**`
+///       HTTP endpoints; sibling controllers (`AdminConfigRestController`,
+///       `AdminInstrumentRestController`, `AdminMembershipRestController`) and the
+///       JMX `@ManagedResource` MBeans complete the operator surface.
 ///   - `AdminCommandLogger` - Structured audit log writer capturing operator identity
 ///       (FIX CompID or REST username plus source IP) for every command and response.
 ///   - `AdminCommandRateLimiter` - Token-bucket rate limiter per connection; kill-switch

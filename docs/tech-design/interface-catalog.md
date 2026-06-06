@@ -17,7 +17,7 @@
 | `AnonymizationStrategy` | market-api | market-rfq | Controls dealer identity visibility during the RFQ lifecycle |
 | `PreTradeValidator` | market-session | market-session | Business-rule pre-trade checks applied before command encoding |
 | `ReferencePriceStore` | market-session | market-session | Persistence interface for last-trade reference prices across restarts |
-| `MarketConfigLoader` | market-app | market-app | Loads `MarketProperties` from YAML or JDBC at startup |
+| `MarketConfigLoader` | market-app | market-app | Loads the per-subsystem `*Properties` records (T-0145) from YAML or JDBC at startup |
 | `TimeSeriesSink` | market-marketdata | market-sink-questdb, market-sink-timescaledb, market-sink-influxdb | Writes market data points to a time-series database |
 
 ## 2. Interface Definitions
@@ -257,7 +257,7 @@
 
 | Method | Parameters | Returns | Throws | Description |
 |--------|-----------|---------|--------|-------------|
-| `load` | (none) | `MarketProperties` | none | Loads all `market.*` configuration. Source selected by `market.config.source` (YAML or JDBC). |
+| `load` | (none) | per-subsystem `*Properties` records | none | Loads all `market.*` configuration (T-0145 split). Source selected by `market.config.source` (YAML or JDBC). |
 
 #### Contract Rules
 

@@ -46,7 +46,7 @@ Startup follows a strict dependency order. Each step gates on the previous one c
 ```
 Phase 1 — Infrastructure
   1. Spring ApplicationContext initializes
-  2. MarketConfigLoader loads MarketProperties (YAML or JDBC)
+  2. Spring binds the per-subsystem *Properties records (T-0145; YAML or JDBC)
   3. MarketConfigValidator validates all constraints (fail-fast)
   4. Agrona CountersManager allocated (off-heap metadata + values buffers)
   5. Log4j2 async appender started (T10)
