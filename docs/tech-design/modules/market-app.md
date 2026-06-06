@@ -1,6 +1,6 @@
 # market-app Module Design
 
-> Java design for the `market-app` module -- the Spring Boot entry point, dependency injection wiring, configuration loading, and lifecycle management. Contains no business logic. All Spring annotations (`@Configuration`, `@Bean`, `@Component`, `@Scheduled`, `@ConditionalOnProperty`, `@Profile`) are confined to this module. Domain modules (`market-session`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`) remain annotation-free.
+> Java design for the `market-app` module -- the Spring Boot entry point, dependency injection wiring, configuration loading, and lifecycle management. Contains no business logic. Spring **wiring** annotations (`@Configuration`, `@Bean`, `@Component`, `@Scheduled`, `@ConditionalOnProperty`, `@Profile`, `@ConfigurationProperties`) are confined to this module; `market-admin` additionally holds the operator-facing `@RestController`/JMX `@Managed*` surface (wired from here), and `market-orchestrator` is a standalone Spring Boot app (ADR 026). Domain modules (`market-session`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`, `market-eod`, `market-transport`, `market-refdata`) contain zero Spring imports.
 
 **Package:** `com.soliscode.market.app`
 

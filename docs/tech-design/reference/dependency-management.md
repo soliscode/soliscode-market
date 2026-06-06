@@ -25,9 +25,9 @@
 | AssertJ | latest | All (test) | Assertions | Apache 2.0 |
 | Mockito | latest | All (test) | Mocking | MIT |
 | JMH | latest | market-matching (test) | Throughput and latency benchmarks for matching engine | GPL v2 + CE |
-| Micrometer Core | (via Actuator) | market-app | `CompositeMeterRegistry` auto-configured by Actuator; registry implementations provided by optional `market-metrics-*` modules | Apache 2.0 |
-| `micrometer-registry-prometheus` | latest | market-metrics-prometheus (optional) | Prometheus metrics export; loaded only when on classpath | Apache 2.0 |
-| `micrometer-registry-statsd` | latest | market-metrics-statsd (optional) | StatsD metrics export; loaded only when on classpath | Apache 2.0 |
+| Micrometer Core | (via Actuator) | market-app | `CompositeMeterRegistry` auto-configured by Actuator; dedicated `market-metrics-*` registry modules are **planned, not yet built** (see build-and-test.md §2) | Apache 2.0 |
+| `micrometer-registry-prometheus` | latest | *(planned `market-metrics-prometheus` — module not yet built)* | Prometheus metrics export; currently served via Spring Boot Actuator in market-app | Apache 2.0 |
+| `micrometer-registry-statsd` | latest | *(planned `market-metrics-statsd` — module not yet built)* | StatsD metrics export | Apache 2.0 |
 | Spring JDBC (`spring-boot-starter-data-jdbc`) | 3.x | market-app | `JdbcTemplate` in `JdbcMarketConfigLoader`; only active when `market.config.source: JDBC` | Apache 2.0 |
 | Flyway (`flyway-core`) | latest | market-app | Idempotent migrations for `market_config_properties`, `market_instruments`, `market_sessions`, `market_session_instruments` | Apache 2.0 |
 | PostgreSQL driver | latest | market-app (runtime) | Target database for JDBC config source in production | BSD 2-Clause |

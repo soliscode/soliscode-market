@@ -35,8 +35,14 @@
 ///
 /// ## Design constraints
 ///
-///   - All Spring annotations (`@Configuration`, `@Bean`, `@Component`,
-///       `@Scheduled`, `@ConditionalOnProperty`) are confined to this module.
+///   - Spring **wiring** annotations (`@Configuration`, `@Bean`, `@Component`,
+///       `@Scheduled`, `@ConditionalOnProperty`, `@ConfigurationProperties`) are
+///       confined to this module. Two sanctioned exceptions hold Spring
+///       annotations of other kinds (T-0146): `market-admin`'s operator-facing
+///       surface (`@RestController` / `@*Mapping` / JMX `@Managed*` — its beans
+///       are still wired here, in `AdminConfiguration`) and the standalone
+///       `market-orchestrator` Spring Boot application (ADR 026). All
+///       business-logic modules contain zero Spring imports.
 ///   - No business logic: validation, matching, and FIX translation reside in domain modules.
 ///   - Profile safety: invalid profile combinations fail fast at startup via
 ///       `MarketConfigValidator`.

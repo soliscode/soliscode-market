@@ -10,7 +10,7 @@
 |-------|--------|---------------|
 | `MarketApplication` | `market-app` | `@SpringBootApplication` entry point; sets active Spring profile from `market.topology` |
 
-All Spring annotations are confined to `market-app`. Domain modules (`market-session`, `market-matching`, etc.) are annotation-free.
+Spring annotations are confined to the application/composition modules: `market-app` (all DI wiring), `market-admin`'s operator-facing REST/JMX surface (its beans are wired by `market-app`), and the standalone `market-orchestrator` app (ADR 026). Business-logic modules (`market-session`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`, `market-eod`, `market-transport`, `market-refdata`, `market-api`) contain zero Spring imports.
 
 ```java
 @SpringBootApplication
