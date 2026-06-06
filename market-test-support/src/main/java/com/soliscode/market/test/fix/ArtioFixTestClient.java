@@ -212,6 +212,47 @@ public final class ArtioFixTestClient implements SessionHandler {
         // that as the logon-arrival time for the latency tap.
         logonArrivalTimeNs = System.nanoTime();
         logonLatch.countDown();
+
+        // T-0155: prove the venue's session layer OWNS this session before
+        // returning. Between FIX logon completion and the venue library
+        // acquiring the session there is a window (observed up to ~120 ms
+        // under fork load) in which inbound business messages are
+        // unrecoverably dropped — the venue engines run without an inbound
+        // archive (ADR-032 defers Aeron Archive to T-0123), so nothing can
+        // replay them. The venue only answers a TestRequest after
+        // acquisition, so a Heartbeat echo proves the gap is closed. The
+        // probe itself can fall into the gap, hence the resend loop.
+        awaitSessionReady(Duration.ofSeconds(10));
+    }
+
+    /// Sends TestRequest probes until the venue echoes one back as a
+    /// Heartbeat (proof the session-layer library has acquired the
+    /// session and business messages will be delivered), or the timeout
+    /// elapses.
+    ///
+    /// @param timeout maximum total wait
+    private void awaitSessionReady(final Duration timeout) {
+        final long deadlineNs = System.nanoTime() + timeout.toNanos();
+        int attempt = 0;
+        while (System.nanoTime() < deadlineNs) {
+            final String probeId = "ready-" + senderCompId + "-" + (++attempt);
+            try {
+                sendTestRequest(probeId);
+            } catch (RuntimeException e) {
+                // Backpressure on the probe — retry on the next loop.
+            }
+            final long resendDeadlineNs = Math.min(
+                    deadlineNs, System.nanoTime() + 250_000_000L);
+            while (System.nanoTime() < resendDeadlineNs) {
+                if (testRequestArrivalTimesNs.containsKey(probeId)) {
+                    return;
+                }
+                LockSupport.parkNanos(1_000_000L);
+            }
+        }
+        throw new IllegalStateException(
+                "Venue did not acknowledge session readiness (TestRequest echo) within "
+                        + timeout + " for " + senderCompId);
     }
 
     /// Logs out, disconnects, and shuts down the poll thread + library.
