@@ -51,6 +51,9 @@ import com.soliscode.market.api.EntryPolicy;
 /// @param stopMaxOrders max stop-list orders (default 2,000)
 /// @param bookChangedPoolSize BookChanged buffer pool size (default 256)
 /// @param bookChangedMaxDepth BookChanged buffer max depth (default 10)
+/// @param engineResultPoolSize pre-allocated per-engine result-event pool
+///        (default 1,024); growth past it is allocation on the matching
+///        thread and is surfaced via WARN (T-0142)
 /// @param iceberg iceberg order settings; null = `SAME_PRIORITY` default
 /// @param peg peg order settings (Feature 025); null disables peg orders
 /// @param auction auction settings (Feature 035); defaults to STRICT with
@@ -75,6 +78,7 @@ public record MatchingProperties(
         Integer stopMaxOrders,
         Integer bookChangedPoolSize,
         Integer bookChangedMaxDepth,
+        Integer engineResultPoolSize,
         @Nullable IcebergConfig iceberg,
         @Nullable Peg peg,
         Auction auction
@@ -126,6 +130,9 @@ public record MatchingProperties(
         if (bookChangedMaxDepth == null) {
             bookChangedMaxDepth = 10;
         }
+        if (engineResultPoolSize == null) {
+            engineResultPoolSize = 1_024;
+        }
         if (auction == null) {
             auction = new Auction();
         }
@@ -147,7 +154,7 @@ public record MatchingProperties(
                 /* stopTriggerBatchSize */ 0,
                 8,
                 /* stopTriggerFanOutLimit */ 0,
-                200, 2_000, 256, 10,
+                200, 2_000, 256, 10, 1_024,
                 /* iceberg */ null, /* peg */ null,
                 new Auction());
     }

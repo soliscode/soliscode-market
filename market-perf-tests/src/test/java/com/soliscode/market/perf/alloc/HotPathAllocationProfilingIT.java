@@ -15,7 +15,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// T-0110 §6 hot-path allocation profiling. Asserts the matching-dispatch
 /// thread (Topology A) and the standby relay-drain thread (Topology B/C)
-/// allocate zero bytes per matching event after JIT warmup.
+/// allocate zero bytes per matching event after JIT warmup. T-0142 adds
+/// the order-lifecycle gate: a full NEW/FILL/REPLACE/CANCEL cycle through
+/// `OrderManager` + `ClobMatchingEngine` must also be allocation-free.
 ///
 /// Drives the JMH benchmarks `MatchingThreadHotPath` and
 /// `RelayDrainThreadHotPath` (both in `market-perf-tests/src/main/java`
@@ -62,6 +64,24 @@ public class HotPathAllocationProfilingIT {
             double allocPerOp = allocBytesPerOp(result);
             assertThat(allocPerOp)
                     .as("matchingThreadHotPath '%s' gc.alloc.rate.norm "
+                            + "(observed=%s B/op, budget=%s B/op)",
+                            result.getPrimaryResult().getLabel(),
+                            allocPerOp, ALLOC_BYTES_PER_OP_BUDGET)
+                    .isLessThan(ALLOC_BYTES_PER_OP_BUDGET);
+        }
+    }
+
+    @Test
+    void orderLifecycleAllocatesZeroBytesPerOp() throws Exception {
+        // T-0142: NEW → FILL → NEW → REPLACE → CANCEL through
+        // OrderManager + ClobMatchingEngine with pre-sized event pools.
+        Collection<RunResult> results =
+                runBenchmarks(OrderLifecycleAllocationBenchmark.class.getName());
+        assertThat(results).isNotEmpty();
+        for (RunResult result : results) {
+            double allocPerOp = allocBytesPerOp(result);
+            assertThat(allocPerOp)
+                    .as("orderLifecycle '%s' gc.alloc.rate.norm "
                             + "(observed=%s B/op, budget=%s B/op)",
                             result.getPrimaryResult().getLabel(),
                             allocPerOp, ALLOC_BYTES_PER_OP_BUDGET)
