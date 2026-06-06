@@ -34,6 +34,13 @@
         <maven.compiler.release>25</maven.compiler.release>
         <java.version>25</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- T-0154: empty default so `-Djacoco.skip=true` cleanly drops the
+             coverage agent — when prepare-agent is skipped it no longer sets
+             this property, and an undefined `@{jacoco.surefireArgLine}` in a
+             surefire argLine would otherwise break fork launch. The
+             prepare-agent execution overwrites this with the real agent
+             string on every coverage-enabled build. -->
+        <jacoco.surefireArgLine></jacoco.surefireArgLine>
 
         <!-- Dependency versions -->
         <spring.boot.version>3.5.13</spring.boot.version>

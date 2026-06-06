@@ -19,6 +19,9 @@
 
     <properties>
         <jacoco.check.skip>true</jacoco.check.skip>
+        <!-- T-0154: surefire fork JVMs for the suite; override with
+             -Dsystem.tests.fork.count=N on weaker machines or in CI. -->
+        <system.tests.fork.count>4</system.tests.fork.count>
     </properties>
 
     <dependencies>
@@ -89,14 +92,19 @@
                          first and did not substitute reliably under
                          surefire 3.5.0 + reuseForks=true. -->
                     <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED -Dsurefire.forkNumber=${surefire.forkNumber} -Dmarket.poll.idle.park=true -Dmarket.poll.idle.park.max.nanos=5000000 -Dmarket.artio.session.library-poll-idle-ms=1 -Dmarket.artio.market-data.library-poll-idle-ms=1 @{jacoco.surefireArgLine}</argLine>
-                    <!-- Run test classes across 2 parallel JVMs. `reuseForks=true`
+                    <!-- Run test classes across parallel JVMs. `reuseForks=true`
                          keeps each fork's JVM alive for its entire batch of classes
                          so Spring's test-context cache stays warm within the fork —
                          critical for TopologyA classes that share `topology-a` and
                          would otherwise pay full Spring boot per class.
                          `SharedPortAllocator` uses `ServerSocket(0)` per JVM, so
-                         port collisions across forks are not possible. -->
-                    <forkCount>2</forkCount>
+                         port collisions across forks are not possible.
+
+                         T-0154: default raised 2 → 4 (verified 2026-06-06 on the
+                         12-core reference machine: 11:48 wall vs ~18-20 min at 2
+                         forks, identical results and flake profile). Override per
+                         machine/CI with `-Dsystem.tests.fork.count=N`. -->
+                    <forkCount>${system.tests.fork.count}</forkCount>
                     <reuseForks>true</reuseForks>
                     <!-- T-0053: alphabetical runOrder clusters same-bucket
                          TopologyC classes together so the shared-bundle in
