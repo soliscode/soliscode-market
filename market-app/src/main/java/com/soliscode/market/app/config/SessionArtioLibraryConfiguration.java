@@ -241,7 +241,7 @@ public class SessionArtioLibraryConfiguration {
         final FixLibrary[] libRef = new FixLibrary[1];
         SessionExistsHandler existsHandler = (lib, sessionId, localCompId, localSubId, localLocId,
                                               remoteCompId, remoteSubId, remoteLocId,
-                                              usernamePassword, logonReceivedSequenceNumber) -> {
+                                              logonReceivedSequenceNumber, logonSequenceIndex) -> {
             LOG.info("Session-layer Artio[{}] session exists at engine: id={} {}->{}",
                     roleTag, sessionId, localCompId, remoteCompId);
             // T-0129 slice 4c1 — displacement detection. When a re-logon
@@ -258,10 +258,24 @@ public class SessionArtioLibraryConfiguration {
             }
             FixLibrary current = libRef[0];
             if (current != null) {
+                // T-0155: replay from the logon that triggered this
+                // notification (Artio's canonical acceptor pattern). With
+                // NO_MESSAGE_REPLAY, any business message the engine received
+                // between FIX logon completion and this library acquiring the
+                // session was silently skipped — under load (notably right
+                // after process boot, when the TCP logon races the
+                // library-engine handshake) a participant's first order
+                // vanished with no reject and no log. Replaying from
+                // (logonReceivedSequenceNumber, logonSequenceIndex) redelivers
+                // exactly the current connection epoch's gap messages and
+                // nothing earlier. Engine and library are co-located in this
+                // process (in-process Aeron IPC), so a library bounce without
+                // process death — the one scenario where this could redeliver
+                // already-processed messages — cannot occur.
                 current.requestSession(
                         sessionId,
-                        FixLibrary.NO_MESSAGE_REPLAY,
-                        FixLibrary.NO_MESSAGE_REPLAY,
+                        logonReceivedSequenceNumber,
+                        logonSequenceIndex,
                         5_000L);
             }
         };
