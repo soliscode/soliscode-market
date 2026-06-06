@@ -449,6 +449,18 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         String senderCompId = ck.localCompId();
         String targetCompId = ck.remoteCompId();
 
+        // T-0129 slice 4c1 / T-0155 — displacement detection (moved here
+        // from the SessionExistsHandler, which no longer bridges acquisition
+        // under SOLE_LIBRARY mode). A re-logon for a composite key that
+        // already has a DIFFERENT live session means the old connection is
+        // being displaced: mark it so its impending onDisconnect skips
+        // cancel-on-disconnect (parity with QFJ ForceLogoutIoFilter).
+        Session existing = sessionFor(compositeKey);
+        if (existing != null && existing != session) {
+            markDisplacement(compositeKey);
+            LOG.info("Session displaced by re-logon: {}", compositeKey);
+        }
+
         SessionRegistry.SessionInfo info = sessionRegistry.get(senderCompId, targetCompId);
         if (info == null) {
             LOG.warn("Unknown participant on logon: {}", compositeKey);

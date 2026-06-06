@@ -7,7 +7,6 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
-import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -143,7 +142,7 @@ public class SessionArtioLibraryConfiguration {
             @Qualifier("artioDcEngine") final FixEngine engine,
             @Qualifier("artioOeSessionAcquireHandler") final SessionAcquireHandler acquireHandler,
             @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor) {
-        return connectLibrary("dc", engine, acquireHandler, acceptor,
+        return connectLibrary("dc", engine, acquireHandler,
                 DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID);
     }
 
@@ -170,7 +169,7 @@ public class SessionArtioLibraryConfiguration {
             @Qualifier("artioOeEngine") final FixEngine engine,
             @Qualifier("artioOeSessionAcquireHandler") final SessionAcquireHandler acquireHandler,
             @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor) {
-        return connectLibrary("oe", engine, acquireHandler, acceptor);
+        return connectLibrary("oe", engine, acquireHandler);
     }
 
     /// Background poll thread driving the OE library.
@@ -315,46 +314,33 @@ public class SessionArtioLibraryConfiguration {
     }
 
     private static FixLibrary connectLibrary(final String roleTag, final FixEngine engine,
-                                              final SessionAcquireHandler acquireHandler,
-                                              final @Nullable ArtioMarketAcceptor displacementSink) {
-        return connectLibrary(roleTag, engine, acquireHandler, displacementSink,
+                                              final SessionAcquireHandler acquireHandler) {
+        return connectLibrary(roleTag, engine, acquireHandler,
                 OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
     }
 
     private static FixLibrary connectLibrary(final String roleTag, final FixEngine engine,
                                               final SessionAcquireHandler acquireHandler,
-                                              final @Nullable ArtioMarketAcceptor displacementSink,
                                               final int inboundStreamId, final int outboundStreamId) {
         final FixLibrary[] libRef = new FixLibrary[1];
         SessionExistsHandler existsHandler = (lib, sessionId, localCompId, localSubId, localLocId,
                                               remoteCompId, remoteSubId, remoteLocId,
                                               logonReceivedSequenceNumber, logonSequenceIndex) -> {
+            // Displacement detection (T-0129 4c1) lives in
+            // ArtioMarketAcceptor.registerSession (T-0155), which fires on
+            // acquire and sees the same composite-key collision.
             LOG.info("Session-layer Artio[{}] session exists at engine: id={} {}->{}",
                     roleTag, sessionId, localCompId, remoteCompId);
-            // T-0129 slice 4c1 — displacement detection. When a re-logon
-            // arrives for a composite key that already has a live session
-            // in the acceptor's map, mark the existing one displaced so
-            // its impending onDisconnect skips cancel-on-disconnect (parity
-            // with QFJ ForceLogoutIoFilter behaviour).
-            if (displacementSink != null) {
-                String compositeKey = "FIX.4.4:" + localCompId + "->" + remoteCompId;
-                if (displacementSink.sessionFor(compositeKey) != null) {
-                    displacementSink.markDisplacement(compositeKey);
-                    LOG.info("Session-layer Artio[{}] marked displaced: {}", roleTag, compositeKey);
-                }
-            }
             FixLibrary current = libRef[0];
             if (current != null) {
-                // T-0155: NO_MESSAGE_REPLAY is the only viable option here.
-                // Messages the engine receives between FIX logon completion
-                // and library acquisition cannot be replayed because the
-                // engines run with logInboundMessages(false) (no Aeron
-                // Archive until T-0123 / ADR-032) — there is no record to
-                // replay from; a replay request is a silent no-op. The gap
-                // is instead PREVENTED structurally: engines launch with
-                // bindAtStartup(false) and only bind their acceptor port
-                // after this library is connected (see EngineBinder), so a
-                // client logon can never race the library-engine handshake.
+                // T-0155: NO_MESSAGE_REPLAY is the only viable option —
+                // the engines run without an inbound archive (ADR-032
+                // defers Aeron Archive to T-0123), so messages received
+                // between logon and library acquisition have no record to
+                // replay from. bindAtStartup(false) + EngineBinder close
+                // the boot-time variant of that window; the residual
+                // per-logon window (~100 ms under load) is a known product
+                // limitation until T-0123 — see #155 forensics.
                 current.requestSession(
                         sessionId,
                         FixLibrary.NO_MESSAGE_REPLAY,
