@@ -78,12 +78,14 @@ public class SessionArtioLibraryConfiguration {
     ///
     /// @param properties Artio properties tree
     /// @param authStrategy OE authentication strategy bean
+    /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
     /// @return launched FixEngine
     @Bean(destroyMethod = "close")
     public FixEngine artioOeEngine(final ArtioProperties properties,
                                     final OrderEntryProperties orderEntry,
                                     final OrderEntryAuthenticationStrategy authStrategy,
-                                    final @Autowired(required = false) MediaDriver mediaDriver) {
+                                    final @Autowired(required = false) MediaDriver mediaDriver,
+                                    final ArtioTempArtifacts tempArtifacts) {
         // Bind the OE engine to the embedded driver's aeronDirectory when present
         // (shared with the MD engine — multiple FixEngines may share a single Media
         // Driver per the F-038 setup pattern). Falls back to the configured value
@@ -100,7 +102,7 @@ public class SessionArtioLibraryConfiguration {
                 : properties.session().orderEntryPort();
         return launchEngine("oe", properties.engine().acceptorBindHost(),
                 oePort, aeronDir, authStrategy,
-                OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+                OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, tempArtifacts);
     }
 
     // -------------------------------------------------------------------
@@ -117,7 +119,8 @@ public class SessionArtioLibraryConfiguration {
     public FixEngine artioDcEngine(final ArtioProperties properties,
                                     final DropCopyProperties dropCopy,
                                     final OrderEntryAuthenticationStrategy authStrategy,
-                                    final @Autowired(required = false) MediaDriver mediaDriver) {
+                                    final @Autowired(required = false) MediaDriver mediaDriver,
+                                    final ArtioTempArtifacts tempArtifacts) {
         final String aeronDir = mediaDriver != null
                 ? mediaDriver.aeronDirectoryName()
                 : properties.aeronDirectory();
@@ -126,7 +129,7 @@ public class SessionArtioLibraryConfiguration {
                 : properties.session().dropCopyPort();
         return launchEngine("dc", properties.engine().acceptorBindHost(),
                 dcPort, aeronDir, authStrategy,
-                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID);
+                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts);
     }
 
     /// DC `FixLibrary` connected to the DC engine over `aeron:ipc`. Sessions
@@ -189,8 +192,9 @@ public class SessionArtioLibraryConfiguration {
     private static FixEngine launchEngine(final String roleTag, final String bindHost, final int port,
                                           final String aeronDirectory,
                                           final OrderEntryAuthenticationStrategy authStrategy,
-                                          final int inboundStreamId, final int outboundStreamId) {
-        final Path logDir = uniqueLogDir(roleTag);
+                                          final int inboundStreamId, final int outboundStreamId,
+                                          final ArtioTempArtifacts tempArtifacts) {
+        final Path logDir = tempArtifacts.register(uniqueLogDir(roleTag));
         logDir.toFile().mkdirs();
         // T-0129 slice 4c2c — per-engine monitoring file. Multiple Artio
         // engines in one JVM collide on the default `monitoring` filename
@@ -199,10 +203,10 @@ public class SessionArtioLibraryConfiguration {
         // MdSbeConfiguration.controlPlaneMonitoringFile). Without this
         // override, the second-launched engine silently fails to connect
         // its library — sessionExists fires but onSessionAcquired never does.
-        final String monitoringFile = new File(
+        final String monitoringFile = tempArtifacts.register(new File(
                 System.getProperty("java.io.tmpdir", "/tmp"),
                 "artio-engine-" + roleTag + "-" + UUID.randomUUID() + "-monitoring")
-                .getAbsolutePath();
+                .getAbsolutePath());
 
         EngineConfiguration cfg = new EngineConfiguration()
                 .libraryAeronChannel("aeron:ipc")

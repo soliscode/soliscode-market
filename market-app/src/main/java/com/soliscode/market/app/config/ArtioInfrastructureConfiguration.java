@@ -92,19 +92,32 @@ public class ArtioInfrastructureConfiguration {
     /// via the `required = false` semantics of optional dependencies; Artio
     /// connects to the external driver through its own Aeron context.
     ///
+    /// T-0155: registry of engine temp artifacts (UUID logFileDirs +
+    /// monitoring files), deleted on context close. Created before the
+    /// engine beans (they inject it), so Spring destroys it after the
+    /// engines have closed and unmapped their files.
+    ///
+    /// @return the artifact registry
+    @Bean(destroyMethod = "deleteAll")
+    public ArtioTempArtifacts artioTempArtifacts() {
+        return new ArtioTempArtifacts();
+    }
+
     /// @param properties the Artio configuration tree
     /// @param mediaDriver embedded driver bean, or `null` when external
+    /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
     /// @return the running FixEngine
     @Bean(destroyMethod = "close")
     public FixEngine artioFixEngine(
             final ArtioProperties properties,
             final MarketDataProperties marketDataProperties,
-            final ObjectProvider<MediaDriver> mediaDriver) {
+            final ObjectProvider<MediaDriver> mediaDriver,
+            final ArtioTempArtifacts tempArtifacts) {
         // Force the driver bean to materialise (when present) before we
         // launch the engine, so the Aeron IPC directory is ready.
         final MediaDriver driver = mediaDriver.getIfAvailable();
 
-        final Path logDir = defaultLogFileDir();
+        final Path logDir = tempArtifacts.register(defaultLogFileDir());
         logDir.toFile().mkdirs();
 
         // T-0131: Artio engines collide on the default `monitoring`
@@ -117,10 +130,10 @@ public class ArtioInfrastructureConfiguration {
         // that here so the MD engine doesn't fail with
         // `Failed to instantiate FixEngine: /T/fix-engine/monitoring`
         // under fork parallelism.
-        final String monitoringFile = new File(
+        final String monitoringFile = tempArtifacts.register(new File(
                 System.getProperty("java.io.tmpdir", "/tmp"),
                 "artio-engine-md-" + UUID.randomUUID() + "-monitoring")
-                .getAbsolutePath();
+                .getAbsolutePath());
 
         EngineConfiguration cfg = new EngineConfiguration()
                 .libraryAeronChannel("aeron:ipc")

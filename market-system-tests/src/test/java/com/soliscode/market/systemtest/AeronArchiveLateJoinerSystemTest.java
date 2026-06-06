@@ -1,6 +1,7 @@
 package com.soliscode.market.systemtest;
 
 import java.io.File;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -146,12 +147,25 @@ class AeronArchiveLateJoinerSystemTest {
     }
 
     @AfterAll
-    void teardown() {
+    void teardown() throws IOException {
         safeStop(orderEntryClient);
         safeStop(marketDataClient);
         if (relayContext   != null) { relayContext.close(); }
         if (primaryContext != null) { primaryContext.close(); }
         if (archivingMediaDriver != null) { archivingMediaDriver.close(); }
+        // T-0155: delete the per-run archive/aeron tree — before this it
+        // leaked ~50 MB per run into java.io.tmpdir forever.
+        if (baseDir != null) {
+            try (var walk = Files.walk(Path.of(baseDir))) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (IOException e) {
+                        // best-effort cleanup
+                    }
+                });
+            }
+        }
     }
 
     /// AC-T0010-1: snapshot received through relay reflects order placed

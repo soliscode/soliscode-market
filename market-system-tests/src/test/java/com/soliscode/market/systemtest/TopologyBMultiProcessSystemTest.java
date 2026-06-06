@@ -15,6 +15,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
@@ -54,6 +56,9 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// over Aeron IPC across the JVM boundary.
 @Tag("system")
 class TopologyBMultiProcessSystemTest {
+
+    private static final Logger LOG =
+            LoggerFactory.getLogger(TopologyBMultiProcessSystemTest.class);
 
     private static final Duration BOOT_TIMEOUT = Duration.ofSeconds(60);
     private static final Duration BOOT_POLL = Duration.ofMillis(200);
@@ -191,13 +196,36 @@ class TopologyBMultiProcessSystemTest {
             .price("100")
             .build());
 
-        FixView exec = fixClient.awaitExecReport(clOrdId, EXEC_TIMEOUT);
+        FixView exec;
+        try {
+            exec = fixClient.awaitExecReport(clOrdId, EXEC_TIMEOUT);
+        } catch (RuntimeException e) {
+            archiveChildLogs();
+            throw e;
+        }
         assertThat(exec).isNew();
     }
 
     // ---------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------
+
+    /// T-0155 diagnostics: on ER-timeout, snapshot the child-JVM logs to a
+    /// timestamped directory before teardown overwrites them on rerun.
+    private void archiveChildLogs() {
+        try {
+            Path dest = Path.of("/tmp/tbmp-fail-" + System.currentTimeMillis());
+            Files.createDirectories(dest);
+            try (var paths = Files.list(workDir)) {
+                for (Path f : paths.filter(Files::isRegularFile).toList()) {
+                    Files.copy(f, dest.resolve(f.getFileName()));
+                }
+            }
+            LOG.warn("TBMP failure logs archived to {}", dest);
+        } catch (IOException e) {
+            LOG.warn("TBMP failure-log archive failed: {}", e.toString());
+        }
+    }
 
     private static Path locateMarketAppBootJar() {
         String prop = System.getProperty("market.app.boot.jar");

@@ -463,6 +463,7 @@ public class MdSbeConfiguration {
     /// @param mediaDriver the venue's embedded media driver (required)
     /// @param artioProperties the Artio infrastructure tree (for bind host)
     /// @param mdSbeProperties the SBE configuration tree (for the port)
+    /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
     /// @return the engine
     @Bean(name = "mdSbeControlPlaneFixEngine", destroyMethod = "close")
     @ConditionalOnBean(MediaDriver.class)
@@ -471,8 +472,9 @@ public class MdSbeConfiguration {
     public FixEngine mdSbeControlPlaneFixEngine(
             final MediaDriver mediaDriver,
             final ArtioProperties artioProperties,
-            final MdSbeProperties mdSbeProperties) {
-        final Path logDir = controlPlaneLogDir();
+            final MdSbeProperties mdSbeProperties,
+            final ArtioTempArtifacts tempArtifacts) {
+        final Path logDir = tempArtifacts.register(controlPlaneLogDir());
         logDir.toFile().mkdirs();
         final int port = mdSbeProperties.controlPlane().fix().port();
         final EngineConfiguration cfg = new EngineConfiguration()
@@ -484,7 +486,7 @@ public class MdSbeConfiguration {
                 .lookupDefaultAcceptorfixDictionary(true)
                 .messageValidationStrategy(MessageValidationStrategy.none())
                 .printStartupWarnings(false)
-                .monitoringFile(controlPlaneMonitoringFile())
+                .monitoringFile(tempArtifacts.register(controlPlaneMonitoringFile()))
                 .inboundLibraryStream(CONTROL_PLANE_INBOUND_STREAM_ID)
                 .outboundLibraryStream(CONTROL_PLANE_OUTBOUND_STREAM_ID)
                 .bindTo(artioProperties.engine().acceptorBindHost(), port);
