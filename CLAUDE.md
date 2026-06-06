@@ -161,6 +161,10 @@ mvn clean
 mvn test
 mvn test -Dtest=ClassName            # single test class
 mvn test -Dtest=ClassName#methodName # single test method
+
+# System tests (install reactor first: mvn -DskipTests -Djacoco.check.skip=true install)
+mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.skip=true       # fast iteration (~12 min, no coverage agent)
+mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.check.skip=true # full pre-merge run (coverage on)
 ```
 
 ## Static-Analysis Gates — Definition of Done

@@ -19,6 +19,24 @@ All commands run from `market/`:
 | `mvn test -Dtest=ClobMatchingEngineTest#priceTimePriority` | Run a single test method |
 | `java -jar market-matching/target/benchmarks.jar -f 1 -wi 5 -i 10` | Run JMH benchmarks (after `mvn package`) |
 
+### System-test invocations (T-0154)
+
+The full suite (~120 classes, 484 tests) requires an installed reactor first
+(`mvn -DskipTests -Djacoco.check.skip=true install`). Two invocations exist —
+pick by purpose:
+
+| Mode | Command | When |
+|------|---------|------|
+| **Fast iteration** (~12 min) | `mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.skip=true` | While iterating on a task. Drops the jacoco agent entirely (`-Djacoco.check.skip=true` alone only skips the coverage *check* — the agent still instruments all ~120 Spring boots). |
+| **Full / pre-merge** | `mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.check.skip=true` | Final verification before closing a task; produces coverage data. |
+
+The suite runs across **4 forked JVMs** by default (verified equal results vs
+2 forks at ~40% less wall-clock on the 12-core reference machine). Override on
+weaker machines or in CI with `-Dsystem.tests.fork.count=N`. Known chronic
+flakes are tracked in T-0155; `rerunFailingTestsCount=2` retries them
+automatically — a run is green iff the final summary shows `Failures: 0,
+Errors: 0` (Flakes are reported separately).
+
 ## 2. Module Graph
 
 > Regenerated from the root `pom.xml` `<modules>` list and each module's real
