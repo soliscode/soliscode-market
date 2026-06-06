@@ -571,6 +571,17 @@ public final class OrderManager {
         }
     }
 
+    /// Merges the engine's result events into `results`, updating aggressor
+    /// and passive `OrderState`s along the way.
+    ///
+    /// T-0147 ownership contract: engine result entries live in a
+    /// reset-in-place pool that the **next** `submit` overwrites, so every
+    /// event added to `results` here is first **copied** into an
+    /// `OrderManager`-pooled entry. Everything `process()` (and the AON
+    /// re-evaluation pass) returns is therefore owned by this class and
+    /// stable until the next `process()` call — engine entries never escape
+    /// this method. Multi-submit passes (AON re-evaluation submits once per
+    /// fillable order) depend on this.
     private void mergeAndUpdateState(final OrderState state, final ClobMatchingEngine engine,
                                      final int engineEventCount, final List<MatchingEvent> results) {
         boolean aggressorReleased = false;
@@ -582,7 +593,7 @@ public final class OrderManager {
                     == state.orderId()) {
                 if (aggressorReleased) {
                     // State already released by an earlier terminal event in this batch.
-                    results.add(event);
+                    results.add(copyToPool(event));
                     continue;
                 }
                 // Update the aggressor's state from engine events
@@ -639,8 +650,16 @@ public final class OrderManager {
                     }
                 }
             }
-            results.add(event);
+            results.add(copyToPool(event));
         }
+    }
+
+    /// Detaches an engine result event by copying it into an
+    /// `OrderManager`-pooled entry (T-0147; see `mergeAndUpdateState` doc).
+    private MatchingEvent copyToPool(final MatchingEvent engineEvent) {
+        ClobMatchingEngine.MutableMatchingEventImpl copy = claimEvent();
+        copy.copyFrom(engineEvent);
+        return copy;
     }
 
     /// -------------------------------------------------------------------------

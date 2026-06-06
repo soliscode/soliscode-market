@@ -1143,5 +1143,25 @@ public final class ClobMatchingEngine implements MatchingEngine {
             eventSeqNo = 0; receiptTimestampNs = 0; executionTimestampNs = 0;
             clOrdId = ""; fillId = 0;
         }
+
+        /// Copies every field from `src` into this entry (T-0147 — used by
+        /// `OrderManager.mergeAndUpdateState` to detach result events from
+        /// the engine's reset-per-submit pool).
+        ///
+        /// @param src the event to copy
+        void copyFrom(final MatchingEvent src) {
+            eventType            = src.eventType();
+            orderId              = src.orderId();
+            execType             = src.execType();
+            fillPrice            = src.fillPrice();
+            fillQuantity         = src.fillQuantity();
+            leavesQuantity       = src.leavesQuantity();
+            cumulativeQuantity   = src.cumulativeQuantity();
+            eventSeqNo           = src.eventSeqNo();
+            receiptTimestampNs   = src.receiptTimestampNs();
+            executionTimestampNs = src.executionTimestampNs();
+            clOrdId              = src.clOrdId();
+            fillId               = src.fillId();
+        }
     }
 }

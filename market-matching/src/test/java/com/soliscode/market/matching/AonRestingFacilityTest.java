@@ -247,6 +247,61 @@ class AonRestingFacilityTest {
 
     // ---- helpers ----
 
+    /// T-0147 regression — two resting AONs become fillable from ONE contra
+    /// top-up. Events from the first AON's engine submission must still carry
+    /// the first AON's orderId/quantities when the caller reads them after the
+    /// whole re-evaluation pass (pre-T-0147, the second submission's
+    /// reset-in-place engine pool overwrote them).
+    @Test
+    void multiAonReEvaluation_eventsFromEarlierSubmissionsStayIntact() {
+        // 50 lots resting — not enough for either AON
+        orderManager.process(MatchingCommandFixtures.limitSell(10L, 10000L, 50L), engine);
+        // AON BUY #1: 100 lots — parks
+        orderManager.process(aonBuy(1L, 10000L, 100L, 0), engine);
+        // AON BUY #2: 80 lots — parks (FIFO behind #1)
+        orderManager.process(aonBuy(2L, 10000L, 80L, 0), engine);
+        assertThat(orderManager.aonRestingCount()).isEqualTo(2);
+
+        // Top up contra with 200 lots: both AONs are now fillable
+        // (#1 sweeps 100, #2 sweeps 80 — two separate engine submissions).
+        List<MatchingEvent> events = new ArrayList<>();
+        events.addAll(orderManager.process(
+                MatchingCommandFixtures.limitSell(11L, 10000L, 200L), engine));
+        orderManager.reEvaluateAonFacility(syntheticCommand, engine, events);
+
+        assertThat(orderManager.aonRestingCount()).isEqualTo(0);
+        assertThat(orderManager.getState(1L)).isNull();
+        assertThat(orderManager.getState(2L)).isNull();
+
+        // Events are only read HERE, after the full pass — exactly how
+        // InstrumentProcessor routes aonResults in production.
+        long aon1FillQty = events.stream()
+                .filter(e -> e.orderId() == 1L
+                        && (e.execType() == ExecType.FILL.wireValue()
+                                || e.execType() == ExecType.PARTIAL_FILL.wireValue()))
+                .mapToLong(MatchingEvent::fillQuantity)
+                .sum();
+        long aon2FillQty = events.stream()
+                .filter(e -> e.orderId() == 2L
+                        && (e.execType() == ExecType.FILL.wireValue()
+                                || e.execType() == ExecType.PARTIAL_FILL.wireValue()))
+                .mapToLong(MatchingEvent::fillQuantity)
+                .sum();
+        assertThat(aon1FillQty)
+                .as("AON #1 aggressor fills read after the pass")
+                .isEqualTo(100L);
+        assertThat(aon2FillQty)
+                .as("AON #2 aggressor fills read after the pass")
+                .isEqualTo(80L);
+
+        // No event may carry an orderId outside the participating set —
+        // a stale/reset engine entry would surface as orderId 0.
+        assertThat(events)
+                .allSatisfy(e -> assertThat(e.orderId())
+                        .as("event orderId (0 = overwritten/reset entry)")
+                        .isIn(1L, 2L, 10L, 11L));
+    }
+
     private static MutableMatchingCommand aonBuy(final long orderId, final long price, final long qty, final int tif) {
         return MatchingCommandFixtures.limitBuy(orderId, price, qty)
                 .timeInForce(tif)
