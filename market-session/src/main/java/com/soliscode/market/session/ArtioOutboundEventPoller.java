@@ -201,24 +201,11 @@ public final class ArtioOutboundEventPoller implements Runnable {
         if (session != null) {
             ExecutionReportEncoder enc = execReportBuilder.build(event, ctx, 0);
             if (enc != null) {
-                // T-0135: Artio's `Session.trySend(Encoder)` mutates a SHARED
-                // `FixMessageEncoder` field on its `GatewayPublication`, and
-                // the underlying `ExclusivePublication` is documented as
-                // single-thread-only. Multiple threads (this poller, the
-                // FixLibrary poll thread doing inbound reject ERs, plus the
-                // RFQ and drop-copy threads) hit the same `Session`,
-                // corrupting the encoder's `limit` mid-write and producing
-                // `IndexOutOfBoundsException` from `FixMessageEncoder.putBody`
-                // / `putMetaData`. Synchronise on the `Session` so each
-                // `trySend` is a single atomic encode+claim+commit. This is
-                // the cheap fix; the right fix is to drive all `trySend`s
-                // from one thread (see T-0135 in BOARD).
-                synchronized (session) {
-                    long pos = session.trySend(enc);
-                    if (pos < 0L) {
-                        LOG.warn("Artio backpressure on outbound ER rc={} session={}",
-                                pos, session.compositeKey());
-                    }
+                // T-0152: all sends serialize through SessionOutboundWriter.
+                long pos = SessionOutboundWriter.send(session, enc);
+                if (pos < 0L) {
+                    LOG.warn("Artio backpressure on outbound ER rc={} session={}",
+                            pos, session.compositeKey());
                 }
             }
             // T-0041 — after the per-order ER=4 is on the wire, record the

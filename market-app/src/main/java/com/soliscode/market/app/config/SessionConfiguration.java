@@ -70,6 +70,7 @@ import com.soliscode.market.session.RejectCodePreset;
 import com.soliscode.market.session.SessionAdminCommandHandler;
 import com.soliscode.market.session.SessionDispatcher;
 import com.soliscode.market.session.SessionEventLogWatermark;
+import com.soliscode.market.session.SessionOutboundWriter;
 import com.soliscode.market.session.SessionRateLimitContextFactory;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.SessionTradingStateCache;
@@ -626,7 +627,8 @@ public class SessionConfiguration {
                     if (session == null) {
                         return false;
                     }
-                    return session.trySend(encoder) >= 0L;
+                    // T-0152: all sends serialize through SessionOutboundWriter.
+                    return SessionOutboundWriter.send(session, encoder) >= 0L;
                 });
     }
 

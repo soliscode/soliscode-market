@@ -969,11 +969,8 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             enc.text(text);
         }
         enc.transactTime(currentUtcTimestamp().getBytes(StandardCharsets.US_ASCII));
-        // T-0135: serialise concurrent `trySend` against the same Session.
-        final long pos;
-        synchronized (session) {
-            pos = session.trySend(enc);
-        }
+        // T-0152: all sends serialize through SessionOutboundWriter.
+        final long pos = SessionOutboundWriter.send(session, enc);
         if (pos < 0L) {
             LOG.warn("Backpressure sending OrderMassCancelReport rc={} session={}",
                     pos, session.compositeKey());
@@ -1077,11 +1074,8 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
                 return;
             }
             var encoder = execReportBuilder.buildOrderStatus(ctx, massStatusReqId);
-            // T-0135: serialise concurrent `trySend` against the same Session.
-            final long pos;
-            synchronized (session) {
-                pos = session.trySend(encoder);
-            }
+            // T-0152: all sends serialize through SessionOutboundWriter.
+            final long pos = SessionOutboundWriter.send(session, encoder);
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on MassStatus ER rc={} session={}", pos, session.compositeKey());
             }
@@ -1193,12 +1187,8 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             // assert the tag is present, so the prior `> 0` guard wrongly
             // omitted it for generic rejects.
             er.ordRejReason(ordRejReason);
-            // T-0135: serialise concurrent `trySend` against the same Session
-            // (see ArtioOutboundEventPoller#route for the rationale).
-            final long pos;
-            synchronized (session) {
-                pos = session.trySend(er);
-            }
+            // T-0152: all sends serialize through SessionOutboundWriter.
+            final long pos = SessionOutboundWriter.send(session, er);
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on reject ER rc={} session={}",
                         pos, session.compositeKey());
@@ -1229,11 +1219,8 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             if (reason != null && !reason.isEmpty()) {
                 ocr.text(reason);
             }
-            // T-0135: serialise concurrent `trySend` against the same Session.
-            final long pos;
-            synchronized (session) {
-                pos = session.trySend(ocr);
-            }
+            // T-0152: all sends serialize through SessionOutboundWriter.
+            final long pos = SessionOutboundWriter.send(session, ocr);
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on cancel reject rc={} session={}",
                         pos, session.compositeKey());
@@ -1363,11 +1350,8 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         enc.refMsgType(refMsgType);
         enc.businessRejectReason(3);
         enc.text(reason);
-        // T-0135: serialise concurrent `trySend` against the same Session.
-        final long pos;
-        synchronized (session) {
-            pos = session.trySend(enc);
-        }
+        // T-0152: all sends serialize through SessionOutboundWriter.
+        final long pos = SessionOutboundWriter.send(session, enc);
         if (pos < 0L) {
             LOG.warn("Backpressure sending BusinessMessageReject rc={} session={}",
                     pos, session.compositeKey());

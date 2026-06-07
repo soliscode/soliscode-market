@@ -153,18 +153,19 @@ class SessionDispatcherTest {
     /// (never a silent partial broadcast).
     @Test
     void should_returnFalse_when_broadcastPartiallyFails() {
-        FakeTransport shard0 = new FakeTransport();
-        FakeTransport shard1 = new FakeTransport();
-        shard1.setShouldReturnFull(true);
+        FakeTransport healthyShard = new FakeTransport();
+        FakeTransport fullShard = new FakeTransport();
+        fullShard.setShouldReturnFull(true);
         @SuppressWarnings("unchecked")
-        Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[]{shard0, shard1};
-        SessionDispatcher dispatcher = new SessionDispatcher(shards, new int[]{0, 1});
+        Transport<MatchingCommand, MatchingEvent>[] twoShards =
+                new Transport[]{healthyShard, fullShard};
+        SessionDispatcher partialDispatcher = new SessionDispatcher(twoShards, new int[]{0, 1});
 
-        boolean ok = dispatcher.dispatch(new StubMatchingCommand(
+        boolean ok = partialDispatcher.dispatch(new StubMatchingCommand(
                 CommandType.CANCEL_ALL.wireValue(), 0, 7, 0));
 
         assertThat(ok).as("partial broadcast failure surfaces as false").isFalse();
-        assertThat(shard0.sent()).as("healthy shard still received the broadcast").hasSize(1);
-        assertThat(shard1.sent()).isEmpty();
+        assertThat(healthyShard.sent()).as("healthy shard still received the broadcast").hasSize(1);
+        assertThat(fullShard.sent()).isEmpty();
     }
 }
