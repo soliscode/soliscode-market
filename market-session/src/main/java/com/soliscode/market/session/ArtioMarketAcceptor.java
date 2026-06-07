@@ -13,7 +13,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 
 import org.agrona.DirectBuffer;
 import org.jspecify.annotations.Nullable;
@@ -231,9 +230,10 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     /// callback). Drained by [#onDisconnect].
     private final Set<String> displacedSessions = ConcurrentHashMap.newKeySet();
 
-    /// Monotonic order-id counter for translator dispatch. In slice 4 this
-    /// is swapped for the venue-wide `OrderIdAllocator`.
-    private final AtomicLong orderIdCounter = new AtomicLong(1);
+    /// T-0149 / ADR-022 — lower-48-bit counter source: the venue-wide
+    /// OrderIdAllocator when persistence is enabled (restart-unique by
+    /// construction), else a process-local fallback (Topology A).
+    private final OrderIdSource orderIdSource;
 
     /// Optional handler for inbound `SecurityStatusRequest (35=e)`.
     /// Wired post-construction; slice 4 binds the Artio sibling.
@@ -286,6 +286,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             final ArtioFixTranslator artioFixTranslatorArg,
             final ArtioExecutionReportBuilder execReportBuilderArg,
             final PendingCancelAllRegistry pendingCancelAllRegistryArg,
+            final @Nullable OrderIdAllocator orderIdAllocatorArg,
             final MarketFeatureSet featureSetArg,
             final Map<String, Transport<MatchingCommand, MatchingEvent>> perSessionTransportsArg,
             final Transport<MatchingCommand, MatchingEvent> defaultTransportArg,
@@ -307,6 +308,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         this.artioFixTranslator = artioFixTranslatorArg;
         this.execReportBuilder = execReportBuilderArg;
         this.pendingCancelAllRegistry = pendingCancelAllRegistryArg;
+        this.orderIdSource = new OrderIdSource(orderIdAllocatorArg);
         this.featureSet = featureSetArg;
         this.perSessionTransports = perSessionTransportsArg;
         this.defaultTransport = defaultTransportArg;
@@ -335,17 +337,13 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         LOG.info("Recovery complete — accepting new logons");
     }
 
-    /// Advances the orderId counter so newly-issued orderIds cannot
-    /// collide with recovered ones. After a process restart both the
-    /// `intSessionId` and this counter otherwise reset to their initial
-    /// values, so the first post-restart order would reuse a recovered
-    /// order's `(intSessionId << 48) | counter` orderId — corrupting the
-    /// book and order-context store (T-0056 recovery). The recovery hook
-    /// calls this with `OrderContextStore.maxOrderIdCounter() + 1`.
+    /// LEGACY fallback reseed (T-0149): only meaningful when persistence is
+    /// disabled (no OrderIdAllocator). With the allocator wired, restart
+    /// uniqueness comes from the ADR-022 watermark file and this is a no-op.
     ///
-    /// @param minNextCounter the smallest counter value safe to issue next
+    /// @param minNextCounter minimum next counter value for the fallback
     public void seedOrderIdCounter(final long minNextCounter) {
-        orderIdCounter.updateAndGet(current -> Math.max(current, minNextCounter));
+        orderIdSource.seed(minNextCounter);
         LOG.info("orderId counter seeded to >= {} after recovery", minNextCounter);
     }
 
@@ -775,7 +773,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
                 // `(int)(orderId >>> 48)`. Without the encoding the poller
                 // sees sessionId=0 and the ER never routes back to the
                 // originating session.
-                long counter = orderIdCounter.getAndIncrement();
+                long counter = orderIdSource.next();
                 long orderId = ((long) intSessionId << 48) | (counter & 0x0000_FFFF_FFFF_FFFFL);
                 MatchingCommand cmd = artioFixTranslator.translateNewOrder(
                         buffer, offset, length, intSessionId, orderId, firmId,

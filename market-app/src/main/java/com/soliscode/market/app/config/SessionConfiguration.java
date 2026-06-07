@@ -517,7 +517,8 @@ public class SessionConfiguration {
             final ConcurrentHashMap<String, Integer> dealerIdMap,
             final SessionStoreProperties sessionStore,
             final ScheduledExecutorService massCancelTimeoutExecutor,
-            final @Autowired(required = false) ParticipantIdAllocator participantIdAllocator) {
+            final @Autowired(required = false) ParticipantIdAllocator participantIdAllocator,
+            final @Autowired(required = false) OrderIdAllocator orderIdAllocator) {
         // Topology A: single shared transport. Per-session map kept as empty
         // placeholder; ArtioMarketAcceptor's dispatchMatching ignores it
         // and routes through sessionDispatcher directly (slice-4b cleanup
@@ -549,6 +550,9 @@ public class SessionConfiguration {
                 artioFixTranslator,
                 artioExecutionReportBuilder,
                 pendingCancelAllRegistry,
+                // T-0149 / ADR-022: restart-unique order-id counters when
+                // persistence is enabled; null only in Topology A.
+                orderIdAllocator,
                 featureSet,
                 perSessionTransports,
                 matchingTransport,
