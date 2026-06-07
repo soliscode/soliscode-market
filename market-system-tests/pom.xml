@@ -25,6 +25,15 @@
     </properties>
 
     <dependencies>
+        <!-- T-0158: JUnit 5 suite engine for the ForkGroup*Suite fork-affinity
+             partition (see forkgroups package). Version managed by the JUnit
+             BOM via spring-boot-dependencies. -->
+        <dependency>
+            <groupId>org.junit.platform</groupId>
+            <artifactId>junit-platform-suite</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <dependency>
             <groupId>com.soliscode</groupId>
             <artifactId>market-app</artifactId>
@@ -104,6 +113,16 @@
                          12-core reference machine: 11:48 wall vs ~18-20 min at 2
                          forks, identical results and flake profile). Override per
                          machine/CI with `-Dsystem.tests.fork.count=N`. -->
+                    <!-- T-0158: run ONLY the four fork-group suites — each
+                         lands in its own fork, giving config-affine context
+                         reuse (every Spring config boots once per run).
+                         Single-class invocation (-Dtest=Foo) overrides the
+                         includes and still works. ForkGroupMembershipTest
+                         (inside group 4) fails if any *SystemTest class is
+                         missing from the partition. -->
+                    <includes>
+                        <include>**/ForkGroup*Suite.java</include>
+                    </includes>
                     <forkCount>${system.tests.fork.count}</forkCount>
                     <reuseForks>true</reuseForks>
                     <!-- T-0053: alphabetical runOrder clusters same-bucket
