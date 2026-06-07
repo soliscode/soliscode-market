@@ -323,6 +323,37 @@ public final class ArtioFixTestClient implements SessionHandler {
         }
     }
 
+    /// T-0157 interim mitigation — business-path liveness canary. Sends a
+    /// NewOrderSingle for a deliberately unknown symbol and awaits its
+    /// reject ExecutionReport. This exercises the full inbound business
+    /// path (engine → library → acceptor → translator → pre-trade →
+    /// inline reject ER → client), which is exactly what dies in the
+    /// #157 shared-bundle wedge — session-level heartbeats keep flowing
+    /// during a wedge, so a TestRequest echo cannot detect it. Costs one
+    /// round-trip (~ms) when healthy.
+    ///
+    /// @param timeout how long to wait for the reject before declaring
+    ///                the business path dead
+    /// @return true if the reject ER arrived (path healthy)
+    public boolean probeBusinessPath(final Duration timeout) {
+        final String id = "canary-" + senderCompId + "-" + System.nanoTime();
+        try {
+            send(com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(id)
+                    .symbol("ZZCANARY")
+                    .side('1')
+                    .orderType('2')
+                    .quantity("1")
+                    .price("1")
+                    .build(), id);
+            awaitExecReport(id, timeout);
+            return true;
+        } catch (RuntimeException e) {
+            LOG.warn("Business-path canary failed for {}: {}", senderCompId, e.toString());
+            return false;
+        }
+    }
+
     /// Sends a FIX `TestRequest (35=1)` with the given `testReqId`.
     /// Captures the send timestamp for [#testRequestSendTimeNs] / the
     /// matching heartbeat-arrival tap.

@@ -414,6 +414,20 @@ public abstract class TopologyCRelaySystemTest {
         // the primary's session-layer Artio engine; the MD client
         // targets the relay's MD Artio engine. Both use stream IDs
         // pinned to OE=13/14 (the engine-side defaults are MD=1/2).
+        // T-0157 interim mitigation: the shared session can die mid-fork
+        // with heartbeats still flowing (the moving-wedge failure mode).
+        // Canary the business path on every lease; on failure rebuild the
+        // OE client instead of letting every subsequent class in this fork
+        // inherit a dead session (52-flake blast radius observed 2026-06-06).
+        if (cachedArtioOrderEntryClient != null
+                && !cachedArtioOrderEntryClient.probeBusinessPath(java.time.Duration.ofSeconds(3))) {
+            try {
+                cachedArtioOrderEntryClient.stop();
+            } catch (Exception ignore) {
+                // rebuild path — the engine behind it may already be gone
+            }
+            cachedArtioOrderEntryClient = null;
+        }
         if (cachedArtioOrderEntryClient == null) {
             cachedArtioOrderEntryClient = PooledArtioClientSupport.startOeClient(
                     "localhost", SharedPorts.OE_PORT, "ARTIOCPOOLOE", "CMARKET",
