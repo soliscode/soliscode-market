@@ -129,6 +129,8 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     @SuppressWarnings("UnusedVariable")
     private final InstrumentService instrumentService;
     private final OrderContextStore orderContextStore;
+    /// T-0150 — rollback + client reject on failed matching dispatch.
+    private final MatchingDispatchFailureHandler dispatchFailureHandler;
         private final SessionDispatcher sessionDispatcher;
         private final Transport<RfqCommand, RfqEvent> rfqTransport;
         private final @Nullable DropCopyDispatcher dropCopyDispatcher;
@@ -292,6 +294,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         this.sessionRegistry = sessionRegistryArg;
         this.instrumentService = instrumentServiceArg;
         this.orderContextStore = orderContextStoreArg;
+        this.dispatchFailureHandler = new MatchingDispatchFailureHandler(this.orderContextStore);
         this.sessionDispatcher = sessionDispatcherArg;
         this.rfqTransport = rfqTransportArg;
         this.dropCopyDispatcher = dropCopyDispatcherArg;
@@ -757,33 +760,33 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
                         buffer, offset, length, intSessionId, orderId, firmId,
                         participantCompId, /* restingOrderCount */ 0,
                         rateLimitCtx, rejectCallback);
-                dispatchMatching(cmd);
+                dispatchMatching(cmd, rejectCallback);
             } else if (messageType == MSG_TYPE_ORDER_CANCEL_REQUEST) {
                 MatchingCommand cmd = artioFixTranslator.translateCancel(
                         buffer, offset, length, intSessionId, rejectCallback);
-                dispatchMatching(cmd);
+                dispatchMatching(cmd, rejectCallback);
             } else if (messageType == MSG_TYPE_ORDER_CANCEL_REPLACE) {
                 MatchingCommand cmd = artioFixTranslator.translateCancelReplace(
                         buffer, offset, length, intSessionId, firmId,
                         participantCompId, /* restingOrderCount */ 0,
                         rateLimitCtx, rejectCallback);
-                dispatchMatching(cmd);
+                dispatchMatching(cmd, rejectCallback);
             } else if (messageType == MSG_TYPE_QUOTE_REQUEST) {
                 RfqCommand cmd = artioFixTranslator.translateQuoteRequest(
                         buffer, offset, length, intSessionId, firmId, participantCompId, rejectCallback);
-                dispatchRfq(cmd);
+                dispatchRfq(cmd, session, "R");
             } else if (messageType == MSG_TYPE_QUOTE) {
                 RfqCommand cmd = artioFixTranslator.translateQuote(
                         buffer, offset, length, intSessionId, rejectCallback);
-                dispatchRfq(cmd);
+                dispatchRfq(cmd, session, "S");
             } else if (messageType == MSG_TYPE_QUOTE_CANCEL) {
                 RfqCommand cmd = artioFixTranslator.translateQuoteCancel(
                         buffer, offset, length, intSessionId, rejectCallback);
-                dispatchRfq(cmd);
+                dispatchRfq(cmd, session, "Z");
             } else if (messageType == MSG_TYPE_QUOTE_RESPONSE) {
                 RfqCommand cmd = artioFixTranslator.translateQuoteResponse(
                         buffer, offset, length, intSessionId, rejectCallback);
-                dispatchRfq(cmd);
+                dispatchRfq(cmd, session, "AJ");
             } else if (messageType == MSG_TYPE_SECURITY_STATUS_REQ) {
                 handleSecurityStatusRequest(buffer, offset, length, compositeKey);
             } else if (messageType == MSG_TYPE_ORDER_MASS_CANCEL) {
@@ -802,9 +805,20 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
 
     // --- private helpers ---
 
-    private void dispatchMatching(final @Nullable MatchingCommand cmd) {
+    private boolean dispatchMatching(final @Nullable MatchingCommand cmd) {
+        return dispatchMatching(cmd, null);
+    }
+
+    /// T-0150 — dispatch with backpressure semantics: on a full shard
+    /// queue the failure handler rolls back session-side state and sends
+    /// the client-visible reject (ER ExecType=8 for orders,
+    /// OrderCancelReject for cancel/replace). Never a silent drop.
+    ///
+    /// @return true if every target shard accepted the command
+    private boolean dispatchMatching(final @Nullable MatchingCommand cmd,
+            final ArtioFixTranslator.@Nullable RejectionCallback rejectCallback) {
         if (cmd == null) {
-            return;
+            return true;
         }
         // T-0131 — stamp the venue-monotonic participantId before dispatch
         // so the matching layer's `sessionOrders` index uses the same key
@@ -823,8 +837,10 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         // Per-session transports are a Topology B/C optimisation deferred to
         // T-0131 — sessionDispatcher's shard mapping is the live routing path.
         if (!sessionDispatcher.dispatch(cmd)) {
-            LOG.warn("MatchingCommand dispatch dropped (queue full)");
+            dispatchFailureHandler.onDispatchFailure(cmd, rejectCallback);
+            return false;
         }
+        return true;
     }
 
     /// T-0129 slice 4c1 — Dispatches an `OrderMassCancelRequest (35=q)`
@@ -908,10 +924,20 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     /// Dispatches a Cancel command for each `(instrumentId, orderId)`
     /// entry in `matched`.
     private void dispatchMassCancels(final int intSessionId, final List<long[]> matched) {
+        int failed = 0;
         for (long[] entry : matched) {
             MatchingCommand cancelCmd = artioFixTranslator.buildCancel(
                     intSessionId, (int) entry[0], entry[1]);
-            dispatchMatching(cancelCmd);
+            if (!dispatchMatching(cancelCmd)) {
+                failed++;
+            }
+        }
+        if (failed > 0) {
+            // T-0150: never silent. The affected orders remain live; under
+            // CONFIRMED semantics the registered pending entry completes
+            // via its timeout fallback (the failed orders never confirm).
+            LOG.error("Mass-cancel dispatch FAILED for {} of {} orders (queue full), sessionId={}",
+                    failed, matched.size(), intSessionId);
         }
     }
 
@@ -1081,12 +1107,18 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         }
     }
 
-    private void dispatchRfq(final @Nullable RfqCommand cmd) {
+    private void dispatchRfq(final @Nullable RfqCommand cmd,
+            final Session session, final String msgTypeStr) {
         if (cmd == null) {
             return;
         }
         if (!rfqTransport.send(cmd)) {
-            LOG.warn("RFQ command dropped (queue full)");
+            // T-0150: deterministic client-visible outcome — 35=j
+            // BusinessMessageReject referencing the inbound MsgType.
+            LOG.error("RFQ dispatch FAILED (queue full): msgType={} sessionId={}",
+                    msgTypeStr, cmd.sessionId());
+            sendBusinessMessageReject(session, msgTypeStr,
+                    MatchingDispatchFailureHandler.VENUE_BUSY_TEXT);
         }
     }
 

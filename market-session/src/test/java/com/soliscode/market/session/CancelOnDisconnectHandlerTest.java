@@ -179,4 +179,31 @@ class CancelOnDisconnectHandlerTest {
 
         assertThat(dispatchedCommands).isEmpty();
     }
+
+    /// T-0150 — a CancelAll whose dispatch fails (queue full) must NOT
+    /// register the pending gate: no CANCELLED confirmations will ever
+    /// arrive, so registration would block the participant's reconnection.
+    @Test
+    void should_skipPendingRegistration_when_dispatchFails() {
+        SessionDispatcherTest.FakeTransport fullShard = new SessionDispatcherTest.FakeTransport();
+        fullShard.setShouldReturnFull(true);
+        @SuppressWarnings("unchecked")
+        Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[]{fullShard};
+        SessionDispatcher fullDispatcher = new SessionDispatcher(shards, new int[]{0, 0});
+        CancelOnDisconnectHandler.CancelAllCommandFactory factory =
+                sessionId -> new SessionDispatcherTest.StubMatchingCommand(
+                        CommandType.CANCEL_ALL.wireValue(), 0, sessionId, 0);
+        CancelOnDisconnectHandler fullHandler = new CancelOnDisconnectHandler(
+                sessionRegistry, orderContextStore, fullDispatcher,
+                pendingCancelAllRegistry, factory);
+
+        registerSession(true);
+        addOpenOrder(1L, 1);
+
+        fullHandler.onDisconnect(1, "CLIENT1", "MARKET");
+
+        assertThat(pendingCancelAllRegistry.contains("CLIENT1", "MARKET"))
+                .as("pending gate must not be registered for an undispatched CancelAll")
+                .isFalse();
+    }
 }

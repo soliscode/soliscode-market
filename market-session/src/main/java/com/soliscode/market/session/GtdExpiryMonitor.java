@@ -147,7 +147,14 @@ public final class GtdExpiryMonitor implements Runnable {
         try {
             MatchingCommand cancelCmd = cancelCommandFactory.buildCancel(
                     entry.sessionId(), entry.instrumentId(), entry.orderId());
-            sessionDispatcher.dispatch(cancelCmd);
+            if (!sessionDispatcher.dispatch(cancelCmd)) {
+                // T-0150: re-queue so the next sweep retries instead of the
+                // order silently never expiring.
+                log.error("GTD expiry dispatch FAILED (queue full): orderId={} — requeued",
+                        entry.orderId());
+                expiryQueue.add(entry);
+                return;
+            }
             log.info("GTD expiry dispatched: orderId={} sessionId={}",
                     entry.orderId(), entry.sessionId());
         } catch (Exception e) {
