@@ -92,6 +92,30 @@ public final class PendingCancelAllRegistry {
         }
     }
 
+    /// T-0148 / ADR-020 — decrements the pending entry whose key targets
+    /// the given participant CompID, regardless of the integer sessionId
+    /// it was registered under. After a session-layer restart, CANCELLED
+    /// events for recovered orders carry the PRE-restart sessionId
+    /// encoded in their orderId, so [#decrementBySessionId] cannot find
+    /// the entry registered under the live id; the participant CompID is
+    /// stable across restarts.
+    ///
+    /// @param participantCompId the participant's FIX CompID (the
+    ///        registration's targetCompId)
+    public void decrementByParticipant(final String participantCompId) {
+        String suffix = ":" + participantCompId;
+        for (String key : pendingByCompId.keySet()) {
+            if (key.endsWith(suffix)) {
+                AtomicInteger count = pendingByCompId.get(key);
+                if (count != null && count.decrementAndGet() <= 0) {
+                    pendingByCompId.remove(key);
+                    keyBySessionId.entrySet().removeIf(e -> e.getValue().equals(key));
+                }
+                return;
+            }
+        }
+    }
+
     /// Returns `true` if the given sessionId has a pending CancelAll.
     ///
     /// @param sessionId the integer session identifier

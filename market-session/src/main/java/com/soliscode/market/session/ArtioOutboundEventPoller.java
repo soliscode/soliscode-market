@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import java.util.Map;
+import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -67,6 +68,11 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// `CONFIRMED` mass-cancel semantics. The acceptor emits the deferred
     /// 35=r once a mass-cancel's confirmations are complete.
     private final ArtioMarketAcceptor massCancelConfirmationSink;
+    /// T-0148 / ADR-020 — restart-stable fallback: participant CompID ->
+    /// live Session, consulted when the orderId-encoded sessionId
+    /// resolves to no live session (recovered orders after a session-
+    /// layer restart carry the pre-restart id).
+    private final Function<String, @Nullable Session> sessionByParticipant;
 
     private volatile boolean running = true;
     private volatile boolean paused;
@@ -96,7 +102,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
             final @Nullable ExposureReleaseHandler exposureReleaseHandlerArg,
             final @Nullable PositionFillHandler positionFillHandlerArg,
             final @Nullable SessionTradingStateCache sessionTradingStateCacheArg,
-            final ArtioMarketAcceptor massCancelConfirmationSinkArg) {
+            final ArtioMarketAcceptor massCancelConfirmationSinkArg,
+            final Function<String, @Nullable Session> sessionByParticipantArg) {
         this.sharedTransport = sharedTransportArg;
         this.orderContextStore = orderContextStoreArg;
         this.execReportBuilder = execReportBuilderArg;
@@ -107,6 +114,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
         this.positionFillHandler = positionFillHandlerArg;
         this.sessionTradingStateCache = sessionTradingStateCacheArg;
         this.massCancelConfirmationSink = massCancelConfirmationSinkArg;
+        this.sessionByParticipant = sessionByParticipantArg;
     }
 
     /// Starts the background poll thread.
@@ -198,6 +206,31 @@ public final class ArtioOutboundEventPoller implements Runnable {
             return;
         }
 
+        // T-0148 / ADR-020 fallback: the orderId-encoded sessionId is
+        // stale after a session-layer restart. Two failure shapes:
+        //   - the stale id resolves to NO live session (drop), or
+        //   - it COLLIDES with a different participant's live session
+        //     that received the recycled id post-restart (misroute).
+        // The owning participant's CompID is restart-stable; verify
+        // identity and re-resolve through it when the id lookup is
+        // missing or owned by someone else.
+        String owner = ctx.senderCompID();
+        if (owner != null
+                && (session == null
+                    || !owner.equals(session.compositeKey().remoteCompId()))) {
+            Session byCompId = sessionByParticipant.apply(owner);
+            if (byCompId != null) {
+                LOG.info("ADR-020 fallback route: orderId={} staleSessionId={} -> compId={}",
+                        event.orderId(), sessionId, owner);
+            } else if (session != null) {
+                LOG.warn("ADR-020: orderId={} staleSessionId={} owned by '{}' but id maps to "
+                        + "'{}' and owner is offline — not delivering to the wrong session",
+                        event.orderId(), sessionId, owner,
+                        session.compositeKey().remoteCompId());
+            }
+            session = byCompId;
+        }
+
         if (session != null) {
             ExecutionReportEncoder enc = execReportBuilder.build(event, ctx, 0);
             if (enc != null) {
@@ -218,7 +251,14 @@ public final class ArtioOutboundEventPoller implements Runnable {
         } else if (event.execType() == ExecType.CANCELLED.wireValue()) {
             // Session disconnected; if this is a CancelAll-driven cancel,
             // clear the pending gate so the participant can reconnect.
-            pendingCancelAllRegistry.decrementBySessionId(sessionId);
+            // T-0148: prefer the restart-stable participant CompID — for
+            // recovered orders the encoded sessionId predates the gate's
+            // registration and would never match.
+            if (ctx.senderCompID() != null) {
+                pendingCancelAllRegistry.decrementByParticipant(ctx.senderCompID());
+            } else {
+                pendingCancelAllRegistry.decrementBySessionId(sessionId);
+            }
         }
 
         fireDownstream(event);

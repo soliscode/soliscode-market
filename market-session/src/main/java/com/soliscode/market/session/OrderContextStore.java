@@ -244,6 +244,51 @@ public final class OrderContextStore {
     ///
     /// @param sessionId the integer session identifier
     /// @return number of active orders for the session
+    /// T-0148 / ADR-020 — participant-aware open-order matching. After a
+    /// session-layer restart, recovered contexts carry the PRE-restart
+    /// integer sessionId while the reconnected participant holds a new
+    /// one, so sessionId-keyed scans miss recovered orders. These
+    /// variants match a context when EITHER its sessionId equals the
+    /// live id OR its stored participant CompID equals the
+    /// participant's (stable across restarts) — each context matches at
+    /// most once.
+    ///
+    /// @param sessionId the live integer session id
+    /// @param participantCompId the participant's FIX CompID; null to
+    ///        match by sessionId only
+    /// @return the count of open orders
+    public int countNonTerminal(final int sessionId, final @Nullable String participantCompId) {
+        int count = 0;
+        for (MutableOrderContext ctx : byOrderId.values()) {
+            if (ctx.leavesQty() > 0 && matchesParticipant(ctx, sessionId, participantCompId)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /// Streams open-order contexts for the live sessionId OR the
+    /// participant CompID (ADR-020 recovered-order coverage, T-0148).
+    ///
+    /// @param sessionId the live integer session id
+    /// @param participantCompId the participant's FIX CompID; null to
+    ///        match by sessionId only
+    /// @param consumer invoked once per matching open-order context
+    public void enumerateOpenOrders(final int sessionId, final @Nullable String participantCompId,
+            final Consumer<MutableOrderContext> consumer) {
+        for (MutableOrderContext ctx : byOrderId.values()) {
+            if (ctx.leavesQty() > 0 && matchesParticipant(ctx, sessionId, participantCompId)) {
+                consumer.accept(ctx);
+            }
+        }
+    }
+
+    private static boolean matchesParticipant(final MutableOrderContext ctx,
+            final int sessionId, final @Nullable String participantCompId) {
+        return ctx.sessionId() == sessionId
+                || (participantCompId != null && participantCompId.equals(ctx.senderCompID()));
+    }
+
     public int countNonTerminal(final int sessionId) {
         int count = 0;
         for (MutableOrderContext ctx : byOrderId.values()) {

@@ -710,7 +710,9 @@ public class SessionConfiguration {
                 exposureReleaseHandler,
                 positionFillHandler,
                 sessionTradingStateCache,
-                acceptor);
+                acceptor,
+                // T-0148 / ADR-020: restart-stable routing fallback.
+                acceptor::sessionForParticipant);
     }
 
     /// Creates the test reset service for integration test isolation.

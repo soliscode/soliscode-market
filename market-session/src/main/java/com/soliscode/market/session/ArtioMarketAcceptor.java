@@ -218,6 +218,11 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
 
     /// Reverse map for RFQ + admin lookups.
     private final ConcurrentHashMap<Integer, Session> sessionByIntId = new ConcurrentHashMap<>();
+    /// T-0148 / ADR-020 — participant CompID -> live Session. The CompID is
+    /// stable across session-layer restarts (the integer sessionId is not),
+    /// so the outbound poller falls back to this map when an event's
+    /// encoded sessionId resolves to no live session.
+    private final ConcurrentHashMap<String, Session> sessionByParticipantCompId = new ConcurrentHashMap<>();
 
     /// Composite keys whose next [#onDisconnect] should skip cancel-on-disconnect
     /// because the session is being displaced by a new authenticated logon
@@ -425,6 +430,16 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     ///
     /// @param compositeKey string projection (`"FIX.4.4:SENDER->TARGET"`)
     /// @return the live Session or `null`
+    /// T-0148 / ADR-020 — resolves the live session for a participant
+    /// CompID (stable across session-layer restarts). Used by the
+    /// outbound poller's stale-sessionId routing fallback.
+    ///
+    /// @param participantCompId the participant's FIX CompID
+    /// @return the live session, or null if not connected
+    public @Nullable Session sessionForParticipant(final String participantCompId) {
+        return sessionByParticipantCompId.get(participantCompId);
+    }
+
     public @Nullable Session sessionFor(final String compositeKey) {
         return sessionByCompositeKey.get(compositeKey);
     }
@@ -463,6 +478,8 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             markDisplacement(compositeKey);
             LOG.info("Session displaced by re-logon: {}", compositeKey);
         }
+        // T-0148 / ADR-020: maintain the restart-stable participant lookup.
+        sessionByParticipantCompId.put(targetCompId, session);
 
         SessionRegistry.SessionInfo info = sessionRegistry.get(senderCompId, targetCompId);
         if (info == null) {
@@ -645,6 +662,10 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         if (dealerId != null) {
             sessionByIntId.remove(dealerId);
         }
+
+        // T-0148: drop the participant lookup only if it still points at
+        // THIS session — a displacement re-logon has already replaced it.
+        sessionByParticipantCompId.remove(ck.remoteCompId(), session);
 
         LOG.info("Session disconnected: {} reason={}", compositeKey, reason);
         return Action.CONTINUE;
@@ -879,7 +900,10 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         if (scope == '7') {
             // CancelAll — every open order owned by this session.
             symbol = null;
-            orderContextStore.enumerateOpenOrders(intSessionId, ctx ->
+            // T-0148 / ADR-020: include recovered orders (pre-restart
+            // sessionId) via the participant's restart-stable CompID.
+            orderContextStore.enumerateOpenOrders(intSessionId,
+                    session.compositeKey().remoteCompId(), ctx ->
                     matched.add(new long[] { ctx.instrumentId(), ctx.orderId() }));
         } else if (scope == '1') {
             // CancelOrdersForASecurity — restrict by symbol/instrumentId.
