@@ -74,7 +74,7 @@ Phase 4 — Session Layer
   20. GtdExpiryMonitor started (T11, conditional)
   21. RFQ engine started: RfqCommandConsumer (T12) + RfqTimer (T13), conditional
   22. DropCopyConsumerThread started (T18, conditional — only if DROP_COPY sessions configured)
-  23. MarketAcceptor opens FIX acceptor port (T1 threads created on Logon)
+  23. ArtioMarketAcceptor opens FIX acceptor port (T1 threads created on Logon)
   24. MarketDataAcceptor opens MD port (T2 threads created on subscribe)
   25. Drop copy acceptor opens port C (T18 drain loop begins; DC session T1 threads created on Logon)
 ```
@@ -145,9 +145,9 @@ Every piece of mutable state is owned by exactly one thread. No shared mutable s
 | Agrona counter slots | One writer thread per slot | Single-writer, multi-reader (volatile) | None (volatile protocol) |
 | `SequenceNumberStore` | `sequencer-{shard}` (T4) | Single-writer | None |
 | Chronicle Queue appender | `sequencer-{shard}` (T4) | Single-writer (per appender) | None |
-| `PendingCancelAll` registry | `session-oe-{N}` (T1) writes, `MarketAcceptor` reads | `ConcurrentHashMap` | CAS-based |
+| `PendingCancelAll` registry | `session-oe-{N}` (T1) writes, `ArtioMarketAcceptor` reads | `ConcurrentHashMap` | CAS-based |
 | `MarketStateManager` | `TradingScheduler` writes, `session-oe-{N}` reads | `AtomicBoolean` | Volatile |
-| `sessionId` counter | `MarketAcceptor` | `AtomicInteger.getAndIncrement()` | CAS |
+| `sessionId` counter | `ArtioMarketAcceptor` | `AtomicInteger.getAndIncrement()` | CAS |
 | `DropCopySessionState` (per DC subscriber) | `drop-copy-consumer` (T18) — drain loop reads; session thread (T1) — `offer()` writes to the embedded `MpscArrayQueue` | Producer: session thread; consumer: T18 | None (MPSC protocol) |
 
 **Tombstone:** `SubscriptionRegistry` (formerly owned by T6) — promoted to §3.1 shared state in F-038; see §3.1 rows `SubscriptionRegistry.snapshot` and `SubscriberSnapshot.stateHolder.state`. The registry is no longer single-owner: session threads (T1/T2) are concurrent writers under a single-writer guard, and T6 reads via volatile reference.
@@ -160,8 +160,8 @@ The system is designed with zero shared mutable state between hot-path threads. 
 |-------------|---------|---------|-----------|-----------|
 | Agrona counter values buffer | Each matching thread writes its own slots | MetricsReporter (T9) | Volatile-safe single-writer protocol | No (reader is background) |
 | `MarketStateManager` (`AtomicBoolean`) | `TradingScheduler` | Session threads (T1) | `AtomicBoolean` volatile read | Pre-trade only |
-| `sessionId` counter (`AtomicInteger`) | `MarketAcceptor` | N/A (write-only) | CAS | Only at Logon |
-| `PendingCancelAll` registry | Session threads (T1) | `MarketAcceptor` on Logon | `ConcurrentHashMap` | Only at Logon/disconnect |
+| `sessionId` counter (`AtomicInteger`) | `ArtioMarketAcceptor` | N/A (write-only) | CAS | Only at Logon |
+| `PendingCancelAll` registry | Session threads (T1) | `ArtioMarketAcceptor` on Logon | `ConcurrentHashMap` | Only at Logon/disconnect |
 | `LeaseManager.isHeld()` | Lease heartbeat (T14) | Matching threads (T5) | Cached volatile boolean | Read-only on hot path |
 | `DropCopyDispatcher.firmIndex` (`ConcurrentHashMap<Integer, CopyOnWriteArrayList<DropCopySessionState>>`) | QFJ acceptor thread (mutates list on Logon/Logout) | Session threads (T1) iterate via `CopyOnWriteArrayList` snapshot for fan-out | `ConcurrentHashMap` + `CopyOnWriteArrayList` | Only at Logon/disconnect |
 | `DropCopyDispatcher.allSessions` (`CopyOnWriteArrayList<DropCopySessionState>`) | QFJ acceptor thread (add/remove on Logon/Logout) | `drop-copy-consumer` (T18) iterates for drain loop | `CopyOnWriteArrayList` | Only at Logon/disconnect |
@@ -342,7 +342,7 @@ Each active drop copy `DropCopySessionState` holds one bounded queue that shuttl
 | **Sizing rationale** | Default 4096 matches the order-entry outbound queue capacity. At 10,000 fills/second the queue fills in ~410 ms under a completely stalled `drop-copy-consumer`. In practice the consumer calls `Session.sendToTarget()` which is non-blocking (enqueues to QFJ's internal writer); the queue should rarely exceed single-digit occupancy. |
 | **Metric** | `drop_copy_queue_full_total` (per DC session), `drop_copy_delivered_total` (per firm) |
 
-**Queue lifecycle:** The `MpscArrayQueue` is allocated when `MarketAcceptor.onLogon()` creates a `DropCopySessionState` for a new DC connection. It is discarded (GC-eligible) when `MarketAcceptor.onLogout()` removes the `DropCopySessionState` from `DropCopyDispatcher.allSessions`. No pool is used for DC messages because they are produced at most once per fill pair (well below the hot-path allocation budget).
+**Queue lifecycle:** The `MpscArrayQueue` is allocated when `ArtioMarketAcceptor.onLogon()` creates a `DropCopySessionState` for a new DC connection. It is discarded (GC-eligible) when `ArtioMarketAcceptor.onLogout()` removes the `DropCopySessionState` from `DropCopyDispatcher.allSessions`. No pool is used for DC messages because they are produced at most once per fill pair (well below the hot-path allocation budget).
 
 ### 4.9 F-038 FIX MD Frame Queue (matching dispatch → IoThread writer)
 

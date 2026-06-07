@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.jspecify.annotations.Nullable;
 
-/// Per-`SessionHandler` registry of in-flight mass-cancel requests
+/// Registry of in-flight mass-cancel requests (one entry per request)
 /// awaiting per-order `ExecType=4` confirmations under `CONFIRMED`
 /// semantics (T-0041).
 ///
