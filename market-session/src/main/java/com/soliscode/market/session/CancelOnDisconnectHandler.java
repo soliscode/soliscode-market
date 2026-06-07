@@ -85,7 +85,11 @@ public final class CancelOnDisconnectHandler {
             return;
         }
 
-        int pendingCount = orderContextStore.countNonTerminal(sessionId);
+        // T-0148 / ADR-020: count by live sessionId OR the participant's
+        // restart-stable CompID — recovered contexts carry the pre-restart
+        // sessionId and would otherwise be missed (CoD would early-return
+        // and leave recovered orders live).
+        int pendingCount = orderContextStore.countNonTerminal(sessionId, targetCompId);
         if (pendingCount == 0) {
             // No open orders — nothing to cancel
             return;

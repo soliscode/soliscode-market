@@ -124,6 +124,85 @@ class TopologyCGtcPersistenceSystemTest {
         }
     }
 
+    /// T-0148 / ADR-020 regression — same flow as
+    /// [#should_preserveGtcOwnership_acrossProcessRestart_byOriginalCompId],
+    /// but the restarted venue logs on a DECOY participant first so the
+    /// reconnecting owner receives a DIFFERENT intSessionId than the one
+    /// encoded in the recovered order's orderId. The CANCELLED
+    /// ExecutionReport must still reach the owner — via the outbound
+    /// poller's participant-CompID fallback (before T-0148 the event
+    /// routed to the stale id and was dropped, or hit the decoy).
+    @Test
+    void should_routeRecoveredOrderEvents_when_intSessionIdDiffersAfterRestart() throws Exception {
+        Path dir = Files.createTempDirectory("gc-gtc-adr020-");
+        String commandLogPath = dir + "/commands";
+        String eventLogPath = dir + "/events";
+        String snapshotPath = dir + "/snapshots";
+        String gtcClOrdId = UUID.randomUUID().toString().substring(0, 8);
+
+        int oePort1 = findFreePort();
+        ConfigurableApplicationContext ctx1 = startContext(
+                oePort1, findFreePort(), commandLogPath, eventLogPath, snapshotPath);
+        ArtioFixTestClient client1 = null;
+        try {
+            ctx1.getBean(MarketStateManager.class).open();
+            client1 = startClient(oePort1, ctx1.getBean(MediaDriver.class));
+            client1.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(gtcClOrdId).symbol("AAPL").side('1')
+                    .orderType('2').quantity("10").price("1")
+                    .timeInForce('1')
+                    .build(), gtcClOrdId);
+            assertThat(execType(client1.awaitExecReport(gtcClOrdId, TIMEOUT))).isEqualTo('0');
+        } finally {
+            if (client1 != null) {
+                client1.stop();
+            }
+            ctx1.close();
+        }
+
+        LockSupport.parkNanos(500_000_000L);
+
+        int oePort2 = findFreePort();
+        ConfigurableApplicationContext ctx2 = startContext(
+                oePort2, findFreePort(), commandLogPath, eventLogPath, snapshotPath);
+        ArtioFixTestClient decoy = null;
+        ArtioFixTestClient owner = null;
+        try {
+            ctx2.getBean(MarketStateManager.class).open();
+            MediaDriver driver = ctx2.getBean(MediaDriver.class);
+
+            // Decoy consumes the first post-restart intSessionId, so the
+            // owner's id differs from the recovered order's encoded id.
+            decoy = new ArtioFixTestClient(
+                    "localhost", oePort2, "ARTIORCCLIENT2", ACCEPTOR_COMP_ID,
+                    ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                    driver.aeronDirectoryName());
+            decoy.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+            decoy.start();
+
+            owner = startClient(oePort2, driver);
+            String cancelClOrdId = UUID.randomUUID().toString().substring(0, 8);
+            owner.send(ArtioOrderCancelRequestBuilder.create()
+                    .origClOrdId(gtcClOrdId).clOrdId(cancelClOrdId)
+                    .symbol("AAPL").side('1').build(), cancelClOrdId);
+
+            FixView canceled = owner.awaitExecReportWithType(cancelClOrdId, '4', TIMEOUT);
+            assertThat(execType(canceled))
+                    .as("CANCELLED for a recovered order must reach the owner via "
+                            + "the ADR-020 participant-CompID fallback even though "
+                            + "the encoded intSessionId is stale (T-0148)")
+                    .isEqualTo('4');
+        } finally {
+            if (decoy != null) {
+                decoy.stop();
+            }
+            if (owner != null) {
+                owner.stop();
+            }
+            ctx2.close();
+        }
+    }
+
     /// Submits a GTC and asserts it is still on the book after the
     /// process restart by sending a crossing sell from the same
     /// SenderCompID and observing a fill on the new sell. The fill
