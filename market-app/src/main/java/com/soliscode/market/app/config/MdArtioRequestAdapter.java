@@ -14,6 +14,7 @@ import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+import com.soliscode.market.session.SessionOutboundWriter;
 
 import io.aeron.Publication;
 import uk.co.real_logic.artio.session.Session;
@@ -259,7 +260,8 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
                 senderCompIdBytes, 0, senderCompIdBytes.length,
                 targetCompIdBytes, 0, targetCompIdBytes.length,
                 seqNum, System.currentTimeMillis());
-        final long position = session.trySend(
+        // T-0152: all sends serialize through SessionOutboundWriter.
+        final long position = SessionOutboundWriter.send(session,
                 rejectFramer.buffer(), rejectFramer.frameOffset(), rejectFramer.frameLength(),
                 seqNum, /*messageType=*/ (long) 'Y');
         if (position < 0L) {

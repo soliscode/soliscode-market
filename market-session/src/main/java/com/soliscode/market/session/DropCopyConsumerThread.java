@@ -87,9 +87,8 @@ public final class DropCopyConsumerThread implements Runnable {
                     // Session — the drop-copy thread races against the
                     // FixLibrary poll thread and the matching-event poller.
                     final var dcSession = dc.session();
-                    synchronized (dcSession) {
-                        pos = dcSession.trySend(encoder);
-                    }
+                    // T-0152: all sends serialize through SessionOutboundWriter.
+                    pos = SessionOutboundWriter.send(dcSession, encoder);
                 } catch (RuntimeException e) {
                     LOG.warn("Error sending TradeCaptureReport firmId={} — will retry",
                             dc.firmId(), e);
