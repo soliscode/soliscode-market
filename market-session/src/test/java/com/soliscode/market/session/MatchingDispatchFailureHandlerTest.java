@@ -1,0 +1,116 @@
+package com.soliscode.market.session;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.OrderContext;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0150 — failed matching dispatch must roll back session-side state
+/// and produce a deterministic client-visible reject; never a silent drop.
+@Tag("unit")
+class MatchingDispatchFailureHandlerTest {
+
+    private OrderContextStore store;
+    private MatchingDispatchFailureHandler handler;
+    private RecordingRejectCallback rejects;
+
+    @BeforeEach
+    void setUp() {
+        store = new OrderContextStore();
+        handler = new MatchingDispatchFailureHandler(store);
+        rejects = new RecordingRejectCallback();
+    }
+
+    @Test
+    void newOrderFailure_removesPhantomContext_andRejectsOrder() {
+        store.put(context(101L, "NEW-1"));
+        handler.onDispatchFailure(command(CommandType.NEW_ORDER, 101L), rejects);
+
+        assertThat(store.get(101L)).as("phantom context removed").isNull();
+        assertThat(store.lookupByClOrdId("NEW-1")).isNull();
+        assertThat(rejects.orderRejects).containsExactly(101L);
+        assertThat(rejects.lastReason).contains("Venue busy");
+        assertThat(rejects.cancelRejects).isZero();
+    }
+
+    @Test
+    void cancelFailure_restoresClOrdIdChain_andRejectsCancel() {
+        store.put(context(202L, "ORIG-2"));
+        // The translator mutates the chain BEFORE dispatch:
+        store.updateClOrdId(202L, "CXL-2");
+
+        handler.onDispatchFailure(command(CommandType.CANCEL, 202L), rejects);
+
+        MutableOrderContext ctx = store.get(202L);
+        assertThat(ctx).as("order remains live").isNotNull();
+        assertThat(ctx.clOrdId()).as("ClOrdID restored to pre-request value").isEqualTo("ORIG-2");
+        assertThat(store.lookupByClOrdId("ORIG-2")).isEqualTo(202L);
+        assertThat(rejects.cancelRejects).isEqualTo(1);
+        assertThat(rejects.orderRejects).isEmpty();
+    }
+
+    @Test
+    void replaceFailure_clearsPendingReplace_restoresChain_andRejectsCancel() {
+        MutableOrderContext ctx = context(303L, "ORIG-3");
+        store.put(ctx);
+        store.updateClOrdId(303L, "RPL-3");
+        ctx.setPendingReplace(true);
+
+        handler.onDispatchFailure(command(CommandType.CANCEL_REPLACE, 303L), rejects);
+
+        assertThat(ctx.isPendingReplace()).as("pendingReplace cleared").isFalse();
+        assertThat(ctx.clOrdId()).isEqualTo("ORIG-3");
+        assertThat(rejects.cancelRejects).isEqualTo(1);
+    }
+
+    @Test
+    void derivedCommandFailure_logsOnly_noClientReject() {
+        store.put(context(404L, "DRV-4"));
+        handler.onDispatchFailure(command(CommandType.CANCEL_ALL, 404L), null);
+
+        assertThat(store.get(404L)).as("context untouched for derived commands").isNotNull();
+        assertThat(rejects.orderRejects).isEmpty();
+        assertThat(rejects.cancelRejects).isZero();
+    }
+
+    // --- fixtures ---
+
+    private static MatchingCommand command(final CommandType type, final long orderId) {
+        return new SessionDispatcherTest.StubMatchingCommand(
+                type.wireValue(), /*instrumentId*/ 1, /*sessionId*/ 7, orderId);
+    }
+
+    private static MutableOrderContext context(final long orderId, final String clOrdId) {
+        OrderContext immutable = new OrderContext(
+                orderId, clOrdId, 1, 7, 1, 2, 1, 100_0000L, 100L,
+                0L, 0L, 1, 1, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        return new MutableOrderContext(immutable, "AAPL", "ACC", null);
+    }
+
+    private static final class RecordingRejectCallback
+            implements ArtioFixTranslator.RejectionCallback {
+        final List<Long> orderRejects = new ArrayList<>();
+        int cancelRejects;
+        String lastReason = "";
+
+        @Override
+        public void rejectOrder(final long orderId, final String reason) {
+            orderRejects.add(orderId);
+            lastReason = reason;
+        }
+
+        @Override
+        public void rejectCancel(final String reason) {
+            cancelRejects++;
+            lastReason = reason;
+        }
+    }
+}

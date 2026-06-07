@@ -1,6 +1,8 @@
 package com.soliscode.market.session;
 
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.ParticipantIdWriter;
@@ -11,6 +13,9 @@ import com.soliscode.market.api.ParticipantIdWriter;
 /// Thread safety: called from the Artio library poll thread only. No shared mutable state beyond
 /// the injected dependencies (which are thread-safe by their own contracts).
 public final class CancelOnDisconnectHandler {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(CancelOnDisconnectHandler.class);
 
     private final SessionRegistry sessionRegistry;
     private final OrderContextStore orderContextStore;
@@ -97,7 +102,17 @@ public final class CancelOnDisconnectHandler {
         if (allocator != null && cancelAll instanceof ParticipantIdWriter w) {
             w.setParticipantId(allocator.allocateOrGet(targetCompId));
         }
-        sessionDispatcher.dispatch(cancelAll);
+        if (!sessionDispatcher.dispatch(cancelAll)) {
+            // T-0150: never register the pending gate for a CancelAll that
+            // was never dispatched — the matching engine will produce no
+            // CANCELLED confirmations, so registration would block this
+            // participant's reconnection until the timeout fallback. The
+            // orders remain live; this is an operator-visible incident.
+            log.error("Cancel-on-disconnect dispatch FAILED (queue full): sessionId={} "
+                    + "openOrders={} — orders remain live, reconnection NOT gated",
+                    sessionId, pendingCount);
+            return;
+        }
 
         // Register pending CancelAll to block reconnection until cancelled.
         // Note: the SessionResponsePoller will call decrementAndClearIfZero when
