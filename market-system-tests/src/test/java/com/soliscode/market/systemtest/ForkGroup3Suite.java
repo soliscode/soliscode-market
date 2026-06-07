@@ -1,0 +1,78 @@
+package com.soliscode.market.systemtest;
+
+import org.junit.platform.suite.api.SelectClasses;
+import org.junit.platform.suite.api.Suite;
+
+/// T-0158 fork-affinity group 3 of 4. Surefire's includes pattern runs
+/// ONLY the four `ForkGroup*Suite` classes; with `forkCount=4` each suite
+/// lands in its own fork JVM, so every Spring context config boots exactly
+/// once per run (vs ~64 boots under dynamic class distribution) and engines
+/// live for the fork's lifetime. Groups are config-affine (all classes of a
+/// context config stay together; the dominant topology-c-relay family is
+/// split across groups 1+2 for balance) and time-balanced (~305 s each,
+/// from surefire timings).
+///
+/// **Adding a test class?** Add it to exactly one group — same config
+/// family as its base class. `ForkGroupMembershipTest` (group 4) fails the
+/// build if a `*SystemTest` class is in no group or in two.
+@Suite
+@SelectClasses({
+        AdminApiSystemTest.class,
+        AdminHaltResumeSystemTest.class,
+        AdminInstrumentRestSystemTest.class,
+        AdminMembershipRestSystemTest.class,
+        AdminRestAuthSystemTest.class,
+        AonRestingSystemTest.class,
+        AuctionLifecycleSystemTest.class,
+        AuctionStateGateSystemTest.class,
+        AuctionTifsSystemTest.class,
+        CancelOnDisconnectSystemTest.class,
+        CancelReplaceFieldValidationSystemTest.class,
+        DropCopySystemTest.class,
+        DynamicSessionAcceptanceSystemTest.class,
+        EndOfDaySystemTest.class,
+        EodResetSystemTest.class,
+        FOKOrderSystemTest.class,
+        FullMatchSystemTest.class,
+        HaltLifecycleSystemTest.class,
+        IOCOrderSystemTest.class,
+        IcebergOrderSystemTest.class,
+        KillSwitchSystemTest.class,
+        MarketDataAfterFillSystemTest.class,
+        MarketDataDepthSystemTest.class,
+        MarketDataHaFailoverSystemTest.class,
+        MarketDataLifecycleSystemTest.class,
+        MarketDataRelayTopologySystemTest.class,
+        MembershipServiceB2ITest.class,
+        MinQtyOrderSystemTest.class,
+        MultiSessionSystemTest.class,
+        NewOrderSystemTest.class,
+        OrderCancelReplaceSystemTest.class,
+        OrderCancelSystemTest.class,
+        PartialMatchSystemTest.class,
+        PersistenceRestartSystemTest.class,
+        PreTradeCheckSystemTest.class,
+        PreTradeRiskLimitSystemTest.class,
+        PriceTimePrioritySystemTest.class,
+        RateLimitSystemTest.class,
+        RfqMinDealerWindowSystemTest.class,
+        RfqSystemTest.class,
+        SelfMatchPreventionSystemTest.class,
+        SessionHaFailoverCrashAndPromoteSystemTest.class,
+        SessionLogonLogoutSystemTest.class,
+        StopOrderSystemTest.class,
+        SystemConfigServiceB2ITest.class,
+        TopologyCGtcPersistenceSystemTest.class,
+        TopologyCOrderIdUniquenessSystemTest.class,
+        TopologyCRecoveryMixedQueueAndBookSystemTest.class,
+        TopologyCStagedAuctionRecoverySystemTest.class,
+        TradeBustSystemTest.class,
+        TradingStateSystemTest.class
+})
+public class ForkGroup3Suite {
+
+    /// JUnit suite holder — no instances beyond the platform's.
+    public ForkGroup3Suite() {
+        // intentionally empty
+    }
+}

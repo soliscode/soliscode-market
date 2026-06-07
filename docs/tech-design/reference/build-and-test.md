@@ -32,10 +32,23 @@ pick by purpose:
 
 The suite runs across **4 forked JVMs** by default (verified equal results vs
 2 forks at ~40% less wall-clock on the 12-core reference machine). Override on
-weaker machines or in CI with `-Dsystem.tests.fork.count=N`. Known chronic
-flakes are tracked in T-0155; `rerunFailingTestsCount=2` retries them
-automatically — a run is green iff the final summary shows `Failures: 0,
-Errors: 0` (Flakes are reported separately).
+weaker machines or in CI with `-Dsystem.tests.fork.count=N`.
+`rerunFailingTestsCount=2` retries flaky tests automatically — a run is green
+iff the final summary shows `Failures: 0, Errors: 0` (Flakes are reported
+separately; the known residual flake families are tracked in T-0157 and
+T-0123).
+
+**Fork-affinity partition (T-0158).** Surefire runs ONLY the four
+`ForkGroup*Suite` classes (see the `includes` pattern in
+`market-system-tests/pom.xml`); each suite lands in its own fork, so every
+shared Spring context config boots once per run and its Artio engines live for
+the fork's lifetime (between tests, state is reset via
+`TestResetService.resetAll()` — never by context rebuild). Groups are
+config-affine and time-balanced (~305 s each; the dominant topology-c-relay
+family is split across groups 1+2 for balance). **When adding a test class,
+add it to exactly one `ForkGroup*Suite`** — same group as its config family;
+`ForkGroupMembershipTest` (group 4) fails the build if a class is in no group
+or in two. Single-class runs (`-Dtest=Foo`) bypass the suites and still work.
 
 ## 2. Module Graph
 
