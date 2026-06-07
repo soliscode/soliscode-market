@@ -16,22 +16,43 @@ import org.jspecify.annotations.Nullable;
 /// before the FIX acceptor starts accepting logons. Call `replay()`
 /// to rebuild state from the log after a restart.
 ///
-/// Thread safety (T-0155 interim model; the full contract audit is
-/// T-0151): under Artio this store is accessed from **multiple live
-/// threads** — the FixLibrary poll thread mutates it on the inbound
-/// path (`put`/`remove`/`updateClOrdId`), the outbound event poller,
-/// RFQ poller, and drop-copy threads read it to route events, and the
-/// system-test reset path calls `reset()` from the test thread. Both
-/// maps are `ConcurrentHashMap` so every individual operation is
-/// atomic and cross-thread visible, and enumerations are weakly
-/// consistent (never `ConcurrentModificationException`). The
-/// pre-T-0155 plain-`HashMap` version had no happens-before edge
-/// between the inbound `put` and the outbound poller's `get`; under
-/// CPU contention the poller could miss a just-stored context and
-/// silently drop the order's ExecutionReport (the chronic system-test
-/// ER-timeout flake). Compound operations (e.g. `updateClOrdId`'s
-/// two-map update) are individually visible but not atomic as a pair
-/// — tightening that contract is T-0151's scope.
+/// ## Threading contract (T-0151)
+///
+/// **Model: single map-mutator thread + concurrent readers, over
+/// `ConcurrentHashMap`.**
+///
+///   - **Map mutations** (`put`, `remove`, `updateClOrdId`) happen only
+///     on the inbound FixLibrary-poller thread (via
+///     `ArtioFixTranslator`). `reset()` is test-only and requires
+///     quiesced traffic; `replay()` runs at startup before any FIX
+///     traffic. No other thread may mutate the maps.
+///   - **Reads** (`get`, `findBy*`, `lookupByClOrdId`, `isClOrdIdUsed`,
+///     `contains`, `size`, `maxOrderIdCounter`) are safe from any
+///     thread; each is atomic and sees the latest completed mutation
+///     (`ConcurrentHashMap` happens-before).
+///   - **Enumerations / snapshots** (`countNonTerminal`,
+///     `enumerateOpenOrders`, `enumerateByInstrument`,
+///     `snapshotOpenOrderCount`, `orderIdsByTimeInForce`) are weakly
+///     consistent: they never throw `ConcurrentModificationException`,
+///     and reflect some interleaving of concurrent mutations — adequate
+///     for their consumers (admin snapshots, CoD scans, GTC sweeps),
+///     which tolerate orders appearing/disappearing at the boundary.
+///   - **Cross-map atomicity**: `put`/`remove`/`updateClOrdId` update
+///     `byOrderId` and `clOrdIdIndex` as two steps. Because all
+///     mutations are single-threaded, inbound-path callers (duplicate
+///     ClOrdID checks, cancel-target lookups) always observe a
+///     consistent pair; concurrent readers on other threads may observe
+///     the one-step-old index and must tolerate a null/missing entry —
+///     every current caller does.
+///   - **Context-field visibility**: post-publication mutation of a
+///     stored `MutableOrderContext` is covered by that class's own
+///     volatile-field contract (see its javadoc), not by this store.
+///
+/// History: the pre-T-0155 plain-`HashMap` version had no
+/// happens-before edge between the inbound `put` and the outbound
+/// poller's `get`; under CPU contention the poller missed just-stored
+/// contexts and silently dropped ExecutionReports (the chronic
+/// system-test ER-timeout flake).
 public final class OrderContextStore {
 
     private final Map<Long, MutableOrderContext> byOrderId    = new ConcurrentHashMap<>();

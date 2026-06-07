@@ -167,6 +167,22 @@ mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.skip=true   
 mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.check.skip=true # full pre-merge run (coverage on)
 ```
 
+## Test-Execution Policy — run tests judiciously
+
+Test time is the binding constraint on iteration speed. The bar for any change is **one pass through each tier, not repetition**:
+
+| Tier | When | Command | Budget |
+|------|------|---------|--------|
+| 1 | while editing | `mvn -pl <touched-module> test -Djacoco.check.skip=true` | ~30 s |
+| 2a | task close | full gated install (`mvn -DskipTests -Djacoco.check.skip=true install`) | ~3 min |
+| 2b | task close | targeted system classes for the touched area (`-Dtest=...`) | ~1 min |
+| 2c | task close | **one** full suite run (`mvn -pl market-system-tests test -Dskip.system.tests=false -Djacoco.skip=true`) | ~5 min |
+
+**Forbidden as routine** (each has burned hours historically):
+- Full-reactor `mvn test` — the gated install already covers compile + static analysis everywhere; unit tests run per touched module.
+- Repeating the full suite to "confirm" a flake or attribute a nondeterministic failure. Flakes are attributed **by signature**, not by rerun: a suite run is green iff `Failures: 0, Errors: 0`; rerun-recovered flakes matching documented families (T-0157 shared-bundle wedge — class-wide ER-timeout clusters on topology-a/-c, rerun-recovered; T-0123 per-logon window — single TopologyBMultiProcess rerun-recovered flake) are noted on those issues and do not block. A **novel** failure signature gets filed with forensics (`/tmp/tbmp-fail-*`, suite log), not re-run.
+- Multi-run soak gauntlets — only when a task's acceptance criteria explicitly demand soak, run as one unattended batch with interpretation rules agreed in advance.
+
 ## Static-Analysis Gates — Definition of Done
 
 Checkstyle, NullAway, and ErrorProne are **gates, not advisories**. Treat their failures the same as compile errors.
