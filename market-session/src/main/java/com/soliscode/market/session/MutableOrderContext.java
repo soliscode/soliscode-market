@@ -8,6 +8,22 @@ import com.soliscode.market.api.OrderContext;
 /// `market-api` and adds mutable fill-tracking fields managed by
 /// `ExecutionReportBuilder`.
 ///
+/// **Threading (T-0151).** Instances are published via
+/// `OrderContextStore`'s `ConcurrentHashMap` (safe publication of all
+/// constructor state) and then mutated from TWO thread families: the
+/// inbound FixLibrary-poller thread (`updateClOrdId`, `updateExecInst`,
+/// `updatePegParams`, `setPendingReplace`, `markSuspended` — via
+/// `ArtioFixTranslator`) and the outbound event-processing threads
+/// (`addFill`, `reverseFill`, `setPendingReplace`, `setCancelText` — via
+/// `ArtioExecutionReportBuilder`). Every post-publication-mutable field is
+/// therefore either `volatile` (blind-write flags and override fields) or
+/// guarded by this object's monitor (the fill-state trio
+/// `cumQty`/`cumNotional`/`leavesQty`, whose updates are compound
+/// read-modify-writes — `addFill`/`reverseFill` and their readers are
+/// `synchronized`, giving both atomicity and visibility). `pendingReplace`
+/// is written by both families but only as blind flag set/clear —
+/// last-write-wins is the intended semantics.
+///
 /// Immutable fields (orderId, clOrdId, instrumentId, sessionId, side, etc.) are stored in the
 /// wrapped `OrderContext`. Mutable state (cumQty, cumNotional, leavesQty, pendingReplace) is
 /// held directly.
@@ -22,7 +38,7 @@ public final class MutableOrderContext {
     // fixed-point x 10,000
     private long cumNotional;
     private long leavesQty;
-    private boolean pendingReplace;
+    private volatile boolean pendingReplace;
     // resolved from InstrumentService at order-entry time
     private String symbol;
     // FIX Account string (tag 1), may be null
@@ -33,18 +49,18 @@ public final class MutableOrderContext {
     /// replaces resolve to the correct context even after the
     /// participant's session has been re-established with a different
     /// `sessionId`.
-    private @Nullable String senderCompID;
+    private volatile @Nullable String senderCompID;
 
     // Mutable peg param overrides — populated on cancel/replace (Feature 025)
-    private boolean pegParamsOverridden;
-    private byte overridePegType;
-    private int overridePegOffset;
-    private long overridePegLimitPrice;
+    private volatile boolean pegParamsOverridden;
+    private volatile byte overridePegType;
+    private volatile int overridePegOffset;
+    private volatile long overridePegLimitPrice;
 
     // Mutable ExecInst override — populated on cancel/replace under
     // policy `ALLOW_CHANGE` (T-0043).
-    private boolean execInstOverridden;
-    private int overrideExecInst;
+    private volatile boolean execInstOverridden;
+    private volatile int overrideExecInst;
 
     /// T-0046 — Session-originated cancel text (FIX tag 58) to stamp on
     /// the outbound `ExecutionReport ExecType=4 (Cancelled)` when the
@@ -55,7 +71,7 @@ public final class MutableOrderContext {
     /// Also doubles as an idempotency marker: the monitor skips orders
     /// whose `cancelText` is already set so a duplicate
     /// `BestPriceCache.update` cannot dispatch a second Cancel.
-    private @Nullable String cancelText;
+    private volatile @Nullable String cancelText;
 
     /// T-0045 — Suspended-order state machine flag. Set by
     /// `FIXTranslator.translateNewOrder` when the inbound `35=D` carries
@@ -66,11 +82,11 @@ public final class MutableOrderContext {
     /// driven entirely by the session layer
     /// (`ExecutionReportBuilder.buildSuspended` /
     /// `buildSuspendedCancel`).
-    private boolean suspended;
+    private volatile boolean suspended;
 
-    private @Nullable String currentClOrdId;
+    private volatile @Nullable String currentClOrdId;
     // saved before each replace so EXEC_REPLACE can emit OrigClOrdID (tag 41)
-    private @Nullable String prevClOrdId;
+    private volatile @Nullable String prevClOrdId;
 
     /// Creates a mutable context wrapping the given immutable order
     /// context. Equivalent to calling the senderCompID-aware
@@ -245,13 +261,13 @@ public final class MutableOrderContext {
 
     /// Returns the cumulative filled quantity.
     /// @return the cumulative quantity
-    public long cumQty()      { return cumQty; }
+    public synchronized long cumQty()      { return cumQty; }
     /// Returns the cumulative filled notional (fixed-point x 10,000).
     /// @return the cumulative notional
-    public long cumNotional() { return cumNotional; }
+    public synchronized long cumNotional() { return cumNotional; }
     /// Returns the remaining (leaves) quantity.
     /// @return the leaves quantity
-    public long leavesQty()   { return leavesQty; }
+    public synchronized long leavesQty()   { return leavesQty; }
     /// Returns `true` if a cancel/replace is pending for this order.
     /// @return the pending-replace flag
     public boolean isPendingReplace() { return pendingReplace; }
@@ -288,7 +304,7 @@ public final class MutableOrderContext {
     ///
     /// @param fillQty quantity filled
     /// @param fillPrice fixed-point price x 10,000
-    public void addFill(final long fillQty, final long fillPrice) {
+    public synchronized void addFill(final long fillQty, final long fillPrice) {
         cumQty += fillQty;
         cumNotional += fillQty * fillPrice;
         leavesQty = Math.max(0, leavesQty - fillQty);
@@ -299,7 +315,7 @@ public final class MutableOrderContext {
     ///
     /// @param fillQty quantity to reverse
     /// @param fillPrice fixed-point price x 10,000
-    public void reverseFill(final long fillQty, final long fillPrice) {
+    public synchronized void reverseFill(final long fillQty, final long fillPrice) {
         cumQty = Math.max(0, cumQty - fillQty);
         cumNotional = Math.max(0, cumNotional - fillQty * fillPrice);
         leavesQty = Math.min(immutable.quantity(), leavesQty + fillQty);
