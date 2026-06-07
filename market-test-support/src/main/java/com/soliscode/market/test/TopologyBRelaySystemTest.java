@@ -198,6 +198,20 @@ public abstract class TopologyBRelaySystemTest {
         // T-0131 — Artio siblings on the primary's Artio MediaDriver
         // (OE) and the relay's Artio MediaDriver (MD). Each context has
         // its own embedded MediaDriver bean.
+        // T-0157 interim mitigation: the shared session can die mid-fork
+        // with heartbeats still flowing (the moving-wedge failure mode).
+        // Canary the business path on every lease; on failure rebuild the
+        // OE client instead of letting every subsequent class in this fork
+        // inherit a dead session (52-flake blast radius observed 2026-06-06).
+        if (cachedArtioOrderEntryClient != null
+                && !cachedArtioOrderEntryClient.probeBusinessPath(java.time.Duration.ofSeconds(3))) {
+            try {
+                cachedArtioOrderEntryClient.stop();
+            } catch (Exception ignore) {
+                // rebuild path — the engine behind it may already be gone
+            }
+            cachedArtioOrderEntryClient = null;
+        }
         if (cachedArtioOrderEntryClient == null) {
             MediaDriver primaryDriver = primaryContext().getBean(MediaDriver.class);
             ArtioFixTestClient c = new ArtioFixTestClient(

@@ -103,7 +103,16 @@ public abstract class RateLimitTopologyASystemTest {
                 final com.soliscode.market.session.MarketStateManager marketStateManager,
                 final MediaDriver mediaDriver) {
             if (initialized && boundEnv == env) {
-                return;
+                // T-0157 interim mitigation: the shared session can die
+                // mid-fork with heartbeats still flowing (the moving-wedge
+                // failure mode). Canary the business path on every lease;
+                // on failure fall through to a full bundle rebuild instead
+                // of letting every subsequent class in this fork inherit a
+                // dead session (52-flake blast radius observed 2026-06-06).
+                ArtioFixTestClient oe = artioOrderEntryClient;
+                if (oe == null || oe.probeBusinessPath(java.time.Duration.ofSeconds(3))) {
+                    return;
+                }
             }
             if (initialized) {
                 // T-0155: context rebuilt — stop the stale clients bound to the

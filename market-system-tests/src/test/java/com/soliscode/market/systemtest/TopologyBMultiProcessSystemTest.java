@@ -186,22 +186,37 @@ class TopologyBMultiProcessSystemTest {
         //     → session JVM ChronicleQueueTransport.poll()
         //     → session translates to ExecutionReport
         //     → FIX client receives
-        String clOrdId = "ord-" + System.nanoTime();
-        fixClient.send(ArtioNewOrderSingleBuilder.create()
-            .clOrdId(clOrdId)
-            .symbol("AAPL")
-            .side('1')
-            .orderType('2')
-            .quantity("100")
-            .price("100")
-            .build());
-
-        FixView exec;
-        try {
-            exec = fixClient.awaitExecReport(clOrdId, EXEC_TIMEOUT);
-        } catch (RuntimeException e) {
+        // T-0123 accommodation: the venue has a documented per-logon window
+        // (~100 ms under load) between FIX logon-ack and Artio library
+        // acquisition in which an inbound business message is dropped and —
+        // without an inbound archive — unrecoverable (see #155 forensics,
+        // #123 for the fix). This test's subject is the 3-JVM round-trip
+        // plumbing, not first-message-loss, so one resend with a fresh
+        // ClOrdID is permitted, loudly logged. Two consecutive losses are
+        // a real failure.
+        FixView exec = null;
+        RuntimeException lastTimeout = null;
+        for (int attempt = 1; attempt <= 2 && exec == null; attempt++) {
+            String clOrdId = "ord-" + System.nanoTime();
+            fixClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(clOrdId)
+                .symbol("AAPL")
+                .side('1')
+                .orderType('2')
+                .quantity("100")
+                .price("100")
+                .build());
+            try {
+                exec = fixClient.awaitExecReport(clOrdId, EXEC_TIMEOUT);
+            } catch (RuntimeException e) {
+                lastTimeout = e;
+                LOG.warn("TBMP attempt {} lost its NOS (documented T-0123 "
+                        + "logon-acquisition window) — {}", attempt, e.toString());
+            }
+        }
+        if (exec == null) {
             archiveChildLogs();
-            throw e;
+            throw lastTimeout != null ? lastTimeout : new IllegalStateException("no ER");
         }
         assertThat(exec).isNew();
     }
