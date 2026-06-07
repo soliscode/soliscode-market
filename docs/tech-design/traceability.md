@@ -37,7 +37,7 @@
 | Stop List | Entity | `StopList` | `market-matching` | Indexed by trigger price; owned by `InstrumentProcessor` |
 | Session | Entity | Artio `Session` + `ArtioMarketAcceptor` registration; `sessionId` (16-bit) assigned at logon | `market-session` | Stateful FIX connection managed by Artio |
 | Fill / Trade | Value Object | Fields within `MatchingEvent` flyweight (fill price, fill quantity, buy/sell order identity) | `market-api` | No dedicated Fill class; fill data carried in `MatchingEvent` |
-| Execution Report | Event | `MatchingEvent` (internal), FIX `ExecutionReport` (external, built by `ExecutionReportBuilder`) | `market-api`, `market-session` | `ExecutionReportBuilder` translates SBE event to FIX message |
+| Execution Report | Event | `MatchingEvent` (internal), FIX `ExecutionReport` (external, built by `ArtioExecutionReportBuilder`) | `market-api`, `market-session` | `ArtioExecutionReportBuilder` translates SBE event to FIX message |
 | RFQ | Entity | `RfqProcessor` (per-RFQ state machine) | `market-rfq` | Keyed by `rfqId` in `RfqRegistry` |
 | Quote | Value Object | Managed within `QuoteCollector` per-RFQ | `market-rfq` | Per-dealer state within the quote set |
 | RfqSession | Aggregate | `RfqProcessor` (state machine: OPEN -> QUOTES_PRESENTED -> NEGOTIATING -> EXECUTED/EXPIRED/CANCELLED) | `market-rfq` | One `RfqProcessor` per active RFQ |
@@ -106,11 +106,11 @@
 | MatchingEvent (BookChanged) | Variable (8 + depth x 32 bytes) | `SbeCodec` | `InstrumentProcessor` -> `BookChangedLogWriter` | `market-matching` | templateId=2; off-critical-path; pooled `DirectBuffer`s |
 | MatchingEvent (PriceReference) | 4 fields, 24 bytes | `SbeCodec` | `InstrumentProcessor` | `market-matching` | templateId=3; per-session SPSC |
 | RfqEvent | 10 fields, 48 bytes | `SbeCodec` | `RfqEventPublisher` | `market-rfq`, `market-transport` | 6 event types |
-| FIX ExecutionReport (8) | OrderID, ExecID, ExecType, OrdStatus, ClOrdID, Symbol, Side, LeavesQty, CumQty, AvgPx | QuickFIX/J builder | `ExecutionReportBuilder` | `market-session` | Built from MatchingEvent + OrderContext |
-| FIX OrderCancelReject (9) | OrderID, ClOrdID, OrigClOrdID, CxlRejReason, CxlRejResponseTo | QuickFIX/J builder | `ExecutionReportBuilder` | `market-session` | For failed cancel/replace |
-| FIX MarketDataSnapshotFullRefresh (W) | Symbol, bid/ask levels | QuickFIX/J builder | `SnapshotPublisher` (via `SnapshotEncoder`) | `market-marketdata` | Up to `depth` levels per side |
-| FIX TradeCaptureReport (AE) | TradeReportID, Symbol, LastQty, LastPx, NoSides | QuickFIX/J builder | TBD (Feature 017) | `market-session` | Drop copy; port C |
-| FIX BusinessMessageReject (j) | RefMsgType, BusinessRejectReason | QuickFIX/J builder | `ArtioMarketAcceptor` / `MarketDataAcceptor` | `market-session`, `market-marketdata` | Cross-port rejection |
+| FIX ExecutionReport (8) | OrderID, ExecID, ExecType, OrdStatus, ClOrdID, Symbol, Side, LeavesQty, CumQty, AvgPx | Artio encoder (`artiogen`) | `ArtioExecutionReportBuilder` | `market-session` | Built from MatchingEvent + OrderContext |
+| FIX OrderCancelReject (9) | OrderID, ClOrdID, OrigClOrdID, CxlRejReason, CxlRejResponseTo | Artio encoder (`artiogen`) | `ArtioExecutionReportBuilder` | `market-session` | For failed cancel/replace |
+| FIX MarketDataSnapshotFullRefresh (W) | Symbol, bid/ask levels | Artio encoder (`artiogen`) | `SnapshotPublisher` (via `SnapshotEncoder`) | `market-marketdata` | Up to `depth` levels per side |
+| FIX TradeCaptureReport (AE) | TradeReportID, Symbol, LastQty, LastPx, NoSides | Artio encoder (`artiogen`) | TBD (Feature 017) | `market-session` | Drop copy; port C |
+| FIX BusinessMessageReject (j) | RefMsgType, BusinessRejectReason | Artio encoder (`artiogen`) | `ArtioMarketAcceptor` / `MarketDataAcceptor` | `market-session`, `market-marketdata` | Cross-port rejection |
 
 ### 3.3 Field Mapping
 
@@ -131,7 +131,7 @@
 | 002 | Order Lifecycle | `docs/system-design/features/002-order-lifecycle/` | TBD | `market-matching` (`OrderManager`, `OrderState`) | Partial |
 | 003 | IOC/FOK Orders | `docs/system-design/features/003-ioc-fok-orders/` | TBD | `market-matching` (`ClobMatchingEngine`) | Partial |
 | 004 | Pre-Trade Checks | `docs/system-design/features/004-pre-trade-checks/` | TBD | `market-session` (`PreTradeValidator`, `LastTradePriceCache`, `BestPriceCache`) | Partial |
-| 005 | FIX Session | `docs/system-design/features/005-fix-session/` | TBD | `market-session` (`ArtioMarketAcceptor`, `ArtioMarketAcceptor` , `ArtioFixTranslator`, `ExecutionReportBuilder`, `OrderContextStore`) | Partial |
+| 005 | FIX Session | `docs/system-design/features/005-fix-session/` | TBD | `market-session` (`ArtioMarketAcceptor`, `ArtioMarketAcceptor` , `ArtioFixTranslator`, `ArtioExecutionReportBuilder`, `OrderContextStore`) | Partial |
 | 006 | Market Data | `docs/system-design/features/006-market-data/` | TBD | `market-marketdata` (`BookChangeConsumer`, `DepthCache`, `SnapshotPublisher`, `MarketDataAcceptor`) | Partial |
 | 007 | Stop Order Trigger | `docs/system-design/features/007-stop-order-trigger/` | TBD | `market-matching` (`StopList`, `InstrumentProcessor`) | Partial |
 | 008 | Cancel on Disconnect | `docs/system-design/features/008-cancel-on-disconnect/` | TBD | `market-session` (`ArtioMarketAcceptor` ), `market-matching` (`OrderManager` session->orders index) | Partial |
@@ -175,14 +175,14 @@
 
 | Req ID | Requirement Summary | Tech Task / Class | Status |
 |--------|--------------------|--------------------|--------|
-| — | QuickFIX/J acceptor setup | `ArtioMarketAcceptor` + `SessionSettings` built from the per-subsystem `*Properties` records (T-0145) | Covered |
+| — | Artio acceptor setup | `ArtioMarketAcceptor` + engine/library configuration from the per-subsystem `*Properties` records (T-0145) | Covered |
 | — | Logon gating (recovery, PendingCancelAll, auth) | `ArtioMarketAcceptor` 5-gate logon callback (recovery, pending-cancel-all, lockout, CN, password) | Covered |
 | S-07 | FIX password authentication (bcrypt) | `PasswordAuthenticator` verifying against `market_sessions.password_hash` | Covered |
 | S-08 | Certificate CN-to-CompID binding (mTLS) | `CertificateCompIdValidator` extracting CN from client cert Subject DN | Covered |
 | S-09 | Authentication failure throttling | `AuthFailureThrottler` per-CompID lockout with configurable threshold/window/duration | Covered |
 | — | HeartBtInt policy | Configurable `SERVER_WINS`/`CLIENT_WINS` in `ArtioMarketAcceptor`  | Covered |
 | — | orderId assignment | `(sessionId << 48) | counter` in `ArtioFixTranslator` | Covered |
-| — | ExecutionReport construction | `ExecutionReportBuilder` (SBE-to-FIX translation) | Covered |
+| — | ExecutionReport construction | `ArtioExecutionReportBuilder` (SBE-to-FIX translation) | Covered |
 | — | Symbol allowlist | `OrderContextStore` session allowlist from `market_session_instruments` | Covered |
 
 #### Feature 016: Market Phases/Auctions
@@ -235,7 +235,7 @@
 
 | Building Block | Responsibility | Tech Module | Key Classes | Notes |
 |---------------|---------------|-------------|-------------|-------|
-| Session Layer | FIX 4.4 acceptor; translates FIX <-> domain commands/events; pre-trade checks; order context store | `market-session` | `ArtioMarketAcceptor`, `ArtioMarketAcceptor` , `ArtioFixTranslator`, `PreTradeValidator`, `OrderContextStore`, `ExecutionReportBuilder`, `SessionDispatcher` | Annotation-free; no Spring imports |
+| Session Layer | FIX 4.4 acceptor; translates FIX <-> domain commands/events; pre-trade checks; order context store | `market-session` | `ArtioMarketAcceptor`, `ArtioMarketAcceptor` , `ArtioFixTranslator`, `PreTradeValidator`, `OrderContextStore`, `ArtioExecutionReportBuilder`, `SessionDispatcher` | Annotation-free; no Spring imports |
 | Sequencer | Assigns monotonic sequence numbers; sole writer of command log | `market-sequencer` | `SequencerProcessor`, `SequencerLogWriter`, `SequenceNumberStore` | Depends on `market-api` + `market-transport` (ADR 010 exception) |
 | Matching Layer | Tails sequencer log; order manager + pluggable matching engine; single-threaded per instrument | `market-matching` | `MatchingThreadPool`, `MdSbeInstrumentRouter`, `InstrumentProcessor`, `OrderManager`, `ClobMatchingEngine`, `StopList`, `EventLogWriter`, `SnapshotWriter`, `SnapshotLoader`, `WatermarkStore` | Annotation-free; depends only on `market-api` |
 | Market Data Layer | Depth cache + snapshot publisher; port B | `market-marketdata` | `BookChangeConsumer`, `DepthCache`, `SnapshotPublisher`, `MarketDataAcceptor`, `SubscriptionRegistry`, `SnapshotEncoder` | Depends only on `market-api` |
@@ -254,8 +254,8 @@
 | Transport<Event> (matching -> session) | Matching Layer | Session Layer | Per-session `SpscArrayQueue` (Topology A), SPSC transport (B/C) | `market-transport` | One SPSC per session |
 | Transport<Event> (matching -> market data) | Matching Layer | Market Data Layer | Off-critical-path `SpscArrayQueue` (Topology A), `BookChangedLogTransport` via Chronicle Queue (B) or Aeron (C) | `market-transport`, `market-marketdata` | BookChanged events only |
 | Transport<Event> (matching -> audit) | Matching Layer | Audit Layer | `SpscArrayQueue` (Topology A), Chronicle Queue event log tailer (B/C) | `market-transport`, `market-audit` | Audit consumer tails independently |
-| FIX 4.4 Port A | External Clients | Session Layer | QuickFIX/J `SocketAcceptor` | `market-session` (`ArtioMarketAcceptor`) | Order entry |
-| FIX 4.4 Port B | External Clients | Market Data Layer | QuickFIX/J `SocketAcceptor` | `market-marketdata` (`MarketDataAcceptor`) | Market data subscriptions |
+| FIX 4.4 Port A | External Clients | Session Layer | Artio `FixEngine` acceptor | `market-session` (`ArtioMarketAcceptor`) | Order entry |
+| FIX 4.4 Port B | External Clients | Market Data Layer | Artio `FixEngine` acceptor | `market-marketdata` (`MarketDataAcceptor`) | Market data subscriptions |
 | RfqCommand MPSC | Session Layer | RFQ Engine | `MpscArrayQueue` or `SequencerLogTransport` | `market-transport` | Same pattern as matching command dispatch |
 | RfqEvent SPSC | RFQ Engine | Session Layer | Per-session `SpscArrayQueue` | `market-transport` | Same routing as MatchingEvent |
 
