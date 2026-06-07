@@ -91,13 +91,57 @@ public abstract class MinDealerTopologyASystemTest {
         static volatile @Nullable MarketDataTestClient marketDataClient;
         static volatile @Nullable ArtioFixTestClient artioOrderEntryClient;
         static volatile @Nullable ArtioMarketDataTestClient artioMarketDataClient;
+        /// T-0155: identity of the Spring context this bundle was built
+        /// against. The bundle is fork-lifetime static, but contexts are not —
+        /// the TestContext cache can evict and rebuild a context (notably on
+        /// surefire reruns), closing the engine every cached client points at.
+        /// Detect the swap via the per-context `Environment` bean and rebuild.
+        static volatile @Nullable Environment boundEnv;
+
         static volatile boolean initialized;
 
         static synchronized void ensureStarted(final Environment env,
                 final com.soliscode.market.session.MarketStateManager marketStateManager,
                 final MediaDriver mediaDriver) {
-            if (initialized) {
+            if (initialized && boundEnv == env) {
                 return;
+            }
+            if (initialized) {
+                // T-0155: context rebuilt — stop the stale clients bound to the
+                // closed engine and fall through to a fresh bundle.
+                if (orderEntryClient != null) {
+                try {
+                    orderEntryClient.stop();
+                } catch (RuntimeException e) {
+                    // best-effort: the engine behind it is already gone
+                }
+                orderEntryClient = null;
+                }
+                if (marketDataClient != null) {
+                try {
+                    marketDataClient.stop();
+                } catch (RuntimeException e) {
+                    // best-effort: the engine behind it is already gone
+                }
+                marketDataClient = null;
+                }
+                if (artioOrderEntryClient != null) {
+                try {
+                    artioOrderEntryClient.stop();
+                } catch (RuntimeException e) {
+                    // best-effort: the engine behind it is already gone
+                }
+                artioOrderEntryClient = null;
+                }
+                if (artioMarketDataClient != null) {
+                try {
+                    artioMarketDataClient.stop();
+                } catch (RuntimeException e) {
+                    // best-effort: the engine behind it is already gone
+                }
+                artioMarketDataClient = null;
+                }
+                initialized = false;
             }
             marketStateManager.open();
 
@@ -125,6 +169,7 @@ public abstract class MinDealerTopologyASystemTest {
             artioMd.start();
             artioMarketDataClient = artioMd;
 
+            boundEnv = env;
             initialized = true;
         }
     }

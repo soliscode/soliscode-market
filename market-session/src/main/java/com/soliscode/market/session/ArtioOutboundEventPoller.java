@@ -181,10 +181,18 @@ public final class ArtioOutboundEventPoller implements Runnable {
 
         MutableOrderContext ctx = orderContextStore.get(event.orderId());
         if (ctx == null) {
-            LOG.debug("No context for orderId={} — dropping event", event.orderId());
-            // Still fire the CancelAll-gate decrement for disconnected sessions.
+            // T-0155: CANCELLED with no context is expected during mass-cancel
+            // of disconnected sessions (context already removed) — keep DEBUG.
+            // Anything else is a dropped client-visible event (ack/fill never
+            // reaches the participant) and must be loud: the pre-T-0155 silent
+            // DEBUG hid the OrderContextStore visibility race for months.
             if (event.execType() == ExecType.CANCELLED.wireValue()) {
+                LOG.debug("No context for orderId={} — dropping CANCELLED event", event.orderId());
+                // Still fire the CancelAll-gate decrement for disconnected sessions.
                 pendingCancelAllRegistry.decrementBySessionId(sessionId);
+            } else {
+                LOG.warn("No context for orderId={} execType={} — dropping outbound event",
+                        event.orderId(), event.execType());
             }
             fireDownstream(event);
             return;

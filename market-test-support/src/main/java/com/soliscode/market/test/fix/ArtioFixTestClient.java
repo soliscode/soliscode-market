@@ -212,7 +212,9 @@ public final class ArtioFixTestClient implements SessionHandler {
         // that as the logon-arrival time for the latency tap.
         logonArrivalTimeNs = System.nanoTime();
         logonLatch.countDown();
+
     }
+
 
     /// Logs out, disconnects, and shuts down the poll thread + library.
     public void stop() {

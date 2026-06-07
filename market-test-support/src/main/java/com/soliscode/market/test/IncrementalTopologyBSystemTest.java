@@ -114,11 +114,39 @@ public abstract class IncrementalTopologyBSystemTest {
     private static final class SharedClients {
         static volatile @Nullable FixTestClient orderEntryClient;
         static volatile @Nullable MarketDataTestClient marketDataClient;
+        /// T-0155: identity of the Spring context this bundle was built
+        /// against. The bundle is fork-lifetime static, but contexts are not —
+        /// the TestContext cache can evict and rebuild a context (notably on
+        /// surefire reruns), closing the engine every cached client points at.
+        /// Detect the swap via the per-context `Environment` bean and rebuild.
+        static volatile @Nullable Environment boundEnv;
+
         static volatile boolean initialized;
 
         static synchronized void ensureStarted(final Environment env) {
-            if (initialized) {
+            if (initialized && boundEnv == env) {
                 return;
+            }
+            if (initialized) {
+                // T-0155: context rebuilt — stop the stale clients bound to the
+                // closed engine and fall through to a fresh bundle.
+                if (orderEntryClient != null) {
+                try {
+                    orderEntryClient.stop();
+                } catch (RuntimeException e) {
+                    // best-effort: the engine behind it is already gone
+                }
+                orderEntryClient = null;
+                }
+                if (marketDataClient != null) {
+                try {
+                    marketDataClient.stop();
+                } catch (RuntimeException e) {
+                    // best-effort: the engine behind it is already gone
+                }
+                marketDataClient = null;
+                }
+                initialized = false;
             }
 
             int oePort = env.getRequiredProperty("market.order-entry.port", Integer.class);
@@ -131,6 +159,7 @@ public abstract class IncrementalTopologyBSystemTest {
                             mdPort, "MDIBCLIENT1", "IBMARKET");
             marketDataClient.start();
 
+            boundEnv = env;
             initialized = true;
         }
     }

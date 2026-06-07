@@ -1,9 +1,9 @@
 package com.soliscode.market.session;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
@@ -16,13 +16,26 @@ import org.jspecify.annotations.Nullable;
 /// before the FIX acceptor starts accepting logons. Call `replay()`
 /// to rebuild state from the log after a restart.
 ///
-/// Thread safety: session thread (T1) reads and writes; recovery
-/// thread performs bulk rebuild. For Topology A (single session
-/// thread) -- not thread-safe, no synchronization needed.
+/// Thread safety (T-0155 interim model; the full contract audit is
+/// T-0151): under Artio this store is accessed from **multiple live
+/// threads** — the FixLibrary poll thread mutates it on the inbound
+/// path (`put`/`remove`/`updateClOrdId`), the outbound event poller,
+/// RFQ poller, and drop-copy threads read it to route events, and the
+/// system-test reset path calls `reset()` from the test thread. Both
+/// maps are `ConcurrentHashMap` so every individual operation is
+/// atomic and cross-thread visible, and enumerations are weakly
+/// consistent (never `ConcurrentModificationException`). The
+/// pre-T-0155 plain-`HashMap` version had no happens-before edge
+/// between the inbound `put` and the outbound poller's `get`; under
+/// CPU contention the poller could miss a just-stored context and
+/// silently drop the order's ExecutionReport (the chronic system-test
+/// ER-timeout flake). Compound operations (e.g. `updateClOrdId`'s
+/// two-map update) are individually visible but not atomic as a pair
+/// — tightening that contract is T-0151's scope.
 public final class OrderContextStore {
 
-    private final Map<Long, MutableOrderContext> byOrderId    = new HashMap<>();
-    private final Map<String, Long>              clOrdIdIndex = new HashMap<>();
+    private final Map<Long, MutableOrderContext> byOrderId    = new ConcurrentHashMap<>();
+    private final Map<String, Long>              clOrdIdIndex = new ConcurrentHashMap<>();
 
     private @Nullable OrderContextLogWriter logWriter;
 
@@ -229,14 +242,12 @@ public final class OrderContextStore {
     ///   session-layer handler emits one `Cancel` matching command
     ///   per matched context, filtered by symbol at the call site.
     ///
-    /// **Iteration semantics.** The iteration is over a snapshot of the
-    /// session's open orders at the moment of the call. Concurrent
-    /// session-thread mutation during iteration is intolerable on a
-    /// `HashMap`, so this method is intended for use only from the
-    /// session thread (T1) — the same thread that mutates the store —
-    /// matching the pattern of `countNonTerminal`. FIX clients
-    /// explicitly tolerate that the streamed snapshot reflects state
-    /// during the iteration window.
+    /// **Iteration semantics (T-0155).** The backing map is a
+    /// `ConcurrentHashMap`, so iteration is weakly consistent: it never
+    /// throws `ConcurrentModificationException`, and entries mutated
+    /// concurrently may or may not be reflected. FIX clients explicitly
+    /// tolerate that the streamed snapshot reflects state during the
+    /// iteration window.
     ///
     /// @param sessionId the integer session identifier
     /// @param consumer  invoked once per matching open-order context
