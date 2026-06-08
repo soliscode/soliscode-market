@@ -16,51 +16,45 @@ package com.soliscode.market.session;
 ///
 /// Phase B.2 of `docs/implementation-gap-plan.md`.
 ///
+/// T-0159: the session- and firm-level caps now come from the shared,
+/// mutable [RateLimitSettings] holder rather than fixed constructor
+/// arguments, so a runtime reconfig is visible to every bucket this
+/// factory has handed out (and every one it creates afterwards) without a
+/// venue restart.
+///
 /// Thread safety: `.create(int, int)` is called from the QFJ acceptor
 /// thread (single-threaded per session). The underlying
 /// `FirmTokenBucketRegistry` uses [java.util.concurrent.ConcurrentHashMap]
 /// and is safe for concurrent access if multiple sessions log on simultaneously.
 public final class SessionRateLimitContextFactory {
 
-    private final double sessionCapacity;
-    private final double sessionRefillPerSecond;
+    private final RateLimitSettings settings;
     private final int otrWindowSeconds;
     private final boolean otrEnabled;
     private final FirmTokenBucketRegistry firmBucketRegistry;
-    private final double firmCapacity;
-    private final double firmRefillPerSecond;
     private final boolean firmEnabled;
     private final boolean allowLazyFirmBuckets;
 
-    /// Creates a factory with the given rate-limit configuration.
+    /// Creates a factory bound to the shared runtime rate-limit settings.
     ///
-    /// @param sessionCapacityArg per-session bucket capacity
-    /// @param sessionRefillPerSecondArg session refill rate
+    /// @param settingsArg shared mutable session/firm caps
     /// @param otrWindowSecondsArg OTR rolling window in seconds
     /// @param otrEnabledArg true to enable OTR monitoring
     /// @param firmBucketRegistryArg shared firm bucket registry
-    /// @param firmCapacityArg per-firm bucket capacity
-    /// @param firmRefillPerSecondArg firm refill rate
     /// @param firmEnabledArg true to enable firm-level limiting
     /// @param allowLazyFirmBucketsArg true to create firm buckets
     ///        on demand at logon
     public SessionRateLimitContextFactory(
-            final double sessionCapacityArg,
-            final double sessionRefillPerSecondArg,
+            final RateLimitSettings settingsArg,
             final int otrWindowSecondsArg,
             final boolean otrEnabledArg,
             final FirmTokenBucketRegistry firmBucketRegistryArg,
-            final double firmCapacityArg,
-            final double firmRefillPerSecondArg,
             final boolean firmEnabledArg,
             final boolean allowLazyFirmBucketsArg) {
-        this.sessionCapacity = sessionCapacityArg;
-        this.sessionRefillPerSecond = sessionRefillPerSecondArg;
+        this.settings = settingsArg;
         this.otrWindowSeconds = otrWindowSecondsArg;
         this.otrEnabled = otrEnabledArg;
         this.firmBucketRegistry = firmBucketRegistryArg;
-        this.firmCapacity = firmCapacityArg;
-        this.firmRefillPerSecond = firmRefillPerSecondArg;
         this.firmEnabled = firmEnabledArg;
         this.allowLazyFirmBuckets = allowLazyFirmBucketsArg;
     }
@@ -73,8 +67,10 @@ public final class SessionRateLimitContextFactory {
     ///
     /// @return a fully populated context; never null
     public SessionRateLimitContext create(final int sessionId, final int firmId) {
-        WeightedTokenBucket sessionBucket =
-                new WeightedTokenBucket(sessionCapacity, sessionRefillPerSecond);
+        WeightedTokenBucket sessionBucket = new WeightedTokenBucket(
+                settings::sessionCapacity,
+                settings::sessionRefillPerSecond,
+                settings::generation);
 
         OrderToTradeMonitor otrMonitor = otrEnabled
                 ? new OrderToTradeMonitor(otrWindowSeconds)
@@ -84,11 +80,22 @@ public final class SessionRateLimitContextFactory {
         if (firmEnabled && firmId > 0) {
             FirmTokenBucket existing = firmBucketRegistry.bucketFor(firmId);
             if (existing == null && allowLazyFirmBuckets) {
-                firmBucketRegistry.register(firmId,
-                        new FirmTokenBucket(firmCapacity, firmRefillPerSecond));
+                firmBucketRegistry.register(firmId, newFirmBucket());
             }
         }
 
         return new SessionRateLimitContext(sessionBucket, otrMonitor);
+    }
+
+    /// Creates a firm bucket bound to the shared settings. Exposed so the
+    /// eager firm-bucket population in `RateLimitConfiguration` builds
+    /// buckets that observe the same live caps as the lazily-created ones.
+    ///
+    /// @return a fresh firm bucket reading the live firm caps
+    public FirmTokenBucket newFirmBucket() {
+        return new FirmTokenBucket(
+                settings::firmCapacity,
+                settings::firmRefillPerSecond,
+                settings::generation);
     }
 }

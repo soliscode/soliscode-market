@@ -1,12 +1,20 @@
 package com.soliscode.market.systemtest;
 
 import java.time.Duration;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
-import com.soliscode.market.test.RateLimitTopologyASystemTest;
+import com.soliscode.market.api.ConfigKey;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.SystemConfigService;
+import com.soliscode.market.session.RateLimitKeys;
+import com.soliscode.market.test.TopologyASystemTest;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
@@ -16,16 +24,45 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// Phase B.2 system tests for rate limiting (Feature 027), TopologyA flavour.
 ///
-/// Uses the `topology-a-ratelimit` profile which sets tight per-session
-/// token bucket limits (capacity=10, refill=5/s).
+/// T-0159 (Fix B): migrated off the retired boot-time `topology-a-ratelimit`
+/// profile. The test now runs against the **shared `topology-a` context** —
+/// rate limiting is enabled venue-wide with effectively-unlimited caps
+/// (transparent to every other topology-a test) — and tightens the
+/// session/firm caps to the test values (session capacity=10 refill=5/s,
+/// firm capacity=20 refill=10/s) **at runtime** through the admin
+/// typed-config path (Feature 039) in `@BeforeEach`. `TestResetService
+/// .resetAll()` (run by the superclass `@BeforeEach`, which executes first)
+/// reverts the overrides to the booted caps and hands every token bucket a
+/// pristine fill, so each test method starts deterministically.
 ///
 /// T-0131 — transport migrated to Artio. T-0135 fixed the concurrent
 /// `Session.trySend` IOOB that was the original blocker for migrating
 /// this reject-heavy test.
 @Tag("system")
-class RateLimitSystemTest extends RateLimitTopologyASystemTest {
+class RateLimitSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
+    private static final Principal ADMIN =
+            new Principal("rest-admin", Set.of("VENUE_OPERATOR"), "test:ratelimit");
+
+    /// Tightens the rate-limit caps for this test method. Runs AFTER the
+    /// superclass `@BeforeEach` (`ensureClients`, which calls
+    /// `resetAll()` and reverts any prior override), so the venue starts
+    /// each method at the unlimited boot caps and we narrow them here.
+    @BeforeEach
+    void tightenRateLimits(final @Autowired SystemConfigService systemConfigService,
+                           final @Autowired RateLimitKeys rateLimitKeys) throws Exception {
+        setCap(systemConfigService, rateLimitKeys.sessionCapacity(), 10);
+        setCap(systemConfigService, rateLimitKeys.sessionRefillPerSecond(), 5);
+        setCap(systemConfigService, rateLimitKeys.firmCapacity(), 20);
+        setCap(systemConfigService, rateLimitKeys.firmRefillPerSecond(), 10);
+    }
+
+    private static void setCap(final SystemConfigService svc,
+                               final ConfigKey<Integer> key, final int value) throws Exception {
+        svc.set(key, value, ADMIN, "RateLimitSystemTest tighten " + key.name())
+                .get(5, TimeUnit.SECONDS);
+    }
 
     /// AC-RL-01: message rate limit rejects when exceeded.
     @Test
@@ -117,17 +154,19 @@ class RateLimitSystemTest extends RateLimitTopologyASystemTest {
                 .isEqualTo('0');
     }
 
-    /// AC-RL-04: firm rate limit independent of session.
+    /// AC-RL-04: firm rate limit independent of session. Two order-entry
+    /// sessions on Firm Beta share the firm-level token bucket.
     @Test
     void firmRateLimit_independentOfSession() {
-        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIORLCLIENT2");
+        ArtioFixTestClient client1 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2B");
         int burst = 20;
         java.util.List<String> ids1 = new java.util.ArrayList<>(burst);
         java.util.List<String> ids2 = new java.util.ArrayList<>(burst);
         for (int i = 0; i < burst; i++) {
             String id1 = uniqueId();
             ids1.add(id1);
-            artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+            client1.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(id1).symbol("AAPL").side('1').orderType('2')
                     .quantity("1").price("100").build(), id1);
 
@@ -139,7 +178,7 @@ class RateLimitSystemTest extends RateLimitTopologyASystemTest {
         }
         int totalRejects = 0;
         for (String id : ids1) {
-            if (artioOrderEntryClient.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE) == '8') {
+            if (client1.awaitExecReport(id, TIMEOUT).getChar(FixTags.EXEC_TYPE) == '8') {
                 totalRejects++;
             }
         }

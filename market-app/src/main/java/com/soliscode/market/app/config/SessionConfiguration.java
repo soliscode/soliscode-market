@@ -25,6 +25,7 @@ import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.RejectCause;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.MarketFeatureSet;
@@ -64,6 +65,7 @@ import com.soliscode.market.session.PositionFillHandler;
 import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.PreTradeValidator;
 import com.soliscode.market.session.PresetRejectCodeMapper;
+import com.soliscode.market.session.RateLimitKeys;
 import com.soliscode.market.session.ReferencePriceStore;
 import com.soliscode.market.session.RejectCodeMapper;
 import com.soliscode.market.session.RejectCodePreset;
@@ -742,7 +744,9 @@ public class SessionConfiguration {
             final KillSwitchRegistry killSwitchRegistry,
             final @Autowired(required = false) TradingScheduler tradingScheduler,
             final MembershipService membershipService,
-            final @Autowired(required = false) ArtioOutboundEventPoller artioOutboundEventPoller) {
+            final @Autowired(required = false) ArtioOutboundEventPoller artioOutboundEventPoller,
+            final @Autowired(required = false) SystemConfigService systemConfigService,
+            final @Autowired(required = false) RateLimitKeys rateLimitKeys) {
         return new TestResetService(
                 orderContextStore,
                 pendingCancelAllRegistry,
@@ -754,7 +758,9 @@ public class SessionConfiguration {
                 artioOutboundEventPoller,
                 killSwitchRegistry,
                 tradingScheduler,
-                membershipService);
+                membershipService,
+                systemConfigService,
+                rateLimitKeys);
     }
 
     // -------------------------------------------------------------------------

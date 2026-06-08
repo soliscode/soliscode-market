@@ -8,12 +8,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("unit")
 class SessionRateLimitContextFactoryTest {
 
+    private static RateLimitSettings settings(final double sessionCap, final double sessionRefill,
+                                              final double firmCap, final double firmRefill) {
+        return new RateLimitSettings(sessionCap, sessionRefill, firmCap, firmRefill);
+    }
+
     @Test
     void create_returnsContext_withoutFirm() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
-                100.0, 10.0, 60, false,
-                registry, 0.0, 0.0, false, false);
+                settings(100.0, 10.0, 0.0, 0.0), 60, false,
+                registry, false, false);
 
         SessionRateLimitContext ctx = factory.create(1, 0);
 
@@ -24,8 +29,8 @@ class SessionRateLimitContextFactoryTest {
     void create_returnsDifferentContexts_perSession() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
-                100.0, 10.0, 60, false,
-                registry, 0.0, 0.0, false, false);
+                settings(100.0, 10.0, 0.0, 0.0), 60, false,
+                registry, false, false);
 
         SessionRateLimitContext ctx1 = factory.create(1, 0);
         SessionRateLimitContext ctx2 = factory.create(2, 0);
@@ -37,8 +42,8 @@ class SessionRateLimitContextFactoryTest {
     void create_withOtrEnabled_createsOtrMonitor() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
-                100.0, 10.0, 60, true,
-                registry, 0.0, 0.0, false, false);
+                settings(100.0, 10.0, 0.0, 0.0), 60, true,
+                registry, false, false);
 
         SessionRateLimitContext ctx = factory.create(1, 5);
 
@@ -50,8 +55,8 @@ class SessionRateLimitContextFactoryTest {
     void create_withFirmEnabled_butNotLazy_doesNotCreateBucket() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
-                100.0, 10.0, 60, false,
-                registry, 500.0, 50.0, true, false);
+                settings(100.0, 10.0, 500.0, 50.0), 60, false,
+                registry, true, false);
 
         factory.create(1, 10);
 
@@ -63,8 +68,8 @@ class SessionRateLimitContextFactoryTest {
     void create_withLazyFirmBuckets_createsBucketOnDemand() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
-                100.0, 10.0, 60, false,
-                registry, 500.0, 50.0, true, true);
+                settings(100.0, 10.0, 500.0, 50.0), 60, false,
+                registry, true, true);
 
         assertThat(registry.bucketFor(99)).isNull();
 
@@ -77,8 +82,8 @@ class SessionRateLimitContextFactoryTest {
     void create_withFirmEnabled_butNoFirmId_skipsRegistration() {
         FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
-                100.0, 10.0, 60, false,
-                registry, 500.0, 50.0, true, true);
+                settings(100.0, 10.0, 500.0, 50.0), 60, false,
+                registry, true, true);
 
         factory.create(1, 0); // firmId=0 → skip
 
@@ -92,11 +97,32 @@ class SessionRateLimitContextFactoryTest {
         registry.register(7, existingBucket);
 
         SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
-                100.0, 10.0, 60, false,
-                registry, 500.0, 50.0, true, true);
+                settings(100.0, 10.0, 500.0, 50.0), 60, false,
+                registry, true, true);
 
         factory.create(1, 7);
 
         assertThat(registry.bucketFor(7)).isSameAs(existingBucket);
+    }
+
+    @Test
+    void create_sessionBucket_readsLiveCaps() {
+        FirmTokenBucketRegistry registry = new FirmTokenBucketRegistry();
+        RateLimitSettings settings = settings(2.0, 0.0, 0.0, 0.0);
+        SessionRateLimitContextFactory factory = new SessionRateLimitContextFactory(
+                settings, 60, false, registry, false, false);
+
+        WeightedTokenBucket bucket = factory.create(1, 0).tokenBucket();
+        assertThat(bucket).isNotNull();
+        // capacity=2, refill=0 → two consumes pass, third fails
+        assertThat(bucket.tryConsume(1.0)).isTrue();
+        assertThat(bucket.tryConsume(1.0)).isTrue();
+        assertThat(bucket.tryConsume(1.0)).isFalse();
+
+        // Raise the cap at runtime → generation bumps → bucket refills to
+        // the new capacity on next access.
+        settings.setSessionCapacity(5.0);
+        assertThat(bucket.tryConsume(5.0)).isTrue();
+        assertThat(bucket.tryConsume(1.0)).isFalse();
     }
 }
