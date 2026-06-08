@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,8 +61,20 @@ public class ArtioInfrastructureConfiguration {
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = "market.artio.external-driver", havingValue = "false", matchIfMissing = true)
     public MediaDriver aeronMediaDriver(final ArtioProperties properties) {
+        // T-0157: harden Aeron client-liveness. Aeron's 10 s default makes the
+        // client conductor declare the driver dead on any longer CPU stall
+        // (DriverTimeoutException: FATAL), killing all in-process IPC and
+        // wedging the venue (orders accepted, no ExecutionReport). 60 s default
+        // (configurable) tolerates realistic GC / oversubscription stalls;
+        // publicationUnblockTimeoutNs MUST exceed clientLivenessTimeoutNs
+        // (Aeron Configuration.validateUnblockTimeout), so set it to 2x. Mirrors
+        // the proven-stable hardening T-0053 applied to the topology-C shared
+        // driver.
+        final long livenessNs = TimeUnit.SECONDS.toNanos(properties.clientLivenessTimeoutSeconds());
         MediaDriver.Context ctx = new MediaDriver.Context()
                 .threadingMode(parseThreadingMode(properties.mediaDriverThreadingMode()))
+                .clientLivenessTimeoutNs(livenessNs)
+                .publicationUnblockTimeoutNs(livenessNs * 2)
                 .dirDeleteOnStart(true)
                 .dirDeleteOnShutdown(true);
         if (!properties.aeronDirectory().isBlank()) {
