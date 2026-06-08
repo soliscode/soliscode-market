@@ -1,7 +1,5 @@
 package com.soliscode.market.systemtest;
 
-import java.io.IOException;
-import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -17,6 +15,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
@@ -66,8 +65,8 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
         // persistent state and resume on restart. ----
         String survivor1 = UUID.randomUUID().toString().substring(0, 8);
         String survivor2 = UUID.randomUUID().toString().substring(0, 8);
-        int oePort1 = findFreePort();
-        int mdPort1 = findFreePort();
+        int oePort1 = SharedPortAllocator.allocate();
+        int mdPort1 = SharedPortAllocator.allocate();
         ConfigurableApplicationContext ctx1 = startContext(
                 oePort1, mdPort1, commandLogPath, eventLogPath, snapshotPath);
         ArtioFixTestClient client1 = null;
@@ -96,8 +95,8 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
         // cancel only CLIENT2's bid, leaving CLIENT1's two survivors resting
         // on the book. ----
         String fresh = UUID.randomUUID().toString().substring(0, 8);
-        int oePort2 = findFreePort();
-        int mdPort2 = findFreePort();
+        int oePort2 = SharedPortAllocator.allocate();
+        int mdPort2 = SharedPortAllocator.allocate();
         ConfigurableApplicationContext ctx2 = startContext(
                 oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
         ArtioFixTestClient client2 = null;
@@ -186,13 +185,6 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
         return client;
     }
 
-    private static int findFreePort() {
-        try (ServerSocket ss = new ServerSocket(0)) {
-            return ss.getLocalPort();
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to find free port", e);
-        }
-    }
 
     private static char execType(final FixView m) {
         if (!m.isSetField(FixTags.EXEC_TYPE)) {
