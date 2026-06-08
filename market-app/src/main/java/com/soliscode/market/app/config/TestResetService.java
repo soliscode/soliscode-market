@@ -176,6 +176,7 @@ public class TestResetService {
         if (artioOutboundEventPoller != null) {
             artioOutboundEventPoller.pause();
         }
+        try {
 
         // 2. Wait for any in-flight poller iteration to finish
         try {
@@ -306,10 +307,16 @@ public class TestResetService {
             }
         }
 
-        // 15. Resume the poller — it starts with a clean
-        //     queue and clean session state.
-        if (artioOutboundEventPoller != null) {
-            artioOutboundEventPoller.resume();
+        } finally {
+            // 15. Resume the poller unconditionally — T-0157: any exception in
+            //     the steps above (transport send/drain, transitionAll,
+            //     resumeFirm join) must NOT leave the poller paused, or the
+            //     venue accepts and matches orders but never emits
+            //     ExecutionReports for the rest of the fork (a connected-but-
+            //     wedged session, heartbeats still flowing).
+            if (artioOutboundEventPoller != null) {
+                artioOutboundEventPoller.resume();
+            }
         }
 
         log.debug("Test reset complete");

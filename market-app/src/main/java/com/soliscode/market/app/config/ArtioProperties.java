@@ -25,7 +25,8 @@ public record ArtioProperties(
         String mediaDriverThreadingMode,
         Engine engine,
         MarketData marketData,
-        Session session) {
+        Session session,
+        long clientLivenessTimeoutSeconds) {
 
     /// Canonical constructor — `@ConstructorBinding` selects this constructor.
     @ConstructorBinding
@@ -46,13 +47,24 @@ public record ArtioProperties(
         if (session == null) {
             session = Session.defaults();
         }
+        if (clientLivenessTimeoutSeconds <= 0) {
+            // Aeron's default client-liveness timeout is an aggressive 10 s; a
+            // transient CPU stall (GC, fork oversubscription) longer than that
+            // makes the Aeron client conductor declare the driver dead
+            // (DriverTimeoutException: FATAL) and kill all in-process IPC
+            // (T-0157). 60 s tolerates realistic stalls while still bounding
+            // genuine driver loss. `aeronMediaDriver` also sets
+            // publicationUnblockTimeoutNs = 2x this (Aeron requires unblock >
+            // liveness).
+            clientLivenessTimeoutSeconds = 60L;
+        }
     }
 
     /// Convenience constructor producing an all-defaults instance. `enabled=false`
     /// by default so adding the infrastructure jars doesn't change the venue's
     /// boot behaviour until an operator opts in via `application.yml`.
     public ArtioProperties() {
-        this(false, false, "", "DEDICATED", Engine.defaults(), MarketData.defaults(), Session.defaults());
+        this(false, false, "", "DEDICATED", Engine.defaults(), MarketData.defaults(), Session.defaults(), 60L);
     }
 
     /// Engine-level configuration. T-0120 ships an empty engine (no FIX

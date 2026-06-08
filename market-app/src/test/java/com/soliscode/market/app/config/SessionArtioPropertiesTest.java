@@ -64,7 +64,8 @@ class SessionArtioPropertiesTest {
         ArtioProperties p = new ArtioProperties(
                 /* enabled */ false, /* externalDriver */ false,
                 /* aeronDirectory */ "", /* mediaDriverThreadingMode */ "",
-                /* engine */ null, /* marketData */ null, /* session */ null);
+                /* engine */ null, /* marketData */ null, /* session */ null,
+                /* clientLivenessTimeoutSeconds */ 0L);
         assertThat(p.session()).isEqualTo(ArtioProperties.Session.defaults());
     }
 }
