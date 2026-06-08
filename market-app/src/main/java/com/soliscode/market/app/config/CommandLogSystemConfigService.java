@@ -290,6 +290,11 @@ public final class CommandLogSystemConfigService implements SystemConfigService 
                     AdminBroadcastFrame.TypeTag.BOOLEAN,
                     AdminBroadcastFrame.encodeBoolean((Boolean) value));
         }
+        if (type == Double.class) {
+            return new AdminBroadcastFrame.Entry(name,
+                    AdminBroadcastFrame.TypeTag.DOUBLE,
+                    AdminBroadcastFrame.encodeDouble((Double) value));
+        }
         if (type == String.class) {
             return new AdminBroadcastFrame.Entry(name,
                     AdminBroadcastFrame.TypeTag.STRING,
@@ -336,6 +341,8 @@ public final class CommandLogSystemConfigService implements SystemConfigService 
             value = (T) Integer.valueOf(entry.asInteger());
         } else if (type == Boolean.class) {
             value = (T) Boolean.valueOf(entry.asBoolean());
+        } else if (type == Double.class) {
+            value = (T) Double.valueOf(entry.asDouble());
         } else if (type == String.class) {
             value = (T) entry.asString();
         } else if (Enum.class.isAssignableFrom(type)) {
