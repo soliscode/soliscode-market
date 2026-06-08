@@ -17,6 +17,7 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
+import com.soliscode.market.matching.CollarKeys;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.DropCopyDispatcher;
@@ -112,6 +113,10 @@ public class TestResetService {
     /// T-0159: the runtime-adjustable rate-limit caps. Null when rate
     /// limiting is disabled.
     private final @Nullable RateLimitKeys rateLimitKeys;
+    /// T-0161: the runtime-adjustable market-order collar keys. Reset
+    /// alongside the rate-limit keys so a shared context does not leak one
+    /// test's collar reconfiguration into the next. Null in non-matching JVMs.
+    private final @Nullable CollarKeys collarKeys;
 
     /// Creates the test reset service.
     ///
@@ -160,7 +165,8 @@ public class TestResetService {
                     tradingSchedulerArg,
             final MembershipService membershipServiceArg,
             final @Nullable SystemConfigService systemConfigServiceArg,
-            final @Nullable RateLimitKeys rateLimitKeysArg) {
+            final @Nullable RateLimitKeys rateLimitKeysArg,
+            final @Nullable CollarKeys collarKeysArg) {
         this.orderContextStore = orderContextStoreArg;
         this.pendingCancelAllRegistry =
                 pendingCancelAllRegistryArg;
@@ -177,6 +183,7 @@ public class TestResetService {
         this.membershipService = membershipServiceArg;
         this.systemConfigService = systemConfigServiceArg;
         this.rateLimitKeys = rateLimitKeysArg;
+        this.collarKeys = collarKeysArg;
         if (marketDataFIXAcceptorArg == null) {
             log.warn("test-reset.market-data-fix-acceptor-absent — "
                     + "skipping MD-acceptor reset steps. Expected on "
@@ -339,6 +346,11 @@ public class TestResetService {
         //     once the RESET_CONFIG_TYPED path landed.
         if (systemConfigService != null && rateLimitKeys != null) {
             for (ConfigKey<?> key : rateLimitKeys.all()) {
+                resetKey(key);
+            }
+        }
+        if (systemConfigService != null && collarKeys != null) {
+            for (ConfigKey<?> key : collarKeys.all()) {
                 resetKey(key);
             }
         }

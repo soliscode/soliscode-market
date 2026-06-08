@@ -44,9 +44,13 @@ public final class ClobMatchingEngine implements MatchingEngine {
     private final SelfMatchPrevention smpMode;
     private final SelfMatchPreventionKey smpKey;
     private final MarketOrderNoLiquidity noLiquidityMode;
-    private final MarketOrderPriceProtection priceProtection;
-    private final int collarWidthBps;
-    private final CollarReference collarReference;
+    // T-0161: collar parameters are runtime-adjustable (Feature 039). They are
+    // written from the admin/config thread via #updateCollar and read on the
+    // matching thread in priceMatches(); `volatile` gives the cross-thread
+    // visibility (each is an independent scalar/reference — no compound state).
+    private volatile MarketOrderPriceProtection priceProtection;
+    private volatile int collarWidthBps;
+    private volatile CollarReference collarReference;
 
     /// Order book sides
     /// key = Long.MAX_VALUE - price (best bid at index 0)
@@ -179,6 +183,27 @@ public final class ClobMatchingEngine implements MatchingEngine {
         this.sweepHighPx = 0;
         this.sweepLowPx = Long.MAX_VALUE;
         this.lastTradePx = 0;
+    }
+
+    /// Applies a runtime market-order collar reconfiguration (T-0161,
+    /// Feature 039). Written from the admin/config-apply thread; the new
+    /// values are observed by the matching thread on the next market order
+    /// via the `volatile` collar fields.
+    ///
+    /// @param priceProtectionArg the new price-protection mode
+    /// @param collarWidthBpsArg the new collar width in basis points
+    /// @param collarReferenceArg the new collar reference
+    public void updateCollar(final MarketOrderPriceProtection priceProtectionArg,
+                             final int collarWidthBpsArg,
+                             final CollarReference collarReferenceArg) {
+        this.priceProtection = priceProtectionArg;
+        this.collarWidthBps = collarWidthBpsArg;
+        this.collarReference = collarReferenceArg;
+    }
+
+    /// @return the current collar width in basis points (test/diagnostic)
+    public int collarWidthBps() {
+        return collarWidthBps;
     }
 
     /// Pre-sizes the result pool to the given capacity (T-0142). Called

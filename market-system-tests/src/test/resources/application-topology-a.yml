@@ -16,6 +16,11 @@ market:
     cancel-replace-priority: RESET_ON_ANY_CHANGE
     self-match-prevention: CANCEL_BOTH
     market-order-no-liquidity: CANCEL
+    # T-0161: booted with NONE (transparent to all topology-a tests).
+    # FatFingerSystemTest turns the collar on at runtime via admin config
+    # (market-order-price-protection=COLLAR + width-bps=100), retiring the
+    # boot-time topology-a-collar profile. The collar reference defaults to
+    # LAST_TRADE (MatchingPolicyResolver) so the runtime toggle is complete.
     market-order-price-protection: NONE
     max-price-levels-per-instrument: 500
     stop-trigger-mode: DEFERRED

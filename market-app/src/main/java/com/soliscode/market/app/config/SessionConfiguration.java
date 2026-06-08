@@ -31,6 +31,7 @@ import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
+import com.soliscode.market.matching.CollarKeys;
 import com.soliscode.market.session.ArtioExecutionReportBuilder;
 import com.soliscode.market.session.ArtioFixTranslator;
 import com.soliscode.market.session.ArtioMarketAcceptor;
@@ -746,7 +747,8 @@ public class SessionConfiguration {
             final MembershipService membershipService,
             final @Autowired(required = false) ArtioOutboundEventPoller artioOutboundEventPoller,
             final @Autowired(required = false) SystemConfigService systemConfigService,
-            final @Autowired(required = false) RateLimitKeys rateLimitKeys) {
+            final @Autowired(required = false) RateLimitKeys rateLimitKeys,
+            final @Autowired(required = false) CollarKeys collarKeys) {
         return new TestResetService(
                 orderContextStore,
                 pendingCancelAllRegistry,
@@ -760,7 +762,8 @@ public class SessionConfiguration {
                 tradingScheduler,
                 membershipService,
                 systemConfigService,
-                rateLimitKeys);
+                rateLimitKeys,
+                collarKeys);
     }
 
     // -------------------------------------------------------------------------
