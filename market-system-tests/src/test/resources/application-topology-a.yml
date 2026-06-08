@@ -40,8 +40,26 @@ market:
   admin:
     enabled: true
     command-rate-limit: 100
+  # T-0159: rate limiting is enabled venue-wide but booted with
+  # effectively-unlimited caps, so it is transparent to every topology-a
+  # test that does not opt in. RateLimitSystemTest tightens the caps at
+  # runtime through the admin typed-config path (Feature 039) and
+  # TestResetService.resetAll() reverts them between tests. This retires
+  # the former boot-time `topology-a-ratelimit` profile.
   rate-limit:
-    enabled: false
+    enabled: true
+    session:
+      capacity: 1000000000
+      refill-per-second: 1000000000
+    firm:
+      enabled: true
+      capacity: 1000000000
+      refill-per-second: 1000000000
+      allow-lazy-buckets: false
+    otr:
+      window-seconds: 60
+      max-ratio: 1000000000.0
+      action: MONITOR
   risk:
     max-net-long-position: 1000000
     max-net-short-position: 1000000
@@ -148,6 +166,14 @@ market:
           cancel-on-disconnect: true
           allowed-instruments: "*"
         - target-comp-id: ARTIOCLIENT2
+          heartbeat-interval: 30
+          cancel-on-disconnect: true
+          allowed-instruments: "*"
+        # T-0159: a second Firm Beta order-entry session so
+        # RateLimitSystemTest.firmRateLimit_independentOfSession can drive
+        # two sessions through the shared firm-level token bucket without a
+        # dedicated rate-limit profile.
+        - target-comp-id: ARTIOCLIENT2B
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"

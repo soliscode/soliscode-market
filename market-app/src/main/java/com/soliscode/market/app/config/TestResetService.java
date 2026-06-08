@@ -6,11 +6,13 @@ import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.marketdata.DepthCacheStore;
@@ -22,6 +24,7 @@ import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.PendingCancelAllRegistry;
 import com.soliscode.market.session.PositionStore;
+import com.soliscode.market.session.RateLimitKeys;
 import com.soliscode.market.session.TradePairingCoordinator;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
@@ -53,8 +56,13 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 /// - Drop-copy seqnum file store (file-based; some tests like
 ///   `DropCopySystemTest.dropCopy_reconnect_resendsRecentReports`
 ///   intentionally rely on cross-test continuity within one JVM).
-/// - `TypedConfigStore` — no concrete bean exists yet; once
-///   `RESET_CONFIG_TYPED` admin command path lands, add a step here.
+///
+/// **What IS reset as of T-0159:**
+/// - Runtime rate-limit overrides — step 16. Each [RateLimitKeys] key is
+///   reset through `SystemConfigService`, clearing the overlay back to the
+///   booted caps and refreshing every token bucket via the settings
+///   generation bump. (Other typed keys, e.g. risk limits, are left as
+///   set — tests that mutate them own their own teardown.)
 public class TestResetService {
 
     private static final Logger log =
@@ -95,6 +103,15 @@ public class TestResetService {
     /// `suspended=true`. YAML-loaded firms themselves stay; only the
     /// suspension flag is reverted.
     private final MembershipService membershipService;
+    /// T-0159: the typed-config service used to revert runtime rate-limit
+    /// overrides between tests. Null when rate limiting is disabled (no
+    /// keys to reset). Resetting a key clears its overlay and fires the
+    /// `RateLimitConfigReloader`, restoring the booted caps and handing
+    /// every bucket a pristine fill via the settings generation bump.
+    private final @Nullable SystemConfigService systemConfigService;
+    /// T-0159: the runtime-adjustable rate-limit caps. Null when rate
+    /// limiting is disabled.
+    private final @Nullable RateLimitKeys rateLimitKeys;
 
     /// Creates the test reset service.
     ///
@@ -141,7 +158,9 @@ public class TestResetService {
             final KillSwitchRegistry killSwitchRegistryArg,
             final @Nullable TradingScheduler
                     tradingSchedulerArg,
-            final MembershipService membershipServiceArg) {
+            final MembershipService membershipServiceArg,
+            final @Nullable SystemConfigService systemConfigServiceArg,
+            final @Nullable RateLimitKeys rateLimitKeysArg) {
         this.orderContextStore = orderContextStoreArg;
         this.pendingCancelAllRegistry =
                 pendingCancelAllRegistryArg;
@@ -156,6 +175,8 @@ public class TestResetService {
         this.killSwitchRegistry = killSwitchRegistryArg;
         this.tradingScheduler = tradingSchedulerArg;
         this.membershipService = membershipServiceArg;
+        this.systemConfigService = systemConfigServiceArg;
+        this.rateLimitKeys = rateLimitKeysArg;
         if (marketDataFIXAcceptorArg == null) {
             log.warn("test-reset.market-data-fix-acceptor-absent — "
                     + "skipping MD-acceptor reset steps. Expected on "
@@ -307,6 +328,21 @@ public class TestResetService {
             }
         }
 
+        // 16. T-0159: revert runtime rate-limit overrides to the booted
+        //     config. Resetting each key clears its overlay (so the next
+        //     test sees the venue's boot caps, not the prior test's tight
+        //     ones) and fires the RateLimitConfigReloader, which bumps the
+        //     RateLimitSettings generation — every session/firm bucket then
+        //     refills to its boot capacity on next use, giving each test a
+        //     pristine bucket without enumerating live sessions. This is
+        //     the typed-config reset step the class-level note promised
+        //     once the RESET_CONFIG_TYPED path landed.
+        if (systemConfigService != null && rateLimitKeys != null) {
+            for (ConfigKey<?> key : rateLimitKeys.all()) {
+                resetKey(key);
+            }
+        }
+
         } finally {
             // 15. Resume the poller unconditionally — T-0157: any exception in
             //     the steps above (transport send/drain, transitionAll,
@@ -320,5 +356,23 @@ public class TestResetService {
         }
 
         log.debug("Test reset complete");
+    }
+
+    /// Resets a single typed key to its default (boot) value, swallowing
+    /// any failure so a single problematic key does not abort the whole
+    /// reset. The generic capture lets us iterate the wildcard key list.
+    ///
+    /// @param key the key to reset
+    /// @param <T> the key value type
+    private <T> void resetKey(final ConfigKey<T> key) {
+        SystemConfigService svc = systemConfigService;
+        if (svc == null) {
+            return;
+        }
+        try {
+            svc.reset(key, Principal.SYSTEM, "test reset").join();
+        } catch (RuntimeException e) {
+            log.warn("test-reset.rate-limit-key-reset-failed key={}", key.name(), e);
+        }
     }
 }
