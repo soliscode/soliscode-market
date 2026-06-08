@@ -44,22 +44,42 @@ public final class RateLimitSettings {
     private volatile double sessionRefillPerSecond;
     private volatile double firmCapacity;
     private volatile double firmRefillPerSecond;
+    private volatile double otrMaxRatio;
+    private volatile RateLimitChecker.OtrAction otrAction;
+    private volatile double warningThresholdPct;
     private final AtomicLong generation = new AtomicLong();
 
-    /// Creates a settings holder seeded with the boot-time caps.
+    /// Creates a settings holder seeded with the boot-time caps and OTR /
+    /// warning thresholds.
+    ///
+    /// OTR "enablement" is not carried here: the per-session OTR monitor is
+    /// created (or not) at boot, and the checker only consults `otrMaxRatio`
+    /// when a monitor exists. So a disabled-OTR deployment simply never
+    /// reaches these fields. Likewise `warningThresholdPct` of `0` means no
+    /// warning (utilisation can never fall below 0%).
     ///
     /// @param sessionCapacityArg per-session bucket capacity at boot
     /// @param sessionRefillPerSecondArg per-session refill rate at boot
     /// @param firmCapacityArg per-firm bucket capacity at boot
     /// @param firmRefillPerSecondArg per-firm refill rate at boot
+    /// @param otrMaxRatioArg OTR breach threshold at boot
+    /// @param otrActionArg OTR breach action at boot
+    /// @param warningThresholdPctArg bucket-utilisation warning point at boot
+    ///        (0 = disabled)
     public RateLimitSettings(final double sessionCapacityArg,
                              final double sessionRefillPerSecondArg,
                              final double firmCapacityArg,
-                             final double firmRefillPerSecondArg) {
+                             final double firmRefillPerSecondArg,
+                             final double otrMaxRatioArg,
+                             final RateLimitChecker.OtrAction otrActionArg,
+                             final double warningThresholdPctArg) {
         this.sessionCapacity = sessionCapacityArg;
         this.sessionRefillPerSecond = sessionRefillPerSecondArg;
         this.firmCapacity = firmCapacityArg;
         this.firmRefillPerSecond = firmRefillPerSecondArg;
+        this.otrMaxRatio = otrMaxRatioArg;
+        this.otrAction = otrActionArg;
+        this.warningThresholdPct = warningThresholdPctArg;
     }
 
     /// @return the current per-session bucket capacity
@@ -82,7 +102,22 @@ public final class RateLimitSettings {
         return firmRefillPerSecond;
     }
 
-    /// @return the current generation; bumped on every cap mutation
+    /// @return the current OTR breach threshold
+    public double otrMaxRatio() {
+        return otrMaxRatio;
+    }
+
+    /// @return the current OTR breach action
+    public RateLimitChecker.OtrAction otrAction() {
+        return otrAction;
+    }
+
+    /// @return the current warning-threshold percentage (0 = disabled)
+    public double warningThresholdPct() {
+        return warningThresholdPct;
+    }
+
+    /// @return the current generation; bumped on every reconfiguration
     public long generation() {
         return generation.get();
     }
@@ -119,9 +154,34 @@ public final class RateLimitSettings {
         generation.incrementAndGet();
     }
 
-    /// Bumps the generation without changing any cap, forcing every bucket
-    /// to refill to its current capacity on next access. Used by
-    /// `TestResetService.resetAll()` to hand each test a pristine bucket.
+    /// Sets the OTR breach threshold and bumps the generation.
+    ///
+    /// @param value the new threshold
+    public void setOtrMaxRatio(final double value) {
+        this.otrMaxRatio = value;
+        generation.incrementAndGet();
+    }
+
+    /// Sets the OTR breach action and bumps the generation.
+    ///
+    /// @param value the new action
+    public void setOtrAction(final RateLimitChecker.OtrAction value) {
+        this.otrAction = value;
+        generation.incrementAndGet();
+    }
+
+    /// Sets the warning-threshold percentage and bumps the generation.
+    ///
+    /// @param value the new threshold (0 disables the warning)
+    public void setWarningThresholdPct(final double value) {
+        this.warningThresholdPct = value;
+        generation.incrementAndGet();
+    }
+
+    /// Bumps the generation without changing any value, forcing every bucket
+    /// to refill to its current capacity and the OTR monitor to clear its
+    /// window on next access. Used by `TestResetService.resetAll()` to hand
+    /// each test a pristine rate-limit slate.
     public void bumpGeneration() {
         generation.incrementAndGet();
     }

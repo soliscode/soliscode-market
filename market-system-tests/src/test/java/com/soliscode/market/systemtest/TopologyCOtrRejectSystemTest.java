@@ -1,11 +1,18 @@
 package com.soliscode.market.systemtest;
 
 import java.time.Duration;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.SystemConfigService;
+import com.soliscode.market.session.RateLimitChecker;
+import com.soliscode.market.session.RateLimitKeys;
 import com.soliscode.market.test.TopologyCRelaySystemTest;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
@@ -14,20 +21,32 @@ import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// T-0015 phase 2 third batch tier 3: Topology-C port of `OtrRejectSystemTest`.
-/// Activates the `topology-c-otr-reject` overlay profile which sets
-/// `otr.action=REJECT` and `otr.max-ratio=1.5`.
+/// Topology-C port of `OtrRejectSystemTest`.
 ///
-/// T-0131 / T-0135 — transport migrated to Artio. Reject ER path was
-/// previously blocked by the concurrent-`trySend` IOOB (T-0135).
+/// T-0161 (Feature 039): migrated off the boot-time `topology-c-otr-reject`
+/// overlay. Runs against the shared `topology-c-primary` context (OTR enabled
+/// venue-wide with an unbounded MONITOR ratio) and switches OTR to 1.5 /
+/// REJECT **at runtime** on the primary's `SystemConfigService` in
+/// `@BeforeEach` — which also propagates the `Double` `otr.max-ratio` to the
+/// relay over `AdminBroadcastChannel` (TypeTag.DOUBLE, T-0161). The OTR check
+/// itself runs in the primary's session layer. The superclass `@BeforeEach`
+/// runs first (resetAll on the primary), bumping the rate-limit generation so
+/// each test starts at ratio 0.
 @Tag("system")
 class TopologyCOtrRejectSystemTest extends TopologyCRelaySystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
+    private static final Principal ADMIN =
+            new Principal("rest-admin", Set.of("VENUE_OPERATOR"), "test:otr-c");
 
-    @Override
-    protected String[] extraPrimaryProfiles() {
-        return new String[]{"topology-c-otr-reject"};
+    @BeforeEach
+    void tightenOtr() throws Exception {
+        SystemConfigService cfg = primaryContext().getBean(SystemConfigService.class);
+        RateLimitKeys keys = primaryContext().getBean(RateLimitKeys.class);
+        cfg.set(keys.otrMaxRatio(), 1.5, ADMIN, "TopologyCOtrRejectSystemTest")
+                .get(5, TimeUnit.SECONDS);
+        cfg.set(keys.otrAction(), RateLimitChecker.OtrAction.REJECT, ADMIN,
+                "TopologyCOtrRejectSystemTest").get(5, TimeUnit.SECONDS);
     }
 
     /// AC-RL-20: OTR in REJECT mode blocks new orders once ratio > 1.5.

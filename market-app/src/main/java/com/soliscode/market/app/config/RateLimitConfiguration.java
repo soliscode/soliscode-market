@@ -60,7 +60,10 @@ public class RateLimitConfiguration {
                 sessionCapacity(rateLimit),
                 sessionRefill(rateLimit),
                 firmCapacity(rateLimit),
-                firmRefill(rateLimit));
+                firmRefill(rateLimit),
+                otrMaxRatio(rateLimit),
+                otrAction(rateLimit),
+                warningThresholdPct(rateLimit));
     }
 
     /// Typed `ConfigKey` instances for the runtime-adjustable caps, with
@@ -75,7 +78,10 @@ public class RateLimitConfiguration {
                 sessionCapacity(rateLimit),
                 sessionRefill(rateLimit),
                 firmCapacity(rateLimit),
-                firmRefill(rateLimit));
+                firmRefill(rateLimit),
+                otrMaxRatio(rateLimit),
+                otrAction(rateLimit),
+                warningThresholdPct(rateLimit));
     }
 
     /// Registers the rate-limit caps with the typed-key catalog. Declared
@@ -165,25 +171,17 @@ public class RateLimitConfiguration {
     public RateLimitChecker rateLimitChecker(
             final RateLimitProperties rateLimit,
             final MessageWeightTable messageWeightTable,
-            final FirmTokenBucketRegistry firmTokenBucketRegistry) {
+            final FirmTokenBucketRegistry firmTokenBucketRegistry,
+            final RateLimitSettings settings) {
 
         boolean firmEnabled = rateLimit.firm() != null && rateLimit.firm().enabled();
-        Double warningThresholdPct = rateLimit.warningThresholdPct();
-        Double otrMaxRatio = rateLimit.otr() != null
-                ? rateLimit.otr().maxRatio()
-                : null;
-        RateLimitChecker.OtrAction otrAction =
-                (rateLimit.otr() != null && rateLimit.otr().action() != null)
-                        ? rateLimit.otr().action()
-                        : RateLimitChecker.OtrAction.MONITOR;
-
+        // Warning threshold and OTR threshold/action are read live from the
+        // shared settings holder (T-0161), so they are runtime-adjustable.
         return new RateLimitChecker(
                 messageWeightTable,
                 firmTokenBucketRegistry,
                 firmEnabled,
-                warningThresholdPct,
-                otrMaxRatio,
-                otrAction);
+                settings);
     }
 
     /// Factory for per-session rate-limit contexts. Injected into
@@ -231,5 +229,26 @@ public class RateLimitConfiguration {
     private static int firmRefill(final RateLimitProperties rl) {
         return rl.firm() != null && rl.firm().refillPerSecond() != null
                 ? rl.firm().refillPerSecond() : DEFAULT_FIRM_REFILL;
+    }
+
+    private static double otrMaxRatio(final RateLimitProperties rl) {
+        // A disabled-OTR deployment has no per-session monitor, so this value
+        // is never consulted; fall back to "effectively never breaches".
+        if (rl.otr() != null && rl.otr().maxRatio() != null) {
+            return rl.otr().maxRatio();
+        }
+        return Double.MAX_VALUE;
+    }
+
+    private static RateLimitChecker.OtrAction otrAction(final RateLimitProperties rl) {
+        if (rl.otr() != null && rl.otr().action() != null) {
+            return rl.otr().action();
+        }
+        return RateLimitChecker.OtrAction.MONITOR;
+    }
+
+    private static double warningThresholdPct(final RateLimitProperties rl) {
+        Double v = rl.warningThresholdPct();
+        return v != null ? v : 0.0;
     }
 }

@@ -10,7 +10,8 @@ class SessionRateLimitContextFactoryTest {
 
     private static RateLimitSettings settings(final double sessionCap, final double sessionRefill,
                                               final double firmCap, final double firmRefill) {
-        return new RateLimitSettings(sessionCap, sessionRefill, firmCap, firmRefill);
+        return new RateLimitSettings(sessionCap, sessionRefill, firmCap, firmRefill,
+                Double.MAX_VALUE, RateLimitChecker.OtrAction.MONITOR, 0.0);
     }
 
     @Test

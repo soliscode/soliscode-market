@@ -37,27 +37,55 @@ public final class RateLimitKeys {
     public static final String FIRM_CAPACITY_NAME = "rate-limit.firm.capacity";
     /// Per-firm token-bucket refill rate (tokens/second).
     public static final String FIRM_REFILL_NAME = "rate-limit.firm.refill-per-second";
+    /// OTR breach threshold (fractional).
+    public static final String OTR_MAX_RATIO_NAME = "rate-limit.otr.max-ratio";
+    /// OTR breach action (MONITOR / REJECT).
+    public static final String OTR_ACTION_NAME = "rate-limit.otr.action";
+    /// Bucket-utilisation warning threshold (percent).
+    public static final String WARNING_THRESHOLD_NAME = "rate-limit.warning-threshold-pct";
 
     private final ConfigKey<Integer> sessionCapacity;
     private final ConfigKey<Integer> sessionRefillPerSecond;
     private final ConfigKey<Integer> firmCapacity;
     private final ConfigKey<Integer> firmRefillPerSecond;
+    private final ConfigKey<Double> otrMaxRatio;
+    private final ConfigKey<RateLimitChecker.OtrAction> otrAction;
+    private final ConfigKey<Double> warningThresholdPct;
 
     /// Builds the rate-limit keys with their `defaultValue` seeded from the
-    /// boot-time caps.
+    /// boot-time configuration. OTR enablement is not represented here — the
+    /// per-session OTR monitor is created (or not) at boot and the checker
+    /// only consults `otr.max-ratio`/`otr.action` when a monitor exists, so
+    /// these keys are harmless (and inert) on an OTR-disabled deployment.
+    /// A `warning-threshold-pct` of `0` means the warning is disabled.
     ///
     /// @param sessionCapacityBoot booted per-session capacity
     /// @param sessionRefillBoot booted per-session refill rate
     /// @param firmCapacityBoot booted per-firm capacity
     /// @param firmRefillBoot booted per-firm refill rate
+    /// @param otrMaxRatioBoot booted OTR threshold
+    /// @param otrActionBoot booted OTR action
+    /// @param warningThresholdBoot booted warning threshold (0 = disabled)
     public RateLimitKeys(final int sessionCapacityBoot,
                          final int sessionRefillBoot,
                          final int firmCapacityBoot,
-                         final int firmRefillBoot) {
+                         final int firmRefillBoot,
+                         final double otrMaxRatioBoot,
+                         final RateLimitChecker.OtrAction otrActionBoot,
+                         final double warningThresholdBoot) {
         this.sessionCapacity = key(SESSION_CAPACITY_NAME, sessionCapacityBoot);
         this.sessionRefillPerSecond = key(SESSION_REFILL_NAME, sessionRefillBoot);
         this.firmCapacity = key(FIRM_CAPACITY_NAME, firmCapacityBoot);
         this.firmRefillPerSecond = key(FIRM_REFILL_NAME, firmRefillBoot);
+        this.otrMaxRatio = new ConfigKey<>(
+                OTR_MAX_RATIO_NAME, Double.class, otrMaxRatioBoot,
+                Mutability.LIVE, TakesEffect.IMMEDIATE, positiveDouble(OTR_MAX_RATIO_NAME));
+        this.otrAction = new ConfigKey<>(
+                OTR_ACTION_NAME, RateLimitChecker.OtrAction.class, otrActionBoot,
+                Mutability.LIVE, TakesEffect.IMMEDIATE, Validator.alwaysValid());
+        this.warningThresholdPct = new ConfigKey<>(
+                WARNING_THRESHOLD_NAME, Double.class, warningThresholdBoot,
+                Mutability.LIVE, TakesEffect.IMMEDIATE, nonNegativeDouble(WARNING_THRESHOLD_NAME));
     }
 
     /// @return the per-session capacity key
@@ -80,10 +108,26 @@ public final class RateLimitKeys {
         return firmRefillPerSecond;
     }
 
-    /// @return all four keys, in a stable order, for catalog registration
+    /// @return the OTR breach-threshold key
+    public ConfigKey<Double> otrMaxRatio() {
+        return otrMaxRatio;
+    }
+
+    /// @return the OTR breach-action key
+    public ConfigKey<RateLimitChecker.OtrAction> otrAction() {
+        return otrAction;
+    }
+
+    /// @return the warning-threshold key
+    public ConfigKey<Double> warningThresholdPct() {
+        return warningThresholdPct;
+    }
+
+    /// @return all keys, in a stable order, for catalog registration
     public List<ConfigKey<?>> all() {
         return List.of(sessionCapacity, sessionRefillPerSecond,
-                firmCapacity, firmRefillPerSecond);
+                firmCapacity, firmRefillPerSecond,
+                otrMaxRatio, otrAction, warningThresholdPct);
     }
 
     private static ConfigKey<Integer> key(final String name, final int bootDefault) {
@@ -101,6 +145,22 @@ public final class RateLimitKeys {
                 ? ValidationResult.reject(
                         "OUT_OF_RANGE",
                         name + " must be positive; got " + v)
+                : ValidationResult.OK;
+    }
+
+    private static Validator<Double> positiveDouble(final String name) {
+        return (v, snap) -> v == null || v <= 0.0
+                ? ValidationResult.reject(
+                        "OUT_OF_RANGE",
+                        name + " must be positive; got " + v)
+                : ValidationResult.OK;
+    }
+
+    private static Validator<Double> nonNegativeDouble(final String name) {
+        return (v, snap) -> v == null || v < 0.0
+                ? ValidationResult.reject(
+                        "OUT_OF_RANGE",
+                        name + " must be >= 0; got " + v)
                 : ValidationResult.OK;
     }
 }
