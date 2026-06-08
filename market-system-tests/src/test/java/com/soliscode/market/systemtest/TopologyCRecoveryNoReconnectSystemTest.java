@@ -1,7 +1,5 @@
 package com.soliscode.market.systemtest;
 
-import java.io.IOException;
-import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -18,6 +16,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
@@ -71,8 +70,8 @@ class TopologyCRecoveryNoReconnectSystemTest {
             String aeronDir = mediaDriver.aeronDirectoryName();
 
             // ---- Context 1: place a GTC, then close ----
-            int oePort1 = findFreePort();
-            int mdPort1 = findFreePort();
+            int oePort1 = SharedPortAllocator.allocate();
+            int mdPort1 = SharedPortAllocator.allocate();
             ConfigurableApplicationContext ctx1 = startContext(
                     oePort1, mdPort1, aeronDir,
                     commandLogPath, eventLogPath, snapshotPath);
@@ -101,8 +100,8 @@ class TopologyCRecoveryNoReconnectSystemTest {
 
             // ---- Context 2: boot, verify replay populated the store,
             //      shut down WITHOUT a client connection ----
-            int oePort2 = findFreePort();
-            int mdPort2 = findFreePort();
+            int oePort2 = SharedPortAllocator.allocate();
+            int mdPort2 = SharedPortAllocator.allocate();
             ConfigurableApplicationContext ctx2 = startContext(
                     oePort2, mdPort2, aeronDir,
                     commandLogPath, eventLogPath, snapshotPath);
@@ -163,7 +162,7 @@ class TopologyCRecoveryNoReconnectSystemTest {
                         // / `MdFixAcceptorBridge` / `matchingEventBroker` —
                         // both MD-FIX and the MD Artio engine come along for
                         // free. Each context allocates a fresh MD port via
-                        // `findFreePort`, so the two boots do not race.
+                        // `SharedPortAllocator`, so the two boots do not race.
                         "--market.artio.external-driver=true",
                         "--market.artio.aeron-directory=" + aeronDir);
     }
@@ -179,13 +178,6 @@ class TopologyCRecoveryNoReconnectSystemTest {
         return client;
     }
 
-    private static int findFreePort() {
-        try (ServerSocket ss = new ServerSocket(0)) {
-            return ss.getLocalPort();
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to find free port", e);
-        }
-    }
 
     private static char execType(final FixView view) {
         if (!view.isSetField(com.soliscode.market.test.fix.FixTags.EXEC_TYPE)) {

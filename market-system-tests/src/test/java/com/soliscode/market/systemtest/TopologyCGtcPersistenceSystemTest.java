@@ -1,7 +1,5 @@
 package com.soliscode.market.systemtest;
 
-import java.io.IOException;
-import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -17,6 +15,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
@@ -65,8 +64,8 @@ class TopologyCGtcPersistenceSystemTest {
         String gtcClOrdId = UUID.randomUUID().toString().substring(0, 8);
 
         // ---- Context 1: place a GTC ----
-        int oePort1 = findFreePort();
-        int mdPort1 = findFreePort();
+        int oePort1 = SharedPortAllocator.allocate();
+        int mdPort1 = SharedPortAllocator.allocate();
         ConfigurableApplicationContext ctx1 = startContext(
                 oePort1, mdPort1, commandLogPath, eventLogPath, snapshotPath);
         ArtioFixTestClient client1 = null;
@@ -96,8 +95,8 @@ class TopologyCGtcPersistenceSystemTest {
 
         // ---- Context 2: same persistence dirs; new sessionId for the
         //      same SenderCompID; cancel via the original ClOrdID ----
-        int oePort2 = findFreePort();
-        int mdPort2 = findFreePort();
+        int oePort2 = SharedPortAllocator.allocate();
+        int mdPort2 = SharedPortAllocator.allocate();
         ConfigurableApplicationContext ctx2 = startContext(
                 oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
         ArtioFixTestClient client2 = null;
@@ -140,9 +139,9 @@ class TopologyCGtcPersistenceSystemTest {
         String snapshotPath = dir + "/snapshots";
         String gtcClOrdId = UUID.randomUUID().toString().substring(0, 8);
 
-        int oePort1 = findFreePort();
+        int oePort1 = SharedPortAllocator.allocate();
         ConfigurableApplicationContext ctx1 = startContext(
-                oePort1, findFreePort(), commandLogPath, eventLogPath, snapshotPath);
+                oePort1, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath);
         ArtioFixTestClient client1 = null;
         try {
             ctx1.getBean(MarketStateManager.class).open();
@@ -162,9 +161,9 @@ class TopologyCGtcPersistenceSystemTest {
 
         LockSupport.parkNanos(500_000_000L);
 
-        int oePort2 = findFreePort();
+        int oePort2 = SharedPortAllocator.allocate();
         ConfigurableApplicationContext ctx2 = startContext(
-                oePort2, findFreePort(), commandLogPath, eventLogPath, snapshotPath);
+                oePort2, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath);
         ArtioFixTestClient decoy = null;
         ArtioFixTestClient owner = null;
         try {
@@ -217,8 +216,8 @@ class TopologyCGtcPersistenceSystemTest {
         String gtcClOrdId = UUID.randomUUID().toString().substring(0, 8);
 
         // ---- Context 1: place a GTC bid at 1 ----
-        int oePort1 = findFreePort();
-        int mdPort1 = findFreePort();
+        int oePort1 = SharedPortAllocator.allocate();
+        int mdPort1 = SharedPortAllocator.allocate();
         ConfigurableApplicationContext ctx1 = startContext(
                 oePort1, mdPort1, commandLogPath, eventLogPath, snapshotPath);
         ArtioFixTestClient client1 = null;
@@ -242,8 +241,8 @@ class TopologyCGtcPersistenceSystemTest {
         LockSupport.parkNanos(500_000_000L);
 
         // ---- Context 2: prove the GTC is still on the book ----
-        int oePort2 = findFreePort();
-        int mdPort2 = findFreePort();
+        int oePort2 = SharedPortAllocator.allocate();
+        int mdPort2 = SharedPortAllocator.allocate();
         ConfigurableApplicationContext ctx2 = startContext(
                 oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
         ArtioFixTestClient client2 = null;
@@ -300,13 +299,6 @@ class TopologyCGtcPersistenceSystemTest {
         return client;
     }
 
-    private static int findFreePort() {
-        try (ServerSocket ss = new ServerSocket(0)) {
-            return ss.getLocalPort();
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to find free port", e);
-        }
-    }
 
     private static char execType(final FixView m) {
         if (!m.isSetField(FixTags.EXEC_TYPE)) {

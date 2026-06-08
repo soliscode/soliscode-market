@@ -1,7 +1,5 @@
 package com.soliscode.market.systemtest;
 
-import java.io.IOException;
-import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -19,6 +17,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
@@ -67,8 +66,8 @@ class TopologyCOrderIdUniquenessSystemTest {
             String aeronDir = mediaDriver.aeronDirectoryName();
 
             // ---- Context 1: submit N orders, capture their orderIds ----
-            int oePort1 = findFreePort();
-            int mdPort1 = findFreePort();
+            int oePort1 = SharedPortAllocator.allocate();
+            int mdPort1 = SharedPortAllocator.allocate();
             ConfigurableApplicationContext ctx1 = startContext(
                     oePort1, mdPort1, aeronDir,
                     commandLogPath, eventLogPath, snapshotPath);
@@ -101,8 +100,8 @@ class TopologyCOrderIdUniquenessSystemTest {
             LockSupport.parkNanos(5_000_000_000L);
 
             // ---- Context 2: submit M orders, capture their orderIds ----
-            int oePort2 = findFreePort();
-            int mdPort2 = findFreePort();
+            int oePort2 = SharedPortAllocator.allocate();
+            int mdPort2 = SharedPortAllocator.allocate();
             ConfigurableApplicationContext ctx2 = startContext(
                     oePort2, mdPort2, aeronDir,
                     commandLogPath, eventLogPath, snapshotPath);
@@ -187,13 +186,6 @@ class TopologyCOrderIdUniquenessSystemTest {
         return client;
     }
 
-    private static int findFreePort() {
-        try (ServerSocket ss = new ServerSocket(0)) {
-            return ss.getLocalPort();
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to find free port", e);
-        }
-    }
 
     private static String orderId(final FixView view) {
         if (!view.isSetField(FixTags.ORDER_ID)) {

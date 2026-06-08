@@ -1,7 +1,5 @@
 package com.soliscode.market.systemtest;
 
-import java.io.IOException;
-import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -19,6 +17,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.EventLogCatchUpReader;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
@@ -62,8 +61,8 @@ class SessionRecoverySystemTest {
         String sellClOrdId = UUID.randomUUID().toString().substring(0, 8);
 
         // ---- Context 1: place resting buy then crossing sell ----
-        int oePort1 = findFreePort();
-        int mdPort1 = findFreePort();
+        int oePort1 = SharedPortAllocator.allocate();
+        int mdPort1 = SharedPortAllocator.allocate();
         ConfigurableApplicationContext ctx1 = startContext(
                 oePort1, mdPort1, commandLogPath, eventLogPath, snapshotPath);
         ArtioFixTestClient client1 = null;
@@ -103,8 +102,8 @@ class SessionRecoverySystemTest {
         LockSupport.parkNanos(500_000_000L);
 
         // ---- Context 2: start fresh, call catchUp(), assert event count > 0 ----
-        int oePort2 = findFreePort();
-        int mdPort2 = findFreePort();
+        int oePort2 = SharedPortAllocator.allocate();
+        int mdPort2 = SharedPortAllocator.allocate();
         ConfigurableApplicationContext ctx2 = startContext(
                 oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
         try {
@@ -152,11 +151,4 @@ class SessionRecoverySystemTest {
         return client;
     }
 
-    private static int findFreePort() {
-        try (ServerSocket ss = new ServerSocket(0)) {
-            return ss.getLocalPort();
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to find free port", e);
-        }
-    }
 }
