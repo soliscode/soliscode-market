@@ -57,6 +57,8 @@
         <artio.version>0.177</artio.version>
         <chronicle.queue.version>5.25ea3</chronicle.queue.version>
         <jetcd.version>0.7.7</jetcd.version>
+        <!-- T-0165: patched Vert.x (jetcd transitively pulls 4.5.1 — CVE-2024-8391). -->
+        <vertx.version>4.5.11</vertx.version>
         <spring.retry.version>2.0.7</spring.retry.version>
         <log4j2.version>2.23.1</log4j2.version>
         <slf4j.version>2.0.13</slf4j.version>
@@ -91,6 +93,14 @@
              Set jacoco.check.skip=true in modules with no production sources. -->
         <jacoco.minimum.coverage>0.00</jacoco.minimum.coverage>
         <jacoco.check.skip>false</jacoco.check.skip>
+        <!-- T-0165: OWASP Dependency-Check. Runs by default at `verify` (so a plain
+             `mvn install` scans for known-vulnerable dependencies); the fast path
+             opts out with `-Ddependency-check.skip=true`. Needs an NVD API key
+             (env NVD_API_KEY) to avoid NVD rate-limiting; the CVE DB is cached
+             under ~/.m2 between runs. failBuildOnCVSS=7 fails on High + Critical. -->
+        <dependency.check.version>10.0.4</dependency.check.version>
+        <dependency-check.skip>false</dependency-check.skip>
+        <dependency-check.failBuildOnCVSS>7</dependency-check.failBuildOnCVSS>
     </properties>
 
     <dependencyManagement>
@@ -280,6 +290,21 @@
                 <groupId>io.etcd</groupId>
                 <artifactId>jetcd-core</artifactId>
                 <version>${jetcd.version}</version>
+            </dependency>
+
+            <!-- T-0165: force patched Vert.x. jetcd 0.7.7 pulls vertx-grpc/vertx-core
+                 4.5.1 transitively, which carries CVE-2024-8391 (HTTP/2 DoS, CVSS 7.5,
+                 fixed in 4.5.10). Pin both vertx artifacts to a patched 4.5.x — a
+                 same-minor patch bump, API-compatible with jetcd. -->
+            <dependency>
+                <groupId>io.vertx</groupId>
+                <artifactId>vertx-core</artifactId>
+                <version>${vertx.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.vertx</groupId>
+                <artifactId>vertx-grpc</artifactId>
+                <version>${vertx.version}</version>
             </dependency>
 
             <!-- Spring Retry -->
@@ -584,6 +609,44 @@
                         <phase>package</phase>
                         <goals>
                             <goal>jar</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- T-0165: OWASP Dependency-Check. `inherited=false` + the `aggregate`
+                 goal means it runs ONCE over the whole reactor (not per module),
+                 bound to `verify` so a plain `mvn install` scans for known-vulnerable
+                 dependencies. Fast path opts out with `-Ddependency-check.skip=true`.
+                 NVD API key read from env NVD_API_KEY; the CVE DB is cached between
+                 runs. Test-scope deps are skipped by the plugin default. -->
+            <plugin>
+                <groupId>org.owasp</groupId>
+                <artifactId>dependency-check-maven</artifactId>
+                <version>${dependency.check.version}</version>
+                <inherited>false</inherited>
+                <configuration>
+                    <skip>${dependency-check.skip}</skip>
+                    <failBuildOnCVSS>${dependency-check.failBuildOnCVSS}</failBuildOnCVSS>
+                    <nvdApiKey>${env.NVD_API_KEY}</nvdApiKey>
+                    <!-- T-0165: Sonatype OSS Index is a supplementary data source that
+                         requires Sonatype credentials (anonymous access now 401s);
+                         disabled so the build relies on the authoritative NVD source
+                         we DO have a key for. Re-enable with credentials if desired. -->
+                    <ossindexAnalyzerEnabled>false</ossindexAnalyzerEnabled>
+                    <formats>
+                        <format>HTML</format>
+                        <format>JSON</format>
+                    </formats>
+                    <suppressionFiles>
+                        <suppressionFile>${maven.multiModuleProjectDirectory}/config/owasp/dependency-check-suppressions.xml</suppressionFile>
+                    </suppressionFiles>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>owasp-dependency-check</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>aggregate</goal>
                         </goals>
                     </execution>
                 </executions>

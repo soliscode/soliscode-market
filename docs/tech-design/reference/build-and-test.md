@@ -32,10 +32,16 @@ proves the whole project is clean end-to-end. With no `-D` flags it runs
 - Javadoc generation, gated at `doclint=all` + `failOnWarnings=true` (bound via
   the `attach-javadocs` execution at the `package` phase; generated codec
   packages — SBE/Artio/JMH — are doc-lint-excluded via `-Xdoclint/package`);
-- Checkstyle and ErrorProne / NullAway (gating errors).
+- Checkstyle and ErrorProne / NullAway (gating errors);
+- **OWASP Dependency-Check** (T-0165) — scans the dependency tree for known CVEs,
+  bound to `verify` (runs once over the reactor via the `aggregate` goal,
+  `failBuildOnCVSS=7` → fails on High/Critical). Needs an **NVD API key** in env
+  `NVD_API_KEY`; the CVE database is cached under
+  `~/.m2/repository/org/owasp/dependency-check-data/` between runs (first run is
+  slow while it populates). Suppressions: `config/owasp/dependency-check-suppressions.xml`.
 
-Expect ~15–25 min wall-clock (the system-test suite dominates). This is the
-authoritative pre-merge / CI build.
+Expect ~15–25 min wall-clock (the system-test suite dominates; a cold NVD cache
+adds several more on the first run). This is the authoritative pre-merge / CI build.
 
 > Per-module JaCoCo floors (`jacoco.minimum.coverage`) are enforced
 > **regression floors** set just under each module's current actual coverage,
@@ -47,7 +53,7 @@ shortcuts are now *flags you pass*, not defaults:
 
 | Goal | Command | Drops |
 |------|---------|-------|
-| Quick gated install (compile + static analysis, no tests/coverage/javadoc) | `mvn -DskipTests -Dskip.system.tests=true -Djacoco.check.skip=true -Dmaven.javadoc.skip=true install` | tests, system tests, coverage check, Javadoc |
+| Quick gated install (compile + static analysis, no tests/coverage/javadoc/CVE scan) | `mvn -DskipTests -Dskip.system.tests=true -Djacoco.check.skip=true -Dmaven.javadoc.skip=true -Ddependency-check.skip=true install` | tests, system tests, coverage check, Javadoc, OWASP scan |
 | Per-module unit iteration | `mvn -pl <module> test -Djacoco.check.skip=true` | coverage check, other modules |
 
 > Note: `market-system-tests` binds its surefire `skipTests` to
