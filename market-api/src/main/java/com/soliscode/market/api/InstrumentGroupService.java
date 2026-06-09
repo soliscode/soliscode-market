@@ -114,6 +114,11 @@ public interface InstrumentGroupService {
     /// Notified after a new group has been registered.
     @FunctionalInterface
     interface GroupCreatedListener {
+        /// Invoked after a new group has been registered locally.
+        ///
+        /// @param group  the newly registered group
+        /// @param by     the principal that initiated the change
+        /// @param source the origin of the change (local API, replication, …)
         void onGroupCreated(InstrumentGroup group, Principal by, ChangeSource source);
     }
 
@@ -121,6 +126,12 @@ public interface InstrumentGroupService {
     /// holds the pre-update snapshot; `current` the post-update.
     @FunctionalInterface
     interface GroupUpdatedListener {
+        /// Invoked after a group's configuration has been updated locally.
+        ///
+        /// @param previous the pre-update snapshot
+        /// @param current  the post-update snapshot
+        /// @param by       the principal that initiated the change
+        /// @param source   the origin of the change (local API, replication, …)
         void onGroupUpdated(InstrumentGroup previous, InstrumentGroup current,
                             Principal by, ChangeSource source);
     }
@@ -128,6 +139,11 @@ public interface InstrumentGroupService {
     /// Notified after a group has been deleted.
     @FunctionalInterface
     interface GroupDeletedListener {
+        /// Invoked after a group has been deleted locally.
+        ///
+        /// @param group  the deleted group
+        /// @param by     the principal that initiated the change
+        /// @param source the origin of the change (local API, replication, …)
         void onGroupDeleted(InstrumentGroup group, Principal by, ChangeSource source);
     }
 }

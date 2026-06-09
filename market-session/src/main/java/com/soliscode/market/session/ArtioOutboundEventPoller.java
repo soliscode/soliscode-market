@@ -92,6 +92,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// @param sessionTradingStateCacheArg phase-change cache (nullable)
     /// @param massCancelConfirmationSinkArg acceptor that owns the T-0041
     ///                                    CONFIRMED mass-cancel registry
+    /// @param sessionByParticipantArg     restart-stable fallback resolver:
+    ///                                    participant CompID → live [Session]
     public ArtioOutboundEventPoller(
             final Transport<MatchingCommand, MatchingEvent> sharedTransportArg,
             final OrderContextStore orderContextStoreArg,

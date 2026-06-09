@@ -48,6 +48,8 @@ public class SystemConfigCoreConfiguration {
     /// (gated to `session-active`) is not active. An empty in-memory provider
     /// satisfies the autowire surface; matching-/audit-only JVMs don't write
     /// configuration through this path.
+    ///
+    /// @return the fallback in-memory config provider
     @Bean
     @ConditionalOnMissingBean(ConfigProvider.class)
     public ConfigProvider coreConfigProvider() {
@@ -57,6 +59,9 @@ public class SystemConfigCoreConfiguration {
     /// Fallback `ConfigKeyCatalog` aggregating every discovered
     /// `ConfigKeyRegistrar` bean. Defers to role-specific producers when
     /// they activate (`RiskBeansConfiguration` / `RelayConfigServiceSupport`).
+    ///
+    /// @param registrars all discovered config-key registrar beans
+    /// @return the aggregated config-key catalog
     @Bean
     @ConditionalOnMissingBean(ConfigKeyCatalog.class)
     public ConfigKeyCatalog coreConfigKeyCatalog(final List<ConfigKeyRegistrar> registrars) {
@@ -65,6 +70,9 @@ public class SystemConfigCoreConfiguration {
 
     /// Fallback `InMemorySystemConfigService` for role JVMs where no
     /// role-specific producer is active.
+    ///
+    /// @param catalog the config-key catalog
+    /// @return the fallback in-memory system-config service
     @Bean
     @ConditionalOnMissingBean(InMemorySystemConfigService.class)
     public InMemorySystemConfigService coreInMemorySystemConfigService(final ConfigKeyCatalog catalog) {
@@ -74,6 +82,9 @@ public class SystemConfigCoreConfiguration {
     /// Fallback `SystemConfigService` for role JVMs without a `@Primary`
     /// producer. Returns the bare `InMemorySystemConfigService` (no admin
     /// broadcast channel).
+    ///
+    /// @param in the in-memory system-config service to wrap
+    /// @return the fallback system-config service
     @Bean
     @ConditionalOnMissingBean(SystemConfigService.class)
     public SystemConfigService coreSystemConfigService(final InMemorySystemConfigService in) {

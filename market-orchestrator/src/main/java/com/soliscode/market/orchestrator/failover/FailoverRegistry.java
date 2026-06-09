@@ -22,6 +22,9 @@ public final class FailoverRegistry {
 
     private final AtomicReference<Map<Integer, ShardFailoverConfig>> byShardId;
 
+    /// Creates a registry seeded with one config per matching shard.
+    ///
+    /// @param initial the per-shard failover configs (shard ids must be unique)
     public FailoverRegistry(final List<ShardFailoverConfig> initial) {
         Map<Integer, ShardFailoverConfig> map = new HashMap<>();
         for (ShardFailoverConfig c : initial) {
@@ -33,10 +36,17 @@ public final class FailoverRegistry {
         this.byShardId = new AtomicReference<>(Map.copyOf(map));
     }
 
+    /// Returns the failover config for a shard, if known.
+    ///
+    /// @param shardId the shard to look up
+    /// @return the shard's failover config, or empty if not registered
     public Optional<ShardFailoverConfig> get(final int shardId) {
         return Optional.ofNullable(byShardId.get().get(shardId));
     }
 
+    /// Returns every registered shard's failover config.
+    ///
+    /// @return a snapshot of every registered shard's failover config
     public List<ShardFailoverConfig> all() {
         return List.copyOf(byShardId.get().values());
     }
@@ -45,6 +55,9 @@ public final class FailoverRegistry {
     /// successful handoff. Atomic-snapshot replacement; concurrent
     /// readers see either the pre-swap or post-swap snapshot, never an
     /// inconsistent intermediate.
+    ///
+    /// @param shardId the shard whose roles to swap
+    /// @param newPrimaryId the promoted standby's id, now the primary
     public void recordHandoffComplete(final int shardId, final String newPrimaryId) {
         byShardId.updateAndGet(current -> {
             ShardFailoverConfig prior = current.get(shardId);

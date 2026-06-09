@@ -39,11 +39,18 @@ public final class AgentRestApi {
     private final ProcessSupervisor supervisor;
     private final AgentReporter reporter;
 
+    /// Creates the REST API over the given process supervisor and reporter.
+    ///
+    /// @param supervisorArg the supervisor managing this host's processes
+    /// @param reporterArg the reporter producing host state snapshots
     public AgentRestApi(final ProcessSupervisor supervisorArg, final AgentReporter reporterArg) {
         this.supervisor = supervisorArg;
         this.reporter = reporterArg;
     }
 
+    /// Reports the agent's own health and supervised-process count.
+    ///
+    /// @return a status map with `status` and `supervisedProcesses` entries
     @GetMapping("/health")
     public Map<String, Object> health() {
         return Map.of(
@@ -51,6 +58,12 @@ public final class AgentRestApi {
             "supervisedProcesses", supervisor.all().size());
     }
 
+    /// Starts the process for the given role with the supplied command.
+    ///
+    /// @param role the role to start
+    /// @param body the start request carrying the process command line
+    /// @return 200 with the launched role, PID and command, 409 if already
+    ///     running, or 500 on launch failure
     @PostMapping("/processes/{role}/start")
     public ResponseEntity<Map<String, Object>> start(
             final @PathVariable String role,
@@ -68,6 +81,10 @@ public final class AgentRestApi {
         }
     }
 
+    /// Stops the process for the given role, using SIGTERM-with-escalation.
+    ///
+    /// @param role the role to stop
+    /// @return 200 with the role and whether the stop was graceful
     @PostMapping("/processes/{role}/stop")
     public ResponseEntity<Map<String, Object>> stop(final @PathVariable String role) {
         boolean graceful = supervisor.stop(role);
@@ -76,6 +93,11 @@ public final class AgentRestApi {
             "graceful", graceful));
     }
 
+    /// Reports the current state of the role's supervised process.
+    ///
+    /// @param role the role to query
+    /// @return 200 with the process state, or 404 if no process is supervised
+    ///     for the role
     @GetMapping("/processes/{role}/status")
     public ResponseEntity<Map<String, Object>> status(final @PathVariable String role) {
         Optional<SupervisedProcess> sp = supervisor.get(role);
@@ -94,19 +116,29 @@ public final class AgentRestApi {
             "circuitBreakerOpen", breakerOpen));
     }
 
+    /// Resets the circuit breaker for the role (Rule AGT-2 force-restart hook).
+    ///
+    /// @param role the role whose circuit breaker should be reset
+    /// @return 200 with the role and a `breakerReset` confirmation flag
     @PostMapping("/processes/{role}/breaker/reset")
     public ResponseEntity<Map<String, Object>> resetBreaker(final @PathVariable String role) {
         supervisor.resetBreaker(role);
         return ResponseEntity.ok(Map.of("role", role, "breakerReset", true));
     }
 
+    /// Returns the current host state snapshot.
+    ///
+    /// @return the current `HostStateReport`
     @GetMapping("/host-report")
     public HostStateReport hostReport() {
         return reporter.currentReport();
     }
 
     /// Request body for `POST /processes/{role}/start`.
+    ///
+    /// @param command the process command line, as argv tokens (non-empty)
     public record StartRequest(List<String> command) {
+        /// Validates that the command is non-empty.
         public StartRequest {
             if (command == null || command.isEmpty()) {
                 throw new IllegalArgumentException("command must be non-empty");

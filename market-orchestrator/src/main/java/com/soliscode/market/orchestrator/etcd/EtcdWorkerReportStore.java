@@ -16,14 +16,18 @@ import io.etcd.jetcd.kv.GetResponse;
 /// Per-worker report store. Each worker publishes a [WorkerReport] under
 /// `/market/orchestrator/workers/<workerId>`; the coordinator reads them
 /// to drive the handoff state machine via
-/// [SeqNumFencedHandoff.WorkerReportPoller].
+/// {@code SeqNumFencedHandoff.WorkerReportPoller}.
 public final class EtcdWorkerReportStore implements WorkerReportStore {
 
+    /// etcd key prefix under which per-worker reports are published.
     public static final String WORKERS_KEY_PREFIX = "/market/orchestrator/workers/";
 
     private final Client client;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /// Creates a worker-report store backed by etcd.
+    ///
+    /// @param clientArg the jetcd client
     public EtcdWorkerReportStore(final Client clientArg) {
         this.client = clientArg;
     }

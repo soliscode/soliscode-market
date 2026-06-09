@@ -44,6 +44,10 @@ public final class EtcdHandoffStore implements HandoffStore {
     private final ByteSequence key;
     private final ObjectMapper mapper;
 
+    /// Creates a handoff store backed by a single etcd key.
+    ///
+    /// @param clientArg the jetcd client
+    /// @param keyPath the etcd key holding the handoff record
     public EtcdHandoffStore(final Client clientArg, final String keyPath) {
         this.client = clientArg;
         this.key = ByteSequence.from(keyPath, StandardCharsets.UTF_8);

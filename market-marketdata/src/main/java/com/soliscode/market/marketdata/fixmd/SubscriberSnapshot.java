@@ -43,6 +43,14 @@ public final class SubscriberSnapshot {
     /// AtomicInteger reference itself is final; only its counter mutates.
     private final AtomicInteger pendingFrames = new AtomicInteger();
 
+    /// Creates an immutable per-subscriber snapshot.
+    ///
+    /// @param sessionArg          the FIX session this subscription belongs to
+    /// @param pluginIndexArg      the dense plugin index serving this subscription
+    /// @param stateHolderArg      the mutable session-state holder
+    /// @param pluginLocalStateArg opaque per-plugin state, or null
+    /// @param mdReqIdArg          the pre-encoded ASCII `MDReqID` bytes
+    /// @param subscriptionEpochArg the monotonically increasing subscription epoch
     public SubscriberSnapshot(
             final Session sessionArg,
             final int pluginIndexArg,
@@ -70,18 +78,30 @@ public final class SubscriberSnapshot {
         this.targetCompIdAscii = sessionArg.targetCompId().getBytes(StandardCharsets.US_ASCII);
     }
 
+    /// Returns the FIX session this subscription belongs to.
+    ///
+    /// @return the subscribing FIX session
     public Session session() {
         return session;
     }
 
+    /// Returns the dense plugin index serving this subscription.
+    ///
+    /// @return the dense plugin index
     public int pluginIndex() {
         return pluginIndex;
     }
 
+    /// Returns the mutable session-state holder for this subscription.
+    ///
+    /// @return the session-state holder
     public SessionStateHolder stateHolder() {
         return stateHolder;
     }
 
+    /// Returns the opaque per-plugin state for this subscription, or null.
+    ///
+    /// @return the per-plugin local state, or null if none
     public @Nullable Object pluginLocalState() {
         return pluginLocalState;
     }
@@ -95,6 +115,9 @@ public final class SubscriberSnapshot {
         return mdReqId;
     }
 
+    /// Returns the monotonically increasing subscription epoch.
+    ///
+    /// @return the subscription epoch
     public long subscriptionEpoch() {
         return subscriptionEpoch;
     }

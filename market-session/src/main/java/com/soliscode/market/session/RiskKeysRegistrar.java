@@ -13,6 +13,10 @@ import com.soliscode.market.api.ConfigKeyRegistrar;
 /// remains framework-annotation-free per the constitution.
 public final class RiskKeysRegistrar implements ConfigKeyRegistrar {
 
+    /// Creates a registrar contributing the static `RiskKeys` constants.
+    public RiskKeysRegistrar() {
+    }
+
     @Override
     public List<ConfigKey<?>> keys() {
         return List.of(

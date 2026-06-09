@@ -149,7 +149,7 @@ public class SessionConfiguration {
 
     /// Creates the session trading state cache, initialized to CONTINUOUS.
     ///
-    /// @param props market properties
+    /// @param instrumentsProps instrument definitions to seed the cache
     /// @return session trading state cache
     @Bean
     public SessionTradingStateCache sessionTradingStateCache(final InstrumentsProperties instrumentsProps) {
@@ -178,7 +178,6 @@ public class SessionConfiguration {
 
     /// Creates the execution ID generator.
     ///
-    /// @param props market properties
     /// @return exec ID generator
     @Bean
     public ExecIdGenerator execIdGenerator() {
@@ -190,7 +189,7 @@ public class SessionConfiguration {
 
     /// Creates the duplicate event filter.
     ///
-    /// @param props market properties
+    /// @param matching matching properties (shard count)
     /// @return duplicate event filter
     @Bean
     public DuplicateEventFilter duplicateEventFilter(final MatchingProperties matching) {
@@ -208,7 +207,7 @@ public class SessionConfiguration {
     /// `reject-codes` block is absent, the FIX-spec default mapping
     /// applies — preserving pre-T-0054 wire behaviour.
     ///
-    /// @param props market properties
+    /// @param sessionStore session-store properties (reject-codes block)
     /// @return the configured reject-code mapper
     @Bean
     public RejectCodeMapper rejectCodeMapper(final SessionStoreProperties sessionStore) {
@@ -242,7 +241,8 @@ public class SessionConfiguration {
 
     /// Creates the session dispatcher that routes commands to shard transports.
     ///
-    /// @param props market properties
+    /// @param matching matching properties (shard count)
+    /// @param instrumentsProps instrument definitions for shard routing
     /// @param matchingTransport matching transport
     /// @return session dispatcher
     @Bean
@@ -309,6 +309,7 @@ public class SessionConfiguration {
     /// @param orderContextStore order context store
     /// @param sessionDispatcher session dispatcher
     /// @param pendingCancelAllRegistry pending cancel-all registry
+    /// @param participantIdAllocator participant-id allocator (null in Topology A)
     /// @return cancel-on-disconnect handler
     @Bean
     public CancelOnDisconnectHandler cancelOnDisconnectHandler(
@@ -384,6 +385,16 @@ public class SessionConfiguration {
     ///
     /// Mirrors the legacy QFJ `fixTranslator` bean ctor surface (same
     /// upstream beans). Slice 4c deletes the legacy bean.
+    ///
+    /// @param instrumentService instrument lookup service
+    /// @param membershipService firm/membership lookup service
+    /// @param sessionRegistry participant registry
+    /// @param orderContextStore order context store
+    /// @param preTradeValidator pre-trade validation checks
+    /// @param featureSet enabled-feature holder
+    /// @param rejectCodeMapper venue reject-code mapper
+    /// @param sessionStore session-store properties (ExecInst policy)
+    /// @return the Artio FIX translator
     @Bean
     public ArtioFixTranslator artioFixTranslator(
             final InstrumentService instrumentService,
@@ -485,6 +496,12 @@ public class SessionConfiguration {
     /// T-0129 slice 4b — Artio execution-report builder. Mirrors the
     /// legacy QFJ `executionReportBuilder` bean; slice 4c deletes the
     /// QFJ-side builder once `EventLogCatchUpReader` migrates.
+    ///
+    /// @param execIdGenerator execution-id generator
+    /// @param duplicateEventFilter duplicate-event filter
+    /// @param instrumentService instrument lookup service
+    /// @param lastTradePriceCache last-trade price cache
+    /// @return the Artio execution-report builder
     @Bean
     public ArtioExecutionReportBuilder artioExecutionReportBuilder(
             final ExecIdGenerator execIdGenerator,
@@ -503,6 +520,26 @@ public class SessionConfiguration {
     /// Per-session-transport map, drop-copy dispatch, and per-session
     /// rate-limit context wiring carry over from the QFJ bean shape;
     /// some are slice-3-deferred behaviour that slice 4c finalises.
+    ///
+    /// @param sessionRegistry participant registry
+    /// @param instrumentService instrument lookup service
+    /// @param orderContextStore order context store
+    /// @param sessionDispatcher session dispatcher
+    /// @param rfqTransport RFQ transport (null when RFQ disabled)
+    /// @param dropCopyDispatcher drop-copy dispatcher (null when DC disabled)
+    /// @param cancelOnDisconnectHandler cancel-on-disconnect handler
+    /// @param artioFixTranslator inbound FIX → command translator
+    /// @param artioExecutionReportBuilder outbound execution-report builder
+    /// @param pendingCancelAllRegistry pending cancel-all registry
+    /// @param featureSet enabled-feature holder
+    /// @param matchingTransport matching transport
+    /// @param rateLimitContextFactory per-session rate-limit context factory (nullable)
+    /// @param dealerIdMap shared CompID → dealer-id map
+    /// @param sessionStore session-store properties (mass-cancel semantics)
+    /// @param massCancelTimeoutExecutor scheduler for mass-cancel timeout fallback
+    /// @param participantIdAllocator participant-id allocator (null in Topology A)
+    /// @param orderIdAllocator order-id allocator (null in Topology A)
+    /// @return the Artio market acceptor
     @Bean
     @Primary
     public ArtioMarketAcceptor artioMarketAcceptor(
@@ -574,6 +611,8 @@ public class SessionConfiguration {
     /// mass-cancel timeout fallback (emits a partial 35=r when not every
     /// per-order ER=4 arrives in time). Shared by [ArtioMarketAcceptor];
     /// idle under `DISPATCHED`.
+    ///
+    /// @return the single-thread mass-cancel timeout scheduler
     @Bean(destroyMethod = "shutdownNow")
     public ScheduledExecutorService massCancelTimeoutExecutor() {
         return Executors.newSingleThreadScheduledExecutor(r -> {
@@ -588,6 +627,9 @@ public class SessionConfiguration {
     /// [PasswordAuthenticator] into Artio's engine-side auth callback so
     /// every inbound Logon is authenticated before the library acquires
     /// the session.
+    ///
+    /// @param passwordAuthenticator the credential authenticator
+    /// @return the OE authentication strategy
     @Bean
     public OrderEntryAuthenticationStrategy orderEntryAuthenticationStrategy(
             final PasswordAuthenticator passwordAuthenticator) {
@@ -600,6 +642,9 @@ public class SessionConfiguration {
     /// [uk.co.real_logic.artio.library.SessionHandler]). The acceptor
     /// bean above is `@Primary` so downstream beans that request
     /// `ArtioMarketAcceptor` by type resolve to it deterministically.
+    ///
+    /// @param acceptor the Artio market acceptor singleton
+    /// @return the session-acquire handler (the acceptor itself)
     @Bean
     @Qualifier("artioOeSessionAcquireHandler")
     public SessionAcquireHandler artioOeSessionAcquireHandler(final ArtioMarketAcceptor acceptor) {
@@ -698,6 +743,17 @@ public class SessionConfiguration {
     /// [ArtioExecutionReportBuilder], and sends it through the Artio
     /// [uk.co.real_logic.artio.session.Session] resolved via
     /// [ArtioMarketAcceptor#idToSessionMap].
+    ///
+    /// @param matchingTransport matching transport (outbound event source)
+    /// @param orderContextStore order context store
+    /// @param artioExecutionReportBuilder execution-report builder
+    /// @param acceptor Artio market acceptor (session resolution)
+    /// @param pendingCancelAllRegistry pending cancel-all registry
+    /// @param tradePairingCoordinator trade-pairing coordinator (nullable)
+    /// @param exposureReleaseHandler exposure release handler
+    /// @param positionFillHandler position fill handler
+    /// @param sessionTradingStateCache trading-state cache
+    /// @return the Artio outbound event poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public ArtioOutboundEventPoller artioOutboundEventPoller(
             final Transport<MatchingCommand, MatchingEvent> matchingTransport,
@@ -730,6 +786,26 @@ public class SessionConfiguration {
     /// empty map for now; Artio's session lifecycle is engine-managed
     /// (no per-session SessionHandler in the QFJ sense). Slice 4c rewires
     /// per-session reset via [ArtioMarketAcceptor]'s string-keyed map.
+    ///
+    /// @param orderContextStore order context store
+    /// @param pendingCancelAllRegistry pending cancel-all registry
+    /// @param matchingTransport matching transport
+    /// @param depthCacheStore depth cache store
+    /// @param marketDataAcceptor market-data acceptor (nullable)
+    /// @param positionStore position store
+    /// @param dailyVolumeStore daily volume store
+    /// @param tradePairingCoordinator trade-pairing coordinator (nullable)
+    /// @param dropCopyDispatcher drop-copy dispatcher (nullable)
+    /// @param killSwitchRegistry kill-switch registry
+    /// @param tradingScheduler trading scheduler (nullable)
+    /// @param membershipService membership service
+    /// @param artioOutboundEventPoller outbound event poller (nullable)
+    /// @param systemConfigService runtime system-config service (nullable)
+    /// @param rateLimitKeys rate-limit config keys (nullable)
+    /// @param collarKeys price-collar config keys (nullable)
+    /// @param venueResetBroadcast venue-reset broadcast channel (nullable)
+    /// @param featureCatalogKeys feature-catalog config keys (nullable)
+    /// @return the test reset service
     @Bean
     @ConditionalOnProperty(
             name = "market.testing.reset-enabled",
@@ -780,7 +856,7 @@ public class SessionConfiguration {
     /// The watermark tracks the Chronicle Queue position last consumed by the
     /// session layer so catch-up reads can resume from the correct offset.
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties (event-log path)
     /// @return opened watermark
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")
@@ -810,7 +886,7 @@ public class SessionConfiguration {
     /// session layer falls back to per-handler counters (no restart
     /// scenario in single-process Topology A).
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties (event-log path)
     /// @return opened allocator
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")
@@ -839,7 +915,7 @@ public class SessionConfiguration {
     /// session layer falls back to `participantId=0` for all sessions
     /// and the matching layer skips per-participant indexing.
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties (event-log path)
     /// @return opened allocator
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")
@@ -873,6 +949,7 @@ public class SessionConfiguration {
     /// @param writer       durable writer (null when persistence disabled —
     ///                     used here as a presence signal, no setLogWriter call)
     /// @param catchUp      event-log catch-up reader (null when persistence disabled)
+    /// @param marketAcceptor Artio market acceptor (null in relay processes)
     /// @return marker bean indicating recovery is complete
     @Bean
     public SessionContextRecoveryHook sessionContextRecoveryHook(
@@ -893,7 +970,7 @@ public class SessionConfiguration {
     /// @param artioExecutionReportBuilder execution report builder (Artio)
     /// @param duplicateEventFilter duplicate event filter
     /// @param tailerSupplier Chronicle Queue tailer supplier
-    /// @param props market properties
+    /// @param matching matching properties (shard count)
     /// @return event-log catch-up reader
     @Bean
     @ConditionalOnProperty(name = "market.persistence.enabled", havingValue = "true")

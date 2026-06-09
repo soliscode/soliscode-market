@@ -57,6 +57,13 @@ public final class CoordinatorLeaseManager implements AutoCloseable {
     private @Nullable ScheduledFuture<?> renewFuture;
     private @Nullable Thread acquireThread;
 
+    /// Creates a lease manager that contends for and renews the coordinator lease.
+    ///
+    /// @param leaseArg the etcd-backed lease primitive
+    /// @param coordinatorIdArg this coordinator's identity
+    /// @param ttlSecondsArg the lease TTL in seconds
+    /// @param onAcquiredArg callback invoked when leadership is acquired
+    /// @param onLostArg callback invoked when leadership is lost
     public CoordinatorLeaseManager(final EtcdCoordinatorLease leaseArg,
                                      final String coordinatorIdArg,
                                      final long ttlSecondsArg,
@@ -87,14 +94,23 @@ public final class CoordinatorLeaseManager implements AutoCloseable {
         acquireThread.start();
     }
 
+    /// Returns whether this manager currently holds the coordinator lease.
+    ///
+    /// @return `true` if this coordinator currently holds the lease
     public boolean isActive() {
         return active;
     }
 
+    /// Returns the current lease holder's coordinator id, if any.
+    ///
+    /// @return the current lease holder's id, or empty if the lease is unheld
     public Optional<String> currentHolder() {
         return lease.currentHolder();
     }
 
+    /// Returns this coordinator's identity.
+    ///
+    /// @return this coordinator's id
     public String coordinatorId() {
         return coordinatorId;
     }

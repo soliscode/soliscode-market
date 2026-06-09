@@ -17,6 +17,8 @@ public record FirmUpdate(
 ) {
 
     /// Returns true if every field is null — i.e. the update is a no-op.
+    ///
+    /// @return `true` when no field is set and the update would change nothing
     public boolean isEmpty() {
         return name == null && smpEnabled == null;
     }

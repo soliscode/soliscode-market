@@ -64,6 +64,8 @@ public class MarketDataTestClient {
     /// benchmark can spin up N subscribers and read one aggregate count.
     /// `35=W` / `35=X` arrivals each bump their own counter.
     public static final AtomicLong THROUGHPUT_RECEIVED_INCREMENTAL = new AtomicLong();
+    /// Aggregate count of `35=W` snapshot arrivals across all instances (see
+    /// {@link #THROUGHPUT_RECEIVED_INCREMENTAL}).
     public static final AtomicLong THROUGHPUT_RECEIVED_SNAPSHOT = new AtomicLong();
 
     /// Default heartbeat interval matching the QFJ-side client's historical
@@ -119,12 +121,23 @@ public class MarketDataTestClient {
     private int reqIdCounter;
 
     /// Convenience constructor with [#DEFAULT_HEARTBEAT_INTERVAL_SECONDS].
+    ///
+    /// @param hostArg the venue market-data host to connect to
+    /// @param portArg the venue market-data TCP port
+    /// @param senderCompIdArg the client's FIX SenderCompID
+    /// @param targetCompIdArg the venue's FIX TargetCompID
     public MarketDataTestClient(final String hostArg, final int portArg,
                                  final String senderCompIdArg, final String targetCompIdArg) {
         this(hostArg, portArg, senderCompIdArg, targetCompIdArg, DEFAULT_HEARTBEAT_INTERVAL_SECONDS);
     }
 
     /// Full constructor.
+    ///
+    /// @param hostArg the venue market-data host to connect to
+    /// @param portArg the venue market-data TCP port
+    /// @param senderCompIdArg the client's FIX SenderCompID
+    /// @param targetCompIdArg the venue's FIX TargetCompID
+    /// @param heartbeatSeconds the FIX heartbeat interval, in seconds
     public MarketDataTestClient(final String hostArg, final int portArg,
                                  final String senderCompIdArg, final String targetCompIdArg,
                                  final int heartbeatSeconds) {
@@ -235,6 +248,8 @@ public class MarketDataTestClient {
     /// Sends a `MarketDataRequest (35=V)` for `symbol` with
     /// `SubscriptionRequestType=1 (snapshot+updates)` and `MDUpdateType=0
     /// (FULL_REFRESH)`.
+    ///
+    /// @param symbol the instrument symbol to subscribe to
     public void subscribe(final String symbol) {
         synchronized (this) {
             snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
@@ -248,6 +263,9 @@ public class MarketDataTestClient {
     /// Variant of [#subscribe] that returns the generated `MDReqID` so
     /// perf ITs can correlate against [#subscribeSendNanos] /
     /// [#firstSnapshotArrivalNanos].
+    ///
+    /// @param symbol the instrument symbol to subscribe to
+    /// @return the generated `MDReqID` for the subscription
     public String subscribeAndReturnReqId(final String symbol) {
         synchronized (this) {
             int before = reqIdCounter;
@@ -258,6 +276,8 @@ public class MarketDataTestClient {
 
     /// Sends a `MarketDataRequest (35=V)` with `SubscriptionRequestType=1`
     /// and `MDUpdateType=1 (INCREMENTAL_REFRESH)` — Feature 026 Rule IMD-03.
+    ///
+    /// @param symbol the instrument symbol to subscribe to
     public void subscribeIncremental(final String symbol) {
         synchronized (this) {
             snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
@@ -272,6 +292,9 @@ public class MarketDataTestClient {
     }
 
     /// Variant of [#subscribeIncremental] that returns the generated `MDReqID`.
+    ///
+    /// @param symbol the instrument symbol to subscribe to
+    /// @return the generated `MDReqID` for the incremental subscription
     public String subscribeIncrementalAndReturnReqId(final String symbol) {
         synchronized (this) {
             int before = reqIdCounter;
@@ -282,6 +305,8 @@ public class MarketDataTestClient {
 
     /// Sends a `MarketDataRequest` with
     /// `SubscriptionRequestType=2 (DISABLE_PREVIOUS_SNAPSHOT_UPDATE_REQUEST)`.
+    ///
+    /// @param symbol the instrument symbol to unsubscribe from
     public void unsubscribe(final String symbol) {
         synchronized (this) {
             String reqId = "MDREQ-UNSUB-" + (++reqIdCounter);
@@ -324,6 +349,10 @@ public class MarketDataTestClient {
 
     /// Returns the next `MarketDataSnapshotFullRefresh (35=W)` for the
     /// symbol within `timeout`, or throws `AssertionError` on timeout.
+    ///
+    /// @param symbol the instrument symbol to await a snapshot for
+    /// @param timeout the maximum time to wait
+    /// @return the next snapshot received for the symbol
     public FixView awaitSnapshot(final String symbol, final Duration timeout) {
         BlockingQueue<FixView> queue = snapshotQueues.computeIfAbsent(
                 symbol, k -> new LinkedBlockingQueue<>());
@@ -344,6 +373,12 @@ public class MarketDataTestClient {
     /// Returns a snapshot whose bid / ask level counts match, with a 20 ms
     /// quiescence window after the first match so later snapshots can
     /// replace a stale candidate.
+    ///
+    /// @param symbol the instrument symbol to await a snapshot for
+    /// @param bidLevels the expected number of bid levels
+    /// @param askLevels the expected number of ask levels
+    /// @param timeout the maximum time to wait
+    /// @return the matching snapshot
     public FixView awaitSnapshotWith(final String symbol, final int bidLevels,
                                       final int askLevels, final Duration timeout) {
         BlockingQueue<FixView> queue = snapshotQueues.computeIfAbsent(
@@ -384,6 +419,10 @@ public class MarketDataTestClient {
     }
 
     /// Next `MarketDataIncrementalRefresh (35=X)` for the symbol.
+    ///
+    /// @param symbol the instrument symbol to await an incremental refresh for
+    /// @param timeout the maximum time to wait
+    /// @return the next incremental refresh received for the symbol
     public FixView awaitIncremental(final String symbol, final Duration timeout) {
         BlockingQueue<FixView> queue = incrementalQueues.computeIfAbsent(
                 symbol, k -> new LinkedBlockingQueue<>());
@@ -402,6 +441,9 @@ public class MarketDataTestClient {
     }
 
     /// Next `MarketDataRequestReject (35=Y)`.
+    ///
+    /// @param timeout the maximum time to wait
+    /// @return the next market-data request reject received
     public FixView awaitMarketDataRequestReject(final Duration timeout) {
         try {
             FixView msg = rejectQueue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -418,6 +460,11 @@ public class MarketDataTestClient {
 
     // --- Negative asserts ---
 
+    /// Asserts that no `MarketDataSnapshotFullRefresh (35=W)` arrives for the
+    /// symbol within the given duration.
+    ///
+    /// @param symbol the instrument symbol to watch
+    /// @param duration the window during which no snapshot must arrive
     public void assertNoSnapshotWithin(final String symbol, final Duration duration) {
         BlockingQueue<FixView> queue = snapshotQueues.computeIfAbsent(
                 symbol, k -> new LinkedBlockingQueue<>());
@@ -434,6 +481,11 @@ public class MarketDataTestClient {
         }
     }
 
+    /// Asserts that no `MarketDataIncrementalRefresh (35=X)` arrives for the
+    /// symbol within the given duration.
+    ///
+    /// @param symbol the instrument symbol to watch
+    /// @param within the window during which no incremental refresh must arrive
     public void assertNoIncrementalWithin(final String symbol, final Duration within) {
         BlockingQueue<FixView> queue = incrementalQueues.computeIfAbsent(
                 symbol, k -> new LinkedBlockingQueue<>());
@@ -452,6 +504,10 @@ public class MarketDataTestClient {
 
     // --- Capture management ---
 
+    /// All captured `MarketDataSnapshotFullRefresh (35=W)` messages for the symbol.
+    ///
+    /// @param symbol the instrument symbol to filter on
+    /// @return the captured snapshots for the symbol, in arrival order
     public List<FixView> capturedSnapshots(final String symbol) {
         return allMessages.stream()
                 .filter(m -> "W".equals(m.msgType())
@@ -460,11 +516,16 @@ public class MarketDataTestClient {
                 .toList();
     }
 
+    /// Number of buffered (not-yet-awaited) incremental refreshes for the symbol.
+    ///
+    /// @param symbol the instrument symbol to count for
+    /// @return the number of queued incremental refreshes, or 0 if none
     public int capturedIncrementalCount(final String symbol) {
         BlockingQueue<FixView> queue = incrementalQueues.get(symbol);
         return queue == null ? 0 : queue.size();
     }
 
+    /// Clears all captured messages and per-symbol / reject queues.
     public void clearCaptured() {
         allMessages.clear();
         snapshotQueues.values().forEach(BlockingQueue::clear);
@@ -476,6 +537,8 @@ public class MarketDataTestClient {
     /// calls [#clearCaptured]. Use in `@BeforeEach` to absorb any snapshots
     /// from prior tests still in transit. Polls without `Thread.sleep` per
     /// the project style rule that bans sleep in test classes.
+    ///
+    /// @param window how long to drain in-flight snapshots before clearing
     public void drainAndClear(final Duration window) {
         long deadline = System.currentTimeMillis() + window.toMillis();
         for (BlockingQueue<FixView> queue : snapshotQueues.values()) {
@@ -496,22 +559,41 @@ public class MarketDataTestClient {
 
     // --- Latency taps ---
 
+    /// Nanotime at which the subscribe `MarketDataRequest` was sent.
+    ///
+    /// @param mdReqId the `MDReqID` of the subscription
+    /// @return the send nanotime, or `null` if not recorded
     public @Nullable Long subscribeSendNanos(final String mdReqId) {
         return subscribeSendNanos.get(mdReqId);
     }
 
+    /// Nanotime at which the first snapshot for a subscription arrived.
+    ///
+    /// @param mdReqId the `MDReqID` of the subscription
+    /// @return the first-snapshot arrival nanotime, or `null` if not recorded
     public @Nullable Long firstSnapshotArrivalNanos(final String mdReqId) {
         return firstSnapshotArrivalNanos.get(mdReqId);
     }
 
+    /// Nanotime at which the incremental refresh with the given `RptSeq` arrived.
+    ///
+    /// @param rptSeq the incremental refresh `RptSeq`
+    /// @return the arrival nanotime, or `null` if not recorded
     public @Nullable Long incrementalArrivalNanos(final long rptSeq) {
         return incrementalArrivalNanos.get(rptSeq);
     }
 
+    /// Nanotime at which the incremental refresh with the given request id and
+    /// `RptSeq` arrived.
+    ///
+    /// @param reqId the `MDReqID` of the subscription
+    /// @param rptSeq the incremental refresh `RptSeq`
+    /// @return the arrival nanotime, or `null` if not recorded
     public @Nullable Long incrementalArrivalNanos(final String reqId, final long rptSeq) {
         return incrementalArrivalByReqId.get(reqId + ":" + rptSeq);
     }
 
+    /// Clears all recorded latency-tap timestamps.
     public void clearLatencyTaps() {
         subscribeSendNanos.clear();
         firstSnapshotArrivalNanos.clear();
@@ -532,6 +614,8 @@ public class MarketDataTestClient {
     /// `onMessage` increments the throughput counters but skips per-symbol
     /// queue offers and arrival-map maintenance. See the field doc for
     /// rationale.
+    ///
+    /// @param leanMode `true` to enable lean-mode, `false` to disable it
     public static void setThroughputLeanMode(final boolean leanMode) {
         throughputLeanMode = leanMode;
     }

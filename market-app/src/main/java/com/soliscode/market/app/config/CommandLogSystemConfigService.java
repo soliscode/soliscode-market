@@ -357,6 +357,10 @@ public final class CommandLogSystemConfigService implements SystemConfigService 
 
     /// Typed pairing of `ConfigKey<?>` and its decoded value. Value may
     /// be null for reset entries.
+    ///
+    /// @param <T>   the config value type
+    /// @param key   the config key
+    /// @param value the decoded value, or null for reset entries
     public record TypedEntry<T>(ConfigKey<T> key, @Nullable T value) {
         /// Applies this entry to the given local overlay via
         /// `applyReplayed`. Convenience wrapper used by tailers.

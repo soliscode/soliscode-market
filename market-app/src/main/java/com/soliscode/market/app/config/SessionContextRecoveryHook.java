@@ -50,6 +50,7 @@ public final class SessionContextRecoveryHook {
     /// @param store           the session-layer order context store
     /// @param writer          durable Chronicle-Queue-backed writer (null when persistence disabled)
     /// @param eventLogCatchUp matching event-log catch-up reader (null when persistence disabled)
+    /// @param marketAcceptor  Artio market acceptor (null in relay processes)
     public SessionContextRecoveryHook(
             final OrderContextStore store,
             final @Nullable OrderContextLogWriter writer,

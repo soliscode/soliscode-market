@@ -34,6 +34,10 @@ public final class EtcdLeaseObserver implements LeaseObserver {
     private final FailoverRegistry registry;
     private final Map<Integer, Watch.Watcher> watchers = new ConcurrentHashMap<>();
 
+    /// Creates an observer that watches shard leases and updates the registry.
+    ///
+    /// @param clientArg the jetcd client
+    /// @param registryArg the registry updated as shard primaries change
     public EtcdLeaseObserver(final Client clientArg, final FailoverRegistry registryArg) {
         this.client = clientArg;
         this.registry = registryArg;

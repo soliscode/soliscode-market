@@ -72,7 +72,7 @@ public class TopologyBCConfiguration {
     /// transport. Selects SBE (default) or Text based on
     /// `market.codec.type`.
     ///
-    /// @param props market properties
+    /// @param codec codec properties (codec type selection)
     /// @return matching codec
     @Bean
     public Codec<MatchingCommand, MatchingEvent> codec(
@@ -90,7 +90,7 @@ public class TopologyBCConfiguration {
     /// matching layer communicates via an in-process MPSC queue
     /// (same as Topology A) while persistence provides durability.
     ///
-    /// @param props market properties
+    /// @param transport transport properties (queue capacity)
     /// @return matching transport
     @Bean
     @Primary
@@ -104,6 +104,9 @@ public class TopologyBCConfiguration {
     /// Matching-engine view of the in-process matching transport (T-0091
     /// Phase B-2). See `TopologyAConfiguration.matchingSideTransport` for
     /// rationale.
+    ///
+    /// @param matchingTransport the session-facing in-process transport
+    /// @return the matching-engine transport view
     @Bean
     public Transport<MatchingCommand, MatchingEvent> matchingSideTransport(
             final Transport<MatchingCommand, MatchingEvent> matchingTransport) {
@@ -131,7 +134,7 @@ public class TopologyBCConfiguration {
 
     /// Per-shard `BookDelta` buffer pool (Feature 026).
     ///
-    /// @param props market properties
+    /// @param md market-data properties (pool sizing, fields)
     /// @return BookDelta buffer pool
     @Bean
     public BookDeltaBufferPool bookDeltaBufferPool(final MarketDataProperties md) {
@@ -148,7 +151,7 @@ public class TopologyBCConfiguration {
 
     /// Off-path queue: matching to audit consumer (in-memory SPSC).
     ///
-    /// @param props market properties
+    /// @param transport transport properties (queue capacity)
     /// @return audit event queue
     @Bean
     public SpscArrayQueue<MatchingEvent> auditQueue(
@@ -160,7 +163,7 @@ public class TopologyBCConfiguration {
     /// RFQ inbound transport (Topology B/C -- in-process, no RFQ
     /// sequencer).
     ///
-    /// @param props market properties
+    /// @param transport transport properties (queue capacity)
     /// @return RFQ transport
     @Bean
     @ConditionalOnProperty(
@@ -214,7 +217,7 @@ public class TopologyBCConfiguration {
     /// creates a tailer positioned at the requested index. Used by
     /// `EventLogCatchUpReader` to rebuild session state on startup.
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties (event-log path)
     /// @return event log tailer supplier
     @Bean
     @ConditionalOnProperty(
@@ -243,7 +246,7 @@ public class TopologyBCConfiguration {
     /// Opens its own Chronicle Queue reader at the same event log
     /// path used by `EventLogWriter`.
     ///
-    /// @param props market properties
+    /// @param persistence persistence properties (event-log path)
     /// @return event log relay server
     @Bean(initMethod = "start", destroyMethod = "stop")
     @ConditionalOnProperty(

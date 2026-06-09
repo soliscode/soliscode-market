@@ -27,6 +27,10 @@ public final class AdminEventWriterThread implements Runnable {
     private volatile boolean running;
     private volatile @Nullable Thread worker;
 
+    /// Creates the writer that drains the shared queue to the given sink.
+    ///
+    /// @param queueArg the MPSC queue this thread drains
+    /// @param sinkArg  the sink that publishes drained events
     public AdminEventWriterThread(final AdminEventQueue queueArg, final AdminEventSink sinkArg) {
         this.queue = Objects.requireNonNull(queueArg, "queue");
         this.sink = Objects.requireNonNull(sinkArg, "sink");

@@ -121,6 +121,10 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
 
     /// Backward-compatible constructor (tests / non-config wiring): sizes the
     /// initial-snapshot reader to [#DEFAULT_INITIAL_SNAPSHOT_MAX_DEPTH].
+    ///
+    /// @param dispatcherArg      the FIX event dispatcher
+    /// @param subscriberArg      the FIX subscriber registry
+    /// @param depthCacheStoreArg the depth-cache store backing initial snapshots
     public MdFixAcceptorBridge(
             final MdFixEventDispatcher dispatcherArg,
             final MdFixSubscriber subscriberArg,
@@ -129,6 +133,12 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
                 DEFAULT_INITIAL_SNAPSHOT_MAX_DEPTH);
     }
 
+    /// Creates a bridge sizing the initial-snapshot reader to `maxDepth`.
+    ///
+    /// @param dispatcherArg      the FIX event dispatcher
+    /// @param subscriberArg      the FIX subscriber registry
+    /// @param depthCacheStoreArg the depth-cache store backing initial snapshots
+    /// @param maxDepth           the maximum per-side depth read for initial snapshots
     public MdFixAcceptorBridge(
             final MdFixEventDispatcher dispatcherArg,
             final MdFixSubscriber subscriberArg,
@@ -253,13 +263,6 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         dispatcher.dispatchIncrementalRefresh(instrumentId, incFlyweight);
     }
 
-    /// `MatchingEventListener` callback (T-0110). Delivers a snapshot
-    /// fan-out via the dispatcher. The broker invokes the depth-cache
-    /// applier first so the local cache reflects the incoming `book` by
-    /// the time this method runs.
-    ///
-    /// @param instrumentId the instrument
-    /// @param book         the matching-layer snapshot (flyweight, call-scoped)
     /// T-0035 sub-scope A: `MatchingEventListener` callback for
     /// per-instrument trading-state transitions. The matching layer fires
     /// these from `InstrumentStateStore.transition` (via the
@@ -432,12 +435,16 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     }
 
     /// Test-only inspection: returns the depth of the synthetic-event queue.
+    ///
+    /// @return the number of pending initial snapshots awaiting delivery
     public int pendingInitialSnapshotCount() {
         return pendingInitialSnapshots.size();
     }
 
     /// Test-only inspection: returns the currently registered subscription
     /// count tracked by the bridge.
+    ///
+    /// @return the number of subscriptions currently tracked by the bridge
     public int trackedSubscriptionCount() {
         return subscriptions.size();
     }
@@ -473,6 +480,9 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     }
 
     /// Conversion helper for callers that have an `MDReqID` as a `String`.
+    ///
+    /// @param mdReqId the market-data request id as a string
+    /// @return the request id encoded as US-ASCII bytes
     public static byte[] mdReqIdBytes(final String mdReqId) {
         return mdReqId.getBytes(StandardCharsets.US_ASCII);
     }

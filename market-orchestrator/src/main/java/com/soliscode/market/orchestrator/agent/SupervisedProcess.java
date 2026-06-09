@@ -24,6 +24,10 @@ public final class SupervisedProcess {
     private final Optional<Integer> lastExitCode;
     private final long lastExitAtNs;
 
+    /// Creates a not-yet-started supervised process for a role.
+    ///
+    /// @param roleArg the role this process serves
+    /// @param commandArg the process command line, as argv tokens (non-empty)
     public SupervisedProcess(final String roleArg, final List<String> commandArg) {
         this(roleArg, List.copyOf(commandArg), Optional.empty(), 0L, Optional.empty(), 0L);
     }
@@ -47,26 +51,65 @@ public final class SupervisedProcess {
         this.lastExitAtNs = lastExitAtNsArg;
     }
 
+    /// Returns the role this process serves.
+    ///
+    /// @return the role
     public String role() { return role; }
+
+    /// Returns the process command line.
+    ///
+    /// @return the argv tokens of the command line
     public List<String> command() { return command; }
+
+    /// Returns the JVM process handle, if the process is currently attached.
+    ///
+    /// @return the process handle, or empty if not attached
     public Optional<ProcessHandle> handle() { return handle; }
+
+    /// Returns the start time in nanoseconds, or 0 if never started.
+    ///
+    /// @return the start time in nanoseconds
     public long startedAtNs() { return startedAtNs; }
+
+    /// Returns the most recent exit code, if the process has exited.
+    ///
+    /// @return the last exit code, or empty if it has not exited
     public Optional<Integer> lastExitCode() { return lastExitCode; }
+
+    /// Returns the most recent exit time in nanoseconds, or 0 if never exited.
+    ///
+    /// @return the last exit time in nanoseconds
     public long lastExitAtNs() { return lastExitAtNs; }
 
+    /// Returns whether the process is currently running.
+    ///
+    /// @return `true` if the process is attached and alive
     public boolean isRunning() {
         return handle.map(ProcessHandle::isAlive).orElse(false);
     }
 
+    /// Returns the process id, or -1 if not attached.
+    ///
+    /// @return the PID, or -1 if no process is attached
     public long pid() {
         return handle.map(ProcessHandle::pid).orElse(-1L);
     }
 
+    /// Returns a copy attached to the given handle and start time.
+    ///
+    /// @param h the JVM process handle to attach
+    /// @param startedAtNsArg the start time in nanoseconds
+    /// @return a copy attached to the handle, with cleared exit state
     public SupervisedProcess withHandle(final ProcessHandle h, final long startedAtNsArg) {
         return new SupervisedProcess(role, command, Optional.of(h), startedAtNsArg,
             Optional.empty(), 0L);
     }
 
+    /// Returns a copy marked stopped with the given exit code and time.
+    ///
+    /// @param exitCode the observed exit code
+    /// @param stoppedAtNs the exit time in nanoseconds
+    /// @return a detached copy carrying the exit code and time
     public SupervisedProcess withStopped(final int exitCode, final long stoppedAtNs) {
         return new SupervisedProcess(role, command, Optional.empty(), startedAtNs,
             Optional.of(exitCode), stoppedAtNs);

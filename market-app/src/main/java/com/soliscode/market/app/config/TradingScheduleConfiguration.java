@@ -46,6 +46,10 @@ public class TradingScheduleConfiguration {
     /// @param tradingSchedule trading schedule properties
     /// @param injectedClock optional clock override (test harnesses);
     ///        falls back to `Clock.systemUTC()` when absent
+    /// @param adminBroadcastChannel optional admin broadcast channel for
+    ///        market-state commands; null in Topology A (publishes no-op)
+    /// @param publishMarketOpenOnStart true to bootstrap `MARKET_STATE_OPEN`
+    ///        at start (test overlays); default false
     /// @return trading scheduler
     @Bean(initMethod = "start", destroyMethod = "stop")
     public TradingScheduler tradingScheduler(

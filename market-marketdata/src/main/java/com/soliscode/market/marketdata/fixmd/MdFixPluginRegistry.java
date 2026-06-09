@@ -67,6 +67,14 @@ public final class MdFixPluginRegistry {
 
     private boolean started;
 
+    /// Creates a registry over the discovered FIX format plugins.
+    ///
+    /// @param plugins        the raw plugin instances to load
+    /// @param mergerArg       the dictionary merger
+    /// @param metricsArg      the metrics holder
+    /// @param adminQueueArg   the admin-event queue for degrade/error notifications
+    /// @param adminWriterArg  the admin-event writer thread
+    /// @param configArg       the registry configuration
     public MdFixPluginRegistry(
             final List<MdFixFormatPlugin> plugins,
             final DictionaryMerger mergerArg,
@@ -154,6 +162,11 @@ public final class MdFixPluginRegistry {
         }
     }
 
+    /// Returns the loaded plugin for the given `formatId`.
+    ///
+    /// @param formatId the plugin's format id
+    /// @return the plugin registered under `formatId`
+    /// @throws IllegalArgumentException if no plugin is loaded for `formatId`
     public MdFixFormatPlugin pluginByFormatId(final String formatId) {
         final SafePluginProxy p = byFormatId.get(formatId);
         if (p == null) {
@@ -162,6 +175,11 @@ public final class MdFixPluginRegistry {
         return p;
     }
 
+    /// Returns the merged effective dictionary for the given `formatId`.
+    ///
+    /// @param formatId the plugin's format id
+    /// @return the merged FIX dictionary registered under `formatId`
+    /// @throws IllegalArgumentException if no dictionary is loaded for `formatId`
     public MergedFixDictionaryImpl effectiveDictionary(final String formatId) {
         final MergedFixDictionaryImpl d = dictByFormatId.get(formatId);
         if (d == null) {
@@ -175,6 +193,9 @@ public final class MdFixPluginRegistry {
     // Wave 4b deleted that acceptor. Grep confirmed zero remaining callers
     // before this removal.
 
+    /// Returns the manifests of all successfully loaded plugins.
+    ///
+    /// @return an unmodifiable view of the loaded plugin manifests
     public Collection<PluginManifest> loadedManifests() {
         return Collections.unmodifiableList(manifests);
     }
@@ -191,6 +212,11 @@ public final class MdFixPluginRegistry {
         return proxies.get(index);
     }
 
+    /// Returns the dense index assigned to the plugin for the given `formatId`.
+    ///
+    /// @param formatId the plugin's format id
+    /// @return the dense plugin index
+    /// @throws IllegalArgumentException if no plugin is loaded for `formatId`
     public int pluginIndex(final String formatId) {
         final Integer idx = formatIdToIndex.get(formatId);
         if (idx == null) {
@@ -199,10 +225,17 @@ public final class MdFixPluginRegistry {
         return idx;
     }
 
+    /// Returns the set of format ids for all loaded plugins.
+    ///
+    /// @return an unmodifiable view of the known format ids
     public Set<String> knownFormatIds() {
         return Collections.unmodifiableSet(byFormatId.keySet());
     }
 
+    /// Returns the load duration recorded for the plugin with the given `formatId`.
+    ///
+    /// @param formatId the plugin's format id
+    /// @return the plugin load duration in nanoseconds
     public long loadDurationNanos(final String formatId) {
         return loadDurationsNanos.get(pluginIndex(formatId));
     }
@@ -320,6 +353,7 @@ public final class MdFixPluginRegistry {
             int adminEventPoolCapacity,
             Map<String, Map<String, String>> pluginConfigByFormatId) {
 
+        /// Validates the fields and defensively copies the per-plugin config map.
         public RegistryConfig {
             if (consecutiveFailures <= 0) {
                 throw new IllegalArgumentException("consecutiveFailures must be positive");

@@ -62,6 +62,8 @@ public final class FeatureCatalogKeys {
         return Objects.requireNonNull(keys.get(category), "no key for category " + category);
     }
 
+    /// Returns every feature-catalog key for registration with the config catalog.
+    ///
     /// @return all 13 keys for catalog registration
     public List<ConfigKey<?>> all() {
         return new ArrayList<>(keys.values());

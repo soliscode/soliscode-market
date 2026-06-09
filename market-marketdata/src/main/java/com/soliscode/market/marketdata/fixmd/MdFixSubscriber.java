@@ -36,6 +36,12 @@ public final class MdFixSubscriber {
     private final MdFixSubscriptionRegistry subscriptionRegistry;
     private final Function<String, Optional<String>> formatIdResolver;
 
+    /// Creates a subscriber that resolves a per-subscription `formatId` and
+    /// records subscriptions in the subscription registry.
+    ///
+    /// @param pluginRegistryArg       the FIX plugin registry
+    /// @param subscriptionRegistryArg the subscription registry
+    /// @param formatIdResolverArg     resolves a session id to its `formatId`
     public MdFixSubscriber(
             final MdFixPluginRegistry pluginRegistryArg,
             final MdFixSubscriptionRegistry subscriptionRegistryArg,

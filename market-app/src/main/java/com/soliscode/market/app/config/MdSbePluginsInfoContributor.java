@@ -26,6 +26,9 @@ public final class MdSbePluginsInfoContributor implements InfoContributor {
 
     private final MdSbePluginRegistry registry;
 
+    /// Creates the contributor.
+    ///
+    /// @param registryArg the SBE plugin registry to expose
     public MdSbePluginsInfoContributor(final MdSbePluginRegistry registryArg) {
         this.registry = Objects.requireNonNull(registryArg, "registry");
     }

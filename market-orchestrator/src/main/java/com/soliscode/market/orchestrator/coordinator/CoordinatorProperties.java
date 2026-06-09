@@ -8,6 +8,28 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 ///
 /// Flat record to avoid the Spring Boot nested-record-binding fragility
 /// noted in user memory.
+///
+/// @param coordinatorId stable identity of this coordinator instance (required)
+/// @param etcdEndpoints comma-separated etcd client endpoints (required)
+/// @param etcdManifestKey etcd key holding the current deployment manifest
+/// @param etcdDeploysKeyPrefix etcd key prefix under which deploy records live
+/// @param etcdMigrationsKeyPrefix etcd key prefix under which migration records live
+/// @param etcdSessionBindingsKeyPrefix etcd key prefix for session-binding records
+/// @param etcdHostsKeyPrefix etcd key prefix under which host self-reports live
+/// @param etcdHostsTtlSeconds lease TTL, in seconds, applied to host self-report keys
+/// @param etcdAuditKeyPrefix etcd key prefix under which audit records are mirrored
+/// @param etcdLeaseKeyPath etcd key used to hold the coordinator leadership lease
+/// @param leaseTtlSeconds TTL, in seconds, of the coordinator leadership lease
+/// @param migrationPhasePollInterval poll interval between migration phase status checks
+/// @param migrationPhaseTimeout maximum time to wait for a single migration phase
+/// @param migrationCatchUpGapThreshold sequence-gap threshold below which a catch-up is considered complete
+/// @param migrationSubscribeForwarderLagAbortThreshold subscribe-forwarder lag at which a migration is aborted
+/// @param warmStabilitySeconds seconds a warmed process must stay healthy before promotion
+/// @param minEtcdQuorum minimum etcd quorum size required before deploys proceed
+/// @param agentBearerToken shared bearer token used to authenticate to host agents
+/// @param agentBaseUrlPattern URL template for reaching a host agent, with `{address}` placeholder
+/// @param handoffPhaseTimeout maximum time to wait for a leadership/role handoff phase
+/// @param transportRoot filesystem root for the in-process transport artifacts
 @ConfigurationProperties(prefix = "market.orchestrator.coordinator")
 public record CoordinatorProperties(
     String coordinatorId,
@@ -32,6 +54,7 @@ public record CoordinatorProperties(
     Duration handoffPhaseTimeout,
     String transportRoot
 ) {
+    /// Validates required fields and applies defaults for unset optional values.
     public CoordinatorProperties {
         if (coordinatorId == null || coordinatorId.isBlank()) {
             throw new IllegalArgumentException("market.orchestrator.coordinator.coordinator-id is required");

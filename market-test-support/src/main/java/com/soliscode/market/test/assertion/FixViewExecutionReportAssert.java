@@ -8,7 +8,7 @@ import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 
 /// AssertJ assertion extension for FIX 4.4 `ExecutionReport (35=8)` messages
-/// captured via [FixView]. Mirrors the QFJ-side [ExecutionReportAssert]
+/// captured via [FixView]. Mirrors the QFJ-side {@code ExecutionReportAssert}
 /// (same chainable surface — `hasExecType`, `hasOrdStatus`, `hasClOrdId`,
 /// `hasOrderId`, `hasFillPrice`, `hasFillQty`, `hasCumQty`, `hasLeavesQty`,
 /// `hasOrdRejReason`, `hasSymbol`, `isNew`/`isPartialFill`/`isFill`/`isCancelled`/

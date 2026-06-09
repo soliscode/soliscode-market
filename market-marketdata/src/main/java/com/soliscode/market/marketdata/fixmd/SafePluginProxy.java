@@ -64,6 +64,17 @@ public final class SafePluginProxy implements MdFixFormatPlugin {
 
     private volatile boolean suppressDegradedUntilSuccess;
 
+    /// Wraps a plugin with failure-ring degradation tracking and admin-event
+    /// emission.
+    ///
+    /// @param delegateArg            the wrapped plugin
+    /// @param manifestArg            the plugin manifest
+    /// @param consecutiveFailuresArg the failure-ring threshold before degrading
+    /// @param windowNanosArg         the sliding-window length in nanoseconds
+    /// @param metrics                the metrics holder
+    /// @param adminQueueArg          the admin-event queue
+    /// @param adminPoolArg           the admin-event object pool
+    /// @param clockArg               the time source used for the sliding window
     public SafePluginProxy(
             final MdFixFormatPlugin delegateArg,
             final PluginManifest manifestArg,

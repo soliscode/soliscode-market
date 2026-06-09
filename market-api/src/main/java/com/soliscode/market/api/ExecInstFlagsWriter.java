@@ -4,7 +4,7 @@ package com.soliscode.market.api;
 /// implementations that allow late-stage stamping of the
 /// `execInstFlags` field (T-0044). Lets `FIXTranslator` set the
 /// parsed `ExecInst` bitmask on a freshly-built command without
-/// widening the [com.soliscode.market.session.FIXTranslator.MatchingCommandFactory]
+/// widening the {@code com.soliscode.market.session.FIXTranslator.MatchingCommandFactory}
 /// interface (which is implemented by ~10 test stubs).
 ///
 /// Same pattern as [ParticipantIdWriter] (T-0062 / ADR 023).

@@ -28,6 +28,7 @@ public record HostStateReport(
     Map<String, ProcessReport> supervisedProcesses,
     long lastReportAtEpochMillis
 ) {
+    /// Validates required fields and defensively copies the process map.
     public HostStateReport {
         if (hostId == null || hostId.isBlank()) {
             throw new IllegalArgumentException("hostId required");
@@ -56,6 +57,7 @@ public record HostStateReport(
         long uptimeNs,
         List<Long> recentRestarts
     ) {
+        /// Validates the role and health state and defensively copies restarts.
         public ProcessReport {
             if (role == null) {
                 throw new IllegalArgumentException("role required");
@@ -67,7 +69,17 @@ public record HostStateReport(
         }
     }
 
+    /// Health state of a supervised process.
     public enum HealthState {
-        UP, OUT_OF_SERVICE, DOWN, UNKNOWN, NOT_RUNNING
+        /// The process reported healthy.
+        UP,
+        /// The process reported out of service.
+        OUT_OF_SERVICE,
+        /// The process reported down.
+        DOWN,
+        /// The process's health is not yet known.
+        UNKNOWN,
+        /// The process is not running.
+        NOT_RUNNING
     }
 }

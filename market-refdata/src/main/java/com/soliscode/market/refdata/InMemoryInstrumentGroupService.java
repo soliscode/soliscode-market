@@ -200,6 +200,10 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
 
     /// Applies a new group registration without ingress validation. Puts the
     /// group into the index and fires `GroupCreatedListener`s.
+    ///
+    /// @param group  the group to register
+    /// @param by     the principal credited with the change
+    /// @param source the origin of the change (operator command, broadcast, seed)
     public void applyGroupCreated(final InstrumentGroup group, final Principal by, final ChangeSource source) {
         byId.put(group.groupId(), group);
         instrumentsByGroup.putIfAbsent(group.groupId(), ConcurrentHashMap.newKeySet());
@@ -217,6 +221,11 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
 
     /// Applies a config update without ingress validation. Replaces the
     /// existing entry and fires `GroupUpdatedListener`s.
+    ///
+    /// @param previous the entry being replaced
+    /// @param current  the new entry
+    /// @param by       the principal credited with the change
+    /// @param source   the origin of the change (operator command, broadcast, seed)
     public void applyGroupUpdated(final InstrumentGroup previous, final InstrumentGroup current,
                                    final Principal by, final ChangeSource source) {
         byId.put(current.groupId(), current);
@@ -229,6 +238,10 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
 
     /// Applies a deletion without ingress validation. Removes from the index
     /// and fires `GroupDeletedListener`s.
+    ///
+    /// @param group  the group to remove
+    /// @param by     the principal credited with the change
+    /// @param source the origin of the change (operator command, broadcast, seed)
     public void applyGroupDeleted(final InstrumentGroup group, final Principal by, final ChangeSource source) {
         byId.remove(group.groupId());
         instrumentsByGroup.remove(group.groupId());
@@ -246,6 +259,10 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
     ///
     /// If `oldGroupId` is non-null and differs from `newGroupId`, the
     /// instrument is removed from the old group's index first.
+    ///
+    /// @param instrumentId the instrument being assigned
+    /// @param oldGroupId   the instrument's prior group, or null if newly assigned
+    /// @param newGroupId   the group the instrument is now assigned to
     public void applyAssignment(final int instrumentId,
                                 final @Nullable String oldGroupId, final String newGroupId) {
         if (oldGroupId != null && !oldGroupId.equals(newGroupId)) {
@@ -261,6 +278,9 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
 
     /// Removes the given instrument from any group's membership index. Used
     /// when an instrument is delisted.
+    ///
+    /// @param instrumentId the instrument being removed
+    /// @param groupId      the group to remove the instrument from
     public void applyUnassignment(final int instrumentId, final String groupId) {
         Set<Integer> ids = instrumentsByGroup.get(groupId);
         if (ids != null) {
@@ -274,6 +294,9 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
     ///
+    /// @param request the create-group request to validate
+    /// @param who     the principal attempting the change
+    /// @param reason  the mandatory audit reason for the change
     /// @return `null` if valid, otherwise a throwable describing the violation
     public @Nullable Throwable validateCreateGroup(final NewGroupRequest request,
                                                     final Principal who, final String reason) {
@@ -300,6 +323,10 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
     ///
+    /// @param groupId the id of the group being updated
+    /// @param update  the field changes to validate
+    /// @param who     the principal attempting the change
+    /// @param reason  the mandatory audit reason for the change
     /// @return `null` if valid, otherwise a throwable describing the violation
     public @Nullable Throwable validateUpdateGroup(final String groupId, final GroupUpdate update,
                                                     final Principal who, final String reason) {
@@ -321,6 +348,9 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
     ///
+    /// @param groupId the id of the group being deleted
+    /// @param who     the principal attempting the change
+    /// @param reason  the mandatory audit reason for the change
     /// @return `null` if valid, otherwise a throwable describing the violation
     public @Nullable Throwable validateDeleteGroup(final String groupId, final Principal who, final String reason) {
         if (groupId == null || groupId.isBlank()) {
@@ -338,6 +368,8 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
 
     /// Returns the write-lock object used to serialize mutations. Exposed
     /// so a broadcast-aware wrapper can hold the lock across publish + apply.
+    ///
+    /// @return the monitor object guarding mutations
     public Object writeLock() {
         return writeLock;
     }
@@ -348,6 +380,10 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
 
     /// Builds an `InstrumentGroup` from the given request with the given
     /// creation timestamp. `updatedAtNanos` equals `createdAtNanos`.
+    ///
+    /// @param request  the create-group request supplying the field values
+    /// @param nowNanos the creation timestamp in epoch nanoseconds
+    /// @return the newly built group
     public static InstrumentGroup buildGroup(final NewGroupRequest request, final long nowNanos) {
         return new InstrumentGroup(
                 request.groupId(),
@@ -367,6 +403,11 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
     /// Applies the non-null fields of `update` to `existing` per the
     /// three-state semantics described on `GroupUpdate`. Returns the
     /// resulting post-update entity.
+    ///
+    /// @param existing the current group entity
+    /// @param update   the field changes to merge in
+    /// @param nowNanos the update timestamp in epoch nanoseconds
+    /// @return the resulting post-update group
     public static InstrumentGroup applyUpdateFields(final InstrumentGroup existing,
                                                      final GroupUpdate update, final long nowNanos) {
         String name = update.name() != null ? update.name() : existing.name();

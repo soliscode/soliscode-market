@@ -922,6 +922,8 @@ public class InMemoryMembershipService implements MembershipStore {
 
     /// Returns the write-lock monitor. Wrappers may synchronize on this to
     /// serialize broadcast ordering with local application.
+    ///
+    /// @return the monitor object guarding mutations
     public Object writeLock() {
         return writeLock;
     }

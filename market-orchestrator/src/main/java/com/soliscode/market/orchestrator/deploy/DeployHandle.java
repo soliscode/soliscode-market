@@ -18,6 +18,11 @@ public final class DeployHandle {
     private final Function<String, DeployStatus> statusFn;
     private final Runnable abortFn;
 
+    /// Creates a handle over a deploy's persistent state.
+    ///
+    /// @param deployIdArg the deploy this handle views
+    /// @param statusFnArg function returning the deploy's current status
+    /// @param abortFnArg action that aborts the deploy
     public DeployHandle(final String deployIdArg,
                           final Function<String, DeployStatus> statusFnArg,
                           final Runnable abortFnArg) {
@@ -26,10 +31,16 @@ public final class DeployHandle {
         this.abortFn = abortFnArg;
     }
 
+    /// Returns the id of the deploy this handle views.
+    ///
+    /// @return the deploy id
     public String deployId() {
         return deployId;
     }
 
+    /// Returns the deploy's current status.
+    ///
+    /// @return the deploy's current status
     public DeployStatus status() {
         return statusFn.apply(deployId);
     }
@@ -37,6 +48,9 @@ public final class DeployHandle {
     /// Block until the deploy reaches a terminal state or `timeout`
     /// elapses. Returns the final status on either path; check
     /// `status.overall()` to discover the outcome.
+    ///
+    /// @param timeout the maximum time to wait for a terminal state
+    /// @return the latest status, terminal if reached within the timeout
     public DeployStatus await(final Duration timeout) {
         long deadline = System.nanoTime() + timeout.toNanos();
         DeployStatus latest;
@@ -50,6 +64,7 @@ public final class DeployHandle {
         return latest;
     }
 
+    /// Aborts the deploy.
     public void abort() {
         abortFn.run();
     }

@@ -17,6 +17,9 @@ public final class AdminEventPool {
     private final AtomicReferenceArray<AdminEvent> slots;
     private final int capacity;
 
+    /// Creates a pool pre-populated with [AdminEvent] instances.
+    ///
+    /// @param capacityArg number of pooled events; must be positive
     public AdminEventPool(final int capacityArg) {
         if (capacityArg <= 0) {
             throw new IllegalArgumentException("capacity must be positive: " + capacityArg);
@@ -54,5 +57,8 @@ public final class AdminEventPool {
         }
     }
 
+    /// Returns the fixed pool capacity.
+    ///
+    /// @return the number of slots in the pool
     public int capacity() { return capacity; }
 }

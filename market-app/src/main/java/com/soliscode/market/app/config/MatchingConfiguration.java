@@ -137,6 +137,10 @@ public class MatchingConfiguration {
     /// @param snapshotWriter snapshot writer (null in Topology A)
     /// @param watermarkStore watermark store (null in Topology A)
     /// @param bookDeltaPool BookDelta buffer pool (Feature 026)
+    /// @param commandLogger matching command logger (null when disabled)
+    /// @param meterRegistry metrics registry (null when metrics disabled)
+    /// @param systemConfigService runtime system-config service
+    /// @param collarKeys typed config keys for price-collar settings
     /// @return list of instrument processors
     @Bean
     @SuppressWarnings("unchecked")
@@ -370,6 +374,9 @@ public class MatchingConfiguration {
     ///
     /// @param instrumentProcessors per-shard processors
     /// @param adminCommandProcessor admin command processor
+    /// @param mdEventChannel MD event channel producer wired into each
+    ///     processor (T-0143 / ADR-033); null in contexts without a
+    ///     market-data pipeline
     /// @return instrument router
     @Bean
     public InstrumentRouter instrumentRouter(

@@ -16,24 +16,39 @@ public record MigrationStatus(
     Overall overall,
     @Nullable String errorMessage
 ) {
+    /// Validates that the overall state is present.
     public MigrationStatus {
         if (overall == null) {
             throw new IllegalArgumentException("overall required");
         }
     }
 
+    /// Summarised migration state derived from the record's phase.
     public enum Overall {
+        /// The migration is still in progress.
         IN_PROGRESS,
+        /// The migration completed.
         COMPLETED,
+        /// The migration failed.
         FAILED,
+        /// The migration was cancelled.
         CANCELLED,
+        /// No migration record exists for the instrument.
         NOT_FOUND
     }
 
+    /// Returns a status indicating no migration exists for the instrument.
+    ///
+    /// @return a `NOT_FOUND` status with no record
     public static MigrationStatus notFound() {
         return new MigrationStatus(Optional.empty(), Overall.NOT_FOUND, null);
     }
 
+    /// Derives the summarised overall state from a phase and optional error.
+    ///
+    /// @param phase the migration's current phase
+    /// @param errorMessage the migration's error message, or null if none
+    /// @return the summarised overall state
     public static Overall overallFor(final MigrationRecord.Phase phase, final String errorMessage) {
         if (errorMessage != null) {
             return phase == MigrationRecord.Phase.ABORTED ? Overall.CANCELLED : Overall.FAILED;

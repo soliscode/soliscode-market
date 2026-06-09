@@ -22,11 +22,15 @@ public interface MdSbeChannelBinding {
 
     /// Stable channel name within the plugin. Used in logs, metrics,
     /// and the control-plane subscribe-accept reply.
+    ///
+    /// @return the stable channel name
     String channelName();
 
     /// Transport kind for this channel. The MD subsystem uses this for
     /// metrics aggregation and operator visibility; the plugin itself
     /// owns the publish path.
+    ///
+    /// @return the transport kind of this channel
     MdSbeTransportKind kind();
 
     /// Per-channel monotonic counter. Each call returns the next
@@ -34,6 +38,8 @@ public interface MdSbeChannelBinding {
     /// Implementation MUST be thread-safe if the plugin emits from
     /// multiple threads (the in-tree default plugin emits only from
     /// the matching dispatch thread, so a plain `long` counter suffices).
+    ///
+    /// @return the next per-channel sequence number to stamp
     long nextSeqNum();
 
     /// Publishes the given buffer range on this channel. Called from the

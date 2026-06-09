@@ -44,6 +44,10 @@ public final class OrchestratorMicrometerBinder {
     private final Counter healthFailuresTotal;
     private final Counter auditWriteFailuresTotal;
 
+    /// Registers the orchestrator's meters against the given registry.
+    ///
+    /// @param registryArg the Micrometer registry to bind meters into
+    /// @param sources the live-state providers the gauges consult
     public OrchestratorMicrometerBinder(final MeterRegistry registryArg, final Sources sources) {
         this.registry = registryArg;
 
@@ -88,28 +92,43 @@ public final class OrchestratorMicrometerBinder {
             .register(registryArg);
     }
 
+    /// Returns the registry the meters are bound into.
+    ///
+    /// @return the Micrometer registry
     public MeterRegistry registry() { return registry; }
 
+    /// Records that a failover completed.
     public void recordFailoverCompleted() {
         failoversCompletedTotal.increment();
     }
 
+    /// Records the end-to-end duration of a failover.
+    ///
+    /// @param d the failover duration
     public void recordFailoverDuration(final Duration d) {
         failoverDurationSeconds.record(d.toNanos(), TimeUnit.NANOSECONDS);
     }
 
+    /// Records the duration of a single deploy-step advance.
+    ///
+    /// @param d the advance duration
     public void recordDeployAdvanceDuration(final Duration d) {
         deployAdvanceDurationSeconds.record(d.toNanos(), TimeUnit.NANOSECONDS);
     }
 
+    /// Records the duration of a migration phase.
+    ///
+    /// @param d the migration phase duration
     public void recordMigrationDuration(final Duration d) {
         migrationDurationSeconds.record(d.toNanos(), TimeUnit.NANOSECONDS);
     }
 
+    /// Records a single health-probe failure.
     public void recordHealthFailure() {
         healthFailuresTotal.increment();
     }
 
+    /// Records a single audit dual-write failure.
     public void recordAuditWriteFailure() {
         auditWriteFailuresTotal.increment();
     }
@@ -118,10 +137,29 @@ public final class OrchestratorMicrometerBinder {
     /// typically thin wrappers around `InstrumentMigrator`,
     /// `DeployDriver`, `CoordinatorLeaseManager`, etc.
     public interface Sources {
+        /// Returns the number of in-flight deploys.
+        ///
+        /// @return the count of in-flight deploys
         int deploysInFlight();
+
+        /// Returns the number of in-flight instrument migrations.
+        ///
+        /// @return the count of in-flight migrations
         int migrationsInFlight();
+
+        /// Returns whether this instance holds the coordinator lease.
+        ///
+        /// @return `true` if this instance is the active coordinator
         boolean coordinatorIsActive();
+
+        /// Returns the number of currently-open circuit breakers.
+        ///
+        /// @return the count of open circuit breakers
         int openCircuitBreakers();
+
+        /// Returns the currently-observed etcd quorum size.
+        ///
+        /// @return the observed etcd quorum size
         int etcdQuorumSize();
     }
 }

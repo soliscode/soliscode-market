@@ -26,6 +26,8 @@ public class MarketDataStandbyConfiguration {
     public MarketDataStandbyConfiguration() {}
 
     /// Provides the market-data lease manager for the standby process.
+    ///
+    /// @return the market-data lease manager (starting not-held)
     @Bean
     public LeaseManager marketDataLeaseManager() {
         InMemoryLeaseManager mgr = new InMemoryLeaseManager();

@@ -47,6 +47,10 @@ public final class EtcdAuditMirror implements AuditMirror {
     private final String keyPrefix;
     private final ObjectMapper mapper;
 
+    /// Creates a mirror writing audit records under the given etcd key prefix.
+    ///
+    /// @param clientArg the jetcd client
+    /// @param keyPrefixArg the etcd key prefix to mirror records under (must end with `/`)
     public EtcdAuditMirror(final Client clientArg, final String keyPrefixArg) {
         if (!keyPrefixArg.endsWith("/")) {
             throw new IllegalArgumentException("keyPrefix must end with '/' — got " + keyPrefixArg);
@@ -100,6 +104,7 @@ public final class EtcdAuditMirror implements AuditMirror {
         }
     }
 
+    /// Test-only: deletes every mirrored audit record under the key prefix.
     public void deleteAllForTest() {
         try {
             client.getKVClient().delete(

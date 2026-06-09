@@ -23,6 +23,8 @@ public record SessionUpdate(
 ) {
 
     /// Returns true if every field is null — i.e. the update is a no-op.
+    ///
+    /// @return `true` when no field is set and the update would change nothing
     public boolean isEmpty() {
         return allowedInstrumentIds == null && cancelOnDisconnect == null;
     }

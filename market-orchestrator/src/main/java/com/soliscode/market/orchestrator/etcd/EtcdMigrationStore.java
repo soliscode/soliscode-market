@@ -48,6 +48,10 @@ public final class EtcdMigrationStore implements MigrationStore {
     private final String keyPrefix;
     private final ObjectMapper mapper;
 
+    /// Creates a migration store persisting records under an etcd key prefix.
+    ///
+    /// @param clientArg the jetcd client
+    /// @param keyPrefixArg the etcd key prefix for migration records (must end with `/`)
     public EtcdMigrationStore(final Client clientArg, final String keyPrefixArg) {
         if (!keyPrefixArg.endsWith("/")) {
             throw new IllegalArgumentException("keyPrefix must end with '/' — got " + keyPrefixArg);

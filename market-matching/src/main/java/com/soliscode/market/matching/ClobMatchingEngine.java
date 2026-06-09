@@ -201,6 +201,8 @@ public final class ClobMatchingEngine implements MatchingEngine {
         this.collarReference = collarReferenceArg;
     }
 
+    /// Returns the currently active collar width.
+    ///
     /// @return the current collar width in basis points (test/diagnostic)
     public int collarWidthBps() {
         return collarWidthBps;
@@ -249,8 +251,13 @@ public final class ClobMatchingEngine implements MatchingEngine {
     ///
     /// Set to {@code false} during auction-collection and non-matching phases (Feature 016).
     /// Limit orders will rest without sweeping; market/IOC/FOK are cancelled defensively.
+    ///
+    /// @param enabled {@code true} to allow incoming orders to sweep the opposite book
     public void setMatchingEnabled(final boolean enabled) { this.matchingEnabled = enabled; }
 
+    /// Reports whether incoming orders currently sweep the opposite book.
+    ///
+    /// @return {@code true} if matching is enabled
     public boolean isMatchingEnabled() { return matchingEnabled; }
 
     /// -------------------------------------------------------------------------

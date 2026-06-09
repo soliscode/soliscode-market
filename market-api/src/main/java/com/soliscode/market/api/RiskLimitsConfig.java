@@ -26,6 +26,8 @@ public record RiskLimitsConfig(
     public static final RiskLimitsConfig EMPTY = new RiskLimitsConfig(null, null, null);
 
     /// Returns true if every field is null.
+    ///
+    /// @return `true` when no risk-limit override is set at this tier
     public boolean isEmpty() {
         return maxOrderNotional == null && maxDailyNotional == null && maxOrderRate == null;
     }

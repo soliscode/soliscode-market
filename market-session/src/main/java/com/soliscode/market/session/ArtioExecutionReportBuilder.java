@@ -14,21 +14,21 @@ import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 
-/// Artio sibling of [ExecutionReportBuilder] — builds
+/// Artio sibling of the QFJ {@code ExecutionReportBuilder} — builds
 /// `ExecutionReport (35=8)` messages without depending on QuickFIX/J.
 /// Package-private new-class sibling per
 /// `docs/tech-design/artio-migration/session-coexistence-shim.md` §3.1;
 /// no production bean wiring during T-0133 (the QFJ
-/// [ExecutionReportBuilder] remains the live builder until T-0129's
+/// {@code ExecutionReportBuilder} remains the live builder until T-0129's
 /// acceptor flip).
 ///
 /// **Output shape.** Each `build*` method returns a populated
-/// [ExecutionReportEncoder] ready for the future `ArtioSessionHandler`
-/// to serialise via [uk.co.real_logic.artio.session.Session#send].
+/// {@link ExecutionReportEncoder} ready for the future `ArtioSessionHandler`
+/// to serialise via the Artio {@code Session#send} API.
 /// Returns `@Nullable` from [#build] on duplicate-event-filter rejects,
 /// matching the QFJ-side contract.
 ///
-/// **Field set parity.** Mirrors [ExecutionReportBuilder] byte-for-byte
+/// **Field set parity.** Mirrors the QFJ {@code ExecutionReportBuilder} byte-for-byte
 /// for fields declared in the FIX 4.4 dictionary:
 ///   - Standard fields: OrderID (37), ExecID (17), ExecType (150),
 ///     OrdStatus (39), ClOrdID (11), OrigClOrdID (41), Symbol (55),

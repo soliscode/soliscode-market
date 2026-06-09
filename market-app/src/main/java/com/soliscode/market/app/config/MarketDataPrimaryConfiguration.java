@@ -49,6 +49,10 @@ public class MarketDataPrimaryConfiguration {
     public MarketDataPrimaryConfiguration() {}
 
     /// Creates the primary's local `DepthCacheStore`.
+    ///
+    /// @param marketData       market-data properties (depth, field groups)
+    /// @param instrumentsProps instrument definitions to register
+    /// @return the seeded depth cache store
     @Bean
     public DepthCacheStore depthCacheStore(
             final MarketDataProperties marketData,
@@ -68,6 +72,9 @@ public class MarketDataPrimaryConfiguration {
     }
 
     /// Primary-process market-data lease holder.
+    ///
+    /// @param leaseManager the market-data lease manager
+    /// @return the market-data lease holder
     @Bean
     public MarketDataLeaseHolder marketDataLeaseHolder(
             final @Qualifier("marketDataLeaseManager") LeaseManager leaseManager) {
@@ -75,6 +82,9 @@ public class MarketDataPrimaryConfiguration {
     }
 
     /// Opens the Chronicle Queue as the primary-side writer.
+    ///
+    /// @param marketData market-data properties (Chronicle relay settings)
+    /// @return the primary relay channel
     @Bean(destroyMethod = "close")
     public RelayChannel relayChannel(final MarketDataProperties marketData) {
         var channel = requireChronicleSettings(marketData);
@@ -86,6 +96,9 @@ public class MarketDataPrimaryConfiguration {
     }
 
     /// Wraps the relay channel as a `RelayPublisher`.
+    ///
+    /// @param channel the relay channel to publish on
+    /// @return the relay publisher
     @Bean
     public RelayPublisher relayPublisher(final RelayChannel channel) {
         return new RelayPublisher(channel);
@@ -93,6 +106,12 @@ public class MarketDataPrimaryConfiguration {
 
     /// T-0110 `MatchingEventBroker` for the primary md-process. Registers
     /// `DepthCacheUpdater` first then `RelayMatchingEventPublisher`.
+    ///
+    /// @param depthCacheStore the depth cache the updater writes to
+    /// @param relayPublisher  publisher fanning events to the relay channel
+    /// @param leaseHolder     lease holder gating relay publication
+    /// @param marketData      market-data properties (depth, delta sizing)
+    /// @return the configured matching event broker
     @Bean
     public MatchingEventBroker matchingEventBroker(
             final DepthCacheStore depthCacheStore,
@@ -117,6 +136,12 @@ public class MarketDataPrimaryConfiguration {
     ///
     /// T-0139 lineage: `destroyMethod = "stop"` so the daemon poll loop
     /// terminates when the context closes.
+    ///
+    /// @param mdEventChannel      the matching-layer MD event channel to drain
+    /// @param matchingEventBroker the broker each event is fanned to
+    /// @param bookChangedPool     pool to which book-changed buffers are released
+    /// @param bookDeltaPool       pool to which book-delta buffers are released, or null
+    /// @return the configured MD event pump
     @Bean(destroyMethod = "stop")
     public MdEventPump mdEventPump(
             final MdEventChannel mdEventChannel,

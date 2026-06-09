@@ -19,6 +19,42 @@ All commands run from `market/`:
 | `mvn test -Dtest=ClobMatchingEngineTest#priceTimePriority` | Run a single test method |
 | `java -jar market-matching/target/benchmarks.jar -f 1 -wi 5 -i 10` | Run JMH benchmarks (after `mvn package`) |
 
+### Full clean build — nothing skipped (T-0163)
+
+A plain, **unparameterised** `mvn clean install` is the single command that
+proves the whole project is clean end-to-end. With no `-D` flags it runs
+**every** quality stage:
+
+- all unit tests **and** the `market-system-tests` suite (`skip.system.tests`
+  defaults to `false`);
+- JaCoCo — coverage agent, report, **and** the per-module coverage *check*
+  (`jacoco.check.skip` defaults to `false`);
+- Javadoc generation, gated at `doclint=all` + `failOnWarnings=true` (bound via
+  the `attach-javadocs` execution at the `package` phase; generated codec
+  packages — SBE/Artio/JMH — are doc-lint-excluded via `-Xdoclint/package`);
+- Checkstyle and ErrorProne / NullAway (gating errors).
+
+Expect ~15–25 min wall-clock (the system-test suite dominates). This is the
+authoritative pre-merge / CI build.
+
+> Per-module JaCoCo floors (`jacoco.minimum.coverage`) are enforced
+> **regression floors** set just under each module's current actual coverage,
+> not aspirational targets. Raising them toward the historical 0.80 goal is
+> tracked as a follow-up (T-0164).
+
+**Fast path — opt OUT of the slow/strict stages explicitly.** The speed
+shortcuts are now *flags you pass*, not defaults:
+
+| Goal | Command | Drops |
+|------|---------|-------|
+| Quick gated install (compile + static analysis, no tests/coverage/javadoc) | `mvn -DskipTests -Dskip.system.tests=true -Djacoco.check.skip=true -Dmaven.javadoc.skip=true install` | tests, system tests, coverage check, Javadoc |
+| Per-module unit iteration | `mvn -pl <module> test -Djacoco.check.skip=true` | coverage check, other modules |
+
+> Note: `market-system-tests` binds its surefire `skipTests` to
+> `${skip.system.tests}` (not the global `skipTests`), so the system suite
+> runs even under `-DskipTests` unless you **also** pass
+> `-Dskip.system.tests=true`.
+
 ### System-test invocations (T-0154)
 
 The full suite (~120 classes, 484 tests) requires an installed reactor first

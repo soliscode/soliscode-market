@@ -34,7 +34,7 @@ import uk.co.real_logic.artio.validation.MessageValidationStrategy;
 ///
 /// **What this config does NOT do.** No FIX session bindings, no per-role
 /// acceptor wiring, no message handlers. T-0120's goal is to verify the
-/// toolchain boots end-to-end via [ArtioInfrastructureSmokeTest]; production
+/// toolchain boots end-to-end via the `ArtioInfrastructureSmokeTest`; production
 /// FIX functionality lands in later tasks.
 @Configuration
 @EnableConfigurationProperties(ArtioProperties.class)
@@ -116,7 +116,12 @@ public class ArtioInfrastructureConfiguration {
         return new ArtioTempArtifacts();
     }
 
+    /// Empty Artio `FixEngine` bean wired against the Media Driver and the
+    /// temp-artifact registry; the actual per-role FIX session bindings are
+    /// added in later tasks.
+    ///
     /// @param properties the Artio configuration tree
+    /// @param marketDataProperties the market-data configuration tree
     /// @param mediaDriver embedded driver bean, or `null` when external
     /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
     /// @return the running FixEngine

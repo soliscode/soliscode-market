@@ -20,6 +20,9 @@ public final class DeployPreconditionGate {
 
     private final List<Predicate> predicates;
 
+    /// Creates a gate over a fixed list of preconditions.
+    ///
+    /// @param predicatesArg the preconditions every advance must satisfy
     public DeployPreconditionGate(final List<Predicate> predicatesArg) {
         this.predicates = List.copyOf(predicatesArg);
     }
@@ -27,6 +30,9 @@ public final class DeployPreconditionGate {
     /// Evaluates every predicate. Returns the first failure (so the
     /// operator sees the most-relevant blocker first) or an empty
     /// optional if all pass.
+    ///
+    /// @param ctx the context describing the advance under evaluation
+    /// @return the first blocking reason, or empty if all predicates pass
     public Optional<String> check(final DeployContext ctx) {
         for (Predicate p : predicates) {
             Optional<String> reason = p.check(ctx);
@@ -41,6 +47,10 @@ public final class DeployPreconditionGate {
     /// allow advance, or `Optional.of(reason)` to block.
     @FunctionalInterface
     public interface Predicate {
+        /// Evaluates this precondition against an advance context.
+        ///
+        /// @param ctx the context describing the advance
+        /// @return a blocking reason, or empty to allow the advance
         Optional<String> check(DeployContext ctx);
     }
 
@@ -48,6 +58,14 @@ public final class DeployPreconditionGate {
     ///
     /// Passing this as a record avoids the explosion of per-predicate
     /// constructor arguments and makes test setup trivial.
+    ///
+    /// @param deployId the deploy being evaluated (required)
+    /// @param processId the target process id of the deploy (required)
+    /// @param currentState the deploy's current state
+    /// @param currentStateAgeNanos how long, in nanoseconds, the deploy has been in its current state
+    /// @param etcdQuorumSize the currently observed etcd quorum size
+    /// @param agentHealthyForHost whether the target host's agent is healthy
+    /// @param inFlightMigrationsTargetingHost whether any migration is in flight targeting the host
     public record DeployContext(
         String deployId,
         String processId,
@@ -57,6 +75,7 @@ public final class DeployPreconditionGate {
         boolean agentHealthyForHost,
         boolean inFlightMigrationsTargetingHost
     ) {
+        /// Validates that the deploy id, process id, and current state are present.
         public DeployContext {
             if (deployId == null || deployId.isBlank()) {
                 throw new IllegalArgumentException("deployId required");
@@ -77,6 +96,10 @@ public final class DeployPreconditionGate {
     ///   - `agent.healthy = true` per the host's most recent report
     ///   - etcd quorum intact (quorumSize >= configured minimum)
     ///   - no in-flight migrations targeting roles on this host
+    ///
+    /// @param warmStabilitySeconds seconds a `VERIFIED` step must hold before advancing past it
+    /// @param minEtcdQuorum the minimum etcd quorum size required to advance
+    /// @return a gate wired with the default precondition set
     public static DeployPreconditionGate defaultGate(
             final long warmStabilitySeconds,
             final int minEtcdQuorum) {
@@ -88,6 +111,10 @@ public final class DeployPreconditionGate {
         return new DeployPreconditionGate(ps);
     }
 
+    /// Predicate enforcing a warm-stability dwell after `VERIFIED`.
+    ///
+    /// @param requiredSeconds seconds a step must hold `VERIFIED` before advancing
+    /// @return a predicate blocking advance until the dwell elapses
     public static Predicate warmStability(final long requiredSeconds) {
         long requiredNanos = java.time.Duration.ofSeconds(requiredSeconds).toNanos();
         return ctx -> {
@@ -103,12 +130,19 @@ public final class DeployPreconditionGate {
         };
     }
 
+    /// Predicate requiring the target host's agent to be healthy.
+    ///
+    /// @return a predicate blocking advance when the host agent is unhealthy
     public static Predicate agentHealthy() {
         return ctx -> ctx.agentHealthyForHost()
             ? Optional.empty()
             : Optional.of("agent.healthy=false for host owning " + ctx.processId());
     }
 
+    /// Predicate requiring etcd quorum to be at least a minimum size.
+    ///
+    /// @param minQuorum the minimum acceptable etcd quorum size
+    /// @return a predicate blocking advance when quorum is below the minimum
     public static Predicate etcdQuorum(final int minQuorum) {
         return ctx -> ctx.etcdQuorumSize() >= minQuorum
             ? Optional.empty()
@@ -116,6 +150,9 @@ public final class DeployPreconditionGate {
                 + " < required " + minQuorum);
     }
 
+    /// Predicate blocking advance while a migration targets the host.
+    ///
+    /// @return a predicate blocking advance when a migration targets the host
     public static Predicate noConcurrentMigrationOnHost() {
         return ctx -> ctx.inFlightMigrationsTargetingHost()
             ? Optional.of("in-flight instrument migration targeting host owning "

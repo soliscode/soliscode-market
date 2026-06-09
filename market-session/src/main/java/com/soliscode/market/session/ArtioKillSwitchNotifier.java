@@ -8,34 +8,34 @@ import com.soliscode.market.session.artiogen.builder.TradingSessionStatusEncoder
 
 import uk.co.real_logic.artio.builder.Encoder;
 
-/// Artio sibling of [KillSwitchNotifier] — constructs `TradingSessionStatus`
+/// Artio sibling of the QFJ {@code KillSwitchNotifier} — constructs `TradingSessionStatus`
 /// (35=h) messages for kill-switch activation/release events without
 /// depending on QuickFIX/J. Package-private new-class sibling per
 /// `docs/tech-design/artio-migration/session-coexistence-shim.md` §3.1;
 /// no production bean wiring during T-0133 (the QFJ
-/// [KillSwitchNotifier] remains live until T-0129's acceptor flip).
+/// {@code KillSwitchNotifier} remains live until T-0129's acceptor flip).
 ///
 /// **Output shape.** Returns a populated
-/// [TradingSessionStatusEncoder] ready for the future
-/// `ArtioSessionHandler` to serialise via
-/// [uk.co.real_logic.artio.session.Session#send] (per ADR 032's encoder
-/// model). The QFJ-side [KillSwitchNotifier#send] path that invokes
+/// {@link TradingSessionStatusEncoder} ready for the future
+/// `ArtioSessionHandler` to serialise via the Artio
+/// `Session#send` API (per ADR 032's encoder
+/// model). The QFJ-side {@code KillSwitchNotifier#send} path that invokes
 /// `Session.sendToTarget` directly is replaced in T-0129 by the
 /// `ArtioMessageSender` interface defined here.
 ///
 /// **Session identity.** Per `session-coexistence-shim.md` §5, sessions
 /// are identified by the string projection
 /// (`"FIX.4.4:SENDER->TARGET"`). The QFJ
-/// [QuickFIX/J SessionID] parameter shrinks to a plain [String] for the
+/// `SessionID` parameter shrinks to a plain [String] for the
 /// Artio sibling.
 ///
-/// Thread safety: same as [KillSwitchNotifier] — admin command-listener
+/// Thread safety: same as the QFJ {@code KillSwitchNotifier} — admin command-listener
 /// thread.
 public final class ArtioKillSwitchNotifier {
 
     private static final Logger log = LoggerFactory.getLogger(ArtioKillSwitchNotifier.class);
 
-    /// FIX TradSesStatus values, matching [KillSwitchNotifier].
+    /// FIX TradSesStatus values, matching the QFJ {@code KillSwitchNotifier}.
     private static final int TRAD_SES_STATUS_HALTED  = 3;
     private static final int TRAD_SES_STATUS_RESUMED = 17;
 
@@ -106,6 +106,8 @@ public final class ArtioKillSwitchNotifier {
     /// `ArtioMarketAcceptor` (T-0129); tests inject a capture stub.
     @FunctionalInterface
     public interface ArtioMessageSender {
+        /// Sends a populated Artio encoder to the named session.
+        ///
         /// @param encoder   populated Artio encoder
         /// @param sessionId target session (string projection)
         /// @return `true` on successful enqueue; `false` if the session

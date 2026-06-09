@@ -21,6 +21,7 @@ public interface LeaseObserver extends AutoCloseable {
     /// re-subscribes after callback invocation so subsequent losses are
     /// also reported.
     ///
+    /// @param shardId the shard whose lease key to watch
     /// @param onLeaseLost invoked with the shard id whose lease was lost
     void subscribe(int shardId, Consumer<Integer> onLeaseLost);
 

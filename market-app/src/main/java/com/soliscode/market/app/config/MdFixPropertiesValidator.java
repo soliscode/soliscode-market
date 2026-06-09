@@ -34,6 +34,10 @@ public final class MdFixPropertiesValidator {
     private final MdFixProperties properties;
     private final MdFixPluginRegistry registry;
 
+    /// Creates the validator.
+    ///
+    /// @param propertiesArg the FIX market-data properties to validate
+    /// @param registryArg   the FIX plugin registry resolved formats are checked against
     public MdFixPropertiesValidator(
             final MdFixProperties propertiesArg, final MdFixPluginRegistry registryArg) {
         this.properties = Objects.requireNonNull(propertiesArg, "properties");

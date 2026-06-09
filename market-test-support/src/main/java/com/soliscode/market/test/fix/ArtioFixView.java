@@ -105,6 +105,8 @@ public final class ArtioFixView implements FixView {
     /// Returns the underlying captured bytes (no defensive copy — for
     /// debugging and assertion helpers only). The returned array is
     /// owned by this `ArtioFixView` instance; callers must not mutate it.
+    ///
+    /// @return the captured FIX message bytes (not copied)
     public byte[] bytes() {
         return bytes;
     }

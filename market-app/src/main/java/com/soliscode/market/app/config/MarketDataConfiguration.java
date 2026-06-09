@@ -44,6 +44,9 @@ public class MarketDataConfiguration {
     public MarketDataConfiguration() {}
 
     /// Creates the lease holder for market data leadership.
+    ///
+    /// @param leaseManager the market-data lease manager
+    /// @return the market-data lease holder
     @Bean
     public MarketDataLeaseHolder marketDataLeaseHolder(
             final @Qualifier("marketDataLeaseManager") LeaseManager leaseManager) {
@@ -51,6 +54,10 @@ public class MarketDataConfiguration {
     }
 
     /// Creates the depth cache store and registers all instruments.
+    ///
+    /// @param marketData       market-data properties (depth, field groups)
+    /// @param instrumentsProps instrument definitions to register
+    /// @return the seeded depth cache store
     @Bean
     public DepthCacheStore depthCacheStore(
             final MarketDataProperties marketData,
@@ -83,6 +90,11 @@ public class MarketDataConfiguration {
     /// the relay context defines its own `matchingEventBroker` in
     /// `MarketDataRelayConfiguration`. Excluding the relay profiles here
     /// prevents `BeanDefinitionOverrideException` on relay-context boot.
+    ///
+    /// @param depthCacheStore      the depth cache the updater writes to
+    /// @param mdFixBridge          the F-038 FIX market-data listener
+    /// @param mdSbeEventDispatcher the F-037 SBE listener, or null when absent
+    /// @return the configured matching event broker
     @Bean
     @Profile("!topology-b-relay & !topology-c-relay & !topology-b-marketdata-standby"
             + " & !topology-b-ha-relay")
@@ -110,6 +122,12 @@ public class MarketDataConfiguration {
     /// T-0139 lineage: `destroyMethod = "stop"` so the pump's poll loop
     /// terminates when the context closes — cached test contexts must not
     /// leak idle pollers.
+    ///
+    /// @param mdEventChannel         the matching-layer MD event channel to drain
+    /// @param matchingEventBroker    the broker each event is fanned to
+    /// @param bookChangedBufferPool  pool to which book-changed buffers are released
+    /// @param bookDeltaBufferPool    pool to which book-delta buffers are released
+    /// @return the configured MD event pump
     @Bean(destroyMethod = "stop")
     @Profile("matching-primary")
     public MdEventPump mdEventPump(
@@ -139,6 +157,8 @@ public class MarketDataConfiguration {
     }
 
     /// Topology B/C only: monitors standby lag against the primary's BookChanged stream.
+    ///
+    /// @return the standby lag monitor
     @Bean
     @Profile({"topology-b", "topology-c", "restart-test"})
     public MarketDataStandbyLagMonitor marketDataStandbyLagMonitor() {

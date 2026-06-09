@@ -67,6 +67,15 @@ public final class CoordinatorRestApi {
     private final SessionFailoverPolicy sessionPolicy;
     private final HostDrainer hostDrainer;
 
+    /// Creates the coordinator REST surface over its collaborating services.
+    ///
+    /// @param deployDriverArg drives rolling deploys
+    /// @param failoverHandlerArg handles per-shard failover
+    /// @param failoverPolicyArg supplies failover counters for the status summary
+    /// @param migratorArg drives instrument migrations
+    /// @param manifestValidatorArg validates submitted manifests
+    /// @param sessionPolicyArg governs session-binding requests
+    /// @param hostDrainerArg drains all roles from a host
     public CoordinatorRestApi(final DeployDriver deployDriverArg,
                                 final ShardFailoverHandler failoverHandlerArg,
                                 final FailoverPolicy failoverPolicyArg,
@@ -83,6 +92,9 @@ public final class CoordinatorRestApi {
         this.hostDrainer = hostDrainerArg;
     }
 
+    /// Returns a coordinator status summary.
+    ///
+    /// @return failover invocation, success, and failure counters
     @GetMapping("/status")
     public Map<String, Object> status() {
         return Map.of(
@@ -91,6 +103,10 @@ public final class CoordinatorRestApi {
             "failoverFailures", failoverPolicy.failoverFailures());
     }
 
+    /// Validates and applies a new manifest, starting a rolling deploy.
+    ///
+    /// @param body the apply request carrying the manifest and operator
+    /// @return 200 with the new `deployId`, or 400 if the manifest is invalid
     @PostMapping("/manifests/apply")
     public ResponseEntity<Map<String, Object>> applyManifest(
             final @RequestBody ApplyManifestRequest body) {
@@ -105,22 +121,38 @@ public final class CoordinatorRestApi {
             "deployId", handle.deployId()));
     }
 
+    /// Returns the status snapshot for a deploy.
+    ///
+    /// @param deployId the deploy to query
+    /// @return the deploy's current status snapshot
     @GetMapping("/deploys/{deployId}/status")
     public DeployStatus deployStatus(final @PathVariable String deployId) {
         return deployDriver.status(deployId);
     }
 
+    /// Manually advances a deploy to its next step.
+    ///
+    /// @param deployId the deploy to advance
+    /// @return the deploy's status snapshot after advancing
     @PostMapping("/deploys/{deployId}/advance")
     public DeployStatus deployAdvance(final @PathVariable String deployId) {
         return deployDriver.advance(deployId);
     }
 
+    /// Aborts an in-flight deploy.
+    ///
+    /// @param deployId the deploy to abort
+    /// @return 200 with the deploy id and an `aborted` confirmation flag
     @PostMapping("/deploys/{deployId}/abort")
     public ResponseEntity<Map<String, Object>> deployAbort(final @PathVariable String deployId) {
         deployDriver.abort(deployId);
         return ResponseEntity.ok(Map.of("deployId", deployId, "aborted", true));
     }
 
+    /// Triggers a failover for one shard.
+    ///
+    /// @param shardId the shard to fail over
+    /// @return 200 with the shard id and new primary, or 500 on failure
     @PostMapping("/failover/{shardId}")
     public ResponseEntity<Map<String, Object>> failover(final @PathVariable int shardId) {
         try {
@@ -135,6 +167,10 @@ public final class CoordinatorRestApi {
         }
     }
 
+    /// Starts an instrument migration between shards.
+    ///
+    /// @param body the migration request (instrument, source/target shard, reason, operator)
+    /// @return 200 with the `instrumentId`, or 409 if a migration conflicts
     @PostMapping("/migrations")
     public ResponseEntity<Map<String, Object>> startMigration(final @RequestBody MigrationRequest body) {
         try {
@@ -153,11 +189,19 @@ public final class CoordinatorRestApi {
         }
     }
 
+    /// Returns the status of an instrument migration.
+    ///
+    /// @param instrumentId the instrument whose migration to query
+    /// @return the migration's current status
     @GetMapping("/migrations/{instrumentId}")
     public MigrationStatus migrationStatus(final @PathVariable int instrumentId) {
         return migrator.status(instrumentId);
     }
 
+    /// Cancels an in-flight instrument migration.
+    ///
+    /// @param instrumentId the instrument whose migration to cancel
+    /// @return 200 with the instrument id and a `cancelled` confirmation flag
     @PostMapping("/migrations/{instrumentId}/cancel")
     public ResponseEntity<Map<String, Object>> cancelMigration(final @PathVariable int instrumentId) {
         migrator.cancel(instrumentId);
@@ -166,6 +210,10 @@ public final class CoordinatorRestApi {
             "cancelled", true));
     }
 
+    /// Binds the active session host for a region.
+    ///
+    /// @param body the bind request (region, active host, operator)
+    /// @return 200 with the bound region/host/timestamp, or 409 on conflict
     @PostMapping("/session/bind")
     public ResponseEntity<Map<String, Object>> bindSession(final @RequestBody SessionBindRequest body) {
         try {
@@ -182,6 +230,10 @@ public final class CoordinatorRestApi {
         }
     }
 
+    /// Returns the current session binding for a region.
+    ///
+    /// @param region the region to query
+    /// @return 200 with the current binding, or 404 if none exists
     @GetMapping("/session/{region}/binding")
     public ResponseEntity<Object> sessionBinding(final @PathVariable String region) {
         return sessionPolicy.currentBinding(region)
@@ -191,6 +243,12 @@ public final class CoordinatorRestApi {
                 "region", region)));
     }
 
+    /// Drains all roles from a host.
+    ///
+    /// @param hostId the host to drain
+    /// @param body the drain request carrying the operator identity
+    /// @return 200 if fully drained, or 207 (Multi-Status) on partial failure,
+    ///     with the host id, stopped roles, and failures
     @PostMapping("/hosts/{hostId}/drain")
     public ResponseEntity<Map<String, Object>> drainHost(
             final @PathVariable String hostId,
@@ -205,7 +263,12 @@ public final class CoordinatorRestApi {
 
     // ---- request bodies ----
 
+    /// Request body for `POST /manifests/apply`.
+    ///
+    /// @param manifest the manifest to apply (required)
+    /// @param operator the operator submitting the manifest (required)
     public record ApplyManifestRequest(DeploymentManifest manifest, String operator) {
+        /// Validates that the manifest and operator are present.
         public ApplyManifestRequest {
             if (manifest == null) {
                 throw new IllegalArgumentException("manifest required");
@@ -216,6 +279,13 @@ public final class CoordinatorRestApi {
         }
     }
 
+    /// Request body for `POST /migrations`.
+    ///
+    /// @param instrumentId the instrument to migrate (must be positive)
+    /// @param sourceShardId the shard the instrument is migrating from
+    /// @param targetShardId the shard the instrument is migrating to
+    /// @param reason the migration reason name (a `MigrationReason` value, required)
+    /// @param operator the operator initiating the migration (required)
     public record MigrationRequest(
         int instrumentId,
         int sourceShardId,
@@ -223,6 +293,7 @@ public final class CoordinatorRestApi {
         String reason,
         String operator
     ) {
+        /// Validates the instrument id, reason, and operator.
         public MigrationRequest {
             if (instrumentId <= 0) {
                 throw new IllegalArgumentException("instrumentId must be positive");
@@ -236,7 +307,13 @@ public final class CoordinatorRestApi {
         }
     }
 
+    /// Request body for `POST /session/bind`.
+    ///
+    /// @param region the region to bind (required)
+    /// @param activeHostId the host to make active for the region (required)
+    /// @param operator the operator performing the bind (required)
     public record SessionBindRequest(String region, String activeHostId, String operator) {
+        /// Validates that region, active host, and operator are present.
         public SessionBindRequest {
             if (region == null || region.isBlank()) {
                 throw new IllegalArgumentException("region required");
@@ -250,7 +327,11 @@ public final class CoordinatorRestApi {
         }
     }
 
+    /// Request body for `POST /hosts/{hostId}/drain`.
+    ///
+    /// @param operator the operator performing the drain (required)
     public record DrainRequest(String operator) {
+        /// Validates that the operator is present.
         public DrainRequest {
             if (operator == null || operator.isBlank()) {
                 throw new IllegalArgumentException("operator required");

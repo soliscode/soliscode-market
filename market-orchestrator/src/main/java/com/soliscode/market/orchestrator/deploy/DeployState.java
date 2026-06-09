@@ -24,15 +24,25 @@ package com.soliscode.market.orchestrator.deploy;
 ///   - Any state → `ABORTED` on operator-initiated abort
 ///   - `ROLLED_BACK` after a successful rollback
 public enum DeployState {
+    /// Step is planned but not yet started.
     PLANNED,
+    /// The old process has been stopped.
     STOPPED,
+    /// The artifact has been upgraded on the host.
     UPGRADED,
+    /// The new process has been started.
     STARTED,
+    /// The process passed its health check.
     READY,
+    /// The process passed its role-readiness check.
     VERIFIED,
+    /// The coordinator has advanced past this step.
     ADVANCED,
 
+    /// The process failed to come up before the verify timeout.
     STARTUP_FAILED,
+    /// The step was aborted by the operator.
     ABORTED,
+    /// The step was rolled back after a failure.
     ROLLED_BACK
 }

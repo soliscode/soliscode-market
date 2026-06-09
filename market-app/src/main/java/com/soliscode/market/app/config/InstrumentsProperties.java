@@ -66,6 +66,21 @@ public record InstrumentsProperties(
         /// 14-arg shape (no `schedule`). Defaults `schedule` to null;
         /// callers should resolve via [#scheduleOrDefault()] which
         /// returns equity-style defaults when absent.
+        ///
+        /// @param idArg            instrument id
+        /// @param symbolArg        instrument symbol
+        /// @param tickSizeArg      tick size
+        /// @param minPriceArg      minimum price, or null for no limit
+        /// @param maxPriceArg      maximum price, or null for no limit
+        /// @param minQtyArg        minimum order quantity, or null
+        /// @param maxQtyArg        maximum order quantity, or null
+        /// @param lotSizeArg       lot size, or null
+        /// @param priceBandArg     price-band settings, or null
+        /// @param minDisplayQtyArg minimum display quantity, or null
+        /// @param shardArg         matching shard assignment
+        /// @param tradingModeArg   trading mode, or null
+        /// @param rfqArg           RFQ configuration, or null
+        /// @param groupIdArg       instrument-group id, or null
         public InstrumentConfig(final int idArg,
                                 final String symbolArg,
                                 final int tickSizeArg,
@@ -87,6 +102,8 @@ public record InstrumentsProperties(
 
         /// Returns the resolved per-instrument schedule, falling back
         /// to [Schedule#equityDefaults()] when not configured.
+        ///
+        /// @return the configured schedule, or equity-style defaults when unset
         public Schedule scheduleOrDefault() {
             return schedule != null ? schedule : Schedule.equityDefaults();
         }
@@ -124,6 +141,8 @@ public record InstrumentsProperties(
             /// 09:30:30 opening-uncross, 15:55 pre-close, 16:00
             /// closing-uncross, 16:30 post-close end, no intraday
             /// auctions.
+            ///
+            /// @return a new equity-style default `Schedule`
             public static Schedule equityDefaults() {
                 return new Schedule(
                         LocalTime.of(9, 30),
@@ -135,6 +154,8 @@ public record InstrumentsProperties(
             }
 
             /// Returns the resolved intraday auction list, never null.
+            ///
+            /// @return the configured intraday auction times, or an empty list
             public List<LocalTime> intradayAuctionTimesOrEmpty() {
                 return intradayAuctionTimes != null ? intradayAuctionTimes : List.of();
             }

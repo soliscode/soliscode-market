@@ -66,6 +66,9 @@ public final class EtcdTestHarness {
     private EtcdTestHarness() {}
 
     /// Resolves the etcd binary. Returns empty if none is found.
+    ///
+    /// @return the path to the etcd binary, or empty if none is on `$PATH`
+    ///         or in the fallback locations
     public static Optional<Path> findBinary() {
         String pathEnv = System.getenv("PATH");
         if (pathEnv != null) {
@@ -91,13 +94,17 @@ public final class EtcdTestHarness {
     /// Returns true if the etcd binary is available — call from test
     /// assumptions or `@EnabledIf` guards so the test skips cleanly when
     /// etcd isn't installed.
+    ///
+    /// @return `true` if an etcd binary was found
     public static boolean isAvailable() {
         return findBinary().isPresent();
     }
 
     /// Starts a single-node etcd on ephemeral 127.0.0.1 ports. Blocks
     /// until the etcd `/health` endpoint reports `{"health":"true"}` or
-    /// throws after [#HEALTH_TIMEOUT].
+    /// throws after the health timeout.
+    ///
+    /// @return a handle to the running etcd node; close it to stop the process
     public static Handle start() {
         Path binary = findBinary().orElseThrow(() ->
             new IllegalStateException(
@@ -213,15 +220,22 @@ public final class EtcdTestHarness {
         /// Returns the jetcd `Client` configured to talk to this harness'
         /// etcd. The handle owns the client; do not close it independently
         /// of [#close()].
+        ///
+        /// @return the jetcd client bound to this harness' etcd node
         public Client client() {
             return client;
         }
 
         /// Client URL the etcd is listening on (e.g. `http://127.0.0.1:38291`).
+        ///
+        /// @return the etcd client URL
         public String clientUrl() {
             return clientUrl;
         }
 
+        /// The OS process id of the running etcd node.
+        ///
+        /// @return the etcd process pid
         public long pid() {
             return process.pid();
         }

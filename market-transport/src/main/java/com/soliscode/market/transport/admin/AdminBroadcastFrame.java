@@ -77,13 +77,21 @@ public final class AdminBroadcastFrame {
 
     /// Numeric type tags embedded in admin broadcast records.
     public static final class TypeTag {
+        /// Signed 64-bit little-endian integer value.
         public static final byte LONG        = 0x01;
+        /// Signed 32-bit little-endian integer value.
         public static final byte INTEGER     = 0x02;
+        /// Single-byte boolean value (non-zero is true).
         public static final byte BOOLEAN     = 0x03;
+        /// UTF-8 string value.
         public static final byte STRING      = 0x04;
+        /// UTF-8 enum-constant name value.
         public static final byte ENUM        = 0x05;
+        /// UTF-8 JSON entity payload value.
         public static final byte ENTITY_JSON = 0x06;
+        /// IEEE-754 little-endian double value.
         public static final byte DOUBLE      = 0x07;
+        /// Sentinel marking a reset (no value present).
         public static final byte ABSENT      = (byte) 0xFF;
 
         private TypeTag() {}
@@ -104,16 +112,28 @@ public final class AdminBroadcastFrame {
         private final byte typeTag;
         private final byte[] valueBytes;
 
+        /// Creates an entry from its key name, type tag, and raw value bytes.
+        /// The value-bytes reference is retained without copying.
+        ///
+        /// @param keyNameArg the entry key name
+        /// @param typeTagArg the `TypeTag` value describing the value encoding
+        /// @param valueBytesArg the raw value bytes (interpreted per the tag)
         public Entry(final String keyNameArg, final byte typeTagArg, final byte[] valueBytesArg) {
             this.keyName = keyNameArg;
             this.typeTag = typeTagArg;
             this.valueBytes = valueBytesArg;
         }
 
+        /// Returns the entry key name.
+        ///
+        /// @return the entry key name
         public String keyName() {
             return keyName;
         }
 
+        /// Returns the `TypeTag` value describing how the value bytes are encoded.
+        ///
+        /// @return the type tag
         public byte typeTag() {
             return typeTag;
         }
@@ -128,6 +148,8 @@ public final class AdminBroadcastFrame {
 
         /// Returns the entry value as a `Long` for `TypeTag.LONG`.
         /// Throws `IllegalStateException` if the tag is different.
+        ///
+        /// @return the decoded little-endian 64-bit value
         public long asLong() {
             if (typeTag != TypeTag.LONG) {
                 throw new IllegalStateException("entry is not LONG: tag=" + typeTag);
@@ -140,6 +162,8 @@ public final class AdminBroadcastFrame {
 
         /// Returns the entry value as an `Integer` for `TypeTag.INTEGER`.
         /// Throws `IllegalStateException` if the tag is different.
+        ///
+        /// @return the decoded little-endian 32-bit value
         public int asInteger() {
             if (typeTag != TypeTag.INTEGER) {
                 throw new IllegalStateException("entry is not INTEGER: tag=" + typeTag);
@@ -152,6 +176,8 @@ public final class AdminBroadcastFrame {
 
         /// Returns the entry value as a `double` for `TypeTag.DOUBLE`.
         /// Throws `IllegalStateException` if the tag is different.
+        ///
+        /// @return the decoded little-endian IEEE-754 double value
         public double asDouble() {
             if (typeTag != TypeTag.DOUBLE) {
                 throw new IllegalStateException("entry is not DOUBLE: tag=" + typeTag);
@@ -164,6 +190,8 @@ public final class AdminBroadcastFrame {
 
         /// Returns the entry value as a `Boolean` for `TypeTag.BOOLEAN`.
         /// Throws `IllegalStateException` if the tag is different.
+        ///
+        /// @return true if the single value byte is non-zero
         public boolean asBoolean() {
             if (typeTag != TypeTag.BOOLEAN) {
                 throw new IllegalStateException("entry is not BOOLEAN: tag=" + typeTag);
@@ -176,6 +204,8 @@ public final class AdminBroadcastFrame {
 
         /// Returns the entry value as a UTF-8 string for `TypeTag.STRING`
         /// or `TypeTag.ENUM`.
+        ///
+        /// @return the value bytes decoded as a UTF-8 string
         public String asString() {
             if (typeTag != TypeTag.STRING && typeTag != TypeTag.ENUM) {
                 throw new IllegalStateException("entry is not STRING/ENUM: tag=" + typeTag);
@@ -186,6 +216,8 @@ public final class AdminBroadcastFrame {
         /// Returns the JSON payload as a UTF-8 string for `TypeTag.ENTITY_JSON`.
         /// Caller is responsible for Jackson deserialization into the target
         /// record (`Firm`, `Account`, `FirmUpdate`, `AccountUpdate`).
+        ///
+        /// @return the JSON payload decoded as a UTF-8 string
         public String asEntityJson() {
             if (typeTag != TypeTag.ENTITY_JSON) {
                 throw new IllegalStateException("entry is not ENTITY_JSON: tag=" + typeTag);
@@ -194,6 +226,8 @@ public final class AdminBroadcastFrame {
         }
 
         /// Returns true if the entry represents a reset (no value).
+        ///
+        /// @return true if the type tag is `TypeTag.ABSENT`
         public boolean isAbsent() {
             return typeTag == TypeTag.ABSENT;
         }
@@ -201,6 +235,14 @@ public final class AdminBroadcastFrame {
 
     /// Decoded admin broadcast record — all header fields plus the list
     /// of entries.
+    ///
+    /// @param commandType the `AdminCommandType` wire value
+    /// @param correlationId monotonic correlation id assigned at ingress
+    /// @param wallClockNanos wall-clock timestamp (nanoseconds) captured at ingress
+    /// @param principalName the actor name (short form)
+    /// @param principalRoles the actor's roles
+    /// @param reason the mandatory why-string
+    /// @param entries the typed-update entries carried by the record
     public record Decoded(
             byte commandType,
             long correlationId,

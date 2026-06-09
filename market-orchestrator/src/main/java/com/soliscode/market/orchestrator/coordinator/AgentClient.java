@@ -17,34 +17,67 @@ import com.soliscode.market.orchestrator.host.HostStateReport;
 ///     calls and returns scripted responses.
 ///
 /// All methods throw [AgentCallException] on network failure or non-2xx
-/// response from the agent. The [DeployDriver] catches and surfaces these
+/// response from the agent. The {@code DeployDriver} catches and surfaces these
 /// via the deploy step's `errorMessage` field.
 public interface AgentClient {
 
     /// Asks the agent on `hostId` to start the named role with the given
     /// command. Returns the agent's `start` response: PID + reported status.
+    ///
+    /// @param hostId the host whose agent should launch the process
+    /// @param role the role name to start on that host
+    /// @param command the process command line, as argv tokens
+    /// @return the agent's launch result: reported PID and command
     ProcessLaunchResult startProcess(String hostId, String role, List<String> command);
 
     /// Asks the agent on `hostId` to stop the named role. The agent
     /// performs SIGTERM-with-grace per Rule AGT-3; returns whether the
     /// stop was graceful (true) or escalated to SIGKILL (false).
+    ///
+    /// @param hostId the host whose agent owns the process
+    /// @param role the role name to stop on that host
+    /// @return `true` if the process exited gracefully on SIGTERM,
+    ///     `false` if the agent had to escalate to SIGKILL
     boolean stopProcess(String hostId, String role);
 
     /// Returns the current status of `role` on `hostId`, or empty if the
     /// agent has no record for that role.
+    ///
+    /// @param hostId the host whose agent owns the process
+    /// @param role the role name to query
+    /// @return the role's current status, or empty if the agent has no
+    ///     record for that role
     Optional<ProcessStatusResult> processStatus(String hostId, String role);
 
     /// Returns the host's most recent self-report.
+    ///
+    /// @param hostId the host whose latest self-report is requested
+    /// @return the host's most recent self-report, or empty if none is known
     Optional<HostStateReport> hostReport(String hostId);
 
     /// Asks the agent to reset a circuit breaker (operator-initiated
     /// force-restart per Rule AGT-2).
+    ///
+    /// @param hostId the host whose agent owns the process
+    /// @param role the role name whose circuit breaker should be reset
     void resetBreaker(String hostId, String role);
 
     /// Outcome of a `start` call.
+    ///
+    /// @param role the role that was started
+    /// @param pid the launched process id reported by the agent
+    /// @param command the argv tokens the agent used to launch the process
     record ProcessLaunchResult(String role, long pid, List<String> command) { }
 
     /// Outcome of a `status` call.
+    ///
+    /// @param role the role this status describes
+    /// @param running whether the process is currently running
+    /// @param pid the process id, or 0 if not running
+    /// @param startedAtNs the process start time in nanoseconds since the epoch
+    /// @param lastExitCode the most recent exit code, or 0 if never exited
+    /// @param circuitBreakerOpen whether the agent's circuit breaker is open
+    ///     for this role
     record ProcessStatusResult(
         String role,
         boolean running,
@@ -60,10 +93,17 @@ public interface AgentClient {
     class AgentCallException extends RuntimeException {
         private static final long serialVersionUID = 1L;
 
+        /// Creates an exception with the given detail message.
+        ///
+        /// @param message the detail message describing the failure
         public AgentCallException(final String message) {
             super(message);
         }
 
+        /// Creates an exception with the given detail message and cause.
+        ///
+        /// @param message the detail message describing the failure
+        /// @param cause the underlying cause of the failure
         public AgentCallException(final String message, final Throwable cause) {
             super(message, cause);
         }

@@ -35,6 +35,12 @@ public record AdminProperties(
 
     /// Legacy five-arg constructor — broadcast defaults to null
     /// (disabled), matching pre-Phase-2 behavior.
+    ///
+    /// @param enabledArg          true to enable the admin subsystem
+    /// @param fixArg              admin FIX session settings
+    /// @param restArg             admin REST API settings
+    /// @param transportArg        admin transport settings
+    /// @param commandRateLimitArg per-session admin command rate limit
     public AdminProperties(final boolean enabledArg, final AdminFix fixArg,
                            final AdminRest restArg,
                            final AdminTransportConfig transportArg,
@@ -115,6 +121,13 @@ public record AdminProperties(
         /// Legacy 6-arg constructor — principals/roles default to a
         /// VENUE_OPERATOR service identity for backwards-compat with
         /// pre-Phase-2 deployments that pre-date the role model.
+        ///
+        /// @param portArg               REST port
+        /// @param bindAddressArg        bind address
+        /// @param credentialsPathArg    credentials file path
+        /// @param maxAuthFailuresArg    max auth failures before lockout
+        /// @param authLockoutSecondsArg lockout duration in seconds
+        /// @param apiKeyArg             API key for authentication
         public AdminRest(final int portArg, final String bindAddressArg,
                          final String credentialsPathArg, final int maxAuthFailuresArg,
                          final int authLockoutSecondsArg, final String apiKeyArg) {

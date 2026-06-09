@@ -13,7 +13,7 @@ import com.soliscode.market.test.fix.FixView;
 
 /// AssertJ assertion for `MarketDataSnapshotFullRefresh (35=W)` messages
 /// captured as [FixView] (the T-0131 Artio-side capture form). Mirrors
-/// [MarketDataSnapshotAssert] tag-for-tag — every fluent method matches
+/// {@code MarketDataSnapshotAssert} tag-for-tag — every fluent method matches
 /// the QFJ-side signature so tests migrate via a one-line `assertThat`
 /// dispatch.
 ///
@@ -29,11 +29,18 @@ public class FixViewMarketDataSnapshotAssert
 
     private final List<Entry> entries;
 
+    /// Creates an assertion over a captured `MarketDataSnapshotFullRefresh`.
+    ///
+    /// @param actual the captured snapshot to assert on
     public FixViewMarketDataSnapshotAssert(final FixView actual) {
         super(actual, FixViewMarketDataSnapshotAssert.class);
         this.entries = parseEntries(actual);
     }
 
+    /// Asserts the snapshot's Symbol (tag 55) equals `expected`.
+    ///
+    /// @param expected the expected symbol
+    /// @return this assertion for chaining
     public FixViewMarketDataSnapshotAssert hasSymbol(final String expected) {
         isNotNull();
         if (!actual.isSetField(FixTags.SYMBOL)) {
@@ -47,6 +54,10 @@ public class FixViewMarketDataSnapshotAssert
         return this;
     }
 
+    /// Asserts the snapshot contains exactly `expected` bid levels.
+    ///
+    /// @param expected the expected number of bid levels
+    /// @return this assertion for chaining
     public FixViewMarketDataSnapshotAssert hasBidLevels(final int expected) {
         isNotNull();
         int count = countByType('0');
@@ -56,6 +67,10 @@ public class FixViewMarketDataSnapshotAssert
         return this;
     }
 
+    /// Asserts the snapshot contains exactly `expected` ask levels.
+    ///
+    /// @param expected the expected number of ask levels
+    /// @return this assertion for chaining
     public FixViewMarketDataSnapshotAssert hasAskLevels(final int expected) {
         isNotNull();
         int count = countByType('1');
@@ -65,18 +80,35 @@ public class FixViewMarketDataSnapshotAssert
         return this;
     }
 
+    /// Asserts the snapshot has a bid entry at the given price and size.
+    ///
+    /// @param price the expected bid price
+    /// @param size the expected bid size
+    /// @return this assertion for chaining
     public FixViewMarketDataSnapshotAssert hasBidAtPrice(final BigDecimal price, final BigDecimal size) {
         return hasEntryAtPrice('0', price, size);
     }
 
+    /// Asserts the snapshot has an ask entry at the given price and size.
+    ///
+    /// @param price the expected ask price
+    /// @param size the expected ask size
+    /// @return this assertion for chaining
     public FixViewMarketDataSnapshotAssert hasAskAtPrice(final BigDecimal price, final BigDecimal size) {
         return hasEntryAtPrice('1', price, size);
     }
 
+    /// Asserts the snapshot has no bid or ask levels.
+    ///
+    /// @return this assertion for chaining
     public FixViewMarketDataSnapshotAssert hasEmptyBook() {
         return hasBidLevels(0).hasAskLevels(0);
     }
 
+    /// Asserts the snapshot's `NoMDEntries` (tag 268) equals `expected`.
+    ///
+    /// @param expected the expected total number of entries
+    /// @return this assertion for chaining
     public FixViewMarketDataSnapshotAssert hasTotalLevels(final int expected) {
         isNotNull();
         int count = actual.isSetField(FixTags.NO_MD_ENTRIES) ? actual.getInt(FixTags.NO_MD_ENTRIES) : 0;

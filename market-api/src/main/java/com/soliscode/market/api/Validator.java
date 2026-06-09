@@ -29,6 +29,9 @@ public interface Validator<T> {
     /// Canonical no-op validator that always returns OK. Useful as the
     /// default for properties whose type alone is sufficient validation
     /// (e.g. a boolean flag).
+    ///
+    /// @param <T> the value type of the key the validator guards
+    /// @return a validator that accepts every value
     static <T> Validator<T> alwaysValid() {
         return (v, s) -> ValidationResult.OK;
     }

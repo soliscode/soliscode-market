@@ -30,6 +30,7 @@ public record DeployStepRecord(
     long lastTransitionAtNs,
     @Nullable String errorMessage
 ) {
+    /// Validates the deploy id, process id, state, and attempt number.
     public DeployStepRecord {
         if (deployId == null || deployId.isBlank()) {
             throw new IllegalArgumentException("deployId required");
@@ -46,11 +47,19 @@ public record DeployStepRecord(
     }
 
     /// Initial step in the `PLANNED` state.
+    ///
+    /// @param deployId the deploy the step belongs to
+    /// @param processId the process the step is for
+    /// @return a fresh step record in the `PLANNED` state
     public static DeployStepRecord initial(final String deployId, final String processId) {
         long now = System.nanoTime();
         return new DeployStepRecord(deployId, processId, DeployState.PLANNED, 1, 0, now, null);
     }
 
+    /// Returns a copy of this step advanced to a new state.
+    ///
+    /// @param newState the state to transition to
+    /// @return a copy in `newState`, stamping the start time on first advance
     public DeployStepRecord withState(final DeployState newState) {
         long now = System.nanoTime();
         long started = state == DeployState.PLANNED && newState != DeployState.PLANNED
@@ -59,12 +68,20 @@ public record DeployStepRecord(
             started, now, errorMessage);
     }
 
+    /// Returns a copy of this step in a failure state carrying an error message.
+    ///
+    /// @param newState the failure state to transition to
+    /// @param error the error description to record
+    /// @return a copy in `newState` carrying the error message
     public DeployStepRecord withError(final DeployState newState, final String error) {
         long now = System.nanoTime();
         return new DeployStepRecord(deployId, processId, newState, attemptNumber,
             startedAtNs, now, error);
     }
 
+    /// Returns a fresh `PLANNED` step with an incremented attempt counter.
+    ///
+    /// @return a new step for the next retry attempt
     public DeployStepRecord nextAttempt() {
         return new DeployStepRecord(deployId, processId, DeployState.PLANNED,
             attemptNumber + 1, 0, System.nanoTime(), null);

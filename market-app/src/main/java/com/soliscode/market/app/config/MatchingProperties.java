@@ -352,6 +352,8 @@ public record MatchingProperties(
         /// canonical constructor coerces null to STRICT but
         /// jspecify's `@Nullable` accessor forces an explicit
         /// non-null read here.
+        ///
+        /// @return the configured entry policy, or STRICT when unset
         public EntryPolicy resolvedEntryPolicy() {
             return entryPolicy != null ? entryPolicy : EntryPolicy.STRICT;
         }

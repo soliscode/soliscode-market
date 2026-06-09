@@ -92,12 +92,23 @@ public class FixTestClient {
     private final Object writeLock = new Object();
 
     /// Convenience constructor with [#DEFAULT_HEARTBEAT_INTERVAL_SECONDS].
+    ///
+    /// @param hostArg the venue order-entry host to connect to
+    /// @param portArg the venue order-entry TCP port
+    /// @param senderCompIdArg the client's FIX SenderCompID
+    /// @param targetCompIdArg the venue's FIX TargetCompID
     public FixTestClient(final String hostArg, final int portArg,
                           final String senderCompIdArg, final String targetCompIdArg) {
         this(hostArg, portArg, senderCompIdArg, targetCompIdArg, DEFAULT_HEARTBEAT_INTERVAL_SECONDS);
     }
 
     /// Full constructor.
+    ///
+    /// @param hostArg the venue order-entry host to connect to
+    /// @param portArg the venue order-entry TCP port
+    /// @param senderCompIdArg the client's FIX SenderCompID
+    /// @param targetCompIdArg the venue's FIX TargetCompID
+    /// @param heartbeatSeconds the FIX heartbeat interval, in seconds
     public FixTestClient(final String hostArg, final int portArg,
                           final String senderCompIdArg, final String targetCompIdArg,
                           final int heartbeatSeconds) {
@@ -125,6 +136,9 @@ public class FixTestClient {
     /// Used by HA failover tests to measure RTO across a real process kill,
     /// where the standby serves the same FIX session identity on a distinct
     /// socket (no virtual-IP — that zero-reconnect handoff is Path-B / T-0137).
+    ///
+    /// @param newHost the host of the new FIX endpoint to connect to
+    /// @param newPort the port of the new FIX endpoint to connect to
     public void reconnect(final String newHost, final int newPort) {
         teardownConnection();
         this.host = newHost;
@@ -263,6 +277,8 @@ public class FixTestClient {
     }
 
     /// Blocks until Logon ack arrives or `timeout` expires.
+    ///
+    /// @param timeout the maximum time to wait for the Logon ack
     public void awaitLogon(final Duration timeout) {
         try {
             if (!logonLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
@@ -275,6 +291,8 @@ public class FixTestClient {
     }
 
     /// Blocks until Logout ack arrives or `timeout` expires.
+    ///
+    /// @param timeout the maximum time to wait for the Logout ack
     public void awaitLogout(final Duration timeout) {
         try {
             if (!logoutLatch.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
@@ -291,6 +309,8 @@ public class FixTestClient {
     /// Sends a populated Artio encoder over the TCP socket. The session
     /// header (BeginString, SenderCompID, TargetCompID, MsgSeqNum,
     /// SendingTime) is injected per outbound message.
+    ///
+    /// @param encoder the populated Artio encoder to send
     public void send(final Encoder encoder) {
         try {
             sendInternal(encoder);
@@ -301,6 +321,9 @@ public class FixTestClient {
 
     /// Sends an Artio encoder and pre-registers a correlation queue for
     /// the supplied `clOrdId` so the test can [#awaitExecReport].
+    ///
+    /// @param encoder the populated Artio encoder to send
+    /// @param clOrdId the `ClOrdID` to register a correlation queue for
     public void send(final Encoder encoder, final String clOrdId) {
         messageQueues.computeIfAbsent(clOrdId, k -> new LinkedBlockingQueue<>());
         send(encoder);
@@ -308,6 +331,8 @@ public class FixTestClient {
 
     /// Sends a `TestRequest (35=1)` with the supplied TestReqID and
     /// records the send timestamp for [#testRequestSendTimeNs].
+    ///
+    /// @param testReqId the `TestReqID` to send
     public void sendTestRequest(final String testReqId) {
         testRequestSendTimesNs.put(testReqId, System.nanoTime());
         TestRequestEncoder req = new TestRequestEncoder();
@@ -345,6 +370,10 @@ public class FixTestClient {
     // --- Await / correlate ---
 
     /// Blocks on the per-ClOrdID queue for the next ER / OCR FIX message.
+    ///
+    /// @param clOrdId the `ClOrdID` whose correlation queue to poll
+    /// @param timeout the maximum time to wait
+    /// @return the next execution report / cancel reject for the `ClOrdID`
     public FixView awaitExecReport(final String clOrdId, final Duration timeout) {
         LinkedBlockingQueue<FixView> queue =
                 messageQueues.computeIfAbsent(clOrdId, k -> new LinkedBlockingQueue<>());
@@ -363,6 +392,11 @@ public class FixTestClient {
 
     /// Blocks on the per-ClOrdID queue filtered for a specific
     /// `ExecType` char. Re-queues non-matching messages.
+    ///
+    /// @param clOrdId the `ClOrdID` whose correlation queue to poll
+    /// @param execType the `ExecType` char to match
+    /// @param timeout the maximum time to wait
+    /// @return the next matching execution report for the `ClOrdID`
     public FixView awaitExecReportWithType(final String clOrdId, final char execType,
                                             final Duration timeout) {
         long deadline = System.currentTimeMillis() + timeout.toMillis();
@@ -390,6 +424,10 @@ public class FixTestClient {
     }
 
     /// Blocks until any inbound message with the given MsgType arrives.
+    ///
+    /// @param msgType the FIX MsgType to wait for
+    /// @param timeout the maximum time to wait
+    /// @return the first captured message with the given MsgType
     public FixView awaitMessage(final String msgType, final Duration timeout) {
         long deadline = System.currentTimeMillis() + timeout.toMillis();
         while (System.currentTimeMillis() < deadline) {
@@ -405,20 +443,26 @@ public class FixTestClient {
 
     // --- Capture / introspection ---
 
+    /// Snapshot of all captured inbound messages, in arrival order.
+    ///
+    /// @return a copy of the captured messages
     public List<FixView> capturedMessages() {
         return new ArrayList<>(capturedMessages);
     }
 
+    /// Clears captured messages and the per-ClOrdID correlation queues.
     public void clearCaptured() {
         capturedMessages.clear();
         messageQueues.clear();
     }
 
+    /// Clears the per-ClOrdID arrival and first-fill arrival timestamps.
     public void clearArrivalTimes() {
         arrivalTimesNs.clear();
         firstFillArrivalTimesNs.clear();
     }
 
+    /// Clears all session-lifecycle latency taps (logon/logout/test-request/heartbeat).
     public void clearLifecycleTaps() {
         logonSendTimeNs = 0;
         logonArrivalTimeNs = 0;
@@ -429,51 +473,88 @@ public class FixTestClient {
         heartbeatArrivalsNs.clear();
     }
 
+    /// Arrival nanotime of the first response for the given `ClOrdID`.
+    ///
+    /// @param clOrdId the `ClOrdID` to look up
+    /// @return the arrival nanotime, or 0 if none recorded
     public long arrivalTimeNs(final String clOrdId) {
         Long v = arrivalTimesNs.get(clOrdId);
         return v == null ? 0L : v;
     }
 
+    /// Arrival nanotime of the first fill for the given `ClOrdID`.
+    ///
+    /// @param clOrdId the `ClOrdID` to look up
+    /// @return the first-fill arrival nanotime, or 0 if none recorded
     public long firstFillArrivalNs(final String clOrdId) {
         Long v = firstFillArrivalTimesNs.get(clOrdId);
         return v == null ? 0L : v;
     }
 
+    /// Send nanotime of the `TestRequest` with the given `TestReqID`.
+    ///
+    /// @param testReqId the `TestReqID` to look up
+    /// @return the send nanotime, or 0 if none recorded
     public long testRequestSendTimeNs(final String testReqId) {
         Long v = testRequestSendTimesNs.get(testReqId);
         return v == null ? 0L : v;
     }
 
+    /// Arrival nanotime of the `Heartbeat` answering the given `TestReqID`.
+    ///
+    /// @param testReqId the `TestReqID` to look up
+    /// @return the arrival nanotime, or 0 if none recorded
     public long testRequestArrivalTimeNs(final String testReqId) {
         Long v = testRequestArrivalTimesNs.get(testReqId);
         return v == null ? 0L : v;
     }
 
+    /// Nanotime at which the Logon was sent.
+    ///
+    /// @return the logon send nanotime, or 0 if not recorded
     public long logonSendTimeNs() {
         return logonSendTimeNs;
     }
 
+    /// Nanotime at which the Logon ack arrived.
+    ///
+    /// @return the logon arrival nanotime, or 0 if not recorded
     public long logonArrivalTimeNs() {
         return logonArrivalTimeNs;
     }
 
+    /// Nanotime at which the Logout was sent.
+    ///
+    /// @return the logout send nanotime, or 0 if not recorded
     public long logoutSendTimeNs() {
         return logoutSendTimeNs;
     }
 
+    /// Nanotime at which the Logout ack arrived.
+    ///
+    /// @return the logout arrival nanotime, or 0 if not recorded
     public long logoutArrivalTimeNs() {
         return logoutArrivalTimeNs;
     }
 
+    /// Number of inbound `Heartbeat` messages observed.
+    ///
+    /// @return the heartbeat arrival count
     public int heartbeatArrivalCount() {
         return heartbeatArrivalsNs.size();
     }
 
+    /// Nanotime of the most recent inbound `Heartbeat`.
+    ///
+    /// @return the last heartbeat arrival nanotime, or 0 if none observed
     public long lastHeartbeatArrivalNs() {
         Long v = heartbeatArrivalsNs.peekLast();
         return v == null ? 0L : v;
     }
 
+    /// Sender CompID configured at construction.
+    ///
+    /// @return the client's FIX SenderCompID
     public String senderCompId() {
         return senderCompId;
     }

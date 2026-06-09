@@ -280,11 +280,16 @@ public final class FixControlPlane implements MdSbeControlPlane {
     /// Successful subscribe outcome. Carries the channel-access list
     /// the FIX adapter stamps into the subscribe-accept reply via the
     /// F-037 custom tags 10000+.
+    ///
+    /// @param channels the channel-access list granted to the subscriber
     public record SubscribeAcceptance(List<MdSbeChannelAccess> channels)
             implements SubscribeOutcome { }
 
     /// Rejected subscribe outcome. The FIX adapter sends a `35=Y`
     /// MarketDataRequestReject with the reason code + text.
+    ///
+    /// @param mdReqRejReason the `MDReqRejReason (281)` code
+    /// @param reasonText optional human-readable reason text, or `null`
     public record SubscribeRejection(int mdReqRejReason,
                                        @Nullable String reasonText)
             implements SubscribeOutcome { }

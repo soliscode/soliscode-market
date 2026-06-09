@@ -62,6 +62,15 @@ public record MarketDataProperties(
     /// Legacy convenience constructor (Feature 006, pre-026) — defaults
     /// `incremental` to null (feature disabled), both caps to null
     /// (unlimited), and `relayChannel` to null (relay disabled).
+    ///
+    /// @param portArg                 market-data port
+    /// @param depthArg                book depth
+    /// @param ioThreadsArg            I/O thread count
+    /// @param poolSizeArg             buffer pool size
+    /// @param queueCapacityArg        outbound queue capacity
+    /// @param fieldsArg               enabled field groups
+    /// @param rfqFillQueueCapacityArg RFQ fill queue capacity
+    /// @param sinkArg                 market-data sink settings
     public MarketDataProperties(final int portArg, final int depthArg, final int ioThreadsArg,
                                 final int poolSizeArg, final int queueCapacityArg,
                                 final List<FieldGroup> fieldsArg,
@@ -73,6 +82,16 @@ public record MarketDataProperties(
 
     /// Convenience constructor that accepts incremental config but defaults
     /// both caps and relay channel to null.
+    ///
+    /// @param portArg                 market-data port
+    /// @param depthArg                book depth
+    /// @param ioThreadsArg            I/O thread count
+    /// @param poolSizeArg             buffer pool size
+    /// @param queueCapacityArg        outbound queue capacity
+    /// @param fieldsArg               enabled field groups
+    /// @param rfqFillQueueCapacityArg RFQ fill queue capacity
+    /// @param sinkArg                 market-data sink settings
+    /// @param incrementalArg          incremental market-data settings
     public MarketDataProperties(final int portArg, final int depthArg, final int ioThreadsArg,
                                 final int poolSizeArg, final int queueCapacityArg,
                                 final List<FieldGroup> fieldsArg,
@@ -85,6 +104,17 @@ public record MarketDataProperties(
 
     /// Convenience constructor (incremental + per-session subscription cap)
     /// that defaults `maxSymbolsPerRequest` and `relayChannel` to null.
+    ///
+    /// @param portArg                        market-data port
+    /// @param depthArg                       book depth
+    /// @param ioThreadsArg                   I/O thread count
+    /// @param poolSizeArg                    buffer pool size
+    /// @param queueCapacityArg               outbound queue capacity
+    /// @param fieldsArg                      enabled field groups
+    /// @param rfqFillQueueCapacityArg        RFQ fill queue capacity
+    /// @param sinkArg                        market-data sink settings
+    /// @param incrementalArg                 incremental market-data settings
+    /// @param maxSubscriptionsPerSessionArg  per-session subscription cap
     public MarketDataProperties(final int portArg, final int depthArg, final int ioThreadsArg,
                                 final int poolSizeArg, final int queueCapacityArg,
                                 final List<FieldGroup> fieldsArg,
@@ -99,6 +129,18 @@ public record MarketDataProperties(
 
     /// Convenience constructor (incremental + both caps) that defaults
     /// `relayChannel` to null.
+    ///
+    /// @param portArg                        market-data port
+    /// @param depthArg                       book depth
+    /// @param ioThreadsArg                   I/O thread count
+    /// @param poolSizeArg                    buffer pool size
+    /// @param queueCapacityArg               outbound queue capacity
+    /// @param fieldsArg                      enabled field groups
+    /// @param rfqFillQueueCapacityArg        RFQ fill queue capacity
+    /// @param sinkArg                        market-data sink settings
+    /// @param incrementalArg                 incremental market-data settings
+    /// @param maxSubscriptionsPerSessionArg  per-session subscription cap
+    /// @param maxSymbolsPerRequestArg        per-request symbol cap
     public MarketDataProperties(final int portArg, final int depthArg, final int ioThreadsArg,
                                 final int poolSizeArg, final int queueCapacityArg,
                                 final List<FieldGroup> fieldsArg,

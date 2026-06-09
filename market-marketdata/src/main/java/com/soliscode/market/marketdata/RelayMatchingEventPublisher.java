@@ -28,6 +28,9 @@ public final class RelayMatchingEventPublisher implements MatchingEventListener 
     private final MatchingEventCodec codec = new MatchingEventCodec();
     private final byte[] scratch;
 
+    /// Creates a publisher that encodes matching events and forwards them to
+    /// the relay channel while the lease is held.
+    ///
     /// @param relayPublisherArg target relay-channel publisher
     /// @param leaseHolderArg    lease holder gating publishes
     /// @param maxDeltaEntries   maximum per-instrument delta entries

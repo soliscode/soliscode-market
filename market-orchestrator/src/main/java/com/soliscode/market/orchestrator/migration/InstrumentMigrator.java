@@ -64,6 +64,16 @@ public final class InstrumentMigrator implements AutoCloseable {
     private final Duration phaseTimeout;
     private final ScheduledExecutorService executor;
 
+    /// Creates a migrator over its collaborating stores, streams, and settings.
+    ///
+    /// @param storeArg the CAS-able store of in-flight migration records
+    /// @param handoffArg the sequence-number-fenced handoff driver
+    /// @param reportStoreArg the per-worker report store
+    /// @param snapshotProviderArg supplies order-book snapshots for transfer
+    /// @param eventStreamArg the instrument event stream used during catch-up
+    /// @param auditMirrorArg the audit mirror that records migration events
+    /// @param tradabilityCheckArg the Rule MIG-5 tradability check
+    /// @param settings the migrator's tuning settings
     public InstrumentMigrator(final MigrationStore storeArg,
                                 final SeqNumFencedHandoff handoffArg,
                                 final WorkerReportStore reportStoreArg,
@@ -99,6 +109,10 @@ public final class InstrumentMigrator implements AutoCloseable {
     /// trading-state lookup.
     @FunctionalInterface
     public interface InstrumentTradabilityCheck {
+        /// Returns whether the instrument is currently tradable.
+        ///
+        /// @param instrumentId the instrument to check
+        /// @return `true` if the instrument is tradable (not HALTED/SUSPENDED/AUCTION)
         boolean isTradable(int instrumentId);
     }
 
@@ -111,6 +125,13 @@ public final class InstrumentMigrator implements AutoCloseable {
     /// expected to be performed by the caller; this method does not
     /// check trading state itself, but the migrator does verify no
     /// in-flight migration exists).
+    ///
+    /// @param instrumentId the instrument to migrate
+    /// @param sourceShardId the shard the instrument is migrating from
+    /// @param targetShardId the shard the instrument is migrating to
+    /// @param reason the reason for the migration
+    /// @param operatorOrPolicy the operator or policy component initiating the migration
+    /// @return a handle to the started migration
     public MigrationHandle migrate(final int instrumentId,
                                      final int sourceShardId,
                                      final int targetShardId,
@@ -147,6 +168,9 @@ public final class InstrumentMigrator implements AutoCloseable {
 
     /// Public so the REST API + handle can read status. Returns
     /// `NOT_FOUND` overall when no record exists for the instrument.
+    ///
+    /// @param instrumentId the instrument whose migration status to read
+    /// @return the migration's current status, or `NOT_FOUND` if none exists
     public MigrationStatus status(final int instrumentId) {
         Optional<MigrationWithRevision> rwr = store.read(instrumentId);
         if (rwr.isEmpty()) {
@@ -162,6 +186,8 @@ public final class InstrumentMigrator implements AutoCloseable {
     /// ABORTED record; the running phase-advance task picks this up
     /// on its next poll and exits. Idempotent — calling cancel on a
     /// terminal record is a no-op.
+    ///
+    /// @param instrumentId the instrument whose migration to cancel
     public void cancel(final int instrumentId) {
         Optional<MigrationWithRevision> rwr = store.read(instrumentId);
         if (rwr.isEmpty()) {
@@ -359,12 +385,20 @@ public final class InstrumentMigrator implements AutoCloseable {
 
     /// Migrator settings — bundled as a record so the constructor doesn't
     /// explode with parameters.
+    ///
+    /// @param catchUpGapThreshold sequence-gap threshold below which catch-up is complete
+    /// @param subscribeForwarderLagAbortThreshold subscribe-forwarder lag at which the migration aborts
+    /// @param phasePollInterval poll interval between phase status checks
+    /// @param phaseTimeout maximum time to wait for a single migration phase
     public record Settings(
         long catchUpGapThreshold,
         long subscribeForwarderLagAbortThreshold,
         Duration phasePollInterval,
         Duration phaseTimeout
     ) {
+        /// Returns the default migrator settings.
+        ///
+        /// @return a settings instance with the default tuning values
         public static Settings defaults() {
             return new Settings(
                 /*catchUpGapThreshold*/ 10L,

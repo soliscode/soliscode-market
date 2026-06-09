@@ -204,6 +204,8 @@ public final class MdSbeEventDispatcher implements MatchingEventListener {
     /// Returns the total count of plugin callback exceptions caught
     /// since the dispatcher was constructed. Test + operational
     /// visibility; not on the hot path.
+    ///
+    /// @return the cumulative count of caught plugin-callback exceptions
     public long totalErrors() {
         return totalErrors.get();
     }

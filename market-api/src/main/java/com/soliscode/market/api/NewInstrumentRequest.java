@@ -45,6 +45,9 @@ public record NewInstrumentRequest(
     /// Returns the requested groupId, or `InstrumentGroup.DEFAULT_GROUP_ID`
     /// when null. Convenience for callers that don't want to handle the
     /// null case at every site.
+    ///
+    /// @return the requested group id, or the default group id when none
+    ///   was supplied
     public String groupIdOrDefault() {
         return groupId != null ? groupId : InstrumentGroup.DEFAULT_GROUP_ID;
     }

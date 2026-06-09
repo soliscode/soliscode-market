@@ -76,6 +76,8 @@ public final class PollIdle {
     /// Creates a stateful idler for a single main poll loop. Construct one per
     /// loop (typically at the top of the thread's `run()`), then call
     /// [Idler#idle(int)] once per iteration with the work count.
+    ///
+    /// @return a fresh per-loop idler
     public static Idler newIdler() {
         return new Idler();
     }
@@ -97,6 +99,8 @@ public final class PollIdle {
         /// action: busy-spin in production; otherwise a [LockSupport#parkNanos]
         /// that escalates from [#PARK_NANOS] toward [#PARK_MAX_NANOS] the longer
         /// the loop stays idle.
+        ///
+        /// @param work the number of work items processed this iteration
         public void idle(final int work) {
             if (work > 0) {
                 idleCount = 0L;
@@ -133,6 +137,8 @@ public final class PollIdle {
         /// toward `park.max.nanos` after a sustained streak when test backoff
         /// is enabled). A non-positive `baseNanos` busy-spins, preserving a
         /// loop whose production idle was a busy-spin.
+        ///
+        /// @param work the number of work items processed this iteration
         public void idle(final int work) {
             if (work > 0) {
                 idleCount = 0L;

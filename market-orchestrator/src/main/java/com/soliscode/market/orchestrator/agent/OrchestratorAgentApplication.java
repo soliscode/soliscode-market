@@ -30,10 +30,21 @@ import io.etcd.jetcd.Client;
 @EnableConfigurationProperties(AgentProperties.class)
 public class OrchestratorAgentApplication {
 
+    /// Creates the agent application bean definitions holder.
+    public OrchestratorAgentApplication() {
+    }
+
+    /// Boots the per-host orchestrator agent.
+    ///
+    /// @param args the command-line arguments
     public static void main(final String[] args) {
         SpringApplication.run(OrchestratorAgentApplication.class, args);
     }
 
+    /// Builds the shared jetcd client from the configured endpoints.
+    ///
+    /// @param endpoints comma-separated etcd client endpoints
+    /// @return the jetcd client bean
     @Bean
     public Client etcdClient(final @Value("${market.orchestrator.etcd.endpoints}") String endpoints) {
         return Client.builder()
@@ -41,11 +52,20 @@ public class OrchestratorAgentApplication {
             .build();
     }
 
+    /// Builds the etcd-backed host-state store the agent publishes to.
+    ///
+    /// @param etcd the jetcd client
+    /// @param props the agent configuration
+    /// @return the host-state store bean
     @Bean
     public EtcdHostStateStore hostStateStore(final Client etcd, final AgentProperties props) {
         return new EtcdHostStateStore(etcd, props.etcdHostsKeyPrefix(), props.etcdHostsTtlSeconds());
     }
 
+    /// Builds the process supervisor with a configured circuit-breaker factory.
+    ///
+    /// @param props the agent configuration
+    /// @return the process supervisor bean
     @Bean
     public ProcessSupervisor processSupervisor(final AgentProperties props) {
         ProcessSupervisor.CircuitBreakerFactory factory = () ->
@@ -62,6 +82,9 @@ public class OrchestratorAgentApplication {
     /// configuration; production replaces this with a dynamic mapping
     /// populated by the supervised process at start time (via a small
     /// `port-bind` write to a per-process file the agent watches).
+    ///
+    /// @param mapping comma-separated `role:port` entries, possibly empty
+    /// @return a function resolving a role to its actuator port
     @Bean
     public Function<String, Integer> actuatorPortFor(
             final @Value("${market.orchestrator.agent.actuator-ports:}") String mapping) {
@@ -85,6 +108,11 @@ public class OrchestratorAgentApplication {
         };
     }
 
+    /// Builds and starts the health probe.
+    ///
+    /// @param props the agent configuration
+    /// @param ports resolves a role to its actuator port
+    /// @return the started health-probe bean
     @Bean
     public HealthProbe healthProbe(final AgentProperties props, final Function<String, Integer> ports) {
         HealthProbe probe = new HealthProbe(
@@ -95,6 +123,13 @@ public class OrchestratorAgentApplication {
         return probe;
     }
 
+    /// Builds and starts the agent reporter.
+    ///
+    /// @param props the agent configuration
+    /// @param supervisor the process supervisor whose state is reported
+    /// @param probe the health probe supplying per-role health
+    /// @param store the etcd store reports are published to
+    /// @return the started agent-reporter bean
     @Bean
     public AgentReporter agentReporter(final AgentProperties props,
                                           final ProcessSupervisor supervisor,
@@ -107,6 +142,11 @@ public class OrchestratorAgentApplication {
         return reporter;
     }
 
+    /// Builds the agent's REST API surface.
+    ///
+    /// @param supervisor the process supervisor backing the API
+    /// @param reporter the reporter supplying host state snapshots
+    /// @return the agent REST API bean
     @Bean
     public AgentRestApi agentRestApi(final ProcessSupervisor supervisor, final AgentReporter reporter) {
         return new AgentRestApi(supervisor, reporter);

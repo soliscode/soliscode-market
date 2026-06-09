@@ -60,6 +60,9 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     public interface InstrumentOverridesLookup {
         /// Returns the per-instrument overrides for the given instrument,
         /// or null if the instrument is unknown.
+        ///
+        /// @param instrumentId the instrument id
+        /// @return the per-instrument overrides, or null if the instrument is unknown
         @Nullable InstrumentOverrides find(int instrumentId);
     }
 
@@ -116,15 +119,44 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     /// `MarketProperties`; they must return non-null values for every field
     /// (the venue tier is the floor of resolution).
     public interface VenueDefaultsLookup {
+        /// The venue-tier trading-schedule baseline.
+        ///
+        /// @return the venue-default trading-schedule JSON, or null if none is set
         @Nullable String tradingScheduleJson();
+
+        /// The venue-tier RFQ quote-window baseline.
+        ///
+        /// @return the venue-default RFQ quote window (non-null)
         Duration rfqQuoteWindow();
+
+        /// The venue-tier RFQ dealer-set baseline.
+        ///
+        /// @return the venue-default RFQ dealer set (non-null)
         Set<String> rfqDealers();
+
+        /// The venue-tier price-band baseline.
+        ///
+        /// @return the venue-default price-band JSON, or null if none is set
         @Nullable String priceBandJson();
+
+        /// The venue-tier risk-limits baseline.
+        ///
+        /// @return the venue-default risk limits (non-null)
         RiskLimitsConfig riskLimits();
+
+        /// The venue-tier session-type eligibility baseline.
+        ///
+        /// @return the venue-default session-type eligibility set (non-null)
         Set<TradingMode> sessionTypeEligibility();
+
         /// T-0161: venue-default RFQ window-type (resolution floor; non-null).
+        ///
+        /// @return the venue-default RFQ window type
         RfqWindowType rfqQuoteWindowType();
+
         /// T-0161: venue-default MIN_DEALER threshold (resolution floor).
+        ///
+        /// @return the venue-default minimum dealer count
         int rfqMinDealers();
     }
 
@@ -133,6 +165,13 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     /// listener body is verified by the typed `GroupableField<T>` constant.
     @FunctionalInterface
     public interface EffectiveConfigChangeListener {
+        /// Called once per changed field after a rebuild.
+        ///
+        /// @param instrumentId the instrument whose effective config changed
+        /// @param field        the field that changed
+        /// @param oldValue     the pre-rebuild value (may be null)
+        /// @param newValue     the post-rebuild value (may be null)
+        /// @param source       the origin of the change
         void onEffectiveConfigChanged(int instrumentId,
                                        GroupableField<?> field,
                                        @Nullable Object oldValue,
@@ -148,6 +187,10 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     private final List<EffectiveConfigChangeListener> listeners = new CopyOnWriteArrayList<>();
 
     /// Creates a resolver with the given lookups.
+    ///
+    /// @param instrumentLookupArg the per-instrument override lookup (tier 1)
+    /// @param groupCatalogArg     the group catalog (tier 2)
+    /// @param venueDefaultsArg    the venue-default lookup (tier 3)
     public InstrumentEffectiveConfigResolver(final InstrumentOverridesLookup instrumentLookupArg,
                                               final InstrumentGroupCatalog groupCatalogArg,
                                               final VenueDefaultsLookup venueDefaultsArg) {
@@ -207,6 +250,9 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
 
     /// Rebuilds every instrument currently assigned to the given group.
     /// Used when a group's configuration changes.
+    ///
+    /// @param groupId the group whose member instruments should be rebuilt
+    /// @param source  the change source for listener notification
     public void rebuildForGroup(final String groupId, final ChangeSource source) {
         Set<Integer> ids = groupCatalog.instrumentsInGroup(groupId);
         for (int id : ids) {
@@ -216,6 +262,8 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
 
     /// Rebuilds every cached entry. Used when a venue default flips
     /// (rare; only fields that participate in tier-3 resolution).
+    ///
+    /// @param source the change source for listener notification
     public void rebuildAll(final ChangeSource source) {
         for (Integer id : cache.keySet()) {
             rebuildForInstrument(id, source);
@@ -223,6 +271,8 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     }
 
     /// Removes the cache entry for the given instrument (e.g., on delist).
+    ///
+    /// @param instrumentId the instrument whose cache entry to remove
     public void evict(final int instrumentId) {
         cache.remove(instrumentId);
     }
@@ -232,6 +282,8 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     // ------------------------------------------------------------------
 
     /// Registers a listener for effective-config change events.
+    ///
+    /// @param listener the listener to register
     public void onEffectiveConfigChanged(final EffectiveConfigChangeListener listener) {
         listeners.add(listener);
     }

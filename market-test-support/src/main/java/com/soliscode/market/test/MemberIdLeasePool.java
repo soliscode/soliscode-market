@@ -31,8 +31,11 @@ public final class MemberIdLeasePool {
     /// FIX session roles that draw from independent slot streams (a test usually
     /// holds one order-entry and one market-data session concurrently).
     public enum Role {
+        /// Order-entry (order-routing) FIX session.
         ORDER_ENTRY,
+        /// Market-data subscription FIX session.
         MARKET_DATA,
+        /// Drop-copy FIX session.
         DROP_COPY
     }
 
@@ -70,6 +73,9 @@ public final class MemberIdLeasePool {
     }
 
     /// Returns the shared per-fork pool for {@code role}.
+    ///
+    /// @param role the FIX session role to obtain a pool for
+    /// @return the shared per-fork lease pool for that role
     public static MemberIdLeasePool forRole(final Role role) {
         return switch (role) {
             case ORDER_ENTRY -> ORDER_ENTRY_POOL;
@@ -88,6 +94,8 @@ public final class MemberIdLeasePool {
 
     /// No-op (nothing is recycled). Kept for call-site symmetry with the test
     /// harness's lease/return pattern.
+    ///
+    /// @param lease the lease being released (ignored — slots are never reused)
     @SuppressWarnings("PMD.UnusedFormalParameter")
     public void release(final Lease lease) {
         // intentionally empty — monotonic allocation never reuses a slot
@@ -95,10 +103,16 @@ public final class MemberIdLeasePool {
 
     /// A handed-out member slot. {@link #slot()} is globally unique across forks
     /// and never reused; {@link #compId(String)} forms the registered CompID.
+    ///
+    /// @param role the member role this lease was allocated for
+    /// @param slot the globally unique, never-reused slot number
     public record Lease(Role role, int slot) {
 
         /// The topology-specific CompID for this lease, e.g.
         /// {@code compId("CPOOLOE")} → {@code "CPOOLOE-7"}.
+        ///
+        /// @param prefix the topology-specific CompID prefix
+        /// @return the registered CompID `prefix + "-" + slot`
         public String compId(final String prefix) {
             return prefix + "-" + slot;
         }

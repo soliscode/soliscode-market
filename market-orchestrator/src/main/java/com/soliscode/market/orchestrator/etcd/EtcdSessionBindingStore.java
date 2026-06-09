@@ -39,6 +39,10 @@ public final class EtcdSessionBindingStore implements SessionBindingStore {
     private final String keyPrefix;
     private final ObjectMapper mapper;
 
+    /// Creates a session-binding store persisting bindings under an etcd key prefix.
+    ///
+    /// @param clientArg the jetcd client
+    /// @param keyPrefixArg the etcd key prefix for session bindings (must end with `/`)
     public EtcdSessionBindingStore(final Client clientArg, final String keyPrefixArg) {
         if (!keyPrefixArg.endsWith("/")) {
             throw new IllegalArgumentException("keyPrefix must end with '/' — got " + keyPrefixArg);

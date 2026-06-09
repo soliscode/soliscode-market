@@ -41,6 +41,7 @@ public final class DictionaryMerger {
     private final DocumentBuilderFactory builderFactory;
     private final TransformerFactory transformerFactory;
 
+    /// Creates a merger with a hardened, XXE-safe XML parser configuration.
     public DictionaryMerger() {
         this.builderFactory = DocumentBuilderFactory.newInstance();
         try {

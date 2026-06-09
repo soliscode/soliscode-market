@@ -76,7 +76,9 @@ public class SessionArtioLibraryConfiguration {
     /// Per-role Artio `FixEngine` bound to the OE port.
     ///
     /// @param properties Artio properties tree
+    /// @param orderEntry order-entry properties (OE acceptor port)
     /// @param authStrategy OE authentication strategy bean
+    /// @param mediaDriver embedded driver bean, or null when external
     /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
     /// @return launched FixEngine
     @Bean(destroyMethod = "close")
@@ -112,6 +114,13 @@ public class SessionArtioLibraryConfiguration {
     /// on `market.drop-copy.enabled=true` so deployments without DC don't
     /// pay the engine startup cost. Uses the same `OrderEntryAuthenticationStrategy`
     /// as OE — DC sessions go through the same `PasswordAuthenticator`.
+    ///
+    /// @param properties Artio properties tree
+    /// @param dropCopy drop-copy properties (DC acceptor port)
+    /// @param authStrategy authentication strategy bean (shared with OE)
+    /// @param mediaDriver embedded driver bean, or null when external
+    /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
+    /// @return launched FixEngine
     @Bean(name = "artioDcEngine", destroyMethod = "close")
     @ConditionalOnProperty(
             name = "market.drop-copy.enabled", havingValue = "true")
@@ -135,6 +144,11 @@ public class SessionArtioLibraryConfiguration {
     /// flow through the same `ArtioMarketAcceptor` singleton — its
     /// `onSessionAcquired → registerSession` DC branch registers DC sessions
     /// with `DropCopyDispatcher`.
+    ///
+    /// @param engine DC engine (must be created first)
+    /// @param acquireHandler session-acquire handler (`ArtioMarketAcceptor`)
+    /// @param acceptor OE acceptor singleton DC sessions register through
+    /// @return connected library
     @Bean(name = "artioDcLibrary", destroyMethod = "close")
     @ConditionalOnProperty(
             name = "market.drop-copy.enabled", havingValue = "true")
@@ -147,6 +161,10 @@ public class SessionArtioLibraryConfiguration {
     }
 
     /// Background poll thread driving the DC library.
+    ///
+    /// @param library DC library
+    /// @param properties properties tree (idle-park duration source)
+    /// @return started poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     @ConditionalOnProperty(
             name = "market.drop-copy.enabled", havingValue = "true")

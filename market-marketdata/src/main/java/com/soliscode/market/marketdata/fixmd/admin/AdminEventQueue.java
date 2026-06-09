@@ -14,6 +14,9 @@ public final class AdminEventQueue {
 
     private final ManyToOneConcurrentArrayQueue<AdminEvent> queue;
 
+    /// Creates a bounded MPSC queue backed by an Agrona array queue.
+    ///
+    /// @param capacity maximum number of queued events; must be positive
     public AdminEventQueue(final int capacity) {
         if (capacity <= 0) {
             throw new IllegalArgumentException("capacity must be positive: " + capacity);
@@ -36,7 +39,13 @@ public final class AdminEventQueue {
         return queue.poll();
     }
 
+    /// Returns the current number of queued events.
+    ///
+    /// @return the queue size
     public int size() { return queue.size(); }
 
+    /// Returns the maximum number of events the queue can hold.
+    ///
+    /// @return the queue capacity
     public int capacity() { return queue.capacity(); }
 }

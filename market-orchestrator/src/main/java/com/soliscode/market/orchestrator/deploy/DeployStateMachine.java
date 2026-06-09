@@ -58,6 +58,15 @@ public final class DeployStateMachine {
             DeployState.ABORTED));
     }
 
+    /// Creates a stateless deploy state machine.
+    public DeployStateMachine() {
+    }
+
+    /// Returns whether a transition between two states is legal.
+    ///
+    /// @param from the current state
+    /// @param to the proposed next state
+    /// @return `true` if the transition from `from` to `to` is allowed
     public boolean isValidTransition(final DeployState from, final DeployState to) {
         Set<DeployState> next = ALLOWED.get(from);
         return next != null && next.contains(to);
@@ -65,6 +74,9 @@ public final class DeployStateMachine {
 
     /// Returns true iff the state is a terminal of the per-process state
     /// machine: ADVANCED (success), ABORTED, or ROLLED_BACK.
+    ///
+    /// @param state the state to test
+    /// @return `true` if the state is terminal
     public boolean isTerminal(final DeployState state) {
         return state == DeployState.ADVANCED
             || state == DeployState.ABORTED
@@ -74,6 +86,9 @@ public final class DeployStateMachine {
     /// Returns the action the coordinator must take at the current state to
     /// drive the next transition. STOPPED/UPGRADED/STARTED → an agent call;
     /// READY → a role-specific readiness check; VERIFIED → an advance write.
+    ///
+    /// @param current the current deploy state
+    /// @return the action to take, or `NONE` for terminal states
     public StepAction actionFor(final DeployState current) {
         return switch (current) {
             case PLANNED -> StepAction.STOP_OLD_PROCESS;
@@ -88,6 +103,9 @@ public final class DeployStateMachine {
 
     /// The natural successor of `current` along the happy path. Returns
     /// null for terminal states.
+    ///
+    /// @param current the current deploy state
+    /// @return the happy-path successor state, or null if `current` is terminal
     public DeployState successorOnSuccess(final DeployState current) {
         return switch (current) {
             case PLANNED -> DeployState.STOPPED;

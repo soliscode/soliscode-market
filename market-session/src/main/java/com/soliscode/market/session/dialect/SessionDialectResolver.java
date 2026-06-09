@@ -61,6 +61,12 @@ public final class SessionDialectResolver {
     private final Function<String, Optional<PluginManifest>> manifestLookup;
     private volatile @Nullable String defaultFormatId;
 
+    /// Creates a resolver from a static sender→format-id map, a manifest
+    /// lookup, and an optional default format id.
+    ///
+    /// @param senderToFormatIdArg static SenderCompID → format-id bindings
+    /// @param manifestLookupArg   resolves a format-id to its plugin manifest
+    /// @param defaultFormatIdArg  fallback format id when no binding matches (nullable)
     public SessionDialectResolver(
             final Map<String, String> senderToFormatIdArg,
             final Function<String, Optional<PluginManifest>> manifestLookupArg,
@@ -248,6 +254,7 @@ public final class SessionDialectResolver {
         /// @param formatId the plugin's `formatId`
         /// @param manifest the bound manifest
         record BoundTo(String formatId, PluginManifest manifest) implements ResolutionResult {
+            /// Validates that both the format id and manifest are present.
             public BoundTo {
                 Objects.requireNonNull(formatId, "formatId");
                 Objects.requireNonNull(manifest, "manifest");
@@ -258,6 +265,7 @@ public final class SessionDialectResolver {
         ///
         /// @param reasonText the FIX `Text (58)` payload
         record RejectLogout(String reasonText) implements ResolutionResult {
+            /// Validates that the reason text is present.
             public RejectLogout {
                 Objects.requireNonNull(reasonText, "reasonText");
             }

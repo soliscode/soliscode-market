@@ -11,7 +11,7 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.session.artiogen.builder.OrderCancelReplaceRequestEncoder;
 
 /// Artio-native fluent builder for FIX 4.4 `OrderCancelReplaceRequest (35=G)`
-/// messages. API-compatible with [OrderCancelReplaceRequestBuilder] (the
+/// messages. API-compatible with {@code OrderCancelReplaceRequestBuilder} (the
 /// QFJ-backed sibling) so test call sites migrate via a class rename, with
 /// `build()` returning an Artio `OrderCancelReplaceRequestEncoder` ready for
 /// [com.soliscode.market.test.fix.ArtioFixTestClient#send(uk.co.real_logic.artio.builder.Encoder,String)].

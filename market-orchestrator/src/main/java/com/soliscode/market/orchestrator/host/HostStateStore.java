@@ -18,11 +18,18 @@ import java.util.Optional;
 public interface HostStateStore {
 
     /// Reads one host's most recent report.
+    ///
+    /// @param hostId the host whose report to read
+    /// @return the host's most recent report, or empty if none is live
     Optional<HostStateReport> read(String hostId);
 
     /// Reads every currently-live host report.
+    ///
+    /// @return every currently-live host report
     List<HostStateReport> readAll();
 
     /// Agent-side publish.
+    ///
+    /// @param report the host's self-report to publish
     void publish(HostStateReport report);
 }

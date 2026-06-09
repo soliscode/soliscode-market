@@ -31,6 +31,10 @@ import org.jspecify.annotations.Nullable;
 /// @param priceBandJson            resolved price-band config (opaque JSON)
 /// @param riskLimits               resolved risk-limit overrides
 /// @param sessionTypeEligibility   resolved session-type eligibility
+/// @param rfqQuoteWindowType       resolved RFQ quote-window type
+///                                 (TIMER / FIRST_RESPONSE)
+/// @param rfqMinDealers            resolved minimum dealer count required
+///                                 before RFQ selection
 /// @param sourceTier               per-field origin metadata for
 ///                                 introspection
 public record InstrumentEffectiveConfig(

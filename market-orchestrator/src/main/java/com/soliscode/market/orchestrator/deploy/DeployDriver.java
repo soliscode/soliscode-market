@@ -50,6 +50,14 @@ public final class DeployDriver {
     private final ContextProvider contextProvider;
     private final HostResolver hostResolver;
 
+    /// Creates a deploy driver over its collaborating services.
+    ///
+    /// @param stateStoreArg the store holding per-process deploy step records
+    /// @param agentArg the agent client used to stop/upgrade/start processes
+    /// @param stateMachineArg the deploy state machine governing transitions
+    /// @param gateArg the precondition gate consulted before each advance
+    /// @param contextProviderArg supplies the precondition context per step
+    /// @param hostResolverArg resolves a process id to its host and role
     public DeployDriver(final DeployStateStore stateStoreArg,
                           final AgentClient agentArg,
                           final DeployStateMachine stateMachineArg,
@@ -66,6 +74,10 @@ public final class DeployDriver {
 
     /// Starts a new deploy. Computes the per-process plan, writes
     /// initial `PLANNED` step records, returns a handle.
+    ///
+    /// @param manifest the manifest to deploy
+    /// @param operator the operator initiating the deploy
+    /// @return a handle to the started deploy
     public DeployHandle startDeploy(final DeploymentManifest manifest, final String operator) {
         String deployId = nextDeployId();
         DeployPlan plan = planFor(deployId, manifest);
@@ -81,6 +93,9 @@ public final class DeployDriver {
     /// Advances the next step of `deployId` by one transition.
     /// Returns the new overall status; `BLOCKED` means the next step's
     /// preconditions are unmet.
+    ///
+    /// @param deployId the deploy to advance
+    /// @return the deploy's overall status after the attempted advance
     public DeployStatus advance(final String deployId) {
         List<DeployStepRecord> steps = stateStore.readAll(deployId);
         if (steps.isEmpty()) {
@@ -155,6 +170,9 @@ public final class DeployDriver {
     /// passes the set of deployIds to resume (typically read from etcd
     /// via a prefix scan that lives in the production binding). Tests
     /// inject the deployIds directly.
+    ///
+    /// @param candidateDeployIds the deploy ids to consider resuming
+    /// @return the status of each deploy that was actually resumed
     public List<DeployStatus> resumeInFlightDeploys(final List<String> candidateDeployIds) {
         List<DeployStatus> resumed = new ArrayList<>();
         for (String deployId : candidateDeployIds) {
@@ -176,6 +194,8 @@ public final class DeployDriver {
     /// Aborts an in-flight deploy. All non-terminal steps move to
     /// `ABORTED`. The operator may then start a new deploy with the
     /// previous version's manifest to roll back, or investigate.
+    ///
+    /// @param deployId the deploy to abort
     public void abort(final String deployId) {
         List<DeployStepRecord> steps = stateStore.readAll(deployId);
         for (DeployStepRecord s : steps) {
@@ -189,6 +209,10 @@ public final class DeployDriver {
         log.info("Deploy {} aborted", deployId);
     }
 
+    /// Returns the current overall status of a deploy.
+    ///
+    /// @param deployId the deploy to query
+    /// @return the deploy's current overall status
     public DeployStatus status(final String deployId) {
         List<DeployStepRecord> steps = stateStore.readAll(deployId);
         return buildStatus(deployId, steps);
@@ -299,10 +323,20 @@ public final class DeployDriver {
     /// address. Injected by the coordinator's configuration; in tests,
     /// a simple in-memory map suffices.
     public interface HostResolver {
+        /// Resolves a process id to its host, role, and launch command.
+        ///
+        /// @param processId the `<hostId>:<role>` process id to resolve
+        /// @return the process's host, role, and launch command
         ProcessRef resolve(String processId);
     }
 
+    /// A resolved process: the host it runs on, its role, and its launch command.
+    ///
+    /// @param hostId the host the process runs on (required)
+    /// @param role the process role (required)
+    /// @param command the launch command, as argv tokens
     public record ProcessRef(String hostId, String role, List<String> command) {
+        /// Validates the host and role and defensively copies the command.
         public ProcessRef {
             if (hostId == null || hostId.isBlank()) {
                 throw new IllegalArgumentException("hostId required");
@@ -318,6 +352,10 @@ public final class DeployDriver {
     /// Indirected so tests can inject canned contexts and production can
     /// consult etcd quorum, host reports, and the migration store.
     public interface ContextProvider {
+        /// Builds the precondition context for the given deploy step.
+        ///
+        /// @param step the deploy step to build a context for
+        /// @return the precondition context for the step
         DeployPreconditionGate.DeployContext contextFor(DeployStepRecord step);
     }
 }

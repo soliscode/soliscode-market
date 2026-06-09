@@ -7,12 +7,12 @@ import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
 
-/// Artio sibling of [SecurityStatusRequestHandler] — handles inbound
+/// Artio sibling of the QFJ {@code SecurityStatusRequestHandler} — handles inbound
 /// `SecurityStatusRequest (35=e)` from order-entry participant sessions
 /// without depending on QuickFIX/J. Package-private new-class sibling
 /// per `docs/tech-design/artio-migration/session-coexistence-shim.md`
 /// §3.1; no production bean wiring during T-0133 (the QFJ
-/// [SecurityStatusRequestHandler] remains the live dispatch handler
+/// {@code SecurityStatusRequestHandler} remains the live dispatch handler
 /// until T-0129's acceptor flip).
 ///
 /// **Subscription semantics** (same as the QFJ-side handler):

@@ -45,10 +45,20 @@ public final class ChronicleQueueTransportMatchingSide<C, E> implements Transpor
     private final byte[] decodeBytes;
     private volatile boolean closed;
 
+    /// Opens the matching-side view at `<rootDir>/commands/` (read) and
+    /// `<rootDir>/events/` (write), using the default buffer size.
+    ///
+    /// @param rootDir the queue root directory holding the `commands` and `events` queues
+    /// @param codecArg the codec used to decode commands and encode events
     public ChronicleQueueTransportMatchingSide(final Path rootDir, final Codec<C, E> codecArg) {
         this(rootDir, codecArg, ChronicleQueueTransport.DEFAULT_BUFFER_BYTES);
     }
 
+    /// Opens the matching-side view with a custom encode/decode buffer size.
+    ///
+    /// @param rootDir the queue root directory holding the `commands` and `events` queues
+    /// @param codecArg the codec used to decode commands and encode events
+    /// @param bufferBytes the size in bytes of the encode and decode buffers
     public ChronicleQueueTransportMatchingSide(final Path rootDir, final Codec<C, E> codecArg, final int bufferBytes) {
         this.codec = codecArg;
         this.commandsQueue = ChronicleQueue.singleBuilder(rootDir.resolve("commands"))

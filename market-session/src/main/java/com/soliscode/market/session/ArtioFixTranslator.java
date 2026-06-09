@@ -45,23 +45,23 @@ import com.soliscode.market.session.ArtioFixDecoders.QuoteResponseAcceptor;
 import uk.co.real_logic.artio.dictionary.LongDictionary;
 import uk.co.real_logic.artio.otf.OtfParser;
 
-/// Artio sibling of [FIXTranslator] — decodes inbound FIX 4.4 bytes into
+/// Artio sibling of the QFJ {@code FIXTranslator} — decodes inbound FIX 4.4 bytes into
 /// domain [MatchingCommand] / [RfqCommand] values without depending on
 /// QuickFIX/J. Package-private new-class sibling per
 /// `docs/tech-design/artio-migration/session-coexistence-shim.md` §3.1;
-/// no production bean wiring during T-0128 (the QFJ [FIXTranslator]
+/// no production bean wiring during T-0128 (the QFJ {@code FIXTranslator}
 /// remains live until T-0129's acceptor flip).
 ///
 /// **Inbound shape.** Each `translate*` method takes a
 /// `(DirectBuffer, offset, length)` triplet — the body bytes Artio's
 /// `SessionHandler.onMessage` callback will deliver in T-0129. Internally
-/// each method runs a per-method [OtfMessageAcceptor] over an [OtfParser]
+/// each method runs a per-method `OtfMessageAcceptor` over an Artio `OtfParser`
 /// to snapshot the tags it needs, then synthesises the domain command
-/// identically to [FIXTranslator]. Validation logic + factory invocation
+/// identically to the QFJ {@code FIXTranslator}. Validation logic + factory invocation
 /// + `OrderContextStore` interactions are byte-for-byte equivalent to
 /// the QFJ-based sibling.
 ///
-/// **Rejection callbacks.** The QFJ [FIXTranslator.RejectionCallback]
+/// **Rejection callbacks.** The QFJ {@code FIXTranslator.RejectionCallback}
 /// hands `QuickFIX/J Message originalMessage` to the callback so the
 /// session layer can build a FIX `Reject` from the original bytes.
 /// Artio's equivalent doesn't need the original Message — the future
@@ -133,7 +133,7 @@ public final class ArtioFixTranslator {
             new OtfParser(quoteResponseAcceptor, new LongDictionary());
 
     /// Creates a translator wired to the given session-layer services.
-    /// Full constructor mirroring [FIXTranslator]'s; see that class for
+    /// Full constructor mirroring the QFJ {@code FIXTranslator}'s; see that class for
     /// per-arg documentation.
     ///
     /// @param instrumentServiceArg the instrument service
@@ -747,7 +747,7 @@ public final class ArtioFixTranslator {
     // 35=q OrderMassCancelRequest
     // ==================================================================
 
-    /// Parsed descriptor mirroring [FIXTranslator.MassCancelRequestDescriptor].
+    /// Parsed descriptor mirroring the QFJ {@code FIXTranslator.MassCancelRequestDescriptor}.
     ///
     /// @param clOrdId               echoed ClOrdID
     /// @param massCancelRequestType wire char
@@ -760,7 +760,7 @@ public final class ArtioFixTranslator {
             @Nullable Integer instrumentId) { }
 
     /// Builds an individual Cancel matching command for an existing open
-    /// order. Mirrors [FIXTranslator#buildCancel].
+    /// order. Mirrors the QFJ {@code FIXTranslator#buildCancel}.
     ///
     /// @param sessionId integer session identifier
     /// @param instrumentId resolved instrument identifier
@@ -1241,7 +1241,7 @@ public final class ArtioFixTranslator {
     // ==================================================================
 
     /// Factory for constructing `MatchingCommand` instances — identical
-    /// shape to [FIXTranslator.MatchingCommandFactory]. Defined separately
+    /// shape to the QFJ {@code FIXTranslator.MatchingCommandFactory}. Defined separately
     /// so test fakes can implement one without the other.
     public interface MatchingCommandFactory {
         /// Builds a NewOrder matching command.
@@ -1311,7 +1311,7 @@ public final class ArtioFixTranslator {
     }
 
     /// Callback for sending rejections — mirror of
-    /// [FIXTranslator.RejectionCallback] minus the `QuickFIX/J Message`
+    /// the QFJ {@code FIXTranslator.RejectionCallback} minus the `QuickFIX/J Message`
     /// parameter (the future `ArtioSessionHandler` holds the inbound
     /// buffer directly and does not need it handed back).
     public interface RejectionCallback {

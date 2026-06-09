@@ -50,6 +50,7 @@ public final class SbeDefaultPlugin implements MdSbeFormatPlugin {
     /// Stable identity. Bumping to v2 means a new schema; v1 stays
     /// available on a separate channel during the migration window.
     public static final String FORMAT_ID = "venue.default";
+    /// Schema version of this plugin's SBE wire format.
     public static final int SCHEMA_VERSION = 1;
 
     /// Default per-plugin encode buffer size. 8 KB fits a 50-level
@@ -209,12 +210,16 @@ public final class SbeDefaultPlugin implements MdSbeFormatPlugin {
     }
 
     /// Returns the live channel binding. Test-only.
+    ///
+    /// @return the live channel binding
     public MdSbeChannelBinding liveChannel() {
         return liveChannel;
     }
 
     /// Returns the snapshot channel binding, or null if no snapshot
     /// channel was configured. Test-only.
+    ///
+    /// @return the snapshot channel binding, or null if none was configured
     public @Nullable MdSbeChannelBinding snapshotChannel() {
         return snapshotChannel;
     }

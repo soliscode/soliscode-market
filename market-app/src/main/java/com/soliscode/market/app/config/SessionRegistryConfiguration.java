@@ -45,7 +45,8 @@ public class SessionRegistryConfiguration {
     ///
     /// @param membershipService the membership service to seed with firms (JDBC path)
     /// @param sessionRegistry   session registry
-    /// @param props             market properties
+    /// @param configSource      config-source properties (JDBC vs YAML)
+    /// @param sessions          session policy properties (YAML sessions source)
     /// @param dataSource        application data source (optional)
     /// @return firm config loader
     @Bean

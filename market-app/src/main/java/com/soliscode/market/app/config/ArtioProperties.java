@@ -17,6 +17,22 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 /// `feedback_record_constructor_binding.md` — without it Spring's
 /// nested-record binder silently produces nulls under mixed CLI+YAML
 /// sources.
+///
+/// @param enabled                     true to bring up the Aeron Media
+///                                    Driver and Artio engine
+/// @param externalDriver              true to attach to an
+///                                    externally-launched Aeron Media
+///                                    Driver instead of embedding one
+/// @param aeronDirectory              Aeron driver directory, or empty to
+///                                    use Aeron's default temp-directory
+///                                    selection
+/// @param mediaDriverThreadingMode    Aeron media-driver threading mode
+///                                    (e.g. `DEDICATED`, `SHARED`)
+/// @param engine                      engine-level configuration
+/// @param marketData                  market-data role configuration
+/// @param session                     session-layer role configuration
+/// @param clientLivenessTimeoutSeconds Aeron client-liveness timeout in
+///                                    seconds
 @ConfigurationProperties(prefix = "market.artio")
 public record ArtioProperties(
         boolean enabled,
@@ -77,6 +93,7 @@ public record ArtioProperties(
             String acceptorBindHost,
             String messageStore) {
 
+        /// Canonical constructor — applies engine defaults for blank values.
         @ConstructorBinding
         public Engine {
             if (acceptorBindHost == null || acceptorBindHost.isBlank()) {
@@ -88,6 +105,8 @@ public record ArtioProperties(
         }
 
         /// Returns an all-defaults `Engine` instance.
+        ///
+        /// @return a new `Engine` with default values
         public static Engine defaults() {
             return new Engine("0.0.0.0", "in-memory");
         }
@@ -110,6 +129,7 @@ public record ArtioProperties(
             int port,
             int libraryPollIdleMs) {
 
+        /// Canonical constructor — applies market-data defaults for unset values.
         @ConstructorBinding
         public MarketData {
             if (port <= 0) {
@@ -124,6 +144,8 @@ public record ArtioProperties(
         }
 
         /// Returns an all-defaults `MarketData` instance (off).
+        ///
+        /// @return a new `MarketData` with default values
         public static MarketData defaults() {
             return new MarketData(false, 9877, 0);
         }
@@ -158,6 +180,7 @@ public record ArtioProperties(
             int rfqPort,
             int libraryPollIdleMs) {
 
+        /// Canonical constructor — applies session-layer defaults for unset ports.
         @ConstructorBinding
         public Session {
             if (orderEntryPort <= 0) {
@@ -178,6 +201,8 @@ public record ArtioProperties(
         }
 
         /// Returns an all-defaults `Session` instance (off).
+        ///
+        /// @return a new `Session` with default values
         public static Session defaults() {
             return new Session(false, 9876, 9878, 9879, 9880, 0);
         }

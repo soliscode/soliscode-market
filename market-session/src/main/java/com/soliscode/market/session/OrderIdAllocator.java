@@ -14,7 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /// Venue-wide allocator for the lower-48-bit counter portion of an
-/// [`orderId`][long] (ADR 022).
+/// `orderId` (a `long`, ADR 022).
 ///
 /// The legacy per-`SessionHandler` `orderCounter` resets to zero on every
 /// process restart, allowing two processes to issue identical `orderId`
@@ -79,7 +79,7 @@ public final class OrderIdAllocator {
     }
 
     /// Opens the watermark file and resumes the counter at the persisted
-    /// forward bound. Must be called before [`allocateNext`][long]. A
+    /// forward bound. Must be called before [#allocateNext]. A
     /// missing or short file is treated as a fresh first boot — the
     /// counter starts at `0` and the first `allocateNext()` call returns
     /// `1` after persisting the initial forward bound.
@@ -175,7 +175,7 @@ public final class OrderIdAllocator {
     }
 
     /// Closes the underlying file channel. Subsequent calls to
-    /// [`allocateNext`][long] that need to extend the forward bound will
+    /// [#allocateNext] that need to extend the forward bound will
     /// throw.
     public void close() {
         FileChannel ch = channel;

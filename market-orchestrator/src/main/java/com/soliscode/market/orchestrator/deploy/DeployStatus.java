@@ -23,6 +23,7 @@ public record DeployStatus(
     @Nullable String blockedReason,
     @Nullable String errorMessage
 ) {
+    /// Validates required fields and defensively copies the step list.
     public DeployStatus {
         if (deployId == null || deployId.isBlank()) {
             throw new IllegalArgumentException("deployId required");
@@ -33,12 +34,19 @@ public record DeployStatus(
         steps = List.copyOf(steps);
     }
 
+    /// Summary state of a deploy.
     public enum Overall {
-        PLANNED,        // initial state — no step has advanced yet
-        IN_PROGRESS,    // at least one step is past PLANNED
-        BLOCKED,        // a precondition prevents the next advance (Rule ROLL-2)
-        COMPLETED,      // all steps reached ADVANCED
-        FAILED,         // a step entered STARTUP_FAILED beyond retries
-        ABORTED         // operator aborted (or precondition-induced abort)
+        /// Initial state — no step has advanced yet.
+        PLANNED,
+        /// At least one step is past PLANNED.
+        IN_PROGRESS,
+        /// A precondition prevents the next advance (Rule ROLL-2).
+        BLOCKED,
+        /// All steps reached ADVANCED.
+        COMPLETED,
+        /// A step entered STARTUP_FAILED beyond retries.
+        FAILED,
+        /// Operator aborted (or precondition-induced abort).
+        ABORTED
     }
 }

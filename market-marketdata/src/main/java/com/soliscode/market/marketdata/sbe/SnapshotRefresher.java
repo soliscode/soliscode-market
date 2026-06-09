@@ -136,24 +136,32 @@ public final class SnapshotRefresher {
     }
 
     /// Whether the refresh thread is currently running.
+    ///
+    /// @return true if the refresh thread is currently running
     public boolean isRunning() {
         return running.get();
     }
 
     /// Number of full refresh cycles completed since start. Test +
     /// metric visibility.
+    ///
+    /// @return the count of completed refresh cycles since start
     public long cyclesCompleted() {
         return cyclesCompleted.get();
     }
 
     /// Number of successful snapshot publishes since start (sum across
     /// all cycles, all instruments).
+    ///
+    /// @return the count of snapshots published since start
     public long snapshotsPublished() {
         return snapshotsPublished.get();
     }
 
     /// Number of skipped instruments since start (provider returned
     /// null — typically "no data yet" or seq-lock cap exhaustion).
+    ///
+    /// @return the count of skipped instruments since start
     public long snapshotsSkipped() {
         return snapshotsSkipped.get();
     }

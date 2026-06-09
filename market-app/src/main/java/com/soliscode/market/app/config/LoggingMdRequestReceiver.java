@@ -10,7 +10,7 @@ import uk.co.real_logic.artio.session.Session;
 /// T-0121 — placeholder [MdRequestReceiver] that logs every dispatch.
 ///
 /// Used while the legacy QFJ
-/// [com.soliscode.market.marketdata.MarketDataFIXAcceptor] still owns the
+/// `MarketDataFIXAcceptor` still owns the
 /// production MD path. Step 3 of T-0121 rewires
 /// [com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge] against
 /// Artio's [Session] and the bridge takes over as the production receiver;

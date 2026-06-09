@@ -2,7 +2,7 @@ package com.soliscode.market.marketdata.fixmd;
 
 import org.jspecify.annotations.Nullable;
 
-/// Single-thread-acquire pool of [FrameSlot] records owned by one [MdFixWriter].
+/// Single-thread-acquire pool of [FrameSlot] records owned by one `MdFixWriter`.
 ///
 /// The owning writer thread calls [#acquire()] and [#release(FrameSlot)]; no other
 /// thread touches the pool. The implementation is a primitive ring with a free-mask
@@ -19,6 +19,10 @@ public final class FrameSlotPool {
     private final int capacity;
     private int nextHint;
 
+    /// Creates a pool of pre-allocated [FrameSlot] records.
+    ///
+    /// @param capacityArg number of slots to pre-allocate; must be positive
+    /// @param bodyBufferCapacity per-slot body-buffer capacity in bytes
     public FrameSlotPool(final int capacityArg, final int bodyBufferCapacity) {
         if (capacityArg <= 0) {
             throw new IllegalArgumentException("capacity must be positive: " + capacityArg);
@@ -63,6 +67,9 @@ public final class FrameSlotPool {
         throw new IllegalArgumentException("slot is not a member of this pool");
     }
 
+    /// Returns the fixed slot capacity of this pool.
+    ///
+    /// @return the number of slots the pool was sized for
     public int capacity() {
         return capacity;
     }

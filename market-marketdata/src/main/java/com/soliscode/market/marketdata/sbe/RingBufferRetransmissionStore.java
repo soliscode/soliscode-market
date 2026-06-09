@@ -178,16 +178,22 @@ public final class RingBufferRetransmissionStore {
 
     /// Returns the current write-head seqNum (latest seqNum appended,
     /// or 0 if empty).
+    ///
+    /// @return the latest appended seqNum, or 0 if the buffer is empty
     public long writeHead() {
         return writeHead;
     }
 
     /// Returns the slot count.
+    ///
+    /// @return the number of ring-buffer slots
     public int slotCount() {
         return slotCount;
     }
 
     /// Returns the arena capacity in bytes.
+    ///
+    /// @return the backing arena capacity in bytes
     public int arenaCapacity() {
         return arenaCapacity;
     }
@@ -198,6 +204,8 @@ public final class RingBufferRetransmissionStore {
 
     /// Successful read; `length` bytes have been copied to the caller's
     /// destination buffer.
+    ///
+    /// @param length the number of bytes copied to the destination buffer
     public record Ok(int length) implements ReadResult { }
 
     /// The requested seqNum has not been appended yet (subscriber is

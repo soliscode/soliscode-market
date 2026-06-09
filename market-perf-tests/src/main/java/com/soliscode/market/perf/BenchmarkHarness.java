@@ -48,7 +48,7 @@ import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 /// Run:
 ///   mvn -pl market-perf-tests compile exec:exec \
 ///       -Dbenchmark.ops=1000 -Dbenchmark.duration=60
-public class BenchmarkHarness {
+public final class BenchmarkHarness {
 
     static final String[] SYMBOLS    = {"AAPL", "MSFT", "GOOG", "AMZN", "TSLA"};
     static final String[] CLIENT_IDS = {"BMCLIENT1", "BMCLIENT2", "BMCLIENT3", "BMCLIENT4"};
@@ -56,6 +56,15 @@ public class BenchmarkHarness {
 
     private static final Logger log = LoggerFactory.getLogger(BenchmarkHarness.class);
 
+    private BenchmarkHarness() {
+        // utility class; entry point is main
+    }
+
+    /// Boots the market under the topology-a benchmark profile, runs the
+    /// configured scenarios, and writes the latency results to the output file.
+    ///
+    /// @param args ignored; configuration is read from system properties
+    /// @throws Exception if startup, the benchmark run, or result writing fails
     public static void main(final String[] args) throws Exception {
         BenchmarkConfig config = BenchmarkConfig.fromSystemProperties();
         validateConfig(config);

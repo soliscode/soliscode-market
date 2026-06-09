@@ -67,11 +67,15 @@ public final class GroupableField<T> {
 
     /// Returns the field's stable name (used in `sourceTier` JSON, audit
     /// logs, and admin tooling).
+    ///
+    /// @return the stable field name
     public String name() {
         return name;
     }
 
     /// Returns the runtime class of values this field carries.
+    ///
+    /// @return the value type
     public Class<T> type() {
         return type;
     }

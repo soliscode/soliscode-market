@@ -54,7 +54,7 @@ public final class CinbBestPriceMonitor implements BestPriceCache.BestPriceChang
 
     /// Builds and dispatches a session-originated Cancel command for
     /// the given order. Implemented in production by chaining
-    /// [FIXTranslator#buildCancel] into [SessionDispatcher#dispatch];
+    /// the QFJ {@code FIXTranslator#buildCancel} into [SessionDispatcher#dispatch];
     /// tests supply a recording lambda. Keeps the monitor free of the
     /// heavy `FIXTranslator` constructor in unit-test setUp.
     @FunctionalInterface

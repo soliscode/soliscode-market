@@ -22,6 +22,10 @@ public final class CircuitBreaker {
     private final Deque<Long> failureTimestampsNs = new ArrayDeque<>();
     private boolean open = false;
 
+    /// Creates a breaker that opens after a number of failures within a window.
+    ///
+    /// @param failureThresholdArg failures within the window that open the breaker (must be >= 1)
+    /// @param windowDurationArg the sliding window over which failures are counted (must be positive)
     public CircuitBreaker(final int failureThresholdArg, final Duration windowDurationArg) {
         if (failureThresholdArg < 1) {
             throw new IllegalArgumentException("failureThreshold must be >= 1");
@@ -35,6 +39,8 @@ public final class CircuitBreaker {
 
     /// Records a failure at the current `System.nanoTime()`. Returns
     /// `true` if the breaker is now open as a result.
+    ///
+    /// @return `true` if recording this failure opened the breaker
     public synchronized boolean recordFailure() {
         return recordFailureAt(System.nanoTime());
     }
@@ -51,6 +57,8 @@ public final class CircuitBreaker {
 
     /// Returns true if the breaker is currently open. Open breakers stay
     /// open until [#reset()] is called.
+    ///
+    /// @return `true` if the breaker is currently open
     public synchronized boolean isOpen() {
         return open;
     }
@@ -64,6 +72,8 @@ public final class CircuitBreaker {
 
     /// Returns the current count of failures still within the window.
     /// Exposed for the agent's status report and for tests.
+    ///
+    /// @return the number of recorded failures still within the window
     public synchronized int currentFailureCount() {
         evictExpired(System.nanoTime());
         return failureTimestampsNs.size();

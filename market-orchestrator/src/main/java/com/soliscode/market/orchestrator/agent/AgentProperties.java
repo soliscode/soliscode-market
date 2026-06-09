@@ -9,6 +9,18 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /// Per the memory note about Spring Boot nested-record binding, this
 /// uses a flat record (no nested records) to avoid silent null bindings
 /// under mixed YAML/CLI sources.
+///
+/// @param hostId stable identity of the host this agent runs on (required)
+/// @param agentVersion the agent build version, reported to the coordinator (required)
+/// @param reportInterval interval between host self-reports to etcd
+/// @param respawnTimeout maximum time to wait for a respawned process to come up
+/// @param healthPollInterval interval between health polls of managed processes
+/// @param healthFailureThreshold consecutive failed health polls before a process is unhealthy
+/// @param circuitBreakerConsecutiveFailures consecutive respawn failures that trip the circuit breaker
+/// @param circuitBreakerWindow time window over which consecutive failures are counted
+/// @param gracefulShutdownTimeout grace period granted on SIGTERM before escalating to SIGKILL
+/// @param etcdHostsKeyPrefix etcd key prefix under which this agent publishes its self-report
+/// @param etcdHostsTtlSeconds lease TTL, in seconds, applied to the self-report key
 @ConfigurationProperties(prefix = "market.orchestrator.agent")
 public record AgentProperties(
     String hostId,
@@ -23,6 +35,7 @@ public record AgentProperties(
     String etcdHostsKeyPrefix,
     long etcdHostsTtlSeconds
 ) {
+    /// Validates required fields and applies defaults for unset optional values.
     public AgentProperties {
         if (hostId == null || hostId.isBlank()) {
             throw new IllegalArgumentException("market.orchestrator.agent.host-id is required");

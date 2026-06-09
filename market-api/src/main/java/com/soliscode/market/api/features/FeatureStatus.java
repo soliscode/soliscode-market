@@ -33,6 +33,7 @@ public sealed interface FeatureStatus permits FeatureStatus.Implemented,
     ///              (e.g. `"T-0029"`); must be non-blank
     @Immutable
     record Unimplemented(String taskId) implements FeatureStatus {
+        /// Validates that `taskId` is non-blank.
         public Unimplemented {
             if (taskId == null || taskId.isBlank()) {
                 throw new IllegalArgumentException("taskId required");

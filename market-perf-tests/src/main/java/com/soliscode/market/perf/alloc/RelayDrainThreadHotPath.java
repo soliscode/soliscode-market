@@ -47,6 +47,8 @@ public class RelayDrainThreadHotPath {
         // intentionally empty
     }
 
+    /// Builds the broker, encodes a single-entry book delta into the reusable
+    /// byte buffer, and exposes the broker as a listener for the decode path.
     @Setup(Level.Trial)
     public void setUp() {
         DepthCacheStore store = new DepthCacheStore(1);
@@ -71,6 +73,8 @@ public class RelayDrainThreadHotPath {
         length = codec.encodeBookDelta(delta, body, 0);
     }
 
+    /// Decodes the staged book-delta bytes and fans the event to the broker
+    /// listener, exercising the relay drain-thread decode-and-dispatch path.
     @Benchmark
     public void decodeAndFanOut() {
         codec.decode(body, 0, length, brokerAsListener);

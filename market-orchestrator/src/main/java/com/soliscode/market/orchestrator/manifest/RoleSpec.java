@@ -7,36 +7,53 @@ package com.soliscode.market.orchestrator.manifest;
 /// of declared roles against [TopologyKind] in [ManifestValidator].
 public enum RoleSpec {
     // Session layer
+    /// The active session-layer process.
     SESSION_ACTIVE("session-active"),
+    /// The cold-spare session-layer process.
     SESSION_COLD_SPARE("session-cold-spare"),
 
     // Sequencer
+    /// The active sequencer process.
     SEQUENCER_ACTIVE("sequencer-active"),
+    /// The standby sequencer process.
     SEQUENCER_STANDBY("sequencer-standby"),
 
     // Matching
+    /// The primary matching-engine process.
     MATCHING_PRIMARY("matching-primary"),
+    /// The standby matching-engine process.
     MATCHING_STANDBY("matching-standby"),
 
     // Market data
+    /// The primary market-data process.
     MARKET_DATA_PRIMARY("market-data-primary"),
+    /// The standby market-data process.
     MARKET_DATA_STANDBY("market-data-standby"),
 
     // RFQ
+    /// The active RFQ process.
     RFQ_ACTIVE("rfq-active"),
+    /// The standby RFQ process.
     RFQ_STANDBY("rfq-standby"),
 
     // Off-critical-path
+    /// The audit process.
     AUDIT("audit"),
+    /// The active admin process.
     ADMIN_ACTIVE("admin-active"),
+    /// The standby admin process.
     ADMIN_STANDBY("admin-standby"),
 
     // Orchestrator self-supervision
+    /// The per-host orchestrator agent.
     ORCHESTRATOR_AGENT("orchestrator-agent"),
+    /// The active orchestrator coordinator.
     ORCHESTRATOR_COORDINATOR_ACTIVE("orchestrator-coordinator-active"),
+    /// The standby orchestrator coordinator.
     ORCHESTRATOR_COORDINATOR_STANDBY("orchestrator-coordinator-standby"),
 
     // Infrastructure
+    /// The etcd process.
     ETCD("etcd");
 
     private final String wire;
@@ -45,11 +62,17 @@ public enum RoleSpec {
         this.wire = wireArg;
     }
 
+    /// Returns the wire-format name for this role.
+    ///
+    /// @return the role's wire-format name
     public String wire() {
         return wire;
     }
 
     /// Returns the role for the given wire string, or throws if unknown.
+    ///
+    /// @param wire the wire-format role name
+    /// @return the matching role
     public static RoleSpec fromWire(final String wire) {
         for (RoleSpec r : values()) {
             if (r.wire.equals(wire)) {

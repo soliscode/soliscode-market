@@ -58,6 +58,9 @@ public class MatchingTransportConfiguration {
     private final String chroniclePath;
     private final String codecType;
 
+    /// Creates the configuration, capturing the matching-channel transport
+    /// and codec settings.
+    ///
     /// @param channelTypeArg IN_PROCESS or CHRONICLE; default IN_PROCESS
     /// @param chroniclePathArg root dir for Chronicle Queue files in CHRONICLE mode
     /// @param codecTypeArg SBE or TEXT for the CHRONICLE codec; default SBE
@@ -74,6 +77,8 @@ public class MatchingTransportConfiguration {
     /// Defined unconditionally so it's available whenever the role config
     /// activates; harmless in `IN_PROCESS` mode (the in-process transports
     /// don't encode).
+    ///
+    /// @return the matching command/event codec
     @Bean
     public Codec<MatchingCommand, MatchingEvent> codec() {
         if ("TEXT".equalsIgnoreCase(codecType)) {
@@ -88,6 +93,10 @@ public class MatchingTransportConfiguration {
     /// `commands/` queue under `chroniclePath`; in `IN_PROCESS` mode the
     /// queues are JVM-local. Marked `@Primary` so unqualified injectors
     /// resolve uniquely (mirrors `TopologyA/BCConfiguration`'s pattern).
+    ///
+    /// @param transport transport properties (queue capacity)
+    /// @param codec     codec used in CHRONICLE mode
+    /// @return the session-facing matching transport
     @Bean
     @Primary
     public Transport<MatchingCommand, MatchingEvent> matchingTransport(
@@ -108,6 +117,10 @@ public class MatchingTransportConfiguration {
     /// Chronicle Queue handles on the same on-disk paths). In `IN_PROCESS`
     /// mode it wraps the same `InProcessTransport` instance via
     /// [InProcessTransportMatchingSide].
+    ///
+    /// @param matchingTransport the session-facing transport (IN_PROCESS mode wraps it)
+    /// @param codec             codec used in CHRONICLE mode
+    /// @return the matching-engine transport view
     @Bean
     public Transport<MatchingCommand, MatchingEvent> matchingSideTransport(
             final Transport<MatchingCommand, MatchingEvent> matchingTransport,
@@ -123,6 +136,8 @@ public class MatchingTransportConfiguration {
 
     /// Matching-side lease manager. Real lease coordination across JVMs is
     /// the `EtcdLeaseManager` work (Topology C+).
+    ///
+    /// @return the in-memory matching lease manager
     @Bean
     public LeaseManager matchingLeaseManager() {
         return new InMemoryLeaseManager();

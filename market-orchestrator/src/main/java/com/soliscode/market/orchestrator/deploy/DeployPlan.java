@@ -21,6 +21,7 @@ public record DeployPlan(
     List<String> processIds,
     int manifestVersion
 ) {
+    /// Validates the plan's required fields and defensively copies the process ids.
     public DeployPlan {
         if (deployId == null || deployId.isBlank()) {
             throw new IllegalArgumentException("deployId required");

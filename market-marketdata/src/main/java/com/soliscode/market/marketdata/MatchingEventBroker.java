@@ -51,6 +51,10 @@ public final class MatchingEventBroker {
 
     private volatile MatchingEventListener[] listeners = EMPTY;
 
+    /// Creates a broker with no registered listeners.
+    public MatchingEventBroker() {
+    }
+
     /// Registers a listener. Intended for boot-time wiring only.
     ///
     /// @param listener the listener to register
@@ -64,6 +68,8 @@ public final class MatchingEventBroker {
     }
 
     /// Returns the number of registered listeners.
+    ///
+    /// @return the count of currently registered listeners
     public int listenerCount() {
         return listeners.length;
     }

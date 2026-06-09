@@ -53,6 +53,16 @@ public record SessionsProperties(
     /// `gtcCarryOver` to null (interpreted as the new default
     /// `true` per [#gtcCarryOverOrDefault()]). Preserves
     /// source compatibility with existing call sites.
+    ///
+    /// @param heartbeatPolicyArg         heartbeat policy
+    /// @param seqNumResetPolicyArg       sequence-number reset policy
+    /// @param doubleLogonPolicyArg       double-logon policy
+    /// @param minHeartbeatIntervalArg    minimum heartbeat interval (seconds)
+    /// @param maxAuthFailuresArg         max auth failures before lockout
+    /// @param authFailureWindowSecondsArg auth-failure sliding window (seconds)
+    /// @param authLockoutSecondsArg      lockout duration (seconds)
+    /// @param acceptorCompIdArg          venue acceptor CompID
+    /// @param listArg                    per-session configurations
     public SessionsProperties(final HeartbeatPolicy heartbeatPolicyArg,
                               final SeqNumResetPolicy seqNumResetPolicyArg,
                               final DoubleLogonPolicy doubleLogonPolicyArg,

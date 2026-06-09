@@ -160,10 +160,14 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// we tear down the partial library and retry rather than failing the test.
     /// Sets the internal same-CompID logon retry budget (see field doc). Pooled
     /// callers set this to 1 so the harness can retry with a fresh CompID.
+    ///
+    /// @param attempts the maximum number of logon attempts (clamped to at least 1)
     public void setMaxStartAttempts(final int attempts) {
         this.maxStartAttempts = Math.max(1, attempts);
     }
 
+    /// Connects and logs on, retrying transient same-CompID logon failures up to
+    /// the configured [#setMaxStartAttempts] budget.
     public void start() {
         final int maxAttempts = maxStartAttempts;
         IllegalStateException last = null;
@@ -292,6 +296,9 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
     /// Variant that returns the generated `MDReqID` so latency-tap perf
     /// ITs can correlate against `subscribeSendNanos(reqId)`.
+    ///
+    /// @param symbol the instrument symbol to subscribe to
+    /// @return the generated `MDReqID` for the subscription
     public String subscribeAndReturnReqId(final String symbol) {
         int before = reqIdCounter;
         subscribe(symbol);
@@ -299,6 +306,8 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     }
 
     /// Subscribe for incremental refreshes (`MDUpdateType=1`).
+    ///
+    /// @param symbol the instrument symbol to subscribe to
     public void subscribeIncremental(final String symbol) {
         synchronized (this) {
             snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
@@ -312,6 +321,10 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         }
     }
 
+    /// Variant of [#subscribeIncremental] that returns the generated `MDReqID`.
+    ///
+    /// @param symbol the instrument symbol to subscribe to
+    /// @return the generated `MDReqID` for the incremental subscription
     public String subscribeIncrementalAndReturnReqId(final String symbol) {
         int before = reqIdCounter;
         subscribeIncremental(symbol);
@@ -320,6 +333,8 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
     /// Sends a `MarketDataRequest (35=V)` with
     /// `SubscriptionRequestType=2 (DISABLE_PREVIOUS_SNAPSHOT_UPDATE_REQUEST)`.
+    ///
+    /// @param symbol the instrument symbol to unsubscribe from
     public void unsubscribe(final String symbol) {
         synchronized (this) {
             String reqId = "MDREQ-UNSUB-" + (++reqIdCounter);
@@ -363,6 +378,10 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
     /// Returns the next `MarketDataSnapshotFullRefresh (35=W)` for the
     /// symbol within `timeout`, or throws `AssertionError` on timeout.
+    ///
+    /// @param symbol the instrument symbol to await a snapshot for
+    /// @param timeout the maximum time to wait
+    /// @return the next snapshot received for the symbol
     public FixView awaitSnapshot(final String symbol, final Duration timeout) {
         BlockingQueue<FixView> queue = snapshotQueues.computeIfAbsent(
                 symbol, k -> new LinkedBlockingQueue<>());
@@ -384,6 +403,12 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// quiescence window after the first match so later snapshots can
     /// replace a stale candidate. Mirrors
     /// [MarketDataTestClient#awaitSnapshotWith] tag-for-tag.
+    ///
+    /// @param symbol the instrument symbol to await a snapshot for
+    /// @param bidLevels the expected number of bid levels
+    /// @param askLevels the expected number of ask levels
+    /// @param timeout the maximum time to wait
+    /// @return the matching snapshot
     public FixView awaitSnapshotWith(final String symbol, final int bidLevels,
                                       final int askLevels, final Duration timeout) {
         BlockingQueue<FixView> queue = snapshotQueues.computeIfAbsent(
@@ -447,6 +472,10 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     }
 
     /// Next `MarketDataIncrementalRefresh (35=X)` for the symbol.
+    ///
+    /// @param symbol the instrument symbol to await an incremental refresh for
+    /// @param timeout the maximum time to wait
+    /// @return the next incremental refresh received for the symbol
     public FixView awaitIncremental(final String symbol, final Duration timeout) {
         BlockingQueue<FixView> queue = incrementalQueues.computeIfAbsent(
                 symbol, k -> new LinkedBlockingQueue<>());
@@ -465,6 +494,9 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     }
 
     /// Next `MarketDataRequestReject (35=Y)`.
+    ///
+    /// @param timeout the maximum time to wait
+    /// @return the next market-data request reject received
     public FixView awaitMarketDataRequestReject(final Duration timeout) {
         try {
             FixView msg = rejectQueue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -481,6 +513,11 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
     // --- Negative asserts ---
 
+    /// Asserts that no `MarketDataSnapshotFullRefresh (35=W)` arrives for the
+    /// symbol within the given duration.
+    ///
+    /// @param symbol the instrument symbol to watch
+    /// @param duration the window during which no snapshot must arrive
     public void assertNoSnapshotWithin(final String symbol, final Duration duration) {
         BlockingQueue<FixView> queue = snapshotQueues.computeIfAbsent(
                 symbol, k -> new LinkedBlockingQueue<>());
@@ -497,6 +534,11 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         }
     }
 
+    /// Asserts that no `MarketDataIncrementalRefresh (35=X)` arrives for the
+    /// symbol within the given duration.
+    ///
+    /// @param symbol the instrument symbol to watch
+    /// @param within the window during which no incremental refresh must arrive
     public void assertNoIncrementalWithin(final String symbol, final Duration within) {
         BlockingQueue<FixView> queue = incrementalQueues.computeIfAbsent(
                 symbol, k -> new LinkedBlockingQueue<>());
@@ -515,6 +557,10 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
     // --- Capture management ---
 
+    /// All captured `MarketDataSnapshotFullRefresh (35=W)` messages for the symbol.
+    ///
+    /// @param symbol the instrument symbol to filter on
+    /// @return the captured snapshots for the symbol, in arrival order
     public List<FixView> capturedSnapshots(final String symbol) {
         return allMessages.stream()
                 .filter(m -> "W".equals(m.msgType())
@@ -523,11 +569,17 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                 .toList();
     }
 
+    /// Number of buffered (not-yet-awaited) incremental refreshes for the symbol.
+    ///
+    /// @param symbol the instrument symbol to count for
+    /// @return the number of queued incremental refreshes, or 0 if none
     public int capturedIncrementalCount(final String symbol) {
         BlockingQueue<FixView> queue = incrementalQueues.get(symbol);
         return queue == null ? 0 : queue.size();
     }
 
+    /// Unsubscribes all active subscriptions and clears all captured messages
+    /// and per-symbol / reject queues.
     public void clearCaptured() {
         // Unsubscribe everything we believe is open so the bridge's
         // per-(session,instrumentId) registry releases the slot and the
@@ -583,6 +635,8 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// Drains in-flight snapshots by polling all queues for `window`, then
     /// calls [#clearCaptured]. Use in `@BeforeEach` to absorb any
     /// snapshots from prior tests still in transit.
+    ///
+    /// @param window how long to drain in-flight snapshots before clearing
     public void drainAndClear(final Duration window) {
         long deadline = System.currentTimeMillis() + window.toMillis();
         for (BlockingQueue<FixView> queue : snapshotQueues.values()) {
@@ -603,22 +657,41 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
     // --- Latency taps ---
 
+    /// Nanotime at which the subscribe `MarketDataRequest` was sent.
+    ///
+    /// @param mdReqId the `MDReqID` of the subscription
+    /// @return the send nanotime, or `null` if not recorded
     public @Nullable Long subscribeSendNanos(final String mdReqId) {
         return subscribeSendNanos.get(mdReqId);
     }
 
+    /// Nanotime at which the first snapshot for a subscription arrived.
+    ///
+    /// @param mdReqId the `MDReqID` of the subscription
+    /// @return the first-snapshot arrival nanotime, or `null` if not recorded
     public @Nullable Long firstSnapshotArrivalNanos(final String mdReqId) {
         return firstSnapshotArrivalNanos.get(mdReqId);
     }
 
+    /// Nanotime at which the incremental refresh with the given `RptSeq` arrived.
+    ///
+    /// @param rptSeq the incremental refresh `RptSeq`
+    /// @return the arrival nanotime, or `null` if not recorded
     public @Nullable Long incrementalArrivalNanos(final long rptSeq) {
         return incrementalArrivalNanos.get(rptSeq);
     }
 
+    /// Nanotime at which the incremental refresh with the given request id and
+    /// `RptSeq` arrived.
+    ///
+    /// @param reqId the `MDReqID` of the subscription
+    /// @param rptSeq the incremental refresh `RptSeq`
+    /// @return the arrival nanotime, or `null` if not recorded
     public @Nullable Long incrementalArrivalNanos(final String reqId, final long rptSeq) {
         return incrementalArrivalByReqId.get(reqId + ":" + rptSeq);
     }
 
+    /// Clears all recorded latency-tap timestamps.
     public void clearLatencyTaps() {
         subscribeSendNanos.clear();
         firstSnapshotArrivalNanos.clear();
@@ -630,11 +703,15 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
     /// String-projection session id, matching the OE-side
     /// [com.soliscode.market.test.fix.ArtioFixTestClient#sessionId].
+    ///
+    /// @return the string-form session id `FIX.4.4:sender->target`
     public String sessionId() {
         return "FIX.4.4:" + senderCompId + "->" + targetCompId;
     }
 
     /// Sender CompID configured at construction.
+    ///
+    /// @return the client's FIX SenderCompID
     public String senderCompId() {
         return senderCompId;
     }

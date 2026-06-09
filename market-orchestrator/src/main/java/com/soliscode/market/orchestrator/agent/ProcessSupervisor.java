@@ -45,6 +45,11 @@ public final class ProcessSupervisor {
     private final ConcurrentHashMap<String, Boolean> stopRequested = new ConcurrentHashMap<>();
     private final BiConsumer<String, AgentEvent> auditSink;
 
+    /// Creates a supervisor with a shutdown grace period, breaker factory, and audit sink.
+    ///
+    /// @param gracefulShutdownTimeoutArg grace period granted on SIGTERM before SIGKILL
+    /// @param breakerFactoryArg factory producing a circuit breaker per role
+    /// @param auditSinkArg sink invoked with `(role, event)` for agent events
     public ProcessSupervisor(final Duration gracefulShutdownTimeoutArg,
                                final CircuitBreakerFactory breakerFactoryArg,
                                final BiConsumer<String, AgentEvent> auditSinkArg) {
@@ -55,6 +60,10 @@ public final class ProcessSupervisor {
 
     /// Starts a process under the given role. If a process for the role
     /// is already running, throws `IllegalStateException`.
+    ///
+    /// @param role the role to start
+    /// @param command the process command line, as argv tokens
+    /// @return the newly started supervised process
     public SupervisedProcess start(final String role, final List<String> command) {
         return start(role, command, /*reattach*/ false, /*reattachPid*/ -1L);
     }
@@ -62,6 +71,11 @@ public final class ProcessSupervisor {
     /// Re-attaches to a process previously started under this role,
     /// known to be alive at the given PID (Rule AGT-7). If the PID is
     /// not alive on this host, the agent falls back to a fresh start.
+    ///
+    /// @param role the role to re-attach
+    /// @param pid the PID believed to still be alive for the role
+    /// @param command the process command line, as argv tokens
+    /// @return the re-attached (or freshly started) supervised process
     public SupervisedProcess reattach(final String role, final long pid, final List<String> command) {
         return start(role, command, /*reattach*/ true, pid);
     }
@@ -169,6 +183,9 @@ public final class ProcessSupervisor {
     /// Sends SIGTERM and waits up to `gracefulShutdownTimeout`; escalates
     /// to SIGKILL if needed. Returns true if the process exited within
     /// the graceful window, false if SIGKILL was needed.
+    ///
+    /// @param role the role to stop
+    /// @return `true` if the process exited gracefully, `false` if SIGKILL was needed
     public boolean stop(final String role) {
         SupervisedProcess sp = processes.get(role);
         if (sp == null || !sp.isRunning()) {
@@ -198,19 +215,32 @@ public final class ProcessSupervisor {
         }
     }
 
+    /// Returns the supervised process for a role, if any.
+    ///
+    /// @param role the role to query
+    /// @return the supervised process, or empty if none is supervised for the role
     public Optional<SupervisedProcess> get(final String role) {
         return Optional.ofNullable(processes.get(role));
     }
 
+    /// Returns every currently-supervised process.
+    ///
+    /// @return every currently-supervised process
     public Collection<SupervisedProcess> all() {
         return processes.values();
     }
 
+    /// Returns the circuit breaker for a role, if one exists.
+    ///
+    /// @param role the role to query
+    /// @return the role's circuit breaker, or empty if none exists
     public Optional<CircuitBreaker> breaker(final String role) {
         return Optional.ofNullable(breakers.get(role));
     }
 
     /// Forces a breaker reset. Used by `restart --force` per Rule AGT-2.
+    ///
+    /// @param role the role whose circuit breaker to reset
     public void resetBreaker(final String role) {
         CircuitBreaker b = breakers.get(role);
         if (b != null) {
@@ -223,13 +253,21 @@ public final class ProcessSupervisor {
     /// agent's audit writer maps these to `AuditRecord.EventType` values
     /// where appropriate (e.g. CIRCUIT_OPEN, FORCED_KILL).
     public enum AgentEvent {
+        /// A process was started.
         STARTED,
+        /// The agent re-attached to an already-running process.
         REATTACHED,
+        /// A process was stopped.
         STOPPED,
+        /// A process failed to start.
         START_FAILED,
+        /// A process is being restarted after a crash.
         RESTARTING_AFTER_CRASH,
+        /// A role's circuit breaker opened.
         CIRCUIT_OPEN,
+        /// A role's circuit breaker was reset.
         CIRCUIT_RESET,
+        /// A process was forcibly killed via SIGKILL.
         FORCED_KILL
     }
 
@@ -237,6 +275,9 @@ public final class ProcessSupervisor {
     /// failureThreshold=2 for a short test) without changing the
     /// production agent's configuration.
     public interface CircuitBreakerFactory {
+        /// Creates a fresh circuit breaker for a role.
+        ///
+        /// @return a new circuit breaker
         CircuitBreaker create();
     }
 }

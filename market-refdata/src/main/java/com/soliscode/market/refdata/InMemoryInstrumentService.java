@@ -316,6 +316,9 @@ public class InMemoryInstrumentService implements InstrumentService {
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
     ///
+    /// @param request the create-instrument request to validate
+    /// @param who     the principal attempting the change
+    /// @param reason  the mandatory audit reason for the change
     /// @return `null` if valid, otherwise a throwable describing the violation
     public @Nullable Throwable validateCreateInstrument(final NewInstrumentRequest request,
                                               final Principal who, final String reason) {
@@ -352,6 +355,10 @@ public class InMemoryInstrumentService implements InstrumentService {
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
     ///
+    /// @param instrumentId the id of the instrument being updated
+    /// @param update       the field changes to validate
+    /// @param who          the principal attempting the change
+    /// @param reason       the mandatory audit reason for the change
     /// @return `null` if valid, otherwise a throwable describing the violation
     public @Nullable Throwable validateUpdateInstrument(final int instrumentId, final InstrumentUpdate update,
                                               final Principal who, final String reason) {
@@ -382,6 +389,9 @@ public class InMemoryInstrumentService implements InstrumentService {
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
     ///
+    /// @param instrumentId the id of the instrument to halt
+    /// @param who          the principal attempting the change
+    /// @param reason       the mandatory audit reason for the change
     /// @return `null` if valid, otherwise a throwable describing the violation
     public @Nullable Throwable validateHaltInstrument(final int instrumentId, final Principal who,
                                                       final String reason) {
@@ -390,6 +400,9 @@ public class InMemoryInstrumentService implements InstrumentService {
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
     ///
+    /// @param instrumentId the id of the instrument to resume
+    /// @param who          the principal attempting the change
+    /// @param reason       the mandatory audit reason for the change
     /// @return `null` if valid, otherwise a throwable describing the violation
     public @Nullable Throwable validateResumeInstrument(final int instrumentId, final Principal who,
                                                         final String reason) {
@@ -398,6 +411,9 @@ public class InMemoryInstrumentService implements InstrumentService {
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
     ///
+    /// @param instrumentId the id of the instrument to suspend
+    /// @param who          the principal attempting the change
+    /// @param reason       the mandatory audit reason for the change
     /// @return `null` if valid, otherwise a throwable describing the violation
     public @Nullable Throwable validateSuspendInstrument(final int instrumentId, final Principal who,
                                                          final String reason) {
@@ -406,6 +422,9 @@ public class InMemoryInstrumentService implements InstrumentService {
 
     /// Validates the inputs and returns `null` if valid, otherwise a throwable describing the violation.
     ///
+    /// @param instrumentId the id of the instrument to unsuspend
+    /// @param who          the principal attempting the change
+    /// @param reason       the mandatory audit reason for the change
     /// @return `null` if valid, otherwise a throwable describing the violation
     public @Nullable Throwable validateUnsuspendInstrument(final int instrumentId, final Principal who,
                                                            final String reason) {
@@ -415,6 +434,8 @@ public class InMemoryInstrumentService implements InstrumentService {
     /// Returns the write-lock object used to serialize mutations. Exposed so
     /// `CommandLogInstrumentService` can hold the lock across
     /// publish + apply steps.
+    ///
+    /// @return the monitor object guarding mutations
     public Object writeLock() {
         return writeLock;
     }

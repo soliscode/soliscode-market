@@ -20,8 +20,12 @@ public interface AuditMirror {
 
     /// Append an audit record. Best-effort — failures are logged but do
     /// not fail the originating action.
+    ///
+    /// @param record the audit record to append
     void append(AuditRecord record);
 
     /// Read every audit record currently mirrored.
+    ///
+    /// @return all mirrored audit records, in append order
     List<AuditRecord> readAll();
 }

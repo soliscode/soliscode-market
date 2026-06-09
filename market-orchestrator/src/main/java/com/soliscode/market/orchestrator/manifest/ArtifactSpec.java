@@ -12,6 +12,7 @@ public record ArtifactSpec(
     String jar,
     String configOverlay
 ) {
+    /// Validates that both the JAR and config-overlay paths are present.
     public ArtifactSpec {
         if (jar == null || jar.isBlank()) {
             throw new IllegalArgumentException("ArtifactSpec.jar is required");

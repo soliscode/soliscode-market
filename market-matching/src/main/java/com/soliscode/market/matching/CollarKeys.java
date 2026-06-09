@@ -15,7 +15,7 @@ import com.soliscode.market.api.Validator;
 /// Built per boot from the configured matching values so `defaultValue`
 /// equals the booted configuration — a `RESET_CONFIG_TYPED` therefore
 /// restores exactly what the venue started with (matching the
-/// [RateLimitKeys] pattern in the session layer).
+/// {@code RateLimitKeys} pattern in the session layer).
 ///
 /// `LIVE` + `PER_ORDER`: a change is observed by the matching thread on the
 /// next market order via the `volatile` collar fields in
@@ -60,21 +60,29 @@ public final class CollarKeys {
                 Validator.alwaysValid());
     }
 
+    /// Returns the runtime key controlling the market-order price-protection mode.
+    ///
     /// @return the price-protection key
     public ConfigKey<MarketOrderPriceProtection> priceProtection() {
         return priceProtection;
     }
 
+    /// Returns the runtime key controlling the collar width in basis points.
+    ///
     /// @return the collar-width key
     public ConfigKey<Integer> widthBps() {
         return widthBps;
     }
 
+    /// Returns the runtime key controlling the collar reference price source.
+    ///
     /// @return the collar-reference key
     public ConfigKey<CollarReference> reference() {
         return reference;
     }
 
+    /// Returns all collar keys for catalog registration.
+    ///
     /// @return all collar keys, in a stable order, for catalog registration
     public List<ConfigKey<?>> all() {
         return List.of(priceProtection, widthBps, reference);

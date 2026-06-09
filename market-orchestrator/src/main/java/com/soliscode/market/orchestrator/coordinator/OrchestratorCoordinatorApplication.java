@@ -76,12 +76,23 @@ public class OrchestratorCoordinatorApplication {
 
     private static final Logger log = LoggerFactory.getLogger(OrchestratorCoordinatorApplication.class);
 
+    /// Creates the coordinator application bean definitions holder.
+    public OrchestratorCoordinatorApplication() {
+    }
+
+    /// Boots the coordinator-side orchestrator.
+    ///
+    /// @param args the command-line arguments
     public static void main(final String[] args) {
         SpringApplication.run(OrchestratorCoordinatorApplication.class, args);
     }
 
     // ---- etcd client + stores -------------------------------------
 
+    /// Builds the shared jetcd client from the configured endpoints.
+    ///
+    /// @param props the coordinator configuration
+    /// @return the jetcd client bean
     @Bean(destroyMethod = "close")
     public Client etcdClient(final CoordinatorProperties props) {
         return Client.builder()
@@ -89,41 +100,80 @@ public class OrchestratorCoordinatorApplication {
             .build();
     }
 
+    /// Builds the etcd-backed manifest store.
+    ///
+    /// @param client the jetcd client
+    /// @param props the coordinator configuration
+    /// @return the manifest store bean
     @Bean
     public EtcdManifestStore manifestStore(final Client client, final CoordinatorProperties props) {
         return new EtcdManifestStore(client, props.etcdManifestKey());
     }
 
+    /// Builds the etcd-backed deploy state store.
+    ///
+    /// @param client the jetcd client
+    /// @param props the coordinator configuration
+    /// @return the deploy state store bean
     @Bean
     public DeployStateStore deployStateStore(final Client client, final CoordinatorProperties props) {
         return new EtcdDeployStateStore(client, props.etcdDeploysKeyPrefix());
     }
 
+    /// Builds the etcd-backed migration store.
+    ///
+    /// @param client the jetcd client
+    /// @param props the coordinator configuration
+    /// @return the migration store bean
     @Bean
     public EtcdMigrationStore migrationStore(final Client client, final CoordinatorProperties props) {
         return new EtcdMigrationStore(client, props.etcdMigrationsKeyPrefix());
     }
 
+    /// Builds the etcd-backed session-binding store.
+    ///
+    /// @param client the jetcd client
+    /// @param props the coordinator configuration
+    /// @return the session-binding store bean
     @Bean
     public SessionBindingStore sessionBindingStore(final Client client, final CoordinatorProperties props) {
         return new EtcdSessionBindingStore(client, props.etcdSessionBindingsKeyPrefix());
     }
 
+    /// Builds the etcd-backed host-state store.
+    ///
+    /// @param client the jetcd client
+    /// @param props the coordinator configuration
+    /// @return the host-state store bean
     @Bean
     public HostStateStore hostStateStore(final Client client, final CoordinatorProperties props) {
         return new EtcdHostStateStore(client, props.etcdHostsKeyPrefix(), props.etcdHostsTtlSeconds());
     }
 
+    /// Builds the etcd-backed worker-report store.
+    ///
+    /// @param client the jetcd client
+    /// @return the worker-report store bean
     @Bean
     public WorkerReportStore workerReportStore(final Client client) {
         return new EtcdWorkerReportStore(client);
     }
 
+    /// Builds the etcd-backed handoff store.
+    ///
+    /// @param client the jetcd client
+    /// @param props the coordinator configuration
+    /// @return the handoff store bean
     @Bean
     public EtcdHandoffStore handoffStore(final Client client, final CoordinatorProperties props) {
         return new EtcdHandoffStore(client, props.etcdLeaseKeyPath() + "/handoff");
     }
 
+    /// Builds the etcd-backed audit mirror.
+    ///
+    /// @param client the jetcd client
+    /// @param props the coordinator configuration
+    /// @return the audit mirror bean
     @Bean
     public AuditMirror auditMirror(final Client client, final CoordinatorProperties props) {
         return new EtcdAuditMirror(client, props.etcdAuditKeyPrefix());
@@ -131,11 +181,21 @@ public class OrchestratorCoordinatorApplication {
 
     // ---- coordinator lease ----------------------------------------
 
+    /// Builds the etcd-backed coordinator leadership lease.
+    ///
+    /// @param client the jetcd client
+    /// @param props the coordinator configuration
+    /// @return the coordinator lease bean
     @Bean(destroyMethod = "close")
     public EtcdCoordinatorLease coordinatorLease(final Client client, final CoordinatorProperties props) {
         return new EtcdCoordinatorLease(client, props.etcdLeaseKeyPath(), props.leaseTtlSeconds());
     }
 
+    /// Builds the lease manager that contends for and renews the coordinator lease.
+    ///
+    /// @param lease the coordinator lease primitive
+    /// @param props the coordinator configuration
+    /// @return the lease manager bean
     @Bean
     public CoordinatorLeaseManager coordinatorLeaseManager(final EtcdCoordinatorLease lease,
                                                               final CoordinatorProperties props) {
@@ -149,11 +209,18 @@ public class OrchestratorCoordinatorApplication {
 
     // ---- deploy path ----------------------------------------------
 
+    /// Builds the deploy state machine.
+    ///
+    /// @return the deploy state machine bean
     @Bean
     public DeployStateMachine deployStateMachine() {
         return new DeployStateMachine();
     }
 
+    /// Builds the default deploy precondition gate.
+    ///
+    /// @param props the coordinator configuration
+    /// @return the precondition gate bean
     @Bean
     public DeployPreconditionGate deployPreconditionGate(final CoordinatorProperties props) {
         return DeployPreconditionGate.defaultGate(
@@ -161,6 +228,11 @@ public class OrchestratorCoordinatorApplication {
             props.minEtcdQuorum());
     }
 
+    /// Builds the HTTP agent client, resolving host addresses from the manifest.
+    ///
+    /// @param props the coordinator configuration
+    /// @param manifestStore the manifest store used to resolve host addresses
+    /// @return the agent client bean
     @Bean
     public AgentClient agentClient(final CoordinatorProperties props,
                                      final EtcdManifestStore manifestStore) {
@@ -176,6 +248,11 @@ public class OrchestratorCoordinatorApplication {
             ? "" : props.agentBearerToken());
     }
 
+    /// Builds the host resolver that derives launch commands from the manifest.
+    ///
+    /// @param manifestStore the manifest store used to resolve hosts and roles
+    /// @param props the coordinator configuration
+    /// @return the host resolver bean
     @Bean
     public DeployDriver.HostResolver hostResolver(final EtcdManifestStore manifestStore,
                                                      final CoordinatorProperties props) {
@@ -184,6 +261,12 @@ public class OrchestratorCoordinatorApplication {
             props.transportRoot());
     }
 
+    /// Builds the precondition-context provider for deploy advances.
+    ///
+    /// @param hostStore the host-state store consulted for agent health
+    /// @param props the coordinator configuration
+    /// @param migrationStore the migration store consulted for in-flight migrations
+    /// @return the context provider bean
     @Bean
     public DeployDriver.ContextProvider contextProvider(final HostStateStore hostStore,
                                                           final CoordinatorProperties props,
@@ -198,6 +281,15 @@ public class OrchestratorCoordinatorApplication {
             migrationsTargetingHost(migrationStore, hostIdOf(step.processId())));
     }
 
+    /// Builds the deploy driver over its collaborating beans.
+    ///
+    /// @param stateStore the deploy state store
+    /// @param agent the agent client
+    /// @param stateMachine the deploy state machine
+    /// @param gate the precondition gate
+    /// @param contextProvider the precondition-context provider
+    /// @param hostResolver the host resolver
+    /// @return the deploy driver bean
     @Bean
     public DeployDriver deployDriver(final DeployStateStore stateStore,
                                        final AgentClient agent,
@@ -208,6 +300,9 @@ public class OrchestratorCoordinatorApplication {
         return new DeployDriver(stateStore, agent, stateMachine, gate, contextProvider, hostResolver);
     }
 
+    /// Builds the manifest validator.
+    ///
+    /// @return the manifest validator bean
     @Bean
     public ManifestValidator manifestValidator() {
         return new ManifestValidator();
@@ -215,6 +310,9 @@ public class OrchestratorCoordinatorApplication {
 
     // ---- failover path --------------------------------------------
 
+    /// Builds the (initially empty) shard failover registry.
+    ///
+    /// @return the failover registry bean
     @Bean
     public FailoverRegistry failoverRegistry() {
         // v1: empty registry. Topology B has one matching shard but the
@@ -223,16 +321,33 @@ public class OrchestratorCoordinatorApplication {
         return new FailoverRegistry(List.<ShardFailoverConfig>of());
     }
 
+    /// Builds the etcd lease observer feeding the failover registry.
+    ///
+    /// @param client the jetcd client
+    /// @param registry the failover registry updated on lease changes
+    /// @return the lease observer bean
     @Bean(destroyMethod = "close")
     public LeaseObserver leaseObserver(final Client client, final FailoverRegistry registry) {
         return new EtcdLeaseObserver(client, registry);
     }
 
+    /// Builds a factory producing a fenced-handoff driver per shard.
+    ///
+    /// @param handoffStore the handoff store shared by per-shard handoffs
+    /// @return a function mapping a shard id to its handoff driver
     @Bean
     public IntFunction<SeqNumFencedHandoff> handoffForShard(final EtcdHandoffStore handoffStore) {
         return shardId -> new SeqNumFencedHandoff(handoffStore);
     }
 
+    /// Builds the shard failover handler.
+    ///
+    /// @param registry the failover registry
+    /// @param handoffForShard the per-shard handoff factory
+    /// @param reportStore the worker-report store
+    /// @param auditMirror the audit mirror
+    /// @param props the coordinator configuration
+    /// @return the shard failover handler bean
     @Bean
     public ShardFailoverHandler shardFailoverHandler(final FailoverRegistry registry,
                                                        final IntFunction<SeqNumFencedHandoff> handoffForShard,
@@ -243,6 +358,12 @@ public class OrchestratorCoordinatorApplication {
             props.handoffPhaseTimeout());
     }
 
+    /// Builds the failover policy that watches shards and triggers failovers.
+    ///
+    /// @param registry the failover registry
+    /// @param observer the lease observer
+    /// @param handler the shard failover handler
+    /// @return the failover policy bean
     @Bean
     public FailoverPolicy failoverPolicy(final FailoverRegistry registry,
                                             final LeaseObserver observer,
@@ -252,6 +373,9 @@ public class OrchestratorCoordinatorApplication {
 
     // ---- migration path (stub providers; real impls land in T-0092) -
 
+    /// Builds the v1 stub book-snapshot provider.
+    ///
+    /// @return the book-snapshot provider bean (throws until wired in T-0092)
     @Bean
     public BookSnapshotProvider bookSnapshotProvider() {
         return instrumentId -> {
@@ -260,6 +384,9 @@ public class OrchestratorCoordinatorApplication {
         };
     }
 
+    /// Builds the v1 stub instrument-event stream.
+    ///
+    /// @return the instrument-event stream bean (throws until wired in T-0092)
     @Bean
     public InstrumentEventStream instrumentEventStream() {
         return new InstrumentEventStream() {
@@ -272,6 +399,9 @@ public class OrchestratorCoordinatorApplication {
         };
     }
 
+    /// Builds the v1 always-tradable instrument tradability check.
+    ///
+    /// @return the tradability-check bean
     @Bean
     public InstrumentTradabilityCheck instrumentTradabilityCheck() {
         // v1: all instruments tradable. Real check consults the
@@ -279,6 +409,17 @@ public class OrchestratorCoordinatorApplication {
         return instrumentId -> true;
     }
 
+    /// Builds the instrument migrator over its collaborating beans.
+    ///
+    /// @param migrationStore the migration store
+    /// @param handoffStore the handoff store
+    /// @param reportStore the worker-report store
+    /// @param snapshotProvider the book-snapshot provider
+    /// @param eventStream the instrument-event stream
+    /// @param auditMirror the audit mirror
+    /// @param tradabilityCheck the tradability check
+    /// @param props the coordinator configuration
+    /// @return the instrument migrator bean
     @Bean
     public InstrumentMigrator instrumentMigrator(final EtcdMigrationStore migrationStore,
                                                    final EtcdHandoffStore handoffStore,
@@ -306,12 +447,23 @@ public class OrchestratorCoordinatorApplication {
 
     // ---- session + drain ------------------------------------------
 
+    /// Builds the session failover policy.
+    ///
+    /// @param store the session-binding store
+    /// @param audit the audit mirror
+    /// @return the session failover policy bean
     @Bean
     public SessionFailoverPolicy sessionFailoverPolicy(final SessionBindingStore store,
                                                           final AuditMirror audit) {
         return new SessionFailoverPolicy(store, audit);
     }
 
+    /// Builds the host drainer.
+    ///
+    /// @param hostStore the host-state store
+    /// @param agent the agent client
+    /// @param audit the audit mirror
+    /// @return the host drainer bean
     @Bean
     public HostDrainer hostDrainer(final HostStateStore hostStore, final AgentClient agent, final AuditMirror audit) {
         return new HostDrainer(hostStore, agent, audit);
@@ -320,6 +472,8 @@ public class OrchestratorCoordinatorApplication {
     // ---- startup -------------------------------------------------
 
     /// Resume non-terminal deploys on coordinator startup (Rule CRD-4).
+    ///
+    /// @param event the application-ready event carrying the Spring context
     @EventListener(ApplicationReadyEvent.class)
     public void resumeInFlightDeploysOnStartup(final ApplicationReadyEvent event) {
         DeployDriver driver = event.getApplicationContext().getBean(DeployDriver.class);

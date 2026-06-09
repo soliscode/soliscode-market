@@ -72,6 +72,8 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     private final Supplier<Optional<DeploymentManifest>> manifestRead;
     private final String transportRoot;
 
+    /// Creates a resolver that derives launch commands from the current manifest.
+    ///
     /// @param manifestReadArg read-only handle to the current manifest; in
     ///     production this wraps `EtcdManifestStore.read()` so the resolver
     ///     stays free of the store class for unit testing.

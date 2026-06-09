@@ -116,6 +116,8 @@ public class MdFanOutIsolationBenchmark {
     }
 
     /// Stops the pump thread.
+    ///
+    /// @throws InterruptedException if interrupted while joining the pump thread
     @TearDown(Level.Trial)
     public void tearDown() throws InterruptedException {
         pump.stop();

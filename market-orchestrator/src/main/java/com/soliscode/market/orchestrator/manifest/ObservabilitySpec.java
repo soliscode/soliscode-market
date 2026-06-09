@@ -11,6 +11,7 @@ public record ObservabilitySpec(
     int prometheusScrapeIntervalSeconds,
     String lokiEndpoint
 ) {
+    /// Validates that the Prometheus scrape interval is positive.
     public ObservabilitySpec {
         if (prometheusScrapeIntervalSeconds <= 0) {
             throw new IllegalArgumentException(

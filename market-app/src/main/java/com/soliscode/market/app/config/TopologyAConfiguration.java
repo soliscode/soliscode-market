@@ -52,6 +52,9 @@ public class TopologyAConfiguration {
     /// so the matching engine no longer downcasts `Transport` to
     /// `InProcessTransport`; this lets `ChronicleQueueTransportMatchingSide`
     /// be wired in multi-process mode as a drop-in replacement.
+    ///
+    /// @param matchingTransport the session-facing in-process transport
+    /// @return the matching-engine transport view
     @Bean
     public Transport<MatchingCommand, MatchingEvent> matchingSideTransport(
             final Transport<MatchingCommand, MatchingEvent> matchingTransport) {

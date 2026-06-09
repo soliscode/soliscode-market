@@ -55,7 +55,7 @@ import uk.co.real_logic.artio.session.Session;
 import uk.co.real_logic.artio.util.AsciiBuffer;
 import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 
-/// Artio sibling of [MarketAcceptor]. T-0129 Slice 3 — implements
+/// Artio sibling of the QFJ {@code MarketAcceptor}. T-0129 Slice 3 — implements
 /// Artio's [SessionAcquireHandler] + [SessionHandler] in one
 /// singleton. Per-session state is keyed on `Session.id()` (the long
 /// session id Artio assigns) rather than QFJ's `SessionID` type, and
@@ -275,6 +275,13 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     /// @param rateLimitContextFactoryArg     rate-limit context factory (nullable)
     /// @param topologyA                      `true` for Topology A (recovery is always complete)
     /// @param dealerCompIdToIdArg            dealer-CompID → dealer-id map
+    /// @param orderIdAllocatorArg            venue-wide order-id allocator
+    ///        (nullable; Topology A falls back to process-local)
+    /// @param massCancelSemanticsArg         total-affected semantics for mass-cancel confirmation
+    /// @param massCancelConfirmationTimeoutSecondsArg mass-cancel confirmation
+    ///        timeout, in seconds
+    /// @param massCancelTimeoutExecutorArg   scheduler for mass-cancel confirmation timeouts (nullable)
+    /// @param participantIdAllocatorArg      venue-wide participant-id allocator (nullable)
     public ArtioMarketAcceptor(
             final SessionRegistry sessionRegistryArg,
             final InstrumentService instrumentServiceArg,
@@ -418,6 +425,17 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         return true;
     }
 
+    /// Resolves a participant's FIX CompID back to the live Artio
+    /// [Session]. T-0148 / ADR-020 — resolves the live session for a
+    /// participant CompID (stable across session-layer restarts). Used by
+    /// the outbound poller's stale-sessionId routing fallback.
+    ///
+    /// @param participantCompId the participant's FIX CompID
+    /// @return the live session, or null if not connected
+    public @Nullable Session sessionForParticipant(final String participantCompId) {
+        return sessionByParticipantCompId.get(participantCompId);
+    }
+
     /// Resolves a composite-key string projection back to the live
     /// Artio [Session]. Returns `null` when no session is currently
     /// logged in for that key.
@@ -428,16 +446,6 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     ///
     /// @param compositeKey string projection (`"FIX.4.4:SENDER->TARGET"`)
     /// @return the live Session or `null`
-    /// T-0148 / ADR-020 — resolves the live session for a participant
-    /// CompID (stable across session-layer restarts). Used by the
-    /// outbound poller's stale-sessionId routing fallback.
-    ///
-    /// @param participantCompId the participant's FIX CompID
-    /// @return the live session, or null if not connected
-    public @Nullable Session sessionForParticipant(final String participantCompId) {
-        return sessionByParticipantCompId.get(participantCompId);
-    }
-
     public @Nullable Session sessionFor(final String compositeKey) {
         return sessionByCompositeKey.get(compositeKey);
     }
@@ -1272,9 +1280,12 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
 
     /// Builds the string projection `"FIX.4.4:SENDER->TARGET"` from
     /// an Artio session's CompositeKey. Matches the F-037 SBE control
-    /// plane convention (T-0122) so [SecurityStatusBroadcaster] and
-    /// [MembershipServiceEntitlements] string-key consumers work
+    /// plane convention (T-0122) so [ArtioSecurityStatusBroadcaster] and
+    /// the membership-service entitlements string-key consumers work
     /// unchanged.
+    ///
+    /// @param session the Artio session whose CompositeKey is projected
+    /// @return the string projection `"FIX.4.4:SENDER->TARGET"`
     public static String compositeKey(final Session session) {
         CompositeKey ck = session.compositeKey();
         return "FIX.4.4:" + ck.localCompId() + "->" + ck.remoteCompId();

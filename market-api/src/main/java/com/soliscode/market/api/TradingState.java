@@ -28,18 +28,24 @@ public enum TradingState {
 
     /// Returns true when incoming limit orders immediately sweep the opposite book.
     /// False in all auction-collecting and pre-open phases.
+    ///
+    /// @return `true` when continuous matching is active in this state
     public boolean matchingActive() {
         return this == CONTINUOUS || this == POST_CLOSE;
     }
 
     /// Returns true when limit orders may rest in the book for later execution.
     /// False for CLOSED, HALTED, and SUSPENDED where all order entry is blocked.
+    ///
+    /// @return `true` when limit orders may rest in the book in this state
     public boolean acceptsLimitOrders() {
         return this != CLOSED && this != HALTED && this != SUSPENDED;
     }
 
     /// Returns true when the book is frozen by an operator action (not schedule-driven).
     /// Note: UNCROSSING sub-phase freeze is tracked separately in InstrumentStateStore.
+    ///
+    /// @return `true` when an operator action (HALT/SUSPEND) has frozen the book
     public boolean bookFrozen() {
         return this == HALTED || this == SUSPENDED;
     }

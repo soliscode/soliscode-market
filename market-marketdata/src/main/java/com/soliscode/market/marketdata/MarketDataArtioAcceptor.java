@@ -12,7 +12,7 @@ import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 
 /// T-0121 — Artio-backed market-data acceptor.
 ///
-/// Replaces the QFJ-based [MarketDataFIXAcceptor] when
+/// Replaces the QFJ-based `MarketDataFIXAcceptor` when
 /// `market.artio.market-data.enabled=true`. Reduced in scope from the
 /// QFJ acceptor (which managed the `ThreadedSocketAcceptor` lifecycle
 /// and parsed inbound 35=V): under Artio the engine + library + the

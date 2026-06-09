@@ -146,6 +146,10 @@ public interface InstrumentService {
     /// Notified after a new instrument has been created.
     @FunctionalInterface
     interface InstrumentCreatedListener {
+        /// Invoked after a new instrument has been created locally.
+        ///
+        /// @param instrument the newly created instrument
+        /// @param by         the principal that initiated the change
         void onInstrumentCreated(Instrument instrument, Principal by);
     }
 
@@ -153,30 +157,55 @@ public interface InstrumentService {
     /// `previous` holds the pre-update snapshot; `current` the post-update.
     @FunctionalInterface
     interface InstrumentUpdatedListener {
+        /// Invoked after an instrument config update has been applied locally.
+        ///
+        /// @param previous the pre-update snapshot
+        /// @param current  the post-update snapshot
+        /// @param by       the principal that initiated the change
         void onInstrumentUpdated(Instrument previous, Instrument current, Principal by);
     }
 
     /// Notified after an instrument has been halted.
     @FunctionalInterface
     interface InstrumentHaltedListener {
+        /// Invoked after an instrument has been halted locally.
+        ///
+        /// @param instrument the halted instrument
+        /// @param by         the principal that initiated the change
+        /// @param reason     the operator-supplied halt reason
         void onInstrumentHalted(Instrument instrument, Principal by, String reason);
     }
 
     /// Notified after an instrument has been resumed from halt.
     @FunctionalInterface
     interface InstrumentResumedListener {
+        /// Invoked after an instrument has been resumed from halt locally.
+        ///
+        /// @param instrument the resumed instrument
+        /// @param by         the principal that initiated the change
+        /// @param reason     the operator-supplied resume reason
         void onInstrumentResumed(Instrument instrument, Principal by, String reason);
     }
 
     /// Notified after an instrument has been suspended.
     @FunctionalInterface
     interface InstrumentSuspendedListener {
+        /// Invoked after an instrument has been suspended locally.
+        ///
+        /// @param instrument the suspended instrument
+        /// @param by         the principal that initiated the change
+        /// @param reason     the operator-supplied suspend reason
         void onInstrumentSuspended(Instrument instrument, Principal by, String reason);
     }
 
     /// Notified after an instrument has been unsuspended.
     @FunctionalInterface
     interface InstrumentUnsuspendedListener {
+        /// Invoked after an instrument has been unsuspended locally.
+        ///
+        /// @param instrument the unsuspended instrument
+        /// @param by         the principal that initiated the change
+        /// @param reason     the operator-supplied unsuspend reason
         void onInstrumentUnsuspended(Instrument instrument, Principal by, String reason);
     }
 }

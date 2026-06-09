@@ -21,6 +21,11 @@ public final class StartupContextImpl implements StartupContext {
     private final Map<String, String> pluginConfigMap;
     private final MergedFixDictionary effectiveDict;
 
+    /// Creates a boot-time startup context for a single plugin's `start` call.
+    ///
+    /// @param basePluginArg      the base plugin this plugin overlays, or null
+    /// @param pluginConfigMapArg the plugin's opaque `config.*` map
+    /// @param effectiveDictArg   the merged effective FIX dictionary
     public StartupContextImpl(
             final @Nullable MdFixFormatPlugin basePluginArg,
             final Map<String, String> pluginConfigMapArg,
