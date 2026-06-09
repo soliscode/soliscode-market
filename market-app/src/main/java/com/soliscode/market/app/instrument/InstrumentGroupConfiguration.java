@@ -1,11 +1,9 @@
 package com.soliscode.market.app.instrument;
 
 import java.time.Duration;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -26,7 +24,6 @@ import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
-import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.app.config.RfqProperties;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
@@ -129,30 +126,34 @@ public class InstrumentGroupConfiguration {
     /// @param groupService      group service (catalog source + change
     ///                          listener target)
     /// @param rfq               RFQ properties (venue defaults)
-    /// @param instrumentsProps  instrument catalog properties (per-instrument overrides)
     /// @return the resolver bean
     @Bean
     public InstrumentEffectiveConfigResolver instrumentEffectiveConfigResolver(
             final InMemoryInstrumentService instrumentService,
             final InMemoryInstrumentGroupService groupService,
-            final RfqProperties rfq,
-            final InstrumentsProperties instrumentsProps) {
+            final RfqProperties rfq) {
 
-        // T-0012 — read per-instrument YAML overrides into the
-        // InstrumentOverrides tier so they win over the group tier.
-        // Today only RFQ_QUOTE_WINDOW is plumbed through YAML
-        // (`market.instruments[].rfq.quote-window`); the other group-able
-        // fields will follow as their consumers migrate (Phase C+ scope).
-        Map<Integer, Duration> rfqWindowsBySymbol =
-                buildPerInstrumentRfqWindows(instrumentsProps);
-
+        // T-0162 — the per-instrument (Tier 1) overrides are sourced from the
+        // live `Instrument.configOverrides()` rather than a static boot-YAML
+        // map. Boot YAML (`market.instruments[].rfq.quote-window`) is seeded
+        // into `configOverrides` by `InstrumentConfiguration.InstrumentBootstrap`,
+        // and runtime changes flow through `UPDATE_INSTRUMENT` — so this lookup
+        // always reflects the current instrument state cross-process.
         InstrumentEffectiveConfigResolver.InstrumentOverridesLookup overrides = id -> {
             return instrumentService.findInstrument(id)
-                    .map(inst -> new InstrumentEffectiveConfigResolver.InstrumentOverrides(
-                            inst.groupId(),
-                            null,
-                            rfqWindowsBySymbol.get(inst.id()),
-                            null, null, null, null))
+                    .map(inst -> {
+                        var o = inst.configOverrides();
+                        return new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                                inst.groupId(),
+                                o.tradingScheduleJson(),
+                                o.rfqQuoteWindow(),
+                                o.rfqDealers(),
+                                o.priceBandJson(),
+                                o.riskLimits(),
+                                o.sessionTypeEligibility(),
+                                o.rfqQuoteWindowType(),
+                                o.rfqMinDealers());
+                    })
                     .orElse(null);
         };
 
@@ -224,24 +225,6 @@ public class InstrumentGroupConfiguration {
             final InMemoryInstrumentGroupService inner,
             final ObjectMapper mapper) {
         return new InstrumentGroupBroadcastTailer(inner, mapper);
-    }
-
-    /// Builds the per-instrument id-keyed map of RFQ quote-window overrides
-    /// declared under `market.instruments[].rfq.quote-window` (T-0012).
-    /// Returns an empty map when no per-instrument override is set.
-    private static Map<Integer, Duration> buildPerInstrumentRfqWindows(
-            final InstrumentsProperties instrumentsProps) {
-        if (instrumentsProps.instruments() == null) {
-            return Map.of();
-        }
-        Map<Integer, Duration> result = new HashMap<>();
-        for (InstrumentsProperties.InstrumentConfig cfg : instrumentsProps.instruments()) {
-            if (cfg == null || cfg.rfq() == null || cfg.rfq().quoteWindow() == null) {
-                continue;
-            }
-            result.put(cfg.id(), cfg.rfq().quoteWindow());
-        }
-        return Map.copyOf(result);
     }
 
     @Nullable

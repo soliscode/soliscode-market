@@ -35,6 +35,12 @@ import org.jspecify.annotations.Nullable;
 ///   field to walk three-tier (instrument → group → venue) overrides.
 /// - `createdAtNanos` — wall-clock nanos when `CREATE_INSTRUMENT` committed.
 /// - `updatedAtNanos` — wall-clock nanos of the most recent mutation.
+/// - `configOverrides` — per-instrument (Tier 1) effective-config overrides
+///   (Feature 033 / T-0162); never null (normalized to
+///   `InstrumentConfigOverrides.NONE`). The `InstrumentEffectiveConfigResolver`
+///   reads these as the highest-precedence tier (instrument → group → venue).
+///   Runtime-mutable through `UPDATE_INSTRUMENT` ([InstrumentUpdate]); the
+///   post-state Instrument carries the updated overrides cross-process.
 ///
 /// @param id               stable instrument identifier
 /// @param symbol           FIX Symbol (tag 55)
@@ -55,6 +61,8 @@ import org.jspecify.annotations.Nullable;
 /// @param groupId          instrument group assignment (Feature 033); non-blank
 /// @param createdAtNanos   wall-clock nanos of creation (0 for YAML seed)
 /// @param updatedAtNanos   wall-clock nanos of the most recent mutation
+/// @param configOverrides  per-instrument (Tier 1) effective-config overrides;
+///                         normalized to `InstrumentConfigOverrides.NONE` when null
 public record Instrument(
         int id,
         String symbol,
@@ -74,10 +82,13 @@ public record Instrument(
         boolean suspended,
         String groupId,
         long createdAtNanos,
-        long updatedAtNanos
+        long updatedAtNanos,
+        InstrumentConfigOverrides configOverrides
 ) {
 
-    /// Compact constructor validating identity and symbol.
+    /// Compact constructor validating identity and symbol and normalizing
+    /// `configOverrides` (a missing value — e.g. from a pre-T-0162 broadcast
+    /// frame deserialized by Jackson — becomes `InstrumentConfigOverrides.NONE`).
     public Instrument {
         if (id <= 0) {
             throw new IllegalArgumentException("instrument id must be positive: " + id);
@@ -97,6 +108,45 @@ public record Instrument(
         if (groupId.isBlank()) {
             throw new IllegalArgumentException("groupId must not be blank");
         }
+        configOverrides = Objects.requireNonNullElse(configOverrides, InstrumentConfigOverrides.NONE);
+    }
+
+    /// Back-compatible constructor without per-instrument config overrides
+    /// (Feature 033 / T-0162). Delegates to the canonical constructor with
+    /// `InstrumentConfigOverrides.NONE`. Existing construction sites that
+    /// pre-date T-0162 bind to this overload unchanged.
+    ///
+    /// @param idArg               stable instrument identifier
+    /// @param symbolArg           FIX Symbol (tag 55)
+    /// @param tickSizeArg         minimum price increment (fixed-point × 10,000)
+    /// @param minPriceArg         minimum allowable price (fixed-point × 10,000); 0 = no minimum
+    /// @param maxPriceArg         maximum allowable price (fixed-point × 10,000); 0 = no maximum
+    /// @param lotSizeArg          minimum order quantity
+    /// @param maxOrderSizeArg     maximum single-order quantity; 0 = no limit
+    /// @param tradingModeArg      ORDER, RFQ, or BOTH
+    /// @param minQtyArg           minimum order quantity
+    /// @param maxQtyArg           maximum order quantity; 0 = no limit
+    /// @param priceBandEnabledArg true if price-band validation is active
+    /// @param priceBandReferenceArg reference type for price-band checks
+    /// @param priceBandWidthBpsArg price band width in basis points
+    /// @param minDisplayQtyArg    minimum iceberg display quantity; 0 = no minimum
+    /// @param haltedArg           true if the instrument is operator-halted
+    /// @param suspendedArg        true if the instrument is operator-suspended
+    /// @param groupIdArg          instrument group assignment (Feature 033); non-blank
+    /// @param createdAtNanosArg   wall-clock nanos of creation (0 for YAML seed)
+    /// @param updatedAtNanosArg   wall-clock nanos of the most recent mutation
+    public Instrument(final int idArg, final String symbolArg, final long tickSizeArg,
+                      final long minPriceArg, final long maxPriceArg, final long lotSizeArg,
+                      final long maxOrderSizeArg, final TradingMode tradingModeArg,
+                      final long minQtyArg, final long maxQtyArg, final boolean priceBandEnabledArg,
+                      final @Nullable String priceBandReferenceArg, final int priceBandWidthBpsArg,
+                      final long minDisplayQtyArg, final boolean haltedArg, final boolean suspendedArg,
+                      final String groupIdArg, final long createdAtNanosArg,
+                      final long updatedAtNanosArg) {
+        this(idArg, symbolArg, tickSizeArg, minPriceArg, maxPriceArg, lotSizeArg, maxOrderSizeArg,
+                tradingModeArg, minQtyArg, maxQtyArg, priceBandEnabledArg, priceBandReferenceArg,
+                priceBandWidthBpsArg, minDisplayQtyArg, haltedArg, suspendedArg, groupIdArg,
+                createdAtNanosArg, updatedAtNanosArg, InstrumentConfigOverrides.NONE);
     }
 
     /// Returns a copy of this instrument with `halted=true` and `updatedAtNanos`
@@ -108,7 +158,7 @@ public record Instrument(
         return new Instrument(id, symbol, tickSize, minPrice, maxPrice, lotSize, maxOrderSize,
                 tradingMode, minQty, maxQty, priceBandEnabled, priceBandReference,
                 priceBandWidthBps, minDisplayQty, true, suspended, groupId,
-                createdAtNanos, timestampNanos);
+                createdAtNanos, timestampNanos, configOverrides);
     }
 
     /// Returns a copy of this instrument with `halted=false` and `updatedAtNanos`
@@ -120,7 +170,7 @@ public record Instrument(
         return new Instrument(id, symbol, tickSize, minPrice, maxPrice, lotSize, maxOrderSize,
                 tradingMode, minQty, maxQty, priceBandEnabled, priceBandReference,
                 priceBandWidthBps, minDisplayQty, false, suspended, groupId,
-                createdAtNanos, timestampNanos);
+                createdAtNanos, timestampNanos, configOverrides);
     }
 
     /// Returns a copy of this instrument with `suspended=true` and `updatedAtNanos`
@@ -132,7 +182,7 @@ public record Instrument(
         return new Instrument(id, symbol, tickSize, minPrice, maxPrice, lotSize, maxOrderSize,
                 tradingMode, minQty, maxQty, priceBandEnabled, priceBandReference,
                 priceBandWidthBps, minDisplayQty, halted, true, groupId,
-                createdAtNanos, timestampNanos);
+                createdAtNanos, timestampNanos, configOverrides);
     }
 
     /// Returns a copy of this instrument with `suspended=false` and `updatedAtNanos`
@@ -144,7 +194,7 @@ public record Instrument(
         return new Instrument(id, symbol, tickSize, minPrice, maxPrice, lotSize, maxOrderSize,
                 tradingMode, minQty, maxQty, priceBandEnabled, priceBandReference,
                 priceBandWidthBps, minDisplayQty, halted, false, groupId,
-                createdAtNanos, timestampNanos);
+                createdAtNanos, timestampNanos, configOverrides);
     }
 
     /// Returns a copy of this instrument assigned to the given group with
@@ -162,6 +212,23 @@ public record Instrument(
         return new Instrument(id, symbol, tickSize, minPrice, maxPrice, lotSize, maxOrderSize,
                 tradingMode, minQty, maxQty, priceBandEnabled, priceBandReference,
                 priceBandWidthBps, minDisplayQty, halted, suspended, newGroupId,
-                createdAtNanos, timestampNanos);
+                createdAtNanos, timestampNanos, configOverrides);
+    }
+
+    /// Returns a copy of this instrument with the given per-instrument
+    /// (Tier 1) effective-config overrides and `updatedAtNanos` set to the
+    /// given timestamp (Feature 033 / T-0162).
+    ///
+    /// @param newOverrides   the new per-instrument overrides (non-null;
+    ///                       use `InstrumentConfigOverrides.NONE` to clear all)
+    /// @param timestampNanos wall-clock nanos of the override change
+    /// @return copy carrying the new overrides
+    public Instrument withConfigOverrides(final InstrumentConfigOverrides newOverrides,
+                                          final long timestampNanos) {
+        Objects.requireNonNull(newOverrides, "configOverrides");
+        return new Instrument(id, symbol, tickSize, minPrice, maxPrice, lotSize, maxOrderSize,
+                tradingMode, minQty, maxQty, priceBandEnabled, priceBandReference,
+                priceBandWidthBps, minDisplayQty, halted, suspended, groupId,
+                createdAtNanos, timestampNanos, newOverrides);
     }
 }

@@ -11,7 +11,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.FieldOverride;
 import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentConfigOverrides;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.InstrumentUpdate;
 import com.soliscode.market.api.NewInstrumentRequest;
@@ -371,6 +373,10 @@ public class InMemoryInstrumentService implements InstrumentService {
         if (update.lotSize() != null && update.lotSize() <= 0) {
             return new IllegalArgumentException("lotSize must be positive: " + update.lotSize());
         }
+        Integer minDealers = update.rfqMinDealers().value();
+        if (update.rfqMinDealers().isSet() && minDealers != null && minDealers <= 0) {
+            return new IllegalArgumentException("rfqMinDealers must be positive: " + minDealers);
+        }
         return null;
     }
 
@@ -474,12 +480,34 @@ public class InMemoryInstrumentService implements InstrumentService {
         String groupId = update.groupId() != null
                 ? update.groupId() : existing.groupId();
 
+        InstrumentConfigOverrides ex = existing.configOverrides();
+        InstrumentConfigOverrides overrides = new InstrumentConfigOverrides(
+                pick(update.tradingScheduleJson(), ex.tradingScheduleJson()),
+                pick(update.rfqQuoteWindow(), ex.rfqQuoteWindow()),
+                pick(update.rfqDealers(), ex.rfqDealers()),
+                pick(update.priceBandJson(), ex.priceBandJson()),
+                pick(update.riskLimits(), ex.riskLimits()),
+                pick(update.sessionTypeEligibility(), ex.sessionTypeEligibility()),
+                pick(update.rfqQuoteWindowType(), ex.rfqQuoteWindowType()),
+                pick(update.rfqMinDealers(), ex.rfqMinDealers()));
+
         return new Instrument(
                 existing.id(), existing.symbol(),
                 tickSize, minPrice, maxPrice, lotSize, maxOrderSize, mode,
                 minQty, maxQty, bandEnabled, bandRef, bandWidthBps, minDisplayQty,
                 existing.halted(), existing.suspended(), groupId,
-                existing.createdAtNanos(), nowNanos);
+                existing.createdAtNanos(), nowNanos, overrides);
+    }
+
+    /// Resolves one three-state [FieldOverride] against the existing value:
+    /// `KEEP` keeps `existing`, `CLEAR` drops to `null`, `SET` takes the new
+    /// value. Mirrors the per-group `InMemoryInstrumentGroupService.pick`.
+    private static <T> @Nullable T pick(final FieldOverride<T> upd, final @Nullable T existing) {
+        return switch (upd.state()) {
+            case KEEP  -> existing;
+            case CLEAR -> null;
+            case SET   -> upd.value();
+        };
     }
 
     // ------------------------------------------------------------------

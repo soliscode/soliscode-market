@@ -74,6 +74,8 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
     /// @param priceBandJson         instrument-level price-band override
     /// @param riskLimits            instrument-level risk-limit override
     /// @param sessionTypeEligibility instrument-level eligibility override
+    /// @param rfqQuoteWindowType    instrument-level RFQ window-type override (T-0162)
+    /// @param rfqMinDealers         instrument-level MIN_DEALER threshold override (T-0162)
     public record InstrumentOverrides(
             String groupId,
             @Nullable String tradingScheduleJson,
@@ -81,8 +83,33 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
             @Nullable Set<String> rfqDealers,
             @Nullable String priceBandJson,
             @Nullable RiskLimitsConfig riskLimits,
-            @Nullable Set<TradingMode> sessionTypeEligibility
-    ) {}
+            @Nullable Set<TradingMode> sessionTypeEligibility,
+            @Nullable RfqWindowType rfqQuoteWindowType,
+            @Nullable Integer rfqMinDealers
+    ) {
+
+        /// Back-compatible constructor without the T-0162 RFQ window-type /
+        /// min-dealers instrument-tier overrides (they default to `null` —
+        /// resolution falls through to group → venue for those fields).
+        ///
+        /// @param groupIdArg               the assigned group id
+        /// @param tradingScheduleJsonArg   schedule override
+        /// @param rfqQuoteWindowArg        RFQ window override
+        /// @param rfqDealersArg            RFQ dealer override
+        /// @param priceBandJsonArg         price-band override
+        /// @param riskLimitsArg            risk-limit override
+        /// @param sessionTypeEligibilityArg eligibility override
+        public InstrumentOverrides(final String groupIdArg,
+                                   final @Nullable String tradingScheduleJsonArg,
+                                   final @Nullable Duration rfqQuoteWindowArg,
+                                   final @Nullable Set<String> rfqDealersArg,
+                                   final @Nullable String priceBandJsonArg,
+                                   final @Nullable RiskLimitsConfig riskLimitsArg,
+                                   final @Nullable Set<TradingMode> sessionTypeEligibilityArg) {
+            this(groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
+                    priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, null, null);
+        }
+    }
 
     /// Venue-default lookup. The resolver consults this for tier-3 values.
     /// Implementations typically delegate to `SystemConfigService` and/or
@@ -254,15 +281,16 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 group != null ? group.sessionTypeEligibility() : null,
                 venueDefaults.sessionTypeEligibility(),
                 GroupableField.SESSION_TYPE_ELIGIBILITY, tier);
-        // T-0161: RFQ window-type + min-dealers. Per-instrument (tier 1) is
-        // not sourced yet (tracked in T-0162); resolution is group → venue.
+        // RFQ window-type + min-dealers. Per-instrument (tier 1) sourced from
+        // the instrument's overrides (T-0162); resolution is instrument →
+        // group → venue, consistent with the other group-able fields.
         RfqWindowType windowType = pickNonNull(
-                null,
+                overrides != null ? overrides.rfqQuoteWindowType() : null,
                 group != null ? group.rfqQuoteWindowType() : null,
                 venueDefaults.rfqQuoteWindowType(),
                 GroupableField.RFQ_QUOTE_WINDOW_TYPE, tier);
         Integer minDealers = pickNonNull(
-                null,
+                overrides != null ? overrides.rfqMinDealers() : null,
                 group != null ? group.rfqMinDealers() : null,
                 venueDefaults.rfqMinDealers(),
                 GroupableField.RFQ_MIN_DEALERS, tier);
@@ -309,6 +337,10 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 oldEc.riskLimits(), newEc.riskLimits(), source);
         fireIfChanged(instrumentId, GroupableField.SESSION_TYPE_ELIGIBILITY,
                 oldEc.sessionTypeEligibility(), newEc.sessionTypeEligibility(), source);
+        fireIfChanged(instrumentId, GroupableField.RFQ_QUOTE_WINDOW_TYPE,
+                oldEc.rfqQuoteWindowType(), newEc.rfqQuoteWindowType(), source);
+        fireIfChanged(instrumentId, GroupableField.RFQ_MIN_DEALERS,
+                oldEc.rfqMinDealers(), newEc.rfqMinDealers(), source);
     }
 
     private void fireIfChanged(final int instrumentId, final GroupableField<?> field,

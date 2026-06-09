@@ -1,0 +1,63 @@
+package com.soliscode.market.api;
+
+import java.time.Duration;
+import java.util.Set;
+
+import org.jspecify.annotations.Nullable;
+
+/// Per-instrument (Tier 1) effective-config overrides carried on the
+/// [Instrument] entity (Feature 033 / T-0162).
+///
+/// Each field mirrors a group-able field on [InstrumentGroup] / the
+/// venue tier. A non-null value here is the instrument-level override that
+/// wins over the assigned group and the venue default in
+/// `InstrumentEffectiveConfigResolver`; `null` means "no instrument-level
+/// override — fall through to the group → venue tiers."
+///
+/// These overrides are runtime-mutable through `UPDATE_INSTRUMENT`
+/// ([InstrumentUpdate]): the post-state `Instrument` (carrying the updated
+/// overrides) is broadcast as the command's `ENTITY_JSON` payload, so the
+/// change propagates cross-process and triggers
+/// `resolver.rebuildForInstrument(...)` on every node.
+///
+/// @param tradingScheduleJson    instrument-level trading-schedule override
+/// @param rfqQuoteWindow         instrument-level RFQ quote-window override
+/// @param rfqDealers             instrument-level RFQ dealer allow-list override
+/// @param priceBandJson          instrument-level price-band override
+/// @param riskLimits             instrument-level risk-limit override
+/// @param sessionTypeEligibility instrument-level session-type eligibility override
+/// @param rfqQuoteWindowType     instrument-level RFQ window-type override (T-0161 field set)
+/// @param rfqMinDealers          instrument-level MIN_DEALER threshold override (T-0161 field set)
+public record InstrumentConfigOverrides(
+        @Nullable String tradingScheduleJson,
+        @Nullable Duration rfqQuoteWindow,
+        @Nullable Set<String> rfqDealers,
+        @Nullable String priceBandJson,
+        @Nullable RiskLimitsConfig riskLimits,
+        @Nullable Set<TradingMode> sessionTypeEligibility,
+        @Nullable RfqWindowType rfqQuoteWindowType,
+        @Nullable Integer rfqMinDealers
+) {
+
+    /// The empty override set — every field `null` (no instrument-level
+    /// override). The canonical "no overrides" value used for instruments
+    /// created without per-instrument config and for back-compatible
+    /// construction / deserialization.
+    public static final InstrumentConfigOverrides NONE =
+            new InstrumentConfigOverrides(null, null, null, null, null, null, null, null);
+
+    /// Returns true if every field is `null` — i.e. there is no
+    /// instrument-level override at any group-able field.
+    ///
+    /// @return `true` when this carries no overrides
+    public boolean isEmpty() {
+        return tradingScheduleJson == null
+                && rfqQuoteWindow == null
+                && rfqDealers == null
+                && priceBandJson == null
+                && riskLimits == null
+                && sessionTypeEligibility == null
+                && rfqQuoteWindowType == null
+                && rfqMinDealers == null;
+    }
+}

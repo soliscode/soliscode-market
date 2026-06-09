@@ -14,7 +14,6 @@ import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
-import com.soliscode.market.app.config.InstrumentsProperties;
 import com.soliscode.market.app.config.RfqProperties;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
@@ -101,8 +100,7 @@ class InstrumentGroupConfigurationTest {
         InstrumentGroupsProperties props = propsWithGroups();
         InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc, props);
         InstrumentEffectiveConfigResolver resolver =
-                cfg.instrumentEffectiveConfigResolver(
-                        instSvc, groupSvc, disabledRfq(), new InstrumentsProperties(null));
+                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq());
 
         Duration window = resolver.effectiveValue(1, GroupableField.RFQ_QUOTE_WINDOW);
         assertThat(window).isNotNull();
@@ -119,8 +117,7 @@ class InstrumentGroupConfigurationTest {
                         null, null, null, null));
         InMemoryInstrumentGroupService groupSvc = cfg.inMemoryInstrumentGroupService(instSvc, props);
         InstrumentEffectiveConfigResolver resolver =
-                cfg.instrumentEffectiveConfigResolver(
-                        instSvc, groupSvc, disabledRfq(), new InstrumentsProperties(null));
+                cfg.instrumentEffectiveConfigResolver(instSvc, groupSvc, disabledRfq());
 
         Instrument inst = new Instrument(
                 1, "AAPL", 100L, 0L, 0L, 1L, 0L, TradingMode.ORDER,

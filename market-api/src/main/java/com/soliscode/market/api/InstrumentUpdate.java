@@ -1,13 +1,25 @@
 package com.soliscode.market.api;
 
+import java.time.Duration;
+import java.util.Set;
+
 import org.jspecify.annotations.Nullable;
 
 /// Partial-update DTO for `InstrumentService.updateInstrument(id, InstrumentUpdate, ...)`.
 ///
-/// Every field is nullable; null means "leave unchanged." Halt and suspend
-/// state are mutated through dedicated `haltInstrument` / `resumeInstrument`
-/// / `suspendInstrument` / `unsuspendInstrument` commands — those are
-/// audit-trail-distinct operations that must not be bundled into this DTO.
+/// The static instrument-config fields (`tickSize`, prices, `tradingMode`,
+/// `groupId`, …) are plain nullable — null means "leave unchanged." Halt and
+/// suspend state are mutated through dedicated `haltInstrument` /
+/// `resumeInstrument` / `suspendInstrument` / `unsuspendInstrument` commands —
+/// those are audit-trail-distinct operations that must not be bundled into
+/// this DTO.
+///
+/// The per-instrument (Tier 1) effective-config override fields (Feature 033 /
+/// T-0162) use the three-state [FieldOverride] wrapper:
+/// - `FieldOverride.keep()` → override unchanged
+/// - `FieldOverride.clear()` → drop the instrument-level override (fall through
+///   to the group → venue tiers in `InstrumentEffectiveConfigResolver`)
+/// - `FieldOverride.set(value)` → set the instrument-level override to `value`
 ///
 /// @param tickSize           new tick size (fixed-point × 10,000); null = unchanged
 /// @param minPrice           new minimum price; null = unchanged
@@ -22,6 +34,14 @@ import org.jspecify.annotations.Nullable;
 /// @param priceBandWidthBps  new price-band width in bps; null = unchanged
 /// @param minDisplayQty      new minimum display quantity; null = unchanged
 /// @param groupId            new group assignment (Feature 033); null = unchanged
+/// @param tradingScheduleJson    three-state instrument-level schedule override
+/// @param rfqQuoteWindow         three-state instrument-level RFQ quote-window override
+/// @param rfqDealers             three-state instrument-level RFQ dealer allow-list override
+/// @param priceBandJson          three-state instrument-level price-band override
+/// @param riskLimits             three-state instrument-level risk-limit override
+/// @param sessionTypeEligibility three-state instrument-level session-type eligibility override
+/// @param rfqQuoteWindowType     three-state instrument-level RFQ window-type override
+/// @param rfqMinDealers          three-state instrument-level MIN_DEALER threshold override
 public record InstrumentUpdate(
         @Nullable Long tickSize,
         @Nullable Long minPrice,
@@ -35,15 +55,66 @@ public record InstrumentUpdate(
         @Nullable String priceBandReference,
         @Nullable Integer priceBandWidthBps,
         @Nullable Long minDisplayQty,
-        @Nullable String groupId
+        @Nullable String groupId,
+        FieldOverride<String> tradingScheduleJson,
+        FieldOverride<Duration> rfqQuoteWindow,
+        FieldOverride<Set<String>> rfqDealers,
+        FieldOverride<String> priceBandJson,
+        FieldOverride<RiskLimitsConfig> riskLimits,
+        FieldOverride<Set<TradingMode>> sessionTypeEligibility,
+        FieldOverride<RfqWindowType> rfqQuoteWindowType,
+        FieldOverride<Integer> rfqMinDealers
 ) {
 
-    /// Returns true if every field is null — i.e. the update is a no-op.
+    /// Back-compatible constructor without the Feature 033 / T-0162
+    /// per-instrument override fields (they default to `keep()`). Existing
+    /// callers that only mutate the static instrument-config fields bind to
+    /// this overload unchanged.
+    ///
+    /// @param tickSizeArg           new tick size; null = unchanged
+    /// @param minPriceArg           new minimum price; null = unchanged
+    /// @param maxPriceArg           new maximum price; null = unchanged
+    /// @param lotSizeArg            new lot size; null = unchanged
+    /// @param maxOrderSizeArg       new maximum order size; null = unchanged
+    /// @param tradingModeArg        new trading mode; null = unchanged
+    /// @param minQtyArg             new minimum quantity; null = unchanged
+    /// @param maxQtyArg             new maximum quantity; null = unchanged
+    /// @param priceBandEnabledArg   new price-band flag; null = unchanged
+    /// @param priceBandReferenceArg new price-band reference; null = unchanged
+    /// @param priceBandWidthBpsArg  new price-band width in bps; null = unchanged
+    /// @param minDisplayQtyArg      new minimum display quantity; null = unchanged
+    /// @param groupIdArg            new group assignment; null = unchanged
+    public InstrumentUpdate(final @Nullable Long tickSizeArg, final @Nullable Long minPriceArg,
+                            final @Nullable Long maxPriceArg, final @Nullable Long lotSizeArg,
+                            final @Nullable Long maxOrderSizeArg, final @Nullable TradingMode tradingModeArg,
+                            final @Nullable Long minQtyArg, final @Nullable Long maxQtyArg,
+                            final @Nullable Boolean priceBandEnabledArg,
+                            final @Nullable String priceBandReferenceArg,
+                            final @Nullable Integer priceBandWidthBpsArg,
+                            final @Nullable Long minDisplayQtyArg, final @Nullable String groupIdArg) {
+        this(tickSizeArg, minPriceArg, maxPriceArg, lotSizeArg, maxOrderSizeArg, tradingModeArg,
+                minQtyArg, maxQtyArg, priceBandEnabledArg, priceBandReferenceArg, priceBandWidthBpsArg,
+                minDisplayQtyArg, groupIdArg,
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep(), FieldOverride.keep());
+    }
+
+    /// Returns true if every field is unchanged — i.e. the update is a no-op.
+    ///
+    /// @return `true` when no static field and no override field would change
     public boolean isEmpty() {
         return tickSize == null && minPrice == null && maxPrice == null
                 && lotSize == null && maxOrderSize == null && tradingMode == null
                 && minQty == null && maxQty == null && priceBandEnabled == null
                 && priceBandReference == null && priceBandWidthBps == null
-                && minDisplayQty == null && groupId == null;
+                && minDisplayQty == null && groupId == null
+                && tradingScheduleJson.isKeep()
+                && rfqQuoteWindow.isKeep()
+                && rfqDealers.isKeep()
+                && priceBandJson.isKeep()
+                && riskLimits.isKeep()
+                && sessionTypeEligibility.isKeep()
+                && rfqQuoteWindowType.isKeep()
+                && rfqMinDealers.isKeep();
     }
 }

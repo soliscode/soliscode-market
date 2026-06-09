@@ -95,6 +95,67 @@ class InstrumentEffectiveConfigResolverTest {
     }
 
     @Test
+    void resolve_instrumentWindowTypeAndMinDealers_winOverGroupAndVenue() {
+        // Group tier: MIN_DEALER with threshold 3.
+        groupService.createGroup(new NewGroupRequest(
+                "MD", "MD", null, null, null, null, null, null,
+                RfqWindowType.MIN_DEALER, 3),
+                OPERATOR, "create");
+        // Instrument tier (T-0162): MIN_DEALER threshold 2 — must win over the
+        // group's 3 and the venue's TIMER/1.
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "MD", null, null, null, null, null, null,
+                RfqWindowType.MIN_DEALER, 2));
+
+        InstrumentEffectiveConfig ec = resolver.effective(1);
+        assertThat(ec.rfqQuoteWindowType()).isEqualTo(RfqWindowType.MIN_DEALER);
+        assertThat(ec.rfqMinDealers()).isEqualTo(2);
+        assertThat(ec.sourceTier().get(GroupableField.RFQ_QUOTE_WINDOW_TYPE))
+                .isEqualTo(ResolutionTier.INSTRUMENT);
+        assertThat(ec.sourceTier().get(GroupableField.RFQ_MIN_DEALERS))
+                .isEqualTo(ResolutionTier.INSTRUMENT);
+    }
+
+    @Test
+    void resolve_instrumentMinDealersOnly_windowTypeStillFallsToGroup() {
+        // Group sets the window-type; the instrument overrides only min-dealers.
+        groupService.createGroup(new NewGroupRequest(
+                "MD", "MD", null, null, null, null, null, null,
+                RfqWindowType.MIN_DEALER, 5),
+                OPERATOR, "create");
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "MD", null, null, null, null, null, null,
+                null, 2));
+
+        InstrumentEffectiveConfig ec = resolver.effective(1);
+        assertThat(ec.rfqMinDealers()).isEqualTo(2);
+        assertThat(ec.sourceTier().get(GroupableField.RFQ_MIN_DEALERS))
+                .isEqualTo(ResolutionTier.INSTRUMENT);
+        // window-type has no instrument override → falls to the group tier
+        assertThat(ec.rfqQuoteWindowType()).isEqualTo(RfqWindowType.MIN_DEALER);
+        assertThat(ec.sourceTier().get(GroupableField.RFQ_QUOTE_WINDOW_TYPE))
+                .isEqualTo(ResolutionTier.GROUP);
+    }
+
+    @Test
+    void rebuildForInstrument_firesForChangedWindowTypeAndMinDealers() {
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "DEFAULT", null, null, null, null, null, null));
+        resolver.effective(1); // warm cache
+
+        List<GroupableField<?>> fired = new ArrayList<>();
+        resolver.onEffectiveConfigChanged((id, field, oldV, newV, source) -> fired.add(field));
+
+        overridesA.set(new InstrumentEffectiveConfigResolver.InstrumentOverrides(
+                "DEFAULT", null, null, null, null, null, null,
+                RfqWindowType.MIN_DEALER, 4));
+        resolver.rebuildForInstrument(1, ChangeSource.REST);
+
+        assertThat(fired).containsExactlyInAnyOrder(
+                GroupableField.RFQ_QUOTE_WINDOW_TYPE, GroupableField.RFQ_MIN_DEALERS);
+    }
+
+    @Test
     void resolve_instrumentAndGroupOverride_returnsInstrumentValue() {
         groupService.createGroup(new NewGroupRequest(
                 "US_LC", "US LC", null, Duration.ofSeconds(30), null, null, null, null),
