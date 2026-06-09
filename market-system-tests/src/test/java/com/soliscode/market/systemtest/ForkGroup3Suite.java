@@ -50,6 +50,7 @@ import org.junit.platform.suite.api.Suite;
         OrderCancelReplaceSystemTest.class,
         OrderCancelSystemTest.class,
         PartialMatchSystemTest.class,
+        PerInstrumentRfqWindowSystemTest.class,
         PersistenceRestartSystemTest.class,
         PreTradeCheckSystemTest.class,
         PreTradeRiskLimitSystemTest.class,
