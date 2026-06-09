@@ -117,12 +117,24 @@ market:
       lot-size: 1
       shard: 0
       trading-mode: BOTH
+      # T-0161: MSFT is assigned to a no-override instrument group so
+      # RfqMinDealerWindowSystemTest can switch its RFQ window-type to
+      # MIN_DEALER at runtime via the Feature 033 group admin path, retiring
+      # the boot-time topology-a-min-dealer profile. With no group override the
+      # instrument resolves the venue default (TIMER) — transparent.
+      group-id: MDGRP
       rfq:
         dealers:
           - CLIENT2
           - CLIENT3
           - ARTIOCLIENT2
           - ARTIOCLIENT3
+
+  # T-0161: no-override instrument group for the runtime MIN_DEALER test.
+  instrument-groups:
+    groups:
+      - group-id: MDGRP
+        name: "Min-Dealer Test Group"
 
   # -----------------------------------------------------------------------
   # Firm-nested session model (replaces the old flat market.sessions.list)

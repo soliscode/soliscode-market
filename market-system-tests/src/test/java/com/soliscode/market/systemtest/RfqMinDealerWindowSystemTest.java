@@ -1,11 +1,21 @@
 package com.soliscode.market.systemtest;
 
 import java.time.Duration;
+import java.util.Set;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
-import com.soliscode.market.test.MinDealerTopologyASystemTest;
+import com.soliscode.market.api.FieldOverride;
+import com.soliscode.market.api.GroupUpdate;
+import com.soliscode.market.api.InstrumentGroupService;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqWindowType;
+import com.soliscode.market.test.TopologyASystemTest;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
@@ -17,16 +27,56 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// AC-RFQ-12: Min-dealer quote-window (W-2).
 ///
-/// T-0131 / T-0136 — fully Artio-native.
-class RfqMinDealerWindowSystemTest extends MinDealerTopologyASystemTest {
+/// T-0161 (Feature 039): migrated off the boot-time `topology-a-min-dealer`
+/// profile. Runs against the shared `topology-a` context, where MSFT is
+/// assigned to the no-override `MDGRP` instrument group. `@BeforeEach`
+/// switches that group to `MIN_DEALER` (min-dealers=2) with a 10s outer-bound
+/// window **at runtime** via the Feature 033 instrument-group admin path
+/// (`InstrumentGroupService.updateGroup`); `@AfterEach` reverts the group to
+/// the venue default (TIMER). The resolver rebuilds MSFT on the group change,
+/// and the per-instrument window strategy then closes MSFT's window on the
+/// 2nd tradeable quote, well before the 10s timer.
+@Tag("system")
+class RfqMinDealerWindowSystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final Duration LONG_TIMEOUT = Duration.ofSeconds(10);
+    private static final String GROUP = "MDGRP";
+    private static final Principal ADMIN =
+            new Principal("rest-admin", Set.of("VENUE_OPERATOR"), "test:min-dealer");
+
+    /// Switches MSFT's group to MIN_DEALER=2 with a 10s outer window so the
+    /// early close (on the 2nd quote) is distinguishable from the timer.
+    @BeforeEach
+    void enableMinDealer(final @Autowired InstrumentGroupService groupService) throws Exception {
+        groupService.updateGroup(GROUP, new GroupUpdate(
+                null, FieldOverride.keep(),
+                FieldOverride.set(Duration.ofSeconds(10)),
+                FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.set(RfqWindowType.MIN_DEALER),
+                FieldOverride.set(2)),
+                ADMIN, "enable MIN_DEALER for min-dealer test").get();
+    }
+
+    /// Reverts MSFT's group to the venue default (TIMER) so sibling tests in
+    /// the shared context are unaffected.
+    @AfterEach
+    void revertGroup(final @Autowired InstrumentGroupService groupService) throws Exception {
+        groupService.updateGroup(GROUP, new GroupUpdate(
+                null, FieldOverride.keep(),
+                FieldOverride.clear(),
+                FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.keep(), FieldOverride.keep(),
+                FieldOverride.clear(),
+                FieldOverride.clear()),
+                ADMIN, "revert MIN_DEALER after min-dealer test").get();
+    }
 
     @Test
     void rfq_minDealerWindowStrategy_picksBestSubset() throws Exception {
-        ArtioFixTestClient dealer1 = additionalArtioOrderEntryClient("ARTIOMINCLIENT2");
-        ArtioFixTestClient dealer2 = additionalArtioOrderEntryClient("ARTIOMINCLIENT3");
+        ArtioFixTestClient dealer1 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
+        ArtioFixTestClient dealer2 = additionalArtioOrderEntryClient("ARTIOCLIENT3");
         artioOrderEntryClient.clearCaptured();
 
         String quoteReqId = uniqueId();
