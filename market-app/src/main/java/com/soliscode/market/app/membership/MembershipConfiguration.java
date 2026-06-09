@@ -122,6 +122,8 @@ public class MembershipConfiguration {
     ///
     /// @param overlay         the in-memory overlay to seed
     /// @param sessionRegistry the session-layer registry to keep in sync
+    /// @param marketAcceptor  acceptor used to force-logout active sessions on
+    ///                        removal; null in relay processes
     /// @param firms           firm catalog properties (source of `market.firms[]`)
     /// @param sessions        session policy properties (acceptor CompID)
     /// @return the bootstrap runner

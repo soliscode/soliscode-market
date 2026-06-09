@@ -24,7 +24,7 @@ import uk.co.real_logic.artio.util.AsciiBuffer;
 /// Decodes `35=V MarketDataRequest` via Artio's
 /// [OtfParser] and dispatches the decoded subscribe / unsubscribe through
 /// the injected [MdRequestReceiver]. The OTF walk is the ADR 032 contract
-/// (see [com.soliscode.market.app.config.ArtioPluginInboundOtfTest]) — no
+/// (see the `ArtioPluginInboundOtfTest`) — no
 /// per-message codegen needed.
 ///
 /// **Allocation note.** A single shared [OtfParser] +

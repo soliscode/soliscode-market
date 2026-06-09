@@ -13,12 +13,17 @@ public record SecretsSpec(
     Source source,
     String path
 ) {
+    /// Where the orchestrator's runtime secrets live.
     public enum Source {
+        /// Secrets in `0400`-permissioned files (the v1 source).
         FILE,
+        /// Secrets in a hardware security module via PKCS#11.
         HSM,
+        /// Secrets in an OpenBao store.
         OPENBAO
     }
 
+    /// Validates that the source and path are present.
     public SecretsSpec {
         if (source == null) {
             throw new IllegalArgumentException("SecretsSpec.source is required");

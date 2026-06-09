@@ -42,6 +42,11 @@ public final class FailoverPolicy implements AutoCloseable {
     private final AtomicInteger failoverSuccesses = new AtomicInteger(0);
     private final AtomicInteger failoverFailures = new AtomicInteger(0);
 
+    /// Creates a failover policy over the shard registry, lease observer, and handler.
+    ///
+    /// @param registryArg the registry of shards to watch
+    /// @param observerArg the lease observer that signals lease loss
+    /// @param handlerArg the handler that performs a shard failover
     public FailoverPolicy(final FailoverRegistry registryArg,
                             final LeaseObserver observerArg,
                             final ShardFailoverHandler handlerArg) {
@@ -67,8 +72,18 @@ public final class FailoverPolicy implements AutoCloseable {
     }
 
     /// Total number of lease-loss events observed since start.
+    ///
+    /// @return the number of failover invocations since start
     public int failoverInvocations() { return failoverInvocations.get(); }
+
+    /// Total number of failovers that completed successfully.
+    ///
+    /// @return the number of successful failovers since start
     public int failoverSuccesses() { return failoverSuccesses.get(); }
+
+    /// Total number of failovers that failed.
+    ///
+    /// @return the number of failed failovers since start
     public int failoverFailures() { return failoverFailures.get(); }
 
     @Override

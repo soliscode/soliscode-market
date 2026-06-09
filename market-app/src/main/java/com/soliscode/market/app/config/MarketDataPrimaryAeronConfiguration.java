@@ -42,6 +42,9 @@ public class MarketDataPrimaryAeronConfiguration {
     public MarketDataPrimaryAeronConfiguration() {}
 
     /// Connects to the Aeron MediaDriver.
+    ///
+    /// @param marketData market-data properties (Aeron relay settings)
+    /// @return the connected Aeron client
     @Bean(destroyMethod = "close")
     public Aeron aeronClient(final MarketDataProperties marketData) {
         MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
@@ -57,6 +60,10 @@ public class MarketDataPrimaryAeronConfiguration {
     }
 
     /// Opens an `ExclusivePublication` on the Aeron channel.
+    ///
+    /// @param aeronClient the connected Aeron client
+    /// @param marketData  market-data properties (Aeron relay settings)
+    /// @return the primary relay channel
     @Bean(destroyMethod = "close")
     public RelayChannel relayChannel(final Aeron aeronClient, final MarketDataProperties marketData) {
         MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
@@ -65,6 +72,9 @@ public class MarketDataPrimaryAeronConfiguration {
     }
 
     /// Primary-process market-data lease holder.
+    ///
+    /// @param leaseManager the market-data lease manager
+    /// @return the market-data lease holder
     @Bean
     public MarketDataLeaseHolder marketDataLeaseHolder(
             final @Qualifier("marketDataLeaseManager") LeaseManager leaseManager) {
@@ -72,6 +82,10 @@ public class MarketDataPrimaryAeronConfiguration {
     }
 
     /// Creates the primary's local `DepthCacheStore`.
+    ///
+    /// @param marketData       market-data properties (depth, field groups)
+    /// @param instrumentsProps instrument definitions to register
+    /// @return the seeded depth cache store
     @Bean
     public DepthCacheStore depthCacheStore(
             final MarketDataProperties marketData,
@@ -91,12 +105,21 @@ public class MarketDataPrimaryAeronConfiguration {
     }
 
     /// `RelayPublisher` wrapping the Aeron relay channel.
+    ///
+    /// @param channel the relay channel to publish on
+    /// @return the relay publisher
     @Bean
     public RelayPublisher relayPublisher(final RelayChannel channel) {
         return new RelayPublisher(channel);
     }
 
     /// T-0110 `MatchingEventBroker` for the Aeron-backed primary md-process.
+    ///
+    /// @param depthCacheStore the depth cache the updater writes to
+    /// @param relayPublisher  publisher fanning events to the relay channel
+    /// @param leaseHolder     lease holder gating relay publication
+    /// @param marketData      market-data properties (depth, delta sizing)
+    /// @return the configured matching event broker
     @Bean
     public MatchingEventBroker matchingEventBroker(
             final DepthCacheStore depthCacheStore,
@@ -121,6 +144,12 @@ public class MarketDataPrimaryAeronConfiguration {
     ///
     /// T-0139 lineage: `destroyMethod = "stop"` so the daemon poll loop
     /// terminates when the context closes.
+    ///
+    /// @param mdEventChannel      the matching-layer MD event channel to drain
+    /// @param matchingEventBroker the broker each event is fanned to
+    /// @param bookChangedPool     pool to which book-changed buffers are released
+    /// @param bookDeltaPool       pool to which book-delta buffers are released, or null
+    /// @return the configured MD event pump
     @Bean(destroyMethod = "stop")
     public MdEventPump mdEventPump(
             final MdEventChannel mdEventChannel,
@@ -155,6 +184,10 @@ public class MarketDataPrimaryAeronConfiguration {
     }
 
     /// Aeron Archive recorder bean (returns null when archive not configured).
+    ///
+    /// @param aeronClient the connected Aeron client
+    /// @param marketData  market-data properties (archive settings)
+    /// @return the archive recorder, or null when archive is not configured
     @Bean
     @Nullable
     public AeronArchiveRecorder archiveRecorder(final Aeron aeronClient,

@@ -12,7 +12,7 @@ import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
 /// on a single thread without coordination. The affinity hash is
 /// `targetCompId().hashCode()` modulo pool size.
 ///
-/// Parallels the legacy QFJ-backed [MdFixWriterPool]; the two pools
+/// Parallels the legacy QFJ-backed `MdFixWriterPool`; the two pools
 /// coexist on the T-0121 branch until Step 5 retires the QFJ side. Both
 /// implement [FrameSlotWriterPool] so [MdFixEventDispatcher] is
 /// transport-agnostic.

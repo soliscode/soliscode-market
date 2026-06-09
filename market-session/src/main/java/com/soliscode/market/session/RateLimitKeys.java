@@ -88,41 +88,57 @@ public final class RateLimitKeys {
                 Mutability.LIVE, TakesEffect.IMMEDIATE, nonNegativeDouble(WARNING_THRESHOLD_NAME));
     }
 
+    /// Returns the per-session token-bucket capacity config key.
+    ///
     /// @return the per-session capacity key
     public ConfigKey<Integer> sessionCapacity() {
         return sessionCapacity;
     }
 
+    /// Returns the per-session token-bucket refill-rate config key.
+    ///
     /// @return the per-session refill-rate key
     public ConfigKey<Integer> sessionRefillPerSecond() {
         return sessionRefillPerSecond;
     }
 
+    /// Returns the per-firm token-bucket capacity config key.
+    ///
     /// @return the per-firm capacity key
     public ConfigKey<Integer> firmCapacity() {
         return firmCapacity;
     }
 
+    /// Returns the per-firm token-bucket refill-rate config key.
+    ///
     /// @return the per-firm refill-rate key
     public ConfigKey<Integer> firmRefillPerSecond() {
         return firmRefillPerSecond;
     }
 
+    /// Returns the order-to-trade-ratio breach-threshold config key.
+    ///
     /// @return the OTR breach-threshold key
     public ConfigKey<Double> otrMaxRatio() {
         return otrMaxRatio;
     }
 
+    /// Returns the order-to-trade-ratio breach-action config key.
+    ///
     /// @return the OTR breach-action key
     public ConfigKey<RateLimitChecker.OtrAction> otrAction() {
         return otrAction;
     }
 
+    /// Returns the warning-threshold (percent of capacity) config key.
+    ///
     /// @return the warning-threshold key
     public ConfigKey<Double> warningThresholdPct() {
         return warningThresholdPct;
     }
 
+    /// Returns all rate-limit config keys for catalog registration.
+    ///
     /// @return all keys, in a stable order, for catalog registration
     public List<ConfigKey<?>> all() {
         return List.of(sessionCapacity, sessionRefillPerSecond,

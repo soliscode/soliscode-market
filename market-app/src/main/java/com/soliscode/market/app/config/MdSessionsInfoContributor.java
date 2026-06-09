@@ -26,6 +26,10 @@ public final class MdSessionsInfoContributor implements InfoContributor {
     private final MdFixSubscriptionRegistry subscriptions;
     private final SessionDialectResolver resolver;
 
+    /// Creates the contributor.
+    ///
+    /// @param subscriptionsArg the FIX subscription registry to expose
+    /// @param resolverArg      resolver mapping sessions to their dialect
     public MdSessionsInfoContributor(
             final MdFixSubscriptionRegistry subscriptionsArg,
             final SessionDialectResolver resolverArg) {

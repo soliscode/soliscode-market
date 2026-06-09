@@ -29,6 +29,10 @@ public interface BookSnapshotProvider {
     /// May throw if the instrument is not currently owned by this
     /// process (e.g. its book lives on a different shard) or is in a
     /// non-snapshottable state (auction-pending, halted, etc).
+    ///
+    /// @param instrumentId the instrument whose book to capture
+    /// @return the captured snapshot, carrying the seq-num it was taken at
+    ///   and the opaque snapshot bytes
     Snapshot snapshot(int instrumentId);
 
     /// Result of a [#snapshot(int)] call.
@@ -43,6 +47,8 @@ public interface BookSnapshotProvider {
     ///   `ArrayRecordComponent` check is suppressed accordingly.
     @SuppressWarnings("ArrayRecordComponent")
     record Snapshot(int instrumentId, long snapshotSeqNum, byte[] body) {
+        /// Validates that the instrument id is positive, the seq-num is
+        /// non-negative, and the body is non-null (it may be empty).
         public Snapshot {
             if (instrumentId <= 0) {
                 throw new IllegalArgumentException("instrumentId must be positive");

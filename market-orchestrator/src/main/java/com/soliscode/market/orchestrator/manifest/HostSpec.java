@@ -20,6 +20,7 @@ public record HostSpec(
     String address,
     List<RoleSpec> roles
 ) {
+    /// Validates the host id and address and defensively copies the roles.
     public HostSpec {
         if (id == null || id.isBlank()) {
             throw new IllegalArgumentException("Host id is required");
@@ -33,10 +34,17 @@ public record HostSpec(
         roles = List.copyOf(roles);
     }
 
+    /// Returns the host's roles as a set, collapsing any duplicates.
+    ///
+    /// @return the host's roles as a set
     public Set<RoleSpec> roleSet() {
         return Set.copyOf(roles);
     }
 
+    /// Returns whether the host declares the given role.
+    ///
+    /// @param role the role to test for
+    /// @return `true` if the host declares the role
     public boolean hasRole(final RoleSpec role) {
         return roles.contains(role);
     }

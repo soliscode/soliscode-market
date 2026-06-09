@@ -97,6 +97,9 @@ public final class AeronRelayChannel implements RelayChannel {
     /// instances (subscription only). Test harnesses call this after booting
     /// both contexts to avoid publishing frames before the Aeron IPC handshake
     /// completes.
+    ///
+    /// @return `true` when the primary-side publication is connected to at
+    ///         least one subscriber, `false` otherwise (always `false` in relay mode)
     public boolean isPublicationConnected() {
         ExclusivePublication p = pub;
         return p != null && p.isConnected();

@@ -59,6 +59,10 @@ public final class OrchestratorCli implements Runnable {
         description = "Bearer token (default: $MARKET_ORCHESTRATOR_TOKEN)")
     String token;
 
+    /// Creates the top-level CLI command.
+    public OrchestratorCli() {
+    }
+
     /// CLI entry point — picocli dispatches to the matching `@Command` subclass.
     ///
     /// @param args CLI args, parsed by picocli

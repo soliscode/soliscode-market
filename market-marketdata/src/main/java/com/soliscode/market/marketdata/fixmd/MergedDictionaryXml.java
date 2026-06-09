@@ -23,6 +23,13 @@ public final class MergedDictionaryXml {
     private final int overlayAddedTagCount;
     private final List<String> appliedMessageExtensions;
 
+    /// Creates a merged-dictionary carrier with the given XML bytes and provenance.
+    ///
+    /// @param formatIdArg                 the plugin's format id
+    /// @param mergedXmlArg                the merged FIX dictionary XML bytes
+    /// @param baseTagCountArg             the number of tags in the base dictionary
+    /// @param overlayAddedTagCountArg     the number of tags added by overlays
+    /// @param appliedMessageExtensionsArg the message extensions applied during merge
     public MergedDictionaryXml(
             final String formatIdArg,
             final byte[] mergedXmlArg,
@@ -48,6 +55,9 @@ public final class MergedDictionaryXml {
         this.appliedMessageExtensions = List.copyOf(appliedMessageExtensionsArg);
     }
 
+    /// Returns the plugin's format id.
+    ///
+    /// @return the format id this dictionary was merged for
     public String formatId() {
         return formatId;
     }
@@ -61,14 +71,23 @@ public final class MergedDictionaryXml {
         return mergedXml;
     }
 
+    /// Returns the number of tags in the base dictionary.
+    ///
+    /// @return the base-dictionary tag count
     public int baseTagCount() {
         return baseTagCount;
     }
 
+    /// Returns the number of tags added by overlays during the merge.
+    ///
+    /// @return the overlay-added tag count
     public int overlayAddedTagCount() {
         return overlayAddedTagCount;
     }
 
+    /// Returns the message extensions applied during the merge.
+    ///
+    /// @return an unmodifiable list of applied message-extension identifiers
     public List<String> appliedMessageExtensions() {
         return appliedMessageExtensions;
     }

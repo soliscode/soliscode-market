@@ -28,6 +28,8 @@ public final class FeatureSetHolder {
         this.current = initial;
     }
 
+    /// Returns the currently published feature catalog.
+    ///
     /// @return the current immutable feature catalog
     public MarketFeatureSet get() {
         return current;
@@ -40,72 +42,114 @@ public final class FeatureSetHolder {
         this.current = next;
     }
 
-    /// @param v the value to test @return whether the order type is enabled
+    /// Tests whether the current catalog enables the given order-type feature.
+    ///
+    /// @param v the value to test
+    /// @return `true` when the order type is enabled
     public boolean supports(final OrderTypeFeature v) {
         return current.supports(v);
     }
 
-    /// @param v the value to test @return whether the time-in-force is enabled
+    /// Tests whether the current catalog enables the given time-in-force feature.
+    ///
+    /// @param v the value to test
+    /// @return `true` when the time-in-force is enabled
     public boolean supports(final TifFeature v) {
         return current.supports(v);
     }
 
-    /// @param v the value to test @return whether the side is enabled
+    /// Tests whether the current catalog enables the given side feature.
+    ///
+    /// @param v the value to test
+    /// @return `true` when the side is enabled
     public boolean supports(final SideFeature v) {
         return current.supports(v);
     }
 
-    /// @param v the value to test @return whether the peg type is enabled
+    /// Tests whether the current catalog enables the given peg-type feature.
+    ///
+    /// @param v the value to test
+    /// @return `true` when the peg type is enabled
     public boolean supports(final PegTypeFeature v) {
         return current.supports(v);
     }
 
-    /// @param v the value to test @return whether the exec-inst flag is enabled
+    /// Tests whether the current catalog enables the given exec-inst feature.
+    ///
+    /// @param v the value to test
+    /// @return `true` when the exec-inst flag is enabled
     public boolean supports(final ExecInstFeature v) {
         return current.supports(v);
     }
 
-    /// @param v the value to test @return whether the mass-operation is enabled
+    /// Tests whether the current catalog enables the given mass-operation feature.
+    ///
+    /// @param v the value to test
+    /// @return `true` when the mass-operation is enabled
     public boolean supports(final MassOpFeature v) {
         return current.supports(v);
     }
 
-    /// @param v the value to test @return whether the quote feature is enabled
+    /// Tests whether the current catalog enables the given quote feature.
+    ///
+    /// @param v the value to test
+    /// @return `true` when the quote feature is enabled
     public boolean supports(final QuoteFeature v) {
         return current.supports(v);
     }
 
-    /// @param v the value to test @return whether the cross/multi-leg feature is enabled
+    /// Tests whether the current catalog enables the given cross/multi-leg feature.
+    ///
+    /// @param v the value to test
+    /// @return `true` when the cross/multi-leg feature is enabled
     public boolean supports(final CrossMultilegFeature v) {
         return current.supports(v);
     }
 
-    /// @param v the value to test @return whether the post-trade feature is enabled
+    /// Tests whether the current catalog enables the given post-trade feature.
+    ///
+    /// @param v the value to test
+    /// @return `true` when the post-trade feature is enabled
     public boolean supports(final PostTradeFeature v) {
         return current.supports(v);
     }
 
-    /// @param v the value to test @return whether the market-data feature is enabled
+    /// Tests whether the current catalog enables the given market-data feature.
+    ///
+    /// @param v the value to test
+    /// @return `true` when the market-data feature is enabled
     public boolean supports(final MarketDataFeature v) {
         return current.supports(v);
     }
 
-    /// @param v the value to test @return whether the pre-trade behaviour is enabled
+    /// Tests whether the current catalog enables the given pre-trade feature.
+    ///
+    /// @param v the value to test
+    /// @return `true` when the pre-trade behaviour is enabled
     public boolean supports(final PreTradeFeature v) {
         return current.supports(v);
     }
 
-    /// @param v the value to test @return whether the session-layer feature is enabled
+    /// Tests whether the current catalog enables the given session-layer feature.
+    ///
+    /// @param v the value to test
+    /// @return `true` when the session-layer feature is enabled
     public boolean supports(final SessionLayerFeature v) {
         return current.supports(v);
     }
 
-    /// @param v the value to test @return whether the auxiliary channel is enabled
+    /// Tests whether the current catalog enables the given auxiliary-channel feature.
+    ///
+    /// @param v the value to test
+    /// @return `true` when the auxiliary channel is enabled
     public boolean supports(final AuxChannelFeature v) {
         return current.supports(v);
     }
 
-    /// @param value any catalog value @return whether it is enabled
+    /// Tests whether the current catalog enables the given catalog value.
+    ///
+    /// @param value any catalog value
+    /// @return `true` when the value is enabled
     public boolean supports(final CatalogValue value) {
         return current.supports(value);
     }

@@ -37,11 +37,15 @@ public record InstrumentGroupsProperties(
     public InstrumentGroupsProperties {}
 
     /// Returns the effective default group id with the implicit fallback applied.
+    ///
+    /// @return the configured default group id, or `DEFAULT` when unset
     public String defaultGroupIdOrDefault() {
         return defaultGroupId != null ? defaultGroupId : "DEFAULT";
     }
 
     /// Returns the effective propagation timeout with the implicit fallback applied.
+    ///
+    /// @return the configured propagation timeout in ms, or 5000 when unset
     public long propagationTimeoutMsOrDefault() {
         return propagationTimeoutMs != null ? propagationTimeoutMs : 5000L;
     }

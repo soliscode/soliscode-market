@@ -170,6 +170,7 @@ public class RfqConfiguration {
     /// @param sessionRegistry participant registry
     /// @param firmConfigLoader firm config loader
     /// @param dataSource application data source (optional)
+    /// @param dealerIdMap shared CompID → dealer-id map the loader populates
     /// @return dealer list loader
     @Bean
     @DependsOn("membershipBootstrap")
@@ -242,6 +243,8 @@ public class RfqConfiguration {
     /// @param leaseHolder lease holder
     /// @param timerCommandPublisher timer command publisher
     /// @param quoteTypeEnforcer quote type enforcer
+    /// @param effectiveConfigResolver per-instrument effective-config resolver
+    ///     (null when group-tier config is disabled)
     /// @return RFQ engine
     @Bean
     public RfqEngine rfqEngine(

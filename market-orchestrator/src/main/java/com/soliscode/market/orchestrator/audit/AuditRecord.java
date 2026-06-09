@@ -35,6 +35,7 @@ public record AuditRecord(
     @Nullable String errorMessage,
     long atEpochMillis
 ) {
+    /// Validates required fields and defensively copies the precondition snapshot.
     public AuditRecord {
         if (recordId == null || recordId.isBlank()) {
             throw new IllegalArgumentException("recordId required");
@@ -55,33 +56,59 @@ public record AuditRecord(
             ? Map.of() : Map.copyOf(preconditionSnapshot);
     }
 
+    /// Operational event categories an audit record can describe.
     public enum EventType {
+        /// A deploy was started.
         DEPLOY_STARTED,
+        /// A deploy advanced to its next phase.
         DEPLOY_ADVANCED,
+        /// A deploy completed successfully.
         DEPLOY_COMPLETED,
+        /// A deploy was aborted before completion.
         DEPLOY_ABORTED,
+        /// A deploy was rolled back.
         DEPLOY_ROLLED_BACK,
+        /// A failover was initiated.
         FAILOVER_INITIATED,
+        /// A failover completed.
         FAILOVER_COMPLETED,
+        /// An instrument migration was initiated.
         MIGRATION_INITIATED,
+        /// An instrument migration completed.
         MIGRATION_COMPLETED,
+        /// An instrument migration was aborted.
         MIGRATION_ABORTED,
+        /// The kill switch was invoked.
         KILL_SWITCH_INVOKED,
+        /// A halt was invoked.
         HALT_INVOKED,
+        /// The venue transitioned between lifecycle phases.
         PHASE_TRANSITION,
+        /// An end-of-day reset started.
         EOD_RESET_STARTED,
+        /// An end-of-day reset completed.
         EOD_RESET_COMPLETED,
+        /// The coordinator acquired its leadership lease.
         COORDINATOR_LEASE_ACQUIRED,
+        /// The coordinator lost its leadership lease.
         COORDINATOR_LEASE_LOST,
+        /// etcd quorum was lost.
         QUORUM_LOST,
+        /// etcd quorum was restored.
         QUORUM_RESTORED,
+        /// A circuit breaker opened.
         CIRCUIT_OPEN,
+        /// The audit pipeline applied backpressure.
         AUDIT_BACKPRESSURE
     }
 
+    /// Final outcome of an audited action.
     public enum Outcome {
+        /// The action succeeded.
         OK,
+        /// The action failed.
         FAILED,
+        /// The action was aborted before completion.
         ABORTED
     }
 }

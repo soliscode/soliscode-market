@@ -8,7 +8,7 @@ import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.ParticipantIdWriter;
 
 /// Encapsulates cancel-on-disconnect (CoD) logic invoked by
-/// [ArtioMarketAcceptor.onDisconnect].
+/// [ArtioMarketAcceptor#onDisconnect].
 ///
 /// Thread safety: called from the Artio library poll thread only. No shared mutable state beyond
 /// the injected dependencies (which are thread-safe by their own contracts).
@@ -72,7 +72,7 @@ public final class CancelOnDisconnectHandler {
         return cancelAllCommandFactory;
     }
 
-    /// Invoked by [ArtioMarketAcceptor.onDisconnect] for every disconnecting
+    /// Invoked by [ArtioMarketAcceptor#onDisconnect] for every disconnecting
     /// session. No-op if cancel-on-disconnect is disabled for the session.
     ///
     /// @param sessionId the integer sessionId of the disconnecting session

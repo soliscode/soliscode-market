@@ -238,20 +238,17 @@ public final class OrderContextStore {
         }
     }
 
-    /// Returns the count of non-terminal (active) order entries for
-    /// the given sessionId. Used by `CancelOnDisconnectHandler` to
-    /// determine if a CancelAll is needed.
+    /// Returns the count of non-terminal (active) order entries for the
+    /// given sessionId. Used by `CancelOnDisconnectHandler` to determine
+    /// if a CancelAll is needed.
     ///
-    /// @param sessionId the integer session identifier
-    /// @return number of active orders for the session
     /// T-0148 / ADR-020 — participant-aware open-order matching. After a
     /// session-layer restart, recovered contexts carry the PRE-restart
     /// integer sessionId while the reconnected participant holds a new
-    /// one, so sessionId-keyed scans miss recovered orders. These
-    /// variants match a context when EITHER its sessionId equals the
-    /// live id OR its stored participant CompID equals the
-    /// participant's (stable across restarts) — each context matches at
-    /// most once.
+    /// one, so sessionId-keyed scans miss recovered orders. This variant
+    /// matches a context when EITHER its sessionId equals the live id OR
+    /// its stored participant CompID equals the participant's (stable
+    /// across restarts) — each context matches at most once.
     ///
     /// @param sessionId the live integer session id
     /// @param participantCompId the participant's FIX CompID; null to
@@ -289,6 +286,11 @@ public final class OrderContextStore {
                 || (participantCompId != null && participantCompId.equals(ctx.senderCompID()));
     }
 
+    /// Returns the count of non-terminal (active) order entries for the
+    /// given sessionId, matching by integer sessionId only.
+    ///
+    /// @param sessionId the integer session identifier
+    /// @return number of active orders for the session
     public int countNonTerminal(final int sessionId) {
         int count = 0;
         for (MutableOrderContext ctx : byOrderId.values()) {

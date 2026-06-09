@@ -18,6 +18,11 @@ public final class MigrationHandle {
     private final IntFunction<MigrationStatus> statusFn;
     private final Consumer<Integer> cancelFn;
 
+    /// Creates a handle over a migration's persistent state.
+    ///
+    /// @param instrumentIdArg the instrument this handle views
+    /// @param statusFnArg function returning the migration's current status
+    /// @param cancelFnArg action that cancels the migration
     public MigrationHandle(final int instrumentIdArg,
                              final IntFunction<MigrationStatus> statusFnArg,
                              final Consumer<Integer> cancelFnArg) {
@@ -26,16 +31,25 @@ public final class MigrationHandle {
         this.cancelFn = cancelFnArg;
     }
 
+    /// Returns the id of the instrument this handle views.
+    ///
+    /// @return the instrument id
     public int instrumentId() {
         return instrumentId;
     }
 
+    /// Returns the migration's current status.
+    ///
+    /// @return the migration's current status
     public MigrationStatus status() {
         return statusFn.apply(instrumentId);
     }
 
     /// Blocks until the migration reaches a terminal state or `timeout`
     /// elapses. Returns the final status either way.
+    ///
+    /// @param timeout the maximum time to wait for a terminal state
+    /// @return the latest status, terminal if reached within the timeout
     public MigrationStatus await(final Duration timeout) {
         long deadline = System.nanoTime() + timeout.toNanos();
         MigrationStatus latest;
@@ -49,6 +63,7 @@ public final class MigrationHandle {
         return latest;
     }
 
+    /// Cancels the migration.
     public void cancel() {
         cancelFn.accept(instrumentId);
     }

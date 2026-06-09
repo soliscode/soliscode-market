@@ -47,6 +47,7 @@ public abstract class AdminRestTopologyASystemTest {
     /// Topology A's session-layer Artio engine binds OE on streams 13/14
     /// (mirrors IncrementalTopologyASystemTest's pinning).
     protected static final int OE_INBOUND_STREAM_ID  = 13;
+    /// Topology A's session-layer Artio engine outbound OE Aeron stream id.
     protected static final int OE_OUTBOUND_STREAM_ID = 14;
 
     /// The random HTTP port assigned to the embedded admin web server.

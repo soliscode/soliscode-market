@@ -21,6 +21,9 @@ public final class MergedFixDictionaryImpl implements MergedFixDictionary {
 
     private final MergedDictionaryXml merged;
 
+    /// Wraps a merged-dictionary carrier as a {@link MergedFixDictionary} view.
+    ///
+    /// @param mergedArg the merged-dictionary value carrier
     public MergedFixDictionaryImpl(final MergedDictionaryXml mergedArg) {
         this.merged = Objects.requireNonNull(mergedArg, "merged");
     }

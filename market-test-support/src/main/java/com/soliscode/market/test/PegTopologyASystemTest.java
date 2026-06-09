@@ -232,6 +232,9 @@ public abstract class PegTopologyASystemTest {
 
     /// T-0131 — Artio sibling of [#additionalOrderEntryClient]. Spawned
     /// clients are tracked and stopped on `@AfterEach`.
+    ///
+    /// @param senderCompId the SenderCompID for the new client
+    /// @return a started Artio order-entry client
     protected ArtioFixTestClient additionalArtioOrderEntryClient(final String senderCompId) {
         MediaDriver driver = Objects.requireNonNull(autowiredMediaDriver,
                 "MediaDriver must be available; market.artio.enabled=true required");

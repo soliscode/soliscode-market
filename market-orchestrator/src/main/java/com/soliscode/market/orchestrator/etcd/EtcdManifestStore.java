@@ -45,6 +45,10 @@ public final class EtcdManifestStore {
     private final ByteSequence key;
     private final ObjectMapper mapper;
 
+    /// Creates a manifest store backed by a single etcd key.
+    ///
+    /// @param clientArg the jetcd client
+    /// @param keyPath the etcd key holding the deployment manifest
     public EtcdManifestStore(final Client clientArg, final String keyPath) {
         this.client = clientArg;
         this.key = ByteSequence.from(keyPath, StandardCharsets.UTF_8);
@@ -53,6 +57,8 @@ public final class EtcdManifestStore {
 
     /// Reads the current manifest + its `modRevision`. Returns empty when
     /// no manifest has been written yet (initial deploy state).
+    ///
+    /// @return the current manifest with its revision, or empty if none exists
     public Optional<ManifestWithRevision> read() {
         try {
             GetResponse resp = client.getKVClient().get(key).get(5, TimeUnit.SECONDS);
@@ -76,6 +82,10 @@ public final class EtcdManifestStore {
     /// empty if the CAS failed (caller re-reads + retries).
     ///
     /// Pass `expectedModRevision = 0` for the initial create.
+    ///
+    /// @param next the manifest to write
+    /// @param expectedModRevision the expected current revision, or 0 to create
+    /// @return the new revision on success, or empty if the CAS failed
     public Optional<Long> compareAndWrite(final DeploymentManifest next, final long expectedModRevision) {
         try {
             byte[] body = mapper.writeValueAsBytes(next);
@@ -113,7 +123,14 @@ public final class EtcdManifestStore {
     /// A manifest paired with the etcd `modRevision` it was read at.
     /// Callers pass `modRevision()` back into [#compareAndWrite] to
     /// perform an atomic update.
+    ///
+    /// @param manifest the deployment manifest that was read
+    /// @param modRevision the etcd revision the manifest was read at
     public record ManifestWithRevision(DeploymentManifest manifest, long modRevision) {
+        /// Unwraps an optional manifest-with-revision to a nullable reference.
+        ///
+        /// @param opt the optional to unwrap
+        /// @return the contained value, or null if the optional is empty
         public static @Nullable ManifestWithRevision orNull(
                 final Optional<ManifestWithRevision> opt) {
             return opt.orElse(null);

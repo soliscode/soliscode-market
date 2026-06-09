@@ -177,6 +177,17 @@ public class TradingScheduler {
     /// `MARKET_STATE_CLOSE` admin commands. Null channel ⇒ market-state
     /// publishes are no-ops (single-JVM mode where tests flip
     /// `MarketStateManager.open()` directly).
+    ///
+    /// @param matchingTransportArg        matching transport for boundary commands
+    /// @param sessionTradingStateCacheArg session trading-state cache
+    /// @param allInstrumentIdsArg         all instrument ids the scheduler arms
+    /// @param orderContextStoreArg        order context store
+    /// @param dailyVolumeStoreArg         daily volume store
+    /// @param schedulesArg                per-instrument schedules
+    /// @param zoneIdArg                   venue time zone
+    /// @param clockArg                    wall-clock source
+    /// @param adminBroadcastChannelArg    optional admin broadcast channel for
+    ///                                    market-state commands (null = no-op)
     public TradingScheduler(
             final Transport<MatchingCommand, MatchingEvent> matchingTransportArg,
             final SessionTradingStateCache sessionTradingStateCacheArg,
@@ -202,24 +213,35 @@ public class TradingScheduler {
 
     /// Returns the resolved per-instrument schedule for the given
     /// instrument, or `equityDefaults()` when not configured.
+    ///
+    /// @param instrumentId the instrument id
+    /// @return the configured schedule, or equity-style defaults when unset
     public InstrumentsProperties.InstrumentConfig.Schedule scheduleFor(final int instrumentId) {
         InstrumentsProperties.InstrumentConfig.Schedule s = schedules.get(instrumentId);
         return s != null ? s : InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults();
     }
 
     /// Returns the venue zone the scheduler is bound to. Test-only.
+    ///
+    /// @return the venue time zone
     public ZoneId zoneId() { return zoneId; }
 
     /// Returns the wall-clock source. Test-only.
+    ///
+    /// @return the wall-clock source
     public Clock clock() { return clock; }
 
     /// Returns the number of scheduled tasks currently armed. Test-only.
+    ///
+    /// @return the count of armed scheduled tasks
     public int scheduledTaskCount() { return scheduledTasks.size(); }
 
     /// T-0091 Phase C-7 — toggles the bootstrap MARKET_STATE_OPEN publish
     /// at `start()`. Wired from
     /// `market.trading-scheduler.publish-market-open-on-start` in
     /// `TradingScheduleConfiguration`.
+    ///
+    /// @param enabled true to bootstrap `MARKET_STATE_OPEN` at `start()`
     public void setPublishMarketOpenOnStart(final boolean enabled) {
         this.publishMarketOpenOnStart = enabled;
     }
@@ -433,12 +455,20 @@ public class TradingScheduler {
     ///
     /// Returns the Chronicle index of the appended record (opaque
     /// monotonic), or `-1` when the channel is absent.
+    ///
+    /// @param principal the audit principal recorded on the command
+    /// @param reason    the reason recorded on the command
+    /// @return the Chronicle index of the appended record, or `-1` when absent
     public long publishMarketStateOpen(final String principal, final String reason) {
         return publishMarketState(true, principal, reason);
     }
 
     /// Publishes a `MARKET_STATE_CLOSE` admin command. Symmetric
     /// counterpart of `publishMarketStateOpen`.
+    ///
+    /// @param principal the audit principal recorded on the command
+    /// @param reason    the reason recorded on the command
+    /// @return the Chronicle index of the appended record, or `-1` when absent
     public long publishMarketStateClose(final String principal, final String reason) {
         return publishMarketState(false, principal, reason);
     }

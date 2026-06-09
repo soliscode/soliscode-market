@@ -15,12 +15,17 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 /// Separate top-level bean from `MarketProperties`: SBE-related config lives
 /// under its own `market.md-sbe.*` namespace so the F-026 `market.market-data.*`
 /// and F-005 `market.sessions.*` namespaces stay untouched.
+///
+/// @param enabled       master switch for the SBE market-data feed subsystem
+/// @param defaultPlugin in-tree default-plugin configuration block
+/// @param controlPlane  control-plane selection and configuration
 @ConfigurationProperties(prefix = "market.md-sbe")
 public record MdSbeProperties(
         boolean enabled,
         DefaultPlugin defaultPlugin,
         ControlPlane controlPlane) {
 
+    /// Canonical constructor — applies nested-block defaults for null values.
     @ConstructorBinding
     public MdSbeProperties {
         if (defaultPlugin == null) {
@@ -31,6 +36,7 @@ public record MdSbeProperties(
         }
     }
 
+    /// Convenience constructor producing an all-defaults instance (subsystem off).
     public MdSbeProperties() {
         this(false, DefaultPlugin.defaults(), ControlPlane.defaults());
     }
@@ -54,6 +60,7 @@ public record MdSbeProperties(
             Retransmission retransmission,
             Snapshot snapshot) {
 
+        /// Canonical constructor — applies default-plugin defaults for null blocks.
         @ConstructorBinding
         public DefaultPlugin {
             if (channels == null) {
@@ -70,17 +77,28 @@ public record MdSbeProperties(
             }
         }
 
+        /// Convenience constructor producing an all-defaults instance (enabled).
         public DefaultPlugin() {
             this(true, Channels.defaults(), Encode.defaults(),
                     Retransmission.defaults(), Snapshot.defaults());
         }
 
+        /// Returns an all-defaults `DefaultPlugin` instance.
+        ///
+        /// @return a new `DefaultPlugin` with default values
         public static DefaultPlugin defaults() {
             return new DefaultPlugin();
         }
 
         /// Aeron channel URIs + stream IDs. Empty-string URIs disable the
         /// corresponding bean (`live-b`, `snapshot`).
+        ///
+        /// @param liveA            live-A channel URI
+        /// @param liveAStreamId    live-A Aeron stream id
+        /// @param liveB            live-B channel URI, or empty to disable
+        /// @param liveBStreamId    live-B Aeron stream id
+        /// @param snapshot         snapshot channel URI, or empty to disable
+        /// @param snapshotStreamId snapshot Aeron stream id
         public record Channels(
                 String liveA,
                 int liveAStreamId,
@@ -89,6 +107,7 @@ public record MdSbeProperties(
                 String snapshot,
                 int snapshotStreamId) {
 
+            /// Canonical constructor — applies channel/stream-id defaults.
             @ConstructorBinding
             public Channels {
                 if (liveA == null || liveA.isEmpty()) {
@@ -111,16 +130,24 @@ public record MdSbeProperties(
                 }
             }
 
+            /// Convenience constructor producing an all-defaults instance.
             public Channels() {
                 this("aeron:udp?endpoint=239.10.0.1:14001", 1, "", 2, "", 3);
             }
 
+            /// Returns an all-defaults `Channels` instance.
+            ///
+            /// @return a new `Channels` with default values
             public static Channels defaults() {
                 return new Channels();
             }
         }
 
+        /// Encode buffer sizing for the SBE encoder.
+        ///
+        /// @param bufferBytes encode buffer size in bytes
         public record Encode(int bufferBytes) {
+            /// Canonical constructor — applies the default buffer size when unset.
             @ConstructorBinding
             public Encode {
                 if (bufferBytes <= 0) {
@@ -128,10 +155,14 @@ public record MdSbeProperties(
                 }
             }
 
+            /// Convenience constructor producing an all-defaults instance.
             public Encode() {
                 this(8192);
             }
 
+            /// Returns an all-defaults `Encode` instance.
+            ///
+            /// @return a new `Encode` with default values
             public static Encode defaults() {
                 return new Encode();
             }
@@ -139,21 +170,35 @@ public record MdSbeProperties(
 
         /// Retransmission ring buffer sizing. `bufferEvents <= 0` disables the
         /// retransmission store bean entirely.
+        ///
+        /// @param bufferEvents number of events retained in the ring, or
+        ///                     `<= 0` to disable the retransmission store
+        /// @param arenaBytes   backing arena size in bytes
         public record Retransmission(int bufferEvents, int arenaBytes) {
+            /// Canonical constructor — zero values are preserved to allow
+            /// "disable" semantics.
             @ConstructorBinding
             public Retransmission { /* zero values left as-is to allow "disable" semantics */ }
 
+            /// Convenience constructor producing an all-defaults instance.
             public Retransmission() {
                 this(100_000, 0);
             }
 
+            /// Returns an all-defaults `Retransmission` instance.
+            ///
+            /// @return a new `Retransmission` with default values
             public static Retransmission defaults() {
                 return new Retransmission();
             }
         }
 
         /// Periodic snapshot refresh + its own retransmission ring sizing.
+        ///
+        /// @param refreshIntervalSeconds seconds between periodic snapshot refreshes
+        /// @param retransmission         retransmission ring sizing for the snapshot channel
         public record Snapshot(int refreshIntervalSeconds, Retransmission retransmission) {
+            /// Canonical constructor — applies snapshot defaults for unset values.
             @ConstructorBinding
             public Snapshot {
                 if (refreshIntervalSeconds <= 0) {
@@ -164,10 +209,14 @@ public record MdSbeProperties(
                 }
             }
 
+            /// Convenience constructor producing an all-defaults instance.
             public Snapshot() {
                 this(30, new Retransmission(10_000, 0));
             }
 
+            /// Returns an all-defaults `Snapshot` instance.
+            ///
+            /// @return a new `Snapshot` with default values
             public static Snapshot defaults() {
                 return new Snapshot();
             }
@@ -183,6 +232,7 @@ public record MdSbeProperties(
     /// @param fix FIX-acceptor configuration (T-0101). Only consulted when
     ///            `type=FIX`.
     public record ControlPlane(String type, Fix fix) {
+        /// Canonical constructor — applies control-plane defaults for unset values.
         @ConstructorBinding
         public ControlPlane {
             if (type == null || type.isEmpty()) {
@@ -193,10 +243,14 @@ public record MdSbeProperties(
             }
         }
 
+        /// Convenience constructor producing an all-defaults instance (FIX).
         public ControlPlane() {
             this("FIX", Fix.defaults());
         }
 
+        /// Returns an all-defaults `ControlPlane` instance.
+        ///
+        /// @return a new `ControlPlane` with default values
         public static ControlPlane defaults() {
             return new ControlPlane();
         }
@@ -216,6 +270,7 @@ public record MdSbeProperties(
         ///                 expects (one entry per anticipated client
         ///                 CompID + venue acceptor CompID pair)
         public record Fix(int port, int retransmissionPort, List<Session> sessions) {
+            /// Canonical constructor — applies FIX-acceptor defaults for unset values.
             @ConstructorBinding
             public Fix {
                 if (port <= 0) {
@@ -226,10 +281,14 @@ public record MdSbeProperties(
                 }
             }
 
+            /// Convenience constructor producing an all-defaults instance.
             public Fix() {
                 this(9580, 0, List.of());
             }
 
+            /// Returns an all-defaults `Fix` instance.
+            ///
+            /// @return a new `Fix` with default values
             public static Fix defaults() {
                 return new Fix();
             }
@@ -240,6 +299,7 @@ public record MdSbeProperties(
         /// @param senderCompId the venue (acceptor) CompID
         /// @param targetCompId the client CompID
         public record Session(String senderCompId, String targetCompId) {
+            /// Canonical constructor — coerces null CompIDs to empty strings.
             @ConstructorBinding
             public Session {
                 if (senderCompId == null) {

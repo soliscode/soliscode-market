@@ -93,6 +93,8 @@ public final class RetransmissionService {
 
     /// Binds the server socket + starts the acceptor thread. Idempotent
     /// — repeated calls after start are no-ops.
+    ///
+    /// @throws IOException if the server socket cannot be bound
     public void start() throws IOException {
         if (!running.compareAndSet(false, true)) {
             return;
@@ -159,10 +161,15 @@ public final class RetransmissionService {
 
     /// Counts of served + rejected requests since start. Test +
     /// metrics visibility.
+    ///
+    /// @return the number of retransmission requests served since start
     public long requestsServed() {
         return requestsServed.get();
     }
 
+    /// Count of rejected retransmission requests since start.
+    ///
+    /// @return the number of retransmission requests rejected since start
     public long requestsRejected() {
         return requestsRejected.get();
     }
@@ -321,6 +328,9 @@ public final class RetransmissionService {
     }
 
     /// `(formatId, channelName)` route key.
+    ///
+    /// @param formatId the MD format-plugin identifier
+    /// @param channelName the channel name within the plugin
     public record RouteKey(String formatId, String channelName) { }
 
     private record Request(String formatId, String channelName,

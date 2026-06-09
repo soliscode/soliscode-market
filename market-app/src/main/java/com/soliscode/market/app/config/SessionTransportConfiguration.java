@@ -57,6 +57,12 @@ public class SessionTransportConfiguration {
     private final String chroniclePath;
     private final String codecType;
 
+    /// Creates the configuration, capturing the matching-channel transport
+    /// and codec settings.
+    ///
+    /// @param channelTypeArg   IN_PROCESS or CHRONICLE; default IN_PROCESS
+    /// @param chroniclePathArg root dir for Chronicle Queue files in CHRONICLE mode
+    /// @param codecTypeArg     SBE or TEXT for the CHRONICLE codec; default SBE
     public SessionTransportConfiguration(
             final @Value("${market.transport.matching-channel.type:IN_PROCESS}") String channelTypeArg,
             final @Value("${market.transport.matching-channel.chronicle-path:}") String chroniclePathArg,
@@ -67,6 +73,8 @@ public class SessionTransportConfiguration {
     }
 
     /// Codec for `CHRONICLE` mode. Must match the matching JVM's codec.
+    ///
+    /// @return the matching command/event codec
     @Bean
     public Codec<MatchingCommand, MatchingEvent> codec() {
         if ("TEXT".equalsIgnoreCase(codecType)) {
@@ -82,6 +90,10 @@ public class SessionTransportConfiguration {
     /// `<chroniclePath>/events/`; the matching JVM operates the inverse on
     /// the same files. Marked `@Primary` so unqualified injectors resolve
     /// uniquely if a second matching-transport bean is ever introduced.
+    ///
+    /// @param transport transport properties (queue capacity)
+    /// @param codec     codec used in CHRONICLE mode
+    /// @return the session-facing matching transport
     @Bean
     @Primary
     public Transport<MatchingCommand, MatchingEvent> matchingTransport(
@@ -103,6 +115,8 @@ public class SessionTransportConfiguration {
     /// per-instrument transitions; in an admin-only JVM the cache is local
     /// and unused (session-active maintains its own canonical cache
     /// via its own consumer of inbound state-change commands).
+    ///
+    /// @return the fallback session trading-state cache
     @Bean
     @ConditionalOnMissingBean(SessionTradingStateCache.class)
     public SessionTradingStateCache sessionTradingStateCache() {
@@ -112,6 +126,8 @@ public class SessionTransportConfiguration {
     /// `OrderContextStore` fallback. `TradingScheduler` reserves this for a
     /// future GTD expiry scan / GTC re-validation path; in admin-only JVMs
     /// it's unused but the bean must exist to satisfy autowiring.
+    ///
+    /// @return the fallback order context store
     @Bean
     @ConditionalOnMissingBean(OrderContextStore.class)
     public OrderContextStore orderContextStore() {
@@ -120,6 +136,8 @@ public class SessionTransportConfiguration {
 
     /// `DailyVolumeStore` fallback. Same rationale as `OrderContextStore` —
     /// satisfies `TradingScheduler` autowiring in admin-only JVMs.
+    ///
+    /// @return the fallback daily-volume store
     @Bean
     @ConditionalOnMissingBean(DailyVolumeStore.class)
     public DailyVolumeStore dailyVolumeStore() {

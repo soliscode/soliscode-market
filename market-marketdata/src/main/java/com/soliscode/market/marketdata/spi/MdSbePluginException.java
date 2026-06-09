@@ -10,10 +10,17 @@ package com.soliscode.market.marketdata.spi;
 /// Rule PLG-6.
 public class MdSbePluginException extends RuntimeException {
 
+    /// Creates an exception with the given detail message.
+    ///
+    /// @param message the detail message
     public MdSbePluginException(final String message) {
         super(message);
     }
 
+    /// Creates an exception with the given detail message and cause.
+    ///
+    /// @param message the detail message
+    /// @param cause   the underlying cause
     public MdSbePluginException(final String message, final Throwable cause) {
         super(message, cause);
     }

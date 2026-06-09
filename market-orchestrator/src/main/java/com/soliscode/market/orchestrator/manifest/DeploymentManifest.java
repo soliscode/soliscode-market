@@ -28,6 +28,7 @@ public record DeploymentManifest(
     SecretsSpec secrets,
     ObservabilitySpec observability
 ) {
+    /// Validates the manifest's required fields and value constraints.
     public DeploymentManifest {
         if (version <= 0) {
             throw new IllegalArgumentException("Manifest version must be positive");

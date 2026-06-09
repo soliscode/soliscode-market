@@ -12,7 +12,7 @@ import com.soliscode.market.session.artiogen.builder.NewOrderSingleEncoder;
 
 /// Artio-native fluent builder for FIX 4.4 `NewOrderSingle (35=D)` messages.
 ///
-/// API-compatible with [NewOrderSingleBuilder] (the QFJ-backed sibling) so the
+/// API-compatible with {@code NewOrderSingleBuilder} (the QFJ-backed sibling) so the
 /// 106 system-test call sites that build a NOS can migrate via a class rename:
 /// `NewOrderSingleBuilder.create()...build()` → `ArtioNewOrderSingleBuilder
 /// .create()...build()`. The QFJ version produced `QuickFIX/J fix44.NewOrderSingle`;

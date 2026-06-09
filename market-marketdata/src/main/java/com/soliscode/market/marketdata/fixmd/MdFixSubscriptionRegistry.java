@@ -29,7 +29,7 @@ import com.soliscode.market.api.Session;
 /// dispatch thread's `subscribersFor` returns a shared empty array so the hot path
 /// can skip without an extra null check.
 ///
-/// This registry is independent of the F-026 [com.soliscode.market.marketdata.SubscriptionRegistry]
+/// This registry is independent of the F-026 `SubscriptionRegistry`
 /// that still backs the existing FIX 4.4 wire path. F-038's strangler-fig lifecycle
 /// (MIG-5) keeps both alive until the pre-migration registry is removed.
 public final class MdFixSubscriptionRegistry {
@@ -52,6 +52,10 @@ public final class MdFixSubscriptionRegistry {
     /// venue-wide `35=h` per logged-in session. CoW-maintained alongside
     /// [#snapshot] on every subscribe / removeSession.
     private volatile SubscriberSnapshot[] uniqueSessionSubscribers = EMPTY;
+
+    /// Creates an empty subscription registry.
+    public MdFixSubscriptionRegistry() {
+    }
 
     /// Returns the next monotonically increasing subscription epoch. Callers use
     /// this to populate [SubscriberSnapshot#subscriptionEpoch()] when constructing

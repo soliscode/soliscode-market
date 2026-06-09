@@ -60,6 +60,7 @@ public abstract class TopologyBRelaySystemTest {
     /// Topology B's session-layer Artio OE engine binds streams 13/14
     /// (mirrors TopologyC / IncrementalTopologyA pinning).
     protected static final int OE_INBOUND_STREAM_ID  = 13;
+    /// Topology B's session-layer Artio OE engine outbound Aeron stream id.
     protected static final int OE_OUTBOUND_STREAM_ID = 14;
 
     private static final String SHARED_RELAY_DIR_BASE =

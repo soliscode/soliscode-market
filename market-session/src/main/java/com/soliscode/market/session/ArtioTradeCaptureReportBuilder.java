@@ -10,18 +10,18 @@ import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.session.artiogen.builder.TradeCaptureReportEncoder;
 import com.soliscode.market.session.artiogen.builder.TradeCaptureReportEncoder.SidesGroupEncoder;
 
-/// Artio sibling of [TradeCaptureReportBuilder] — builds
+/// Artio sibling of the QFJ {@code TradeCaptureReportBuilder} — builds
 /// `TradeCaptureReport (35=AE)` messages for drop-copy sessions without
 /// depending on QuickFIX/J. Package-private new-class sibling per
 /// `docs/tech-design/artio-migration/session-coexistence-shim.md` §3.1;
 /// no production bean wiring during T-0133 (the QFJ
-/// [TradeCaptureReportBuilder] remains live until T-0129's acceptor
+/// {@code TradeCaptureReportBuilder} remains live until T-0129's acceptor
 /// flip).
 ///
 /// **Output shape.** Returns a populated
-/// [TradeCaptureReportEncoder] ready for the future
-/// `ArtioDropCopyAcceptor` to serialise via
-/// [uk.co.real_logic.artio.session.Session#send]. Field set mirrors the
+/// {@link TradeCaptureReportEncoder} ready for the future
+/// `ArtioDropCopyAcceptor` to serialise via the Artio
+/// `Session#send` API. Field set mirrors the
 /// QFJ-side builder byte-for-byte (tags 571 / 487 / 32 / 31 / 75 / 60 /
 /// 552 + per-side 54 / 37 / 11 / 14 / 151 / 1 / 18 / 39).
 ///

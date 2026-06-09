@@ -36,12 +36,15 @@ import org.jspecify.annotations.Nullable;
 /// each stage is what matters for round-trip).
 public final class LatencyTaps {
 
-    /// Stage indices. Public so callers can refer to them by name rather
-    /// than magic number.
+    /// Stage 1: inbound timestamp captured as the order arrives from the application.
     public static final int T1_FROM_APP        = 1;
+    /// Stage 2: timestamp captured when the command is dispatched to the matching thread.
     public static final int T2_DISPATCH        = 2;
+    /// Stage 3: timestamp captured on entry to matching-command processing.
     public static final int T3_PROCESS_ENTRY   = 3;
+    /// Stage 4: timestamp captured after matching-command processing completes.
     public static final int T4_PROCESS_POST    = 4;
+    /// Stage 5: timestamp captured as the outbound event is sent to its target.
     public static final int T5_SEND_TO_TARGET  = 5;
 
     /// `true` when `-Dmarket.perf.latency-taps=true`. Read once at class
@@ -73,6 +76,8 @@ public final class LatencyTaps {
 
     /// Returns `true` when latency-tap instrumentation is enabled. Cheap
     /// — single static-final boolean read.
+    ///
+    /// @return `true` when latency-tap recording is active
     public static boolean enabled() {
         return ENABLED;
     }
@@ -92,6 +97,10 @@ public final class LatencyTaps {
 
     /// Returns the nanosecond timestamp recorded for `(stage, clOrdId)`,
     /// or `null` if no sample was captured. Test-only.
+    ///
+    /// @param stage one of `T1_FROM_APP`..`T5_SEND_TO_TARGET`
+    /// @param clOrdId the order's client identifier
+    /// @return the recorded `System.nanoTime()` sample, or `null` if none
     public static @Nullable Long nanos(final int stage, final String clOrdId) {
         if (!ENABLED) {
             return null;

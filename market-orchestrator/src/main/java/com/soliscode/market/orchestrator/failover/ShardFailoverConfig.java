@@ -24,6 +24,7 @@ public record ShardFailoverConfig(
     String primaryId,
     String standbyId
 ) {
+    /// Validates the shard id, lease key, and handoff key.
     public ShardFailoverConfig {
         if (shardId < 0) {
             throw new IllegalArgumentException("shardId must be non-negative");

@@ -88,6 +88,8 @@ public interface MdSbeFormatPlugin {
     ///
     /// May throw to signal "this plugin cannot run": the registry logs
     /// the failure and continues with the other plugins (Rule PLG-6).
+    ///
+    /// @throws Exception if the plugin cannot start (e.g. transport open fails)
     void start() throws Exception;
 
     /// Called at venue shutdown. Plugins close transports + release

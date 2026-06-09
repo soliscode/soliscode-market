@@ -37,14 +37,14 @@ public record NewGroupRequest(
     /// Back-compatible constructor without the T-0161 RFQ window-type /
     /// min-dealers fields (they default to absent).
     ///
-    /// @param groupId               group identifier
-    /// @param name                  group name
-    /// @param tradingScheduleJson   schedule override
-    /// @param rfqQuoteWindow        RFQ quote-window override
-    /// @param rfqDealers            RFQ dealer allow-list
-    /// @param priceBandJson         price-band override
-    /// @param riskLimits            risk-limit overrides
-    /// @param sessionTypeEligibility session-type eligibility
+    /// @param groupIdArg               group identifier
+    /// @param nameArg                  group name
+    /// @param tradingScheduleJsonArg   schedule override
+    /// @param rfqQuoteWindowArg        RFQ quote-window override
+    /// @param rfqDealersArg            RFQ dealer allow-list
+    /// @param priceBandJsonArg         price-band override
+    /// @param riskLimitsArg            risk-limit overrides
+    /// @param sessionTypeEligibilityArg session-type eligibility
     public NewGroupRequest(final String groupIdArg, final String nameArg,
                            final @Nullable String tradingScheduleJsonArg,
                            final @Nullable Duration rfqQuoteWindowArg,

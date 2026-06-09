@@ -23,6 +23,7 @@ public record SessionBinding(
     long boundAtEpochMillis,
     String boundByOperator
 ) {
+    /// Validates that the region, active host, and operator are present.
     public SessionBinding {
         if (region == null || region.isBlank()) {
             throw new IllegalArgumentException("region required");

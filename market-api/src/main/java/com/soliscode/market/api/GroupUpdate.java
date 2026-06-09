@@ -40,13 +40,13 @@ public record GroupUpdate(
     /// Back-compatible constructor without the T-0161 RFQ window-type /
     /// min-dealers fields (they default to `keep()`).
     ///
-    /// @param name                  optional new name
-    /// @param tradingScheduleJson   schedule override
-    /// @param rfqQuoteWindow        RFQ quote-window override
-    /// @param rfqDealers            RFQ dealer allow-list
-    /// @param priceBandJson         price-band override
-    /// @param riskLimits            risk-limit overrides
-    /// @param sessionTypeEligibility session-type eligibility
+    /// @param nameArg                  optional new name
+    /// @param tradingScheduleJsonArg   schedule override
+    /// @param rfqQuoteWindowArg        RFQ quote-window override
+    /// @param rfqDealersArg            RFQ dealer allow-list
+    /// @param priceBandJsonArg         price-band override
+    /// @param riskLimitsArg            risk-limit overrides
+    /// @param sessionTypeEligibilityArg session-type eligibility
     public GroupUpdate(final @Nullable String nameArg,
                        final FieldOverride<String> tradingScheduleJsonArg,
                        final FieldOverride<Duration> rfqQuoteWindowArg,
@@ -59,6 +59,8 @@ public record GroupUpdate(
     }
 
     /// Returns true if every field is unchanged — i.e. the update is a no-op.
+    ///
+    /// @return `true` when no field is set and the update would change nothing
     public boolean isEmpty() {
         return name == null
                 && tradingScheduleJson.isKeep()

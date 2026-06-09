@@ -30,6 +30,8 @@ public class MarketDataTransportConfiguration {
 
     /// Market-data-side lease manager. In-memory placeholder; real
     /// cross-JVM lease coordination is `EtcdLeaseManager` (Topology C+).
+    ///
+    /// @return the in-memory market-data lease manager
     @Bean
     public LeaseManager marketDataLeaseManager() {
         return new InMemoryLeaseManager();

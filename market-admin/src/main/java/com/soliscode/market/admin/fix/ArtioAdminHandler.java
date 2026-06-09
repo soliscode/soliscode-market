@@ -118,6 +118,11 @@ public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHa
 
     /// Creates the handler without config-service or feature-catalog
     /// support. Defaults the catalog to [MarketFeatureSet#empty].
+    ///
+    /// @param routerArg routes parsed admin commands to the matching engine
+    /// @param instrumentResolverArg resolves FIX symbols to instrument ids
+    /// @param translatorArg maps FIX admin fields to internal command types
+    /// @param correlationIdGeneratorArg supplies monotonic command correlation ids
     public ArtioAdminHandler(
             final AdminCommandRouter routerArg,
             final AdminInstrumentResolver instrumentResolverArg,
@@ -128,6 +133,12 @@ public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHa
     }
 
     /// Creates the handler with config-service support.
+    ///
+    /// @param routerArg routes parsed admin commands to the matching engine
+    /// @param instrumentResolverArg resolves FIX symbols to instrument ids
+    /// @param translatorArg maps FIX admin fields to internal command types
+    /// @param correlationIdGeneratorArg supplies monotonic command correlation ids
+    /// @param systemConfigServiceArg backs runtime config commands, or `null` to disable them
     public ArtioAdminHandler(
             final AdminCommandRouter routerArg,
             final AdminInstrumentResolver instrumentResolverArg,
@@ -140,6 +151,13 @@ public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHa
 
     /// Creates the handler with config-service + feature-catalog support
     /// (production wiring shape).
+    ///
+    /// @param routerArg routes parsed admin commands to the matching engine
+    /// @param instrumentResolverArg resolves FIX symbols to instrument ids
+    /// @param translatorArg maps FIX admin fields to internal command types
+    /// @param correlationIdGeneratorArg supplies monotonic command correlation ids
+    /// @param systemConfigServiceArg backs runtime config commands, or `null` to disable them
+    /// @param featureSetArg catalog of enabled admin features used to gate inbound MsgTypes
     public ArtioAdminHandler(
             final AdminCommandRouter routerArg,
             final AdminInstrumentResolver instrumentResolverArg,

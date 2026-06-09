@@ -29,6 +29,7 @@ public final class AdminEvent {
     private int lastInstrumentId;
     private long timestampNanos;
 
+    /// Creates an empty event with its scratch message buffer pre-allocated.
     public AdminEvent() {
         this.formatId = "";
         this.schemaVersion = 0;
@@ -89,12 +90,24 @@ public final class AdminEvent {
         this.timestampNanos = 0L;
     }
 
+    /// Returns the plugin format identifier.
+    ///
+    /// @return the plugin format identifier
     public String formatId() { return formatId; }
 
+    /// Returns the plugin schema version.
+    ///
+    /// @return the plugin schema version
     public int schemaVersion() { return schemaVersion; }
 
+    /// Returns the consecutive failure count that crossed the threshold.
+    ///
+    /// @return the error count
     public long errorCount() { return errorCount; }
 
+    /// Returns the class name of the last exception observed.
+    ///
+    /// @return the last exception type name
     public String lastExceptionType() { return lastExceptionType; }
 
     /// Returns the internal byte buffer holding the exception message.
@@ -104,11 +117,23 @@ public final class AdminEvent {
     /// @return the internal message buffer
     public byte[] messageBytes() { return messageBytes; }
 
+    /// Returns the number of valid bytes in the message buffer.
+    ///
+    /// @return the message length in bytes
     public int messageLength() { return messageLength; }
 
+    /// Returns the SPI call name that failed.
+    ///
+    /// @return the last event type
     public String lastEventType() { return lastEventType; }
 
+    /// Returns the instrument ID associated with the failing call, or `-1`.
+    ///
+    /// @return the last instrument ID, or `-1` if none
     public int lastInstrumentId() { return lastInstrumentId; }
 
+    /// Returns the wall-clock timestamp (nanos) when the threshold was reached.
+    ///
+    /// @return the event timestamp in nanoseconds
     public long timestampNanos() { return timestampNanos; }
 }

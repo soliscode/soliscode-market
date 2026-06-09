@@ -135,11 +135,15 @@ public final class MdSbePluginRegistry {
 
     /// All currently-active format plugins. Order matches discovery +
     /// explicit-merge order.
+    ///
+    /// @return the list of active format plugins in discovery order
     public List<MdSbeFormatPlugin> formatPlugins() {
         return new ArrayList<>(byFormatKey.values());
     }
 
     /// All currently-active control planes.
+    ///
+    /// @return an unmodifiable view of the active control planes
     public List<MdSbeControlPlane> controlPlanes() {
         return Collections.unmodifiableList(controlPlanes);
     }
@@ -148,6 +152,8 @@ public final class MdSbePluginRegistry {
     /// by the control plane when handling a subscribe request that
     /// specifies a target format.
     ///
+    /// @param formatId      the plugin's `formatId`
+    /// @param schemaVersion the plugin's `schemaVersion`
     /// @return the plugin, or null if no plugin with that key is registered
     public @Nullable MdSbeFormatPlugin lookup(final String formatId, final int schemaVersion) {
         return byFormatKey.get(keyOf(formatId, schemaVersion));

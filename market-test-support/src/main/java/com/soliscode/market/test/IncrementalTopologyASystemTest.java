@@ -219,6 +219,9 @@ public abstract class IncrementalTopologyASystemTest {
     }
 
     /// Creates an additional MD client.
+    ///
+    /// @param senderCompId the SenderCompID for the new client
+    /// @return a started market-data client
     protected MarketDataTestClient additionalMarketDataClient(final String senderCompId) {
         MarketDataTestClient client = new MarketDataTestClient("localhost",
                         SharedPorts.mdPort(), senderCompId, "IMARKET");
@@ -227,6 +230,9 @@ public abstract class IncrementalTopologyASystemTest {
     }
 
     /// T-0131 — Artio sibling MD helper.
+    ///
+    /// @param senderCompId the SenderCompID for the new client
+    /// @return a started Artio market-data client
     protected ArtioMarketDataTestClient additionalArtioMarketDataClient(final String senderCompId) {
         MediaDriver driver = Objects.requireNonNull(autowiredMediaDriver,
                 "MediaDriver must be available; market.artio.enabled=true required");
@@ -239,6 +245,9 @@ public abstract class IncrementalTopologyASystemTest {
     }
 
     /// T-0131 — Artio sibling OE helper.
+    ///
+    /// @param senderCompId the SenderCompID for the new client
+    /// @return a started Artio order-entry client registered with the venue
     protected ArtioFixTestClient additionalArtioOrderEntryClient(final String senderCompId) {
         MediaDriver driver = Objects.requireNonNull(autowiredMediaDriver,
                 "MediaDriver must be available; market.artio.enabled=true required");

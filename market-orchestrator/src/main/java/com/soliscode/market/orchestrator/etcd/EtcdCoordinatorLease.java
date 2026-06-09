@@ -44,6 +44,11 @@ public final class EtcdCoordinatorLease {
     private final ByteSequence key;
     private final long ttlSeconds;
 
+    /// Creates a coordinator lease backed by an etcd key.
+    ///
+    /// @param clientArg the jetcd client
+    /// @param keyPath the etcd key used to hold the lease
+    /// @param ttlSecondsArg the lease TTL in seconds (must be positive)
     public EtcdCoordinatorLease(final Client clientArg, final String keyPath, final long ttlSecondsArg) {
         if (ttlSecondsArg <= 0) {
             throw new IllegalArgumentException("ttlSeconds must be positive");
@@ -56,6 +61,9 @@ public final class EtcdCoordinatorLease {
     /// Tries to acquire the lease for `coordinatorId`. Returns the etcd
     /// lease id on success, or empty if another coordinator is already
     /// authoritative.
+    ///
+    /// @param coordinatorId the coordinator attempting to acquire the lease
+    /// @return the etcd lease id on success, or empty if another coordinator holds it
     public Optional<Long> tryAcquire(final String coordinatorId) {
         try {
             LeaseGrantResponse grant = client.getLeaseClient()
@@ -89,6 +97,9 @@ public final class EtcdCoordinatorLease {
 
     /// Sends a one-shot lease keep-alive. Returns false if the lease has
     /// already expired or been revoked.
+    ///
+    /// @param leaseId the etcd lease id to keep alive
+    /// @return `true` if the lease is still alive after the keep-alive
     public boolean keepAliveOnce(final long leaseId) {
         try {
             LeaseKeepAliveResponse resp = client.getLeaseClient()
@@ -106,6 +117,8 @@ public final class EtcdCoordinatorLease {
     /// Releases the lease (and therefore the key). Called on graceful
     /// coordinator shutdown so the next standby acquires immediately
     /// rather than waiting for TTL expiry.
+    ///
+    /// @param leaseId the etcd lease id to revoke
     public void revoke(final long leaseId) {
         try {
             client.getLeaseClient().revoke(leaseId).get(5, TimeUnit.SECONDS);
@@ -119,6 +132,8 @@ public final class EtcdCoordinatorLease {
 
     /// Reads the current lease holder (if any). Used by standby
     /// coordinators to display who they are waiting on.
+    ///
+    /// @return the current lease holder's coordinator id, or empty if unheld
     public Optional<String> currentHolder() {
         try {
             GetResponse resp = client.getKVClient().get(key).get(5, TimeUnit.SECONDS);

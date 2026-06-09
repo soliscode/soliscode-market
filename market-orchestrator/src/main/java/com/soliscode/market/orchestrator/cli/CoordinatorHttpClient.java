@@ -20,6 +20,10 @@ public final class CoordinatorHttpClient {
     private final String baseUrl;
     private final String bearerToken;
 
+    /// Creates a client pointed at the coordinator's base URL.
+    ///
+    /// @param baseUrlArg the coordinator base URL (e.g. `http://coordinator.us-east-prod:8080`)
+    /// @param bearerTokenArg the bearer token for auth, or null/blank for none
     public CoordinatorHttpClient(final String baseUrlArg, final String bearerTokenArg) {
         if (baseUrlArg == null || baseUrlArg.isBlank()) {
             throw new IllegalArgumentException(
@@ -30,10 +34,19 @@ public final class CoordinatorHttpClient {
         this.bearerToken = bearerTokenArg == null ? "" : bearerTokenArg;
     }
 
+    /// Issues a GET against the coordinator at the given path.
+    ///
+    /// @param path the request path, relative to the base URL
+    /// @return the HTTP response with its body as a string
     public HttpResponse<String> get(final String path) {
         return send("GET", path, null);
     }
 
+    /// Issues a POST against the coordinator at the given path.
+    ///
+    /// @param path the request path, relative to the base URL
+    /// @param body the JSON request body, or null for an empty body
+    /// @return the HTTP response with its body as a string
     public HttpResponse<String> post(final String path, final String body) {
         return send("POST", path, body);
     }

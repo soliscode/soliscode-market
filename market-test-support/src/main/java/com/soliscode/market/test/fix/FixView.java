@@ -27,25 +27,45 @@ public interface FixView {
     /// The FIX MsgType (tag 35) of this captured message as a `String`
     /// (single-char types as their character — `"D"`, `"8"`, `"9"` —
     /// multi-char types as their concatenation — `"AB"`, `"AJ"`).
+    ///
+    /// @return the MsgType value of the captured message
     String msgType();
 
     /// Returns the value of `tag` as a `String`, or throws if the tag
     /// is not present. Use [#isSetField] to guard optional tags.
+    ///
+    /// @param tag the FIX tag number to read
+    /// @return the tag value as a string
     String getString(int tag);
 
     /// Returns the value of `tag` parsed as `int`.
+    ///
+    /// @param tag the FIX tag number to read
+    /// @return the tag value parsed as an int
     int getInt(int tag);
 
     /// Returns the value of `tag` parsed as `long`.
+    ///
+    /// @param tag the FIX tag number to read
+    /// @return the tag value parsed as a long
     long getLong(int tag);
 
     /// Returns the value of `tag` parsed as a single `char` (the first
     /// byte of the value).
+    ///
+    /// @param tag the FIX tag number to read
+    /// @return the tag value as its first character
     char getChar(int tag);
 
     /// Returns the value of `tag` parsed as `double` (FIX decimal form).
+    ///
+    /// @param tag the FIX tag number to read
+    /// @return the tag value parsed as a double
     double getDouble(int tag);
 
     /// `true` when `tag` is present in the captured bytes.
+    ///
+    /// @param tag the FIX tag number to test
+    /// @return `true` if the tag is present in the captured message
     boolean isSetField(int tag);
 }

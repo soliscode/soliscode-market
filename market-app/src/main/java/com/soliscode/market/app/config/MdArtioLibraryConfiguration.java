@@ -67,7 +67,7 @@ public class MdArtioLibraryConfiguration {
     ///
     /// @param bridge          the F-038 acceptor bridge
     /// @param depthCacheStore symbol → instrumentId source
-    /// @param properties      market properties tree
+    /// @param marketData      market-data properties tree
     /// @return the adapter
     @Bean
     @ConditionalOnMissingBean(MdRequestReceiver.class)
@@ -87,7 +87,7 @@ public class MdArtioLibraryConfiguration {
     /// Per-session-affinity writer pool. Each writer drains its own
     /// SPSC frame queue, frames the wire bytes via [com.soliscode.market.marketdata.fixmd.MdArtioFixFramer],
     /// and sends via `Session.trySend(DirectBuffer)`. Pool sizing
-    /// matches the QFJ [com.soliscode.market.marketdata.fixmd.MdFixWriterPool]
+    /// matches the QFJ `MdFixWriterPool`
     /// defaults (writer count = 1, queue + slot capacity = 1024,
     /// per-slot frame buffer = 8 KB) — Step 8 may revise after
     /// `MarketDataLatencyIT` reports.
@@ -118,7 +118,7 @@ public class MdArtioLibraryConfiguration {
 
     /// Production [MarketDataArtioAcceptor] — owns the writer-pool
     /// lifecycle and the synthetic-initial-snapshot drain.
-    /// Replaces [com.soliscode.market.marketdata.MarketDataFIXAcceptor]
+    /// Replaces the QFJ `MarketDataFIXAcceptor`
     /// on the Artio path; the QFJ acceptor bean is suppressed when
     /// `market.artio.market-data.enabled=true`.
     ///

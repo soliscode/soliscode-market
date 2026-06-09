@@ -31,6 +31,8 @@ public class DropCopyConfiguration {
     public DropCopyConfiguration() {}
 
     /// Creates the trade report ID generator.
+    ///
+    /// @return the trade report ID generator
     @Bean
     public TradeReportIdGenerator tradeReportIdGenerator() {
         return new TradeReportIdGenerator(1L);
@@ -38,6 +40,9 @@ public class DropCopyConfiguration {
 
     /// Creates the Artio-side trade capture report builder used by the
     /// drop copy consumer thread.
+    ///
+    /// @param tradeReportIdGenerator generator for unique trade report IDs
+    /// @return the trade capture report builder
     @Bean
     public ArtioTradeCaptureReportBuilder artioTradeCaptureReportBuilder(
             final TradeReportIdGenerator tradeReportIdGenerator) {
@@ -45,6 +50,9 @@ public class DropCopyConfiguration {
     }
 
     /// Creates the drop copy event dispatcher.
+    ///
+    /// @param dropCopy drop-copy configuration (queue sizing)
+    /// @return the drop copy dispatcher
     @Bean
     public DropCopyDispatcher dropCopyDispatcher(final DropCopyProperties dropCopy) {
         int queueCapacity = dropCopy.queueSize() > 0
@@ -54,6 +62,10 @@ public class DropCopyConfiguration {
     }
 
     /// Creates the trade pairing coordinator for drop copy delivery.
+    ///
+    /// @param orderContextStore  store resolving order context for paired trades
+    /// @param dropCopyDispatcher dispatcher the coordinator publishes to
+    /// @return the trade pairing coordinator
     @Bean
     public TradePairingCoordinator tradePairingCoordinator(
             final OrderContextStore orderContextStore,
@@ -63,6 +75,10 @@ public class DropCopyConfiguration {
 
     /// Single daemon thread that drains all drop-copy session MPSC queues and
     /// delivers TradeCaptureReports via Artio `Session.trySend`.
+    ///
+    /// @param dispatcher the dispatcher whose queues are drained
+    /// @param builder    builder that formats trade capture reports
+    /// @return the drop copy consumer thread
     @Bean(initMethod = "start", destroyMethod = "stop")
     public DropCopyConsumerThread dropCopyConsumerThread(
             final DropCopyDispatcher dispatcher,

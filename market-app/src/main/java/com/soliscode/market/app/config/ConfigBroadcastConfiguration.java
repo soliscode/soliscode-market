@@ -88,6 +88,7 @@ public class ConfigBroadcastConfiguration {
     /// @param overlay         the local overlay to apply to
     /// @param catalog         the typed-key catalog for resolving records
     /// @param parkNanosOnIdle tailer park-between-polls duration
+    /// @param extraHandlers   additional decoded-frame handlers contributed by other beans
     /// @return the running tailer (stopped on context close)
     @Bean(initMethod = "start", destroyMethod = "stop")
     @ConditionalOnExpression(

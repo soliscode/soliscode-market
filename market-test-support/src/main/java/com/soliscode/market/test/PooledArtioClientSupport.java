@@ -112,6 +112,10 @@ public final class PooledArtioClientSupport {
     /// Registers an order-entry CompID with the running venue at runtime so the
     /// membership-enforcing OE acceptor accepts the logon. Idempotent within a
     /// context incarnation; re-applied after a context reboot (fresh registry).
+    ///
+    /// @param oeContext the venue order-entry Spring context to register against
+    /// @param acceptorCompId the venue's acceptor CompID
+    /// @param clientCompId the client CompID to register as a member
     public static void registerOeSession(final ConfigurableApplicationContext oeContext,
                                          final String acceptorCompId, final String clientCompId) {
         MembershipService svc = oeContext.getBeanProvider(MembershipService.class).getIfAvailable();

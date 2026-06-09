@@ -33,6 +33,13 @@ public final class ShardFailoverHandler {
     private final AuditMirror auditMirror;
     private final Duration phaseTimeout;
 
+    /// Creates a handler that runs a fenced handoff for a failed shard.
+    ///
+    /// @param registryArg the failover registry holding per-shard configs
+    /// @param handoffForShardArg factory producing a handoff driver per shard
+    /// @param reportStoreArg the worker-report store the handoff polls
+    /// @param auditMirrorArg the audit mirror that records failover events
+    /// @param phaseTimeoutArg the maximum time to wait for any handoff phase
     public ShardFailoverHandler(final FailoverRegistry registryArg,
                                   final java.util.function.IntFunction<SeqNumFencedHandoff> handoffForShardArg,
                                   final WorkerReportStore reportStoreArg,
@@ -46,6 +53,9 @@ public final class ShardFailoverHandler {
     }
 
     /// Runs the handoff for one shard. Returns the new primary id.
+    ///
+    /// @param shardId the shard to fail over
+    /// @return the identity of the new primary after the handoff
     public String handle(final int shardId) {
         ShardFailoverConfig cfg = registry.get(shardId)
             .orElseThrow(() -> new IllegalArgumentException(

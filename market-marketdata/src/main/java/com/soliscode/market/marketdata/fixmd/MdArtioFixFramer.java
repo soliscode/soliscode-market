@@ -33,7 +33,7 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 /// performed at the offset the plugin recorded.
 ///
 /// **Replaces** the QFJ `Session.sendToTarget(Message)` framing path used
-/// by the legacy [com.soliscode.market.marketdata.PreEncodedRawSnapshotMessage]
+/// by the legacy `PreEncodedRawSnapshotMessage`
 /// family — the framer's caller decides the output buffer offset and the
 /// caller hands the wire bytes to
 /// [uk.co.real_logic.artio.session.Session#trySend(org.agrona.DirectBuffer, int, int, int, long)].
@@ -94,8 +94,12 @@ public final class MdArtioFixFramer {
     /// @param mdReqIdLength   valid bytes in `mdReqIdAscii`
     /// @param spliceOffset    body-relative offset where `262=<mdReqId><SOH>`
     ///                        is inserted, or `-1` for no splice
-    /// @param senderCompId    `49=` value (US-ASCII text)
-    /// @param targetCompId    `56=` value (US-ASCII text)
+    /// @param senderCompIdAscii    `49=` value bytes (US-ASCII text)
+    /// @param senderCompIdOffset   start offset within `senderCompIdAscii`
+    /// @param senderCompIdLength   valid bytes in `senderCompIdAscii`
+    /// @param targetCompIdAscii    `56=` value bytes (US-ASCII text)
+    /// @param targetCompIdOffset   start offset within `targetCompIdAscii`
+    /// @param targetCompIdLength   valid bytes in `targetCompIdAscii`
     /// @param seqNum          message sequence number for `34=`
     /// @param sendingTimeEpochMillis  `52=` epoch millis (UTC); rendered as
     ///                                `YYYYMMDD-HH:MM:SS.sss`
@@ -198,12 +202,18 @@ public final class MdArtioFixFramer {
     }
 
     /// Backing buffer of the most recently framed message.
+    ///
+    /// @return the buffer holding the most recently framed message
     public MutableDirectBuffer buffer() { return buffer; }
 
     /// Start offset within [#buffer] of the most recently framed message.
+    ///
+    /// @return the start offset of the most recently framed message
     public int frameOffset() { return frameStart; }
 
     /// Length in bytes of the most recently framed message.
+    ///
+    /// @return the length in bytes of the most recently framed message
     public int frameLength() { return frameLength; }
 
     private int writePluginBodyWithSplice(final int posIn, final byte[] pluginBody,

@@ -102,6 +102,11 @@ public final class MatchingEventCodec {
     private final BookDeltaFlyweight bookDeltaFlyweight = new BookDeltaFlyweight();
     private final BookChangedFlyweight bookChangedFlyweight = new BookChangedFlyweight();
 
+    /// Creates a codec with freshly allocated decode flyweights. One codec
+    /// per encoding or decoding thread (the class is not thread-safe).
+    public MatchingEventCodec() {
+    }
+
     /// Returns the maximum encoded size of a `BookDelta` body with up to
     /// `maxEntries` per-level entries.
     ///

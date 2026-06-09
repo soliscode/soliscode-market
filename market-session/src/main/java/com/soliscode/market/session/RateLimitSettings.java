@@ -82,41 +82,57 @@ public final class RateLimitSettings {
         this.warningThresholdPct = warningThresholdPctArg;
     }
 
+    /// Returns the current per-session token-bucket capacity.
+    ///
     /// @return the current per-session bucket capacity
     public double sessionCapacity() {
         return sessionCapacity;
     }
 
+    /// Returns the current per-session token-bucket refill rate.
+    ///
     /// @return the current per-session refill rate (tokens/second)
     public double sessionRefillPerSecond() {
         return sessionRefillPerSecond;
     }
 
+    /// Returns the current per-firm token-bucket capacity.
+    ///
     /// @return the current per-firm bucket capacity
     public double firmCapacity() {
         return firmCapacity;
     }
 
+    /// Returns the current per-firm token-bucket refill rate.
+    ///
     /// @return the current per-firm refill rate (tokens/second)
     public double firmRefillPerSecond() {
         return firmRefillPerSecond;
     }
 
+    /// Returns the current order-to-trade-ratio breach threshold.
+    ///
     /// @return the current OTR breach threshold
     public double otrMaxRatio() {
         return otrMaxRatio;
     }
 
+    /// Returns the current order-to-trade-ratio breach action.
+    ///
     /// @return the current OTR breach action
     public RateLimitChecker.OtrAction otrAction() {
         return otrAction;
     }
 
+    /// Returns the current warning-threshold percentage of capacity.
+    ///
     /// @return the current warning-threshold percentage (0 = disabled)
     public double warningThresholdPct() {
         return warningThresholdPct;
     }
 
+    /// Returns the current settings generation counter.
+    ///
     /// @return the current generation; bumped on every reconfiguration
     public long generation() {
         return generation.get();

@@ -79,6 +79,9 @@ public final class MarketStateAdminBroadcastConsumer {
     }
 
     /// Convenience constructor with default 100µs park + standard thread name.
+    ///
+    /// @param channelArg            the admin broadcast channel to poll
+    /// @param marketStateManagerArg the manager to dispatch market-state changes to
     public MarketStateAdminBroadcastConsumer(
             final AdminBroadcastChannel channelArg,
             final MarketStateManager marketStateManagerArg) {

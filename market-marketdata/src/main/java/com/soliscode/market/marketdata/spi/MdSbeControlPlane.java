@@ -32,9 +32,13 @@ public interface MdSbeControlPlane {
 
     /// Stable name. Examples: `fix`, `rest`, `grpc`.
     /// Used in logs + `/actuator/info`.
+    ///
+    /// @return the stable control-plane name
     String name();
 
     /// Open the listener + accept connections.
+    ///
+    /// @throws Exception if the listener cannot be opened
     void start() throws Exception;
 
     /// Close the listener + drop in-flight connections.

@@ -105,6 +105,11 @@ public final class Fix44StandardPlugin implements MdFixFormatPlugin {
     /// (matching dispatch thread) — no volatile, no synchronization.
     private int lastMdReqIdSpliceOffset = -1;
 
+    /// Creates the plugin. Invoked by the SPI `ServiceLoader`; the plugin
+    /// holds no construction-time state beyond its zero-initialized fields.
+    public Fix44StandardPlugin() {
+    }
+
     @Override
     public PluginManifest manifest() {
         return new PluginManifest(

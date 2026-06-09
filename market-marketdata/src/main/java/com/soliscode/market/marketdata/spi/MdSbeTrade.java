@@ -17,6 +17,13 @@ package com.soliscode.market.marketdata.spi;
 ///   the wire `Side` enum.
 /// - `executionTimeNanos` — venue-side execution timestamp (nanos
 ///   since epoch). Matches the matching layer's clock.
+///
+/// @param instrumentId the matching-layer instrument that traded
+/// @param tradeId venue-unique trade identifier, stable across feeds
+/// @param price execution price, fixed-point × 10000
+/// @param quantity executed quantity
+/// @param aggressorIsBuy `true` if the buy side was the aggressor, `false` if the sell side was
+/// @param executionTimeNanos venue-side execution timestamp (nanos since epoch)
 public record MdSbeTrade(
         int instrumentId,
         long tradeId,

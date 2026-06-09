@@ -43,6 +43,11 @@ public final class EtcdHostStateStore implements com.soliscode.market.orchestrat
     private final long ttlSeconds;
     private final ObjectMapper mapper;
 
+    /// Creates a host-state store publishing self-reports under an etcd key prefix.
+    ///
+    /// @param clientArg the jetcd client
+    /// @param keyPrefixArg the etcd key prefix for host reports (must end with `/`)
+    /// @param ttlSecondsArg the lease TTL in seconds applied to report keys (must be positive)
     public EtcdHostStateStore(final Client clientArg, final String keyPrefixArg, final long ttlSecondsArg) {
         if (!keyPrefixArg.endsWith("/")) {
             throw new IllegalArgumentException("keyPrefix must end with '/' — got " + keyPrefixArg);

@@ -118,34 +118,59 @@ public final class FrameSlot {
         this.rptSeq = 0L;
     }
 
+    /// Returns the subscriber bound to this slot, or `null` if the slot is unbound.
+    ///
+    /// @return the bound subscriber snapshot, or `null`
     public @Nullable SubscriberSnapshot subscriber() { return subscriber; }
 
     /// Returns the slot's owned body buffer. Bytes `[0, bodyLength())` are valid.
+    ///
+    /// @return the slot's owned body buffer
     public byte[] bodyBuf() { return bodyBuf; }
 
     /// Always `0` — the slot copies body bytes to position 0 of its owned buffer.
+    ///
+    /// @return always `0`
     public int bodyOffset() { return 0; }
 
+    /// Returns the number of valid body bytes in the buffer.
+    ///
+    /// @return the valid body length in bytes
     public int bodyLength() { return bodyLength; }
 
+    /// Returns whether this frame carries an initial snapshot.
+    ///
+    /// @return `true` if this frame is an initial snapshot, `false` for an incremental
     public boolean initialSnapshot() { return initialSnapshot; }
 
+    /// Returns the subscription epoch captured when the slot was populated.
+    ///
+    /// @return the subscription epoch
     public long subscriptionEpoch() { return subscriptionEpoch; }
 
+    /// Returns the index of the MD format plugin that produced the body bytes.
+    ///
+    /// @return the plugin index
     public int pluginIndex() { return pluginIndex; }
 
     /// Body-relative offset where `262=<mdReqId><SOH>` is spliced by the writer,
     /// or `-1` for the no-splice path. Mirrors `plugin.lastMdReqIdSpliceOffset()`
     /// as captured by the dispatcher at encode time.
+    ///
+    /// @return the body-relative splice offset, or `-1` for no splice
     public int spliceOffset() { return spliceOffset; }
 
     /// MsgType byte (`'X'` or `'W'`). The writer routes to the matching
     /// `PreEncodedRawBody*Message` based on this value.
+    ///
+    /// @return the FIX MsgType byte for this frame
     public byte msgType() { return msgType; }
 
     /// `RptSeq` (FIX tag 83) for the event. Informational — used for telemetry
     /// and log correlation; not re-written into the body by the writer (the
     /// plugin already emitted it inline in the body bytes).
+    ///
+    /// @return the `RptSeq` value for this event
     public long rptSeq() { return rptSeq; }
 
     /// Convenience accessor for the state holder associated with the bound

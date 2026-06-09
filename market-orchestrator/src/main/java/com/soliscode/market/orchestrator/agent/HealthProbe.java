@@ -52,6 +52,11 @@ public final class HealthProbe implements AutoCloseable {
     private final ConcurrentHashMap<String, Integer> consecutiveFailures =
         new ConcurrentHashMap<>();
 
+    /// Creates a health probe that polls registered roles' actuator endpoints.
+    ///
+    /// @param pollIntervalArg the interval between health polls (must be positive)
+    /// @param failureThresholdArg consecutive failures before a role is unhealthy (must be >= 1)
+    /// @param actuatorPortForArg resolves a role to its actuator port
     public HealthProbe(final Duration pollIntervalArg, final int failureThresholdArg,
                          final Function<String, Integer> actuatorPortForArg) {
         if (pollIntervalArg == null || pollIntervalArg.isNegative() || pollIntervalArg.isZero()) {
@@ -74,22 +79,32 @@ public final class HealthProbe implements AutoCloseable {
     }
 
     /// Registers a role for periodic probing.
+    ///
+    /// @param role the role to begin probing
     public void register(final String role) {
         states.putIfAbsent(role, new AtomicReference<>(HealthState.UNKNOWN));
         consecutiveFailures.putIfAbsent(role, 0);
     }
 
+    /// Stops probing a role and discards its recorded state.
+    ///
+    /// @param role the role to stop probing
     public void unregister(final String role) {
         states.remove(role);
         consecutiveFailures.remove(role);
     }
 
+    /// Starts the periodic poll loop on the probe's scheduler thread.
     public void start() {
         scheduler.scheduleAtFixedRate(this::pollAll,
             pollInterval.toMillis(), pollInterval.toMillis(),
             TimeUnit.MILLISECONDS);
     }
 
+    /// Returns the most recently observed health state of a role.
+    ///
+    /// @param role the role to query
+    /// @return the role's last observed health state, or `UNKNOWN` if unregistered
     public HealthState stateFor(final String role) {
         AtomicReference<HealthState> ref = states.get(role);
         return ref == null ? HealthState.UNKNOWN : ref.get();

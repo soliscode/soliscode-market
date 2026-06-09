@@ -15,14 +15,14 @@ import com.soliscode.market.session.artiogen.builder.SecurityStatusEncoder;
 
 import uk.co.real_logic.artio.builder.Encoder;
 
-/// Artio sibling of [SecurityStatusBroadcaster] — fans
+/// Artio sibling of the QFJ {@code SecurityStatusBroadcaster} — fans
 /// `SecurityStatus (35=f)` out to every logged-in FIX session whenever
 /// the [SessionTradingStateCache] transitions an instrument's
 /// [TradingState], without depending on QuickFIX/J. Package-private
 /// new-class sibling per
 /// `docs/tech-design/artio-migration/session-coexistence-shim.md` §3.1;
 /// no production bean wiring during T-0133 (the QFJ
-/// [SecurityStatusBroadcaster] remains the live broadcaster until
+/// {@code SecurityStatusBroadcaster} remains the live broadcaster until
 /// T-0129's acceptor flip).
 ///
 /// **Behavioural parity with the QFJ-side.** Same broadcast model
@@ -188,6 +188,8 @@ public final class ArtioSecurityStatusBroadcaster
     /// inject a snapshot list.
     @FunctionalInterface
     public interface LoggedInSessionSource {
+        /// Returns the currently-logged-in session ids.
+        ///
         /// @return iterable of currently-logged-in session ids (string projection)
         Iterable<String> loggedInSessionIds();
     }
@@ -199,6 +201,8 @@ public final class ArtioSecurityStatusBroadcaster
     /// at MD-snapshot scope, not session-thread scope).
     @FunctionalInterface
     public interface ArtioMessageSender {
+        /// Sends a populated Artio encoder to the named session.
+        ///
         /// @param encoder   populated Artio encoder
         /// @param sessionId target session (string projection)
         /// @return `true` on successful enqueue; `false` if session is unreachable

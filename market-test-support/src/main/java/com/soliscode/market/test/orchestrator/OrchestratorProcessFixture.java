@@ -74,15 +74,41 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
         this.bearerToken = bearerTokenArg;
     }
 
+    /// Returns a new fixture builder.
+    ///
+    /// @return a fresh {@link Builder}
     public static Builder builder() {
         return new Builder();
     }
 
+    /// The embedded etcd harness handle.
+    ///
+    /// @return the embedded etcd harness handle
     public EtcdTestHarness.Handle etcd() { return etcd; }
+
+    /// The path to the generated orchestrator manifest.
+    ///
+    /// @return the path to the generated orchestrator manifest
     public Path manifestPath() { return manifestPath; }
+
+    /// The coordinator process base URL.
+    ///
+    /// @return the coordinator process base URL
     public String coordinatorBaseUrl() { return coordinatorBaseUrl; }
+
+    /// The agent process base URL.
+    ///
+    /// @return the agent process base URL
     public String agentBaseUrl() { return agentBaseUrl; }
+
+    /// The bearer token used to authenticate to coordinator/agent.
+    ///
+    /// @return the bearer token used to authenticate to coordinator/agent
     public String bearerToken() { return bearerToken; }
+
+    /// The path to the orchestrator jar under test.
+    ///
+    /// @return the path to the orchestrator jar under test
     public Path orchestratorJar() { return orchestratorJar; }
 
     @Override
@@ -109,6 +135,7 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
         }
     }
 
+    /// Fluent builder that configures and launches an {@link OrchestratorProcessFixture}.
     public static final class Builder {
         private Path manifestTemplate;
         private Path marketAppJar;
@@ -119,15 +146,63 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
         private int coordinatorPort;
         private int agentPort;
 
+        /// Package-private — use {@link OrchestratorProcessFixture#builder()}.
+        private Builder() { }
+
+        /// Sets the manifest template to render.
+        ///
+        /// @param p the manifest template to render
+        /// @return this builder
         public Builder manifestTemplate(final Path p) { this.manifestTemplate = p; return this; }
+
+        /// Sets the market-app jar to launch venues from.
+        ///
+        /// @param p the market-app jar to launch venues from
+        /// @return this builder
         public Builder marketAppJar(final Path p) { this.marketAppJar = p; return this; }
+
+        /// Sets the orchestrator jar under test.
+        ///
+        /// @param p the orchestrator jar under test
+        /// @return this builder
         public Builder orchestratorJar(final Path p) { this.orchestratorJar = p; return this; }
+
+        /// Sets the working directory for spawned processes.
+        ///
+        /// @param p the working directory for spawned processes
+        /// @return this builder
         public Builder workDir(final Path p) { this.workDir = p; return this; }
+
+        /// Sets the config overlay applied to launched venues.
+        ///
+        /// @param p the config overlay applied to launched venues
+        /// @return this builder
         public Builder configOverlay(final Path p) { this.configOverlay = p; return this; }
+
+        /// Sets the bearer token for coordinator/agent auth.
+        ///
+        /// @param t the bearer token for coordinator/agent auth
+        /// @return this builder
         public Builder bearerToken(final String t) { this.bearerToken = t; return this; }
+
+        /// Sets the coordinator HTTP port.
+        ///
+        /// @param p the coordinator HTTP port
+        /// @return this builder
         public Builder coordinatorPort(final int p) { this.coordinatorPort = p; return this; }
+
+        /// Sets the agent HTTP port.
+        ///
+        /// @param p the agent HTTP port
+        /// @return this builder
         public Builder agentPort(final int p) { this.agentPort = p; return this; }
 
+        /// Renders the manifest, starts etcd, and launches the coordinator and
+        /// agent processes, blocking until both report ready.
+        ///
+        /// @return the started fixture
+        /// @throws IOException if process launch or manifest rendering fails
+        /// @throws InterruptedException if interrupted while waiting for readiness
         public OrchestratorProcessFixture start() throws IOException, InterruptedException {
             require(manifestTemplate, "manifestTemplate");
             require(marketAppJar, "marketAppJar");

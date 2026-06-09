@@ -8,6 +8,7 @@ public class ConfigValidationException extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
 
+    /// The validation result carrying the machine-readable rejection code and reason.
     private final ValidationResult result;
 
     /// Creates a validation-rejection exception.

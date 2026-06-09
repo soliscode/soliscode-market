@@ -57,6 +57,10 @@ public class AdminBroadcastRoleConfiguration {
     private final String channelType;
     private final String chroniclePath;
 
+    /// Creates the configuration, capturing the broadcast-channel settings.
+    ///
+    /// @param channelTypeArg   broadcast-channel type (`CHRONICLE` or `AERON`)
+    /// @param chroniclePathArg Chronicle Queue path (required for `CHRONICLE`)
     public AdminBroadcastRoleConfiguration(
             final @Value("${market.admin.broadcast-channel.type:CHRONICLE}") String channelTypeArg,
             final @Value("${market.admin.broadcast-channel.chronicle-path:}") String chroniclePathArg) {
@@ -64,6 +68,12 @@ public class AdminBroadcastRoleConfiguration {
         this.chroniclePath = chroniclePathArg;
     }
 
+    /// Cross-process admin broadcast channel for ROLE_DRIVEN topologies. The
+    /// `admin-active` profile gets a writer (PRIMARY); every other role JVM
+    /// gets a tailer. Only the `CHRONICLE` channel type is supported here.
+    ///
+    /// @param env the Spring environment, used to detect the active role profile
+    /// @return the configured admin broadcast channel
     @Bean(destroyMethod = "close")
     public AdminBroadcastChannel adminBroadcastChannel(final Environment env) {
         boolean isWriter = env.acceptsProfiles(Profiles.of("admin-active"));
@@ -107,6 +117,9 @@ public class AdminBroadcastRoleConfiguration {
     /// `@Profile("session-active")` on the bean method overrides this
     /// configuration class's broader profile list — Spring picks the
     /// narrower one.
+    /// @param channel             the admin broadcast channel to poll
+    /// @param marketStateManager  the manager to dispatch market-state changes to
+    /// @return the session-side market-state consumer
     @Bean(initMethod = "start", destroyMethod = "stop")
     @Profile("session-active")
     public MarketStateAdminBroadcastConsumer marketStateAdminBroadcastConsumer(

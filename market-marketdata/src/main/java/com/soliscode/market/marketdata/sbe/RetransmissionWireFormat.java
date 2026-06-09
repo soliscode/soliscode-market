@@ -56,17 +56,24 @@ package com.soliscode.market.marketdata.sbe;
 /// own thread and does not affect the matching dispatch path.
 public final class RetransmissionWireFormat {
 
-    /// Frame type byte values.
+    /// Frame type byte for a data (retransmitted message) frame.
     public static final byte TYPE_DATA = 0x01;
+    /// Frame type byte for an error frame.
     public static final byte TYPE_ERROR = 0x02;
+    /// Frame type byte for the end-of-stream frame.
     public static final byte TYPE_END = 0x03;
 
-    /// Error codes. Stable across protocol versions.
+    /// Error code: requested gap is older than the retained ring buffer.
     public static final short ERR_GAP_TOO_OLD = 1;
+    /// Error code: the requested `formatId` is not served.
     public static final short ERR_UNKNOWN_FORMAT = 2;
+    /// Error code: the requested channel is not served.
     public static final short ERR_UNKNOWN_CHANNEL = 3;
+    /// Error code: the requested sequence range is invalid.
     public static final short ERR_INVALID_RANGE = 4;
+    /// Error code: the requested range is ahead of what has been published.
     public static final short ERR_FUTURE = 5;
+    /// Error code: an internal error occurred while serving the request.
     public static final short ERR_INTERNAL = 99;
 
     private RetransmissionWireFormat() {

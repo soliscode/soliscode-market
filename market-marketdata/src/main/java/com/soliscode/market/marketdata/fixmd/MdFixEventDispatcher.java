@@ -29,9 +29,9 @@ import com.soliscode.market.api.fixmd.spi.events.TradingSessionStatusEvent;
 /// a per-plugin "encoded this event" boolean array reset at the start of each
 /// dispatch call.
 ///
-/// **Stage 2** lives in [MdFixWriter]: drain `FrameSlot`s, assemble the
+/// **Stage 2** lives in `MdFixWriter`: drain `FrameSlot`s, assemble the
 /// per-subscriber body via `PreEncodedRawBody*Message` (splicing
-/// `262=<mdReqId><SOH>` at the recorded offset), send via [MdFixMessageSink],
+/// `262=<mdReqId><SOH>` at the recorded offset), send via `MdFixMessageSink`,
 /// transition subscriber state from `PENDING_SNAPSHOT` to `ACTIVE` after the
 /// initial snapshot.
 ///
@@ -73,6 +73,12 @@ public final class MdFixEventDispatcher {
     private final boolean[] snapEncoded;
     private volatile @Nullable SnapshotEventSource snapshotEventSource;
 
+    /// Creates a dispatcher over the given plugin registry, subscription
+    /// registry, and frame-slot writer pool.
+    ///
+    /// @param registryArg             the FIX format plugin registry
+    /// @param subscriptionRegistryArg the per-session subscription registry
+    /// @param writerPoolArg           the pool of frame-slot writers
     public MdFixEventDispatcher(
             final MdFixPluginRegistry registryArg,
             final MdFixSubscriptionRegistry subscriptionRegistryArg,
@@ -318,6 +324,8 @@ public final class MdFixEventDispatcher {
     }
 
     /// Returns the registry the dispatcher dispatches into. Test-only convenience.
+    ///
+    /// @return the FIX format plugin registry backing this dispatcher
     public MdFixPluginRegistry registry() {
         return registry;
     }

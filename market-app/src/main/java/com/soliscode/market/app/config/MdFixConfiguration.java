@@ -53,7 +53,8 @@ public class MdFixConfiguration {
         return new MdFixMetrics(meterRegistry);
     }
 
-    /// Bounded MPSC queue draining admin events from every [SafePluginProxy] to the
+    /// Bounded MPSC queue draining admin events from every
+    /// [com.soliscode.market.marketdata.fixmd.SafePluginProxy] to the
     /// single [AdminEventWriterThread].
     ///
     /// @param properties the FIX MD properties tree
@@ -135,7 +136,8 @@ public class MdFixConfiguration {
 
     /// Constructs the matching-thread event dispatcher. Fan-out work landed in
     /// T-0109 sub-scope E.3: per-event subscriber iteration, encode-once per
-    /// plugin, per-subscriber [FrameSlot] populate + offer to the bound writer.
+    /// plugin, per-subscriber [com.soliscode.market.marketdata.fixmd.FrameSlot]
+    /// populate + offer to the bound writer.
     ///
     /// @param registry       the plugin registry
     /// @param subscriptions  the F-038 subscription registry (CoW snapshot reads)
@@ -167,6 +169,7 @@ public class MdFixConfiguration {
     /// @param dispatcher     the matching-thread dispatcher
     /// @param subscriber     the subscribe-time helper
     /// @param depthCacheStore the depth cache (drained by the snapshot loop)
+    /// @param marketData     market-data properties (snapshot depth sizing)
     /// @return the bridge
     @Bean
     public MdFixAcceptorBridge mdFixAcceptorBridge(
@@ -266,6 +269,8 @@ public class MdFixConfiguration {
     /// Producers (subscribe / unsubscribe) update this counter; the gauge reads
     /// it on each scrape.
     ///
+    /// @param metrics       the metrics holder the gauge is registered with
+    /// @param subscriptions the subscription registry seeding the initial count
     /// @return a fresh counter, initialised to zero
     @Bean
     public AtomicLong mdFixActiveSubscriptions(

@@ -342,6 +342,30 @@ public final class InstrumentProcessor implements Runnable {
     /// F-035 constructor variant adding `entryPolicy` and `pendingQueueCapacity`.
     /// Pre-existing constructors delegate here with `EntryPolicy.STRICT`
     /// and capacity `4096` so existing call sites stay source-compatible.
+    ///
+    /// @param instrumentIdArg the instrument shard ID
+    /// @param orderManagerArg manages order lifecycle state
+    /// @param matchingEngineArg the CLOB matching engine
+    /// @param stopListArg stop/stop-limit order list
+    /// @param bookChangedPoolArg pool for market data buffers
+    /// @param stateStoreArg per-instrument trading state
+    /// @param auctionManagerArg auction lifecycle orchestrator
+    /// @param cbMonitorArg circuit breaker monitor (null if disabled)
+    /// @param postCloseManagerArg post-close validator (null if disabled)
+    /// @param closingPriceStoreArg closing price store
+    /// @param postCloseModeArg post-close order acceptance policy
+    /// @param inboundTransportArg inbound command transport
+    /// @param sessionTransportsArg per-session outbound transports
+    /// @param marketDataTransportArg market data broadcast transport
+    /// @param leaseManagerArg lease manager for HA
+    /// @param syntheticCommandArg pre-allocated synthetic command
+    /// @param eventLogWriterArg event log writer (null in Topology A)
+    /// @param bookChangedLogWriterArg book-changed log writer
+    /// @param snapshotWriterArg snapshot writer (null in Topology A)
+    /// @param watermarkStoreArg watermark store (null in Topology A)
+    /// @param deltaEmissionArg delta emission config (null to disable deltas)
+    /// @param entryPolicyArg policy governing acceptance of auction-only orders
+    /// @param pendingQueueCapacity capacity of the auction pending-order queue
     public InstrumentProcessor(
             final int instrumentIdArg,
             final OrderManager orderManagerArg,

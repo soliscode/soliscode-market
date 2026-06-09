@@ -58,6 +58,7 @@ public class MatchingThreadHotPath {
         // intentionally empty
     }
 
+    /// Builds the broker and registers a depth-cache updater for instrument 7.
     @Setup(Level.Trial)
     public void setUp() {
         DepthCacheStore store = new DepthCacheStore(1);
@@ -67,6 +68,7 @@ public class MatchingThreadHotPath {
         broker.register(new DepthCacheUpdater(store));
     }
 
+    /// Fans a single book delta through the broker on the matching thread.
     @Benchmark
     public void fanOut() {
         broker.onBookDelta(7, delta);

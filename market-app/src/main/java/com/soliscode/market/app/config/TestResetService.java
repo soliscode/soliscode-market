@@ -161,6 +161,19 @@ public class TestResetService {
     ///     scheduler bean is not wired (`market.trading-schedule.enabled=false`)
     /// @param membershipServiceArg T-0048: used in step 14 to revert any
     ///     admin-command-induced firm suspensions. Always present
+    /// @param dropCopyDispatcherArg drop-copy dispatcher; null when drop
+    ///     copy is disabled
+    /// @param artioOutboundEventPollerArg outbound event poller; null when
+    ///     the poller bean is not wired
+    /// @param systemConfigServiceArg runtime system-config service; null in
+    ///     non-matching JVMs
+    /// @param rateLimitKeysArg runtime rate-limit config keys; null when
+    ///     rate limiting is disabled
+    /// @param collarKeysArg runtime market-order collar keys; null in
+    ///     non-matching JVMs
+    /// @param venueResetBroadcastArg primary-side admin broadcast channel;
+    ///     null in Topology A
+    /// @param featureCatalogKeysArg runtime feature-catalog keys; null when absent
     public TestResetService(
             final OrderContextStore orderContextStoreArg,
             final PendingCancelAllRegistry

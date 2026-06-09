@@ -24,7 +24,7 @@ import com.soliscode.market.api.fixmd.spi.events.TradingSessionStatusEvent;
 ///   - body-encode methods (`encodeIncrementalRefreshBody`, `encodeSnapshotFullRefreshBody`,
 ///     `encodeTradePrintBody`, `encodeSecurityStatusBody`, `encodeTradingSessionStatusBody`) run
 ///     on the matching dispatch thread and MUST be allocation-free;
-///   - [#frameForSession] runs on a writer thread and MAY allocate;
+///   - {@code frameForSession} runs on a writer thread and MAY allocate;
 ///   - [#parseDialectMdReqExtensions] and [#encodeMdRequestReject] run on a QuickFIX/J
 ///     session thread and MAY allocate;
 ///   - [#start(StartupContext)] and [#stop()] run on the startup / shutdown thread.
@@ -37,7 +37,7 @@ import com.soliscode.market.api.fixmd.spi.events.TradingSessionStatusEvent;
 /// [#start(StartupContext)] and reused per call.
 ///
 /// **Wire format ownership.** Plugins own the message body only. The platform's
-/// [#frameForSession] caller supplies the body bytes; the plugin's framer adds the
+/// {@code frameForSession} caller supplies the body bytes; the plugin's framer adds the
 /// FIX standard header (BeginString, BodyLength, MsgType, MsgSeqNum, SenderCompID,
 /// TargetCompID, SendingTime) and trailer (CheckSum) and returns the framed message.
 ///

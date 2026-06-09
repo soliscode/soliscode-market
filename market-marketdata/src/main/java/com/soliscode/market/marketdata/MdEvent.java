@@ -125,52 +125,72 @@ public final class MdEvent {
     }
 
     /// Returns the event-type discriminator (one of the `TYPE_*` constants).
+    ///
+    /// @return the event-type discriminator
     public byte type() {
         return type;
     }
 
     /// Returns the transferred buffer for book events; null otherwise.
+    ///
+    /// @return the transferred book-event buffer, or null
     public @Nullable Object ref() {
         return ref;
     }
 
     /// Returns the new trading state for [#TYPE_SECURITY_STATE]; null otherwise.
+    ///
+    /// @return the new trading state, or null for non-state events
     public @Nullable TradingState state() {
         return state;
     }
 
     /// Returns the affected instrument (`0` for venue-wide events).
+    ///
+    /// @return the affected instrument id, or `0` for venue-wide events
     public int instrumentId() {
         return instrumentId;
     }
 
     /// Returns the reason code ([#TYPE_SECURITY_STATE]) or event code
     /// ([#TYPE_SYSTEM_EVENT]).
+    ///
+    /// @return the reason code or event code, depending on event type
     public int i1() {
         return i1;
     }
 
     /// Returns `tradeId` for trades.
+    ///
+    /// @return the trade id for trade events
     public long v1() {
         return v1;
     }
 
     /// Returns `price` for trades; `eventTimeNanos` for state/system events.
+    ///
+    /// @return the trade price, or the event timestamp for state/system events
     public long v2() {
         return v2;
     }
 
     /// Returns `quantity` for trades.
+    ///
+    /// @return the trade quantity for trade events
     public long v3() {
         return v3;
     }
 
     /// Returns `executionTimeNanos` for trades.
+    ///
+    /// @return the execution timestamp in nanoseconds for trade events
     public long v4() {
         return v4;
     }
 
     /// Returns `aggressorIsBuy` for trades.
+    ///
+    /// @return true if the aggressing order was a buy, for trade events
     public boolean flag() {
         return flag;
     }

@@ -31,6 +31,10 @@ public record HandoffRecord(
     @Nullable String leaseHolder
 ) {
     /// Initial steady state with the given primary and standby identities.
+    ///
+    /// @param primaryId the initial primary's identity
+    /// @param standbyId the initial standby's identity
+    /// @return a steady-state handoff record at epoch 0
     public static HandoffRecord initial(final String primaryId, final String standbyId) {
         return new HandoffRecord(0, HandoffState.STEADY, primaryId, standbyId, 0, primaryId);
     }

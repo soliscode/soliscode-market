@@ -28,6 +28,7 @@ public record MigrationRecord(
     long updatedAtEpochMillis,
     @Nullable String errorMessage
 ) {
+    /// Validates the instrument id, reason, phase, and initiator.
     public MigrationRecord {
         if (instrumentId <= 0) {
             throw new IllegalArgumentException("instrumentId must be positive");
@@ -45,22 +46,34 @@ public record MigrationRecord(
 
     /// Per ADR-028's five-phase live-migration protocol.
     public enum Phase {
+        /// The target subscribed to the instrument's event stream.
         SUBSCRIBE,
+        /// The initial order-book snapshot was transferred.
         INITIAL_SNAPSHOT,
+        /// The target is catching up on events since the snapshot.
         CATCH_UP,
+        /// Source and target are synchronised to the fence sequence number.
         SYNC,
+        /// Trading is cutting over from source to target.
         CUT_OVER,
+        /// The migration completed.
         DONE,
+        /// The migration was aborted.
         ABORTED
     }
 
     /// Why a migration was triggered. Used in the audit record and for
     /// per-reason metric labelling.
     public enum MigrationReason {
+        /// Triggered by a shard failover.
         FAILOVER,
+        /// Triggered to rebalance shard load.
         LOAD_BALANCING,
+        /// Triggered to activate an instrument on a shard.
         ACTIVATION,
+        /// Triggered to evict an instrument from a shard.
         EVICTION,
+        /// Triggered by an operator.
         OPERATOR
     }
 }

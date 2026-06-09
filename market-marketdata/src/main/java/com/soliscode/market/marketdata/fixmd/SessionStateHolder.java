@@ -9,10 +9,16 @@ public final class SessionStateHolder {
 
     private volatile SessionState state;
 
+    /// Creates a holder seeded with the given initial state.
+    ///
+    /// @param initial the initial session state
     public SessionStateHolder(final SessionState initial) {
         this.state = initial;
     }
 
+    /// Returns the current session state.
+    ///
+    /// @return the current session state
     public SessionState state() {
         return state;
     }

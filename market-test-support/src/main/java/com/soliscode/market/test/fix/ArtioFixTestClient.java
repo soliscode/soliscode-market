@@ -48,7 +48,7 @@ import uk.co.real_logic.artio.session.Session;
 ///   on the poll thread; the historical 1 s QFJ settle-window is gone.
 /// - **Outbound is Artio-native** via `send(Encoder, clOrdId)` — the
 ///   QFJ `Message` overload was retired with the T-0131 builder
-///   migration; callers use [ArtioNewOrderSingleBuilder] (and siblings)
+///   migration; callers use {@code ArtioNewOrderSingleBuilder} (and siblings)
 ///   plus `Session.trySend(Encoder)`.
 ///
 /// **Thread safety.** Lifecycle methods (`start`, `stop`,
@@ -294,7 +294,7 @@ public final class ArtioFixTestClient implements SessionHandler {
     /// `Session.trySend(Encoder)` and registers a correlation queue for the
     /// supplied `clOrdId` so tests can [#awaitExecReport(String, Duration)]. The
     /// outbound half of T-0131's test-harness migration off `QuickFIX/J *`;
-    /// callers build the encoder via [ArtioNewOrderSingleBuilder] (and
+    /// callers build the encoder via {@code ArtioNewOrderSingleBuilder} (and
     /// siblings) instead of the QFJ message builders.
     ///
     /// @param encoder Artio encoder ready to send (typically the result of

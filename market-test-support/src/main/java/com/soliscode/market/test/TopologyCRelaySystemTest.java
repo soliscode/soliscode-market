@@ -162,6 +162,8 @@ public abstract class TopologyCRelaySystemTest {
     /// Additional Spring profiles to activate on the primary context beyond
     /// "topology-c-primary". Subclasses override to activate overlay YAMLs
     /// (e.g. "topology-c-peg" loads `application-topology-c-peg.yml`).
+    ///
+    /// @return extra Spring profiles for the primary context (empty by default)
     protected String[] extraPrimaryProfiles() {
         return new String[0];
     }
@@ -169,6 +171,8 @@ public abstract class TopologyCRelaySystemTest {
     /// Additional CLI args to pass to the primary context beyond the fixed set.
     /// Subclasses override to add e.g. `--server.port=<ADMIN_PORT>` when they
     /// need an embedded web server for admin REST.
+    ///
+    /// @return extra CLI args for the primary context (empty by default)
     protected String[] extraPrimaryArgs() {
         return new String[0];
     }
@@ -176,18 +180,24 @@ public abstract class TopologyCRelaySystemTest {
     /// Web application type for the primary context.
     /// Default is NONE (no embedded HTTP server). Admin REST test subclasses
     /// override to SERVLET to expose the admin REST endpoints.
+    ///
+    /// @return the web-application type for the primary context
     protected WebApplicationType primaryWebApplicationType() {
         return WebApplicationType.NONE;
     }
 
     /// Returns the admin HTTP server port allocated for this JVM.
     /// Only meaningful when {@link #primaryWebApplicationType()} returns SERVLET.
+    ///
+    /// @return the admin HTTP server port for this JVM
     protected static int adminServerPort() {
         return SharedPorts.ADMIN_SERVER_PORT;
     }
 
     /// Returns the order-entry FIX port allocated for this JVM.
     /// Use this when creating FIX clients manually (e.g. dynamic session tests).
+    ///
+    /// @return the order-entry FIX port for this JVM
     protected static int orderEntryPort() {
         return SharedPorts.OE_PORT;
     }

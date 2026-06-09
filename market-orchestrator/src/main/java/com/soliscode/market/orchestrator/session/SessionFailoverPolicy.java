@@ -42,6 +42,10 @@ public final class SessionFailoverPolicy {
     private final AuditMirror audit;
     private final java.util.function.Function<String, Optional<String>> coldSpareLookup;
 
+    /// Creates a policy with no cold-spare lookup (no automatic rebind).
+    ///
+    /// @param storeArg the CAS-able session-binding store
+    /// @param auditArg the audit mirror that records bind events
     public SessionFailoverPolicy(final SessionBindingStore storeArg, final AuditMirror auditArg) {
         this(storeArg, auditArg, region -> Optional.empty());
     }
@@ -51,6 +55,10 @@ public final class SessionFailoverPolicy {
     /// derived from the manifest's `session-cold-spare` role assignment).
     /// When [#onHostLost] fires for the active host, the policy
     /// automatically rebinds to the cold-spare if one is configured.
+    ///
+    /// @param storeArg the CAS-able session-binding store
+    /// @param auditArg the audit mirror that records bind events
+    /// @param coldSpareLookupArg resolves a region to its configured cold-spare host id
     public SessionFailoverPolicy(final SessionBindingStore storeArg,
                                    final AuditMirror auditArg,
                                    final java.util.function.Function<String, Optional<String>> coldSpareLookupArg) {
@@ -75,6 +83,10 @@ public final class SessionFailoverPolicy {
     /// [SessionBindingStore] does not expose a list-all-bindings
     /// surface; the host-state observer derives the region from the
     /// manifest or from per-host config.
+    ///
+    /// @param hostId the host that was lost
+    /// @param region the region the lost host may be active for
+    /// @return the new cold-spare binding, or empty if no rebind was needed
     public Optional<SessionBinding> onHostLost(final String hostId, final String region) {
         Optional<SessionBinding> current = currentBinding(region);
         if (current.isEmpty() || !current.get().activeHostId().equals(hostId)) {
@@ -95,6 +107,11 @@ public final class SessionFailoverPolicy {
     /// Writes the binding for `region` to name `newActiveHostId`.
     /// Returns the binding that was written. Throws on CAS conflict
     /// (caller may retry with a fresh read).
+    ///
+    /// @param region the region to bind
+    /// @param newActiveHostId the host to make active for the region
+    /// @param operator the operator or policy initiating the bind
+    /// @return the binding that was written
     public SessionBinding requestBind(final String region,
                                         final String newActiveHostId,
                                         final String operator) {
@@ -118,6 +135,9 @@ public final class SessionFailoverPolicy {
     }
 
     /// Returns the current binding for the region.
+    ///
+    /// @param region the region to query
+    /// @return the region's current binding, or empty if none exists
     public Optional<SessionBinding> currentBinding(final String region) {
         return store.read(region).map(BindingWithRevision::binding);
     }

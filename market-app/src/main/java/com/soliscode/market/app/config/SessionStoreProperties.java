@@ -43,6 +43,11 @@ public record SessionStoreProperties(
     /// predate those fields. Defaults both to `null`, which
     /// `FIXTranslator` and `SessionHandler` interpret as
     /// `REJECT_ON_CHANGE` and `DISPATCHED` respectively.
+    ///
+    /// @param storeTypeArg      session store implementation type
+    /// @param storePathArg      store file path (FILE type)
+    /// @param logPathArg        session log path
+    /// @param referencePriceArg reference-price store config
     public SessionStoreProperties(
             final StoreType storeTypeArg,
             final @Nullable String storePathArg,
@@ -54,6 +59,12 @@ public record SessionStoreProperties(
     /// Convenience constructor without the T-0041 `massCancel`
     /// block — preserves call sites that predate the field but
     /// already supplied the T-0043 `execInst` block.
+    ///
+    /// @param storeTypeArg      session store implementation type
+    /// @param storePathArg      store file path (FILE type)
+    /// @param logPathArg        session log path
+    /// @param referencePriceArg reference-price store config
+    /// @param execInstArg       ExecInst policy block
     public SessionStoreProperties(
             final StoreType storeTypeArg,
             final @Nullable String storePathArg,
@@ -66,6 +77,13 @@ public record SessionStoreProperties(
     /// Convenience constructor without the T-0054 `rejectCodes`
     /// block. Preserves call sites that predate the field. When
     /// null, the platform defaults to the FIX-spec preset.
+    ///
+    /// @param storeTypeArg      session store implementation type
+    /// @param storePathArg      store file path (FILE type)
+    /// @param logPathArg        session log path
+    /// @param referencePriceArg reference-price store config
+    /// @param execInstArg       ExecInst policy block
+    /// @param massCancelArg     mass-cancel response policy block
     public SessionStoreProperties(
             final StoreType storeTypeArg,
             final @Nullable String storePathArg,
@@ -94,6 +112,7 @@ public record SessionStoreProperties(
             @Nullable
             ExecInstCancelReplacePolicy cancelReplacePolicy
     ) {
+        /// Canonical constructor — selected by `@ConstructorBinding`.
         @ConstructorBinding
         public ExecInst { }
     }
@@ -120,11 +139,14 @@ public record SessionStoreProperties(
             @Nullable MassCancelTotalAffectedSemantics totalAffectedSemantics,
             @Nullable Integer confirmationTimeoutSeconds
     ) {
+        /// Canonical constructor — selected by `@ConstructorBinding`.
         @ConstructorBinding
         public MassCancel { }
 
         /// Convenience constructor without the confirmation
         /// timeout — the caller relies on the default (5s).
+        ///
+        /// @param totalAffectedSemanticsArg tag-533 total-affected semantics
         public MassCancel(final @Nullable MassCancelTotalAffectedSemantics totalAffectedSemanticsArg) {
             this(totalAffectedSemanticsArg, null);
         }
@@ -163,6 +185,7 @@ public record SessionStoreProperties(
             @Nullable RejectCodePreset preset,
             @Nullable Map<RejectCause, Integer> overrides
     ) {
+        /// Canonical constructor — selected by `@ConstructorBinding`.
         @ConstructorBinding
         public RejectCodes { }
     }

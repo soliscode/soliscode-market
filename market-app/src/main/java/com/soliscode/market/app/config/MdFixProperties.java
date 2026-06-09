@@ -17,6 +17,14 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 /// convenience constructor, per `feedback_record_constructor_binding.md` — without
 /// it Spring's nested-record binder silently produces nulls under mixed CLI+YAML
 /// sources.
+///
+/// @param enabled        true to activate the FIX market-data plugin subsystem
+/// @param pluginDegraded  degraded-mode policy for misbehaving plugins
+/// @param frameQueue      frame-queue sizing configuration
+/// @param adminPipeline   admin-pipeline configuration
+/// @param plugins         per-plugin entries keyed by plugin id
+/// @param dialects        dialect-name to dialect-class mappings
+/// @param defaultDialect  default dialect name, or empty for none
 @ConfigurationProperties(prefix = "market.md-fix")
 public record MdFixProperties(
         boolean enabled,
@@ -70,11 +78,13 @@ public record MdFixProperties(
     ///
     /// @param config opaque per-plugin configuration map (`config.*` keys)
     public record PluginEntry(Map<String, String> config) {
+        /// Canonical constructor — defensively copies the config map.
         @ConstructorBinding
         public PluginEntry {
             config = Map.copyOf(Objects.requireNonNullElse(config, Map.of()));
         }
 
+        /// Convenience constructor producing an empty-config entry.
         public PluginEntry() {
             this(Map.of());
         }
@@ -86,11 +96,15 @@ public record MdFixProperties(
     ///                            triggers a `MD-PLUGIN-DEGRADED` admin event
     /// @param windowSeconds       sliding-window length in seconds
     public record PluginDegraded(int consecutiveFailures, int windowSeconds) {
+        /// Canonical constructor — selected by `@ConstructorBinding`.
         @ConstructorBinding
         public PluginDegraded {
             // no-op; @ConstructorBinding selects this for nested record binding
         }
 
+        /// Returns an all-defaults `PluginDegraded` instance.
+        ///
+        /// @return a new `PluginDegraded` with default values
         public static PluginDegraded defaults() {
             return new PluginDegraded(3, 1);
         }
@@ -100,11 +114,15 @@ public record MdFixProperties(
     ///
     /// @param capacity ring capacity in slots
     public record FrameQueue(int capacity) {
+        /// Canonical constructor — selected by `@ConstructorBinding`.
         @ConstructorBinding
         public FrameQueue {
             // no-op; @ConstructorBinding selects this for nested record binding
         }
 
+        /// Returns an all-defaults `FrameQueue` instance.
+        ///
+        /// @return a new `FrameQueue` with default values
         public static FrameQueue defaults() {
             return new FrameQueue(1024);
         }
@@ -115,11 +133,15 @@ public record MdFixProperties(
     /// @param queueCapacity        producer-to-writer queue capacity
     /// @param perPluginPoolCapacity per-plugin pre-allocated event pool size
     public record AdminPipeline(int queueCapacity, int perPluginPoolCapacity) {
+        /// Canonical constructor — selected by `@ConstructorBinding`.
         @ConstructorBinding
         public AdminPipeline {
             // no-op; @ConstructorBinding selects this for nested record binding
         }
 
+        /// Returns an all-defaults `AdminPipeline` instance.
+        ///
+        /// @return a new `AdminPipeline` with default values
         public static AdminPipeline defaults() {
             return new AdminPipeline(256, 16);
         }

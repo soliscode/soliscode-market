@@ -28,6 +28,14 @@ import java.util.Set;
 ///   - Whether secrets are readable (deploy-time concern)
 public final class ManifestValidator {
 
+    /// Creates a stateless manifest validator.
+    public ManifestValidator() {
+    }
+
+    /// Validates a deployment manifest against the structural rules.
+    ///
+    /// @param m the manifest to validate
+    /// @return an ok result, or one carrying the validation errors found
     public ValidationResult validate(final DeploymentManifest m) {
         List<String> errors = new ArrayList<>();
 
@@ -249,15 +257,26 @@ public final class ManifestValidator {
 
     /// Result of a manifest validation. Either ok (no errors) or carries
     /// a non-empty list of error descriptions.
+    ///
+    /// @param valid `true` if the manifest passed validation with no errors
+    /// @param errors the validation error descriptions, empty when valid
     public record ValidationResult(boolean valid, List<String> errors) {
+        /// Defensively copies the error list.
         public ValidationResult {
             errors = List.copyOf(errors);
         }
 
+        /// Returns a successful validation result with no errors.
+        ///
+        /// @return a valid result carrying an empty error list
         public static ValidationResult ok() {
             return new ValidationResult(true, List.of());
         }
 
+        /// Returns a failed validation result carrying the given errors.
+        ///
+        /// @param errors the non-empty list of validation errors
+        /// @return an invalid result carrying the errors
         public static ValidationResult errors(final List<String> errors) {
             if (errors.isEmpty()) {
                 throw new IllegalArgumentException("Use ok() for empty errors list");

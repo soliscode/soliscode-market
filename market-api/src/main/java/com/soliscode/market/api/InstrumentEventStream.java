@@ -30,6 +30,11 @@ public interface InstrumentEventStream extends AutoCloseable {
     /// must spin up the forwarder thread asynchronously — this call
     /// must not block until forwarding is "complete" (it never is —
     /// forwarding continues until cut-over or cancellation).
+    ///
+    /// @param instrumentId the instrument whose events to forward
+    /// @param consumer      receives each forwarded event on the
+    ///   subscribe-forwarder thread
+    /// @return a handle for monitoring and cancelling the subscription
     Subscription subscribe(int instrumentId, EventConsumer consumer);
 
     /// Cancels every subscription this stream owns and releases
@@ -43,6 +48,8 @@ public interface InstrumentEventStream extends AutoCloseable {
         /// Returns the seq-num of the most recently *applied* event at
         /// the consumer. Used by the orchestrator to monitor catch-up
         /// progress during the CATCH_UP phase.
+        ///
+        /// @return the seq-num of the most recently applied event
         long appliedSeqNum();
 
         /// Returns the lag (in events) between the forwarder's head
@@ -50,6 +57,9 @@ public interface InstrumentEventStream extends AutoCloseable {
         /// instrument. The orchestrator aborts the migration if this
         /// exceeds the configured threshold per the hot-path neutrality
         /// rule.
+        ///
+        /// @return the number of events the forwarder lags behind the
+        ///   matching primary's head for this instrument
         long lagEventsFromHead();
 
         /// Cancels this subscription. Idempotent.
@@ -64,6 +74,10 @@ public interface InstrumentEventStream extends AutoCloseable {
         /// Implementations should hand off to the target shard's
         /// inbound queue and return — they must not perform synchronous
         /// I/O or matching work on the forwarder thread.
+        ///
+        /// @param instrumentId the instrument the event belongs to
+        /// @param seqNum       the event's matching seq-num
+        /// @param eventBytes   the opaque encoded event payload
         void onEvent(int instrumentId, long seqNum, byte[] eventBytes);
     }
 }

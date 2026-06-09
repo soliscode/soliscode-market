@@ -53,7 +53,7 @@ public final class ParticipantIdAllocator {
 
     /// Opens the mapping file and rebuilds the in-memory map from any
     /// previously-persisted entries. Must be called before
-    /// [`allocateOrGet`][int]. A missing or empty file is a fresh first
+    /// [#allocateOrGet]. A missing or empty file is a fresh first
     /// boot — the map starts empty and `nextId` starts at 1.
     ///
     /// @throws IOException if the file cannot be opened or read

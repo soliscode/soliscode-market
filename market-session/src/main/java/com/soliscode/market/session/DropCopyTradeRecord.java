@@ -17,6 +17,16 @@ import org.jspecify.annotations.Nullable;
 /// `Session.trySend(Encoder)` API requires building the encoder on the
 /// consumer thread (Artio encoders carry their own backing buffer and
 /// are not safe to publish across threads).
+///
+/// @param transType       trade-report transaction type (FIX TradeReportTransType)
+/// @param lastPrice       fill price in fixed-point ticks
+/// @param lastQuantity    fill quantity
+/// @param transactTimeMs  trade execution time, epoch milliseconds
+/// @param aggressorFirmId firm id of the aggressing (taker) side
+/// @param passiveFirmId   firm id of the passive (maker) side
+/// @param symbol          instrument symbol
+/// @param aggressorSide   per-side snapshot for the aggressing order
+/// @param passiveSide     per-side snapshot for the passive order
 public record DropCopyTradeRecord(
         int transType,
         long lastPrice,
@@ -30,6 +40,15 @@ public record DropCopyTradeRecord(
 
     /// Per-side snapshot of order context + fill, for the
     /// `NoSides` repeating group on `TradeCaptureReport`.
+    ///
+    /// @param side          order side wire value (buy/sell)
+    /// @param orderId       server-assigned order id
+    /// @param clOrdId       client order id, or null if unavailable
+    /// @param cumQty        cumulative filled quantity for this side
+    /// @param leavesQty     remaining open quantity for this side
+    /// @param account       order account, or null if unavailable
+    /// @param execInstFlags packed ExecInst flag bits for this side
+    /// @param ordStatus     FIX OrdStatus char for this side
     public record DropCopySideSnapshot(
             int side,
             long orderId,

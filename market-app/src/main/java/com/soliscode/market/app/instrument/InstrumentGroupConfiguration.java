@@ -68,7 +68,7 @@ public class InstrumentGroupConfiguration {
     ///
     /// @param instrumentService the instrument service (used to maintain
     ///                          the group-membership index)
-    /// @param instrumentGroups  instrument-groups properties (source of YAML group config)
+    /// @param ig                instrument-groups properties (source of YAML group config)
     /// @return the seeded group service
     @Bean
     public InMemoryInstrumentGroupService inMemoryInstrumentGroupService(

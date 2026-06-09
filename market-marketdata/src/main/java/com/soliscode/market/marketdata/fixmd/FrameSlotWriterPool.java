@@ -6,7 +6,7 @@ import com.soliscode.market.api.Session;
 /// route an outbound frame to the writer that owns the destination
 /// session.
 ///
-/// Both [MdFixWriterPool] (QFJ) and [MdArtioFixWriterPool] (Artio)
+/// Both `MdFixWriterPool` (QFJ) and [MdArtioFixWriterPool] (Artio)
 /// implement this. The dispatcher injects a `FrameSlotWriterPool` and
 /// never sees the underlying transport.
 public interface FrameSlotWriterPool {

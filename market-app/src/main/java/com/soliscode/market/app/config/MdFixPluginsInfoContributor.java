@@ -23,6 +23,9 @@ public final class MdFixPluginsInfoContributor implements InfoContributor {
 
     private final MdFixPluginRegistry registry;
 
+    /// Creates the contributor.
+    ///
+    /// @param registryArg the FIX plugin registry to expose
     public MdFixPluginsInfoContributor(final MdFixPluginRegistry registryArg) {
         this.registry = Objects.requireNonNull(registryArg, "registry");
     }

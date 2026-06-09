@@ -185,6 +185,8 @@ public final class AeronChannelBinding implements MdSbeChannelBinding {
     /// Returns the count of `BACK_PRESSURED` outcomes since binding
     /// creation, summed across all publications. Test + metrics
     /// visibility.
+    ///
+    /// @return total `BACK_PRESSURED` count across all publications
     public long backPressureCount() {
         return Arrays.stream(backPressureCounts).sum();
     }
@@ -200,35 +202,50 @@ public final class AeronChannelBinding implements MdSbeChannelBinding {
 
     /// Returns the count of `NOT_CONNECTED` outcomes summed across
     /// publications.
+    ///
+    /// @return total `NOT_CONNECTED` count across all publications
     public long notConnectedCount() {
         return Arrays.stream(notConnectedCounts).sum();
     }
 
     /// Returns the count of `NOT_CONNECTED` outcomes for a specific
     /// publication index.
+    ///
+    /// @param pubIndex 0-based publication index
+    /// @return per-publication `NOT_CONNECTED` count
     public long notConnectedCount(final int pubIndex) {
         return notConnectedCounts[pubIndex];
     }
 
     /// Returns the count of `ADMIN_ACTION` outcomes summed across
     /// publications.
+    ///
+    /// @return total `ADMIN_ACTION` count across all publications
     public long adminActionCount() {
         return Arrays.stream(adminActionCounts).sum();
     }
 
     /// Returns the count of `ADMIN_ACTION` outcomes for a specific
     /// publication index.
+    ///
+    /// @param pubIndex 0-based publication index
+    /// @return per-publication `ADMIN_ACTION` count
     public long adminActionCount(final int pubIndex) {
         return adminActionCounts[pubIndex];
     }
 
     /// Returns the count of `CLOSED` outcomes summed across publications.
+    ///
+    /// @return total `CLOSED` count across all publications
     public long closedCount() {
         return Arrays.stream(closedCounts).sum();
     }
 
     /// Returns the count of `CLOSED` outcomes for a specific
     /// publication index.
+    ///
+    /// @param pubIndex 0-based publication index
+    /// @return per-publication `CLOSED` count
     public long closedCount(final int pubIndex) {
         return closedCounts[pubIndex];
     }

@@ -32,6 +32,8 @@ public record AccountUpdate(
 ) {
 
     /// Returns true if every field is null — i.e. the update is a no-op.
+    ///
+    /// @return `true` when no field is set and the update would change nothing
     public boolean isEmpty() {
         return name == null
                 && maxOrderNotional == null
@@ -46,6 +48,8 @@ public record AccountUpdate(
     /// Returns true if any risk-override field is set. Callers use this to
     /// determine whether `RISK_ADMIN` authorization is required in addition
     /// to `FIRM_ADMIN(firmId)`.
+    ///
+    /// @return `true` when at least one risk-override field is non-null
     public boolean touchesRiskFields() {
         return maxOrderNotional != null
                 || maxOpenExposure != null

@@ -88,16 +88,16 @@ public record InstrumentGroup(
     /// min-dealers fields (they default to absent). Preserves the pre-T-0161
     /// construction sites.
     ///
-    /// @param groupId               stable group identifier
-    /// @param name                  group name
-    /// @param tradingScheduleJson   schedule override
-    /// @param rfqQuoteWindow        RFQ quote-window duration override
-    /// @param rfqDealers            RFQ dealer allow-list
-    /// @param priceBandJson         price-band override
-    /// @param riskLimits            risk-limit overrides
-    /// @param sessionTypeEligibility session-type eligibility
-    /// @param createdAtNanos        creation nanos
-    /// @param updatedAtNanos        last-mutation nanos
+    /// @param groupIdArg               stable group identifier
+    /// @param nameArg                  group name
+    /// @param tradingScheduleJsonArg   schedule override
+    /// @param rfqQuoteWindowArg        RFQ quote-window duration override
+    /// @param rfqDealersArg            RFQ dealer allow-list
+    /// @param priceBandJsonArg         price-band override
+    /// @param riskLimitsArg            risk-limit overrides
+    /// @param sessionTypeEligibilityArg session-type eligibility
+    /// @param createdAtNanosArg        creation nanos
+    /// @param updatedAtNanosArg        last-mutation nanos
     public InstrumentGroup(final String groupIdArg, final String nameArg,
                            final @Nullable String tradingScheduleJsonArg,
                            final @Nullable Duration rfqQuoteWindowArg,
@@ -113,6 +113,10 @@ public record InstrumentGroup(
 
     /// Returns a copy with the given trading-schedule JSON; null clears the
     /// override.
+    ///
+    /// @param json           new schedule override, or null to clear it
+    /// @param timestampNanos wall-clock nanos to stamp as the update time
+    /// @return a new group with the schedule override applied
     public InstrumentGroup withTradingScheduleJson(final @Nullable String json, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, json, rfqQuoteWindow, rfqDealers,
                 priceBandJson, riskLimits, sessionTypeEligibility,
@@ -120,6 +124,10 @@ public record InstrumentGroup(
     }
 
     /// Returns a copy with the given RFQ quote window; null clears the override.
+    ///
+    /// @param window         new RFQ quote-window duration, or null to clear it
+    /// @param timestampNanos wall-clock nanos to stamp as the update time
+    /// @return a new group with the RFQ quote-window override applied
     public InstrumentGroup withRfqQuoteWindow(final @Nullable Duration window, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, window, rfqDealers,
                 priceBandJson, riskLimits, sessionTypeEligibility,
@@ -127,6 +135,10 @@ public record InstrumentGroup(
     }
 
     /// Returns a copy with the given RFQ dealer allow-list; null clears the override.
+    ///
+    /// @param dealers        new RFQ dealer allow-list, or null to clear it
+    /// @param timestampNanos wall-clock nanos to stamp as the update time
+    /// @return a new group with the RFQ dealer allow-list override applied
     public InstrumentGroup withRfqDealers(final @Nullable Set<String> dealers, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, dealers,
                 priceBandJson, riskLimits, sessionTypeEligibility,
@@ -134,6 +146,10 @@ public record InstrumentGroup(
     }
 
     /// Returns a copy with the given RFQ window-type; null clears the override.
+    ///
+    /// @param type           new RFQ window-type, or null to clear it
+    /// @param timestampNanos wall-clock nanos to stamp as the update time
+    /// @return a new group with the RFQ window-type override applied
     public InstrumentGroup withRfqQuoteWindowType(final @Nullable RfqWindowType type, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
                 priceBandJson, riskLimits, sessionTypeEligibility,
@@ -141,6 +157,10 @@ public record InstrumentGroup(
     }
 
     /// Returns a copy with the given MIN_DEALER threshold; null clears the override.
+    ///
+    /// @param minDealers     new MIN_DEALER threshold, or null to clear it
+    /// @param timestampNanos wall-clock nanos to stamp as the update time
+    /// @return a new group with the MIN_DEALER threshold override applied
     public InstrumentGroup withRfqMinDealers(final @Nullable Integer minDealers, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
                 priceBandJson, riskLimits, sessionTypeEligibility,
@@ -148,6 +168,10 @@ public record InstrumentGroup(
     }
 
     /// Returns a copy with the given price-band JSON; null clears the override.
+    ///
+    /// @param json           new price-band override, or null to clear it
+    /// @param timestampNanos wall-clock nanos to stamp as the update time
+    /// @return a new group with the price-band override applied
     public InstrumentGroup withPriceBandJson(final @Nullable String json, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
                 json, riskLimits, sessionTypeEligibility,
@@ -155,6 +179,10 @@ public record InstrumentGroup(
     }
 
     /// Returns a copy with the given risk limits; null clears the override.
+    ///
+    /// @param limits         new risk-limit overrides, or null to clear them
+    /// @param timestampNanos wall-clock nanos to stamp as the update time
+    /// @return a new group with the risk-limit override applied
     public InstrumentGroup withRiskLimits(final @Nullable RiskLimitsConfig limits, final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
                 priceBandJson, limits, sessionTypeEligibility,
@@ -162,6 +190,10 @@ public record InstrumentGroup(
     }
 
     /// Returns a copy with the given session-type eligibility; null clears the override.
+    ///
+    /// @param eligibility    new session-type eligibility, or null to clear it
+    /// @param timestampNanos wall-clock nanos to stamp as the update time
+    /// @return a new group with the session-type eligibility override applied
     public InstrumentGroup withSessionTypeEligibility(final @Nullable Set<TradingMode> eligibility,
                                                        final long timestampNanos) {
         return new InstrumentGroup(groupId, name, tradingScheduleJson, rfqQuoteWindow, rfqDealers,
@@ -170,6 +202,10 @@ public record InstrumentGroup(
     }
 
     /// Returns a copy with the given name.
+    ///
+    /// @param newName        new operator-readable name (non-blank)
+    /// @param timestampNanos wall-clock nanos to stamp as the update time
+    /// @return a new group with the updated name
     public InstrumentGroup withName(final String newName, final long timestampNanos) {
         Objects.requireNonNull(newName, "name");
         if (newName.isBlank()) {

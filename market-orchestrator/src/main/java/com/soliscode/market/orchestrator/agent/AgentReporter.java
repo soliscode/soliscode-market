@@ -35,6 +35,14 @@ public final class AgentReporter implements AutoCloseable {
     private final Duration reportInterval;
     private final ScheduledExecutorService scheduler;
 
+    /// Creates a reporter that periodically publishes this host's state.
+    ///
+    /// @param hostIdArg the host's stable identity
+    /// @param agentVersionArg the agent build version
+    /// @param supervisorArg the supervisor whose processes are reported
+    /// @param healthProbeArg the probe supplying per-role health state
+    /// @param storeArg the etcd store self-reports are published to
+    /// @param reportIntervalArg the interval between reports (must be positive)
     public AgentReporter(final String hostIdArg,
                           final String agentVersionArg,
                           final ProcessSupervisor supervisorArg,
@@ -58,6 +66,7 @@ public final class AgentReporter implements AutoCloseable {
         });
     }
 
+    /// Starts the periodic publish loop on the reporter's scheduler thread.
     public void start() {
         scheduler.scheduleAtFixedRate(this::publishOnce,
             0, reportInterval.toMillis(), TimeUnit.MILLISECONDS);
@@ -72,6 +81,8 @@ public final class AgentReporter implements AutoCloseable {
     }
 
     /// Builds the current snapshot. Exposed for tests.
+    ///
+    /// @return a fresh `HostStateReport` describing the host and its processes
     public HostStateReport currentReport() {
         Map<String, ProcessReport> per = new HashMap<>();
         long now = System.nanoTime();

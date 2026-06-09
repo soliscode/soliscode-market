@@ -61,12 +61,19 @@ public final class ChronicleQueueTransport<C, E> implements Transport<C, E> {
     private volatile boolean closed;
 
     /// Opens the session-side view at `<rootDir>/commands/` (write) and
-    /// `<rootDir>/events/` (read).
+    /// `<rootDir>/events/` (read), using the default buffer size.
+    ///
+    /// @param rootDir the queue root directory holding the `commands` and `events` queues
+    /// @param codecArg the codec used to encode commands and decode events
     public ChronicleQueueTransport(final Path rootDir, final Codec<C, E> codecArg) {
         this(rootDir, codecArg, DEFAULT_BUFFER_BYTES);
     }
 
     /// Opens with a custom encode/decode buffer size.
+    ///
+    /// @param rootDir the queue root directory holding the `commands` and `events` queues
+    /// @param codecArg the codec used to encode commands and decode events
+    /// @param bufferBytes the size in bytes of the encode and decode buffers
     public ChronicleQueueTransport(final Path rootDir, final Codec<C, E> codecArg, final int bufferBytes) {
         this.codec = codecArg;
         this.commandsQueue = ChronicleQueue.singleBuilder(rootDir.resolve("commands"))

@@ -50,12 +50,22 @@ public final class HostDrainer {
     private final AgentClient agent;
     private final AuditMirror audit;
 
+    /// Creates a host drainer over the host store, agent client, and audit mirror.
+    ///
+    /// @param hostStoreArg the store supplying each host's supervised-process list
+    /// @param agentArg the agent client used to stop processes
+    /// @param auditArg the audit mirror that records drain events
     public HostDrainer(final HostStateStore hostStoreArg, final AgentClient agentArg, final AuditMirror auditArg) {
         this.hostStore = hostStoreArg;
         this.agent = agentArg;
         this.audit = auditArg;
     }
 
+    /// Drains all supervised roles from a host, stopping each via its agent.
+    ///
+    /// @param hostId the host to drain
+    /// @param operator the operator initiating the drain
+    /// @return the drain result: stopped roles and any failures
     public DrainResult drain(final String hostId, final String operator) {
         Optional<HostStateReport> report = hostStore.read(hostId);
         if (report.isEmpty()) {
@@ -126,13 +136,21 @@ public final class HostDrainer {
     }
 
     /// Summary of a drain operation.
+    ///
+    /// @param hostId the host that was drained
+    /// @param stoppedRoles the roles successfully stopped on the host
+    /// @param failures human-readable descriptions of roles that failed to stop
     public record DrainResult(String hostId, List<String> stoppedRoles,
                                 List<String> failures) {
+        /// Defensively copies the stopped-roles and failures lists.
         public DrainResult {
             stoppedRoles = List.copyOf(stoppedRoles);
             failures = List.copyOf(failures);
         }
 
+        /// Returns whether every role was stopped without failure.
+        ///
+        /// @return `true` if there were no drain failures
         public boolean fullySuccessful() {
             return failures.isEmpty();
         }

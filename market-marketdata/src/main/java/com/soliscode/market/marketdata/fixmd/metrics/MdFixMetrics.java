@@ -17,13 +17,20 @@ import io.micrometer.core.instrument.Tags;
 /// path performs a single map lookup. Counter increments themselves are allocation-free.
 public final class MdFixMetrics {
 
+    /// Meter name for the per-plugin error counter.
     public static final String COUNTER_ERRORS = "md.fix.plugin.errors.total";
+    /// Meter name for the per-plugin degraded-event counter.
     public static final String COUNTER_DEGRADED = "md.fix.plugin.degraded.total";
+    /// Meter name for the per-plugin missed-frames counter.
     public static final String COUNTER_MISSED_FRAMES = "md.fix.plugin.missed-frames.total";
+    /// Meter name for the venue-wide active-subscriptions gauge.
     public static final String GAUGE_SUBSCRIPTIONS_ACTIVE = "md.fix.subscriptions.active";
 
     private final MeterRegistry registry;
 
+    /// Creates a metrics holder backed by the given Micrometer registry.
+    ///
+    /// @param meterRegistry the registry meters are registered into
     public MdFixMetrics(final MeterRegistry meterRegistry) {
         this.registry = Objects.requireNonNull(meterRegistry, "meterRegistry");
     }

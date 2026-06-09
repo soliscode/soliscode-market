@@ -62,6 +62,8 @@ public class BrokerPathBenchmark {
         // intentionally empty
     }
 
+    /// Builds the broker, registers the depth-cache and bridge-like listeners,
+    /// and stages a single-entry book delta reused across measurement iterations.
     @Setup(Level.Trial)
     public void setUp() {
         DepthCacheStore store = new DepthCacheStore(1);
@@ -86,6 +88,9 @@ public class BrokerPathBenchmark {
         };
     }
 
+    /// Fans a single book delta through the broker to both registered listeners.
+    ///
+    /// @return the combined bridge sink so JMH cannot dead-code the call
     @Benchmark
     public long brokerFanOut() {
         broker.onBookDelta(INSTRUMENT, delta);

@@ -166,6 +166,7 @@ public class RateLimitConfiguration {
     /// @param rateLimit rate-limit properties
     /// @param messageWeightTable message weight table
     /// @param firmTokenBucketRegistry firm bucket registry
+    /// @param settings the live rate-limit settings holder (runtime-adjustable)
     /// @return rate limit checker
     @Bean
     public RateLimitChecker rateLimitChecker(

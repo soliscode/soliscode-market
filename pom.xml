@@ -80,7 +80,11 @@
         <errorprone.version>2.39.0</errorprone.version>
         <nullaway.version>0.12.3</nullaway.version>
         <jspecify.version>1.0.0</jspecify.version>
-        <skip.system.tests>true</skip.system.tests>
+        <!-- T-0163: default build runs everything. System tests run on a
+             plain `mvn install`; the fast path opts OUT explicitly with
+             `-Dskip.system.tests=true`. Container tests stay opt-in (they
+             require a container runtime that is not always present). -->
+        <skip.system.tests>false</skip.system.tests>
         <skip.container.tests>true</skip.container.tests>
         <!-- JaCoCo Phase 3: minimum instruction-coverage ratio enforced at verify.
              Root default 0.00 = no enforcement; each module overrides upward.
@@ -550,8 +554,30 @@
                 <configuration>
                     <doclint>all</doclint>
                     <failOnWarnings>true</failOnWarnings>
-                    <excludePackageNames>com.soliscode.market.transport.codec.sbe.generated</excludePackageNames>
+                    <!-- T-0163: generated codec sources are not hand-documentable.
+                         They must stay on the Javadoc source path (so the
+                         hand-written code that imports them still resolves), but
+                         doclint is disabled for them via -Xdoclint/package — the
+                         doc-level analogue of ErrorProne's project-wide
+                         `generated-sources` path exclusion. Covers SBE (transport,
+                         marketdata), Artio FIX (session, admin), and JMH (perf-tests)
+                         generated packages. -->
+                    <additionalOptions>
+                        <additionalOption>-Xdoclint/package:-com.soliscode.market.transport.codec.sbe.generated,-com.soliscode.market.marketdata.sbe.v1.generated,-com.soliscode.market.session.artiogen,-com.soliscode.market.session.artiogen.builder,-com.soliscode.market.session.artiogen.decoder,-com.soliscode.market.admin.artiogen,-com.soliscode.market.admin.artiogen.builder,-com.soliscode.market.admin.artiogen.decoder,-com.soliscode.market.perf.alloc.jmh_generated</additionalOption>
+                    </additionalOptions>
                 </configuration>
+                <!-- T-0163: bind Javadoc generation into the default build so a
+                     plain `mvn install` runs the doclint=all gate. The fast path
+                     opts out with `-Dmaven.javadoc.skip=true`. -->
+                <executions>
+                    <execution>
+                        <id>attach-javadocs</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>jar</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

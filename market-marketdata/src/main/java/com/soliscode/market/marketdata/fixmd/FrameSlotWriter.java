@@ -3,7 +3,7 @@ package com.soliscode.market.marketdata.fixmd;
 /// T-0121 — minimal surface on which [MdFixEventDispatcher] depends to
 /// hand a populated [FrameSlot] to a writer.
 ///
-/// Both the QFJ-backed [MdFixWriter] and the Artio-backed
+/// Both the QFJ-backed `MdFixWriter` and the Artio-backed
 /// [MdArtioFixWriter] implement this; the dispatcher is therefore
 /// transport-agnostic. Once the QFJ path retires in Step 5 of the T-0121
 /// migration the interface remains, with `MdArtioFixWriter` as the sole

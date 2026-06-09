@@ -43,6 +43,9 @@ public final class SeqNumFencedHandoff {
 
     private final HandoffStore store;
 
+    /// Creates a handoff driver over the given handoff store.
+    ///
+    /// @param storeArg the CAS-able handoff record store
     public SeqNumFencedHandoff(final HandoffStore storeArg) {
         this.store = storeArg;
     }
@@ -53,6 +56,10 @@ public final class SeqNumFencedHandoff {
     /// Preconditions: a [HandoffRecord] in [HandoffState#STEADY] must exist
     /// in the store with valid `primaryId` and `standbyId`. Use
     /// [#initialize(String, String)] once on the very first run.
+    ///
+    /// @param poller the per-worker report poller used to advance phases
+    /// @param phaseTimeout the maximum time to wait for any single phase
+    /// @return the identity of the newly-promoted primary
     public String runOneHandoff(final WorkerReportPoller poller, final Duration phaseTimeout) {
         RecordWithRevision current = readOrThrow();
         if (current.record().state() != HandoffState.STEADY) {
@@ -171,6 +178,10 @@ public final class SeqNumFencedHandoff {
 
     /// Idempotently writes the initial STEADY record. Returns true if it
     /// created the record, false if one already existed.
+    ///
+    /// @param primaryId the initial primary's identity
+    /// @param standbyId the initial standby's identity
+    /// @return `true` if the record was created, `false` if one already existed
     public boolean initialize(final String primaryId, final String standbyId) {
         Optional<RecordWithRevision> existing = store.read();
         if (existing.isPresent()) {
@@ -203,9 +214,28 @@ public final class SeqNumFencedHandoff {
     /// the protocol. In the spike each method consults etcd via
     /// [com.soliscode.market.orchestrator.etcd.EtcdWorkerReportStore].
     public interface WorkerReportPoller {
+        /// Returns the highest sequence number the worker has accepted.
+        ///
+        /// @param workerId the worker to query
+        /// @return the worker's last accepted sequence number
         long lastAcceptedSeqNum(String workerId);
+
+        /// Returns whether the worker has stopped accepting input.
+        ///
+        /// @param workerId the worker to query
+        /// @return `true` if the worker has stopped
         boolean isStopped(String workerId);
+
+        /// Returns the highest sequence number the worker has replayed.
+        ///
+        /// @param workerId the worker to query
+        /// @return the worker's replayed sequence number
         long replayedSeqNum(String workerId);
+
+        /// Returns the first sequence number the worker accepted after promotion.
+        ///
+        /// @param workerId the worker to query
+        /// @return the first sequence number accepted after promotion
         long firstAcceptedAfterPromotion(String workerId);
     }
 }

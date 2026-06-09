@@ -24,6 +24,10 @@ public class RelayReadinessIndicator implements HealthIndicator {
     private final AtomicBoolean relayReady;
     private final AtomicBoolean archiveReplayComplete;
 
+    /// Creates the readiness indicator.
+    ///
+    /// @param relayReadyArg             flag set once the relay is ready
+    /// @param archiveReplayCompleteArg  flag set once archive replay completes
     public RelayReadinessIndicator(
             final @Qualifier("relayReady") AtomicBoolean relayReadyArg,
             final @Qualifier("archiveReplayComplete") AtomicBoolean archiveReplayCompleteArg) {

@@ -254,6 +254,10 @@ public interface MembershipService {
     /// Notified after a new firm has been created.
     @FunctionalInterface
     interface FirmCreatedListener {
+        /// Invoked after a new firm has been created locally.
+        ///
+        /// @param firm the newly created firm
+        /// @param by   the principal that initiated the change
         void onFirmCreated(Firm firm, Principal by);
     }
 
@@ -261,36 +265,65 @@ public interface MembershipService {
     /// pre-update snapshot; `current` holds the post-update snapshot.
     @FunctionalInterface
     interface FirmUpdatedListener {
+        /// Invoked after a firm update has been applied locally.
+        ///
+        /// @param previous the pre-update snapshot
+        /// @param current  the post-update snapshot
+        /// @param by       the principal that initiated the change
         void onFirmUpdated(Firm previous, Firm current, Principal by);
     }
 
     /// Notified after a firm has been suspended.
     @FunctionalInterface
     interface FirmSuspendedListener {
+        /// Invoked after a firm has been suspended locally.
+        ///
+        /// @param firm   the suspended firm
+        /// @param by     the principal that initiated the change
+        /// @param reason the operator-supplied suspend reason
         void onFirmSuspended(Firm firm, Principal by, String reason);
     }
 
     /// Notified after a firm has been resumed.
     @FunctionalInterface
     interface FirmResumedListener {
+        /// Invoked after a firm has been resumed locally.
+        ///
+        /// @param firm   the resumed firm
+        /// @param by     the principal that initiated the change
+        /// @param reason the operator-supplied resume reason
         void onFirmResumed(Firm firm, Principal by, String reason);
     }
 
     /// Notified after a new account has been created.
     @FunctionalInterface
     interface AccountCreatedListener {
+        /// Invoked after a new account has been created locally.
+        ///
+        /// @param account the newly created account
+        /// @param by      the principal that initiated the change
         void onAccountCreated(Account account, Principal by);
     }
 
     /// Notified after an account update has been applied.
     @FunctionalInterface
     interface AccountUpdatedListener {
+        /// Invoked after an account update has been applied locally.
+        ///
+        /// @param previous the pre-update snapshot
+        /// @param current  the post-update snapshot
+        /// @param by       the principal that initiated the change
         void onAccountUpdated(Account previous, Account current, Principal by);
     }
 
     /// Notified after an account has been closed.
     @FunctionalInterface
     interface AccountClosedListener {
+        /// Invoked after an account has been closed locally.
+        ///
+        /// @param account the closed account
+        /// @param by      the principal that initiated the change
+        /// @param reason  the operator-supplied close reason
         void onAccountClosed(Account account, Principal by, String reason);
     }
 
@@ -298,6 +331,10 @@ public interface MembershipService {
     /// subscribes so its CompID-indexed maps stay current.
     @FunctionalInterface
     interface SessionAddedListener {
+        /// Invoked after a new session has been added locally.
+        ///
+        /// @param session the newly added session
+        /// @param by      the principal that initiated the change
         void onSessionAdded(Session session, Principal by);
     }
 
@@ -305,12 +342,22 @@ public interface MembershipService {
     /// carries the pre-update snapshot; `current` the post-update.
     @FunctionalInterface
     interface SessionUpdatedListener {
+        /// Invoked after a session update has been applied locally.
+        ///
+        /// @param previous the pre-update snapshot
+        /// @param current  the post-update snapshot
+        /// @param by       the principal that initiated the change
         void onSessionUpdated(Session previous, Session current, Principal by);
     }
 
     /// Notified after a session has been soft-removed.
     @FunctionalInterface
     interface SessionRemovedListener {
+        /// Invoked after a session has been soft-removed locally.
+        ///
+        /// @param session the removed session
+        /// @param by      the principal that initiated the change
+        /// @param reason  the operator-supplied removal reason
         void onSessionRemoved(Session session, Principal by, String reason);
     }
 }

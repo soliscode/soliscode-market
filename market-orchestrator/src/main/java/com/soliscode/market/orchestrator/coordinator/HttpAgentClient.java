@@ -35,6 +35,10 @@ public final class HttpAgentClient implements AgentClient {
     private final String bearerToken;
     private final ObjectMapper mapper;
 
+    /// Creates an agent client that reaches each host's agent over HTTP.
+    ///
+    /// @param baseUrlForArg resolves a host id to its agent base URL
+    /// @param bearerTokenArg the shared bearer token used to authenticate
     public HttpAgentClient(final Function<String, String> baseUrlForArg, final String bearerTokenArg) {
         this.http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(2))

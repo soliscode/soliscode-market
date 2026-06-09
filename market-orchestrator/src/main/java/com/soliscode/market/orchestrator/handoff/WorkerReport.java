@@ -26,25 +26,45 @@ public record WorkerReport(
     long replayedSeqNum,
     long firstAcceptedAfterPromotion
 ) {
+    /// Returns an empty report for a worker that has observed no events yet.
+    ///
+    /// @param workerId the worker the report is for
+    /// @return a report with all sequence numbers zero and `stopped` false
     public static WorkerReport empty(final String workerId) {
         return new WorkerReport(workerId, 0, false, 0, 0);
     }
 
+    /// Returns a copy with an updated last-accepted sequence number.
+    ///
+    /// @param seqNum the new last-accepted sequence number
+    /// @return a copy with the updated sequence number
     public WorkerReport withLastAccepted(final long seqNum) {
         return new WorkerReport(workerId, seqNum, stopped, replayedSeqNum,
             firstAcceptedAfterPromotion);
     }
 
+    /// Returns a copy with an updated stopped flag.
+    ///
+    /// @param isStopped whether the worker has stopped accepting work
+    /// @return a copy with the updated stopped flag
     public WorkerReport withStopped(final boolean isStopped) {
         return new WorkerReport(workerId, lastAcceptedSeqNum, isStopped,
             replayedSeqNum, firstAcceptedAfterPromotion);
     }
 
+    /// Returns a copy with an updated replayed sequence number.
+    ///
+    /// @param seqNum the new replayed sequence number
+    /// @return a copy with the updated replayed sequence number
     public WorkerReport withReplayed(final long seqNum) {
         return new WorkerReport(workerId, lastAcceptedSeqNum, stopped, seqNum,
             firstAcceptedAfterPromotion);
     }
 
+    /// Returns a copy with an updated first-accepted-after-promotion sequence number.
+    ///
+    /// @param seqNum the first sequence number accepted after promotion
+    /// @return a copy with the updated sequence number
     public WorkerReport withFirstAcceptedAfterPromotion(final long seqNum) {
         return new WorkerReport(workerId, lastAcceptedSeqNum, stopped,
             replayedSeqNum, seqNum);

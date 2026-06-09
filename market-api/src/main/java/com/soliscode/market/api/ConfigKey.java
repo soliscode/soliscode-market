@@ -66,6 +66,13 @@ public record ConfigKey<T>(
     /// Six-arg convenience constructor for keys that only require
     /// `VENUE_OPERATOR` (the default). Equivalent to calling the canonical
     /// seven-arg form with `requiredRole = ConfigRole.VENUE_OPERATOR`.
+    ///
+    /// @param nameArg         the config key name (non-blank)
+    /// @param typeArg         the value type
+    /// @param defaultValueArg the boot-seeded default value
+    /// @param mutabilityArg   whether the key is runtime-mutable
+    /// @param takesEffectArg  when a changed value takes effect
+    /// @param validatorArg    validator applied to candidate values
     public ConfigKey(final String nameArg, final Class<T> typeArg, final T defaultValueArg,
                      final Mutability mutabilityArg, final TakesEffect takesEffectArg,
                      final Validator<T> validatorArg) {

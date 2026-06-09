@@ -45,6 +45,9 @@ public final class EtcdDeployStateStore implements DeployStateStore {
     private final String keyPrefix;
     private final ObjectMapper mapper;
 
+    /// Creates a store persisting deploy step records under an etcd key prefix.
+    ///
+    /// @param clientArg the jetcd client
     /// @param keyPrefixArg the etcd key prefix, e.g.
     ///   `/market/orchestrator/deploys/`. The store appends
     ///   `<deployId>/state/<processId>` per record.
