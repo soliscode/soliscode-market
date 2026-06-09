@@ -43,6 +43,25 @@ class AdminBroadcastFrameTest {
     }
 
     @Test
+    void roundtrips_doubleEntry() {
+        byte[] buf = new byte[1024];
+        int len = AdminBroadcastFrame.encode(
+                buf, UPDATE, 9L, 1L,
+                "alice", List.of("VENUE_OPERATOR"), "tighten OTR",
+                List.of(new AdminBroadcastFrame.Entry(
+                        "rate-limit.otr.max-ratio",
+                        AdminBroadcastFrame.TypeTag.DOUBLE,
+                        AdminBroadcastFrame.encodeDouble(1.5))));
+
+        AdminBroadcastFrame.Decoded decoded =
+                AdminBroadcastFrame.decode(buf, 0, len);
+
+        AdminBroadcastFrame.Entry e = decoded.entries().get(0);
+        assertThat(e.typeTag()).isEqualTo(AdminBroadcastFrame.TypeTag.DOUBLE);
+        assertThat(e.asDouble()).isEqualTo(1.5);
+    }
+
+    @Test
     void roundtrips_multipleTypedEntries() {
         byte[] buf = new byte[2048];
         int len = AdminBroadcastFrame.encode(

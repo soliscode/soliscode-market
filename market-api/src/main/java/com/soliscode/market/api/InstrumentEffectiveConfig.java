@@ -42,8 +42,35 @@ public record InstrumentEffectiveConfig(
         @Nullable String priceBandJson,
         RiskLimitsConfig riskLimits,
         Set<TradingMode> sessionTypeEligibility,
+        RfqWindowType rfqQuoteWindowType,
+        int rfqMinDealers,
         Map<GroupableField<?>, ResolutionTier> sourceTier
 ) {
+
+    /// Back-compatible constructor without the T-0161 RFQ window-type /
+    /// min-dealers fields (default TIMER / 1).
+    ///
+    /// @param instrumentIdArg          instrument id
+    /// @param groupIdArg               group id
+    /// @param tradingScheduleJsonArg   resolved schedule
+    /// @param rfqQuoteWindowArg        resolved RFQ window duration
+    /// @param rfqDealersArg            resolved RFQ dealers
+    /// @param priceBandJsonArg         resolved price band
+    /// @param riskLimitsArg            resolved risk limits
+    /// @param sessionTypeEligibilityArg resolved session eligibility
+    /// @param sourceTierArg            per-field origin metadata
+    public InstrumentEffectiveConfig(final int instrumentIdArg, final String groupIdArg,
+                                     final @Nullable String tradingScheduleJsonArg,
+                                     final Duration rfqQuoteWindowArg,
+                                     final Set<String> rfqDealersArg,
+                                     final @Nullable String priceBandJsonArg,
+                                     final RiskLimitsConfig riskLimitsArg,
+                                     final Set<TradingMode> sessionTypeEligibilityArg,
+                                     final Map<GroupableField<?>, ResolutionTier> sourceTierArg) {
+        this(instrumentIdArg, groupIdArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
+                priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg,
+                RfqWindowType.TIMER, 1, sourceTierArg);
+    }
 
     /// Returns the resolved value for the given typed field.
     ///
@@ -74,6 +101,12 @@ public record InstrumentEffectiveConfig(
         }
         if (field == GroupableField.SESSION_TYPE_ELIGIBILITY) {
             return (T) sessionTypeEligibility;
+        }
+        if (field == GroupableField.RFQ_QUOTE_WINDOW_TYPE) {
+            return (T) rfqQuoteWindowType;
+        }
+        if (field == GroupableField.RFQ_MIN_DEALERS) {
+            return (T) Integer.valueOf(rfqMinDealers);
         }
         throw new IllegalArgumentException("unknown GroupableField: " + field);
     }

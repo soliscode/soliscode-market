@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 
@@ -60,7 +61,7 @@ class ArtioMarketAcceptorTest {
                 mock(ArtioExecutionReportBuilder.class),
                 pendingCancelAllRegistry,
                 /* orderIdAllocator */ null,
-                MarketFeatureSet.empty(),
+                new FeatureSetHolder(MarketFeatureSet.empty()),
                 Map.of(),
                 defaultTransport,
                 /* rateLimitContextFactory */ null,
@@ -123,7 +124,7 @@ class ArtioMarketAcceptorTest {
                 mock(Transport.class), mock(DropCopyDispatcher.class),
                 mock(CancelOnDisconnectHandler.class),
                 mock(ArtioFixTranslator.class), mock(ArtioExecutionReportBuilder.class),
-                pendingCancelAllRegistry, /* orderIdAllocator */ null, MarketFeatureSet.empty(),
+                pendingCancelAllRegistry, /* orderIdAllocator */ null, new FeatureSetHolder(MarketFeatureSet.empty()),
                 Map.of(), mock(Transport.class), null,
                 /* topologyA */ false, Map.of(),
                 MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
@@ -197,7 +198,7 @@ class ArtioMarketAcceptorTest {
                 mock(Transport.class), mock(DropCopyDispatcher.class),
                 mock(CancelOnDisconnectHandler.class),
                 mock(ArtioFixTranslator.class), mock(ArtioExecutionReportBuilder.class),
-                pendingCancelAllRegistry, /* orderIdAllocator */ null, MarketFeatureSet.empty(),
+                pendingCancelAllRegistry, /* orderIdAllocator */ null, new FeatureSetHolder(MarketFeatureSet.empty()),
                 Map.of(), mock(Transport.class), null,
                 /* topologyA */ false, Map.of(),
                 MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,

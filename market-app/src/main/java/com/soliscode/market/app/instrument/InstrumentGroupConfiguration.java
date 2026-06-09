@@ -22,6 +22,7 @@ import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
@@ -319,6 +320,22 @@ public class InstrumentGroupConfiguration {
         @Override
         public Set<TradingMode> sessionTypeEligibility() {
             return Set.of(TradingMode.ORDER, TradingMode.RFQ, TradingMode.BOTH);
+        }
+
+        @Override
+        public RfqWindowType rfqQuoteWindowType() {
+            if (rfq.quoteWindow() != null && rfq.quoteWindow().defaultType() != null) {
+                return RfqWindowType.valueOf(rfq.quoteWindow().defaultType().name());
+            }
+            return RfqWindowType.TIMER;
+        }
+
+        @Override
+        public int rfqMinDealers() {
+            if (rfq.quoteWindow() != null && rfq.quoteWindow().minDealers() > 0) {
+                return rfq.quoteWindow().minDealers();
+            }
+            return 1;
         }
     }
 

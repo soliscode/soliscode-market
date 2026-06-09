@@ -20,9 +20,18 @@ class RateLimitCheckerTest {
 
     private RateLimitChecker checker(final boolean firmEnabled, final @Nullable Double warningPct,
                                      final @Nullable Double otrMax, final RateLimitChecker.@Nullable OtrAction action) {
+        double otr = otrMax != null ? otrMax : Double.MAX_VALUE;
+        RateLimitChecker.OtrAction act =
+                action != null ? action : RateLimitChecker.OtrAction.MONITOR;
+        double warn = warningPct != null ? warningPct : 0.0;
+        RateLimitSettings settings = new RateLimitSettings(0.0, 0.0, 0.0, 0.0, otr, act, warn);
         return new RateLimitChecker(
-                MessageWeightTable.allOnes(), firmBucketRegistry, firmEnabled,
-                warningPct, otrMax, action);
+                MessageWeightTable.allOnes(), firmBucketRegistry, firmEnabled, settings);
+    }
+
+    private static RateLimitSettings noOtrSettings() {
+        return new RateLimitSettings(
+                0.0, 0.0, 0.0, 0.0, Double.MAX_VALUE, RateLimitChecker.OtrAction.MONITOR, 0.0);
     }
 
     // --- AC-RL-01: session bucket pass ---
@@ -129,7 +138,7 @@ class RateLimitCheckerTest {
     void should_notConsumeTokens_whenWeightIsZero() {
         MessageWeightTable table = MessageWeightTable.of(1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0);
         RateLimitChecker checker = new RateLimitChecker(
-                table, firmBucketRegistry, false, null, null, null);
+                table, firmBucketRegistry, false, noOtrSettings());
         WeightedTokenBucket bucket = new WeightedTokenBucket(1.0, 0.0);
         // exhaust
         bucket.tryConsume(1.0);
@@ -144,7 +153,7 @@ class RateLimitCheckerTest {
     void should_consumeWeightedTokens_perMessageType() {
         MessageWeightTable table = MessageWeightTable.of(2.0, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0);
         RateLimitChecker checker = new RateLimitChecker(
-                table, firmBucketRegistry, false, null, null, null);
+                table, firmBucketRegistry, false, noOtrSettings());
         WeightedTokenBucket bucket = new WeightedTokenBucket(3.0, 0.0);
         SessionRateLimitContext ctx = new SessionRateLimitContext(bucket, null);
         // NOS consumes 2.0 tokens

@@ -56,6 +56,9 @@ import org.jspecify.annotations.Nullable;
 ///                      Phase 3b `MembershipService` entity payloads (Firm/Account
 ///                      and their update DTOs). `keyName` holds the entity id as
 ///                      a decimal string.
+/// - 0x07 DOUBLE      — valueBytes = 8 bytes, IEEE-754 little-endian (T-0161);
+///                      carries fractional config values (e.g. OTR max-ratio,
+///                      rate-limit warning threshold) cross-process.
 /// - 0xFF ABSENT      — valueBytes empty; used for `RESET_CONFIG_TYPED` entries
 public final class AdminBroadcastFrame {
 
@@ -80,6 +83,7 @@ public final class AdminBroadcastFrame {
         public static final byte STRING      = 0x04;
         public static final byte ENUM        = 0x05;
         public static final byte ENTITY_JSON = 0x06;
+        public static final byte DOUBLE      = 0x07;
         public static final byte ABSENT      = (byte) 0xFF;
 
         private TypeTag() {}
@@ -144,6 +148,18 @@ public final class AdminBroadcastFrame {
                 throw new IllegalStateException("INTEGER entry length != 4: " + valueBytes.length);
             }
             return ByteBuffer.wrap(valueBytes).order(ByteOrder.LITTLE_ENDIAN).getInt();
+        }
+
+        /// Returns the entry value as a `double` for `TypeTag.DOUBLE`.
+        /// Throws `IllegalStateException` if the tag is different.
+        public double asDouble() {
+            if (typeTag != TypeTag.DOUBLE) {
+                throw new IllegalStateException("entry is not DOUBLE: tag=" + typeTag);
+            }
+            if (valueBytes.length != 8) {
+                throw new IllegalStateException("DOUBLE entry length != 8: " + valueBytes.length);
+            }
+            return ByteBuffer.wrap(valueBytes).order(ByteOrder.LITTLE_ENDIAN).getDouble();
         }
 
         /// Returns the entry value as a `Boolean` for `TypeTag.BOOLEAN`.
@@ -333,6 +349,16 @@ public final class AdminBroadcastFrame {
     public static byte[] encodeInteger(final int v) {
         byte[] out = new byte[4];
         ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).putInt(v);
+        return out;
+    }
+
+    /// Encodes a double into an 8-byte IEEE-754 little-endian array.
+    ///
+    /// @param v the double value
+    /// @return 8-byte array
+    public static byte[] encodeDouble(final double v) {
+        byte[] out = new byte[8];
+        ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).putDouble(v);
         return out;
     }
 

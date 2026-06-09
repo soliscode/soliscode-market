@@ -44,6 +44,7 @@ import com.soliscode.market.rfq.strategy.BestPriceStrategy;
 import com.soliscode.market.rfq.strategy.FirstResponseStrategy;
 import com.soliscode.market.rfq.strategy.FullDisclosureStrategy;
 import com.soliscode.market.rfq.strategy.MinDealerWindowStrategy;
+import com.soliscode.market.rfq.strategy.PerInstrumentWindowStrategy;
 import com.soliscode.market.rfq.strategy.PostTradeDisclosureStrategy;
 import com.soliscode.market.rfq.strategy.RequesterControlledStrategy;
 import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
@@ -365,8 +366,16 @@ public class RfqConfiguration {
                 type = rfq.quoteWindow().defaultType();
             }
         }
+        // T-0161 (Feature 039): when the effective-config resolver is present,
+        // resolve the window-type + min-dealers + timer per instrument
+        // (instrument → group → venue), so an operator can set MIN_DEALER on a
+        // group at runtime. Falls back to the boot-time venue-wide choice when
+        // no resolver is wired.
+        if (resolver != null) {
+            return new PerInstrumentWindowStrategy(resolver, timerSeconds);
+        }
         return switch (type) {
-            case TIMER            -> new TimerWindowStrategy(timerSeconds, resolver);
+            case TIMER            -> new TimerWindowStrategy(timerSeconds, null);
             case MIN_DEALER       -> new MinDealerWindowStrategy(minDealers, timerSeconds);
             case REQUESTER_CLOSE  -> new RequesterControlledStrategy(timerSeconds);
             case FIRST_RESPONSE   -> new FirstResponseStrategy(timerSeconds);

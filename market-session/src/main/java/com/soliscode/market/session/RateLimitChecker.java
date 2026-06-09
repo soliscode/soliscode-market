@@ -15,21 +15,43 @@ public final class RateLimitChecker {
     private final MessageWeightTable weightTable;
     private final FirmTokenBucketRegistry firmBucketRegistry;
     private final boolean firmBucketEnabled;
-    private final @Nullable Double warningThresholdPct;
-    private final @Nullable Double otrMaxRatio;
-    private final @Nullable OtrAction otrAction;
+    private final RateLimitSettings settings;
 
-    /// Creates a rate limit checker with the given configuration.
+    /// Creates a rate limit checker. The warning threshold and OTR
+    /// threshold/action are read live from the shared [RateLimitSettings]
+    /// holder (T-0161), so a runtime reconfiguration takes effect on the
+    /// next check without rebuilding the checker.
     ///
     /// @param weightTableArg message weight lookup table
     /// @param firmBucketRegistryArg per-firm bucket registry
     /// @param firmBucketEnabledArg true if firm-level rate limiting
     ///        is active
-    /// @param warningThresholdPctArg utilization % below which a
-    ///        warning is sent; `null` = disabled
+    /// @param settingsArg shared live rate-limit settings (warning + OTR)
+    public RateLimitChecker(
+            final MessageWeightTable weightTableArg,
+            final FirmTokenBucketRegistry firmBucketRegistryArg,
+            final boolean firmBucketEnabledArg,
+            final RateLimitSettings settingsArg) {
+        this.weightTable = weightTableArg;
+        this.firmBucketRegistry = firmBucketRegistryArg;
+        this.firmBucketEnabled = firmBucketEnabledArg;
+        this.settings = settingsArg;
+    }
+
+    /// Fixed-config convenience constructor: wraps the given warning / OTR
+    /// values into a private [RateLimitSettings] that never changes. Used by
+    /// the many unit tests that exercise the check logic with static
+    /// thresholds (the caps in the holder are unused — the checker reads
+    /// only the warning + OTR fields).
+    ///
+    /// @param weightTableArg message weight lookup table
+    /// @param firmBucketRegistryArg per-firm bucket registry
+    /// @param firmBucketEnabledArg true if firm-level rate limiting is active
+    /// @param warningThresholdPctArg utilization % below which a warning
+    ///        fires; `null` or `0` = disabled
     /// @param otrMaxRatioArg max order-to-trade ratio before action;
-    ///        `null` = disabled
-    /// @param otrActionArg action on OTR breach
+    ///        `null` = effectively never breaches
+    /// @param otrActionArg action on OTR breach; `null` = MONITOR
     public RateLimitChecker(
             final MessageWeightTable weightTableArg,
             final FirmTokenBucketRegistry firmBucketRegistryArg,
@@ -37,12 +59,11 @@ public final class RateLimitChecker {
             final @Nullable Double warningThresholdPctArg,
             final @Nullable Double otrMaxRatioArg,
             final @Nullable OtrAction otrActionArg) {
-        this.weightTable = weightTableArg;
-        this.firmBucketRegistry = firmBucketRegistryArg;
-        this.firmBucketEnabled = firmBucketEnabledArg;
-        this.warningThresholdPct = warningThresholdPctArg;
-        this.otrMaxRatio = otrMaxRatioArg;
-        this.otrAction = otrActionArg;
+        this(weightTableArg, firmBucketRegistryArg, firmBucketEnabledArg,
+                new RateLimitSettings(0.0, 0.0, 0.0, 0.0,
+                        otrMaxRatioArg != null ? otrMaxRatioArg : Double.MAX_VALUE,
+                        otrActionArg != null ? otrActionArg : OtrAction.MONITOR,
+                        warningThresholdPctArg != null ? warningThresholdPctArg : 0.0));
     }
 
     /// Performs all rate-limit checks for an inbound order message.
@@ -80,21 +101,23 @@ public final class RateLimitChecker {
         }
 
         // --- Warning threshold notification ---
-        if (warningThresholdPct != null && sessionBucket != null) {
+        double warningThresholdPct = settings.warningThresholdPct();
+        if (warningThresholdPct > 0.0 && sessionBucket != null) {
             // Warning firing is handled externally (SessionHandler reads shouldFireWarning())
             sessionBucket.shouldFireWarning(warningThresholdPct);
         }
 
         // --- OTR check ---
-        if (otrMaxRatio != null && sessionCtx.otrMonitor()
-                != null) {
-            double ratio = sessionCtx.otrMonitor().currentRatio();
-            if (ratio > otrMaxRatio) {
-                if (otrAction == OtrAction.REJECT) {
-                    return "Rate limit exceeded: order-to-trade ratio " + ratio;
-                }
-                // MONITOR mode: log/metric only, no rejection
+        // OTR enablement is gated by the presence of a per-session monitor
+        // (created at boot); the threshold/action are read live so they are
+        // runtime-adjustable (T-0161).
+        OrderToTradeMonitor otrMonitor = sessionCtx.otrMonitor();
+        if (otrMonitor != null) {
+            double ratio = otrMonitor.currentRatio();
+            if (ratio > settings.otrMaxRatio() && settings.otrAction() == OtrAction.REJECT) {
+                return "Rate limit exceeded: order-to-trade ratio " + ratio;
             }
+            // MONITOR mode (or under threshold): no rejection
         }
 
         return null;

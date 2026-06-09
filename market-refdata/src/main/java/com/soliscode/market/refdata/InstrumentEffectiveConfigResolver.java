@@ -18,6 +18,7 @@ import com.soliscode.market.api.InstrumentEffectiveConfig;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.InstrumentGroupCatalog;
 import com.soliscode.market.api.ResolutionTier;
+import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
 
@@ -94,6 +95,10 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
         @Nullable String priceBandJson();
         RiskLimitsConfig riskLimits();
         Set<TradingMode> sessionTypeEligibility();
+        /// T-0161: venue-default RFQ window-type (resolution floor; non-null).
+        RfqWindowType rfqQuoteWindowType();
+        /// T-0161: venue-default MIN_DEALER threshold (resolution floor).
+        int rfqMinDealers();
     }
 
     /// Listener fired on the rebuild thread for each field whose resolved
@@ -249,10 +254,23 @@ public final class InstrumentEffectiveConfigResolver implements EffectiveConfigL
                 group != null ? group.sessionTypeEligibility() : null,
                 venueDefaults.sessionTypeEligibility(),
                 GroupableField.SESSION_TYPE_ELIGIBILITY, tier);
+        // T-0161: RFQ window-type + min-dealers. Per-instrument (tier 1) is
+        // not sourced yet (tracked in T-0162); resolution is group → venue.
+        RfqWindowType windowType = pickNonNull(
+                null,
+                group != null ? group.rfqQuoteWindowType() : null,
+                venueDefaults.rfqQuoteWindowType(),
+                GroupableField.RFQ_QUOTE_WINDOW_TYPE, tier);
+        Integer minDealers = pickNonNull(
+                null,
+                group != null ? group.rfqMinDealers() : null,
+                venueDefaults.rfqMinDealers(),
+                GroupableField.RFQ_MIN_DEALERS, tier);
 
         return new InstrumentEffectiveConfig(
                 instrumentId, groupId,
                 schedule, window, dealers, band, risk, eligibility,
+                windowType, minDealers,
                 Map.copyOf(tier));
     }
 

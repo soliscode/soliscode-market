@@ -9,10 +9,13 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import com.soliscode.market.api.ConfigKeyRegistrar;
+import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.features.AuxChannelFeature;
 import com.soliscode.market.api.features.CrossMultilegFeature;
 import com.soliscode.market.api.features.ExecInstFeature;
 import com.soliscode.market.api.features.FeatureCategory;
+import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.features.MarketDataFeature;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.api.features.MassOpFeature;
@@ -63,6 +66,55 @@ public class FeatureCatalogConfiguration {
                 parseSet(f.preTrade(),          PreTradeFeature.class,      FeatureCategory.PRE_TRADE),
                 parseSet(f.sessionLayer(),      SessionLayerFeature.class,  FeatureCategory.SESSION_LAYER),
                 parseSet(f.auxiliaryChannels(), AuxChannelFeature.class,    FeatureCategory.AUXILIARY_CHANNELS));
+    }
+
+    /// The mutable [FeatureSetHolder] wrapping the boot catalog (T-0161).
+    /// Injected into the session-layer consumers in place of the raw
+    /// [MarketFeatureSet] so feature toggles can be reconfigured at runtime.
+    ///
+    /// @param set the resolved boot-time feature set
+    /// @return the live holder
+    @Bean
+    public FeatureSetHolder featureSetHolder(final MarketFeatureSet set) {
+        return new FeatureSetHolder(set);
+    }
+
+    /// Boot-seeded typed keys for the runtime-adjustable feature catalog
+    /// (T-0161). `defaultValue` = the booted CSV per category so a RESET
+    /// restores the booted catalog.
+    ///
+    /// @param set the resolved boot-time feature set
+    /// @return the feature-catalog keys
+    @Bean
+    public FeatureCatalogKeys featureCatalogKeys(final MarketFeatureSet set) {
+        return new FeatureCatalogKeys(set);
+    }
+
+    /// Registers the feature-catalog keys with the typed-key catalog.
+    ///
+    /// @param keys the feature-catalog keys
+    /// @return the registrar
+    @Bean
+    public ConfigKeyRegistrar featureCatalogKeysRegistrar(final FeatureCatalogKeys keys) {
+        return keys::all;
+    }
+
+    /// Subscribes the holder to runtime feature-catalog changes and registers
+    /// the listeners eagerly.
+    ///
+    /// @param systemConfigService the typed-config service
+    /// @param keys the feature-catalog keys
+    /// @param holder the live feature-set holder
+    /// @return the registered reloader
+    @Bean
+    public FeatureCatalogConfigReloader featureCatalogConfigReloader(
+            final SystemConfigService systemConfigService,
+            final FeatureCatalogKeys keys,
+            final FeatureSetHolder holder) {
+        FeatureCatalogConfigReloader reloader =
+                new FeatureCatalogConfigReloader(systemConfigService, keys, holder);
+        reloader.register();
+        return reloader;
     }
 
     /// The shared [FeatureSetValidator] bean. Stateless; one shared

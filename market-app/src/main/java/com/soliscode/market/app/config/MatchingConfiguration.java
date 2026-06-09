@@ -13,6 +13,7 @@ import org.springframework.context.annotation.Profile;
 import com.soliscode.market.api.AuctionStrategy;
 import com.soliscode.market.api.BookChanged;
 import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.ConfigKeyRegistrar;
 import com.soliscode.market.api.ConfigProvider;
 import com.soliscode.market.api.EntryPolicy;
 import com.soliscode.market.api.LeaseManager;
@@ -22,6 +23,7 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.MatchingEventListener;
 import com.soliscode.market.api.PegConfig;
 import com.soliscode.market.api.PostCloseMode;
+import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.marketdata.FieldGroup;
@@ -37,6 +39,9 @@ import com.soliscode.market.matching.CancelReplacePriority;
 import com.soliscode.market.matching.CircuitBreakerMonitor;
 import com.soliscode.market.matching.ClobMatchingEngine;
 import com.soliscode.market.matching.ClosingPriceStore;
+import com.soliscode.market.matching.CollarConfigReloader;
+import com.soliscode.market.matching.CollarKeys;
+import com.soliscode.market.matching.CollarKeysRegistrar;
 import com.soliscode.market.matching.CollarReference;
 import com.soliscode.market.matching.DormantEntryPool;
 import com.soliscode.market.matching.DormantPegList;
@@ -159,7 +164,9 @@ public class MatchingConfiguration {
             final @Autowired(required = false)
             MatchingCommandLogger commandLogger,
             final @Autowired(required = false)
-            MeterRegistry meterRegistry) {
+            MeterRegistry meterRegistry,
+            final SystemConfigService systemConfigService,
+            final CollarKeys collarKeys) {
 
         int shardCount = matching.threadCount();
         int maxPriceLevels = matching.maxPriceLevelsPerInstrument();
@@ -182,6 +189,9 @@ public class MatchingConfiguration {
         ClosingPriceStore closingPriceStore = new ClosingPriceStore(1024);
 
         List<InstrumentProcessor> processors = new ArrayList<>(shardCount);
+        // T-0161: collect the per-shard engines so a CollarConfigReloader can
+        // push runtime collar reconfigurations to all of them.
+        List<ClobMatchingEngine> collarEngines = new ArrayList<>(shardCount);
 
         for (int shard = 0; shard < shardCount; shard++) {
             // Per-shard order pools
@@ -212,6 +222,7 @@ public class MatchingConfiguration {
             // config so steady-state growth (matching-thread allocation)
             // is impossible; growth past it is surfaced via WARN.
             engine.preSizeResultPool(matching.engineResultPoolSize());
+            collarEngines.add(engine);
 
             InstrumentStateStore stateStore = instrumentStateStores.get(shard);
 
@@ -320,7 +331,39 @@ public class MatchingConfiguration {
             processors.add(processor);
         }
 
+        // T-0161 (Feature 039): subscribe the matching engines to runtime
+        // collar reconfiguration through the typed-config admin pipeline.
+        new CollarConfigReloader(systemConfigService, collarKeys, collarEngines).register();
+
         return processors;
+    }
+
+    /// Boot-seeded typed keys for the runtime-adjustable market-order collar
+    /// (T-0161). `defaultValue` = the booted matching config so a RESET
+    /// restores it.
+    ///
+    /// @param matching matching properties
+    /// @return the collar keys
+    @Bean
+    public CollarKeys collarKeys(final MatchingProperties matching) {
+        MarketOrderPriceProtection priceProtection =
+                MatchingPolicyResolver.resolveMarketOrderPriceProtection(matching);
+        int widthBps = (matching.marketOrderCollar() != null)
+                ? matching.marketOrderCollar().widthBps()
+                : 0;
+        CollarReference collarRef = MatchingPolicyResolver.resolveCollarReference(matching);
+        return new CollarKeys(priceProtection, widthBps, collarRef);
+    }
+
+    /// Registers the collar keys with the typed-key catalog. Declared as a
+    /// `@Bean` (not `@Component`) because `market-matching` stays
+    /// annotation-free per the constitution.
+    ///
+    /// @param collarKeys the boot-seeded collar keys
+    /// @return the collar keys registrar
+    @Bean
+    public ConfigKeyRegistrar collarKeysRegistrar(final CollarKeys collarKeys) {
+        return new CollarKeysRegistrar(collarKeys);
     }
 
     /// Creates the instrument router that dispatches commands to shard processors.

@@ -323,10 +323,10 @@ public class InMemorySystemConfigService implements SystemConfigService {
         } else if (key.type() == Boolean.class) {
             legacyProvider.set(key.name(), ((Boolean) value) ? 1L : 0L);
         }
-        // Other types (String, enum) are not representable in the
+        // Other types (Double, String, enum) are not representable in the
         // long-only legacy ConfigProvider — the bridge silently skips
         // them. Phase 2 broadcast payloads cover typed-value transport
-        // across processes.
+        // across processes (DOUBLE tag added T-0161).
     }
 
     @SuppressWarnings("unchecked")

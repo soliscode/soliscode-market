@@ -11,6 +11,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import com.soliscode.market.api.ConfigKeyCatalog;
+import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.refdata.InMemorySystemConfigService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
@@ -105,6 +107,25 @@ public class ConfigBroadcastConfiguration {
                 "admin-broadcast-tailer",
                 Math.max(parkNanosOnIdle, 1_000L),
                 handlers);
+    }
+
+    /// T-0161: registers a `RESET_VENUE_STATE` handler as an extra handler on
+    /// the tailer (relay / standby), so the primary's `TestResetService`
+    /// reset fans out to this process's local MD state. Gated on
+    /// `market.testing.reset-enabled` — absent in production.
+    ///
+    /// @param depthCacheStore the local depth cache (null if no MD surface)
+    /// @param marketDataAcceptor the local MD acceptor (null if absent)
+    /// @return the reset broadcast consumer
+    @Bean
+    @ConditionalOnExpression(
+            "'${market.admin.broadcast.mode}'.equals('TAILER')")
+    @ConditionalOnProperty(name = "market.testing.reset-enabled", havingValue = "true")
+    public Consumer<AdminBroadcastFrame.Decoded> venueResetBroadcastConsumer(
+            final ObjectProvider<DepthCacheStore> depthCacheStore,
+            final ObjectProvider<MarketDataArtioAcceptor> marketDataAcceptor) {
+        return new VenueResetBroadcastConsumer(
+                depthCacheStore.getIfAvailable(), marketDataAcceptor.getIfAvailable());
     }
 
     private static void requireNonBlank(final String logPath) {

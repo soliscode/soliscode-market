@@ -39,16 +39,22 @@ public final class RateLimitConfigReloader {
         this.settings = settingsArg;
     }
 
-    /// Subscribes change listeners for all four rate-limit caps. Idempotent
-    /// callers should invoke this exactly once at startup.
+    /// Subscribes change listeners for every runtime-adjustable rate-limit
+    /// key. Idempotent callers should invoke this exactly once at startup.
     public void register() {
-        watch(keys.sessionCapacity(), settings::setSessionCapacity);
-        watch(keys.sessionRefillPerSecond(), settings::setSessionRefillPerSecond);
-        watch(keys.firmCapacity(), settings::setFirmCapacity);
-        watch(keys.firmRefillPerSecond(), settings::setFirmRefillPerSecond);
+        watchInt(keys.sessionCapacity(), settings::setSessionCapacity);
+        watchInt(keys.sessionRefillPerSecond(), settings::setSessionRefillPerSecond);
+        watchInt(keys.firmCapacity(), settings::setFirmCapacity);
+        watchInt(keys.firmRefillPerSecond(), settings::setFirmRefillPerSecond);
+        systemConfigService.onChange(keys.otrMaxRatio(),
+                (k, oldValue, newValue, source) -> settings.setOtrMaxRatio(newValue));
+        systemConfigService.onChange(keys.otrAction(),
+                (k, oldValue, newValue, source) -> settings.setOtrAction(newValue));
+        systemConfigService.onChange(keys.warningThresholdPct(),
+                (k, oldValue, newValue, source) -> settings.setWarningThresholdPct(newValue));
     }
 
-    private void watch(final ConfigKey<Integer> key, final DoubleSink sink) {
+    private void watchInt(final ConfigKey<Integer> key, final DoubleSink sink) {
         systemConfigService.onChange(key, (k, oldValue, newValue, source) ->
                 sink.accept(newValue != null ? newValue : key.defaultValue()));
     }

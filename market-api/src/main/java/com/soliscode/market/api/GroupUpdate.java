@@ -23,6 +23,8 @@ import org.jspecify.annotations.Nullable;
 /// @param priceBandJson         three-state price-band override
 /// @param riskLimits            three-state risk-limit overrides
 /// @param sessionTypeEligibility three-state session-type eligibility
+/// @param rfqQuoteWindowType    three-state RFQ window-type override (T-0161)
+/// @param rfqMinDealers         three-state MIN_DEALER threshold override (T-0161)
 public record GroupUpdate(
         @Nullable String name,
         FieldOverride<String> tradingScheduleJson,
@@ -30,8 +32,31 @@ public record GroupUpdate(
         FieldOverride<Set<String>> rfqDealers,
         FieldOverride<String> priceBandJson,
         FieldOverride<RiskLimitsConfig> riskLimits,
-        FieldOverride<Set<TradingMode>> sessionTypeEligibility
+        FieldOverride<Set<TradingMode>> sessionTypeEligibility,
+        FieldOverride<RfqWindowType> rfqQuoteWindowType,
+        FieldOverride<Integer> rfqMinDealers
 ) {
+
+    /// Back-compatible constructor without the T-0161 RFQ window-type /
+    /// min-dealers fields (they default to `keep()`).
+    ///
+    /// @param name                  optional new name
+    /// @param tradingScheduleJson   schedule override
+    /// @param rfqQuoteWindow        RFQ quote-window override
+    /// @param rfqDealers            RFQ dealer allow-list
+    /// @param priceBandJson         price-band override
+    /// @param riskLimits            risk-limit overrides
+    /// @param sessionTypeEligibility session-type eligibility
+    public GroupUpdate(final @Nullable String nameArg,
+                       final FieldOverride<String> tradingScheduleJsonArg,
+                       final FieldOverride<Duration> rfqQuoteWindowArg,
+                       final FieldOverride<Set<String>> rfqDealersArg,
+                       final FieldOverride<String> priceBandJsonArg,
+                       final FieldOverride<RiskLimitsConfig> riskLimitsArg,
+                       final FieldOverride<Set<TradingMode>> sessionTypeEligibilityArg) {
+        this(nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg, priceBandJsonArg,
+                riskLimitsArg, sessionTypeEligibilityArg, FieldOverride.keep(), FieldOverride.keep());
+    }
 
     /// Returns true if every field is unchanged — i.e. the update is a no-op.
     public boolean isEmpty() {
@@ -41,6 +66,8 @@ public record GroupUpdate(
                 && rfqDealers.isKeep()
                 && priceBandJson.isKeep()
                 && riskLimits.isKeep()
-                && sessionTypeEligibility.isKeep();
+                && sessionTypeEligibility.isKeep()
+                && rfqQuoteWindowType.isKeep()
+                && rfqMinDealers.isKeep();
     }
 }

@@ -73,7 +73,7 @@ public final class SessionRateLimitContextFactory {
                 settings::generation);
 
         OrderToTradeMonitor otrMonitor = otrEnabled
-                ? new OrderToTradeMonitor(otrWindowSeconds)
+                ? new OrderToTradeMonitor(otrWindowSeconds, settings::generation)
                 : null;
 
         // Ensure the firm bucket exists in the registry.

@@ -56,6 +56,17 @@ class CommandLogSystemConfigServiceTest {
             ConfigRole.VENUE_OPERATOR,
             Validator.alwaysValid());
 
+    private static final ConfigKey<Double> RATIO_KEY = new ConfigKey<>(
+            "test.rate-limit.otr.max-ratio",
+            Double.class,
+            10000.0,
+            Mutability.LIVE,
+            TakesEffect.IMMEDIATE,
+            ConfigRole.VENUE_OPERATOR,
+            (v, s) -> v != null && v > 0
+                    ? ValidationResult.OK
+                    : ValidationResult.reject("OUT_OF_RANGE", "positive only"));
+
     private static final ConfigKey<Integer> IMMUTABLE_KEY = new ConfigKey<>(
             "test.immutable.pool-size",
             Integer.class,
@@ -108,6 +119,39 @@ class CommandLogSystemConfigServiceTest {
                     .isEqualTo(RISK_KEY.name());
             assertThat(seen.get(0).entries().get(0).asLong()).isEqualTo(5_000_000L);
             assertThat(seen.get(0).reason()).isEqualTo("raise for EOD");
+        }
+    }
+
+    /// T-0161: a `Double` key serialises on the wire (TypeTag.DOUBLE) and
+    /// decodes back through the catalog path that the relay's
+    /// `ConfigBroadcastTailer` uses — i.e. the cross-process propagation
+    /// contract for a fractional config value.
+    @Test
+    void set_doubleKey_broadcasts_andDecodesViaCatalog(final @TempDir Path dir) throws Exception {
+        try (AdminBroadcastChannel channel =
+                     new AdminBroadcastChannel(dir.toString(), true)) {
+            ConfigKeyCatalog catalog = catalog(RATIO_KEY);
+            InMemorySystemConfigService local = new InMemorySystemConfigService(null, catalog);
+            CommandLogSystemConfigService svc = new CommandLogSystemConfigService(local, channel);
+
+            svc.set(RATIO_KEY, 1.5, venueOperator(), "tighten OTR").get();
+            assertThat(svc.get(RATIO_KEY)).isEqualTo(1.5);
+
+            // Wire round-trip: drain the broadcast record and decode the entry
+            // through the same catalog path the relay tailer uses, then apply
+            // it to a fresh overlay (simulating a peer process).
+            List<AdminBroadcastFrame.Decoded> seen = drainAll(channel);
+            assertThat(seen).hasSize(1);
+            AdminBroadcastFrame.Entry entry = seen.get(0).entries().get(0);
+            assertThat(entry.typeTag()).isEqualTo(AdminBroadcastFrame.TypeTag.DOUBLE);
+            assertThat(entry.asDouble()).isEqualTo(1.5);
+
+            InMemorySystemConfigService peer = new InMemorySystemConfigService(null, catalog);
+            Optional<CommandLogSystemConfigService.TypedEntry<?>> typed =
+                    CommandLogSystemConfigService.decodeEntry(catalog, entry);
+            assertThat(typed).isPresent();
+            typed.get().applyTo(peer);
+            assertThat(peer.get(RATIO_KEY)).isEqualTo(1.5);
         }
     }
 
