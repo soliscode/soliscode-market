@@ -196,7 +196,16 @@ public enum AdminCommandType {
     /// Delete an instrument group. Entity payload is the pre-deletion
     /// `InstrumentGroup` (carried so replay consumers fire listeners with
     /// the correct entity).
-    DELETE_INSTRUMENT_GROUP(68, false, true, false);
+    DELETE_INSTRUMENT_GROUP(68, false, true, false),
+
+    /// T-0161 (Feature 039): venue-wide test-state reset. Broadcast (not
+    /// sequenced) on the `AdminBroadcastChannel` by the primary's
+    /// `TestResetService.resetAll()` so non-primary processes (relay /
+    /// standby) reset their local state between system tests too — the
+    /// wire-level counterpart of the in-process bean. Gated by
+    /// `market.testing.reset-enabled`; inert in production. Carries a single
+    /// marker entry (consumers key off the command type, not the payload).
+    RESET_VENUE_STATE(69, false, true, false);
 
     private final int wireValue;
     private final boolean sequenced;

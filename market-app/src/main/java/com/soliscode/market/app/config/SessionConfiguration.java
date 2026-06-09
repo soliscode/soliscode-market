@@ -78,6 +78,7 @@ import com.soliscode.market.session.SessionRateLimitContextFactory;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.session.TradePairingCoordinator;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
@@ -748,7 +749,8 @@ public class SessionConfiguration {
             final @Autowired(required = false) ArtioOutboundEventPoller artioOutboundEventPoller,
             final @Autowired(required = false) SystemConfigService systemConfigService,
             final @Autowired(required = false) RateLimitKeys rateLimitKeys,
-            final @Autowired(required = false) CollarKeys collarKeys) {
+            final @Autowired(required = false) CollarKeys collarKeys,
+            final @Autowired(required = false) AdminBroadcastChannel venueResetBroadcast) {
         return new TestResetService(
                 orderContextStore,
                 pendingCancelAllRegistry,
@@ -763,7 +765,8 @@ public class SessionConfiguration {
                 membershipService,
                 systemConfigService,
                 rateLimitKeys,
-                collarKeys);
+                collarKeys,
+                venueResetBroadcast);
     }
 
     // -------------------------------------------------------------------------

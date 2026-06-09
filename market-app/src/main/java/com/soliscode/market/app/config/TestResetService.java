@@ -1,9 +1,13 @@
 package com.soliscode.market.app.config;
 
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.ConfigKey;
@@ -27,6 +31,8 @@ import com.soliscode.market.session.PendingCancelAllRegistry;
 import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.RateLimitKeys;
 import com.soliscode.market.session.TradePairingCoordinator;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
 /// Coordinates a full state reset across all components for
@@ -117,6 +123,13 @@ public class TestResetService {
     /// alongside the rate-limit keys so a shared context does not leak one
     /// test's collar reconfiguration into the next. Null in non-matching JVMs.
     private final @Nullable CollarKeys collarKeys;
+    /// T-0161: the primary-side admin broadcast channel. When present (B/C
+    /// primary), `resetAll()` publishes a `RESET_VENUE_STATE` record after
+    /// the in-process reset so tailing processes (relay / standby) reset
+    /// their local state too. Null in Topology A (no cross-process peers).
+    private final @Nullable AdminBroadcastChannel venueResetBroadcast;
+    /// Correlation-id source for published `RESET_VENUE_STATE` records.
+    private final AtomicLong venueResetCorrelation = new AtomicLong();
 
     /// Creates the test reset service.
     ///
@@ -166,7 +179,8 @@ public class TestResetService {
             final MembershipService membershipServiceArg,
             final @Nullable SystemConfigService systemConfigServiceArg,
             final @Nullable RateLimitKeys rateLimitKeysArg,
-            final @Nullable CollarKeys collarKeysArg) {
+            final @Nullable CollarKeys collarKeysArg,
+            final @Nullable AdminBroadcastChannel venueResetBroadcastArg) {
         this.orderContextStore = orderContextStoreArg;
         this.pendingCancelAllRegistry =
                 pendingCancelAllRegistryArg;
@@ -184,6 +198,7 @@ public class TestResetService {
         this.systemConfigService = systemConfigServiceArg;
         this.rateLimitKeys = rateLimitKeysArg;
         this.collarKeys = collarKeysArg;
+        this.venueResetBroadcast = venueResetBroadcastArg;
         if (marketDataFIXAcceptorArg == null) {
             log.warn("test-reset.market-data-fix-acceptor-absent — "
                     + "skipping MD-acceptor reset steps. Expected on "
@@ -367,7 +382,39 @@ public class TestResetService {
             }
         }
 
+        // 17. T-0161: fan the reset out to tailing processes (relay / standby)
+        //     in a multi-process topology so they reset their local state too.
+        //     No-op in Topology A (no broadcast channel / no peers).
+        publishVenueReset();
+
         log.debug("Test reset complete");
+    }
+
+    /// Publishes a `RESET_VENUE_STATE` record on the admin broadcast channel
+    /// so tailing processes apply their local reset. No-op when no channel is
+    /// wired (Topology A). The record carries a single marker entry because
+    /// `AdminBroadcastFrame.encode` requires a non-empty entry list;
+    /// consumers key off the command type, not the payload.
+    private void publishVenueReset() {
+        AdminBroadcastChannel channel = venueResetBroadcast;
+        if (channel == null) {
+            return;
+        }
+        try {
+            AdminBroadcastFrame.Entry marker = new AdminBroadcastFrame.Entry(
+                    "venue", AdminBroadcastFrame.TypeTag.ABSENT, new byte[0]);
+            byte[] scratch = new byte[256];
+            int len = AdminBroadcastFrame.encode(
+                    scratch,
+                    (byte) AdminCommandType.RESET_VENUE_STATE.wireValue(),
+                    venueResetCorrelation.incrementAndGet(),
+                    System.currentTimeMillis() * 1_000_000L,
+                    "test-reset", List.of(), "venue reset",
+                    List.of(marker));
+            channel.publish(scratch, 0, len);
+        } catch (RuntimeException e) {
+            log.warn("test-reset.venue-reset-broadcast-failed", e);
+        }
     }
 
     /// Resets a single typed key to its default (boot) value, swallowing
