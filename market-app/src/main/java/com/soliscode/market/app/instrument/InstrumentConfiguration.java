@@ -1,5 +1,6 @@
 package com.soliscode.market.app.instrument;
 
+import java.time.Duration;
 import java.util.Locale;
 import java.util.function.Consumer;
 
@@ -13,6 +14,7 @@ import org.springframework.context.annotation.Primary;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.InstrumentConfigOverrides;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
@@ -137,6 +139,17 @@ public class InstrumentConfiguration {
 
                 String groupId = cfg.groupId() != null && !cfg.groupId().isBlank()
                         ? cfg.groupId() : "DEFAULT";
+
+                // T-0162 — seed the per-instrument (Tier 1) RFQ quote-window
+                // override from boot YAML (`market.instruments[].rfq.quote-window`)
+                // into the live `Instrument.configOverrides()`. This replaces the
+                // former static `rfqWindowsBySymbol` map in the resolver wiring;
+                // runtime changes thereafter flow through `UPDATE_INSTRUMENT`.
+                Duration rfqWindow = (cfg.rfq() != null) ? cfg.rfq().quoteWindow() : null;
+                InstrumentConfigOverrides overrides = rfqWindow != null
+                        ? new InstrumentConfigOverrides(null, rfqWindow, null, null, null, null, null, null)
+                        : InstrumentConfigOverrides.NONE;
+
                 Instrument instrument = new Instrument(
                         cfg.id(),
                         cfg.symbol(),
@@ -156,7 +169,8 @@ public class InstrumentConfiguration {
                         false,
                         groupId,
                         0L,
-                        0L);
+                        0L,
+                        overrides);
                 overlay.applyInstrumentCreated(instrument, Principal.SYSTEM);
             }
         }

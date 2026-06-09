@@ -1,5 +1,7 @@
 package com.soliscode.market.admin.instrument;
 
+import java.time.Duration;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -24,11 +26,14 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.market.admin.AdminApiKeyFilter;
+import com.soliscode.market.api.FieldOverride;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.InstrumentUpdate;
 import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqWindowType;
+import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
 
 /// REST endpoints for `InstrumentService` instrument CRUD. Feature 031 Phase 5.
@@ -205,10 +210,70 @@ public class AdminInstrumentRestController {
             }
         }
         String groupId = optString(body, "groupId");
+
+        // Per-instrument (Tier 1) effective-config overrides (Feature 033 /
+        // T-0162). Three-state JSON contract: field absent → keep; field
+        // present and JSON null → clear (fall through to group → venue); field
+        // present and non-null → set the instrument-level override.
+        FieldOverride<String> tradingScheduleJson = stringOverride(body, "tradingScheduleJson");
+        FieldOverride<Duration> rfqQuoteWindow = durationSecondsOverride(body, "rfqQuoteWindowSeconds");
+        FieldOverride<Set<String>> rfqDealers = stringSetOverride(body, "rfqDealers");
+        FieldOverride<String> priceBandJson = stringOverride(body, "priceBandJson");
+        FieldOverride<Integer> rfqMinDealers = intOverride(body, "rfqMinDealers");
+
+        FieldOverride<RfqWindowType> rfqQuoteWindowType;
+        if (body == null || !body.has("rfqQuoteWindowType")) {
+            rfqQuoteWindowType = FieldOverride.keep();
+        } else if (body.get("rfqQuoteWindowType").isNull()) {
+            rfqQuoteWindowType = FieldOverride.clear();
+        } else {
+            String wt = body.get("rfqQuoteWindowType").asText();
+            try {
+                rfqQuoteWindowType = FieldOverride.set(RfqWindowType.valueOf(wt));
+            } catch (IllegalArgumentException ex) {
+                return badRequest("INVALID", "unknown rfqQuoteWindowType: " + wt);
+            }
+        }
+
+        FieldOverride<Set<TradingMode>> sessionTypeEligibility;
+        if (body == null || !body.has("sessionTypeEligibility")) {
+            sessionTypeEligibility = FieldOverride.keep();
+        } else if (body.get("sessionTypeEligibility").isNull()) {
+            sessionTypeEligibility = FieldOverride.clear();
+        } else {
+            Set<TradingMode> modes = new LinkedHashSet<>();
+            for (JsonNode e : body.get("sessionTypeEligibility")) {
+                if (e == null || e.isNull()) {
+                    continue;
+                }
+                try {
+                    modes.add(TradingMode.valueOf(e.asText()));
+                } catch (IllegalArgumentException ex) {
+                    return badRequest("INVALID", "unknown sessionType: " + e.asText());
+                }
+            }
+            sessionTypeEligibility = FieldOverride.set(Set.copyOf(modes));
+        }
+
+        FieldOverride<RiskLimitsConfig> riskLimits;
+        if (body == null || !body.has("riskLimits")) {
+            riskLimits = FieldOverride.keep();
+        } else if (body.get("riskLimits").isNull()) {
+            riskLimits = FieldOverride.clear();
+        } else {
+            JsonNode r = body.get("riskLimits");
+            Long maxOrderNotional = r.hasNonNull("maxOrderNotional") ? r.get("maxOrderNotional").asLong() : null;
+            Long maxDailyNotional = r.hasNonNull("maxDailyNotional") ? r.get("maxDailyNotional").asLong() : null;
+            Integer maxOrderRate = r.hasNonNull("maxOrderRate") ? r.get("maxOrderRate").asInt() : null;
+            riskLimits = FieldOverride.set(new RiskLimitsConfig(maxOrderNotional, maxDailyNotional, maxOrderRate));
+        }
+
         InstrumentUpdate update = new InstrumentUpdate(
                 tickSize, minPrice, maxPrice, lotSize, maxOrderSize, tradingMode,
                 minQty, maxQty, priceBandEnabled, priceBandReference, priceBandWidthBps,
-                minDisplayQty, groupId);
+                minDisplayQty, groupId,
+                tradingScheduleJson, rfqQuoteWindow, rfqDealers, priceBandJson,
+                riskLimits, sessionTypeEligibility, rfqQuoteWindowType, rfqMinDealers);
         if (update.isEmpty()) {
             return badRequest("EMPTY_UPDATE",
                     "update body must include at least one field to change");
@@ -321,6 +386,55 @@ public class AdminInstrumentRestController {
 
     private static @Nullable Long optLong(final @Nullable JsonNode body, final String field) {
         return body != null && body.hasNonNull(field) ? body.get(field).asLong() : null;
+    }
+
+    /// Reads a three-state string override (Feature 033 / T-0162): field
+    /// absent → keep, JSON null → clear, non-null → set.
+    private static FieldOverride<String> stringOverride(final @Nullable JsonNode body, final String field) {
+        if (body == null || !body.has(field)) {
+            return FieldOverride.keep();
+        }
+        JsonNode n = body.get(field);
+        return n.isNull() ? FieldOverride.clear() : FieldOverride.set(n.asText());
+    }
+
+    /// Reads a three-state integer override.
+    private static FieldOverride<Integer> intOverride(final @Nullable JsonNode body, final String field) {
+        if (body == null || !body.has(field)) {
+            return FieldOverride.keep();
+        }
+        JsonNode n = body.get(field);
+        return n.isNull() ? FieldOverride.clear() : FieldOverride.set(n.asInt());
+    }
+
+    /// Reads a three-state RFQ quote-window override expressed as whole
+    /// seconds (`Duration.ofSeconds`).
+    private static FieldOverride<Duration> durationSecondsOverride(final @Nullable JsonNode body,
+                                                                   final String field) {
+        if (body == null || !body.has(field)) {
+            return FieldOverride.keep();
+        }
+        JsonNode n = body.get(field);
+        return n.isNull() ? FieldOverride.clear() : FieldOverride.set(Duration.ofSeconds(n.asLong()));
+    }
+
+    /// Reads a three-state string-set override (e.g. the RFQ dealer allow-list).
+    private static FieldOverride<Set<String>> stringSetOverride(final @Nullable JsonNode body,
+                                                                final String field) {
+        if (body == null || !body.has(field)) {
+            return FieldOverride.keep();
+        }
+        JsonNode n = body.get(field);
+        if (n.isNull()) {
+            return FieldOverride.clear();
+        }
+        Set<String> values = new LinkedHashSet<>();
+        for (JsonNode e : n) {
+            if (e != null && !e.isNull()) {
+                values.add(e.asText());
+            }
+        }
+        return FieldOverride.set(Set.copyOf(values));
     }
 
     private static long readLong(final JsonNode body, final String field) {
