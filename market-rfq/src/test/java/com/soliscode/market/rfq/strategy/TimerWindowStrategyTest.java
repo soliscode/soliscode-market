@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.InstrumentGroupCatalog;
+import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
@@ -146,6 +147,12 @@ class TimerWindowStrategyTest {
             @Override public RiskLimitsConfig riskLimits() { return RiskLimitsConfig.EMPTY; }
             @Override public Set<TradingMode> sessionTypeEligibility() {
                 return Set.of(TradingMode.ORDER, TradingMode.RFQ);
+            }
+            @Override public RfqWindowType rfqQuoteWindowType() {
+                return RfqWindowType.TIMER;
+            }
+            @Override public int rfqMinDealers() {
+                return 1;
             }
         };
     }

@@ -49,6 +49,14 @@ public final class GroupableField<T> {
     public static final GroupableField<Set<TradingMode>> SESSION_TYPE_ELIGIBILITY =
             new GroupableField<>("SESSION_TYPE_ELIGIBILITY", (Class) Set.class);
 
+    /// RFQ quote-window close-strategy override (T-0161).
+    public static final GroupableField<RfqWindowType> RFQ_QUOTE_WINDOW_TYPE =
+            new GroupableField<>("RFQ_QUOTE_WINDOW_TYPE", RfqWindowType.class);
+
+    /// RFQ `MIN_DEALER` threshold override (T-0161).
+    public static final GroupableField<Integer> RFQ_MIN_DEALERS =
+            new GroupableField<>("RFQ_MIN_DEALERS", Integer.class);
+
     private final String name;
     private final Class<T> type;
 

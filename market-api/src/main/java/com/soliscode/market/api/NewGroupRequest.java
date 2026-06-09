@@ -19,6 +19,8 @@ import org.jspecify.annotations.Nullable;
 /// @param priceBandJson         optional price-band override (opaque JSON)
 /// @param riskLimits            optional risk-limit overrides
 /// @param sessionTypeEligibility optional session-type eligibility
+/// @param rfqQuoteWindowType    optional RFQ window-type override (T-0161)
+/// @param rfqMinDealers         optional MIN_DEALER threshold override (T-0161)
 public record NewGroupRequest(
         String groupId,
         String name,
@@ -27,5 +29,30 @@ public record NewGroupRequest(
         @Nullable Set<String> rfqDealers,
         @Nullable String priceBandJson,
         @Nullable RiskLimitsConfig riskLimits,
-        @Nullable Set<TradingMode> sessionTypeEligibility
-) {}
+        @Nullable Set<TradingMode> sessionTypeEligibility,
+        @Nullable RfqWindowType rfqQuoteWindowType,
+        @Nullable Integer rfqMinDealers
+) {
+
+    /// Back-compatible constructor without the T-0161 RFQ window-type /
+    /// min-dealers fields (they default to absent).
+    ///
+    /// @param groupId               group identifier
+    /// @param name                  group name
+    /// @param tradingScheduleJson   schedule override
+    /// @param rfqQuoteWindow        RFQ quote-window override
+    /// @param rfqDealers            RFQ dealer allow-list
+    /// @param priceBandJson         price-band override
+    /// @param riskLimits            risk-limit overrides
+    /// @param sessionTypeEligibility session-type eligibility
+    public NewGroupRequest(final String groupIdArg, final String nameArg,
+                           final @Nullable String tradingScheduleJsonArg,
+                           final @Nullable Duration rfqQuoteWindowArg,
+                           final @Nullable Set<String> rfqDealersArg,
+                           final @Nullable String priceBandJsonArg,
+                           final @Nullable RiskLimitsConfig riskLimitsArg,
+                           final @Nullable Set<TradingMode> sessionTypeEligibilityArg) {
+        this(groupIdArg, nameArg, tradingScheduleJsonArg, rfqQuoteWindowArg, rfqDealersArg,
+                priceBandJsonArg, riskLimitsArg, sessionTypeEligibilityArg, null, null);
+    }
+}

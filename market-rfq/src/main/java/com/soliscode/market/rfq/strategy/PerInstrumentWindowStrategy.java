@@ -1,0 +1,96 @@
+package com.soliscode.market.rfq.strategy;
+
+import java.time.Duration;
+import java.util.concurrent.ConcurrentHashMap;
+
+import com.soliscode.market.api.EffectiveConfigLookup;
+import com.soliscode.market.api.GroupableField;
+import com.soliscode.market.api.QuoteWindowStrategy;
+import com.soliscode.market.api.RfqWindowType;
+
+/// Quote-window strategy that resolves the effective RFQ window-type +
+/// MIN_DEALER threshold + timer **per instrument** from the Feature 033
+/// effective-config resolver (instrument → group → venue), rather than a
+/// single venue-wide choice (Feature 039 / T-0161).
+///
+/// Because [QuoteWindowStrategy#onQuoteReceived] does not carry the
+/// instrument id, the per-RFQ resolution is performed in
+/// [#onRfqOpened] and remembered by `rfqId`. Only RFQs whose window-type
+/// needs quote-count logic (`MIN_DEALER`, `FIRST_RESPONSE`) are remembered;
+/// `TIMER` / `REQUESTER_CLOSE` RFQs leave no entry (their `onQuoteReceived`
+/// is always "don't close"). The remembered entry is removed when the
+/// window closes on a quote, so the map is bounded in steady state (a
+/// residual entry can linger only for a MIN_DEALER/FIRST_RESPONSE RFQ that
+/// instead times out — a small, bounded set; a future `onRfqClosed` hook
+/// would close that gap).
+///
+/// Thread safety: the RFQ consumer thread is the sole caller; the map is a
+/// `ConcurrentHashMap` purely for safe publication.
+public final class PerInstrumentWindowStrategy implements QuoteWindowStrategy {
+
+    private final EffectiveConfigLookup resolver;
+    private final long defaultTimerSeconds;
+    private final ConcurrentHashMap<Long, Pending> byRfq = new ConcurrentHashMap<>();
+
+    /// Creates a per-instrument window strategy.
+    ///
+    /// @param resolverArg the effective-config resolver
+    /// @param defaultTimerSecondsArg fallback timer when no per-instrument
+    ///        RFQ window duration resolves
+    public PerInstrumentWindowStrategy(final EffectiveConfigLookup resolverArg,
+                                       final long defaultTimerSecondsArg) {
+        this.resolver = resolverArg;
+        this.defaultTimerSeconds = defaultTimerSecondsArg;
+    }
+
+    @Override
+    public long onRfqOpened(final long rfqId, final int instrumentId, final long requestedExpiry) {
+        RfqWindowType type = resolver.effectiveValue(instrumentId, GroupableField.RFQ_QUOTE_WINDOW_TYPE);
+        if (type == null) {
+            type = RfqWindowType.TIMER;
+        }
+        long timerSeconds = effectiveTimerSeconds(instrumentId);
+
+        if (type == RfqWindowType.MIN_DEALER || type == RfqWindowType.FIRST_RESPONSE) {
+            int minDealers = 1;
+            Integer resolved = resolver.effectiveValue(instrumentId, GroupableField.RFQ_MIN_DEALERS);
+            if (resolved != null && resolved > 0) {
+                minDealers = resolved;
+            }
+            byRfq.put(rfqId, new Pending(type, minDealers));
+        }
+
+        if (type == RfqWindowType.REQUESTER_CLOSE && requestedExpiry > 0) {
+            return requestedExpiry;
+        }
+        return System.currentTimeMillis() + timerSeconds * 1000L;
+    }
+
+    @Override
+    public boolean onQuoteReceived(final long rfqId, final int quoteCount) {
+        Pending pending = byRfq.get(rfqId);
+        if (pending == null) {
+            // TIMER / REQUESTER_CLOSE — quote count never closes the window.
+            return false;
+        }
+        boolean close = switch (pending.type()) {
+            case MIN_DEALER     -> quoteCount >= pending.minDealers();
+            case FIRST_RESPONSE -> quoteCount >= 1;
+            default             -> false;
+        };
+        if (close) {
+            byRfq.remove(rfqId);
+        }
+        return close;
+    }
+
+    private long effectiveTimerSeconds(final int instrumentId) {
+        Duration d = resolver.effectiveValue(instrumentId, GroupableField.RFQ_QUOTE_WINDOW);
+        if (d != null && d.getSeconds() > 0) {
+            return d.getSeconds();
+        }
+        return defaultTimerSeconds;
+    }
+
+    private record Pending(RfqWindowType type, int minDealers) {}
+}

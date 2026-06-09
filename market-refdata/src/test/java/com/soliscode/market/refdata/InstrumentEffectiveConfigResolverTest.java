@@ -21,6 +21,7 @@ import com.soliscode.market.api.InstrumentEffectiveConfig;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.ResolutionTier;
+import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
 
@@ -49,6 +50,12 @@ class InstrumentEffectiveConfigResolverTest {
                 }
                 @Override public Set<TradingMode> sessionTypeEligibility() {
                     return Set.of(TradingMode.ORDER, TradingMode.RFQ);
+                }
+                @Override public RfqWindowType rfqQuoteWindowType() {
+                    return RfqWindowType.TIMER;
+                }
+                @Override public int rfqMinDealers() {
+                    return 1;
                 }
             };
 

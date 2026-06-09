@@ -358,6 +358,8 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
                 request.priceBandJson(),
                 request.riskLimits(),
                 request.sessionTypeEligibility(),
+                request.rfqQuoteWindowType(),
+                request.rfqMinDealers(),
                 nowNanos,
                 nowNanos);
     }
@@ -374,9 +376,12 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
         String band = pick(update.priceBandJson(), existing.priceBandJson());
         RiskLimitsConfig risk = pick(update.riskLimits(), existing.riskLimits());
         var eligibility = pick(update.sessionTypeEligibility(), existing.sessionTypeEligibility());
+        var windowType = pick(update.rfqQuoteWindowType(), existing.rfqQuoteWindowType());
+        var minDealers = pick(update.rfqMinDealers(), existing.rfqMinDealers());
         return new InstrumentGroup(
                 existing.groupId(), name,
                 schedule, window, dealers, band, risk, eligibility,
+                windowType, minDealers,
                 existing.createdAtNanos(), nowNanos);
     }
 
@@ -409,6 +414,8 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
                 && update.rfqDealers().isKeep()
                 && update.priceBandJson().isKeep()
                 && update.sessionTypeEligibility().isKeep()
+                && update.rfqQuoteWindowType().isKeep()
+                && update.rfqMinDealers().isKeep()
                 && !update.riskLimits().isKeep();
         return risksOnly && who.hasRole(ConfigRole.RISK_ADMIN.name());
     }
