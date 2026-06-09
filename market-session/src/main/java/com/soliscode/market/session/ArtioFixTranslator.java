@@ -21,6 +21,7 @@ import com.soliscode.market.api.features.CrossMultilegFeature;
 import com.soliscode.market.api.features.ExecInstFeature;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.api.features.FeatureRejectText;
+import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.features.MarketDataFeature;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.api.features.MassOpFeature;
@@ -101,7 +102,7 @@ public final class ArtioFixTranslator {
     private final OrderContextStore orderContextStore;
     private final PreTradeValidator preTradeValidator;
     private final MatchingCommandFactory commandFactory;
-    private final MarketFeatureSet featureSet;
+    private final FeatureSetHolder featureSet;
     private final ExecInstCancelReplacePolicy execInstCancelReplacePolicy;
     private final RejectCodeMapper rejectCodeMapper;
     private final HashMap<String, Long> quoteReqIdToRfqId = new HashMap<>();
@@ -151,7 +152,7 @@ public final class ArtioFixTranslator {
             final OrderContextStore orderContextStoreArg,
             final PreTradeValidator preTradeValidatorArg,
             final MatchingCommandFactory commandFactoryArg,
-            final MarketFeatureSet featureSetArg,
+            final FeatureSetHolder featureSetArg,
             final ExecInstCancelReplacePolicy execInstCancelReplacePolicyArg,
             final RejectCodeMapper rejectCodeMapperArg) {
         this.instrumentService = instrumentServiceArg;
@@ -163,6 +164,24 @@ public final class ArtioFixTranslator {
         this.featureSet = featureSetArg;
         this.execInstCancelReplacePolicy = execInstCancelReplacePolicyArg;
         this.rejectCodeMapper = rejectCodeMapperArg;
+    }
+
+    /// Convenience constructor accepting an immutable [MarketFeatureSet]
+    /// (wrapped in a fixed [FeatureSetHolder]). Used by tests and any caller
+    /// that does not need runtime feature reconfiguration.
+    ArtioFixTranslator(
+            final InstrumentService instrumentServiceArg,
+            final MembershipService membershipServiceArg,
+            final SessionRegistry sessionRegistryArg,
+            final OrderContextStore orderContextStoreArg,
+            final PreTradeValidator preTradeValidatorArg,
+            final MatchingCommandFactory commandFactoryArg,
+            final MarketFeatureSet featureSetArg,
+            final ExecInstCancelReplacePolicy execInstCancelReplacePolicyArg,
+            final RejectCodeMapper rejectCodeMapperArg) {
+        this(instrumentServiceArg, membershipServiceArg, sessionRegistryArg, orderContextStoreArg,
+                preTradeValidatorArg, commandFactoryArg, new FeatureSetHolder(featureSetArg),
+                execInstCancelReplacePolicyArg, rejectCodeMapperArg);
     }
 
     /// Convenience constructor with default [FixSpecRejectCodeMapper].

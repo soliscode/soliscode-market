@@ -130,6 +130,10 @@ public class TestResetService {
     private final @Nullable AdminBroadcastChannel venueResetBroadcast;
     /// Correlation-id source for published `RESET_VENUE_STATE` records.
     private final AtomicLong venueResetCorrelation = new AtomicLong();
+    /// T-0161: the runtime-adjustable feature-catalog keys. Reset alongside
+    /// the rate-limit / collar keys so a shared context does not leak one
+    /// test's feature reconfiguration into the next. Null when absent.
+    private final @Nullable FeatureCatalogKeys featureCatalogKeys;
 
     /// Creates the test reset service.
     ///
@@ -180,7 +184,8 @@ public class TestResetService {
             final @Nullable SystemConfigService systemConfigServiceArg,
             final @Nullable RateLimitKeys rateLimitKeysArg,
             final @Nullable CollarKeys collarKeysArg,
-            final @Nullable AdminBroadcastChannel venueResetBroadcastArg) {
+            final @Nullable AdminBroadcastChannel venueResetBroadcastArg,
+            final @Nullable FeatureCatalogKeys featureCatalogKeysArg) {
         this.orderContextStore = orderContextStoreArg;
         this.pendingCancelAllRegistry =
                 pendingCancelAllRegistryArg;
@@ -199,6 +204,7 @@ public class TestResetService {
         this.rateLimitKeys = rateLimitKeysArg;
         this.collarKeys = collarKeysArg;
         this.venueResetBroadcast = venueResetBroadcastArg;
+        this.featureCatalogKeys = featureCatalogKeysArg;
         if (marketDataFIXAcceptorArg == null) {
             log.warn("test-reset.market-data-fix-acceptor-absent — "
                     + "skipping MD-acceptor reset steps. Expected on "
@@ -366,6 +372,11 @@ public class TestResetService {
         }
         if (systemConfigService != null && collarKeys != null) {
             for (ConfigKey<?> key : collarKeys.all()) {
+                resetKey(key);
+            }
+        }
+        if (systemConfigService != null && featureCatalogKeys != null) {
+            for (ConfigKey<?> key : featureCatalogKeys.all()) {
                 resetKey(key);
             }
         }

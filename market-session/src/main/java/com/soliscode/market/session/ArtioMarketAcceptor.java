@@ -28,7 +28,7 @@ import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.CatalogValue;
 import com.soliscode.market.api.features.FeatureRejectText;
-import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.session.artiogen.builder.BusinessMessageRejectEncoder;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 import com.soliscode.market.session.artiogen.builder.OrderCancelRejectEncoder;
@@ -139,7 +139,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     private final ArtioExecutionReportBuilder execReportBuilder;
     private final PendingCancelAllRegistry pendingCancelAllRegistry;
     @SuppressWarnings("UnusedVariable")
-    private final MarketFeatureSet featureSet;
+    private final FeatureSetHolder featureSet;
     @SuppressWarnings("UnusedVariable")
     private final Map<String, Transport<MatchingCommand, MatchingEvent>> perSessionTransports;
     @SuppressWarnings("UnusedVariable")
@@ -287,7 +287,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             final ArtioExecutionReportBuilder execReportBuilderArg,
             final PendingCancelAllRegistry pendingCancelAllRegistryArg,
             final @Nullable OrderIdAllocator orderIdAllocatorArg,
-            final MarketFeatureSet featureSetArg,
+            final FeatureSetHolder featureSetArg,
             final Map<String, Transport<MatchingCommand, MatchingEvent>> perSessionTransportsArg,
             final Transport<MatchingCommand, MatchingEvent> defaultTransportArg,
             final @Nullable SessionRateLimitContextFactory rateLimitContextFactoryArg,

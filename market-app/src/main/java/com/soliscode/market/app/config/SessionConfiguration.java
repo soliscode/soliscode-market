@@ -28,6 +28,7 @@ import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
@@ -390,7 +391,7 @@ public class SessionConfiguration {
             final SessionRegistry sessionRegistry,
             final OrderContextStore orderContextStore,
             final PreTradeValidator preTradeValidator,
-            final MarketFeatureSet featureSet,
+            final FeatureSetHolder featureSet,
             final RejectCodeMapper rejectCodeMapper,
             final SessionStoreProperties sessionStore) {
 
@@ -515,7 +516,7 @@ public class SessionConfiguration {
             final ArtioFixTranslator artioFixTranslator,
             final ArtioExecutionReportBuilder artioExecutionReportBuilder,
             final PendingCancelAllRegistry pendingCancelAllRegistry,
-            final MarketFeatureSet featureSet,
+            final FeatureSetHolder featureSet,
             final Transport<MatchingCommand, MatchingEvent> matchingTransport,
             final @Autowired(required = false) SessionRateLimitContextFactory rateLimitContextFactory,
             final ConcurrentHashMap<String, Integer> dealerIdMap,
@@ -750,7 +751,8 @@ public class SessionConfiguration {
             final @Autowired(required = false) SystemConfigService systemConfigService,
             final @Autowired(required = false) RateLimitKeys rateLimitKeys,
             final @Autowired(required = false) CollarKeys collarKeys,
-            final @Autowired(required = false) AdminBroadcastChannel venueResetBroadcast) {
+            final @Autowired(required = false) AdminBroadcastChannel venueResetBroadcast,
+            final @Autowired(required = false) FeatureCatalogKeys featureCatalogKeys) {
         return new TestResetService(
                 orderContextStore,
                 pendingCancelAllRegistry,
@@ -766,7 +768,8 @@ public class SessionConfiguration {
                 systemConfigService,
                 rateLimitKeys,
                 collarKeys,
-                venueResetBroadcast);
+                venueResetBroadcast,
+                featureCatalogKeys);
     }
 
     // -------------------------------------------------------------------------
