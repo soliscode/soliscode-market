@@ -148,6 +148,19 @@ class JdbcTradeRecordWriterTest {
         brokenWriter.write(sampleRecord());
     }
 
+    @Test
+    void should_treatFlushAndClose_asNoOps() throws SQLException {
+        // JDBC commits are per-transaction and the DataSource owns connection
+        // lifecycle, so flush()/close() are documented no-ops that must not throw.
+        writer.write(sampleRecord());
+
+        writer.flush();
+        writer.close();
+
+        // Writer remains usable after a no-op close, and no row was lost.
+        assertThat(rowCount()).isEqualTo(1);
+    }
+
     /**
      * Wraps H2 connections to strip the PostgreSQL-specific ON CONFLICT clause from INSERT
      * statements, enabling H2 to execute the standard INSERT portion. H2 then enforces

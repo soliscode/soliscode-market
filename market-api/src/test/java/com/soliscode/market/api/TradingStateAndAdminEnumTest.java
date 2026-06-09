@@ -55,6 +55,51 @@ class TradingStateAndAdminEnumTest {
         assertThat(TradingState.POST_CLOSE.bookFrozen()).isFalse();
     }
 
+    @Test
+    void tradingState_wireValue_roundTripsAllConstants() {
+        for (TradingState s : TradingState.values()) {
+            assertThat(TradingState.fromWireValue(s.wireValue()))
+                    .as("round-trip %s", s)
+                    .isEqualTo(s);
+        }
+    }
+
+    @Test
+    void tradingState_wireValues_areDistinctAndContiguous() {
+        long distinct = Arrays.stream(TradingState.values())
+                .mapToInt(TradingState::wireValue)
+                .distinct()
+                .count();
+        assertThat(distinct).isEqualTo(TradingState.values().length);
+        assertThat(TradingState.CLOSED.wireValue()).isZero();
+        assertThat(TradingState.SUSPENDED.wireValue()).isEqualTo(9);
+    }
+
+    @Test
+    void tradingState_fromWireValue_outOfRange_isNull() {
+        assertThat(TradingState.fromWireValue(-1)).isNull();
+        assertThat(TradingState.fromWireValue(10)).isNull();
+    }
+
+    // ------------------------------------------------------------------
+    // AuctionSubPhase
+    // ------------------------------------------------------------------
+
+    @Test
+    void auctionSubPhase_wireValue_roundTripsAllConstants() {
+        for (AuctionSubPhase p : AuctionSubPhase.values()) {
+            assertThat(AuctionSubPhase.fromWireValue(p.wireValue()))
+                    .as("round-trip %s", p)
+                    .isEqualTo(p);
+        }
+    }
+
+    @Test
+    void auctionSubPhase_fromWireValue_outOfRange_isNull() {
+        assertThat(AuctionSubPhase.fromWireValue(-1)).isNull();
+        assertThat(AuctionSubPhase.fromWireValue(3)).isNull();
+    }
+
     // ------------------------------------------------------------------
     // AdminCommandType
     // ------------------------------------------------------------------

@@ -16,10 +16,9 @@
     <description>Depth-of-book broadcast on FIX market data port</description>
 
     <properties>
-        <!-- T-0163: regression floor just under current actual (~0.62), set so the
-             now-enforced coverage check passes and blocks regressions. Aspirational
-             0.80 target tracked in the follow-up (raise via real tests). -->
-        <jacoco.minimum.coverage>0.60</jacoco.minimum.coverage>
+        <!-- T-0164: floor ratcheted to just under achieved actual (~0.85, with the
+             generated SBE package excluded from coverage) to lock in the gain. -->
+        <jacoco.minimum.coverage>0.83</jacoco.minimum.coverage>
     </properties>
 
     <dependencies>

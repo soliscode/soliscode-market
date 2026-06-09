@@ -104,6 +104,76 @@ final class SafePluginProxyTest {
         assertThat(proxy.suppressedForTest()).isFalse();
     }
 
+    @Test
+    void parseDialectMdReqExtensionsReturnsNullAndCountsOnFailure() {
+        final MdFixFormatPlugin delegate = mock(MdFixFormatPlugin.class);
+        when(delegate.parseDialectMdReqExtensions(any(), any()))
+                .thenThrow(new RuntimeException("boom"));
+        final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        final MdFixMetrics metrics = new MdFixMetrics(registry);
+        final SafePluginProxy proxy = newProxy(delegate, 3, 1_000_000_000L,
+                new AdminEventQueue(8), new AdminEventPool(2), metrics);
+
+        assertThat(proxy.parseDialectMdReqExtensions(null, null)).isNull();
+        assertThat(proxy.ringHeadForTest()).isEqualTo(1);
+        assertThat(metrics.errorsCounter("fix.4.4.standard", 1).count()).isEqualTo(1.0d);
+    }
+
+    @Test
+    void successClearsSuppressFlagAndResetsRing() {
+        final MdFixFormatPlugin delegate = mock(MdFixFormatPlugin.class);
+        when(delegate.encodeIncrementalRefreshBody(any(), any(), anyInt()))
+                .thenThrow(new RuntimeException("boom"))
+                .thenThrow(new RuntimeException("boom"))
+                .thenThrow(new RuntimeException("boom"))
+                .thenReturn(5)
+                .thenThrow(new RuntimeException("boom"));
+
+        final AdminEventQueue queue = new AdminEventQueue(8);
+        final SafePluginProxy proxy = newProxy(delegate, 3, 1_000_000_000L, queue, new AdminEventPool(4));
+        final IncrementalRefreshEvent ev = mock(IncrementalRefreshEvent.class);
+
+        // Three failures within the window → degrade + suppress.
+        proxy.encodeIncrementalRefreshBody(ev, new byte[64], 0);
+        proxy.encodeIncrementalRefreshBody(ev, new byte[64], 0);
+        proxy.encodeIncrementalRefreshBody(ev, new byte[64], 0);
+        assertThat(proxy.suppressedForTest()).isTrue();
+        assertThat(queue.poll()).isNotNull();
+
+        // A success clears suppression so a future degrade can fire again.
+        assertThat(proxy.encodeIncrementalRefreshBody(ev, new byte[64], 0)).isEqualTo(5);
+        assertThat(proxy.suppressedForTest()).isFalse();
+        // The queue was drained; no new degraded event was emitted by the success.
+        assertThat(queue.poll()).isNull();
+    }
+
+    @Test
+    void failuresSpreadBeyondWindowDoNotDegrade() {
+        final MdFixFormatPlugin delegate = mock(MdFixFormatPlugin.class);
+        when(delegate.encodeIncrementalRefreshBody(any(), any(), anyInt()))
+                .thenThrow(new RuntimeException("boom"));
+
+        final AdminEventQueue queue = new AdminEventQueue(8);
+        // A small window relative to the clock's per-call advance: the oldest
+        // failure ages out of the window before the threshold is reached.
+        final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        final MdFixMetrics metrics = new MdFixMetrics(registry);
+        when(delegate.manifest()).thenReturn(MANIFEST);
+        final SafePluginProxy proxy = new SafePluginProxy(delegate, MANIFEST, 3,
+                /*windowNanos=*/1L, metrics, queue, new AdminEventPool(2),
+                new BigStepClock());
+        final IncrementalRefreshEvent ev = mock(IncrementalRefreshEvent.class);
+
+        proxy.encodeIncrementalRefreshBody(ev, new byte[64], 0);
+        proxy.encodeIncrementalRefreshBody(ev, new byte[64], 0);
+        proxy.encodeIncrementalRefreshBody(ev, new byte[64], 0);
+
+        // (now - oldest) > windowNanos → no degrade, no suppression, no event.
+        assertThat(proxy.suppressedForTest()).isFalse();
+        assertThat(queue.poll()).isNull();
+        assertThat(metrics.degradedCounter("fix.4.4.standard", 1).count()).isZero();
+    }
+
     private static SafePluginProxy newProxy(
             final MdFixFormatPlugin delegate, final int consecutive, final long windowNanos) {
         return newProxy(delegate, consecutive, windowNanos, new AdminEventQueue(8), new AdminEventPool(2));
@@ -112,9 +182,15 @@ final class SafePluginProxyTest {
     private static SafePluginProxy newProxy(
             final MdFixFormatPlugin delegate, final int consecutive, final long windowNanos,
             final AdminEventQueue queue, final AdminEventPool pool) {
+        return newProxy(delegate, consecutive, windowNanos, queue, pool,
+                new MdFixMetrics(new SimpleMeterRegistry()));
+    }
+
+    private static SafePluginProxy newProxy(
+            final MdFixFormatPlugin delegate, final int consecutive, final long windowNanos,
+            final AdminEventQueue queue, final AdminEventPool pool, final MdFixMetrics metrics) {
         when(delegate.manifest()).thenReturn(MANIFEST);
         when(stubDictionarySource(delegate)).thenReturn(null);
-        final MdFixMetrics metrics = new MdFixMetrics(new SimpleMeterRegistry());
         final TickingClock clock = new TickingClock();
         return new SafePluginProxy(delegate, MANIFEST, consecutive, windowNanos,
                 metrics, queue, pool, clock);
@@ -135,6 +211,19 @@ final class SafePluginProxyTest {
         @Override
         public long nowNanos() {
             now += 1_000L;
+            return now;
+        }
+    }
+
+    /// Advances by a large step each call so the oldest failure in the ring is
+    /// always older than a tiny sliding window — exercising the
+    /// failures-spread-beyond-window branch.
+    private static final class BigStepClock implements SafePluginProxy.TimeSource {
+        private long now;
+
+        @Override
+        public long nowNanos() {
+            now += 1_000_000L;
             return now;
         }
     }

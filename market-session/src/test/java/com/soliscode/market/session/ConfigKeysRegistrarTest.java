@@ -1,0 +1,37 @@
+package com.soliscode.market.session;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.ConfigKey;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Unit tests for [RateLimitKeysRegistrar] and [RiskKeysRegistrar] (T-0164):
+/// each registrar contributes exactly the keys its module owns to the global
+/// `ConfigKeyCatalog`.
+@Tag("unit")
+class ConfigKeysRegistrarTest {
+
+    @Test
+    void rateLimitRegistrar_exposesAllSevenRateLimitKeys() {
+        RateLimitKeys keys = new RateLimitKeys(100, 50, 200, 80, 4.0,
+                RateLimitChecker.OtrAction.MONITOR, 90.0);
+        var registrar = new RateLimitKeysRegistrar(keys);
+
+        assertThat(registrar.keys()).containsExactlyElementsOf(keys.all());
+        assertThat(registrar.keys().stream().map(ConfigKey::name)).contains(
+                RateLimitKeys.SESSION_CAPACITY_NAME,
+                RateLimitKeys.WARNING_THRESHOLD_NAME);
+    }
+
+    @Test
+    void riskRegistrar_exposesItsRiskKeys() {
+        var registrar = new RiskKeysRegistrar();
+
+        assertThat(registrar.keys()).containsExactly(
+                RiskKeys.MAX_ORDER_NOTIONAL,
+                RiskKeys.MAX_NET_LONG_POSITION,
+                RiskKeys.MAX_DAILY_QTY);
+    }
+}

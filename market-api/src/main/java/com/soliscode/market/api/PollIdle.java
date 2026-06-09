@@ -116,44 +116,6 @@ public final class PollIdle {
         }
     }
 
-    /// Per-loop idle strategy for non-hot-path loops that always park a fixed
-    /// base duration in production (rather than busy-spin). In production
-    /// (`market.poll.idle.park.max.nanos` unset / `0`) every idle parks exactly
-    /// `baseNanos`, identical to the loop's prior fixed park. When test backoff
-    /// is enabled the park escalates from `baseNanos` toward `park.max.nanos`
-    /// over a sustained idle streak, so an inactive cached context's poller
-    /// stops waking on its tight base cadence. Not thread-safe — one per loop.
-    public static final class BackoffIdler {
-
-        private final long baseNanos;
-        private long idleCount;
-
-        private BackoffIdler(final long baseNanosArg) {
-            this.baseNanos = baseNanosArg;
-        }
-
-        /// Called once per poll-loop iteration with the work count. `work > 0`
-        /// resets the idle streak; `work == 0` parks `baseNanos` (escalating
-        /// toward `park.max.nanos` after a sustained streak when test backoff
-        /// is enabled). A non-positive `baseNanos` busy-spins, preserving a
-        /// loop whose production idle was a busy-spin.
-        ///
-        /// @param work the number of work items processed this iteration
-        public void idle(final int work) {
-            if (work > 0) {
-                idleCount = 0L;
-                return;
-            }
-            if (baseNanos <= 0L) {
-                Thread.onSpinWait();
-                return;
-            }
-            idleCount++;
-            LockSupport.parkNanos(
-                    parkNanos(idleCount, baseNanos, PARK_MAX_NANOS, BACKOFF_THRESHOLD));
-        }
-    }
-
     /// Pure park-duration computation for a given idle streak. Returns
     /// `parkNanos` until the streak exceeds `threshold`, then ramps linearly,
     /// capped at `maxNanos`. Escalation is gated on `maxNanos > parkNanos`

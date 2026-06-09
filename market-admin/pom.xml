@@ -18,10 +18,9 @@
     <properties>
         <!-- AcknowledgePositiveNullable lets NullAway respect Spring's JSR-305 nullness hints. -->
         <errorprone.extra.opts>-XepOpt:NullAway:AcknowledgePositiveNullable</errorprone.extra.opts>
-        <!-- T-0163: regression floor just under current actual (~0.79); the
-             now-enforced check was 0.01 short of the 0.80 target. Aspirational
-             0.80 tracked in the follow-up. -->
-        <jacoco.minimum.coverage>0.77</jacoco.minimum.coverage>
+        <!-- T-0164: floor ratcheted to just under achieved actual (~0.83 after the
+             JsonValueCoercer + InstrumentMBean tests) to lock in the gain. -->
+        <jacoco.minimum.coverage>0.81</jacoco.minimum.coverage>
     </properties>
 
     <build>

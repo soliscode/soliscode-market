@@ -445,8 +445,17 @@
                     <artifactId>jacoco-maven-plugin</artifactId>
                     <version>${jacoco.version}</version>
                     <configuration>
+                        <!-- T-0164: machine-generated codec sources are excluded from
+                             the coverage denominator (exercised only on live wire paths,
+                             not unit tests) — consistent with their exclusion from
+                             ErrorProne (generated-sources) and Javadoc (T-0163
+                             -Xdoclint/package). Covers SBE (transport codec/sbe/generated,
+                             marketdata sbe/v1/generated), Artio FIX (artiogen), and JMH. -->
                         <excludes>
                             <exclude>**/codec/sbe/generated/**</exclude>
+                            <exclude>**/sbe/v1/generated/**</exclude>
+                            <exclude>**/artiogen/**</exclude>
+                            <exclude>**/jmh_generated/**</exclude>
                         </excludes>
                     </configuration>
                     <executions>

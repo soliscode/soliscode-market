@@ -94,4 +94,107 @@ class InstrumentGroupTest {
     void defaultGroupIdConstant_matchesExpectedString() {
         assertThat(InstrumentGroup.DEFAULT_GROUP_ID).isEqualTo("DEFAULT");
     }
+
+    // ------------------------------------------------------------------
+    // with* mutators: each changes only its field, stamps updatedAtNanos,
+    // preserves all siblings and createdAtNanos.
+    // ------------------------------------------------------------------
+
+    private static InstrumentGroup populated() {
+        return new InstrumentGroup(
+                "G1", "name", "sched", Duration.ofSeconds(30), Set.of("D1"), "band",
+                new RiskLimitsConfig(1000L, null, null), Set.of(TradingMode.RFQ),
+                RfqWindowType.TIMER, 2, 100L, 100L);
+    }
+
+    private static void assertSiblingsPreserved(final InstrumentGroup g) {
+        assertThat(g.groupId()).isEqualTo("G1");
+        assertThat(g.createdAtNanos()).isEqualTo(100L);
+        assertThat(g.updatedAtNanos()).isEqualTo(200L);
+    }
+
+    @Test
+    void withTradingScheduleJson_changesOnlyThatField() {
+        InstrumentGroup u = populated().withTradingScheduleJson("new-sched", 200L);
+        assertThat(u.tradingScheduleJson()).isEqualTo("new-sched");
+        assertThat(u.rfqQuoteWindow()).isEqualTo(Duration.ofSeconds(30));
+        assertThat(u.rfqDealers()).containsExactly("D1");
+        assertSiblingsPreserved(u);
+    }
+
+    @Test
+    void withRfqDealers_changesOnlyThatField() {
+        InstrumentGroup u = populated().withRfqDealers(Set.of("D2", "D3"), 200L);
+        assertThat(u.rfqDealers()).containsExactlyInAnyOrder("D2", "D3");
+        assertThat(u.tradingScheduleJson()).isEqualTo("sched");
+        assertSiblingsPreserved(u);
+    }
+
+    @Test
+    void withRfqQuoteWindowType_changesOnlyThatField() {
+        InstrumentGroup u = populated().withRfqQuoteWindowType(RfqWindowType.MIN_DEALER, 200L);
+        assertThat(u.rfqQuoteWindowType()).isEqualTo(RfqWindowType.MIN_DEALER);
+        assertThat(u.rfqMinDealers()).isEqualTo(2);
+        assertSiblingsPreserved(u);
+    }
+
+    @Test
+    void withRfqMinDealers_changesOnlyThatField() {
+        InstrumentGroup u = populated().withRfqMinDealers(5, 200L);
+        assertThat(u.rfqMinDealers()).isEqualTo(5);
+        assertThat(u.rfqQuoteWindowType()).isEqualTo(RfqWindowType.TIMER);
+        assertSiblingsPreserved(u);
+    }
+
+    @Test
+    void withPriceBandJson_changesOnlyThatField() {
+        InstrumentGroup u = populated().withPriceBandJson("new-band", 200L);
+        assertThat(u.priceBandJson()).isEqualTo("new-band");
+        assertThat(u.rfqDealers()).containsExactly("D1");
+        assertSiblingsPreserved(u);
+    }
+
+    @Test
+    void withRiskLimits_changesOnlyThatField() {
+        InstrumentGroup u = populated().withRiskLimits(new RiskLimitsConfig(9L, null, null), 200L);
+        assertThat(Objects.requireNonNull(u.riskLimits()).maxOrderNotional()).isEqualTo(9L);
+        assertSiblingsPreserved(u);
+    }
+
+    @Test
+    void withSessionTypeEligibility_changesOnlyThatField() {
+        InstrumentGroup u = populated().withSessionTypeEligibility(Set.of(TradingMode.ORDER), 200L);
+        assertThat(u.sessionTypeEligibility()).containsExactly(TradingMode.ORDER);
+        assertSiblingsPreserved(u);
+    }
+
+    @Test
+    void withName_changesOnlyName_andStampsTimestamp() {
+        InstrumentGroup u = populated().withName("new name", 200L);
+        assertThat(u.name()).isEqualTo("new name");
+        assertThat(u.groupId()).isEqualTo("G1");
+        assertThat(u.tradingScheduleJson()).isEqualTo("sched");
+        assertSiblingsPreserved(u);
+    }
+
+    @Test
+    void withTradingScheduleJson_nullClears() {
+        assertThat(populated().withTradingScheduleJson(null, 1L).tradingScheduleJson()).isNull();
+    }
+
+    @Test
+    void withRfqDealers_nullClears() {
+        assertThat(populated().withRfqDealers(null, 1L).rfqDealers()).isNull();
+    }
+
+    @Test
+    void backCompat10ArgCtor_leavesT0161FieldsNull() {
+        InstrumentGroup g = new InstrumentGroup(
+                "G1", "name", "sched", Duration.ofSeconds(30), Set.of("D1"), "band",
+                new RiskLimitsConfig(1L, null, null), Set.of(TradingMode.RFQ), 100L, 200L);
+        assertThat(g.rfqQuoteWindowType()).isNull();
+        assertThat(g.rfqMinDealers()).isNull();
+        assertThat(g.createdAtNanos()).isEqualTo(100L);
+        assertThat(g.updatedAtNanos()).isEqualTo(200L);
+    }
 }

@@ -1,0 +1,439 @@
+package com.soliscode.market.app.instrument;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.fasterxml.jackson.module.paramnames.ParameterNamesModule;
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.NewInstrumentRequest;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/// Integration test for the primary-side `CommandLogInstrumentService` and
+/// the relay-side `InstrumentBroadcastTailer`. A real `AdminBroadcastChannel`
+/// over a JUnit `@TempDir` carries the records; the tailer drains them into a
+/// second `InMemoryInstrumentService` overlay. Models
+/// `MembershipBroadcastTailerTest`. Feature 031 Phase 5.
+@Tag("unit")
+class CommandLogInstrumentServiceTest {
+
+    private static final Principal VENUE =
+            new Principal("admin", Set.of("VENUE_OPERATOR"), "test:admin");
+
+    private static NewInstrumentRequest req(final int id, final String symbol) {
+        return new NewInstrumentRequest(id, symbol, 100L, 0L, 0L, 1L, 0L,
+                TradingMode.ORDER, 1L, 0L, false, null, 0, 0L, null);
+    }
+
+    private static ObjectMapper mapper() {
+        // Mirror Spring Boot's auto-configured mapper: parameter-names module
+        // for record deserialization and unknown-property tolerance (the
+        // serialized `InstrumentConfigOverrides` carries a derived `empty`
+        // getter with no matching constructor field).
+        return new ObjectMapper()
+                .registerModule(new JavaTimeModule())
+                .registerModule(new ParameterNamesModule())
+                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    }
+
+    private static int drainInto(final AdminBroadcastChannel reader,
+                                 final InstrumentBroadcastTailer tailer) {
+        int drained = 0;
+        while (reader.poll(tailer::dispatch)) {
+            drained++;
+        }
+        return drained;
+    }
+
+    // ------------------------------------------------------------------
+    // Create — publishes one frame, relay resolves by id and symbol
+    // ------------------------------------------------------------------
+
+    @Test
+    void createInstrument_publishesOneFrame_relayResolvesByIdAndSymbol(
+            final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            InMemoryInstrumentService primaryInner = new InMemoryInstrumentService();
+            CommandLogInstrumentService primary =
+                    new CommandLogInstrumentService(primaryInner, writer, mapper);
+
+            Instrument created = primary.createInstrument(req(7, "AAPL"), VENUE, "list").get();
+            assertThat(created.id()).isEqualTo(7);
+            assertThat(primaryInner.findInstrument(7)).isPresent();
+
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            InstrumentBroadcastTailer tailer = new InstrumentBroadcastTailer(relay, mapper);
+
+            assertThat(drainInto(reader, tailer)).isEqualTo(1);
+            assertThat(relay.findInstrument(7)).isPresent();
+            assertThat(relay.findInstrumentBySymbol("AAPL")).isPresent()
+                    .get().extracting(Instrument::id).isEqualTo(7);
+            assertThat(relay.resolveInstrumentId("AAPL")).isEqualTo(7);
+        }
+    }
+
+    @Test
+    void createInstrument_firesRelayListener(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            CommandLogInstrumentService primary = new CommandLogInstrumentService(
+                    new InMemoryInstrumentService(), writer, mapper);
+            primary.createInstrument(req(11, "MSFT"), VENUE, "list").get();
+
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            AtomicReference<Instrument> heard = new AtomicReference<>();
+            relay.onInstrumentCreated((i, by) -> heard.set(i));
+
+            InstrumentBroadcastTailer tailer = new InstrumentBroadcastTailer(relay, mapper);
+            assertThat(drainInto(reader, tailer)).isEqualTo(1);
+
+            assertThat(java.util.Objects.requireNonNull(heard.get()).symbol()).isEqualTo("MSFT");
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Halt / Resume / Suspend / Unsuspend — flag propagates to relay
+    // ------------------------------------------------------------------
+
+    @Test
+    void haltThenResume_propagatesToRelay(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            CommandLogInstrumentService primary = new CommandLogInstrumentService(
+                    new InMemoryInstrumentService(), writer, mapper);
+            primary.createInstrument(req(3, "IBM"), VENUE, "list").get();
+            primary.haltInstrument(3, VENUE, "circuit").get();
+
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            InstrumentBroadcastTailer tailer = new InstrumentBroadcastTailer(relay, mapper);
+            assertThat(drainInto(reader, tailer)).isEqualTo(2);
+            assertThat(relay.findInstrument(3).orElseThrow().halted()).isTrue();
+
+            primary.resumeInstrument(3, VENUE, "all-clear").get();
+            assertThat(drainInto(reader, tailer)).isEqualTo(1);
+            assertThat(relay.findInstrument(3).orElseThrow().halted()).isFalse();
+        }
+    }
+
+    @Test
+    void suspendThenUnsuspend_propagatesToRelay(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            CommandLogInstrumentService primary = new CommandLogInstrumentService(
+                    new InMemoryInstrumentService(), writer, mapper);
+            primary.createInstrument(req(4, "ORCL"), VENUE, "list").get();
+            primary.suspendInstrument(4, VENUE, "review").get();
+
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            InstrumentBroadcastTailer tailer = new InstrumentBroadcastTailer(relay, mapper);
+            assertThat(drainInto(reader, tailer)).isEqualTo(2);
+            assertThat(relay.findInstrument(4).orElseThrow().suspended()).isTrue();
+
+            primary.unsuspendInstrument(4, VENUE, "cleared").get();
+            assertThat(drainInto(reader, tailer)).isEqualTo(1);
+            assertThat(relay.findInstrument(4).orElseThrow().suspended()).isFalse();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Idempotency — no frame published when state already matches
+    // ------------------------------------------------------------------
+
+    @Test
+    void haltWhenAlreadyHalted_isNoOpAndPublishesNothing(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            CommandLogInstrumentService primary = new CommandLogInstrumentService(
+                    new InMemoryInstrumentService(), writer, mapper);
+            primary.createInstrument(req(5, "AMD"), VENUE, "list").get();
+            primary.haltInstrument(5, VENUE, "first").get();
+
+            // Drain the create + first-halt records.
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            InstrumentBroadcastTailer tailer = new InstrumentBroadcastTailer(relay, mapper);
+            assertThat(drainInto(reader, tailer)).isEqualTo(2);
+
+            // Second halt on an already-halted instrument: completes null, no frame.
+            assertThat(primary.haltInstrument(5, VENUE, "again").get()).isNull();
+            assertThat(drainInto(reader, tailer)).isZero();
+        }
+    }
+
+    @Test
+    void resumeWhenNotHalted_isNoOpAndPublishesNothing(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            CommandLogInstrumentService primary = new CommandLogInstrumentService(
+                    new InMemoryInstrumentService(), writer, mapper);
+            primary.createInstrument(req(6, "INTC"), VENUE, "list").get();
+
+            InstrumentBroadcastTailer tailer =
+                    new InstrumentBroadcastTailer(new InMemoryInstrumentService(), mapper);
+            assertThat(drainInto(reader, tailer)).isEqualTo(1); // create only
+
+            assertThat(primary.resumeInstrument(6, VENUE, "noop").get()).isNull();
+            assertThat(drainInto(reader, tailer)).isZero();
+        }
+    }
+
+    @Test
+    void suspendWhenAlreadySuspended_isNoOpAndPublishesNothing(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            CommandLogInstrumentService primary = new CommandLogInstrumentService(
+                    new InMemoryInstrumentService(), writer, mapper);
+            primary.createInstrument(req(8, "CSCO"), VENUE, "list").get();
+            primary.suspendInstrument(8, VENUE, "first").get();
+
+            InstrumentBroadcastTailer tailer =
+                    new InstrumentBroadcastTailer(new InMemoryInstrumentService(), mapper);
+            assertThat(drainInto(reader, tailer)).isEqualTo(2);
+
+            assertThat(primary.suspendInstrument(8, VENUE, "again").get()).isNull();
+            assertThat(drainInto(reader, tailer)).isZero();
+        }
+    }
+
+    @Test
+    void unsuspendWhenNotSuspended_isNoOpAndPublishesNothing(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            CommandLogInstrumentService primary = new CommandLogInstrumentService(
+                    new InMemoryInstrumentService(), writer, mapper);
+            primary.createInstrument(req(9, "NVDA"), VENUE, "list").get();
+
+            InstrumentBroadcastTailer tailer =
+                    new InstrumentBroadcastTailer(new InMemoryInstrumentService(), mapper);
+            assertThat(drainInto(reader, tailer)).isEqualTo(1);
+
+            assertThat(primary.unsuspendInstrument(9, VENUE, "noop").get()).isNull();
+            assertThat(drainInto(reader, tailer)).isZero();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Ingress reject — failing validate returns failedFuture, publishes nothing
+    // ------------------------------------------------------------------
+
+    @Test
+    void createInstrument_duplicateId_rejectsAndPublishesNothing(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            CommandLogInstrumentService primary = new CommandLogInstrumentService(
+                    new InMemoryInstrumentService(), writer, mapper);
+            primary.createInstrument(req(10, "TSLA"), VENUE, "list").get();
+
+            InstrumentBroadcastTailer tailer =
+                    new InstrumentBroadcastTailer(new InMemoryInstrumentService(), mapper);
+            assertThat(drainInto(reader, tailer)).isEqualTo(1);
+
+            assertThatThrownBy(() -> primary.createInstrument(req(10, "DUP"), VENUE, "list").get())
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(IllegalArgumentException.class);
+            // No frame published for the rejected create.
+            assertThat(drainInto(reader, tailer)).isZero();
+        }
+    }
+
+    @Test
+    void haltUnknownInstrument_rejectsAndPublishesNothing(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            CommandLogInstrumentService primary = new CommandLogInstrumentService(
+                    new InMemoryInstrumentService(), writer, mapper);
+
+            assertThatThrownBy(() -> primary.haltInstrument(999, VENUE, "ghost").get())
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(IllegalArgumentException.class);
+
+            InstrumentBroadcastTailer tailer =
+                    new InstrumentBroadcastTailer(new InMemoryInstrumentService(), mapper);
+            assertThat(drainInto(reader, tailer)).isZero();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Constructor null-arg guards
+    // ------------------------------------------------------------------
+
+    @Test
+    void constructor_nullArgs_throwIllegalArgument(final @TempDir Path dir) {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false)) {
+            InMemoryInstrumentService inner = new InMemoryInstrumentService();
+
+            assertThatThrownBy(() -> new CommandLogInstrumentService(null, writer, mapper))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new CommandLogInstrumentService(inner, null, mapper))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new CommandLogInstrumentService(inner, writer, null))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
+    void tailerConstructor_nullArgs_throwIllegalArgument() {
+        ObjectMapper mapper = mapper();
+        InMemoryInstrumentService overlay = new InMemoryInstrumentService();
+
+        assertThatThrownBy(() -> new InstrumentBroadcastTailer(null, mapper))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new InstrumentBroadcastTailer(overlay, null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    // ------------------------------------------------------------------
+    // InstrumentBroadcastTailer negative branches
+    // ------------------------------------------------------------------
+
+    @Test
+    void tailer_unrelatedCommandType_isNoOp(final @TempDir Path dir) {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            // UPDATE_CONFIG_TYPED = 41 — outside the instrument command range.
+            byte[] scratch = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];
+            int len = AdminBroadcastFrame.encode(scratch, (byte) 41, 1L, 1L,
+                    "admin", List.of("VENUE_OPERATOR"), "irrelevant",
+                    List.of(new AdminBroadcastFrame.Entry(
+                            "x", AdminBroadcastFrame.TypeTag.LONG,
+                            AdminBroadcastFrame.encodeLong(5L))));
+            writer.publish(scratch, 0, len);
+
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            InstrumentBroadcastTailer tailer = new InstrumentBroadcastTailer(relay, mapper);
+            assertThat(drainInto(reader, tailer)).isEqualTo(1);
+            assertThat(relay.allInstruments()).isEmpty();
+        }
+    }
+
+    @Test
+    void tailer_wrongEntryCount_isSkipped(final @TempDir Path dir) {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            // CREATE_INSTRUMENT (handled) but with two entries instead of one.
+            byte[] scratch = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];
+            int len = AdminBroadcastFrame.encode(scratch,
+                    (byte) AdminCommandType.CREATE_INSTRUMENT.wireValue(), 1L, 1L,
+                    "admin", List.of("VENUE_OPERATOR"), "two-entries",
+                    List.of(
+                            new AdminBroadcastFrame.Entry("1",
+                                    AdminBroadcastFrame.TypeTag.ENTITY_JSON,
+                                    AdminBroadcastFrame.encodeEntityJson("{\"id\":1}")),
+                            new AdminBroadcastFrame.Entry("2",
+                                    AdminBroadcastFrame.TypeTag.ENTITY_JSON,
+                                    AdminBroadcastFrame.encodeEntityJson("{\"id\":2}"))));
+            writer.publish(scratch, 0, len);
+
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            InstrumentBroadcastTailer tailer = new InstrumentBroadcastTailer(relay, mapper);
+            assertThat(drainInto(reader, tailer)).isEqualTo(1);
+            assertThat(relay.allInstruments()).isEmpty();
+        }
+    }
+
+    @Test
+    void tailer_wrongTypeTag_isSkipped(final @TempDir Path dir) {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            // CREATE_INSTRUMENT (handled) but the single entry is LONG, not ENTITY_JSON.
+            byte[] scratch = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];
+            int len = AdminBroadcastFrame.encode(scratch,
+                    (byte) AdminCommandType.CREATE_INSTRUMENT.wireValue(), 1L, 1L,
+                    "admin", List.of("VENUE_OPERATOR"), "wrong-tag",
+                    List.of(new AdminBroadcastFrame.Entry("1",
+                            AdminBroadcastFrame.TypeTag.LONG,
+                            AdminBroadcastFrame.encodeLong(42L))));
+            writer.publish(scratch, 0, len);
+
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            InstrumentBroadcastTailer tailer = new InstrumentBroadcastTailer(relay, mapper);
+            assertThat(drainInto(reader, tailer)).isEqualTo(1);
+            assertThat(relay.allInstruments()).isEmpty();
+        }
+    }
+
+    @Test
+    void tailer_acceptDelegatesToDispatch(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false);
+             AdminBroadcastChannel reader = new AdminBroadcastChannel(dir.toString(), true)) {
+
+            CommandLogInstrumentService primary = new CommandLogInstrumentService(
+                    new InMemoryInstrumentService(), writer, mapper);
+            primary.createInstrument(req(21, "QCOM"), VENUE, "list").get();
+
+            InMemoryInstrumentService relay = new InMemoryInstrumentService();
+            InstrumentBroadcastTailer tailer = new InstrumentBroadcastTailer(relay, mapper);
+            // Use the Consumer#accept entrypoint instead of dispatch.
+            int drained = 0;
+            while (reader.poll(tailer)) {
+                drained++;
+            }
+            assertThat(drained).isEqualTo(1);
+            assertThat(relay.findInstrument(21)).isPresent();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Update — round-trips through the relay
+    // ------------------------------------------------------------------
+
+    @Test
+    void rejectFuture_unwrapsViaJoin(final @TempDir Path dir) throws Exception {
+        ObjectMapper mapper = mapper();
+        try (AdminBroadcastChannel writer = new AdminBroadcastChannel(dir.toString(), false)) {
+            CommandLogInstrumentService primary = new CommandLogInstrumentService(
+                    new InMemoryInstrumentService(), writer, mapper);
+            primary.createInstrument(req(30, "BABA"), VENUE, "list").get();
+
+            assertThatThrownBy(() -> primary.suspendInstrument(31, VENUE, "ghost").join())
+                    .isInstanceOf(CompletionException.class)
+                    .hasCauseInstanceOf(IllegalArgumentException.class);
+        }
+    }
+}
