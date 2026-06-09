@@ -16,10 +16,9 @@
     <description>FIX session layer — QuickFIX/J wiring, FIX-Command translation, OrderContextStore</description>
 
     <properties>
-        <!-- T-0163: regression floor just under current actual (~0.74), set so the
-             now-enforced coverage check passes and blocks regressions. Aspirational
-             0.80 target tracked in the follow-up (raise via real tests). -->
-        <jacoco.minimum.coverage>0.72</jacoco.minimum.coverage>
+        <!-- T-0164: floor ratcheted to just under achieved actual (~0.80 after the
+             support-class unit tests) to lock in the gain and block regression. -->
+        <jacoco.minimum.coverage>0.78</jacoco.minimum.coverage>
     </properties>
 
     <build>

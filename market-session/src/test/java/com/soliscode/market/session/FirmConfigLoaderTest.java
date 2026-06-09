@@ -1,0 +1,184 @@
+package com.soliscode.market.session;
+
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayDeque;
+import java.util.Deque;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.Session;
+import com.soliscode.market.api.SessionType;
+import com.soliscode.market.refdata.InMemoryMembershipService;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/// Unit tests for [FirmConfigLoader] (T-0164). JDBC rows are driven through
+/// mocked `Statement`/`ResultSet` objects (no embedded DB on the
+/// market-session test classpath); the loader's routing logic is verified
+/// against a real `InMemoryMembershipService` and a real [SessionRegistry].
+@Tag("unit")
+class FirmConfigLoaderTest {
+
+    private InMemoryMembershipService membership;
+    private SessionRegistry sessionRegistry;
+    private FirmConfigLoader loader;
+    private Connection connection;
+
+    @BeforeEach
+    void setUp() {
+        membership = new InMemoryMembershipService();
+        sessionRegistry = new SessionRegistry();
+        // Mirror the production wiring: firm-affiliated sessions land in the
+        // SessionRegistry via the MembershipService onSessionAdded listener.
+        membership.onSessionAdded((session, by) ->
+                sessionRegistry.register(new SessionRegistry.SessionInfo(
+                        session.senderCompId(), session.targetCompId(), session.firmId(),
+                        SessionRegistry.SessionType.valueOf(session.sessionType().name()),
+                        session.allowedInstrumentIds(),
+                        session.cancelOnDisconnect())));
+        loader = new FirmConfigLoader(membership, sessionRegistry);
+        connection = mock(Connection.class);
+    }
+
+    /// Row source for one firm.
+    private record FirmRow(int firmId, String name, boolean smp) {}
+
+    /// Row source for one participant.
+    private record ParticipantRow(String sender, String target, int firmId,
+                                  String sessionType, boolean cod) {}
+
+    /// Wires the mocked connection so the firms query returns {@code firms}
+    /// and the participants query returns {@code participants}.
+    private void stub(final Iterable<FirmRow> firms, final Iterable<ParticipantRow> participants)
+            throws SQLException {
+        Statement firmStmt = mock(Statement.class);
+        Statement partStmt = mock(Statement.class);
+        // FirmConfigLoader calls createStatement() once per query, firms then participants.
+        when(connection.createStatement()).thenReturn(firmStmt, partStmt);
+
+        ResultSet firmRs = firmResultSet(firms);
+        ResultSet partRs = participantResultSet(participants);
+        when(firmStmt.executeQuery(anyString())).thenReturn(firmRs);
+        when(partStmt.executeQuery(anyString())).thenReturn(partRs);
+    }
+
+    private ResultSet firmResultSet(final Iterable<FirmRow> rows) throws SQLException {
+        ResultSet rs = mock(ResultSet.class);
+        Deque<FirmRow> queue = new ArrayDeque<>();
+        rows.forEach(queue::add);
+        FirmCursor cursor = new FirmCursor();
+        when(rs.next()).thenAnswer(inv -> {
+            cursor.current = queue.poll();
+            return cursor.current != null;
+        });
+        when(rs.getInt("firm_id")).thenAnswer(inv -> cursor.current.firmId());
+        when(rs.getString("firm_name")).thenAnswer(inv -> cursor.current.name());
+        when(rs.getBoolean("smp_enabled")).thenAnswer(inv -> cursor.current.smp());
+        return rs;
+    }
+
+    private ResultSet participantResultSet(final Iterable<ParticipantRow> rows) throws SQLException {
+        ResultSet rs = mock(ResultSet.class);
+        Deque<ParticipantRow> queue = new ArrayDeque<>();
+        rows.forEach(queue::add);
+        ParticipantCursor cursor = new ParticipantCursor();
+        when(rs.next()).thenAnswer(inv -> {
+            cursor.current = queue.poll();
+            return cursor.current != null;
+        });
+        when(rs.getString("sender_comp_id")).thenAnswer(inv -> cursor.current.sender());
+        when(rs.getString("target_comp_id")).thenAnswer(inv -> cursor.current.target());
+        when(rs.getInt("firm_id")).thenAnswer(inv -> cursor.current.firmId());
+        when(rs.getString("session_type")).thenAnswer(inv -> cursor.current.sessionType());
+        when(rs.getBoolean("cancel_on_disconnect")).thenAnswer(inv -> cursor.current.cod());
+        return rs;
+    }
+
+    private static final class FirmCursor {
+        private FirmRow current;
+    }
+
+    private static final class ParticipantCursor {
+        private ParticipantRow current;
+    }
+
+    @Test
+    void loadFirms_seedsMembershipStore() throws SQLException {
+        stub(java.util.List.of(
+                        new FirmRow(1, "Acme", true),
+                        new FirmRow(2, "Globex", false)),
+                java.util.List.of());
+
+        loader.loadFromJdbc(connection);
+
+        assertThat(membership.findFirm(1)).isPresent();
+        assertThat(membership.findFirm(1).get().name()).isEqualTo("Acme");
+        assertThat(membership.findFirm(1).get().smpEnabled()).isTrue();
+        assertThat(membership.findFirm(2)).isPresent();
+        assertThat(membership.findFirm(2).get().smpEnabled()).isFalse();
+    }
+
+    @Test
+    void loadFirms_skipsExistingFirm_firstWriteWins() throws SQLException {
+        // Pre-seed firm 1 with a different name; JDBC must not overwrite it.
+        membership.applyFirmCreated(
+                new com.soliscode.market.api.Firm(1, "Original", false, false, 0L, 0L),
+                com.soliscode.market.api.Principal.SYSTEM);
+
+        stub(java.util.List.of(new FirmRow(1, "FromJdbc", true)),
+                java.util.List.of());
+
+        loader.loadFromJdbc(connection);
+
+        assertThat(membership.findFirm(1).get().name()).isEqualTo("Original");
+        assertThat(membership.findFirm(1).get().smpEnabled()).isFalse();
+    }
+
+    @Test
+    void firmAffiliatedSession_routesThroughMembership() throws SQLException {
+        stub(java.util.List.of(),
+                java.util.List.of(new ParticipantRow("MARKET", "CLIENT1", 7, "ORDER_ENTRY", true)));
+
+        loader.loadFromJdbc(connection);
+
+        assertThat(membership.findSession("MARKET", "CLIENT1")).isPresent();
+        Session s = membership.findSession("MARKET", "CLIENT1").get();
+        assertThat(s.firmId()).isEqualTo(7);
+        assertThat(s.sessionType()).isEqualTo(SessionType.ORDER_ENTRY);
+        // And, via the listener bridge, it reaches the SessionRegistry.
+        assertThat(sessionRegistry.get("MARKET", "CLIENT1")).isNotNull();
+    }
+
+    @Test
+    void infraSession_firmIdZero_registersDirectlyInSessionRegistry() throws SQLException {
+        stub(java.util.List.of(),
+                java.util.List.of(new ParticipantRow("MARKET", "FEED1", 0, "MARKET_DATA", false)));
+
+        loader.loadFromJdbc(connection);
+
+        // firm_id=0 sessions bypass MembershipService (Session record requires firmId>0).
+        assertThat(membership.findSession("MARKET", "FEED1")).isEmpty();
+        SessionRegistry.SessionInfo info = sessionRegistry.get("MARKET", "FEED1");
+        assertThat(info).isNotNull();
+        assertThat(info.firmId()).isZero();
+        assertThat(info.sessionType()).isEqualTo(SessionRegistry.SessionType.MARKET_DATA);
+    }
+
+    @Test
+    void unknownSessionType_throwsIllegalArgumentException() throws SQLException {
+        stub(java.util.List.of(),
+                java.util.List.of(new ParticipantRow("MARKET", "FEED1", 0, "BOGUS", false)));
+
+        assertThatThrownBy(() -> loader.loadFromJdbc(connection))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+}

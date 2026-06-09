@@ -92,4 +92,32 @@ class FileTradeRecordWriterTest {
         assertThatCode(writer::flush).doesNotThrowAnyException();
         writer.close();
     }
+
+    @Test
+    void should_countWriteError_andNotThrow_whenOutputUnwritable() throws IOException {
+        // Point the output dir at a regular file so resolving the daily log path
+        // yields a path under a non-directory: Files.newBufferedWriter then throws
+        // IOException, which the writer must log + count, never propagate.
+        Path notADir = tempDir.resolve("blocker.txt");
+        Files.writeString(notADir, "x");
+
+        CountingMetrics metrics = new CountingMetrics();
+        FileTradeRecordWriter writer = new FileTradeRecordWriter(
+            notADir, TradeRecordFormatter.Format.CSV, metrics);
+
+        assertThatCode(() -> writer.write(sample())).doesNotThrowAnyException();
+
+        assertThat(metrics.writeErrors).isEqualTo(1);
+        writer.close();
+    }
+
+    /// AuditMetrics that records how many times incrementWriteErrors() is called.
+    private static final class CountingMetrics extends AuditMetrics {
+        private int writeErrors;
+
+        @Override
+        public void incrementWriteErrors() {
+            writeErrors++;
+        }
+    }
 }

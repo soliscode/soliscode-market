@@ -98,4 +98,65 @@ class InstrumentTest {
         assertThat(halted.lotSize()).isEqualTo(inst.lotSize());
         assertThat(halted.createdAtNanos()).isEqualTo(inst.createdAtNanos());
     }
+
+    @Test
+    void constructor_rejects_blankGroupId() {
+        assertThatThrownBy(() -> new Instrument(
+                1, "SYM", 100L, 0L, 0L, 1L, 0L,
+                TradingMode.ORDER, 1L, 0L, false, null, 0, 0L,
+                false, false, "  ", 0L, 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("groupId must not be blank");
+    }
+
+    @Test
+    void constructor_normalizes_nullConfigOverrides_toNone() {
+        Instrument inst = new Instrument(
+                1, "SYM", 100L, 0L, 0L, 1L, 0L,
+                TradingMode.ORDER, 1L, 0L, false, null, 0, 0L,
+                false, false, "DEFAULT", 0L, 0L, null);
+        assertThat(inst.configOverrides()).isEqualTo(InstrumentConfigOverrides.NONE);
+    }
+
+    @Test
+    void backCompat20ArgCtor_defaultsConfigOverridesToNone() {
+        assertThat(base().configOverrides()).isEqualTo(InstrumentConfigOverrides.NONE);
+    }
+
+    @Test
+    void withGroupId_changesGroup_stampsTimestamp_preservesSiblings() {
+        Instrument inst = base().withGroupId("G2", 7_000_000L);
+        assertThat(inst.groupId()).isEqualTo("G2");
+        assertThat(inst.updatedAtNanos()).isEqualTo(7_000_000L);
+        assertThat(inst.createdAtNanos()).isEqualTo(1_000_000L);
+        assertThat(inst.symbol()).isEqualTo("AAPL");
+    }
+
+    @Test
+    void withGroupId_blank_throws() {
+        assertThatThrownBy(() -> base().withGroupId("  ", 1L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("groupId must not be blank");
+    }
+
+    @Test
+    void withConfigOverrides_setsOverrides_stampsTimestamp_preservesSiblings() {
+        InstrumentConfigOverrides ovr = new InstrumentConfigOverrides(
+                "sched", null, null, null, null, null, null, null);
+        Instrument inst = base().withConfigOverrides(ovr, 8_000_000L);
+        assertThat(inst.configOverrides()).isEqualTo(ovr);
+        assertThat(inst.configOverrides().isEmpty()).isFalse();
+        assertThat(inst.updatedAtNanos()).isEqualTo(8_000_000L);
+        assertThat(inst.createdAtNanos()).isEqualTo(1_000_000L);
+        assertThat(inst.groupId()).isEqualTo("DEFAULT");
+    }
+
+    @Test
+    void withConfigOverrides_none_clearsOverrides() {
+        Instrument withOvr = base().withConfigOverrides(
+                new InstrumentConfigOverrides("sched", null, null, null, null, null, null, null), 1L);
+        Instrument cleared = withOvr.withConfigOverrides(InstrumentConfigOverrides.NONE, 2L);
+        assertThat(cleared.configOverrides().isEmpty()).isTrue();
+        assertThat(cleared.updatedAtNanos()).isEqualTo(2L);
+    }
 }
