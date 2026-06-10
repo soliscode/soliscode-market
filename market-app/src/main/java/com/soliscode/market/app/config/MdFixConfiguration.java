@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.ServiceLoader;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -170,17 +171,32 @@ public class MdFixConfiguration {
     /// @param subscriber     the subscribe-time helper
     /// @param depthCacheStore the depth cache (drained by the snapshot loop)
     /// @param marketData     market-data properties (snapshot depth sizing)
+    /// @param deliveryModel  T-0140 MarketDataProfile delivery model (selects the
+    ///                       convergence behaviour); defaults to EVENTUALLY_CONSISTENT
+    /// @param convergenceIntervalMillis convergence refresh cadence in ms (default 500)
     /// @return the bridge
     @Bean
     public MdFixAcceptorBridge mdFixAcceptorBridge(
             final MdFixEventDispatcher dispatcher,
             final MdFixSubscriber subscriber,
             final DepthCacheStore depthCacheStore,
-            final MarketDataProperties marketData) {
+            final MarketDataProperties marketData,
+            @Value("${market.market-data.profile.delivery-model:EVENTUALLY_CONSISTENT}")
+            final MarketDataDeliveryModel deliveryModel,
+            @Value("${market.market-data.profile.convergence-interval-millis:500}")
+            final long convergenceIntervalMillis) {
         // T-0139: size the bridge's seq-lock-consistent initial-snapshot reader
         // to the configured market-data depth (mirrors the SBE provider).
         final int depth = marketData.depth() > 0 ? marketData.depth() : 10;
-        return new MdFixAcceptorBridge(dispatcher, subscriber, depthCacheStore, depth);
+        final MdFixAcceptorBridge bridge =
+                new MdFixAcceptorBridge(dispatcher, subscriber, depthCacheStore, depth);
+        // T-0140: select the MarketDataProfile delivery model. EVENTUALLY_CONSISTENT
+        // enables the periodic convergence refresh; AUTHORITATIVE_ON_SUBSCRIBE relies
+        // on the initial snapshot + event-driven fan-out + keep-highest-seq guard.
+        bridge.configureConvergence(
+                deliveryModel == MarketDataDeliveryModel.EVENTUALLY_CONSISTENT,
+                convergenceIntervalMillis * 1_000_000L);
+        return bridge;
     }
 
     /// Subscribe-time helper that resolves a session's `formatId` (via the

@@ -1116,6 +1116,26 @@ If any of the above throws `BootFailureException`, the Spring context fails to s
 
 Cross-reference: the F-038 contributions to the concurrency map (the new SPSC frame queues, the CoW registry, the SafePluginProxy ring + SPMC admin queue) extend `docs/tech-design/concurrency.md` § (queue inventory) and § (thread inventory) — those sections need a follow-up update once F-038 lands.
 
+## Market-Data Convergence (T-0140)
+
+**Convergence invariant.** A FIX market-data subscriber's view *converges* to the committed order book: after the book quiesces, every subscriber holds a snapshot reflecting the current committed (non-torn, visible) state — a subscriber never *permanently* diverges. This is the property the subscribe↔delivery race violated (a subscriber stuck on a stale/empty snapshot forever).
+
+**The race (two unordered channels).** A subscriber can be served by two snapshot channels on different threads with no happens-before between them: (1) the event-driven fan-out (`onBookChanged` → `dispatchSnapshotFullRefresh`), and (2) the subscribe-time initial-snapshot drain. Failure modes:
+- **Race A** — a book change's fan-out fires before the subscription is visible in the CoW registry → `subscribersFor` is empty → the `35=W` is dropped, with no periodic re-snapshot to recover it.
+- **Race B** — the initial snapshot and a fan-out arrive with no sequence arbitration, so a stale initial can supersede a fresher fan-out.
+
+**Two mechanisms enforce convergence (both on the single MD dispatch thread):**
+
+1. **Keep-highest-seq ordering guard.** Each `SubscriberSnapshot` tracks `lastSnapshotSeq` (the highest `35=W` `RptSeq` offered, advanced on a successful offer). `dispatchSnapshotFullRefresh` and `dispatchInitialSnapshotFor` skip any subscriber already at an equal-or-higher seq. A real book change advances the depth-cache sequence, so legitimate fan-outs always pass; this only drops a redundant/stale same-or-lower-seq snapshot (fixes Race B). When a fan-out supersedes a PENDING subscriber's initial it still flags `initialSnapshot` and transitions the subscriber to ACTIVE, so guarding out the later stale initial never strands it in PENDING.
+
+2. **Convergence refresh** (`bridge.convergeSnapshots()` → `dispatcher.convergeStaleSnapshots(...)`), invoked from the MD driver's post-drain hook (the pump auxiliary on primaries, the `md-snapshot-delivery` loop on relays). Each pass re-emits a `35=W` to every **full-refresh** subscriber whose `lastSnapshotSeq` lags the current committed book sequence (read via the seq-lock-consistent provider), then advances `lastSnapshotSeq`. This self-heals a dropped fan-out (Race A) within one refresh cadence. **Incremental (`MDUpdateType=1`) subscribers and still-`PENDING_SNAPSHOT` subscribers are skipped**, so the sequence-exact `35=X` delta streams (and the `MarketDataIncrementalSystemTest` assertions) are never perturbed; the per-subscriber seq guard makes a converged subscriber a no-op (no double-send).
+
+**`MarketDataProfile` delivery model** (`market.market-data.profile.delivery-model`, selected at wiring time — the RFQ-strategy pattern):
+- `EVENTUALLY_CONSISTENT` (default) — initial snapshot + event-driven fan-out + the periodic convergence refresh (cadence `market.market-data.profile.convergence-interval-millis`, default 500 ms). The convergence invariant holds even when a fan-out is missed.
+- `AUTHORITATIVE_ON_SUBSCRIBE` — initial snapshot + event-driven fan-out + the keep-highest-seq guard, with no periodic refresh (for venues where every change reliably reaches the subscriber).
+
+The broader simulator knobs (conflation, latency injection, snapshot-only / incremental-only modes, exotic recovery semantics) are a deferred extension of this profile.
+
 ## Dependencies on Other Features
 
 - **F-005 (FIX Session)** — REQUIRES. `MarketDataAcceptor`, the existing `com.soliscode.market.api.Session` record, the QFJ acceptor / session machinery, and the existing per-session FIX header framing (BeginString, BodyLength, MsgSeqNum, SenderCompID, TargetCompID, SendingTime, CheckSum, MDReqID substitution) are reused unchanged. `SessionDialectResolver` and `QfjMdRequestView` are new F-005-shaped classes living in `market-session`, called by `MarketDataAcceptor` — these are the only cross-module calls introduced by F-038 between session and marketdata, and they go through `market-api` types (`Session`, `MdRequestView`, `PluginManifest`) only.

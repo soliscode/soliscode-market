@@ -71,11 +71,15 @@ public final class MdFixSubscriber {
     ///                      reference (the framer reads on the writer thread)
     /// @param pluginLocalState dialect-extension state from
     ///                      `plugin.parseDialectMdReqExtensions`, or `null`
+    /// @param incremental   true for an incremental (`MDUpdateType=1`) subscriber;
+    ///                      false for a full-refresh/snapshot subscriber. Recorded
+    ///                      on the snapshot so the convergence refresher (T-0140)
+    ///                      can target full-refresh subscribers only.
     /// @return the registered snapshot, or `Optional.empty()` on resolution
     ///         failure
     public Optional<SubscriberSnapshot> subscribe(
             final Session session, final int instrumentId, final byte[] mdReqId,
-            final @Nullable Object pluginLocalState) {
+            final @Nullable Object pluginLocalState, final boolean incremental) {
         Objects.requireNonNull(session, "session");
         Objects.requireNonNull(mdReqId, "mdReqId");
 
@@ -100,9 +104,24 @@ public final class MdFixSubscriber {
                 session, pluginIndex,
                 new SessionStateHolder(SessionState.PENDING_SNAPSHOT),
                 pluginLocalState, mdReqId,
-                subscriptionRegistry.nextEpoch());
+                subscriptionRegistry.nextEpoch(), incremental);
         subscriptionRegistry.subscribe(instrumentId, snapshot);
         return Optional.of(snapshot);
+    }
+
+    /// Back-compatible overload defaulting to a full-refresh subscriber
+    /// (`incremental=false`). Retained for callers that pre-date the T-0140
+    /// update-type parameter.
+    ///
+    /// @param session       the bound FIX session
+    /// @param instrumentId  the instrument being subscribed
+    /// @param mdReqId       the FIX `MDReqID (262)` ASCII bytes
+    /// @param pluginLocalState dialect-extension state, or `null`
+    /// @return the registered snapshot, or `Optional.empty()` on resolution failure
+    public Optional<SubscriberSnapshot> subscribe(
+            final Session session, final int instrumentId, final byte[] mdReqId,
+            final @Nullable Object pluginLocalState) {
+        return subscribe(session, instrumentId, mdReqId, pluginLocalState, /*incremental=*/ false);
     }
 
     /// Removes the subscription for `(session, instrumentId)`. No-op if no such
