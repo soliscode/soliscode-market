@@ -196,14 +196,13 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     public void configureProfile(final MarketDataProfile newProfile) {
         this.profile = Objects.requireNonNull(newProfile, "profile");
         dispatcher.setDeliveryModel(newProfile.deliveryModel(), newProfile.conflationIntervalNanos() > 0);
-        // Deferred knobs (split to follow-up tasks) — accept the config but be
+        // T-0168: latency injection is live — the dispatcher stamps each offered
+        // frame's not-before deadline and the writer holds the SPSC head until
+        // it is due. 0 (the default) means no added latency.
+        dispatcher.setLatencyNanos(newProfile.latencyNanos());
+        // Deferred knob (split to a follow-up task) — accept the config but be
         // explicit that the behaviour is not yet active rather than silently
         // ignoring it.
-        if (newProfile.latencyNanos() > 0L) {
-            log.warn("MarketDataProfile latency injection is configured ({} ns) but not yet "
-                    + "active — tracked in the latency-injection follow-up; delivering with no "
-                    + "added latency.", newProfile.latencyNanos());
-        }
         if (newProfile.recoveryMode() == MarketDataProfile.RecoveryMode.REPLAY) {
             log.warn("MarketDataProfile recovery=REPLAY is configured but the replay sub-system "
                     + "is not yet implemented — tracked in the replay-recovery follow-up; "

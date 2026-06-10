@@ -175,7 +175,7 @@ public class MdFixConfiguration {
     /// @param deliveryModel  T-0167 delivery model (default EVENTUALLY_CONSISTENT)
     /// @param refreshIntervalMillis periodic refresh/convergence cadence in ms (default 500)
     /// @param conflationIntervalMillis conflation window in ms (default 0 = off)
-    /// @param latencyMillis  artificial delivery latency in ms (default 0; behaviour deferred)
+    /// @param latencyMillis  artificial delivery latency in ms (default 0 = no added latency; T-0168)
     /// @param bookDepth      per-profile snapshot depth (default 0 = use market-data.depth)
     /// @param subscribeConsistency snapshot-at-subscribe consistency (default CONSISTENT_CAPTURE)
     /// @param recoveryMode   gap-recovery semantics (default RESUBSCRIBE)
