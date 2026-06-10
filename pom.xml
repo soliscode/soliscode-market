@@ -59,6 +59,12 @@
         <jetcd.version>0.7.7</jetcd.version>
         <!-- T-0165: patched Vert.x (jetcd transitively pulls 4.5.1 — CVE-2024-8391). -->
         <vertx.version>4.5.11</vertx.version>
+        <!-- T-0174: force patched gRPC + Protobuf. jetcd 0.7.7 transitively pulls
+             grpc 1.60.0 (CVE-2024-11407, fixed 1.68.2) and protobuf-java 3.24.0
+             (CVE-2024-7254, fixed 3.25.5). Both are API-compatible bumps within
+             the same major line. -->
+        <grpc.version>1.68.2</grpc.version>
+        <protobuf.version>3.25.5</protobuf.version>
         <spring.retry.version>2.0.7</spring.retry.version>
         <log4j2.version>2.23.1</log4j2.version>
         <slf4j.version>2.0.13</slf4j.version>
@@ -314,6 +320,32 @@
                 <groupId>io.vertx</groupId>
                 <artifactId>vertx-grpc</artifactId>
                 <version>${vertx.version}</version>
+            </dependency>
+
+            <!-- T-0174: force patched gRPC across every io.grpc artifact jetcd
+                 pulls (core/api/context/netty/protobuf/protobuf-lite/stub/grpclb/
+                 util) — overrides the transitive 1.60.0 carrying CVE-2024-11407.
+                 The grpc-bom manages all io.grpc:* artifacts to one version. -->
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-bom</artifactId>
+                <version>${grpc.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <!-- T-0174: force patched Protobuf (jetcd's grpc-protobuf pulls
+                 protobuf-java/-util 3.24.0 — CVE-2024-7254, fixed in 3.25.5).
+                 Runtime-compatible with jetcd-api's 3.24-generated code. -->
+            <dependency>
+                <groupId>com.google.protobuf</groupId>
+                <artifactId>protobuf-java</artifactId>
+                <version>${protobuf.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.google.protobuf</groupId>
+                <artifactId>protobuf-java-util</artifactId>
+                <version>${protobuf.version}</version>
             </dependency>
 
             <!-- Spring Retry -->
