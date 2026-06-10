@@ -18,6 +18,7 @@ import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
 import uk.co.real_logic.artio.engine.EngineConfiguration;
 import uk.co.real_logic.artio.engine.FixEngine;
+import uk.co.real_logic.artio.fixt.FixDictionaryImpl;
 import uk.co.real_logic.artio.validation.MessageValidationStrategy;
 
 /// T-0120 — shared Aeron Media Driver + Artio FIX Engine infrastructure.
@@ -124,13 +125,21 @@ public class ArtioInfrastructureConfiguration {
     /// @param marketDataProperties the market-data configuration tree
     /// @param mediaDriver embedded driver bean, or `null` when external
     /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
+    /// @param mdLogonAuthStrategy T-0034: MD FIXT.1.1 / application-version
+    ///        Logon negotiation strategy, present only when the F-038 plugin
+    ///        subsystem is enabled; registered on the MD acceptor when available
+    /// @param mdFixtLogonCustomisation T-0034: stamps `DefaultApplVerID` on the
+    ///        acceptor's FIXT.1.1 Logon reply, present only when a FIXT.1.1
+    ///        dialect plugin is loaded
     /// @return the running FixEngine
     @Bean(destroyMethod = "close")
     public FixEngine artioFixEngine(
             final ArtioProperties properties,
             final MarketDataProperties marketDataProperties,
             final ObjectProvider<MediaDriver> mediaDriver,
-            final ArtioTempArtifacts tempArtifacts) {
+            final ArtioTempArtifacts tempArtifacts,
+            final ObjectProvider<MdLogonAuthenticationStrategy> mdLogonAuthStrategy,
+            final ObjectProvider<MdFixtLogonCustomisationStrategy> mdFixtLogonCustomisation) {
         // Force the driver bean to materialise (when present) before we
         // launch the engine, so the Aeron IPC directory is ready.
         final MediaDriver driver = mediaDriver.getIfAvailable();
@@ -172,6 +181,13 @@ public class ArtioInfrastructureConfiguration {
                 // `No FIX Dictionary specified` failure during context
                 // refresh.
                 .lookupDefaultAcceptorfixDictionary(true)
+                // T-0034 / ADR-034: also register the FIXT.1.1 session dictionary
+                // so the engine accepts a `BeginString=FIXT.1.1` Logon alongside
+                // the default FIX.4.4 one. `overrideAcceptorFixDictionary` keys the
+                // dictionary by its BeginString, so this is additive — FIX.4.4
+                // sessions are unaffected; FIXT.1.1 sessions decode against the FIXT
+                // session codecs (Logon carries DefaultApplVerID 1137).
+                .overrideAcceptorFixDictionary(FixDictionaryImpl.class)
                 // T-0126 tuning tip 3: skip per-message validation. The
                 // MD path doesn't need session-level header validation
                 // (we run with our own ingress guards); switching to
@@ -180,6 +196,26 @@ public class ArtioInfrastructureConfiguration {
                 // 35=V path.
                 .messageValidationStrategy(MessageValidationStrategy.none())
                 .printStartupWarnings(false);
+
+        // T-0034 / ADR-034: register the MD FIXT.1.1 / application-version Logon
+        // negotiation strategy (DIA-4 / DIA-5 via SessionDialectResolver) on the
+        // MD acceptor when the F-038 plugin subsystem is enabled. When absent
+        // (md-fix disabled) the engine keeps Artio's default accept-all auth.
+        final MdLogonAuthenticationStrategy authStrategy = mdLogonAuthStrategy.getIfAvailable();
+        if (authStrategy != null) {
+            cfg.authenticationStrategy(authStrategy);
+            LOG.info("Artio MD FixEngine: FIXT.1.1 Logon negotiation strategy registered");
+        }
+        // T-0034 / ADR-034: stamp DefaultApplVerID (1137) on the acceptor's FIXT
+        // Logon reply (Artio's gateway does not populate it, and the FIXT
+        // LogonEncoder requires it). Present only when a FIXT.1.1 dialect plugin
+        // is loaded.
+        final MdFixtLogonCustomisationStrategy fixtCustomisation =
+                mdFixtLogonCustomisation.getIfAvailable();
+        if (fixtCustomisation != null) {
+            cfg.sessionCustomisationStrategy(fixtCustomisation);
+            LOG.info("Artio MD FixEngine: FIXT.1.1 acceptor Logon DefaultApplVerID customisation registered");
+        }
 
         // T-0121: when the market-data Artio path is enabled, bind the
         // engine to the MD port. The port is sourced from

@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.util.Objects;
 
 import org.agrona.DirectBuffer;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,12 +52,27 @@ public final class MdArtioSessionHandler implements SessionHandler {
     private final MdRequestReceiver receiver;
     private final OtfParser parser;
     private final MdRequestOtfAcceptor acceptor;
+    /// T-0034 / ADR-034: per-message `ApplVerID (1128)` validator (Rule DIC-4),
+    /// or `null` when the F-038 plugin subsystem is not wired (no FIXT.1.1
+    /// negotiation, so no per-message version to validate).
+    private final @Nullable MdApplVerIdValidator applVerIdValidator;
 
-    /// Creates the session handler.
+    /// Creates the session handler without per-message `ApplVerID` validation.
     ///
     /// @param receiverArg dispatch target for decoded subscribe / unsubscribe
     public MdArtioSessionHandler(final MdRequestReceiver receiverArg) {
+        this(receiverArg, null);
+    }
+
+    /// Creates the session handler.
+    ///
+    /// @param receiverArg          dispatch target for decoded subscribe / unsubscribe
+    /// @param applVerIdValidatorArg T-0034 per-message `ApplVerID (1128)`
+    ///                             validator (DIC-4), or `null` to skip the check
+    public MdArtioSessionHandler(final MdRequestReceiver receiverArg,
+                                 final @Nullable MdApplVerIdValidator applVerIdValidatorArg) {
         this.receiver = Objects.requireNonNull(receiverArg, "receiver");
+        this.applVerIdValidator = applVerIdValidatorArg;
         this.acceptor = new MdRequestOtfAcceptor();
         this.parser = new OtfParser(acceptor, new LongDictionary());
     }
@@ -80,6 +96,14 @@ public final class MdArtioSessionHandler implements SessionHandler {
         }
         acceptor.reset();
         parser.onMessage(buffer, offset, length);
+        // T-0034 / ADR-034 (Rule DIC-4): validate any per-message ApplVerID
+        // (1128) override before dispatching. An unsupported version is rejected
+        // (35=3 / SessionRejectReason=18) and the message is dropped.
+        if (applVerIdValidator != null
+                && !applVerIdValidator.validate(
+                        session, acceptor.applVerIdBuffer(), acceptor.applVerIdLength())) {
+            return Action.CONTINUE;
+        }
         dispatch(session);
         return Action.CONTINUE;
     }
@@ -163,11 +187,16 @@ public final class MdArtioSessionHandler implements SessionHandler {
         // back-ported into the 4.4 dictionary).
         private static final int TAG_APPL_BEG_SEQ_NO = 1182;
         private static final int TAG_APPL_END_SEQ_NO = 1183;
+        // T-0034 / ADR-034: per-message ApplVerID override (FIXT.1.1 header
+        // field; validated against the session's bound version per Rule DIC-4).
+        private static final int TAG_APPL_VER_ID = 1128;
 
         private final byte[] symbolBuffer = new byte[FIELD_BUFFER_SIZE];
         private final byte[] mdReqIdBuffer = new byte[FIELD_BUFFER_SIZE];
+        private final byte[] applVerIdBuffer = new byte[FIELD_BUFFER_SIZE];
         private int symbolLength;
         private int mdReqIdLength;
+        private int applVerIdLength;
         private byte subscriptionRequestType;
         private boolean incremental;
         private int noRelatedSym;
@@ -181,6 +210,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
         void reset() {
             symbolLength = 0;
             mdReqIdLength = 0;
+            applVerIdLength = 0;
             subscriptionRequestType = 0;
             incremental = false;
             noRelatedSym = 0;
@@ -192,6 +222,8 @@ public final class MdArtioSessionHandler implements SessionHandler {
         int symbolLength() { return symbolLength; }
         byte[] mdReqIdBuffer() { return mdReqIdBuffer; }
         int mdReqIdLength() { return mdReqIdLength; }
+        byte[] applVerIdBuffer() { return applVerIdBuffer; }
+        int applVerIdLength() { return applVerIdLength; }
         byte subscriptionRequestType() { return subscriptionRequestType; }
         boolean isIncremental() { return incremental; }
         int noRelatedSym() { return noRelatedSym; }
@@ -252,6 +284,11 @@ public final class MdArtioSessionHandler implements SessionHandler {
                     if (length > 0) {
                         applEndSeqNo = parseAsciiLong(buffer, offset, length);
                     }
+                }
+                case TAG_APPL_VER_ID -> {
+                    final int copy = Math.min(length, applVerIdBuffer.length);
+                    buffer.getBytes(applVerIdBuffer, offset, copy);
+                    applVerIdLength = copy;
                 }
                 default -> {
                     // Unknown / non-relevant tag — ignored. Plugin-dialect

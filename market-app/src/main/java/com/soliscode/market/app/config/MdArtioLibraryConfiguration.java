@@ -165,13 +165,19 @@ public class MdArtioLibraryConfiguration {
     /// subscribe / unsubscribe through the injected [MdRequestReceiver].
     ///
     /// @param receiver dispatch target for decoded `35=V`
+    /// @param applVerIdValidatorProvider T-0034 per-message `ApplVerID (1128)`
+    ///        validator (DIC-4), present only when the F-038 plugin subsystem is
+    ///        enabled; each acquired session's handler runs it before dispatch
     /// @return the session-acquire handler
     @Bean
-    public SessionAcquireHandler mdArtioSessionAcquireHandler(final MdRequestReceiver receiver) {
+    public SessionAcquireHandler mdArtioSessionAcquireHandler(
+            final MdRequestReceiver receiver,
+            final ObjectProvider<MdApplVerIdValidator> applVerIdValidatorProvider) {
+        final MdApplVerIdValidator applVerIdValidator = applVerIdValidatorProvider.getIfAvailable();
         return (session, acquiredInfo) -> {
             LOG.info("MD Artio session acquired: id={} compId={}/{}",
                     session.id(), session.compositeKey().localCompId(), session.compositeKey().remoteCompId());
-            return new MdArtioSessionHandler(receiver);
+            return new MdArtioSessionHandler(receiver, applVerIdValidator);
         };
     }
 

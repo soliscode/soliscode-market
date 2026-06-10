@@ -23,6 +23,15 @@ import com.soliscode.market.api.Session;
 /// reference equality of this snapshot.
 public final class SubscriberSnapshot {
 
+    /// Default `BeginString (8)` field bytes — FIX 4.4. Used by every
+    /// construction site that pre-dates the T-0034 dialect-aware framing, so
+    /// the FIX 4.4 wire output is byte-identical to before.
+    private static final byte[] DEFAULT_BEGIN_STRING_PREFIX =
+            "8=FIX.4.4".getBytes(StandardCharsets.US_ASCII);
+    /// Default `ApplVerID (1128)` value bytes — empty (no `1128` emitted) for a
+    /// non-FIXT FIX 4.4 subscriber.
+    private static final byte[] NO_APPL_VER_ID = new byte[0];
+
     private final Session session;
     private final int pluginIndex;
     private final SessionStateHolder stateHolder;
@@ -48,6 +57,19 @@ public final class SubscriberSnapshot {
     /// loop, removing the UTF-16 lookup cost on every framed message.
     private final byte[] senderCompIdAscii;
     private final byte[] targetCompIdAscii;
+    /// T-0034 / ADR-034: pre-encoded `BeginString (8)` field bytes for this
+    /// subscriber's dialect — `"8=FIX.4.4"` for a FIX 4.4 plugin,
+    /// `"8=FIXT.1.1"` for a FIXT.1.1 / FIX 5.0 SP2 plugin. Carried here (rather
+    /// than re-derived per frame) so [MdArtioFixFramer] emits the right
+    /// `BeginString` without a per-message branch. Never includes the trailing
+    /// `SOH`. MUST NOT be mutated by callers.
+    private final byte[] beginStringPrefixAscii;
+    /// T-0034 / ADR-034: pre-encoded `ApplVerID (1128)` *value* bytes for this
+    /// subscriber's dialect (e.g. `"9"` for FIX 5.0 SP2), or an empty array for
+    /// a non-FIXT (FIX 4.4) plugin. When non-empty the framer injects
+    /// `1128=<value><SOH>` into the header; when empty no `1128` is emitted.
+    /// MUST NOT be mutated by callers.
+    private final byte[] applVerIdAscii;
 
     /// In-flight FrameSlot count for this subscriber. Incremented by the
     /// matching dispatch thread after a successful `MdFixWriter.offer(slot)`;
@@ -75,12 +97,51 @@ public final class SubscriberSnapshot {
             final byte[] mdReqIdArg,
             final long subscriptionEpochArg,
             final boolean incrementalArg) {
+        this(sessionArg, pluginIndexArg, stateHolderArg, pluginLocalStateArg, mdReqIdArg,
+                subscriptionEpochArg, incrementalArg,
+                DEFAULT_BEGIN_STRING_PREFIX, NO_APPL_VER_ID);
+    }
+
+    /// T-0034 / ADR-034 — full constructor carrying the subscriber's dialect
+    /// framing bytes. Used by the production subscribe path
+    /// ([MdFixSubscriber#subscribe]) to record the bound plugin's
+    /// `BeginString` and `ApplVerID` so [MdArtioFixFramer] frames the right
+    /// dialect header (`8=FIXT.1.1` + `1128=<applVerId>` for a FIXT.1.1 / FIX
+    /// 5.0 SP2 plugin; `8=FIX.4.4` with no `1128` for FIX 4.4).
+    ///
+    /// @param sessionArg          the FIX session this subscription belongs to
+    /// @param pluginIndexArg      the dense plugin index serving this subscription
+    /// @param stateHolderArg      the mutable session-state holder
+    /// @param pluginLocalStateArg opaque per-plugin state, or null
+    /// @param mdReqIdArg          the pre-encoded ASCII `MDReqID` bytes
+    /// @param subscriptionEpochArg the monotonically increasing subscription epoch
+    /// @param incrementalArg      true for an incremental (`MDUpdateType=1`)
+    ///                            subscriber; false for full-refresh/snapshot
+    /// @param beginStringPrefixArg pre-encoded `BeginString (8)` field bytes
+    ///                            (e.g. `"8=FIX.4.4"` / `"8=FIXT.1.1"`), without
+    ///                            the trailing `SOH`; the reference is retained
+    ///                            and MUST NOT be mutated by the caller
+    /// @param applVerIdArg        pre-encoded `ApplVerID (1128)` value bytes, or
+    ///                            an empty array for a non-FIXT plugin; retained
+    ///                            and MUST NOT be mutated by the caller
+    public SubscriberSnapshot(
+            final Session sessionArg,
+            final int pluginIndexArg,
+            final SessionStateHolder stateHolderArg,
+            final @Nullable Object pluginLocalStateArg,
+            final byte[] mdReqIdArg,
+            final long subscriptionEpochArg,
+            final boolean incrementalArg,
+            final byte[] beginStringPrefixArg,
+            final byte[] applVerIdArg) {
         Objects.requireNonNull(sessionArg, "session");
         if (pluginIndexArg < 0) {
             throw new IllegalArgumentException("pluginIndex must be non-negative: " + pluginIndexArg);
         }
         Objects.requireNonNull(stateHolderArg, "stateHolder");
         Objects.requireNonNull(mdReqIdArg, "mdReqId");
+        Objects.requireNonNull(beginStringPrefixArg, "beginStringPrefix");
+        Objects.requireNonNull(applVerIdArg, "applVerId");
         this.session = sessionArg;
         this.pluginIndex = pluginIndexArg;
         this.stateHolder = stateHolderArg;
@@ -88,6 +149,8 @@ public final class SubscriberSnapshot {
         this.mdReqId = mdReqIdArg;
         this.subscriptionEpoch = subscriptionEpochArg;
         this.incremental = incrementalArg;
+        this.beginStringPrefixAscii = beginStringPrefixArg;
+        this.applVerIdAscii = applVerIdArg;
         // T-0126 tuning tip 2: pre-encode CompIDs once at subscription time.
         // The venue Session's senderCompId == Artio compositeKey.localCompId,
         // and targetCompId == Artio compositeKey.remoteCompId, for any
@@ -195,6 +258,25 @@ public final class SubscriberSnapshot {
     /// @return the TargetCompID bytes
     public byte[] targetCompIdAscii() {
         return targetCompIdAscii;
+    }
+
+    /// Returns the pre-encoded `BeginString (8)` field bytes for this
+    /// subscriber's dialect (`"8=FIX.4.4"` / `"8=FIXT.1.1"`), without the
+    /// trailing `SOH`. Shared with the framer; callers MUST NOT mutate.
+    ///
+    /// @return the BeginString field bytes
+    public byte[] beginStringPrefixAscii() {
+        return beginStringPrefixAscii;
+    }
+
+    /// Returns the pre-encoded `ApplVerID (1128)` value bytes for this
+    /// subscriber's dialect, or an empty array for a non-FIXT (FIX 4.4)
+    /// subscriber (in which case the framer emits no `1128`). Shared with the
+    /// framer; callers MUST NOT mutate.
+    ///
+    /// @return the ApplVerID value bytes (possibly empty)
+    public byte[] applVerIdAscii() {
+        return applVerIdAscii;
     }
 
     /// Returns the in-flight FrameSlot counter. Public for the dispatcher and

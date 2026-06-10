@@ -276,11 +276,18 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
         // putBytes per CompID instead of a per-char copy on every message.
         final byte[] senderCompIdBytes = subscriber.senderCompIdAscii();
         final byte[] targetCompIdBytes = subscriber.targetCompIdAscii();
+        // T-0034 / ADR-034: frame the subscriber's bound dialect — BeginString
+        // (8) and, for FIXT.1.1 plugins, the ApplVerID (1128). FIX 4.4
+        // subscribers carry "8=FIX.4.4" with an empty ApplVerID, so the wire
+        // shape is unchanged.
+        final byte[] beginStringPrefix = subscriber.beginStringPrefixAscii();
+        final byte[] applVerIdBytes = subscriber.applVerIdAscii();
         framer.frame(
                 bodyBuf, slot.bodyOffset(), slot.bodyLength(),
                 mdReqId, 0, mdReqId.length, spliceOffset,
                 senderCompIdBytes, 0, senderCompIdBytes.length,
                 targetCompIdBytes, 0, targetCompIdBytes.length,
+                beginStringPrefix, applVerIdBytes, 0, applVerIdBytes.length,
                 seqNum, sendingTimeEpochMs);
 
         final long position = session.trySend(

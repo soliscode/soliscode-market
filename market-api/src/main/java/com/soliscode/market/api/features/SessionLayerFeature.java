@@ -16,8 +16,12 @@ public enum SessionLayerFeature implements CatalogValue {
     /// TLS on FIX listener — capability flag; cert config remains in
     /// `server.ssl.*`.
     TLS(new FeatureStatus.Unimplemented("T-0034")),
-    /// FIXT.1.1 logon negotiation.
-    FIXT_1_1(new FeatureStatus.Unimplemented("T-0034"));
+    /// FIXT.1.1 logon negotiation. T-0034 / ADR-034: the market-data acceptor
+    /// negotiates `BeginString=FIXT.1.1` + `DefaultApplVerID (1137)` at Logon
+    /// (via `SessionDialectResolver.resolveAtLogon`, wired through
+    /// `MdLogonAuthenticationStrategy`) and validates per-message
+    /// `ApplVerID (1128)` overrides (DIC-4, `SessionRejectReason=18`).
+    FIXT_1_1(FeatureStatus.implemented());
 
     private final FeatureStatus status;
 

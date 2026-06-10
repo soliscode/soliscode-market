@@ -271,6 +271,15 @@
                 <artifactId>artio-session-codecs</artifactId>
                 <version>${artio.version}</version>
             </dependency>
+            <!-- T-0034: artio-session-fixt-codecs provides the FIXT.1.1 session
+                 dictionary (`uk.co.real_logic.artio.fixt.FixDictionaryImpl`) +
+                 FIXT Logon/session codecs, so the engine can accept a
+                 `BeginString=FIXT.1.1` session alongside FIX.4.4 (ADR-034). -->
+            <dependency>
+                <groupId>uk.co.real-logic</groupId>
+                <artifactId>artio-session-fixt-codecs</artifactId>
+                <version>${artio.version}</version>
+            </dependency>
             <dependency>
                 <groupId>uk.co.real-logic</groupId>
                 <artifactId>artio-system-tests</artifactId>
