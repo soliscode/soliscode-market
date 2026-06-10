@@ -148,11 +148,109 @@ final class MdFixAcceptorBridgeTest {
         drainWriters();
         capture.clear();
 
+        // A real book change advances the depth-cache sequence; the fan-out
+        // therefore carries a higher RptSeq than the initial snapshot and
+        // passes the T-0140 keep-highest-seq guard (a same-seq re-snapshot
+        // would be correctly deduped).
+        depthCacheStore.get(42).applyDelta(newDelta(42, 7L));
         bridge.onBookChanged(42, bookChangedFrom(42, depthCacheStore.get(42)));
         drainWriters();
 
         assertThat(capture.messages).hasSize(1);
         assertThat(capture.messages.get(0)).contains("35=W");
+    }
+
+    // ------------------------------------------------------------------
+    // T-0140 — convergence refresh + keep-highest-seq ordering guard
+    // ------------------------------------------------------------------
+
+    @Test
+    void convergeSnapshots_resnapshotsLaggingFullRefreshSubscriber() {
+        // Convergence invariant: a full-refresh subscriber that missed an
+        // event-driven fan-out (Race A — the post-rest 35=W dispatched before
+        // its subscription was visible) converges to the committed book.
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.configureConvergence(true, /*intervalNanos=*/ 1L); // unthrottled for determinism
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);     // MDUpdateType=0 full-refresh
+        bridge.drainPendingInitialSnapshots();                    // initial 35=W
+        drainWriters();
+        capture.clear();
+
+        // The book advances (a new level rests) but the fan-out is NOT delivered.
+        depthCacheStore.get(42).applyDelta(newDelta(42, 7L));
+
+        final int converged = bridge.convergeSnapshots();
+        drainWriters();
+
+        assertThat(converged).isEqualTo(1);
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("35=W");
+
+        // Idempotent: with no further book change, a second pass sends nothing.
+        capture.clear();
+        assertThat(bridge.convergeSnapshots()).isZero();
+        drainWriters();
+        assertThat(capture.messages).isEmpty();
+    }
+
+    @Test
+    void convergeSnapshots_skipsIncrementalSubscriber() {
+        // The convergence refresh must never inject a stray 35=W into an
+        // incremental (MDUpdateType=1) subscriber's delta stream.
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.configureConvergence(true, /*intervalNanos=*/ 1L);
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID, /*incremental=*/ true);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+        capture.clear();
+
+        depthCacheStore.get(42).applyDelta(newDelta(42, 7L)); // missed change
+
+        final int converged = bridge.convergeSnapshots();
+        drainWriters();
+
+        assertThat(converged).isZero();
+        assertThat(capture.messages).isEmpty();
+    }
+
+    @Test
+    void convergeSnapshots_disabledMode_isNoOp() {
+        // AUTHORITATIVE_ON_SUBSCRIBE mode: no periodic refresh.
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.configureConvergence(false, /*intervalNanos=*/ 1L);
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+        capture.clear();
+
+        depthCacheStore.get(42).applyDelta(newDelta(42, 7L));
+
+        assertThat(bridge.convergeSnapshots()).isZero();
+        drainWriters();
+        assertThat(capture.messages).isEmpty();
+    }
+
+    @Test
+    void staleInitialSnapshot_doesNotSupersedeFresherFanout() {
+        // Race B / keep-highest-seq guard: an event-driven fan-out delivers a
+        // snapshot to a still-pending subscriber (transitioning it to ACTIVE)
+        // before the queued initial drains; the now-stale initial is dropped.
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID); // enqueues a pending initial
+
+        bridge.onBookChanged(42, bookChangedFrom(42, depthCacheStore.get(42)));
+        drainWriters();
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("35=W");
+        assertThat(subscriptions.subscribersFor(42)[0].stateHolder().state())
+                .isEqualTo(SessionState.ACTIVE); // transitioned by the fan-out
+        capture.clear();
+
+        // The queued initial drains, but is stale (same seq) → guarded out.
+        final int drained = bridge.drainPendingInitialSnapshots();
+        drainWriters();
+        assertThat(drained).isEqualTo(1);          // dequeued
+        assertThat(capture.messages).isEmpty();    // ...but no duplicate/stale 35=W
     }
 
     @Test

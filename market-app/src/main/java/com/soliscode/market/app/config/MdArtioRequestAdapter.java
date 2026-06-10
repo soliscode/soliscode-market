@@ -151,7 +151,7 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         }
         symbolToInstrument.put(symbol, instrumentId);
 
-        final boolean ok = bridge.onSubscribeArtio(session, instrumentId, mdReqIdCopy);
+        final boolean ok = bridge.onSubscribeArtio(session, instrumentId, mdReqIdCopy, incremental);
         if (!ok) {
             LOG.info("MD subscribe rejected (no dialect binding): session={} symbol={}",
                     session.id(), symbol);

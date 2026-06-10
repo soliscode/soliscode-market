@@ -3,6 +3,7 @@ package com.soliscode.market.marketdata.fixmd;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.jspecify.annotations.Nullable;
 
@@ -28,6 +29,19 @@ public final class SubscriberSnapshot {
     private final @Nullable Object pluginLocalState;
     private final byte[] mdReqId;
     private final long subscriptionEpoch;
+    /// T-0140: true when this subscriber requested incremental refreshes
+    /// (`MDUpdateType=1`); false for full-refresh / snapshot subscribers
+    /// (`MDUpdateType=0`). The convergence refresher (eventually-consistent
+    /// delivery mode) re-emits `35=W` only to full-refresh subscribers, so
+    /// incremental delta streams are never perturbed.
+    private final boolean incremental;
+    /// T-0140: highest `RptSeq` of a `35=W` snapshot offered to this subscriber,
+    /// or `-1` if none yet. Read+advanced on the single MD dispatch thread; it
+    /// (a) lets the convergence refresher detect a subscriber lagging the
+    /// committed book, and (b) provides the keep-highest-seq ordering guard so a
+    /// late, stale initial snapshot never supersedes a fresher one. `AtomicLong`
+    /// for safe publication; not contended (single-writer).
+    private final AtomicLong lastSnapshotSeq = new AtomicLong(-1L);
     /// T-0126 tuning tip 2: pre-encoded ASCII bytes for the FIX header's
     /// 49=/56= fields. Caching here lets `MdArtioFixFramer` do a single
     /// bulk `putBytes` per CompID instead of an O(n) `charAt`-per-byte
@@ -51,13 +65,16 @@ public final class SubscriberSnapshot {
     /// @param pluginLocalStateArg opaque per-plugin state, or null
     /// @param mdReqIdArg          the pre-encoded ASCII `MDReqID` bytes
     /// @param subscriptionEpochArg the monotonically increasing subscription epoch
+    /// @param incrementalArg      true for an incremental (`MDUpdateType=1`)
+    ///                            subscriber; false for full-refresh/snapshot
     public SubscriberSnapshot(
             final Session sessionArg,
             final int pluginIndexArg,
             final SessionStateHolder stateHolderArg,
             final @Nullable Object pluginLocalStateArg,
             final byte[] mdReqIdArg,
-            final long subscriptionEpochArg) {
+            final long subscriptionEpochArg,
+            final boolean incrementalArg) {
         Objects.requireNonNull(sessionArg, "session");
         if (pluginIndexArg < 0) {
             throw new IllegalArgumentException("pluginIndex must be non-negative: " + pluginIndexArg);
@@ -70,12 +87,34 @@ public final class SubscriberSnapshot {
         this.pluginLocalState = pluginLocalStateArg;
         this.mdReqId = mdReqIdArg;
         this.subscriptionEpoch = subscriptionEpochArg;
+        this.incremental = incrementalArg;
         // T-0126 tuning tip 2: pre-encode CompIDs once at subscription time.
         // The venue Session's senderCompId == Artio compositeKey.localCompId,
         // and targetCompId == Artio compositeKey.remoteCompId, for any
         // session bound to this snapshot (both describe the same FIX session).
         this.senderCompIdAscii = sessionArg.senderCompId().getBytes(StandardCharsets.US_ASCII);
         this.targetCompIdAscii = sessionArg.targetCompId().getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /// Back-compatible constructor defaulting to a full-refresh subscriber
+    /// (`incremental=false`). Used by tests and by construction sites that
+    /// pre-date the T-0140 update-type field.
+    ///
+    /// @param sessionArg          the FIX session this subscription belongs to
+    /// @param pluginIndexArg      the dense plugin index serving this subscription
+    /// @param stateHolderArg      the mutable session-state holder
+    /// @param pluginLocalStateArg opaque per-plugin state, or null
+    /// @param mdReqIdArg          the pre-encoded ASCII `MDReqID` bytes
+    /// @param subscriptionEpochArg the monotonically increasing subscription epoch
+    public SubscriberSnapshot(
+            final Session sessionArg,
+            final int pluginIndexArg,
+            final SessionStateHolder stateHolderArg,
+            final @Nullable Object pluginLocalStateArg,
+            final byte[] mdReqIdArg,
+            final long subscriptionEpochArg) {
+        this(sessionArg, pluginIndexArg, stateHolderArg, pluginLocalStateArg, mdReqIdArg,
+                subscriptionEpochArg, /*incrementalArg=*/ false);
     }
 
     /// Returns the FIX session this subscription belongs to.
@@ -120,6 +159,24 @@ public final class SubscriberSnapshot {
     /// @return the subscription epoch
     public long subscriptionEpoch() {
         return subscriptionEpoch;
+    }
+
+    /// Returns true if this subscriber requested incremental refreshes
+    /// (`MDUpdateType=1`); false for a full-refresh/snapshot subscriber.
+    ///
+    /// @return true for an incremental subscriber
+    public boolean incremental() {
+        return incremental;
+    }
+
+    /// Returns the mutable highest-`35=W`-`RptSeq` tracker for this subscriber
+    /// (`-1` until the first snapshot is offered). Used by the convergence
+    /// refresher and the keep-highest-seq ordering guard; mutated only on the
+    /// single MD dispatch thread.
+    ///
+    /// @return the last-snapshot-seq tracker
+    public AtomicLong lastSnapshotSeq() {
+        return lastSnapshotSeq;
     }
 
     /// Returns the pre-encoded ASCII `SenderCompID` bytes (FIX `49=`).

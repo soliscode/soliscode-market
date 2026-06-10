@@ -18,6 +18,7 @@ import uk.co.real_logic.artio.session.Session;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -63,14 +64,14 @@ final class MdArtioRequestAdapterTest {
 
     @Test
     void successfulSubscribeDelegatesToBridgeWithoutReject() {
-        when(bridge.onSubscribeArtio(eq(session), eq(0), any(byte[].class))).thenReturn(true);
+        when(bridge.onSubscribeArtio(eq(session), eq(0), any(byte[].class), anyBoolean())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
         final boolean ok = adapter.onSubscribe(session,
                 ascii("AAPL"), 4, ascii("REQ-1"), 5, false, 1);
 
         assertThat(ok).isTrue();
-        verify(bridge).onSubscribeArtio(eq(session), eq(0), any(byte[].class));
+        verify(bridge).onSubscribeArtio(eq(session), eq(0), any(byte[].class), anyBoolean());
         verify(session, never()).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
         assertThat(adapter.activeSubscriptionCount()).isEqualTo(1);
     }
@@ -83,7 +84,7 @@ final class MdArtioRequestAdapterTest {
                 ascii("AAPL"), 4, ascii("REQ-2"), 5, /*incremental=*/ true, 1);
 
         assertThat(ok).isFalse();
-        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any());
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean());
         final String wire = captureRejectWire();
         assertThat(wire).contains("35=Y").contains("262=REQ-2").contains("281=99");
     }
@@ -96,14 +97,14 @@ final class MdArtioRequestAdapterTest {
                 ascii("UNKN"), 4, ascii("REQ-3"), 5, false, 1);
 
         assertThat(ok).isFalse();
-        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any());
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean());
         final String wire = captureRejectWire();
         assertThat(wire).contains("35=Y").contains("262=REQ-3").contains("281=0");
     }
 
     @Test
     void sessionLimitRejectsAfterCapReached() {
-        when(bridge.onSubscribeArtio(any(), anyInt(), any())).thenReturn(true);
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, /*maxPerSession=*/ 1, null);
 
         assertThat(adapter.onSubscribe(session,
@@ -113,7 +114,7 @@ final class MdArtioRequestAdapterTest {
                 ascii("MSFT"), 4, ascii("REQ-2"), 5, false, 1);
 
         assertThat(second).isFalse();
-        verify(bridge, times(1)).onSubscribeArtio(any(), anyInt(), any());
+        verify(bridge, times(1)).onSubscribeArtio(any(), anyInt(), any(), anyBoolean());
         final String wire = captureRejectWire();
         assertThat(wire).contains("35=Y").contains("262=REQ-2").contains("281=99");
     }
@@ -126,14 +127,14 @@ final class MdArtioRequestAdapterTest {
                 ascii("AAPL"), 4, ascii("REQ-4"), 5, false, /*noRelatedSym=*/ 6);
 
         assertThat(ok).isFalse();
-        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any());
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean());
         final String wire = captureRejectWire();
         assertThat(wire).contains("35=Y").contains("281=99");
     }
 
     @Test
     void dialectBindingFailureRejects() {
-        when(bridge.onSubscribeArtio(eq(session), eq(0), any())).thenReturn(false);
+        when(bridge.onSubscribeArtio(eq(session), eq(0), any(), anyBoolean())).thenReturn(false);
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
         final boolean ok = adapter.onSubscribe(session,
@@ -146,7 +147,7 @@ final class MdArtioRequestAdapterTest {
 
     @Test
     void unsubscribeDelegatesToBridge() {
-        when(bridge.onSubscribeArtio(any(), anyInt(), any())).thenReturn(true);
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
         adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-1"), 5, false, 1);
 
@@ -158,7 +159,7 @@ final class MdArtioRequestAdapterTest {
 
     @Test
     void sessionDisconnectDelegatesAndClearsCounter() {
-        when(bridge.onSubscribeArtio(any(), anyInt(), any())).thenReturn(true);
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
         adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-1"), 5, false, 1);
 

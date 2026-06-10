@@ -208,7 +208,8 @@ public final class MdFixSubscriptionRegistry {
                     current.stateHolder(),
                     newState,
                     current.mdReqId(),
-                    current.subscriptionEpoch());
+                    current.subscriptionEpoch(),
+                    current.incremental());
             final SubscriberSnapshot[] next = existing.clone();
             next[idx] = replacement;
             final Int2ObjectHashMap<SubscriberSnapshot[]> copy = copySnapshot();

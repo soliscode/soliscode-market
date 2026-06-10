@@ -141,6 +141,11 @@ public class MarketDataArtioAcceptor {
             try {
                 if (leaseHolder.isHeld()) {
                     bridge.drainPendingInitialSnapshots();
+                    // T-0140: converge full-refresh subscribers lagging the
+                    // committed book (self-heals a dropped fan-out). On the
+                    // relay shape fan-out and drain are on different threads, so
+                    // the convergence pass here is the durable recovery path.
+                    bridge.convergeSnapshots();
                 }
                 LockSupport.parkNanos(this, 1_000_000_000L);
             } catch (RuntimeException e) {

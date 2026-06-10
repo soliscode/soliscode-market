@@ -61,6 +61,10 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// passes the configured `market.market-data.depth` via the four-arg form.
     public static final int DEFAULT_INITIAL_SNAPSHOT_MAX_DEPTH = 256;
 
+    /// T-0140: default convergence-refresh cadence (500 ms) when the configured
+    /// interval is unset / non-positive.
+    private static final long DEFAULT_CONVERGENCE_INTERVAL_NANOS = 500L * 1_000_000L;
+
     private final Logger log = LoggerFactory.getLogger(MdFixAcceptorBridge.class);
 
     private final MdFixEventDispatcher dispatcher;
@@ -119,6 +123,23 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     private final TradeFlyweight tradeFlyweight = new TradeFlyweight();
     private final SystemEventFlyweight systemEventFlyweight = new SystemEventFlyweight();
 
+    // T-0140 convergence refresh (eventually-consistent delivery mode).
+    /// Seq-lock-consistent current-book source the convergence pass hands to the
+    /// dispatcher. Reuses `snapFlyweight` — thread-confined to the single MD
+    /// dispatch thread (convergence runs there, sequentially with fan-out/drain).
+    private final SnapshotEventSource convergenceSource;
+    /// When false, [#convergeSnapshots] is a no-op (the AUTHORITATIVE_ON_SUBSCRIBE
+    /// delivery mode relies on the initial snapshot + event-driven fan-out +
+    /// keep-highest-seq guard, with no periodic refresh). Volatile: set from the
+    /// config thread, read on the MD dispatch thread. Defaults to enabled
+    /// (EVENTUALLY_CONSISTENT) so the convergence guarantee holds out of the box.
+    private volatile boolean convergenceEnabled = true;
+    /// Minimum spacing between convergence passes (the profile's refresh cadence).
+    /// Read/written on the MD dispatch thread only.
+    private long convergenceIntervalNanos = DEFAULT_CONVERGENCE_INTERVAL_NANOS;
+    /// `System.nanoTime()` of the last convergence pass; MD-dispatch-thread only.
+    private long lastConvergeNanos;
+
     /// Backward-compatible constructor (tests / non-config wiring): sizes the
     /// initial-snapshot reader to [#DEFAULT_INITIAL_SNAPSHOT_MAX_DEPTH].
     ///
@@ -153,6 +174,55 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         // Done in ctor to avoid a circular bean dependency at the Spring layer
         // (substrate-refactor-design §5).
         dispatcherArg.setSnapshotEventSource(this.snapshotEventSource());
+        // T-0140: seq-lock-consistent source for the convergence pass — reads the
+        // committed (non-torn) book via the same provider the initial-snapshot
+        // drain uses, falling back to the direct entry on seq-lock cap-exhaustion.
+        this.convergenceSource = instrumentId -> {
+            final DepthCacheEntry entry = depthCacheStore.get(instrumentId);
+            if (entry == null) {
+                return null;
+            }
+            final BookChanged consistent = initialSnapshotProvider.bookChangedFor(instrumentId);
+            if (consistent != null) {
+                snapFlyweight.wrap(instrumentId, consistent, entry);
+            } else {
+                snapFlyweight.wrap(instrumentId, entry);
+            }
+            return snapFlyweight;
+        };
+    }
+
+    /// T-0140: configures the convergence-refresh delivery behaviour (the
+    /// `MarketDataProfile`). When `enabled` (EVENTUALLY_CONSISTENT mode) a
+    /// periodic pass re-snapshots lagging full-refresh subscribers; when
+    /// disabled (AUTHORITATIVE_ON_SUBSCRIBE mode) delivery relies solely on the
+    /// initial snapshot + event-driven fan-out + keep-highest-seq guard.
+    ///
+    /// @param enabled        whether the periodic convergence pass runs
+    /// @param intervalNanos  minimum spacing between passes (refresh cadence);
+    ///                       values &lt;= 0 fall back to the 500 ms default
+    public void configureConvergence(final boolean enabled, final long intervalNanos) {
+        this.convergenceEnabled = enabled;
+        this.convergenceIntervalNanos =
+                intervalNanos > 0 ? intervalNanos : DEFAULT_CONVERGENCE_INTERVAL_NANOS;
+    }
+
+    /// T-0140: runs one convergence pass if enabled and the refresh cadence has
+    /// elapsed. Invoked on the single MD dispatch thread from the driver's
+    /// post-drain hook (immediately after [#drainPendingInitialSnapshots]).
+    /// Cheap no-op when disabled, throttled, or all subscribers are converged.
+    ///
+    /// @return the number of convergence snapshots offered this pass
+    public int convergeSnapshots() {
+        if (!convergenceEnabled) {
+            return 0;
+        }
+        final long now = System.nanoTime();
+        if (now - lastConvergeNanos < convergenceIntervalNanos) {
+            return 0;
+        }
+        lastConvergeNanos = now;
+        return dispatcher.convergeStaleSnapshots(convergenceSource);
     }
 
     /// T-0113: wires the snapshot-delivery thread's wake callback. The
@@ -178,18 +248,23 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// @param artioSession  the Artio session that issued the `35=V`
     /// @param instrumentId  the instrument being subscribed
     /// @param mdReqIdAscii  the `MDReqID (262)` value (ASCII bytes)
+    /// @param incremental   true for an incremental (`MDUpdateType=1`) subscriber;
+    ///                      false for full-refresh. Recorded on the subscription
+    ///                      so the convergence refresher (T-0140) re-snapshots
+    ///                      full-refresh subscribers only.
     /// @return `true` on success, `false` when no `formatId` is bound to
     ///         the session (caller falls back to `MarketDataRequestReject`)
     public boolean onSubscribeArtio(
             final uk.co.real_logic.artio.session.Session artioSession,
             final int instrumentId,
-            final byte[] mdReqIdAscii) {
+            final byte[] mdReqIdAscii,
+            final boolean incremental) {
         Objects.requireNonNull(artioSession, "artioSession");
         Objects.requireNonNull(mdReqIdAscii, "mdReqIdAscii");
         final Session session = artioToF038(artioSession);
         artioByF038.put(session, artioSession);
         final Optional<SubscriberSnapshot> snapOpt = subscriber.subscribe(
-                session, instrumentId, mdReqIdAscii, /*pluginLocalState=*/ null);
+                session, instrumentId, mdReqIdAscii, /*pluginLocalState=*/ null, incremental);
         if (snapOpt.isEmpty()) {
             return false;
         }
@@ -198,6 +273,21 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         pendingInitialSnapshots.offer(new PendingInitialSnapshot(instrumentId, snap));
         pendingSnapshotWakeup.run();
         return true;
+    }
+
+    /// Back-compatible overload defaulting to a full-refresh subscriber
+    /// (`incremental=false`). Retained for callers (mostly tests) that pre-date
+    /// the T-0140 update-type parameter.
+    ///
+    /// @param artioSession the Artio session that issued the `35=V`
+    /// @param instrumentId the instrument being subscribed
+    /// @param mdReqIdAscii the `MDReqID (262)` value (ASCII bytes)
+    /// @return `true` on success, `false` when no `formatId` is bound
+    public boolean onSubscribeArtio(
+            final uk.co.real_logic.artio.session.Session artioSession,
+            final int instrumentId,
+            final byte[] mdReqIdAscii) {
+        return onSubscribeArtio(artioSession, instrumentId, mdReqIdAscii, /*incremental=*/ false);
     }
 
     /// T-0121 Artio-side unsubscribe. No-op if the subscription doesn't exist.

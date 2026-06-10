@@ -4,7 +4,9 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
 
+import org.agrona.collections.Int2ObjectHashMap;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -187,6 +189,14 @@ public final class MdFixEventDispatcher {
         }
         resetEncoded();
         for (final SubscriberSnapshot sub : subs) {
+            // T-0140 keep-highest-seq guard: never deliver a snapshot the
+            // subscriber has already seen at an equal-or-higher RptSeq. A real
+            // book change advances the depth-cache sequence, so legitimate
+            // fan-outs always pass; this only drops a redundant same-seq 35=W
+            // (e.g. a stale initial racing a fresher fan-out — Race B).
+            if (event.rptSeq() <= sub.lastSnapshotSeq().get()) {
+                continue;
+            }
             final int pluginIdx = sub.pluginIndex();
             if (!encoded[pluginIdx] && !encodeSnapshotBody(pluginIdx, event)) {
                 continue;
@@ -214,6 +224,14 @@ public final class MdFixEventDispatcher {
     /// @param sub   the subscriber whose initial snapshot to deliver
     /// @param event the SPI event passed to the plugin's encoder
     public void dispatchInitialSnapshotFor(final SubscriberSnapshot sub, final SnapshotEvent event) {
+        // T-0140 keep-highest-seq guard (Race B): if an event-driven fan-out
+        // already delivered a fresher snapshot to this subscriber (and, for a
+        // PENDING subscriber, already flagged it initial → transitioned it to
+        // ACTIVE), drop this now-stale initial rather than let it supersede the
+        // fresher view the client already holds.
+        if (event.rptSeq() <= sub.lastSnapshotSeq().get()) {
+            return;
+        }
         final int pluginIdx = sub.pluginIndex();
         if (!encodeSnapshotBody(pluginIdx, event)) {
             return;
@@ -308,6 +326,71 @@ public final class MdFixEventDispatcher {
                     FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH,
                     event.rptSeq());
         }
+    }
+
+    /// T-0140 — convergence refresh (eventually-consistent delivery mode).
+    /// Re-emits a `35=W` to every **full-refresh** subscriber whose last
+    /// delivered snapshot lags the current committed book sequence, so a
+    /// subscriber that missed an event-driven fan-out (e.g. the post-rest
+    /// snapshot dispatched before its subscription was visible — Race A)
+    /// converges to the true book within one refresh cadence.
+    ///
+    /// **Safety for incremental subscribers**: incremental (`MDUpdateType=1`)
+    /// subscribers are skipped entirely, so the sequence-exact `35=X` delta
+    /// streams are never perturbed. `PENDING_SNAPSHOT` subscribers are also
+    /// skipped — the initial-snapshot drain owns their first delivery.
+    ///
+    /// **Dedup**: the per-subscriber keep-highest-seq guard means a converged
+    /// subscriber (whose `lastSnapshotSeq` already equals the committed seq) is
+    /// a no-op; only genuinely-lagging subscribers receive a `35=W`. Because a
+    /// real book change advances the sequence, this never double-sends a
+    /// snapshot an active fan-out already delivered.
+    ///
+    /// **Threading**: matching/MD dispatch thread only (same single-thread
+    /// invariant as the fan-out methods); invoked from the MD driver's
+    /// post-drain hook.
+    ///
+    /// @param source the seq-lock-consistent current-book source
+    /// @return the number of convergence snapshots offered this pass
+    public int convergeStaleSnapshots(final SnapshotEventSource source) {
+        final Int2ObjectHashMap<SubscriberSnapshot[]> snap = subscriptionRegistry.snapshot();
+        if (snap.isEmpty()) {
+            return 0;
+        }
+        int converged = 0;
+        for (final int instrumentId : snap.keySet()) {
+            final SubscriberSnapshot[] subs = snap.get(instrumentId);
+            if (subs == null || subs.length == 0) {
+                continue;
+            }
+            resetEncoded();
+            @Nullable SnapshotEvent event = null;
+            boolean resolved = false;
+            for (final SubscriberSnapshot sub : subs) {
+                if (sub.incremental()
+                        || sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT) {
+                    continue;
+                }
+                if (!resolved) {
+                    event = source.snapshotFor(instrumentId);
+                    resolved = true;
+                }
+                if (event == null) {
+                    break;
+                }
+                if (event.rptSeq() <= sub.lastSnapshotSeq().get()) {
+                    continue;
+                }
+                final int pluginIdx = sub.pluginIndex();
+                if (!encoded[pluginIdx] && !encodeSnapshotBody(pluginIdx, event)) {
+                    continue;
+                }
+                offerSlot(sub, pluginIdx, /*initialSnapshot=*/ false,
+                        FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, event.rptSeq());
+                converged++;
+            }
+        }
+        return converged;
     }
 
     /// Returns the per-plugin body-encode buffer. Single-writer (matching dispatch
@@ -453,6 +536,17 @@ public final class MdFixEventDispatcher {
         if (writer.offer(slot)) {
             // Pre-overflow coalesce gate: track in-flight frames per subscriber.
             sub.pendingFrames().incrementAndGet();
+            // T-0140: advance the per-subscriber highest-snapshot-seq on a
+            // successful 35=W offer. Feeds the convergence refresher (detect
+            // lag) and the keep-highest-seq ordering guard (reject a later,
+            // staler snapshot). Single-writer (this dispatch thread); the
+            // record-on-success placement avoids marking a dropped frame as sent.
+            if (msgType == FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH) {
+                final AtomicLong seq = sub.lastSnapshotSeq();
+                if (rptSeq > seq.get()) {
+                    seq.set(rptSeq);
+                }
+            }
         }
         // offer() releases the slot back to the pool on overflow; no pendingFrames bump.
     }

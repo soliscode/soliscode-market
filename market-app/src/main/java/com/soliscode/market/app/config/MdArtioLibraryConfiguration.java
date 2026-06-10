@@ -148,6 +148,9 @@ public class MdArtioLibraryConfiguration {
             mdEventPump.setAuxiliary(() -> {
                 if (leaseHolder.isHeld()) {
                     bridge.drainPendingInitialSnapshots();
+                    // T-0140: converge any full-refresh subscriber lagging the
+                    // committed book (self-heals a dropped post-rest fan-out).
+                    bridge.convergeSnapshots();
                 }
             });
         }
