@@ -75,6 +75,12 @@ public final class MdFixEventDispatcher {
     private final boolean[] snapEncoded;
     private volatile @Nullable SnapshotEventSource snapshotEventSource;
 
+    // T-0167 delivery-model gating (set from the config thread; read on the MD
+    // dispatch thread). Default reproduces pre-T-0167 behaviour (no gating).
+    private volatile MarketDataProfile.DeliveryModel deliveryModel =
+            MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT;
+    private volatile boolean conflationActive;
+
     /// Creates a dispatcher over the given plugin registry, subscription
     /// registry, and frame-slot writer pool.
     ///
@@ -124,12 +130,37 @@ public final class MdFixEventDispatcher {
         this.snapshotEventSource = sourceArg;
     }
 
+    /// T-0167: sets the venue delivery model + conflation flag that gate which
+    /// message types each event-driven dispatch emits:
+    /// - SNAPSHOT_ONLY / PERIODIC_FULL → suppress `35=X` incrementals.
+    /// - INCREMENTAL_ONLY → suppress post-initial `35=W` fan-out.
+    /// - conflationActive → suppress immediate fan-out of both (the periodic
+    ///   coalesced flush delivers the latest state instead).
+    /// The initial-snapshot drain and security-status/system events are not
+    /// gated. Volatile writes; read on the MD dispatch thread.
+    ///
+    /// @param model              the venue delivery model
+    /// @param conflationActiveArg true when a conflation window is configured
+    public void setDeliveryModel(final MarketDataProfile.DeliveryModel model,
+                                 final boolean conflationActiveArg) {
+        this.deliveryModel = Objects.requireNonNull(model, "deliveryModel");
+        this.conflationActive = conflationActiveArg;
+    }
+
     /// Fans out a `MarketDataIncrementalRefresh` (`35=X`) event to every
     /// subscriber of the instrument whose state is not `PENDING_SNAPSHOT`.
     ///
     /// @param instrumentId the affected instrument
     /// @param event        the SPI event passed to the plugin's encoder
     public void dispatchIncrementalRefresh(final int instrumentId, final IncrementalRefreshEvent event) {
+        // T-0167: SNAPSHOT_ONLY / PERIODIC_FULL venues carry no 35=X stream;
+        // conflation suppresses immediate deltas (the coalesced periodic flush
+        // delivers the latest book instead).
+        if (deliveryModel == MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY
+                || deliveryModel == MarketDataProfile.DeliveryModel.PERIODIC_FULL
+                || conflationActive) {
+            return;
+        }
         final SubscriberSnapshot[] subs = subscriptionRegistry.subscribersFor(instrumentId);
         if (subs.length == 0) {
             return;
@@ -183,6 +214,14 @@ public final class MdFixEventDispatcher {
     /// @param instrumentId the affected instrument
     /// @param event        the SPI event passed to the plugin's encoder
     public void dispatchSnapshotFullRefresh(final int instrumentId, final SnapshotEvent event) {
+        // T-0167: INCREMENTAL_ONLY venues deliver no post-initial snapshot
+        // fan-out (only the initial 35=W then 35=X deltas); conflation defers
+        // snapshots to the periodic coalesced flush. The initial-snapshot drain
+        // (dispatchInitialSnapshotFor) is a separate path and is never gated.
+        if (deliveryModel == MarketDataProfile.DeliveryModel.INCREMENTAL_ONLY
+                || conflationActive) {
+            return;
+        }
         final SubscriberSnapshot[] subs = subscriptionRegistry.subscribersFor(instrumentId);
         if (subs.length == 0) {
             return;
@@ -353,11 +392,27 @@ public final class MdFixEventDispatcher {
     /// @param source the seq-lock-consistent current-book source
     /// @return the number of convergence snapshots offered this pass
     public int convergeStaleSnapshots(final SnapshotEventSource source) {
+        return periodicSnapshotPass(source, /*onlyLaggards=*/ true);
+    }
+
+    /// T-0167 PERIODIC_FULL delivery model: re-emits a `35=W` to **every**
+    /// full-refresh subscriber each tick (not only laggards), reproducing a
+    /// venue that periodically broadcasts the full book regardless of change.
+    /// Same incremental/PENDING skipping and single-thread invariant as
+    /// [#convergeStaleSnapshots].
+    ///
+    /// @param source the seq-lock-consistent current-book source
+    /// @return the number of snapshots offered this pass
+    public int broadcastFullSnapshots(final SnapshotEventSource source) {
+        return periodicSnapshotPass(source, /*onlyLaggards=*/ false);
+    }
+
+    private int periodicSnapshotPass(final SnapshotEventSource source, final boolean onlyLaggards) {
         final Int2ObjectHashMap<SubscriberSnapshot[]> snap = subscriptionRegistry.snapshot();
         if (snap.isEmpty()) {
             return 0;
         }
-        int converged = 0;
+        int offered = 0;
         for (final int instrumentId : snap.keySet()) {
             final SubscriberSnapshot[] subs = snap.get(instrumentId);
             if (subs == null || subs.length == 0) {
@@ -378,7 +433,9 @@ public final class MdFixEventDispatcher {
                 if (event == null) {
                     break;
                 }
-                if (event.rptSeq() <= sub.lastSnapshotSeq().get()) {
+                // Laggard pass (convergence): skip a subscriber already at the
+                // committed seq. Full-broadcast pass (PERIODIC_FULL): always send.
+                if (onlyLaggards && event.rptSeq() <= sub.lastSnapshotSeq().get()) {
                     continue;
                 }
                 final int pluginIdx = sub.pluginIndex();
@@ -387,10 +444,10 @@ public final class MdFixEventDispatcher {
                 }
                 offerSlot(sub, pluginIdx, /*initialSnapshot=*/ false,
                         FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, event.rptSeq());
-                converged++;
+                offered++;
             }
         }
-        return converged;
+        return offered;
     }
 
     /// Returns the per-plugin body-encode buffer. Single-writer (matching dispatch

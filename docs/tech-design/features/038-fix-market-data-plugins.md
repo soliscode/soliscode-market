@@ -1130,11 +1130,30 @@ Cross-reference: the F-038 contributions to the concurrency map (the new SPSC fr
 
 2. **Convergence refresh** (`bridge.convergeSnapshots()` → `dispatcher.convergeStaleSnapshots(...)`), invoked from the MD driver's post-drain hook (the pump auxiliary on primaries, the `md-snapshot-delivery` loop on relays). Each pass re-emits a `35=W` to every **full-refresh** subscriber whose `lastSnapshotSeq` lags the current committed book sequence (read via the seq-lock-consistent provider), then advances `lastSnapshotSeq`. This self-heals a dropped fan-out (Race A) within one refresh cadence. **Incremental (`MDUpdateType=1`) subscribers and still-`PENDING_SNAPSHOT` subscribers are skipped**, so the sequence-exact `35=X` delta streams (and the `MarketDataIncrementalSystemTest` assertions) are never perturbed; the per-subscriber seq guard makes a converged subscriber a no-op (no double-send).
 
-**`MarketDataProfile` delivery model** (`market.market-data.profile.delivery-model`, selected at wiring time — the RFQ-strategy pattern):
-- `EVENTUALLY_CONSISTENT` (default) — initial snapshot + event-driven fan-out + the periodic convergence refresh (cadence `market.market-data.profile.convergence-interval-millis`, default 500 ms). The convergence invariant holds even when a fan-out is missed.
-- `AUTHORITATIVE_ON_SUBSCRIBE` — initial snapshot + event-driven fan-out + the keep-highest-seq guard, with no periodic refresh (for venues where every change reliably reaches the subscriber).
+## Per-venue MarketDataProfile (T-0167)
 
-The broader simulator knobs (conflation, latency injection, snapshot-only / incremental-only modes, exotic recovery semantics) are a deferred extension of this profile.
+`MarketDataProfile` (in `market-marketdata`) is the per-venue market-data behaviour profile, built once at wiring time from `market.market-data.profile.*` `@Value` scalars (assembled imperatively, sidestepping the nested-record binding fragility) and installed via `MdFixAcceptorBridge.configureProfile(...)`. Every knob's default reproduces pre-T-0167 behaviour, so an unconfigured venue is unchanged. Config keys / defaults:
+
+| Key | Default | Effect |
+|-----|---------|--------|
+| `…profile.delivery-model` | `EVENTUALLY_CONSISTENT` | see below |
+| `…profile.refresh-interval-millis` | `500` | periodic convergence / periodic-full / periodic-snapshot cadence |
+| `…profile.conflation-interval-millis` | `0` (off) | coalescing window — when > 0, immediate fan-out is suppressed and a coalesced `35=W` is flushed at this cadence |
+| `…profile.latency-millis` | `0` | artificial delivery latency — **knob present; behaviour deferred** (logs a warning if set; tracked in the latency follow-up) |
+| `…profile.book-depth` | `0` (use `market.market-data.depth`) | per-profile snapshot depth |
+| `…profile.subscribe-consistency` | `CONSISTENT_CAPTURE` | `CONSISTENT_CAPTURE` = seq-lock-consistent initial read; `BEST_EFFORT_CONVERGE` = direct (possibly stale) read + converge via the delivery model |
+| `…profile.recovery-mode` | `RESUBSCRIBE` | `RESUBSCRIBE` (client re-issues `35=V`); `PERIODIC_SNAPSHOT` (periodic full `35=W` — the `RptSeq` is the rejoin point); `REPLAY` (**deferred** — logs a warning and falls back to `RESUBSCRIBE`; tracked in the replay follow-up) |
+
+**Delivery models** (`…profile.delivery-model`, selected at wiring time — the RFQ-strategy pattern). The convergence invariant (a subscriber never permanently diverges from the committed book) holds for every model marked ✓:
+- `EVENTUALLY_CONSISTENT` (default) — initial snapshot + event-driven fan-out + periodic convergence refresh. ✓
+- `AUTHORITATIVE_ON_SUBSCRIBE` — initial snapshot + event-driven fan-out + keep-highest-seq guard, no periodic refresh (for venues where every change reliably reaches the subscriber).
+- `SNAPSHOT_ONLY` — `35=W` only (initial + event-driven + convergence); the `35=X` incremental stream is suppressed. ✓
+- `INCREMENTAL_ONLY` — initial `35=W` then `35=X` deltas only; post-initial snapshot fan-out and the periodic refresh are suppressed. Gap recovery is the subscriber's responsibility.
+- `PERIODIC_FULL` — every full-refresh subscriber receives a full `35=W` on the refresh cadence regardless of lag (`broadcastFullSnapshots`); the `35=X` stream is suppressed. ✓
+
+Gating lives in `MdFixEventDispatcher.setDeliveryModel(...)` (suppresses `dispatchIncrementalRefresh` / the `dispatchSnapshotFullRefresh` fan-out per model; the initial-snapshot drain is never gated) and in `MdFixAcceptorBridge.convergeSnapshots()` (routes to laggard-convergence vs full-broadcast).
+
+**Deferred to follow-ups** (knob present + default-safe; behaviour split out per #167's "land the core" decision): **latency injection** (needs a hot-path `FrameSlot`/writer not-before delay) and **`REPLAY` recovery** (needs a bounded per-instrument event ring + a client recovery-request protocol).
 
 ## Dependencies on Other Features
 
