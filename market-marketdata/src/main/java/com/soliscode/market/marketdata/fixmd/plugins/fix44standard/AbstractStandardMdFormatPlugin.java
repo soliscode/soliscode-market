@@ -1,0 +1,229 @@
+package com.soliscode.market.marketdata.fixmd.plugins.fix44standard;
+
+import java.util.OptionalInt;
+
+import org.jspecify.annotations.Nullable;
+
+import com.soliscode.market.api.BookChanged;
+import com.soliscode.market.api.BookDelta;
+import com.soliscode.market.api.Session;
+import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
+import com.soliscode.market.api.fixmd.spi.MdRejectReason;
+import com.soliscode.market.api.fixmd.spi.MdRequestView;
+import com.soliscode.market.api.fixmd.spi.StartupContext;
+import com.soliscode.market.api.fixmd.spi.events.IncrementalRefreshEvent;
+import com.soliscode.market.api.fixmd.spi.events.SecurityStatusEvent;
+import com.soliscode.market.api.fixmd.spi.events.SnapshotEvent;
+import com.soliscode.market.api.fixmd.spi.events.TradePrintEvent;
+import com.soliscode.market.api.fixmd.spi.events.TradingSessionStatusEvent;
+import com.soliscode.market.marketdata.fixmd.reject.MdRejectReasonValues;
+
+/// Shared base for the in-tree "standard" FIX market-data dialect plugins
+/// (T-0034). Holds the version-stable body encoding for the five MD message
+/// classes — `35=W` snapshot, `35=X` incremental / trade-print, `35=f`
+/// security status, `35=h` trading-session status — plus the `MDReqID`
+/// splice-offset tracking and the `35=Y` reject encoder.
+///
+/// **Why a shared base.** The MD application-message *bodies* (tags
+/// 268/269/270/271/55/83/279/326/327/340) are identical across FIX 4.4 and
+/// FIX 5.0 SP2 — the version difference (FIXT.1.1 `BeginString`, `ApplVerID`)
+/// rides in the session **header**, which the platform's `MdArtioFixFramer`
+/// owns, not the body. So `Fix44StandardPlugin` and `Fix50Sp2StandardPlugin`
+/// are **separate, independently-versionable plugin classes** (distinct
+/// `formatId` / `schemaVersion` / `ServiceLoader` entries) that share this
+/// body-encoding implementation rather than duplicating it (ADR-034). A
+/// subclass supplies only its [#manifest()] and [#dictionarySource()]; a
+/// version-specific body tweak can be overridden on one subclass without
+/// touching the other.
+///
+/// **Allocation / threading.** Same contract as the encoders it was extracted
+/// from: invoked on the matching dispatch thread, allocation-free, single-threaded
+/// (`lastMdReqIdSpliceOffset` needs no synchronization).
+public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugin {
+
+    /// Default maximum encoded body length (8 KB), matching the F-026 budget.
+    protected static final int DEFAULT_MAX_BODY_BYTES = 8 * 1024;
+
+    // FIX tag numbers — body-only encoding; `MdArtioFixFramer` owns the
+    // standard header (8/9/34/49/52/56) and trailer (10). These tag numbers are
+    // identical in FIX 4.4 and FIX 5.0 SP2.
+    private static final int TAG_MSG_TYPE = 35;
+    private static final int TAG_RPT_SEQ = 83;
+    private static final int TAG_SYMBOL = 55;
+    private static final int TAG_NO_MD_ENTRIES = 268;
+    private static final int TAG_MD_ENTRY_TYPE = 269;
+    private static final int TAG_MD_ENTRY_PX = 270;
+    private static final int TAG_MD_ENTRY_SIZE = 271;
+    private static final int TAG_MD_UPDATE_ACTION = 279;
+    private static final int TAG_SECURITY_TRADING_STATUS = 326;
+    private static final int TAG_HALT_REASON_INT = 327;
+    private static final int TAG_TRAD_SES_STATUS = 340;
+    private static final int TAG_MD_REQ_ID = 262;
+    private static final int TAG_MD_REQ_REJ_REASON = 281;
+    private static final int TAG_TEXT = 58;
+
+    private static final char MD_ENTRY_TYPE_BID = '0';
+    private static final char MD_ENTRY_TYPE_OFFER = '1';
+    private static final char MD_ENTRY_TYPE_TRADE = '2';
+    /// FIX `MDEntryType (269) = 'f'` — `TradingSessionStatus` row used inside an
+    /// inline `35=W` snapshot to carry the instrument's current trading state
+    /// when not `CONTINUOUS`. T-0035.
+    private static final char MD_ENTRY_TYPE_TRADING_STATUS = 'f';
+
+    private static final String MSG_TYPE_SNAPSHOT_FULL_REFRESH = "W";
+    private static final String MSG_TYPE_INCREMENTAL_REFRESH = "X";
+    private static final String MSG_TYPE_SECURITY_STATUS = "f";
+    private static final String MSG_TYPE_TRADING_SESSION_STATUS = "h";
+    private static final String MSG_TYPE_MARKET_DATA_REJECT = "Y";
+
+    /// Splice offset recorded by the most recent `encodeBody*` call, per
+    /// `MdFixFormatPlugin.lastMdReqIdSpliceOffset()`. Reset to `-1` at the start
+    /// of every `encodeBody*` call; set to the post-`35=<MsgType><SOH>`
+    /// body-relative offset for message types that carry `MDReqID` (`35=X`,
+    /// `35=W`); left at `-1` for `35=h` / `35=f`. Single-threaded (matching
+    /// dispatch thread) — no volatile, no synchronization.
+    private int lastMdReqIdSpliceOffset = -1;
+
+    /// Creates the base plugin. No construction-time state beyond zero-initialized fields.
+    protected AbstractStandardMdFormatPlugin() {
+    }
+
+    @Override
+    public void start(final StartupContext ctx) {
+        // No per-startup state.
+    }
+
+    @Override
+    public void stop() {
+        // No per-shutdown state.
+    }
+
+    @Override
+    public int encodeIncrementalRefreshBody(
+            final IncrementalRefreshEvent event, final byte[] buf, final int offset) {
+        lastMdReqIdSpliceOffset = -1;
+        int pos = FixTagWriter.writeStringField(buf, offset, TAG_MSG_TYPE, MSG_TYPE_INCREMENTAL_REFRESH);
+        lastMdReqIdSpliceOffset = pos - offset;
+        if (event.rptSeq() > 0L) {
+            pos = FixTagWriter.writeLongField(buf, pos, TAG_RPT_SEQ, event.rptSeq());
+        }
+        pos = FixTagWriter.writeStringField(buf, pos, TAG_SYMBOL, event.symbol());
+
+        final BookDelta delta = event.delta();
+        final int count = delta.entryCount();
+        pos = FixTagWriter.writeIntField(buf, pos, TAG_NO_MD_ENTRIES, count);
+        for (int i = 0; i < count; i++) {
+            final char entryType = delta.side(i) == 0 ? MD_ENTRY_TYPE_BID : MD_ENTRY_TYPE_OFFER;
+            pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_UPDATE_ACTION,
+                    (char) ('0' + delta.updateAction(i)));
+            pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, entryType);
+            pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, delta.price(i));
+            pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, delta.quantity(i));
+        }
+        return pos - offset;
+    }
+
+    @Override
+    public int encodeSnapshotFullRefreshBody(
+            final SnapshotEvent event, final byte[] buf, final int offset) {
+        lastMdReqIdSpliceOffset = -1;
+        int pos = FixTagWriter.writeStringField(buf, offset, TAG_MSG_TYPE, MSG_TYPE_SNAPSHOT_FULL_REFRESH);
+        lastMdReqIdSpliceOffset = pos - offset;
+        if (event.rptSeq() > 0L) {
+            pos = FixTagWriter.writeLongField(buf, pos, TAG_RPT_SEQ, event.rptSeq());
+        }
+        pos = FixTagWriter.writeStringField(buf, pos, TAG_SYMBOL, event.symbol());
+
+        final BookChanged depth = event.depth();
+        final int bidCount = depth.bidLevelCount();
+        final int askCount = depth.askLevelCount();
+        final OptionalInt haltStatus = event.haltStatus();
+        final boolean appendTradingStatus = haltStatus.isPresent();
+        pos = FixTagWriter.writeIntField(buf, pos, TAG_NO_MD_ENTRIES,
+                bidCount + askCount + (appendTradingStatus ? 1 : 0));
+
+        for (int i = 0; i < bidCount; i++) {
+            pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, MD_ENTRY_TYPE_BID);
+            pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, depth.bidPrice(i));
+            pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, depth.bidQuantity(i));
+        }
+        for (int i = 0; i < askCount; i++) {
+            pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, MD_ENTRY_TYPE_OFFER);
+            pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, depth.askPrice(i));
+            pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, depth.askQuantity(i));
+        }
+        if (appendTradingStatus) {
+            pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE,
+                    MD_ENTRY_TYPE_TRADING_STATUS);
+            pos = FixTagWriter.writeIntField(buf, pos, TAG_SECURITY_TRADING_STATUS,
+                    haltStatus.getAsInt());
+        }
+        return pos - offset;
+    }
+
+    @Override
+    public int encodeTradePrintBody(
+            final TradePrintEvent event, final byte[] buf, final int offset) {
+        lastMdReqIdSpliceOffset = -1;
+        int pos = FixTagWriter.writeStringField(buf, offset, TAG_MSG_TYPE, MSG_TYPE_INCREMENTAL_REFRESH);
+        lastMdReqIdSpliceOffset = pos - offset;
+        if (event.rptSeq() > 0L) {
+            pos = FixTagWriter.writeLongField(buf, pos, TAG_RPT_SEQ, event.rptSeq());
+        }
+        pos = FixTagWriter.writeStringField(buf, pos, TAG_SYMBOL, event.symbol());
+        pos = FixTagWriter.writeIntField(buf, pos, TAG_NO_MD_ENTRIES, 1);
+        pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, MD_ENTRY_TYPE_TRADE);
+        pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, event.price());
+        pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, event.quantity());
+        return pos - offset;
+    }
+
+    @Override
+    public int encodeSecurityStatusBody(
+            final SecurityStatusEvent event, final byte[] buf, final int offset) {
+        lastMdReqIdSpliceOffset = -1;
+        int pos = FixTagWriter.writeStringField(buf, offset, TAG_MSG_TYPE, MSG_TYPE_SECURITY_STATUS);
+        if (event.rptSeq() > 0L) {
+            pos = FixTagWriter.writeLongField(buf, pos, TAG_RPT_SEQ, event.rptSeq());
+        }
+        pos = FixTagWriter.writeStringField(buf, pos, TAG_SYMBOL, event.symbol());
+        pos = FixTagWriter.writeIntField(buf, pos, TAG_SECURITY_TRADING_STATUS, event.tradingStatus());
+        final int haltReason = event.haltReason();
+        if (haltReason != 0) {
+            pos = FixTagWriter.writeIntField(buf, pos, TAG_HALT_REASON_INT, haltReason);
+        }
+        return pos - offset;
+    }
+
+    @Override
+    public int encodeTradingSessionStatusBody(
+            final TradingSessionStatusEvent event, final byte[] buf, final int offset) {
+        lastMdReqIdSpliceOffset = -1;
+        int pos = FixTagWriter.writeStringField(buf, offset, TAG_MSG_TYPE, MSG_TYPE_TRADING_SESSION_STATUS);
+        pos = FixTagWriter.writeCharField(buf, pos, TAG_TRAD_SES_STATUS, event.tradSesStatus());
+        return pos - offset;
+    }
+
+    @Override
+    public int lastMdReqIdSpliceOffset() {
+        return lastMdReqIdSpliceOffset;
+    }
+
+    @Override
+    public @Nullable Object parseDialectMdReqExtensions(final Session session, final MdRequestView request) {
+        return null;
+    }
+
+    @Override
+    public int encodeMdRequestReject(
+            final Session session, final MdRejectReason reason, final CharSequence mdReqId,
+            final byte[] outBuf, final int outOffset) {
+        int pos = FixTagWriter.writeStringField(outBuf, outOffset, TAG_MSG_TYPE, MSG_TYPE_MARKET_DATA_REJECT);
+        pos = FixTagWriter.writeStringField(outBuf, pos, TAG_MD_REQ_ID, mdReqId);
+        pos = FixTagWriter.writeCharField(outBuf, pos, TAG_MD_REQ_REJ_REASON,
+                MdRejectReasonValues.toFix44(reason));
+        final byte[] text = MdRejectReasonValues.textTokenBytes(reason);
+        pos = FixTagWriter.writeBytesField(outBuf, pos, TAG_TEXT, text, 0, text.length);
+        return pos - outOffset;
+    }
+}
