@@ -19,6 +19,7 @@ import com.soliscode.market.api.fixmd.spi.PluginManifest;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.fixmd.DictionaryMerger;
 import com.soliscode.market.marketdata.fixmd.FrameSlotWriterPool;
+import com.soliscode.market.marketdata.fixmd.MarketDataProfile;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 import com.soliscode.market.marketdata.fixmd.MdFixEventDispatcher;
 import com.soliscode.market.marketdata.fixmd.MdFixPluginRegistry;
@@ -171,9 +172,13 @@ public class MdFixConfiguration {
     /// @param subscriber     the subscribe-time helper
     /// @param depthCacheStore the depth cache (drained by the snapshot loop)
     /// @param marketData     market-data properties (snapshot depth sizing)
-    /// @param deliveryModel  T-0140 MarketDataProfile delivery model (selects the
-    ///                       convergence behaviour); defaults to EVENTUALLY_CONSISTENT
-    /// @param convergenceIntervalMillis convergence refresh cadence in ms (default 500)
+    /// @param deliveryModel  T-0167 delivery model (default EVENTUALLY_CONSISTENT)
+    /// @param refreshIntervalMillis periodic refresh/convergence cadence in ms (default 500)
+    /// @param conflationIntervalMillis conflation window in ms (default 0 = off)
+    /// @param latencyMillis  artificial delivery latency in ms (default 0; behaviour deferred)
+    /// @param bookDepth      per-profile snapshot depth (default 0 = use market-data.depth)
+    /// @param subscribeConsistency snapshot-at-subscribe consistency (default CONSISTENT_CAPTURE)
+    /// @param recoveryMode   gap-recovery semantics (default RESUBSCRIBE)
     /// @return the bridge
     @Bean
     public MdFixAcceptorBridge mdFixAcceptorBridge(
@@ -182,20 +187,37 @@ public class MdFixConfiguration {
             final DepthCacheStore depthCacheStore,
             final MarketDataProperties marketData,
             @Value("${market.market-data.profile.delivery-model:EVENTUALLY_CONSISTENT}")
-            final MarketDataDeliveryModel deliveryModel,
-            @Value("${market.market-data.profile.convergence-interval-millis:500}")
-            final long convergenceIntervalMillis) {
-        // T-0139: size the bridge's seq-lock-consistent initial-snapshot reader
-        // to the configured market-data depth (mirrors the SBE provider).
-        final int depth = marketData.depth() > 0 ? marketData.depth() : 10;
+            final MarketDataProfile.DeliveryModel deliveryModel,
+            @Value("${market.market-data.profile.refresh-interval-millis:500}")
+            final long refreshIntervalMillis,
+            @Value("${market.market-data.profile.conflation-interval-millis:0}")
+            final long conflationIntervalMillis,
+            @Value("${market.market-data.profile.latency-millis:0}")
+            final long latencyMillis,
+            @Value("${market.market-data.profile.book-depth:0}")
+            final int bookDepth,
+            @Value("${market.market-data.profile.subscribe-consistency:CONSISTENT_CAPTURE}")
+            final MarketDataProfile.SubscribeConsistency subscribeConsistency,
+            @Value("${market.market-data.profile.recovery-mode:RESUBSCRIBE}")
+            final MarketDataProfile.RecoveryMode recoveryMode) {
+        // T-0167: assemble the per-venue MarketDataProfile from configuration
+        // (built imperatively from @Value scalars, avoiding the nested-record
+        // binding fragility). Defaults reproduce pre-T-0167 behaviour.
+        final MarketDataProfile profile = new MarketDataProfile(
+                deliveryModel,
+                refreshIntervalMillis * 1_000_000L,
+                conflationIntervalMillis * 1_000_000L,
+                latencyMillis * 1_000_000L,
+                bookDepth,
+                subscribeConsistency,
+                recoveryMode);
+        // Size the seq-lock-consistent initial-snapshot reader from the profile
+        // book-depth, falling back to market-data.depth (mirrors the SBE provider).
+        final int depth = profile.bookDepth() > 0 ? profile.bookDepth()
+                : (marketData.depth() > 0 ? marketData.depth() : 10);
         final MdFixAcceptorBridge bridge =
                 new MdFixAcceptorBridge(dispatcher, subscriber, depthCacheStore, depth);
-        // T-0140: select the MarketDataProfile delivery model. EVENTUALLY_CONSISTENT
-        // enables the periodic convergence refresh; AUTHORITATIVE_ON_SUBSCRIBE relies
-        // on the initial snapshot + event-driven fan-out + keep-highest-seq guard.
-        bridge.configureConvergence(
-                deliveryModel == MarketDataDeliveryModel.EVENTUALLY_CONSISTENT,
-                convergenceIntervalMillis * 1_000_000L);
+        bridge.configureProfile(profile);
         return bridge;
     }
 

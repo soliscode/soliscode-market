@@ -123,21 +123,16 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     private final TradeFlyweight tradeFlyweight = new TradeFlyweight();
     private final SystemEventFlyweight systemEventFlyweight = new SystemEventFlyweight();
 
-    // T-0140 convergence refresh (eventually-consistent delivery mode).
+    // T-0140 / T-0167 — per-venue delivery profile + periodic refresh.
     /// Seq-lock-consistent current-book source the convergence pass hands to the
     /// dispatcher. Reuses `snapFlyweight` — thread-confined to the single MD
     /// dispatch thread (convergence runs there, sequentially with fan-out/drain).
     private final SnapshotEventSource convergenceSource;
-    /// When false, [#convergeSnapshots] is a no-op (the AUTHORITATIVE_ON_SUBSCRIBE
-    /// delivery mode relies on the initial snapshot + event-driven fan-out +
-    /// keep-highest-seq guard, with no periodic refresh). Volatile: set from the
-    /// config thread, read on the MD dispatch thread. Defaults to enabled
-    /// (EVENTUALLY_CONSISTENT) so the convergence guarantee holds out of the box.
-    private volatile boolean convergenceEnabled = true;
-    /// Minimum spacing between convergence passes (the profile's refresh cadence).
-    /// Read/written on the MD dispatch thread only.
-    private long convergenceIntervalNanos = DEFAULT_CONVERGENCE_INTERVAL_NANOS;
-    /// `System.nanoTime()` of the last convergence pass; MD-dispatch-thread only.
+    /// The active venue profile (T-0167). Volatile: set from the config thread,
+    /// read on the MD dispatch thread. Defaults to the pre-T-0167 behaviour.
+    private volatile MarketDataProfile profile = MarketDataProfile.defaults();
+    /// `System.nanoTime()` of the last periodic (convergence / periodic-full)
+    /// pass; MD-dispatch-thread only.
     private long lastConvergeNanos;
 
     /// Backward-compatible constructor (tests / non-config wiring): sizes the
@@ -192,37 +187,93 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         };
     }
 
-    /// T-0140: configures the convergence-refresh delivery behaviour (the
-    /// `MarketDataProfile`). When `enabled` (EVENTUALLY_CONSISTENT mode) a
-    /// periodic pass re-snapshots lagging full-refresh subscribers; when
-    /// disabled (AUTHORITATIVE_ON_SUBSCRIBE mode) delivery relies solely on the
-    /// initial snapshot + event-driven fan-out + keep-highest-seq guard.
+    /// T-0167: installs the active venue [MarketDataProfile]. All delivery
+    /// behaviour (model, periodic cadence, conflation, latency, recovery,
+    /// subscribe-consistency) derives from it. Also propagates the per-subscriber
+    /// dispatch gating to the dispatcher.
     ///
-    /// @param enabled        whether the periodic convergence pass runs
-    /// @param intervalNanos  minimum spacing between passes (refresh cadence);
-    ///                       values &lt;= 0 fall back to the 500 ms default
-    public void configureConvergence(final boolean enabled, final long intervalNanos) {
-        this.convergenceEnabled = enabled;
-        this.convergenceIntervalNanos =
-                intervalNanos > 0 ? intervalNanos : DEFAULT_CONVERGENCE_INTERVAL_NANOS;
+    /// @param newProfile the venue profile (non-null)
+    public void configureProfile(final MarketDataProfile newProfile) {
+        this.profile = Objects.requireNonNull(newProfile, "profile");
+        dispatcher.setDeliveryModel(newProfile.deliveryModel(), newProfile.conflationIntervalNanos() > 0);
+        // Deferred knobs (split to follow-up tasks) — accept the config but be
+        // explicit that the behaviour is not yet active rather than silently
+        // ignoring it.
+        if (newProfile.latencyNanos() > 0L) {
+            log.warn("MarketDataProfile latency injection is configured ({} ns) but not yet "
+                    + "active — tracked in the latency-injection follow-up; delivering with no "
+                    + "added latency.", newProfile.latencyNanos());
+        }
+        if (newProfile.recoveryMode() == MarketDataProfile.RecoveryMode.REPLAY) {
+            log.warn("MarketDataProfile recovery=REPLAY is configured but the replay sub-system "
+                    + "is not yet implemented — tracked in the replay-recovery follow-up; "
+                    + "falling back to RESUBSCRIBE semantics.");
+        }
     }
 
-    /// T-0140: runs one convergence pass if enabled and the refresh cadence has
-    /// elapsed. Invoked on the single MD dispatch thread from the driver's
-    /// post-drain hook (immediately after [#drainPendingInitialSnapshots]).
-    /// Cheap no-op when disabled, throttled, or all subscribers are converged.
+    /// T-0140 back-compatible convergence setter (retained for tests): maps the
+    /// boolean+interval onto a [MarketDataProfile] — `enabled` →
+    /// EVENTUALLY_CONSISTENT, else AUTHORITATIVE_ON_SUBSCRIBE.
     ///
-    /// @return the number of convergence snapshots offered this pass
+    /// @param enabled        whether the periodic convergence pass runs
+    /// @param intervalNanos  refresh cadence; values &lt;= 0 fall back to 500 ms
+    public void configureConvergence(final boolean enabled, final long intervalNanos) {
+        final long cadence = intervalNanos > 0 ? intervalNanos : DEFAULT_CONVERGENCE_INTERVAL_NANOS;
+        configureProfile(new MarketDataProfile(
+                enabled ? MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT
+                        : MarketDataProfile.DeliveryModel.AUTHORITATIVE_ON_SUBSCRIBE,
+                cadence, /*conflationIntervalNanos=*/ 0L, /*latencyNanos=*/ 0L, /*bookDepth=*/ 0,
+                MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
+                MarketDataProfile.RecoveryMode.RESUBSCRIBE));
+    }
+
+    /// Returns the active venue profile.
+    ///
+    /// @return the current [MarketDataProfile]
+    public MarketDataProfile profile() {
+        return profile;
+    }
+
+    /// T-0140/T-0167: runs one periodic pass (convergence re-snapshot, or a
+    /// PERIODIC_FULL / conflation full broadcast) when the active profile uses a
+    /// periodic mechanism and the cadence has elapsed. Invoked on the single MD
+    /// dispatch thread from the driver's post-drain hook. Cheap no-op otherwise.
+    ///
+    /// @return the number of snapshots offered this pass
     public int convergeSnapshots() {
-        if (!convergenceEnabled) {
+        final MarketDataProfile p = profile;
+        if (!usesPeriodicRefresh(p)) {
             return 0;
         }
+        final long interval = p.conflationIntervalNanos() > 0
+                ? p.conflationIntervalNanos()
+                : (p.refreshIntervalNanos() > 0 ? p.refreshIntervalNanos()
+                        : DEFAULT_CONVERGENCE_INTERVAL_NANOS);
         final long now = System.nanoTime();
-        if (now - lastConvergeNanos < convergenceIntervalNanos) {
+        if (now - lastConvergeNanos < interval) {
             return 0;
         }
         lastConvergeNanos = now;
+        // PERIODIC_FULL and PERIODIC_SNAPSHOT-recovery broadcast a full 35=W to
+        // every full-refresh subscriber each tick (the snapshot's RptSeq is the
+        // rejoin point); the other periodic modes re-snapshot only laggards.
+        if (p.deliveryModel() == MarketDataProfile.DeliveryModel.PERIODIC_FULL
+                || p.recoveryMode() == MarketDataProfile.RecoveryMode.PERIODIC_SNAPSHOT) {
+            return dispatcher.broadcastFullSnapshots(convergenceSource);
+        }
         return dispatcher.convergeStaleSnapshots(convergenceSource);
+    }
+
+    /// True when the profile uses any periodic snapshot mechanism: the
+    /// convergence-bearing delivery models, conflation (coalesced periodic
+    /// flush), or PERIODIC_SNAPSHOT recovery.
+    private static boolean usesPeriodicRefresh(final MarketDataProfile p) {
+        final MarketDataProfile.DeliveryModel m = p.deliveryModel();
+        return m == MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT
+                || m == MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY
+                || m == MarketDataProfile.DeliveryModel.PERIODIC_FULL
+                || p.conflationIntervalNanos() > 0
+                || p.recoveryMode() == MarketDataProfile.RecoveryMode.PERIODIC_SNAPSHOT;
     }
 
     /// T-0113: wires the snapshot-delivery thread's wake callback. The
@@ -505,14 +556,18 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
                         pending.instrumentId);
                 continue;
             }
-            // T-0139: read depth via the seq-lock-consistent provider rather than
-            // the entry directly, so the cross-thread read sees the committed
-            // (non-torn, visible) book. `entry` still supplies symbol + halt
-            // status (set at registration / changed rarely). On the rare
-            // seq-lock cap-exhaustion the provider returns null; fall back to the
-            // direct entry read so the subscriber still gets an initial snapshot.
+            // T-0139/T-0167: under CONSISTENT_CAPTURE (the default) read depth via
+            // the seq-lock-consistent provider so the cross-thread read sees the
+            // committed (non-torn, visible) book; on seq-lock cap-exhaustion fall
+            // back to the direct entry read. Under BEST_EFFORT_CONVERGE skip the
+            // seq-lock and read the entry directly (cheaper, possibly stale) —
+            // the subscriber converges via the delivery model's refresh.
+            // `entry` always supplies symbol + halt status.
             final BookChanged consistentDepth =
-                    initialSnapshotProvider.bookChangedFor(pending.instrumentId);
+                    profile.subscribeConsistency()
+                                    == MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE
+                            ? initialSnapshotProvider.bookChangedFor(pending.instrumentId)
+                            : null;
             if (consistentDepth != null) {
                 snapFlyweight.wrap(pending.instrumentId, consistentDepth, entry);
             } else {

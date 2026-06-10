@@ -1,0 +1,93 @@
+package com.soliscode.market.marketdata.fixmd;
+
+/// Per-venue market-data behaviour profile (T-0167 — the market-data
+/// simulator). Carries the full set of knobs that let the platform reproduce
+/// other venues' FIX market-data semantics. Built once at wiring time from
+/// `market.market-data.profile.*` and handed to [MdFixAcceptorBridge].
+///
+/// Every knob's default reproduces the pre-T-0167 behaviour (EVENTUALLY_CONSISTENT
+/// delivery, no conflation, no added latency, re-subscribe recovery,
+/// best-effort+converge subscribe consistency) so an unconfigured venue is
+/// unchanged.
+///
+/// This is a plain value object (not a `@ConfigurationProperties` record): it is
+/// constructed imperatively from `@Value`-bound scalars in the `@Bean` factory,
+/// sidestepping the nested-record binding fragility documented for this project.
+///
+/// @param deliveryModel        how snapshots/incrementals are delivered
+/// @param refreshIntervalNanos periodic cadence for the convergence /
+///                             periodic-full / periodic-snapshot mechanisms
+///                             (&lt;= 0 = the 500 ms default)
+/// @param conflationIntervalNanos coalescing window (0 = no conflation; per-event delivery)
+/// @param latencyNanos         artificial delivery latency (0 = none)
+/// @param bookDepth            max per-side depth published (&lt;= 0 = use the venue default)
+/// @param subscribeConsistency snapshot-at-subscribe consistency guarantee
+/// @param recoveryMode         gap-recovery semantics offered to subscribers
+public record MarketDataProfile(
+        DeliveryModel deliveryModel,
+        long refreshIntervalNanos,
+        long conflationIntervalNanos,
+        long latencyNanos,
+        int bookDepth,
+        SubscribeConsistency subscribeConsistency,
+        RecoveryMode recoveryMode) {
+
+    /// Delivery model — how a subscriber's book view is maintained.
+    public enum DeliveryModel {
+        /// Initial snapshot + event-driven fan-out + keep-highest-seq guard; no
+        /// periodic refresh. Relies on every change reaching the subscriber.
+        AUTHORITATIVE_ON_SUBSCRIBE,
+        /// As above plus a periodic convergence refresh that self-heals a missed
+        /// fan-out (the T-0140 default). Convergence invariant holds.
+        EVENTUALLY_CONSISTENT,
+        /// Snapshots only — `35=W` (initial + event-driven + convergence); the
+        /// `35=X` incremental stream is suppressed. Convergence invariant holds.
+        SNAPSHOT_ONLY,
+        /// Incremental — initial `35=W` then `35=X` deltas only; post-initial
+        /// snapshot fan-out and the periodic convergence refresh are suppressed.
+        /// Gap recovery is the subscriber's responsibility (re-subscribe).
+        INCREMENTAL_ONLY,
+        /// Periodic full-book broadcast — every subscriber receives a full `35=W`
+        /// on a fixed timer (the convergence cadence), regardless of lag; the
+        /// `35=X` incremental stream is suppressed. Convergence invariant holds.
+        PERIODIC_FULL
+    }
+
+    /// Snapshot-at-subscribe consistency guarantee.
+    public enum SubscribeConsistency {
+        /// The initial snapshot is captured via the seq-lock-consistent provider
+        /// (non-torn, committed book) — the default.
+        CONSISTENT_CAPTURE,
+        /// Best-effort initial snapshot; the subscriber converges to the true
+        /// book via the delivery model's refresh/fan-out.
+        BEST_EFFORT_CONVERGE
+    }
+
+    /// Gap-recovery semantics offered to a subscriber that detects a sequence gap.
+    public enum RecoveryMode {
+        /// The subscriber re-issues `35=V`; the venue replies with a fresh
+        /// baseline `35=W` (the default; no server-side replay).
+        RESUBSCRIBE,
+        /// The venue retains a bounded per-instrument event ring and replays the
+        /// missed range on request.
+        REPLAY,
+        /// The venue periodically broadcasts a full `35=W` tagged with
+        /// `LastMsgSeqNumProcessed (369)` so a subscriber can rejoin the
+        /// incremental stream without re-subscribing.
+        PERIODIC_SNAPSHOT
+    }
+
+    /// The default profile — reproduces pre-T-0167 behaviour exactly.
+    ///
+    /// @return the default `MarketDataProfile`
+    public static MarketDataProfile defaults() {
+        return new MarketDataProfile(
+                DeliveryModel.EVENTUALLY_CONSISTENT,
+                /*refreshIntervalNanos=*/ 500L * 1_000_000L,
+                /*conflationIntervalNanos=*/ 0L,
+                /*latencyNanos=*/ 0L,
+                /*bookDepth=*/ 0,
+                SubscribeConsistency.CONSISTENT_CAPTURE,
+                RecoveryMode.RESUBSCRIBE);
+    }
+}

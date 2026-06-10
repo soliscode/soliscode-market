@@ -253,6 +253,121 @@ final class MdFixAcceptorBridgeTest {
         assertThat(capture.messages).isEmpty();    // ...but no duplicate/stale 35=W
     }
 
+    // ------------------------------------------------------------------
+    // T-0167 — MarketDataProfile delivery models + conflation
+    // ------------------------------------------------------------------
+
+    @Test
+    void snapshotOnly_suppresses35X_butStillDelivers35W() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.configureProfile(profileWith(MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+        capture.clear();
+
+        // A delta is suppressed (no 35=X under SNAPSHOT_ONLY)...
+        depthCacheStore.get(42).applyDelta(newDelta(42, 7L));
+        bridge.onBookDelta(42, newDelta(42, 8L));
+        drainWriters();
+        assertThat(capture.messages).noneMatch(m -> m.contains("35=X"));
+
+        // ...but a full book change still delivers a 35=W.
+        bridge.onBookChanged(42, bookChangedFrom(42, depthCacheStore.get(42)));
+        drainWriters();
+        assertThat(capture.messages).anyMatch(m -> m.contains("35=W"));
+    }
+
+    @Test
+    void incrementalOnly_suppressesPostInitial35W_butDelivers35X() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.configureProfile(profileWith(MarketDataProfile.DeliveryModel.INCREMENTAL_ONLY));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots(); // initial 35=W is NOT gated
+        drainWriters();
+        assertThat(capture.messages).anyMatch(m -> m.contains("35=W"));
+        capture.clear();
+
+        // Post-initial snapshot fan-out is suppressed...
+        depthCacheStore.get(42).applyDelta(newDelta(42, 7L));
+        bridge.onBookChanged(42, bookChangedFrom(42, depthCacheStore.get(42)));
+        drainWriters();
+        assertThat(capture.messages).noneMatch(m -> m.contains("35=W"));
+
+        // ...but the 35=X delta stream flows.
+        bridge.onBookDelta(42, newDelta(42, 8L));
+        drainWriters();
+        assertThat(capture.messages).anyMatch(m -> m.contains("35=X"));
+    }
+
+    @Test
+    void periodicFull_broadcastsSnapshotEachTick_evenWithoutChange() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.configureProfile(profileWith(MarketDataProfile.DeliveryModel.PERIODIC_FULL));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+        capture.clear();
+
+        // No book change, yet the periodic pass broadcasts a full 35=W.
+        final int offered = bridge.convergeSnapshots();
+        drainWriters();
+        assertThat(offered).isEqualTo(1);
+        assertThat(capture.messages).anyMatch(m -> m.contains("35=W"));
+    }
+
+    @Test
+    void conflation_suppressesImmediateDelivery_thenFlushesCoalescedSnapshot() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.configureProfile(new MarketDataProfile(
+                MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
+                /*refreshIntervalNanos=*/ 1L, /*conflationIntervalNanos=*/ 1L, /*latencyNanos=*/ 0L,
+                /*bookDepth=*/ 0, MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
+                MarketDataProfile.RecoveryMode.RESUBSCRIBE));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+        capture.clear();
+
+        // Immediate fan-out of both 35=X and 35=W is suppressed under conflation.
+        depthCacheStore.get(42).applyDelta(newDelta(42, 7L));
+        bridge.onBookDelta(42, newDelta(42, 8L));
+        bridge.onBookChanged(42, bookChangedFrom(42, depthCacheStore.get(42)));
+        drainWriters();
+        assertThat(capture.messages).isEmpty();
+
+        // The periodic flush delivers a single coalesced 35=W reflecting the latest book.
+        bridge.convergeSnapshots();
+        drainWriters();
+        assertThat(capture.messages).anyMatch(m -> m.contains("35=W"));
+    }
+
+    @Test
+    void periodicSnapshotRecovery_broadcastsRejoinSnapshotEachTick() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.configureProfile(new MarketDataProfile(
+                MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
+                /*refreshIntervalNanos=*/ 1L, /*conflationIntervalNanos=*/ 0L, /*latencyNanos=*/ 0L,
+                /*bookDepth=*/ 0, MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
+                MarketDataProfile.RecoveryMode.PERIODIC_SNAPSHOT));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+        capture.clear();
+
+        // PERIODIC_SNAPSHOT recovery broadcasts a full 35=W each tick (the rejoin point).
+        assertThat(bridge.convergeSnapshots()).isEqualTo(1);
+        drainWriters();
+        assertThat(capture.messages).anyMatch(m -> m.contains("35=W"));
+    }
+
+    private static MarketDataProfile profileWith(final MarketDataProfile.DeliveryModel model) {
+        return new MarketDataProfile(model, /*refreshIntervalNanos=*/ 1L,
+                /*conflationIntervalNanos=*/ 0L, /*latencyNanos=*/ 0L, /*bookDepth=*/ 0,
+                MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
+                MarketDataProfile.RecoveryMode.RESUBSCRIBE);
+    }
+
     @Test
     void onSecurityStateDispatchesSecurityStatusToActiveSubscribers() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
