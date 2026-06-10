@@ -22,6 +22,7 @@ import org.junit.platform.suite.api.Suite;
         AuctionTifsStagedSystemTest.class,
         FatFingerSystemTest.class,
         MarketDataIncrementalSystemTest.class,
+        MarketDataReplaySystemTest.class,
         MarketPhasesAuctionsSystemTest.class,
         MatchingHaFailoverSystemTest.class,
         OtrRejectSystemTest.class,

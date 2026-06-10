@@ -27,6 +27,14 @@ market:
       max-delta-entries: 32
       delta-buffer-size: 0       # 0 → compute from max-delta-entries
       relay-delta-queue-capacity: 64
+    # T-0169: REPLAY recovery — the venue retains recent 35=X bodies per
+    # instrument so a client can request re-streaming of a missed [from,to]
+    # range (MarketDataReplaySystemTest). Behaviour-preserving for the other
+    # incremental tests: capture is passive and only an explicit replay request
+    # triggers a response.
+    profile:
+      recovery-mode: REPLAY
+      replay-ring-slots: 256
   firms:
     - name: "Incremental Firm Alpha"
       id: 1

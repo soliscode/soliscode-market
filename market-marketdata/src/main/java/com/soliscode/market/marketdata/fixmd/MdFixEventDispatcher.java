@@ -53,6 +53,10 @@ import com.soliscode.market.api.fixmd.spi.events.TradingSessionStatusEvent;
 /// so the writer transitions it to `ACTIVE` after the send completes.
 public final class MdFixEventDispatcher {
 
+    /// T-0169 per-slot body capacity for the REPLAY ring — `35=X` incremental
+    /// bodies are small; a body exceeding this is simply not retained.
+    private static final int REPLAY_BODY_BYTES = 2048;
+
     private final Logger log = LoggerFactory.getLogger(MdFixEventDispatcher.class);
 
     private final MdFixPluginRegistry registry;
@@ -84,6 +88,15 @@ public final class MdFixEventDispatcher {
     // T-0168 latency injection (set from the config thread; read on the MD
     // dispatch thread at offer time). 0 = no added latency (the default).
     private volatile long latencyNanos;
+
+    // T-0169 REPLAY recovery. `replayCaptureEnabled` gates retention (set from
+    // the config thread, read on the MD dispatch thread). The ring map and its
+    // rings are touched only on the MD dispatch thread (capture + replay drain),
+    // so they need no synchronization — the single-dispatch-thread invariant.
+    private volatile boolean replayCaptureEnabled;
+    private volatile int replayRingSlots = MarketDataProfile.DEFAULT_REPLAY_RING_SLOTS;
+    private final Int2ObjectHashMap<MdIncrementalReplayRing> replayRingByInstrument =
+            new Int2ObjectHashMap<>();
 
     /// Creates a dispatcher over the given plugin registry, subscription
     /// registry, and frame-slot writer pool.
@@ -165,6 +178,21 @@ public final class MdFixEventDispatcher {
         this.latencyNanos = Math.max(0L, latencyNanosArg);
     }
 
+    /// T-0169: enables/disables REPLAY-recovery capture and sets the per-instrument
+    /// ring size. When enabled, every dispatched `35=X` incremental body is
+    /// retained (keyed by `RptSeq`) so a later replay request can re-stream a
+    /// missed range; when disabled (the default for non-REPLAY venues) capture is
+    /// a no-op and no rings are allocated. Volatile write; read on the MD dispatch
+    /// thread. Changing the slot count only affects rings created afterwards.
+    ///
+    /// @param enabled  `true` to retain incrementals for replay
+    /// @param ringSlots per-instrument ring size in `RptSeq` slots; values
+    ///                  &lt;= 0 use [MarketDataProfile#DEFAULT_REPLAY_RING_SLOTS]
+    public void setReplayRecovery(final boolean enabled, final int ringSlots) {
+        this.replayRingSlots = ringSlots > 0 ? ringSlots : MarketDataProfile.DEFAULT_REPLAY_RING_SLOTS;
+        this.replayCaptureEnabled = enabled;
+    }
+
     /// Fans out a `MarketDataIncrementalRefresh` (`35=X`) event to every
     /// subscriber of the instrument whose state is not `PENDING_SNAPSHOT`.
     ///
@@ -214,8 +242,15 @@ public final class MdFixEventDispatcher {
                 // fills, and overflow handling kicks in if it stays behind.
             }
 
-            if (!encoded[pluginIdx] && !encodeIncrementalBody(pluginIdx, event)) {
-                continue;
+            if (!encoded[pluginIdx]) {
+                if (!encodeIncrementalBody(pluginIdx, event)) {
+                    continue;
+                }
+                // T-0169: retain the freshly-encoded body for REPLAY recovery
+                // (once per plugin per dispatch — guarded by the encode-once
+                // flag above). Captured before offer so a frame dropped on
+                // overflow is still replayable.
+                captureForReplay(instrumentId, pluginIdx, event.rptSeq());
             }
             offerSlot(sub, pluginIdx,
                     /*initialSnapshot=*/ false,
@@ -295,6 +330,108 @@ public final class MdFixEventDispatcher {
         }
         offerSlot(sub, pluginIdx,
                 /*initialSnapshot=*/ true,
+                FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, event.rptSeq());
+    }
+
+    /// T-0169 — REPLAY recovery: streams the retained `35=X` incrementals for the
+    /// `[fromSeq, toSeq]` range to a single subscriber, in `RptSeq` order. If any
+    /// sequence in the range is not retained (never captured, aged out of the
+    /// ring, or encoded by a different plugin than this subscriber's dialect), the
+    /// whole range falls back to a fresh `35=W` snapshot (RESUBSCRIBE semantics) —
+    /// the contiguous-or-snapshot rule keeps the subscriber gap-free.
+    ///
+    /// **Threading**: MD dispatch thread only (same invariant as the fan-out
+    /// methods); invoked from the bridge's pending-replay drain.
+    ///
+    /// @param sub            the subscriber requesting recovery
+    /// @param instrumentId   the instrument
+    /// @param fromSeq        first `RptSeq` of the requested range (inclusive)
+    /// @param toSeq          last `RptSeq` of the requested range (inclusive)
+    /// @param fallbackSource seq-lock-consistent snapshot source for the aged-out fallback
+    /// @return the number of incrementals replayed, or `-1` if the range fell back
+    ///         to a snapshot
+    public int replayRange(final SubscriberSnapshot sub, final int instrumentId,
+                           final long fromSeq, final long toSeq,
+                           final SnapshotEventSource fallbackSource) {
+        final MdIncrementalReplayRing ring = replayRingByInstrument.get(instrumentId);
+        final int pluginIdx = sub.pluginIndex();
+        boolean contiguous = ring != null
+                && fromSeq >= 1L && toSeq >= fromSeq
+                && (toSeq - fromSeq + 1L) <= ring.slotCount();
+        if (contiguous) {
+            for (long s = fromSeq; s <= toSeq; s++) {
+                final int idx = ring.indexFor(s);
+                if (idx < 0 || ring.pluginAt(idx) != pluginIdx) {
+                    contiguous = false;
+                    break;
+                }
+            }
+        }
+        if (!contiguous) {
+            // Aged-out / never-captured / dialect-mismatch → fresh snapshot.
+            final SnapshotEvent ev = fallbackSource.snapshotFor(instrumentId);
+            if (ev != null) {
+                dispatchSnapshotTo(sub, ev);
+            }
+            return -1;
+        }
+        int replayed = 0;
+        for (long s = fromSeq; s <= toSeq; s++) {
+            final int idx = ring.indexFor(s);
+            if (offerReplaySlot(sub, ring.pluginAt(idx), ring.bodyAt(idx),
+                    ring.lengthAt(idx), ring.spliceAt(idx), s)) {
+                replayed++;
+            }
+        }
+        return replayed;
+    }
+
+    /// Captures a freshly-encoded incremental body into the per-instrument REPLAY
+    /// ring (lazily created). No-op unless REPLAY capture is enabled. MD dispatch
+    /// thread only.
+    private void captureForReplay(final int instrumentId, final int pluginIdx, final long rptSeq) {
+        if (!replayCaptureEnabled) {
+            return;
+        }
+        MdIncrementalReplayRing ring = replayRingByInstrument.get(instrumentId);
+        if (ring == null) {
+            ring = new MdIncrementalReplayRing(replayRingSlots, REPLAY_BODY_BYTES);
+            replayRingByInstrument.put(instrumentId, ring);
+        }
+        ring.append(rptSeq, pluginIdx, bodyBufferByIndex[pluginIdx], 0,
+                encodedLength[pluginIdx], encodedSplice[pluginIdx]);
+    }
+
+    /// Offers a single retained `35=X` body (from the replay ring) to one
+    /// subscriber, splicing that subscriber's `MDReqID` at send time. Does not
+    /// touch `lastSnapshotSeq` (it is an incremental, not a snapshot).
+    private boolean offerReplaySlot(final SubscriberSnapshot sub, final int pluginIdx,
+                                    final byte[] body, final int length, final int spliceOffset,
+                                    final long rptSeq) {
+        final FrameSlotWriter writer = writerPool.writerFor(sub.session());
+        final FrameSlot slot = writer.slotPool().acquire();
+        if (slot == null) {
+            return false;
+        }
+        slot.populate(sub, body, 0, length, /*initialSnapshot=*/ false, pluginIdx,
+                spliceOffset, FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH, rptSeq);
+        stampLatency(slot);
+        if (writer.offer(slot)) {
+            sub.pendingFrames().incrementAndGet();
+            return true;
+        }
+        return false;
+    }
+
+    /// Delivers a single `35=W` snapshot to one (active) subscriber — the REPLAY
+    /// aged-out fallback. Encodes the body for the subscriber's plugin and offers
+    /// it via the standard slot path (which advances `lastSnapshotSeq`).
+    private void dispatchSnapshotTo(final SubscriberSnapshot sub, final SnapshotEvent event) {
+        final int pluginIdx = sub.pluginIndex();
+        if (!encodeSnapshotBody(pluginIdx, event)) {
+            return;
+        }
+        offerSlot(sub, pluginIdx, /*initialSnapshot=*/ false,
                 FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, event.rptSeq());
     }
 

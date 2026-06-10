@@ -45,6 +45,24 @@ public interface MdRequestReceiver {
                        byte[] symbolAscii, int symbolLength,
                        byte[] mdReqIdAscii, int mdReqIdLength);
 
+    /// T-0169 — REPLAY recovery request (`SubscriptionRequestType=1` carrying an
+    /// `ApplBegSeqNo (1182)` / `ApplEndSeqNo (1183)` range). The client detected a
+    /// sequence gap and asks the venue to re-stream the missed `[fromSeq,toSeq]`
+    /// incrementals. Routed to the replay engine, which streams the retained
+    /// `35=X` in `RptSeq` order or falls back to a fresh snapshot when aged out.
+    ///
+    /// @param session       the acquired Artio session
+    /// @param symbolAscii   `Symbol (55)` bytes (US-ASCII)
+    /// @param symbolLength  valid bytes in `symbolAscii`
+    /// @param mdReqIdAscii  `MDReqID (262)` bytes (US-ASCII)
+    /// @param mdReqIdLength valid bytes in `mdReqIdAscii`
+    /// @param fromSeq       `ApplBegSeqNo (1182)` — first `RptSeq` of the range
+    /// @param toSeq         `ApplEndSeqNo (1183)` — last `RptSeq` of the range
+    void onReplayRequest(Session session,
+                         byte[] symbolAscii, int symbolLength,
+                         byte[] mdReqIdAscii, int mdReqIdLength,
+                         long fromSeq, long toSeq);
+
     /// Session disconnect — drop all subscriptions for the session.
     ///
     /// @param session the disconnecting session

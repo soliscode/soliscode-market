@@ -23,6 +23,13 @@ package com.soliscode.market.marketdata.fixmd;
 /// @param bookDepth            max per-side depth published (&lt;= 0 = use the venue default)
 /// @param subscribeConsistency snapshot-at-subscribe consistency guarantee
 /// @param recoveryMode         gap-recovery semantics offered to subscribers
+/// @param replayRingSlots      per-instrument REPLAY ring size in `RptSeq` slots
+///                             (retains the most recent N incrementals; &lt;= 0 =
+///                             the [#DEFAULT_REPLAY_RING_SLOTS] default). Only
+///                             consulted when `recoveryMode == REPLAY`.
+/// @param replayRequestCarrier the FIX message a client uses to request a REPLAY
+///                             range (see [ReplayRequestCarrier]); `AUTO`
+///                             (the default) resolves by the session's FIX version
 public record MarketDataProfile(
         DeliveryModel deliveryModel,
         long refreshIntervalNanos,
@@ -30,7 +37,50 @@ public record MarketDataProfile(
         long latencyNanos,
         int bookDepth,
         SubscribeConsistency subscribeConsistency,
-        RecoveryMode recoveryMode) {
+        RecoveryMode recoveryMode,
+        int replayRingSlots,
+        ReplayRequestCarrier replayRequestCarrier) {
+
+    /// The FIX message that carries a `RecoveryMode.REPLAY` range request
+    /// (`ApplBegSeqNo (1182)` / `ApplEndSeqNo (1183)`). Configurable per venue;
+    /// the `AUTO` default resolves from the bound session's negotiated FIX
+    /// version, matching how real venues expose application-level replay.
+    public enum ReplayRequestCarrier {
+        /// Resolve by FIX version: `<= FIX.4.4` (and FIX.4.x) → [#MARKET_DATA_REQUEST]
+        /// (the range fields ride on `35=V`); `FIXT.1.1` / FIX 5.0+ →
+        /// [#APPLICATION_MESSAGE_REQUEST] (`35=BW`). The default.
+        AUTO,
+        /// The range rides on the existing `MarketDataRequest (35=V,
+        /// SubscriptionRequestType=1)` carrying `1182`/`1183`. The pre-5.0
+        /// carrier; the only one wired end-to-end today (T-0169).
+        MARKET_DATA_REQUEST,
+        /// The FIX 5.0 `ApplicationMessageRequest (35=BW)` carrier (with an
+        /// `ApplicationMessageReport (35=BX)` close). Recognised but not yet wired
+        /// end-to-end — deferred to the FIX 5.0 / FIXT.1.1 session work (T-0034),
+        /// which adds the 5.0 codecs this carrier needs.
+        APPLICATION_MESSAGE_REQUEST;
+
+        /// Resolves this carrier setting against an inbound session's
+        /// `BeginString (8)`. A concrete (non-`AUTO`) value is returned as-is;
+        /// `AUTO` maps `FIXT.1.1` → [#APPLICATION_MESSAGE_REQUEST] and every other
+        /// (FIX 4.x) begin-string → [#MARKET_DATA_REQUEST].
+        ///
+        /// @param beginString the session's `BeginString` (e.g. `FIX.4.4`, `FIXT.1.1`)
+        /// @return the effective carrier for that version
+        public ReplayRequestCarrier resolve(final String beginString) {
+            if (this != AUTO) {
+                return this;
+            }
+            return beginString != null && beginString.startsWith("FIXT")
+                    ? APPLICATION_MESSAGE_REQUEST
+                    : MARKET_DATA_REQUEST;
+        }
+    }
+
+    /// Default per-instrument REPLAY ring size (number of `RptSeq` slots) used
+    /// when [#replayRingSlots] is non-positive. Retains the most recent 1024
+    /// incrementals per instrument.
+    public static final int DEFAULT_REPLAY_RING_SLOTS = 1024;
 
     /// Delivery model — how a subscriber's book view is maintained.
     public enum DeliveryModel {
@@ -88,6 +138,16 @@ public record MarketDataProfile(
                 /*latencyNanos=*/ 0L,
                 /*bookDepth=*/ 0,
                 SubscribeConsistency.CONSISTENT_CAPTURE,
-                RecoveryMode.RESUBSCRIBE);
+                RecoveryMode.RESUBSCRIBE,
+                /*replayRingSlots=*/ 0,
+                ReplayRequestCarrier.AUTO);
+    }
+
+    /// Returns the effective REPLAY ring slot count — the configured
+    /// [#replayRingSlots] when positive, else [#DEFAULT_REPLAY_RING_SLOTS].
+    ///
+    /// @return the effective ring slot count
+    public int effectiveReplayRingSlots() {
+        return replayRingSlots > 0 ? replayRingSlots : DEFAULT_REPLAY_RING_SLOTS;
     }
 }
