@@ -136,6 +136,12 @@
             <groupId>uk.co.real-logic</groupId>
             <artifactId>artio-session-codecs</artifactId>
         </dependency>
+        <!-- T-0034: FIXT.1.1 session dictionary + codecs for FIXT.1.1 logon
+             acceptance (ADR-034). -->
+        <dependency>
+            <groupId>uk.co.real-logic</groupId>
+            <artifactId>artio-session-fixt-codecs</artifactId>
+        </dependency>
         <dependency>
             <groupId>uk.co.real-logic</groupId>
             <artifactId>artio-system-tests</artifactId>

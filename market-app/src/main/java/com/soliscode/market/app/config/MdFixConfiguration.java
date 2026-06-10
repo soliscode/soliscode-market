@@ -118,7 +118,14 @@ public class MdFixConfiguration {
             final AdminEventWriterThread writer,
             final MdFixProperties properties) {
 
-        final List<MdFixFormatPlugin> plugins = discoverPlugins();
+        // T-0034: boot-time format enablement (ADR-034). Every format on the
+        // classpath is discovered, but only enabled ones are activated, so a venue
+        // can run FIX 4.4 only, FIX 5.0 SP2 only, or both. A format is enabled
+        // unless its per-plugin config sets `enabled=false`
+        // (`market.md-fix.plugins.<formatId>.config.enabled`).
+        final List<MdFixFormatPlugin> plugins = discoverPlugins().stream()
+                .filter(p -> isFormatEnabled(p.manifest().formatId(), properties))
+                .toList();
         final Map<String, Map<String, String>> pluginConfig = new HashMap<>();
         properties.plugins().forEach((id, entry) -> pluginConfig.put(id, entry.config()));
 
@@ -333,6 +340,22 @@ public class MdFixConfiguration {
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException(
                         "registry reports '" + formatId + "' loaded but no manifest available"));
+    }
+
+    /// T-0034: a discovered MD format is enabled unless its per-plugin config
+    /// explicitly sets `enabled=false`. Default (no config entry / no `enabled`
+    /// key) is enabled, preserving pre-T-0034 behaviour for FIX 4.4.
+    ///
+    /// @param formatId   the plugin's `formatId`
+    /// @param properties the FIX MD properties tree
+    /// @return `true` if the format should be activated
+    private static boolean isFormatEnabled(final String formatId, final MdFixProperties properties) {
+        final MdFixProperties.PluginEntry entry = properties.plugins().get(formatId);
+        if (entry == null) {
+            return true;
+        }
+        final String enabled = entry.config().get("enabled");
+        return enabled == null || !"false".equalsIgnoreCase(enabled.trim());
     }
 
     private static List<MdFixFormatPlugin> discoverPlugins() {

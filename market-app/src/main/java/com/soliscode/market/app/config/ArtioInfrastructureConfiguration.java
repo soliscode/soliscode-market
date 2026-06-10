@@ -172,6 +172,13 @@ public class ArtioInfrastructureConfiguration {
                 // `No FIX Dictionary specified` failure during context
                 // refresh.
                 .lookupDefaultAcceptorfixDictionary(true)
+                // T-0034 / ADR-034: also register the FIXT.1.1 session dictionary
+                // so the engine accepts a `BeginString=FIXT.1.1` Logon alongside
+                // the default FIX.4.4 one. `overrideAcceptorFixDictionary` keys the
+                // dictionary by its BeginString, so this is additive — FIX.4.4
+                // sessions are unaffected; FIXT.1.1 sessions decode against the FIXT
+                // session codecs (Logon carries DefaultApplVerID 1137).
+                .overrideAcceptorFixDictionary(uk.co.real_logic.artio.fixt.FixDictionaryImpl.class)
                 // T-0126 tuning tip 3: skip per-message validation. The
                 // MD path doesn't need session-level header validation
                 // (we run with our own ingress guards); switching to
