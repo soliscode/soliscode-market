@@ -323,7 +323,8 @@ final class MdFixAcceptorBridgeTest {
                 MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
                 /*refreshIntervalNanos=*/ 1L, /*conflationIntervalNanos=*/ 1L, /*latencyNanos=*/ 0L,
                 /*bookDepth=*/ 0, MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
-                MarketDataProfile.RecoveryMode.RESUBSCRIBE));
+                MarketDataProfile.RecoveryMode.RESUBSCRIBE,
+                /*replayRingSlots=*/ 0, MarketDataProfile.ReplayRequestCarrier.AUTO));
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
         bridge.drainPendingInitialSnapshots();
         drainWriters();
@@ -349,7 +350,8 @@ final class MdFixAcceptorBridgeTest {
                 MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
                 /*refreshIntervalNanos=*/ 1L, /*conflationIntervalNanos=*/ 0L, /*latencyNanos=*/ 0L,
                 /*bookDepth=*/ 0, MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
-                MarketDataProfile.RecoveryMode.PERIODIC_SNAPSHOT));
+                MarketDataProfile.RecoveryMode.PERIODIC_SNAPSHOT,
+                /*replayRingSlots=*/ 0, MarketDataProfile.ReplayRequestCarrier.AUTO));
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
         bridge.drainPendingInitialSnapshots();
         drainWriters();
@@ -373,7 +375,8 @@ final class MdFixAcceptorBridgeTest {
                 MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
                 /*refreshIntervalNanos=*/ 1L, /*conflationIntervalNanos=*/ 0L, latencyNanos,
                 /*bookDepth=*/ 0, MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
-                MarketDataProfile.RecoveryMode.RESUBSCRIBE));
+                MarketDataProfile.RecoveryMode.RESUBSCRIBE,
+                /*replayRingSlots=*/ 0, MarketDataProfile.ReplayRequestCarrier.AUTO));
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
 
         final long t0 = System.nanoTime();
@@ -411,7 +414,104 @@ final class MdFixAcceptorBridgeTest {
         return new MarketDataProfile(model, /*refreshIntervalNanos=*/ 1L,
                 /*conflationIntervalNanos=*/ 0L, /*latencyNanos=*/ 0L, /*bookDepth=*/ 0,
                 MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
-                MarketDataProfile.RecoveryMode.RESUBSCRIBE);
+                MarketDataProfile.RecoveryMode.RESUBSCRIBE,
+                /*replayRingSlots=*/ 0, MarketDataProfile.ReplayRequestCarrier.AUTO);
+    }
+
+    // ------------------------------------------------------------------
+    // T-0169 — REPLAY recovery (event ring + range replay + aged-out fallback)
+    // ------------------------------------------------------------------
+
+    private MarketDataProfile replayProfile(final int ringSlots) {
+        return new MarketDataProfile(
+                MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
+                /*refreshIntervalNanos=*/ 1L, /*conflationIntervalNanos=*/ 0L, /*latencyNanos=*/ 0L,
+                /*bookDepth=*/ 0, MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
+                MarketDataProfile.RecoveryMode.REPLAY, ringSlots,
+                MarketDataProfile.ReplayRequestCarrier.AUTO);
+    }
+
+    /// Dispatches an incremental for `rptSeq` and drains it to the wire so the
+    /// replay ring captures the encoded 35=X body.
+    private void publishIncremental(final long rptSeq) {
+        bridge.onBookDelta(42, newDelta(42, rptSeq));
+        drainWriters();
+    }
+
+    @Test
+    void replay_reStreamsRetainedRange_inRptSeqOrder() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.configureProfile(replayProfile(/*ringSlots=*/ 64));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID, /*incremental=*/ true);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+
+        // Publish a contiguous incremental stream (RptSeq 5..8); the ring retains each.
+        publishIncremental(5L);
+        publishIncremental(6L);
+        publishIncremental(7L);
+        publishIncremental(8L);
+        capture.clear();
+
+        // Request replay of [6, 8] — the venue re-streams the retained 35=X in order.
+        assertThat(bridge.onReplayRequestArtio(artioSession, 42, 6L, 8L)).isTrue();
+        assertThat(bridge.drainPendingReplayRequests()).isEqualTo(1);
+        drainWriters();
+
+        final List<String> replayed = capture.messages.stream()
+                .filter(m -> m.contains("35=X")).toList();
+        assertThat(replayed).hasSize(3);
+        assertThat(replayed).allMatch(m -> m.contains("35=X"));
+        // RptSeq (tag 83) appears in order 6, 7, 8 — no gaps, no reorder.
+        assertThat(replayed.get(0)).contains("83=6");
+        assertThat(replayed.get(1)).contains("83=7");
+        assertThat(replayed.get(2)).contains("83=8");
+        // Replayed frames carry the subscriber's MDReqID (spliced at send time).
+        assertThat(replayed).allMatch(m -> m.contains("262=MD-A"));
+    }
+
+    @Test
+    void replay_agedOutRange_fallsBackToSnapshot() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        // Tiny ring (4 slots): early sequences are overwritten by later wraps.
+        bridge.configureProfile(replayProfile(/*ringSlots=*/ 4));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID, /*incremental=*/ true);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+
+        // Publish well past the ring capacity so RptSeq 1..2 age out.
+        for (long s = 1L; s <= 10L; s++) {
+            publishIncremental(s);
+        }
+        capture.clear();
+
+        // Request an aged-out range → fresh 35=W snapshot fallback, no 35=X.
+        assertThat(bridge.onReplayRequestArtio(artioSession, 42, 1L, 2L)).isTrue();
+        assertThat(bridge.drainPendingReplayRequests()).isEqualTo(1);
+        drainWriters();
+
+        assertThat(capture.messages).anyMatch(m -> m.contains("35=W"));
+        assertThat(capture.messages).noneMatch(m -> m.contains("35=X"));
+    }
+
+    @Test
+    void replay_requestWithNoSubscription_isRejected() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.configureProfile(replayProfile(/*ringSlots=*/ 64));
+        // No subscribe for this session/instrument.
+        assertThat(bridge.onReplayRequestArtio(artioSession, 42, 1L, 3L)).isFalse();
+        assertThat(bridge.pendingReplayRequestCount()).isZero();
+    }
+
+    @Test
+    void replay_malformedRange_isRejected() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.configureProfile(replayProfile(/*ringSlots=*/ 64));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID, /*incremental=*/ true);
+        // toSeq < fromSeq and fromSeq < 1 are both rejected before queueing.
+        assertThat(bridge.onReplayRequestArtio(artioSession, 42, 8L, 5L)).isFalse();
+        assertThat(bridge.onReplayRequestArtio(artioSession, 42, 0L, 5L)).isFalse();
+        assertThat(bridge.pendingReplayRequestCount()).isZero();
     }
 
     @Test

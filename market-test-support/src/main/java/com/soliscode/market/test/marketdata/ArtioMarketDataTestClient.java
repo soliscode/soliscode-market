@@ -343,8 +343,32 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         }
     }
 
+    /// T-0169 — sends a REPLAY recovery request: a `MarketDataRequest (35=V,
+    /// SubscriptionRequestType=1)` carrying `ApplBegSeqNo (1182)` /
+    /// `ApplEndSeqNo (1183)` for the missed `[fromSeq, toSeq]` range. The venue
+    /// re-streams the retained `35=X` for that range (in `RptSeq` order) to the
+    /// session's existing subscription, or sends a fresh `35=W` if aged out.
+    ///
+    /// @param symbol  the instrument symbol whose subscription to recover
+    /// @param fromSeq first `RptSeq` of the missed range (inclusive)
+    /// @param toSeq   last `RptSeq` of the missed range (inclusive)
+    public void requestReplay(final String symbol, final long fromSeq, final long toSeq) {
+        synchronized (this) {
+            String reqId = "MDREQ-REPLAY-" + (++reqIdCounter);
+            sendMarketDataRequest(reqId, symbol, '1' /* SNAPSHOT_UPDATES */,
+                    1 /* INCREMENTAL_REFRESH */, fromSeq, toSeq);
+        }
+    }
+
     private void sendMarketDataRequest(final String reqId, final String symbol,
                                         final char subType, final int updateType) {
+        sendMarketDataRequest(reqId, symbol, subType, updateType,
+                /*fromSeq=*/ 0L, /*toSeq=*/ 0L);
+    }
+
+    private void sendMarketDataRequest(final String reqId, final String symbol,
+                                        final char subType, final int updateType,
+                                        final long fromSeq, final long toSeq) {
         Session s = sessionOrThrow();
         MarketDataRequestEncoder enc = new MarketDataRequestEncoder();
         enc.mDReqID(reqId);
@@ -352,6 +376,12 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         enc.marketDepth(5);
         if (updateType >= 0) {
             enc.mDUpdateType(updateType);
+        }
+        // T-0169 REPLAY range (FIX 5.0 application-sequencing fields back-ported
+        // into the 4.4 dictionary); only set when a positive range is supplied.
+        if (fromSeq > 0L && toSeq >= fromSeq) {
+            enc.applBegSeqNo((int) fromSeq);
+            enc.applEndSeqNo((int) toSeq);
         }
 
         // NoMDEntryTypes — bid + ask. `.next()` returns the encoder for the

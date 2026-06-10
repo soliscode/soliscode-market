@@ -178,6 +178,26 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
     }
 
     @Override
+    public void onReplayRequest(final Session session,
+                                final byte[] symbolAscii, final int symbolLength,
+                                final byte[] mdReqIdAscii, final int mdReqIdLength,
+                                final long fromSeq, final long toSeq) {
+        Objects.requireNonNull(session, "session");
+        final String symbol = new String(symbolAscii, 0, symbolLength, StandardCharsets.US_ASCII);
+        final int instrumentId = symbolToInstrument.getOrDefault(symbol, -1);
+        if (instrumentId < 0) {
+            LOG.info("MD replay rejected (unknown/unsubscribed symbol): session={} symbol={}",
+                    session.id(), symbol);
+            sendRequestReject(session, copyOf(mdReqIdAscii, mdReqIdLength),
+                    Character.toString(REJ_UNKNOWN_SYMBOL), "Unknown symbol: " + symbol);
+            return;
+        }
+        final boolean queued = bridge.onReplayRequestArtio(session, instrumentId, fromSeq, toSeq);
+        LOG.info("MD replay request: session={} symbol={} range=[{}, {}] queued={}",
+                session.id(), symbol, fromSeq, toSeq, queued);
+    }
+
+    @Override
     public void onSessionDisconnect(final Session session) {
         Objects.requireNonNull(session, "session");
         bridge.onSessionDisconnectArtio(session);

@@ -179,6 +179,8 @@ public class MdFixConfiguration {
     /// @param bookDepth      per-profile snapshot depth (default 0 = use market-data.depth)
     /// @param subscribeConsistency snapshot-at-subscribe consistency (default CONSISTENT_CAPTURE)
     /// @param recoveryMode   gap-recovery semantics (default RESUBSCRIBE)
+    /// @param replayRingSlots per-instrument REPLAY ring size in RptSeq slots (default 0 = 1024; T-0169)
+    /// @param replayRequestCarrier REPLAY request carrier (default AUTO = by FIX version; T-0169)
     /// @return the bridge
     @Bean
     public MdFixAcceptorBridge mdFixAcceptorBridge(
@@ -199,8 +201,12 @@ public class MdFixConfiguration {
             @Value("${market.market-data.profile.subscribe-consistency:CONSISTENT_CAPTURE}")
             final MarketDataProfile.SubscribeConsistency subscribeConsistency,
             @Value("${market.market-data.profile.recovery-mode:RESUBSCRIBE}")
-            final MarketDataProfile.RecoveryMode recoveryMode) {
-        // T-0167: assemble the per-venue MarketDataProfile from configuration
+            final MarketDataProfile.RecoveryMode recoveryMode,
+            @Value("${market.market-data.profile.replay-ring-slots:0}")
+            final int replayRingSlots,
+            @Value("${market.market-data.profile.replay-request-carrier:AUTO}")
+            final MarketDataProfile.ReplayRequestCarrier replayRequestCarrier) {
+        // T-0167/T-0169: assemble the per-venue MarketDataProfile from configuration
         // (built imperatively from @Value scalars, avoiding the nested-record
         // binding fragility). Defaults reproduce pre-T-0167 behaviour.
         final MarketDataProfile profile = new MarketDataProfile(
@@ -210,7 +216,9 @@ public class MdFixConfiguration {
                 latencyMillis * 1_000_000L,
                 bookDepth,
                 subscribeConsistency,
-                recoveryMode);
+                recoveryMode,
+                replayRingSlots,
+                replayRequestCarrier);
         // Size the seq-lock-consistent initial-snapshot reader from the profile
         // book-depth, falling back to market-data.depth (mirrors the SBE provider).
         final int depth = profile.bookDepth() > 0 ? profile.bookDepth()

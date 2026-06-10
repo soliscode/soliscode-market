@@ -89,6 +89,15 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     private final ConcurrentLinkedQueue<PendingInitialSnapshot> pendingInitialSnapshots =
             new ConcurrentLinkedQueue<>();
 
+    /// T-0169 — synthetic REPLAY-request queue. The FixLibrary poll thread
+    /// enqueues a `[fromSeq,toSeq]` range request after decoding a client
+    /// gap-recovery request (35=V carrying `ApplBegSeqNo`/`ApplEndSeqNo`); the MD
+    /// dispatch thread drains it in [#drainPendingReplayRequests], where the
+    /// replay ring lives. Mirrors the [#pendingInitialSnapshots] hand-off so the
+    /// single-dispatch-thread invariant holds.
+    private final ConcurrentLinkedQueue<PendingReplayRequest> pendingReplayRequests =
+            new ConcurrentLinkedQueue<>();
+
     /// `(artio-session-key, instrumentId)` → registered subscription. Needed
     /// for the unsubscribe path: the Artio handler receives a `35=V` with
     /// `SubscriptionRequestType=2` carrying just the symbol, but the F-038
@@ -200,13 +209,22 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         // frame's not-before deadline and the writer holds the SPSC head until
         // it is due. 0 (the default) means no added latency.
         dispatcher.setLatencyNanos(newProfile.latencyNanos());
-        // Deferred knob (split to a follow-up task) — accept the config but be
-        // explicit that the behaviour is not yet active rather than silently
-        // ignoring it.
-        if (newProfile.recoveryMode() == MarketDataProfile.RecoveryMode.REPLAY) {
-            log.warn("MarketDataProfile recovery=REPLAY is configured but the replay sub-system "
-                    + "is not yet implemented — tracked in the replay-recovery follow-up; "
-                    + "falling back to RESUBSCRIBE semantics.");
+        // T-0169: REPLAY recovery is live — when configured, the dispatcher
+        // retains recent 35=X bodies per instrument so a client gap-recovery
+        // request can re-stream a missed [fromSeq,toSeq] range (aged-out ranges
+        // fall back to a fresh 35=W). Capture is off for the other recovery
+        // modes, so non-REPLAY venues pay nothing.
+        final boolean replay = newProfile.recoveryMode() == MarketDataProfile.RecoveryMode.REPLAY;
+        dispatcher.setReplayRecovery(replay, newProfile.effectiveReplayRingSlots());
+        if (replay) {
+            // The request carrier is resolved per-session from the bound dialect's
+            // FIX version (AUTO → 35=V for FIX 4.x, 35=BW for FIXT.1.1/5.0). Only
+            // the 35=V carrier is wired end-to-end today; a FIXT.1.1 session that
+            // resolves to 35=BW is handled by the inbound recognition path, which
+            // logs the T-0034 deferral.
+            log.info("MarketDataProfile recovery=REPLAY active: ringSlots={} requestCarrier={} "
+                    + "(35=BW carrier deferred to FIX 5.0 / FIXT.1.1 support, T-0034)",
+                    newProfile.effectiveReplayRingSlots(), newProfile.replayRequestCarrier());
         }
     }
 
@@ -223,7 +241,9 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
                         : MarketDataProfile.DeliveryModel.AUTHORITATIVE_ON_SUBSCRIBE,
                 cadence, /*conflationIntervalNanos=*/ 0L, /*latencyNanos=*/ 0L, /*bookDepth=*/ 0,
                 MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
-                MarketDataProfile.RecoveryMode.RESUBSCRIBE));
+                MarketDataProfile.RecoveryMode.RESUBSCRIBE,
+                /*replayRingSlots=*/ 0,
+                MarketDataProfile.ReplayRequestCarrier.AUTO));
     }
 
     /// Returns the active venue profile.
@@ -338,6 +358,45 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
             final int instrumentId,
             final byte[] mdReqIdAscii) {
         return onSubscribeArtio(artioSession, instrumentId, mdReqIdAscii, /*incremental=*/ false);
+    }
+
+    /// T-0169 — Artio-side REPLAY recovery request. The carrier-agnostic entry
+    /// point: the inbound layer (or, in future, an out-of-band TCP replay service)
+    /// decodes the `[fromSeq,toSeq]` range and calls this. Looks up the session's
+    /// existing subscription for the instrument and enqueues a synthetic replay
+    /// request drained on the MD dispatch thread (where the replay ring lives);
+    /// the wake callback unparks the drain.
+    ///
+    /// No-op (returns `false`) if the session has no active subscription for the
+    /// instrument, or the range is malformed (`fromSeq < 1` or `toSeq < fromSeq`).
+    ///
+    /// @param artioSession the Artio session that issued the request
+    /// @param instrumentId the instrument to recover
+    /// @param fromSeq      first `RptSeq` of the requested range (inclusive)
+    /// @param toSeq        last `RptSeq` of the requested range (inclusive)
+    /// @return `true` if a replay was queued; `false` if there was no matching
+    ///         subscription or the range was malformed
+    public boolean onReplayRequestArtio(
+            final uk.co.real_logic.artio.session.Session artioSession,
+            final int instrumentId,
+            final long fromSeq,
+            final long toSeq) {
+        Objects.requireNonNull(artioSession, "artioSession");
+        if (fromSeq < 1L || toSeq < fromSeq) {
+            log.debug("Discarding REPLAY request with bad range: session={} instrument={} [{}, {}]",
+                    artioSession.id(), instrumentId, fromSeq, toSeq);
+            return false;
+        }
+        final SubscriberSnapshot snap =
+                subscriptions.get(artioSubscriptionKey(artioSession, instrumentId));
+        if (snap == null) {
+            log.debug("Discarding REPLAY request with no active subscription: session={} instrument={}",
+                    artioSession.id(), instrumentId);
+            return false;
+        }
+        pendingReplayRequests.offer(new PendingReplayRequest(instrumentId, snap, fromSeq, toSeq));
+        pendingSnapshotWakeup.run();
+        return true;
     }
 
     /// T-0121 Artio-side unsubscribe. No-op if the subscription doesn't exist.
@@ -578,11 +637,36 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         return n;
     }
 
+    /// T-0169 — drains the synthetic REPLAY-request queue, streaming each
+    /// requested `[fromSeq,toSeq]` range to its subscriber via the dispatcher's
+    /// replay engine (retained `35=X` in `RptSeq` order, or a fresh `35=W`
+    /// snapshot fallback when any of the range has aged out). Called on the MD
+    /// dispatch thread alongside [#drainPendingInitialSnapshots] / [#convergeSnapshots].
+    ///
+    /// @return the number of replay requests processed this call
+    public int drainPendingReplayRequests() {
+        int n = 0;
+        PendingReplayRequest pending;
+        while ((pending = pendingReplayRequests.poll()) != null) {
+            dispatcher.replayRange(pending.subscription, pending.instrumentId,
+                    pending.fromSeq, pending.toSeq, convergenceSource);
+            n++;
+        }
+        return n;
+    }
+
     /// Test-only inspection: returns the depth of the synthetic-event queue.
     ///
     /// @return the number of pending initial snapshots awaiting delivery
     public int pendingInitialSnapshotCount() {
         return pendingInitialSnapshots.size();
+    }
+
+    /// Test-only inspection: returns the depth of the pending REPLAY-request queue.
+    ///
+    /// @return the number of pending replay requests awaiting drain
+    public int pendingReplayRequestCount() {
+        return pendingReplayRequests.size();
     }
 
     /// Test-only inspection: returns the currently registered subscription
@@ -636,6 +720,9 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     // ------------------------------------------------------------------
 
     private record PendingInitialSnapshot(int instrumentId, SubscriberSnapshot subscription) { }
+
+    private record PendingReplayRequest(int instrumentId, SubscriberSnapshot subscription,
+                                        long fromSeq, long toSeq) { }
 
     private static final class IncrementalRefreshFlyweight implements IncrementalRefreshEvent {
         private int instrumentId;

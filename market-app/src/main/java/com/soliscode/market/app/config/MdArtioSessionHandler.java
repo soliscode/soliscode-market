@@ -92,10 +92,22 @@ public final class MdArtioSessionHandler implements SessionHandler {
         }
         final byte subType = acceptor.subscriptionRequestType();
         if (subType == (byte) '1') {
-            receiver.onSubscribe(session,
-                    acceptor.symbolBuffer(), acceptor.symbolLength(),
-                    acceptor.mdReqIdBuffer(), acceptor.mdReqIdLength(),
-                    acceptor.isIncremental(), acceptor.noRelatedSym());
+            // T-0169: a SubscriptionRequestType=1 carrying an
+            // ApplBegSeqNo(1182)/ApplEndSeqNo(1183) range is a REPLAY recovery
+            // request (not a fresh subscribe) — the FIX 4.x carrier. (The
+            // FIXT.1.1 / FIX 5.0 35=BW carrier is recognised once 5.0 codecs
+            // land under T-0034; it would surface here as a distinct messageType.)
+            if (acceptor.hasReplayRange()) {
+                receiver.onReplayRequest(session,
+                        acceptor.symbolBuffer(), acceptor.symbolLength(),
+                        acceptor.mdReqIdBuffer(), acceptor.mdReqIdLength(),
+                        acceptor.applBegSeqNo(), acceptor.applEndSeqNo());
+            } else {
+                receiver.onSubscribe(session,
+                        acceptor.symbolBuffer(), acceptor.symbolLength(),
+                        acceptor.mdReqIdBuffer(), acceptor.mdReqIdLength(),
+                        acceptor.isIncremental(), acceptor.noRelatedSym());
+            }
         } else if (subType == (byte) '2') {
             receiver.onUnsubscribe(session,
                     acceptor.symbolBuffer(), acceptor.symbolLength(),
@@ -147,6 +159,10 @@ public final class MdArtioSessionHandler implements SessionHandler {
         private static final int TAG_MD_REQ_ID = 262;
         private static final int TAG_SUBSCRIPTION_REQUEST_TYPE = 263;
         private static final int TAG_MD_UPDATE_TYPE = 265;
+        // T-0169 REPLAY range fields (FIX 5.0 application-sequencing tags
+        // back-ported into the 4.4 dictionary).
+        private static final int TAG_APPL_BEG_SEQ_NO = 1182;
+        private static final int TAG_APPL_END_SEQ_NO = 1183;
 
         private final byte[] symbolBuffer = new byte[FIELD_BUFFER_SIZE];
         private final byte[] mdReqIdBuffer = new byte[FIELD_BUFFER_SIZE];
@@ -155,6 +171,8 @@ public final class MdArtioSessionHandler implements SessionHandler {
         private byte subscriptionRequestType;
         private boolean incremental;
         private int noRelatedSym;
+        private long applBegSeqNo;
+        private long applEndSeqNo;
 
         MdRequestOtfAcceptor() { }
 
@@ -166,6 +184,8 @@ public final class MdArtioSessionHandler implements SessionHandler {
             subscriptionRequestType = 0;
             incremental = false;
             noRelatedSym = 0;
+            applBegSeqNo = 0L;
+            applEndSeqNo = 0L;
         }
 
         byte[] symbolBuffer() { return symbolBuffer; }
@@ -175,6 +195,14 @@ public final class MdArtioSessionHandler implements SessionHandler {
         byte subscriptionRequestType() { return subscriptionRequestType; }
         boolean isIncremental() { return incremental; }
         int noRelatedSym() { return noRelatedSym; }
+        long applBegSeqNo() { return applBegSeqNo; }
+        long applEndSeqNo() { return applEndSeqNo; }
+
+        /// True when both REPLAY range fields are present and form a valid
+        /// range (`ApplBegSeqNo >= 1` and `ApplEndSeqNo >= ApplBegSeqNo`).
+        boolean hasReplayRange() {
+            return applBegSeqNo >= 1L && applEndSeqNo >= applBegSeqNo;
+        }
 
         @Override
         public MessageControl onNext() {
@@ -215,6 +243,16 @@ public final class MdArtioSessionHandler implements SessionHandler {
                         noRelatedSym = parseAsciiInt(buffer, offset, length);
                     }
                 }
+                case TAG_APPL_BEG_SEQ_NO -> {
+                    if (length > 0) {
+                        applBegSeqNo = parseAsciiLong(buffer, offset, length);
+                    }
+                }
+                case TAG_APPL_END_SEQ_NO -> {
+                    if (length > 0) {
+                        applEndSeqNo = parseAsciiLong(buffer, offset, length);
+                    }
+                }
                 default -> {
                     // Unknown / non-relevant tag — ignored. Plugin-dialect
                     // tags (10000+) flow through to the plugin SPI's
@@ -253,6 +291,18 @@ public final class MdArtioSessionHandler implements SessionHandler {
                     return result;
                 }
                 result = result * 10 + (b - (byte) '0');
+            }
+            return result;
+        }
+
+        private static long parseAsciiLong(final AsciiBuffer buf, final int offset, final int length) {
+            long result = 0L;
+            for (int i = 0; i < length; i++) {
+                final byte b = buf.getByte(offset + i);
+                if (b < (byte) '0' || b > (byte) '9') {
+                    return result;
+                }
+                result = result * 10L + (b - (byte) '0');
             }
             return result;
         }

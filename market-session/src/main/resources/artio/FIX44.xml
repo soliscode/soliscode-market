@@ -767,6 +767,12 @@
     </group>
     <field name="ApplQueueAction" required="N"/>
     <field name="ApplQueueMax" required="N"/>
+    <!-- T-0169 REPLAY recovery range (FIX 5.0 application-sequencing fields,
+         back-ported). When both are present on a SubscriptionRequestType=1
+         request the venue treats it as a replay of [ApplBegSeqNo, ApplEndSeqNo]
+         rather than a fresh subscribe. -->
+    <field name="ApplBegSeqNo" required="N"/>
+    <field name="ApplEndSeqNo" required="N"/>
   </message>
   <message name="MarketDataSnapshotFullRefresh" msgtype="W" msgcat="app">
     <field name="MDReqID" required="N"/>
@@ -6476,6 +6482,11 @@
     <field number="811" name="PriceDelta" type="FLOAT"/>
     <field number="812" name="ApplQueueMax" type="INT"/>
     <field number="813" name="ApplQueueDepth" type="INT"/>
+    <!-- FIX 5.0 application-sequencing range fields, back-ported into this 4.4
+         dictionary (T-0169) so a MarketDataRequest can carry a REPLAY range.
+         Standard tag numbers 1182/1183; SEQNUM matches BeginSeqNo/EndSeqNo. -->
+    <field number="1182" name="ApplBegSeqNo" type="SEQNUM"/>
+    <field number="1183" name="ApplEndSeqNo" type="SEQNUM"/>
     <field number="814" name="ApplQueueResolution" type="INT">
       <value enum="0" description="NO_ACTION_TAKEN"/>
       <value enum="1" description="QUEUE_FLUSHED"/>

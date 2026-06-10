@@ -141,6 +141,8 @@ public class MarketDataArtioAcceptor {
             try {
                 if (leaseHolder.isHeld()) {
                     bridge.drainPendingInitialSnapshots();
+                    // T-0169: stream any queued REPLAY-recovery ranges.
+                    bridge.drainPendingReplayRequests();
                     // T-0140: converge full-refresh subscribers lagging the
                     // committed book (self-heals a dropped fan-out). On the
                     // relay shape fan-out and drain are on different threads, so

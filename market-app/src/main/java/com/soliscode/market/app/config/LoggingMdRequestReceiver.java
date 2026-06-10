@@ -47,6 +47,17 @@ public final class LoggingMdRequestReceiver implements MdRequestReceiver {
     }
 
     @Override
+    public void onReplayRequest(final Session session,
+                                final byte[] symbolAscii, final int symbolLength,
+                                final byte[] mdReqIdAscii, final int mdReqIdLength,
+                                final long fromSeq, final long toSeq) {
+        LOG.info("MD replay request (Artio, placeholder): session={} symbol={} range=[{}, {}]",
+                session.id(),
+                new String(symbolAscii, 0, symbolLength, StandardCharsets.US_ASCII),
+                fromSeq, toSeq);
+    }
+
+    @Override
     public void onSessionDisconnect(final Session session) {
         LOG.info("MD session disconnect (Artio, placeholder): session={}", session.id());
     }

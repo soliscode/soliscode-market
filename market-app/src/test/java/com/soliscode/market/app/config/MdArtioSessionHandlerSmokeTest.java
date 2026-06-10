@@ -177,12 +177,31 @@ final class MdArtioSessionHandlerSmokeTest {
                     drainSocket(socket);
                     LockSupport.parkNanos(20_000_000L);
                 }
+
+                assertThat(receiver.subscribeCount).as("subscribe dispatch count").isEqualTo(1);
+                assertThat(receiver.lastSymbol).isEqualTo("AAPL");
+                assertThat(receiver.lastMdReqId).isEqualTo("MDR-001");
+                assertThat(receiver.lastIncremental).isTrue();
+
+                // T-0169: a 35=V (seq=3) carrying ApplBegSeqNo(1182)/ApplEndSeqNo(1183)
+                // routes to onReplayRequest, not onSubscribe.
+                out.write(buildMarketDataReplayFrame(3, "MDR-002", "AAPL", 5L, 8L));
+                out.flush();
+                long replayDeadline = System.currentTimeMillis()
+                        + Duration.ofSeconds(10).toMillis();
+                while (receiver.replayCount == 0
+                        && System.currentTimeMillis() < replayDeadline) {
+                    drainSocket(socket);
+                    LockSupport.parkNanos(20_000_000L);
+                }
             }
 
-            assertThat(receiver.subscribeCount).as("subscribe dispatch count").isEqualTo(1);
+            assertThat(receiver.subscribeCount).as("subscribe count unchanged by replay").isEqualTo(1);
+            assertThat(receiver.replayCount).as("replay dispatch count").isEqualTo(1);
             assertThat(receiver.lastSymbol).isEqualTo("AAPL");
-            assertThat(receiver.lastMdReqId).isEqualTo("MDR-001");
-            assertThat(receiver.lastIncremental).isTrue();
+            assertThat(receiver.lastMdReqId).isEqualTo("MDR-002");
+            assertThat(receiver.lastFromSeq).isEqualTo(5L);
+            assertThat(receiver.lastToSeq).isEqualTo(8L);
         } finally {
             if (pollThread != null) {
                 pollThread.interrupt();
@@ -273,6 +292,29 @@ final class MdArtioSessionHandlerSmokeTest {
         return wrapWithHeaderAndChecksum(body);
     }
 
+    private static byte[] buildMarketDataReplayFrame(final int seqNum, final String mdReqId,
+                                                     final String symbol,
+                                                     final long fromSeq, final long toSeq) {
+        final String sendingTime = SENDING_TIME_FMT.format(Instant.now());
+        final String body =
+                "35=V" + SOH
+                + "34=" + seqNum + SOH
+                + "49=" + INITIATOR_ID + SOH
+                + "56=" + ACCEPTOR_ID + SOH
+                + "52=" + sendingTime + SOH
+                + "262=" + mdReqId + SOH
+                + "263=1" + SOH    // SubscriptionRequestType=1
+                + "264=10" + SOH
+                + "265=1" + SOH    // MDUpdateType=incremental
+                + "267=1" + SOH    // NoMDEntryTypes
+                + "269=0" + SOH    // MDEntryType=Bid
+                + "146=1" + SOH    // NoRelatedSym
+                + "55=" + symbol + SOH
+                + "1182=" + fromSeq + SOH   // ApplBegSeqNo
+                + "1183=" + toSeq + SOH;    // ApplEndSeqNo
+        return wrapWithHeaderAndChecksum(body);
+    }
+
     private static byte[] wrapWithHeaderAndChecksum(final String body) {
         final String beginAndLen = "8=FIX.4.4" + SOH + "9=" + body.length() + SOH;
         final String unchecked = beginAndLen + body;
@@ -295,10 +337,13 @@ final class MdArtioSessionHandlerSmokeTest {
         volatile int subscribeCount;
         volatile int unsubscribeCount;
         volatile int disconnectCount;
+        volatile int replayCount;
         volatile String lastSymbol;
         volatile String lastMdReqId;
         volatile boolean lastIncremental;
         volatile int lastNoRelatedSym;
+        volatile long lastFromSeq;
+        volatile long lastToSeq;
 
         @Override
         public boolean onSubscribe(final Session session,
@@ -320,6 +365,18 @@ final class MdArtioSessionHandlerSmokeTest {
             lastSymbol = new String(symbolAscii, 0, symbolLength, StandardCharsets.US_ASCII);
             lastMdReqId = new String(mdReqIdAscii, 0, mdReqIdLength, StandardCharsets.US_ASCII);
             unsubscribeCount++;
+        }
+
+        @Override
+        public void onReplayRequest(final Session session,
+                                    final byte[] symbolAscii, final int symbolLength,
+                                    final byte[] mdReqIdAscii, final int mdReqIdLength,
+                                    final long fromSeq, final long toSeq) {
+            lastSymbol = new String(symbolAscii, 0, symbolLength, StandardCharsets.US_ASCII);
+            lastMdReqId = new String(mdReqIdAscii, 0, mdReqIdLength, StandardCharsets.US_ASCII);
+            lastFromSeq = fromSeq;
+            lastToSeq = toSeq;
+            replayCount++;
         }
 
         @Override
