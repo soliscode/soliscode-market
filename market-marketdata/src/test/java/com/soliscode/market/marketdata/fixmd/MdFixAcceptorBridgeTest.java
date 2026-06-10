@@ -361,6 +361,52 @@ final class MdFixAcceptorBridgeTest {
         assertThat(capture.messages).anyMatch(m -> m.contains("35=W"));
     }
 
+    // ------------------------------------------------------------------
+    // T-0168 — latency injection (delayed outbound delivery, order preserved)
+    // ------------------------------------------------------------------
+
+    @Test
+    void latency_delaysOutboundDelivery_thenFlushesAfterTheConfiguredDelay() {
+        final long latencyNanos = 50L * 1_000_000L; // 50 ms
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.configureProfile(new MarketDataProfile(
+                MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT,
+                /*refreshIntervalNanos=*/ 1L, /*conflationIntervalNanos=*/ 0L, latencyNanos,
+                /*bookDepth=*/ 0, MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
+                MarketDataProfile.RecoveryMode.RESUBSCRIBE));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+
+        final long t0 = System.nanoTime();
+        bridge.drainPendingInitialSnapshots(); // offers the initial 35=W with a not-before deadline
+        drainWriters();
+        assertThat(capture.messages).as("delivery held under latency").isEmpty();
+
+        // Spin (bounded) until the held frame becomes due and the writer flushes it.
+        final long deadline = t0 + 5L * 1_000_000_000L; // 5 s safety cap
+        while (capture.messages.isEmpty() && System.nanoTime() < deadline) {
+            drainWriters();
+        }
+        final long elapsed = System.nanoTime() - t0;
+
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("35=W");
+        assertThat(elapsed).as("delivered no sooner than the configured latency")
+                .isGreaterThanOrEqualTo(latencyNanos);
+    }
+
+    @Test
+    void latencyZero_default_deliversWithNoAddedHold() {
+        // Default profile (latency 0) is unchanged: the initial snapshot drains
+        // and delivers on the first writer pass with no head-of-line hold.
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("35=W");
+    }
+
     private static MarketDataProfile profileWith(final MarketDataProfile.DeliveryModel model) {
         return new MarketDataProfile(model, /*refreshIntervalNanos=*/ 1L,
                 /*conflationIntervalNanos=*/ 0L, /*latencyNanos=*/ 0L, /*bookDepth=*/ 0,

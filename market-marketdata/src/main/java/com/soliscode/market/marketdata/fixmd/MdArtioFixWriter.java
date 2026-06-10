@@ -162,9 +162,28 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
     @Override
     public void run() {
         while (running) {
+            // T-0168 head-of-line hold: peek the head and honour its
+            // not-before deadline before polling. A uniform per-venue latency
+            // keeps frames FIFO, so holding the head also holds its
+            // successors — the correct, order-preserving behaviour (never
+            // reorder around a held frame).
+            final FrameSlot head = frameQueue.peek();
+            if (head == null) {
+                LockSupport.parkNanos(PARK_NANOS);
+                continue;
+            }
+            final long notBefore = head.notBeforeNanos();
+            if (notBefore != 0L) {
+                final long remaining = notBefore - System.nanoTime();
+                if (remaining > 0L) {
+                    // Bound the park by the head's not-before so a delayed frame
+                    // flushes promptly when due; stop()/offer() unpark earlier.
+                    LockSupport.parkNanos(remaining);
+                    continue;
+                }
+            }
             final FrameSlot slot = frameQueue.poll();
             if (slot == null) {
-                LockSupport.parkNanos(PARK_NANOS);
                 continue;
             }
             try {
@@ -184,8 +203,18 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
     /// @return the number of slots processed
     public int drainPending() {
         int n = 0;
-        FrameSlot slot;
-        while ((slot = frameQueue.poll()) != null) {
+        FrameSlot head;
+        while ((head = frameQueue.peek()) != null) {
+            // T-0168 head-of-line hold: stop draining once the head is not yet
+            // due, preserving FIFO order (a held head blocks its successors).
+            final long notBefore = head.notBeforeNanos();
+            if (notBefore != 0L && System.nanoTime() < notBefore) {
+                break;
+            }
+            final FrameSlot slot = frameQueue.poll();
+            if (slot == null) {
+                break;
+            }
             try {
                 processSlot(slot);
             } catch (RuntimeException ex) {

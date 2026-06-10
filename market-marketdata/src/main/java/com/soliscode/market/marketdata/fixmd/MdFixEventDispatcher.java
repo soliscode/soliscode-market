@@ -81,6 +81,10 @@ public final class MdFixEventDispatcher {
             MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT;
     private volatile boolean conflationActive;
 
+    // T-0168 latency injection (set from the config thread; read on the MD
+    // dispatch thread at offer time). 0 = no added latency (the default).
+    private volatile long latencyNanos;
+
     /// Creates a dispatcher over the given plugin registry, subscription
     /// registry, and frame-slot writer pool.
     ///
@@ -145,6 +149,20 @@ public final class MdFixEventDispatcher {
                                  final boolean conflationActiveArg) {
         this.deliveryModel = Objects.requireNonNull(model, "deliveryModel");
         this.conflationActive = conflationActiveArg;
+    }
+
+    /// T-0168: sets the artificial per-venue delivery latency applied to every
+    /// outbound MD frame. When `> 0`, each offered [FrameSlot] is stamped with a
+    /// not-before deadline of `System.nanoTime() + latencyNanos`; the writer's
+    /// drain loop holds the head of its SPSC queue until that deadline, so a
+    /// uniform per-venue latency delays delivery while preserving FIFO order.
+    /// `0` (the default) reproduces the pre-T-0168 zero-latency behaviour.
+    /// Volatile write; read on the MD dispatch thread at offer time.
+    ///
+    /// @param latencyNanosArg the added delivery latency in nanoseconds
+    ///                        (negative values are clamped to `0`)
+    public void setLatencyNanos(final long latencyNanosArg) {
+        this.latencyNanos = Math.max(0L, latencyNanosArg);
     }
 
     /// Fans out a `MarketDataIncrementalRefresh` (`35=X`) event to every
@@ -500,6 +518,7 @@ public final class MdFixEventDispatcher {
         slot.populate(sub, snapBodyBufferByIndex[pluginIdx], 0, snapEncodedLength[pluginIdx],
                 /*initialSnapshot=*/ false, pluginIdx,
                 snapEncodedSplice[pluginIdx], FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, rptSeq);
+        stampLatency(slot);
         if (writer.offer(slot)) {
             sub.pendingFrames().incrementAndGet();
         }
@@ -590,6 +609,7 @@ public final class MdFixEventDispatcher {
         final byte[] body = bodyBufferByIndex[pluginIdx];
         slot.populate(sub, body, 0, encodedLength[pluginIdx],
                 initialSnapshot, pluginIdx, encodedSplice[pluginIdx], msgType, rptSeq);
+        stampLatency(slot);
         if (writer.offer(slot)) {
             // Pre-overflow coalesce gate: track in-flight frames per subscriber.
             sub.pendingFrames().incrementAndGet();
@@ -606,6 +626,17 @@ public final class MdFixEventDispatcher {
             }
         }
         // offer() releases the slot back to the pool on overflow; no pendingFrames bump.
+    }
+
+    /// T-0168: stamps the slot's not-before deadline from the active venue
+    /// latency. Read once into a local (the field is volatile) so the deadline
+    /// is consistent for this offer. Left at the slot's reset default of `0`
+    /// when no latency is configured — the writer then delivers with no hold.
+    private void stampLatency(final FrameSlot slot) {
+        final long latency = latencyNanos;
+        if (latency > 0L) {
+            slot.setNotBeforeNanos(System.nanoTime() + latency);
+        }
     }
 
     private static int defaultBodySizeBytes() {

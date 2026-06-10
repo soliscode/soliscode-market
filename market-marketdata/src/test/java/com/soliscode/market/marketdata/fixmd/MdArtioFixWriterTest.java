@@ -2,6 +2,9 @@ package com.soliscode.market.marketdata.fixmd;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.agrona.DirectBuffer;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -176,6 +180,93 @@ final class MdArtioFixWriterTest {
         writer.processSlot(slot);
 
         verifyNoInteractions(artioSession);
+    }
+
+    // ------------------------------------------------------------------
+    // T-0168 — latency injection (per-frame not-before head-of-line hold)
+    // ------------------------------------------------------------------
+
+    @Test
+    void drainPendingHoldsHeadUntilDue_andDoesNotReorderAroundADueSuccessor() {
+        // A uniform per-venue latency keeps frames FIFO: a held head blocks
+        // even a successor whose not-before has already elapsed (no reorder).
+        final SubscriberSnapshot subscription = newSubscription();
+        final byte[] body = ascii("35=W" + (char) SOH + "55=INST" + (char) SOH
+                + "268=0" + (char) SOH);
+
+        final FrameSlot head = acquireSlot();
+        head.populate(subscription, body, 0, body.length, false, 0,
+                /*spliceOffset=*/ 5, FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, 1L);
+        head.setNotBeforeNanos(System.nanoTime() + 60L * 1_000_000_000L); // far future
+
+        final FrameSlot successor = acquireSlot();
+        successor.populate(subscription, body, 0, body.length, false, 0,
+                /*spliceOffset=*/ 5, FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, 2L);
+        successor.setNotBeforeNanos(System.nanoTime() - 1L); // already due
+
+        assertThat(writer.offer(head)).isTrue();
+        assertThat(writer.offer(successor)).isTrue();
+
+        final int drained = writer.drainPending();
+
+        assertThat(drained).as("head not yet due → nothing drained").isZero();
+        verify(artioSession, times(0)).trySend(any(DirectBuffer.class),
+                anyInt(), anyInt(), anyInt(), anyLong());
+        assertThat(writer.queueSize()).as("both frames remain queued, in order").isEqualTo(2);
+    }
+
+    @Test
+    void drainPendingDeliversFrameOnceNotBeforeHasElapsed() {
+        final SubscriberSnapshot subscription = newSubscription();
+        final byte[] body = ascii("35=W" + (char) SOH + "55=INST" + (char) SOH
+                + "268=0" + (char) SOH);
+        final FrameSlot slot = acquireSlot();
+        slot.populate(subscription, body, 0, body.length, false, 0,
+                /*spliceOffset=*/ 5, FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, 1L);
+        slot.setNotBeforeNanos(System.nanoTime() - 1L); // already due
+
+        assertThat(writer.offer(slot)).isTrue();
+        final int drained = writer.drainPending();
+
+        assertThat(drained).isEqualTo(1);
+        verify(artioSession).trySend(any(DirectBuffer.class),
+                anyInt(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void writerThreadDelaysDeliveryUntilNotBefore() throws InterruptedException {
+        // Drives the production daemon drain loop ([#run]): an offered frame is
+        // held until its not-before, then sent. Timing-tolerant — asserts only
+        // the lower bound (delivered no sooner than the configured latency).
+        final long latencyNanos = 80L * 1_000_000L; // 80 ms
+        final AtomicLong sendNanos = new AtomicLong();
+        final CountDownLatch sent = new CountDownLatch(1);
+        doAnswer(inv -> {
+            sendNanos.compareAndSet(0L, System.nanoTime());
+            sent.countDown();
+            return 1024L;
+        }).when(artioSession).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
+
+        final SubscriberSnapshot subscription = newSubscription();
+        final byte[] body = ascii("35=W" + (char) SOH + "55=INST" + (char) SOH
+                + "268=0" + (char) SOH);
+        final FrameSlot slot = acquireSlot();
+        slot.populate(subscription, body, 0, body.length, false, 0,
+                /*spliceOffset=*/ 5, FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, 1L);
+        final long t0 = System.nanoTime();
+        slot.setNotBeforeNanos(t0 + latencyNanos);
+
+        writer.start();
+        try {
+            assertThat(writer.offer(slot)).isTrue();
+            assertThat(sent.await(5L, TimeUnit.SECONDS))
+                    .as("frame eventually delivered").isTrue();
+            assertThat(sendNanos.get() - t0)
+                    .as("delivered no sooner than the configured latency")
+                    .isGreaterThanOrEqualTo(latencyNanos);
+        } finally {
+            writer.stop();
+        }
     }
 
     private SubscriberSnapshot newSubscription() {

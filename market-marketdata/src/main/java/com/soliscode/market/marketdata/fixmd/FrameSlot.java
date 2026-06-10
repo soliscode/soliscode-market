@@ -47,6 +47,7 @@ public final class FrameSlot {
     private int spliceOffset;
     private byte msgType;
     private long rptSeq;
+    private long notBeforeNanos;
 
     /// Creates a slot with a pre-allocated body buffer.
     ///
@@ -116,6 +117,7 @@ public final class FrameSlot {
         this.spliceOffset = -1;
         this.msgType = 0;
         this.rptSeq = 0L;
+        this.notBeforeNanos = 0L;
     }
 
     /// Returns the subscriber bound to this slot, or `null` if the slot is unbound.
@@ -172,6 +174,29 @@ public final class FrameSlot {
     ///
     /// @return the `RptSeq` value for this event
     public long rptSeq() { return rptSeq; }
+
+    /// T-0168 — earliest `System.nanoTime()` at which the writer may deliver
+    /// this frame. `0` means "no added latency" (the default; deliver as soon
+    /// as drained). When a venue configures
+    /// `market.market-data.profile.latency-millis > 0`, the dispatcher stamps
+    /// this at offer time as `System.nanoTime() + latencyNanos`; the writer's
+    /// drain loop performs a head-of-line hold until the head slot is due,
+    /// preserving FIFO order under a uniform per-venue latency.
+    ///
+    /// @return the not-before deadline in `System.nanoTime()` units, or `0` for
+    ///         no added latency
+    public long notBeforeNanos() { return notBeforeNanos; }
+
+    /// Sets the not-before delivery deadline (see [#notBeforeNanos]). Called by
+    /// the dispatcher at offer time when the active venue profile configures
+    /// latency injection; left at `0` otherwise. This is a primitive write on
+    /// the pooled slot — no allocation.
+    ///
+    /// @param notBeforeNanosArg the `System.nanoTime()` deadline before which
+    ///                          the writer must not deliver this frame
+    public void setNotBeforeNanos(final long notBeforeNanosArg) {
+        this.notBeforeNanos = notBeforeNanosArg;
+    }
 
     /// Convenience accessor for the state holder associated with the bound
     /// subscriber. Returns `null` if the slot is not currently populated.
