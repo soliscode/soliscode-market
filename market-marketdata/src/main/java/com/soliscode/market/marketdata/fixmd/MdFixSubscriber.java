@@ -1,5 +1,6 @@
 package com.soliscode.market.marketdata.fixmd;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
@@ -9,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.Session;
+import com.soliscode.market.api.fixmd.spi.PluginManifest;
 
 /// Subscribe-time helper bridging the session-layer dialect resolution to the
 /// F-038 subscription registry.
@@ -29,6 +31,9 @@ import com.soliscode.market.api.Session;
 /// thread (the same thread that called `resolveAtLogon`); allocation is
 /// acceptable.
 public final class MdFixSubscriber {
+
+    /// Shared empty `ApplVerID (1128)` value for non-FIXT (FIX 4.4) plugins.
+    private static final byte[] EMPTY_APPL_VER_ID = new byte[0];
 
     private final Logger log = LoggerFactory.getLogger(MdFixSubscriber.class);
 
@@ -92,19 +97,32 @@ public final class MdFixSubscriber {
         final String formatId = formatIdOpt.get();
 
         final int pluginIndex;
+        final PluginManifest manifest;
         try {
             pluginIndex = pluginRegistry.pluginIndex(formatId);
+            manifest = pluginRegistry.pluginByFormatId(formatId).manifest();
         } catch (RuntimeException ex) {
             log.warn("subscribe: plugin '{}' is not loaded; rejecting subscribe for {}",
                     formatId, senderCompId);
             return Optional.empty();
         }
 
+        // T-0034 / ADR-034: record the bound plugin's dialect framing bytes on
+        // the snapshot so the writer frames the correct BeginString (8) and, for
+        // a FIXT.1.1 plugin, the ApplVerID (1128). FIX 4.4 plugins yield
+        // "8=FIX.4.4" with an empty ApplVerID (no 1128 emitted).
+        final byte[] beginStringPrefix =
+                ("8=" + manifest.beginString()).getBytes(StandardCharsets.US_ASCII);
+        final byte[] applVerId = manifest.applVerId()
+                .map(v -> v.getBytes(StandardCharsets.US_ASCII))
+                .orElse(EMPTY_APPL_VER_ID);
+
         final SubscriberSnapshot snapshot = new SubscriberSnapshot(
                 session, pluginIndex,
                 new SessionStateHolder(SessionState.PENDING_SNAPSHOT),
                 pluginLocalState, mdReqId,
-                subscriptionRegistry.nextEpoch(), incremental);
+                subscriptionRegistry.nextEpoch(), incremental,
+                beginStringPrefix, applVerId);
         subscriptionRegistry.subscribe(instrumentId, snapshot);
         return Optional.of(snapshot);
     }

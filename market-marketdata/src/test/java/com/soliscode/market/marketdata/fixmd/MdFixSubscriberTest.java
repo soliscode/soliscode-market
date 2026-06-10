@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
+import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
+import com.soliscode.market.api.fixmd.spi.PluginManifest;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -23,6 +25,12 @@ import static org.mockito.Mockito.when;
 final class MdFixSubscriberTest {
 
     private static final String FORMAT_ID = "fix.4.4.standard";
+
+    /// FIX 4.4 manifest the mocked registry returns for [#FORMAT_ID] so the
+    /// subscribe path can read the bound plugin's `beginString` / `applVerId`
+    /// (T-0034 dialect framing).
+    private static final PluginManifest FIX44_MANIFEST = new PluginManifest(
+            FORMAT_ID, 1, "FIX.4.4", Optional.empty(), Optional.empty(), 0);
 
     private static final Session SESSION = new Session(
             "CLIENT-A", "MARKET", 1, SessionType.MARKET_DATA, Set.of(),
@@ -39,6 +47,11 @@ final class MdFixSubscriberTest {
         pluginRegistry = mock(MdFixPluginRegistry.class);
         subscriptions = new MdFixSubscriptionRegistry();
         formatIdResolver = mock(Function.class);
+        // T-0034: subscribe reads the bound plugin's manifest for dialect
+        // framing bytes; stub the FIX 4.4 plugin for the default format id.
+        final MdFixFormatPlugin fix44Plugin = mock(MdFixFormatPlugin.class);
+        when(fix44Plugin.manifest()).thenReturn(FIX44_MANIFEST);
+        when(pluginRegistry.pluginByFormatId(FORMAT_ID)).thenReturn(fix44Plugin);
         subscriber = new MdFixSubscriber(pluginRegistry, subscriptions, formatIdResolver);
     }
 
@@ -57,6 +70,10 @@ final class MdFixSubscriberTest {
         assertThat(snap.pluginIndex()).isEqualTo(3);
         assertThat(snap.stateHolder().state()).isEqualTo(SessionState.PENDING_SNAPSHOT);
         assertThat(snap.mdReqId()).isEqualTo(mdReqId);
+        // T-0034: a FIX 4.4 plugin frames "8=FIX.4.4" with no ApplVerID.
+        assertThat(new String(snap.beginStringPrefixAscii(), StandardCharsets.US_ASCII))
+                .isEqualTo("8=FIX.4.4");
+        assertThat(snap.applVerIdAscii()).isEmpty();
         assertThat(subscriptions.subscribersFor(42)).contains(snap);
     }
 

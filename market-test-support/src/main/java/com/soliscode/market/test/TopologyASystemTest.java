@@ -90,6 +90,11 @@ public abstract class TopologyASystemTest {
     private final CopyOnWriteArrayList<ArtioFixTestClient> additionalArtioClients =
             new CopyOnWriteArrayList<>();
 
+    /// T-0034 / ADR-034 — per-method registry of extra MD clients spawned by
+    /// [#additionalFixtMarketDataClient]; stopped on `@AfterEach`.
+    private final CopyOnWriteArrayList<ArtioMarketDataTestClient> additionalMdClients =
+            new CopyOnWriteArrayList<>();
+
     /// Creates a TopologyASystemTest.
     protected TopologyASystemTest() {}
 
@@ -311,6 +316,40 @@ public abstract class TopologyASystemTest {
             }
         }
         additionalArtioClients.clear();
+        for (ArtioMarketDataTestClient client : additionalMdClients) {
+            try {
+                client.stop();
+            } catch (RuntimeException e) {
+                // Best-effort teardown; the next test re-creates as needed.
+            }
+        }
+        additionalMdClients.clear();
+    }
+
+    /// T-0034 / ADR-034 — spins up an extra market-data client that logs on with
+    /// the **FIXT.1.1** session layer and the given `DefaultApplVerID (1137)`,
+    /// pinned to the venue's embedded `MediaDriver`. The `senderCompId` MUST be
+    /// mapped to a FIXT.1.1 dialect plugin in the active profile
+    /// (`market.md-fix.dialects.<senderCompId>`) so the venue's
+    /// `MdLogonAuthenticationStrategy` negotiates the version. The client is
+    /// tracked and stopped on `@AfterEach`.
+    ///
+    /// @param senderCompId    the FIXT.1.1 client's SenderCompID (a configured
+    ///                        FIXT dialect mapping)
+    /// @param defaultApplVerId the `DefaultApplVerID` value (e.g. `"9"` for FIX 5.0 SP2)
+    /// @return a started FIXT.1.1 [ArtioMarketDataTestClient]
+    protected ArtioMarketDataTestClient additionalFixtMarketDataClient(
+            final String senderCompId, final String defaultApplVerId) {
+        MediaDriver driver = Objects.requireNonNull(autowiredMediaDriver,
+                "MediaDriver must be available; market.artio.enabled=true required");
+        ArtioMarketDataTestClient client = new ArtioMarketDataTestClient(
+                "localhost", SharedPorts.MD_PORT, senderCompId, "MARKET",
+                ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                driver.aeronDirectoryName());
+        client.enableFixt11(defaultApplVerId);
+        client.start();
+        additionalMdClients.add(client);
+        return client;
     }
 
     /// T-0131 DC-port Artio sibling — drop-copy helper. The legacy

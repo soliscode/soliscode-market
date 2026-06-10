@@ -202,6 +202,10 @@ public final class MdFixSubscriptionRegistry {
                 return false;
             }
             final SubscriberSnapshot current = existing[idx];
+            // T-0034 / ADR-034: carry the subscriber's dialect framing bytes
+            // (BeginString + ApplVerID) through the plugin-local-state copy so a
+            // FIXT.1.1 subscriber keeps its 8=FIXT.1.1 / 1128 framing after its
+            // dialect-extension state is replaced.
             final SubscriberSnapshot replacement = new SubscriberSnapshot(
                     current.session(),
                     current.pluginIndex(),
@@ -209,7 +213,9 @@ public final class MdFixSubscriptionRegistry {
                     newState,
                     current.mdReqId(),
                     current.subscriptionEpoch(),
-                    current.incremental());
+                    current.incremental(),
+                    current.beginStringPrefixAscii(),
+                    current.applVerIdAscii());
             final SubscriberSnapshot[] next = existing.clone();
             next[idx] = replacement;
             final Int2ObjectHashMap<SubscriberSnapshot[]> copy = copySnapshot();

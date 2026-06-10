@@ -6,8 +6,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.ServiceLoader;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -279,6 +284,74 @@ public class MdFixConfiguration {
                         ? Optional.of(manifestFor(registry, formatId))
                         : Optional.empty(),
                 properties.hasDefaultDialect() ? properties.defaultDialect() : null);
+    }
+
+    /// T-0034 / ADR-034 — market-data Logon authentication strategy that
+    /// negotiates `BeginString` / `DefaultApplVerID` against the dialect
+    /// resolver (DIA-4 / DIA-5). Consumed by
+    /// `ArtioInfrastructureConfiguration.artioFixEngine` (the MD engine) via an
+    /// `ObjectProvider`, so it is registered on the MD acceptor only when the
+    /// F-038 plugin subsystem is enabled.
+    ///
+    /// @param dialectResolver the session-layer dialect resolver
+    /// @return the MD Logon authentication strategy
+    @Bean
+    public MdLogonAuthenticationStrategy mdLogonAuthenticationStrategy(
+            final SessionDialectResolver dialectResolver) {
+        return new MdLogonAuthenticationStrategy(dialectResolver);
+    }
+
+    /// T-0034 / ADR-034 — acceptor-side `DefaultApplVerID (1137)` customisation
+    /// for FIXT.1.1 Logon replies. Created only when at least one FIXT.1.1 plugin
+    /// is loaded; the value is that plugin's `ApplVerID`. Consumed by
+    /// `ArtioInfrastructureConfiguration.artioFixEngine` (the MD engine). Returns
+    /// `null` (no bean) when the venue runs no FIXT.1.1 dialect, leaving the MD
+    /// engine without any session customisation (FIX 4.4-only behaviour).
+    ///
+    /// @param registry the plugin registry (source of loaded FIXT manifests)
+    /// @return the FIXT Logon customisation strategy, or `null` if no FIXT plugin
+    @Bean
+    public @Nullable MdFixtLogonCustomisationStrategy mdFixtLogonCustomisationStrategy(
+            final MdFixPluginRegistry registry) {
+        final SortedSet<String> fixtApplVerIds = new TreeSet<>();
+        for (final PluginManifest mf : registry.loadedManifests()) {
+            if ("FIXT.1.1".equals(mf.beginString())) {
+                mf.applVerId().ifPresent(fixtApplVerIds::add);
+            }
+        }
+        if (fixtApplVerIds.isEmpty()) {
+            return null;
+        }
+        final String chosen = fixtApplVerIds.first();
+        if (fixtApplVerIds.size() > 1) {
+            // Out of ADR-034 scope: the acceptor reply Logon carries one
+            // DefaultApplVerID; a multi-FIXT-dialect MD acceptor cannot echo a
+            // per-session default. Pick deterministically and warn.
+            final Logger log = LoggerFactory.getLogger(MdFixConfiguration.class);
+            log.warn("Multiple FIXT.1.1 ApplVerIDs loaded {}; acceptor Logon replies will use '{}'",
+                    fixtApplVerIds, chosen);
+        }
+        return new MdFixtLogonCustomisationStrategy(chosen);
+    }
+
+    /// T-0034 / ADR-034 — per-message `ApplVerID (1128)` validator (Rule DIC-4).
+    /// Maps a session's client `CompID` to its bound `formatId` (via the dialect
+    /// resolver) and that `formatId` to its plugin manifest's `ApplVerID`; an
+    /// inbound per-message `1128` that is neither absent nor the supported value
+    /// is rejected with `SessionRejectReason=18`. Consumed by the MD session
+    /// handler (`MdArtioLibraryConfiguration.mdArtioSessionAcquireHandler`).
+    ///
+    /// @param dialectResolver the session-layer dialect resolver
+    /// @param registry        the plugin registry (manifest source)
+    /// @return the per-message ApplVerID validator
+    @Bean
+    public MdApplVerIdValidator mdApplVerIdValidator(
+            final SessionDialectResolver dialectResolver, final MdFixPluginRegistry registry) {
+        return new MdApplVerIdValidator(
+                dialectResolver::resolveFormatId,
+                formatId -> registry.knownFormatIds().contains(formatId)
+                        ? manifestFor(registry, formatId).applVerId()
+                        : Optional.empty());
     }
 
     /// Runs DIA-3 / DIA-7 / EXT-2 / MIG-4 cross-checks after the registry has

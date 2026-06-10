@@ -34,6 +34,14 @@ market:
     port: 0
     depth: 5
     io-threads: 1
+  # T-0034 / ADR-034: map the FIXT.1.1 system-test client's SenderCompID to the
+  # FIX 5.0 SP2 dialect plugin so MarketDataFixt11SystemTest can negotiate a
+  # FIXT.1.1 logon. Unmapped MD CompIDs continue to fall back to the base
+  # `default-dialect: fix.4.4.standard`. The fix.5.0sp2.standard plugin is
+  # discovered + enabled by default (ADR-034).
+  md-fix:
+    dialects:
+      ARTIOFIXTMD: fix.5.0sp2.standard
   order-entry:
     port: 0
   lease:

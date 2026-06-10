@@ -42,17 +42,26 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 public final class MdArtioFixFramer {
 
     private static final byte SOH = 0x01;
+    /// Default `BeginString (8)` field bytes — FIX 4.4. Used by the
+    /// back-compatible [#frame] overload that pre-dates T-0034 dialect framing.
     private static final byte[] BEGIN_STRING = "8=FIX.4.4".getBytes(StandardCharsets.US_ASCII);
+    /// Empty `ApplVerID (1128)` value — the back-compatible [#frame] overload
+    /// emits no `1128` field (FIX 4.4 has no application-version negotiation).
+    private static final byte[] NO_APPL_VER_ID = new byte[0];
     private static final byte[] BODY_LENGTH_PREFIX = "9=".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] SEQ_NUM_PREFIX = "34=".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] SENDER_COMP_PREFIX = "49=".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] TARGET_COMP_PREFIX = "56=".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] SENDING_TIME_PREFIX = "52=".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] MD_REQ_ID_PREFIX = "262=".getBytes(StandardCharsets.US_ASCII);
+    /// T-0034 / ADR-034: `ApplVerID (1128)` tag prefix for the FIXT.1.1 header.
+    private static final byte[] APPL_VER_ID_PREFIX = "1128=".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] CHECKSUM_PREFIX = "10=".getBytes(StandardCharsets.US_ASCII);
 
-    /// Reserve enough leading bytes to accommodate `8=FIX.4.4<SOH>9=<bodyLen
-    /// up to 6 digits><SOH>` = 9 + 1 + 2 + 6 + 1 = 19 bytes. Round to 24.
+    /// Reserve enough leading bytes to accommodate the longest `BeginString` we
+    /// frame plus the body-length field: `8=FIXT.1.1<SOH>9=<bodyLen up to 6
+    /// digits><SOH>` = 10 + 1 + 2 + 6 + 1 = 20 bytes. Round to 24 (also fits
+    /// the shorter `8=FIX.4.4<SOH>9=…` = 19).
     private static final int HEADER_RESERVE = 24;
 
     /// Length of the `10=<3 digits><SOH>` trailer.
@@ -79,10 +88,10 @@ public final class MdArtioFixFramer {
         this.capacity = capacityBytes;
     }
 
-    /// Assembles a fully-framed FIX 4.4 message and returns its length.
-    /// After return, [#buffer], [#frameOffset], [#frameLength] describe
-    /// the wire bytes ready for
-    /// [uk.co.real_logic.artio.session.Session#trySend(org.agrona.DirectBuffer, int, int, int, long)].
+    /// Assembles a fully-framed **FIX 4.4** message and returns its length —
+    /// the back-compatible overload that frames `8=FIX.4.4` with no `ApplVerID
+    /// (1128)`. Delegates to the dialect-aware `frame(...)` overload below,
+    /// passing the FIX 4.4 `BeginString` and an empty `ApplVerID`.
     ///
     /// @param pluginBody      plugin-emitted body bytes; MUST start with
     ///                        `35=<MsgType><SOH>`
@@ -111,6 +120,65 @@ public final class MdArtioFixFramer {
                      final int senderCompIdOffset, final int senderCompIdLength,
                      final byte[] targetCompIdAscii,
                      final int targetCompIdOffset, final int targetCompIdLength,
+                     final int seqNum, final long sendingTimeEpochMillis) {
+        return frame(pluginBody, bodyOffset, bodyLength,
+                mdReqIdAscii, mdReqIdOffset, mdReqIdLength, spliceOffset,
+                senderCompIdAscii, senderCompIdOffset, senderCompIdLength,
+                targetCompIdAscii, targetCompIdOffset, targetCompIdLength,
+                BEGIN_STRING, NO_APPL_VER_ID, 0, NO_APPL_VER_ID.length,
+                seqNum, sendingTimeEpochMillis);
+    }
+
+    /// T-0034 / ADR-034 — assembles a fully-framed message for an arbitrary
+    /// FIX dialect and returns its length. After return, [#buffer],
+    /// [#frameOffset], [#frameLength] describe the wire bytes ready for
+    /// [uk.co.real_logic.artio.session.Session#trySend(org.agrona.DirectBuffer, int, int, int, long)].
+    ///
+    /// The `beginStringPrefix` selects the `BeginString (8)` field
+    /// (`8=FIX.4.4` / `8=FIXT.1.1`); when `applVerIdLength > 0` a
+    /// `1128=<applVerId><SOH>` field is injected into the header immediately
+    /// after the `56=` field (the FIXT.1.1 / FIX 5.0 SP2 application-version
+    /// tag). When `applVerIdLength == 0` no `1128` is emitted, reproducing the
+    /// FIX 4.4 wire shape exactly.
+    ///
+    /// @param pluginBody      plugin-emitted body bytes; MUST start with
+    ///                        `35=<MsgType><SOH>`
+    /// @param bodyOffset      start offset within `pluginBody`
+    /// @param bodyLength      number of valid bytes in `pluginBody`
+    /// @param mdReqIdAscii    subscriber's `MDReqID` bytes (US-ASCII);
+    ///                        ignored when `spliceOffset < 0`
+    /// @param mdReqIdOffset   start offset within `mdReqIdAscii`
+    /// @param mdReqIdLength   valid bytes in `mdReqIdAscii`
+    /// @param spliceOffset    body-relative offset where `262=<mdReqId><SOH>`
+    ///                        is inserted, or `-1` for no splice
+    /// @param senderCompIdAscii    `49=` value bytes (US-ASCII text)
+    /// @param senderCompIdOffset   start offset within `senderCompIdAscii`
+    /// @param senderCompIdLength   valid bytes in `senderCompIdAscii`
+    /// @param targetCompIdAscii    `56=` value bytes (US-ASCII text)
+    /// @param targetCompIdOffset   start offset within `targetCompIdAscii`
+    /// @param targetCompIdLength   valid bytes in `targetCompIdAscii`
+    /// @param beginStringPrefix    pre-encoded `BeginString (8)` field bytes
+    ///                             (e.g. `"8=FIX.4.4"` / `"8=FIXT.1.1"`),
+    ///                             without the trailing `SOH`
+    /// @param applVerIdAscii  `ApplVerID (1128)` value bytes; injected after
+    ///                        `56=` when `applVerIdLength > 0`
+    /// @param applVerIdOffset start offset within `applVerIdAscii`
+    /// @param applVerIdLength valid bytes in `applVerIdAscii`; `0` suppresses
+    ///                        the `1128` field
+    /// @param seqNum          message sequence number for `34=`
+    /// @param sendingTimeEpochMillis  `52=` epoch millis (UTC); rendered as
+    ///                                `YYYYMMDD-HH:MM:SS.sss`
+    /// @return total framed length in bytes
+    public int frame(final byte[] pluginBody, final int bodyOffset, final int bodyLength,
+                     final byte[] mdReqIdAscii, final int mdReqIdOffset, final int mdReqIdLength,
+                     final int spliceOffset,
+                     final byte[] senderCompIdAscii,
+                     final int senderCompIdOffset, final int senderCompIdLength,
+                     final byte[] targetCompIdAscii,
+                     final int targetCompIdOffset, final int targetCompIdLength,
+                     final byte[] beginStringPrefix,
+                     final byte[] applVerIdAscii,
+                     final int applVerIdOffset, final int applVerIdLength,
                      final int seqNum, final long sendingTimeEpochMillis) {
 
         final int msgTypePrefixLen = findMsgTypePrefixLength(pluginBody, bodyOffset, bodyLength);
@@ -155,6 +223,17 @@ public final class MdArtioFixFramer {
         pos += targetCompIdLength;
         buffer.putByte(pos++, SOH);
 
+        // T-0034 / ADR-034: 1128=<applVerId><SOH> — the FIXT.1.1 / FIX 5.0 SP2
+        // application-version tag. Injected after 56= for FIXT dialects;
+        // suppressed (zero-length) for FIX 4.4 so the wire shape is unchanged.
+        if (applVerIdLength > 0) {
+            buffer.putBytes(pos, APPL_VER_ID_PREFIX);
+            pos += APPL_VER_ID_PREFIX.length;
+            buffer.putBytes(pos, applVerIdAscii, applVerIdOffset, applVerIdLength);
+            pos += applVerIdLength;
+            buffer.putByte(pos++, SOH);
+        }
+
         // Plugin body after the stripped `35=<MsgType><SOH>` prefix,
         // with `262=<mdReqId><SOH>` spliced at `spliceOffset` (if any).
         pos = writePluginBodyWithSplice(pos, pluginBody, bodyOffset, bodyLength,
@@ -166,7 +245,7 @@ public final class MdArtioFixFramer {
         // Build header in reverse so 9=<bodyLen><SOH> lands flush against
         // the body. Header width depends on the digit count of bodyLen.
         final int bodyLenDigits = digitCount(bodyLen);
-        final int headerLen = BEGIN_STRING.length + 1 + BODY_LENGTH_PREFIX.length + bodyLenDigits + 1;
+        final int headerLen = beginStringPrefix.length + 1 + BODY_LENGTH_PREFIX.length + bodyLenDigits + 1;
         final int headerStart = bodyStart - headerLen;
         if (headerStart < 0) {
             throw new IllegalStateException(
@@ -174,8 +253,8 @@ public final class MdArtioFixFramer {
         }
 
         int hp = headerStart;
-        buffer.putBytes(hp, BEGIN_STRING);
-        hp += BEGIN_STRING.length;
+        buffer.putBytes(hp, beginStringPrefix);
+        hp += beginStringPrefix.length;
         buffer.putByte(hp++, SOH);
         buffer.putBytes(hp, BODY_LENGTH_PREFIX);
         hp += BODY_LENGTH_PREFIX.length;

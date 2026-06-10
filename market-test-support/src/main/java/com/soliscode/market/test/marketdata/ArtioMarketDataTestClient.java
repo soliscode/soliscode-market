@@ -25,6 +25,10 @@ import com.soliscode.market.test.fix.FixView;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.Reply;
+import uk.co.real_logic.artio.builder.AbstractLogonEncoder;
+import uk.co.real_logic.artio.builder.AbstractLogoutEncoder;
+import uk.co.real_logic.artio.fixt.FixDictionaryImpl;
+import uk.co.real_logic.artio.fixt.builder.LogonEncoder;
 import uk.co.real_logic.artio.library.FixLibrary;
 import uk.co.real_logic.artio.library.LibraryConfiguration;
 import uk.co.real_logic.artio.library.OnMessageInfo;
@@ -33,6 +37,7 @@ import uk.co.real_logic.artio.library.SessionHandler;
 import uk.co.real_logic.artio.messages.DisconnectReason;
 import uk.co.real_logic.artio.messages.SessionState;
 import uk.co.real_logic.artio.session.Session;
+import uk.co.real_logic.artio.session.SessionCustomisationStrategy;
 
 /// Artio sibling of [MarketDataTestClient]. T-0131 MD-client foundation
 /// piece — the analogue of T-0131's (2/2) order-entry work, but for
@@ -80,6 +85,12 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     @SuppressWarnings("UnusedVariable")
     private final int heartbeatIntervalSeconds;
     private final @Nullable String aeronDirectory;
+
+    /// T-0034 / ADR-034: when non-null, the client logs on with the **FIXT.1.1**
+    /// session layer (`BeginString=FIXT.1.1`) and sets this value as the Logon's
+    /// `DefaultApplVerID (1137)`. `null` (the default) keeps the FIX 4.4 logon.
+    /// Set via [#enableFixt11] before [#start].
+    private volatile @Nullable String fixtDefaultApplVerId;
 
     // Inbound capture
     private final ConcurrentHashMap<String, BlockingQueue<FixView>> snapshotQueues =
@@ -148,6 +159,19 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
     // --- Lifecycle ---
 
+    /// T-0034 / ADR-034 — switches this client to a **FIXT.1.1** logon. After
+    /// calling this (before [#start]), the initiator selects the FIXT session
+    /// dictionary (`BeginString=FIXT.1.1`) and stamps the Logon's
+    /// `DefaultApplVerID (1137)` with `defaultApplVerId` (e.g. `"9"` for FIX 5.0
+    /// SP2), so the venue's `MdLogonAuthenticationStrategy` negotiates the
+    /// application version per F-038 DIA-4 / DIA-5.
+    ///
+    /// @param defaultApplVerId the FIX `ApplVerID` enum value for the Logon's
+    ///                         `DefaultApplVerID (1137)` (e.g. `"9"`)
+    public void enableFixt11(final String defaultApplVerId) {
+        this.fixtDefaultApplVerId = defaultApplVerId;
+    }
+
     /// Boots the `FixLibrary`, awaits its handshake with the MD engine,
     /// and initiates the FIX session. Blocks up to 20s for the round-trip
     /// Logon.
@@ -191,11 +215,17 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     }
 
     private void startOnce() {
+        final String fixtApplVerId = fixtDefaultApplVerId;
+
         LibraryConfiguration cfg = new LibraryConfiguration();
         cfg.libraryAeronChannels(List.of("aeron:ipc"));
         cfg.sessionAcquireHandler((acquiredSession, info) -> this);
         if (aeronDirectory != null) {
             cfg.aeronContext().aeronDirectoryName(aeronDirectory);
+        }
+        // T-0034 / ADR-034: stamp DefaultApplVerID (1137) on the FIXT.1.1 Logon.
+        if (fixtApplVerId != null) {
+            cfg.sessionCustomisationStrategy(new Fixt11LogonCustomisation(fixtApplVerId));
         }
 
         FixLibrary lib = FixLibrary.connect(cfg);
@@ -205,11 +235,16 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         // The library handshakes with the MD engine on the poll thread.
         awaitLibraryConnected(lib, Duration.ofSeconds(10));
 
-        SessionConfiguration sessionCfg = SessionConfiguration.builder()
+        SessionConfiguration.Builder sessionBuilder = SessionConfiguration.builder()
                 .address(host, port)
                 .senderCompId(senderCompId)
-                .targetCompId(targetCompId)
-                .build();
+                .targetCompId(targetCompId);
+        if (fixtApplVerId != null) {
+            // Select the FIXT.1.1 session dictionary so the initiator frames
+            // BeginString=FIXT.1.1 and uses the FIXT LogonEncoder.
+            sessionBuilder.fixDictionary(FixDictionaryImpl.class);
+        }
+        SessionConfiguration sessionCfg = sessionBuilder.build();
 
         Reply<Session> reply = lib.initiate(sessionCfg);
         awaitReply(reply, Duration.ofSeconds(20));
@@ -371,6 +406,17 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                                         final long fromSeq, final long toSeq) {
         Session s = sessionOrThrow();
         MarketDataRequestEncoder enc = new MarketDataRequestEncoder();
+        // T-0034 / ADR-034: the generated MarketDataRequestEncoder is the FIX 4.4
+        // application codec and stamps BeginString=FIX.4.4 by default. On a
+        // FIXT.1.1 session the session-layer BeginString must be FIXT.1.1
+        // (Artio's begin-string check rejects a FIX.4.4 message on a FIXT
+        // session), so override the header BeginString. The application body
+        // fields are version-stable and the application version is conveyed by
+        // the Logon's DefaultApplVerID (1137).
+        final String fixtApplVerId = fixtDefaultApplVerId;
+        if (fixtApplVerId != null) {
+            enc.header().beginString("FIXT.1.1");
+        }
         enc.mDReqID(reqId);
         enc.subscriptionRequestType(subType);
         enc.marketDepth(5);
@@ -732,11 +778,37 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     // --- Identity ---
 
     /// String-projection session id, matching the OE-side
-    /// [com.soliscode.market.test.fix.ArtioFixTestClient#sessionId].
+    /// [com.soliscode.market.test.fix.ArtioFixTestClient#sessionId]. Reflects
+    /// the negotiated session layer (`FIXT.1.1` when [#enableFixt11] was used).
     ///
-    /// @return the string-form session id `FIX.4.4:sender->target`
+    /// @return the string-form session id `<beginString>:sender->target`
     public String sessionId() {
-        return "FIX.4.4:" + senderCompId + "->" + targetCompId;
+        final String beginString = fixtDefaultApplVerId != null ? "FIXT.1.1" : "FIX.4.4";
+        return beginString + ":" + senderCompId + "->" + targetCompId;
+    }
+
+    /// T-0034 / ADR-034 — stamps `DefaultApplVerID (1137)` on the outbound
+    /// FIXT.1.1 Logon by casting the encoder to the FIXT [LogonEncoder]. Other
+    /// session messages are left untouched (Artio's FIXT codecs handle them).
+    private static final class Fixt11LogonCustomisation implements SessionCustomisationStrategy {
+
+        private final String defaultApplVerId;
+
+        Fixt11LogonCustomisation(final String defaultApplVerIdArg) {
+            this.defaultApplVerId = defaultApplVerIdArg;
+        }
+
+        @Override
+        public void configureLogon(final AbstractLogonEncoder logon, final long sessionId) {
+            if (logon instanceof LogonEncoder fixtLogon) {
+                fixtLogon.defaultApplVerID(defaultApplVerId);
+            }
+        }
+
+        @Override
+        public void configureLogout(final AbstractLogoutEncoder logout, final long sessionId) {
+            // No customisation required for Logout.
+        }
     }
 
     /// Sender CompID configured at construction.

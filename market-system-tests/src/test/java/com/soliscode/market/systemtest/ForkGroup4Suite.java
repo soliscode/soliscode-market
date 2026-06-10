@@ -21,6 +21,7 @@ import org.junit.platform.suite.api.Suite;
         AeronArchiveLateJoinerSystemTest.class,
         AuctionTifsStagedSystemTest.class,
         FatFingerSystemTest.class,
+        MarketDataFixt11SystemTest.class,
         MarketDataIncrementalSystemTest.class,
         MarketDataReplaySystemTest.class,
         MarketPhasesAuctionsSystemTest.class,

@@ -1,0 +1,100 @@
+package com.soliscode.market.app.config;
+
+import java.util.Objects;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.features.SessionLayerFeature;
+import com.soliscode.market.session.dialect.SessionDialectResolver;
+import com.soliscode.market.session.dialect.SessionDialectResolver.ResolutionResult;
+
+import uk.co.real_logic.artio.decoder.AbstractLogonDecoder;
+import uk.co.real_logic.artio.decoder.SessionHeaderDecoder;
+import uk.co.real_logic.artio.fixt.decoder.LogonDecoder;
+import uk.co.real_logic.artio.validation.AuthenticationStrategy;
+
+/// T-0034 / ADR-034 — market-data acceptor [AuthenticationStrategy] that
+/// negotiates the FIX **application version** at Logon.
+///
+/// Runs synchronously on the MD engine's Logon-decode path (the analogue of the
+/// order-entry [com.soliscode.market.session.OrderEntryAuthenticationStrategy],
+/// but for the dialect/application-version concern rather than password auth).
+/// It reads the inbound Logon's `BeginString (8)` and — when the session uses
+/// the FIXT.1.1 session layer — its `DefaultApplVerID (1137)`, then defers to
+/// [SessionDialectResolver#resolveAtLogon] for the F-038 negotiation checks
+/// (Rule DIA-4 BeginString match, Rule DIA-5 ApplVerID-required-and-match for
+/// FIXT.1.1). A [ResolutionResult.RejectLogout] result fails authentication, so
+/// Artio emits a Logout reject and drops the connection; a
+/// [ResolutionResult.BoundTo] result accepts the Logon.
+///
+/// **Gating.** The whole path is gated by [SessionLayerFeature#FIXT_1_1]: a
+/// `BeginString=FIXT.1.1` Logon is rejected outright when the feature is not
+/// implemented. FIX 4.4 Logons are unaffected by the gate and validated against
+/// the resolver's existing FIX 4.4 dialect binding (preserving the prior
+/// behaviour where the MD acceptor bound FIX 4.4 sessions via the configured
+/// `default-dialect`).
+///
+/// **Scope.** Wired onto the **market-data** engine only (see
+/// `ArtioInfrastructureConfiguration.artioFixEngine`). The order-entry and
+/// drop-copy engines keep their own `OrderEntryAuthenticationStrategy`.
+///
+/// **Thread safety.** Stateless aside from the injected resolver, which is
+/// thread-safe by contract.
+public final class MdLogonAuthenticationStrategy implements AuthenticationStrategy {
+
+    private static final Logger LOG = LoggerFactory.getLogger(MdLogonAuthenticationStrategy.class);
+
+    private static final String FIXT_1_1 = "FIXT.1.1";
+
+    private final SessionDialectResolver resolver;
+
+    /// Creates the strategy.
+    ///
+    /// @param resolverArg the session-layer dialect resolver
+    public MdLogonAuthenticationStrategy(final SessionDialectResolver resolverArg) {
+        this.resolver = Objects.requireNonNull(resolverArg, "resolver");
+    }
+
+    @Override
+    public boolean authenticate(final AbstractLogonDecoder logon) {
+        final SessionHeaderDecoder header = logon.header();
+        final String beginString =
+                new String(header.beginString(), 0, header.beginStringLength());
+        final String senderCompId =
+                new String(header.senderCompID(), 0, header.senderCompIDLength());
+
+        String defaultApplVerId = null;
+        if (FIXT_1_1.equals(beginString)) {
+            if (!SessionLayerFeature.FIXT_1_1.status().isImplemented()) {
+                LOG.warn("Rejecting FIXT.1.1 Logon from {}: FIXT_1_1 feature not implemented",
+                        senderCompId);
+                return false;
+            }
+            // DefaultApplVerID (1137) lives only on the FIXT session-layer
+            // Logon decoder; a non-FIXT decoder never carries it. A zero-length
+            // value is treated as absent so the resolver surfaces a clear
+            // APPLVERID_MISMATCH (DIA-5) rather than a spurious empty match.
+            if (logon instanceof LogonDecoder fixtLogon) {
+                final int len = fixtLogon.defaultApplVerIDLength();
+                if (len > 0) {
+                    defaultApplVerId = new String(fixtLogon.defaultApplVerID(), 0, len);
+                }
+            }
+        }
+
+        final ResolutionResult result =
+                resolver.resolveAtLogon(senderCompId, beginString, defaultApplVerId);
+        if (result instanceof ResolutionResult.RejectLogout reject) {
+            LOG.warn("Rejecting MD Logon from {} (beginString={} defaultApplVerID={}): {}",
+                    senderCompId, beginString,
+                    defaultApplVerId == null ? "<absent>" : defaultApplVerId,
+                    reject.reasonText());
+            return false;
+        }
+        LOG.info("MD Logon negotiated: sender={} beginString={} applVerID={}",
+                senderCompId, beginString,
+                defaultApplVerId == null ? "n/a" : defaultApplVerId);
+        return true;
+    }
+}
