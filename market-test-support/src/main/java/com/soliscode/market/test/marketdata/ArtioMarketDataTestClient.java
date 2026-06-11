@@ -18,6 +18,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
 import com.soliscode.market.session.artiogen.builder.MarketDataRequestEncoder;
 import com.soliscode.market.test.fix.ArtioFixView;
 import com.soliscode.market.test.fix.FixTags;
@@ -78,6 +79,9 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
 
     private static final int POLL_FRAGMENT_LIMIT = 10;
 
+    /// FIX field separator (`SOH`), used when hand-building the `35=BW` body.
+    private static final char SOH_CHAR = (char) 0x01;
+
     private final String host;
     private final int port;
     private final String senderCompId;
@@ -103,6 +107,9 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<FixView> allMessages = new CopyOnWriteArrayList<>();
     private final BlockingQueue<FixView> rejectQueue = new LinkedBlockingQueue<>();
+    /// T-0175: captured `ApplicationMessageRequestAck (35=BX)` responses to a
+    /// FIX 5.0 `35=BW` REPLAY request.
+    private final BlockingQueue<FixView> applicationMessageAckQueue = new LinkedBlockingQueue<>();
     /// Symbols this client currently believes it has open subscriptions for.
     /// The bridge tracks subscription state per `(session, instrumentId)` and
     /// makes a second `subscribe` for the same pair a no-op (no fresh initial
@@ -392,6 +399,72 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             String reqId = "MDREQ-REPLAY-" + (++reqIdCounter);
             sendMarketDataRequest(reqId, symbol, '1' /* SNAPSHOT_UPDATES */,
                     1 /* INCREMENTAL_REFRESH */, fromSeq, toSeq);
+        }
+    }
+
+    /// T-0175 — sends a FIX 5.0 `ApplicationMessageRequest (35=BW)` REPLAY
+    /// recovery request for the missed `[fromSeq, toSeq]` range (the FIXT.1.1
+    /// carrier; counterpart of [#requestReplay]'s `35=V`). Requires [#enableFixt11]
+    /// (the venue routes `35=BW` only on FIXT.1.1 sessions). The venue replies
+    /// with a `35=BX` ack (see [#awaitApplicationMessageAck]) and re-streams the
+    /// retained `35=X` to the session's existing subscription.
+    ///
+    /// @param symbol  the instrument symbol whose subscription to recover
+    /// @param fromSeq first `RptSeq` of the missed range (inclusive)
+    /// @param toSeq   last `RptSeq` of the missed range (inclusive)
+    public void requestReplayApplicationMessage(final String symbol, final long fromSeq, final long toSeq) {
+        if (fixtDefaultApplVerId == null) {
+            throw new IllegalStateException(
+                    "requestReplayApplicationMessage requires enableFixt11(...) — 35=BW is FIXT.1.1 only");
+        }
+        final Session s = sessionOrThrow();
+        final String reqId;
+        synchronized (this) {
+            reqId = "AMR-" + (++reqIdCounter);
+        }
+        // 35=BW body: 1346=<ApplReqID> 1347=0 55=<symbol> 1182=<from> 1183=<to>.
+        final String body = "35=BW" + SOH_CHAR
+                + "1346=" + reqId + SOH_CHAR
+                + "1347=0" + SOH_CHAR
+                + "55=" + symbol + SOH_CHAR
+                + "1182=" + fromSeq + SOH_CHAR
+                + "1183=" + toSeq + SOH_CHAR;
+        final byte[] bodyBytes = body.getBytes(StandardCharsets.US_ASCII);
+        final byte[] sender = senderCompId.getBytes(StandardCharsets.US_ASCII);
+        final byte[] target = targetCompId.getBytes(StandardCharsets.US_ASCII);
+        final byte[] beginString = "8=FIXT.1.1".getBytes(StandardCharsets.US_ASCII);
+        final byte[] applVerId = fixtDefaultApplVerId.getBytes(StandardCharsets.US_ASCII);
+        final int seqNum = s.lastSentMsgSeqNum() + 1;
+        final MdArtioFixFramer framer = new MdArtioFixFramer(512);
+        framer.frame(bodyBytes, 0, bodyBytes.length,
+                bodyBytes, 0, 0, /*spliceOffset=*/ -1,
+                sender, 0, sender.length,
+                target, 0, target.length,
+                beginString, applVerId, 0, applVerId.length,
+                seqNum, System.currentTimeMillis());
+        final long result = s.trySend(framer.buffer(), framer.frameOffset(), framer.frameLength(),
+                seqNum, /*messageType=*/ 'B' | ('W' << 8));
+        if (result < 0) {
+            throw new IllegalStateException(
+                    "Session.trySend(35=BW) returned " + result + " for symbol=" + symbol);
+        }
+    }
+
+    /// T-0175 — returns the next `ApplicationMessageRequestAck (35=BX)` within
+    /// `timeout`, or throws `AssertionError` on timeout.
+    ///
+    /// @param timeout the maximum time to wait
+    /// @return the next `35=BX` ack
+    public FixView awaitApplicationMessageAck(final Duration timeout) {
+        try {
+            final FixView msg = applicationMessageAckQueue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (msg == null) {
+                throw new AssertionError("No 35=BX ApplicationMessageRequestAck within " + timeout);
+            }
+            return msg;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted awaiting 35=BX", e);
         }
     }
 
@@ -706,6 +779,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         snapshotQueues.values().forEach(BlockingQueue::clear);
         incrementalQueues.values().forEach(BlockingQueue::clear);
         rejectQueue.clear();
+        applicationMessageAckQueue.clear();
     }
 
     /// Drains in-flight snapshots by polling all queues for `window`, then
@@ -867,6 +941,10 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         } else if ("Y".equals(msgType)) {
             allMessages.add(view);
             rejectQueue.offer(view);
+        } else if ("BX".equals(msgType)) {
+            // T-0175: ApplicationMessageRequestAck for a 35=BW REPLAY request.
+            allMessages.add(view);
+            applicationMessageAckQueue.offer(view);
         }
         return Action.CONTINUE;
     }

@@ -63,6 +63,30 @@ public interface MdRequestReceiver {
                          byte[] mdReqIdAscii, int mdReqIdLength,
                          long fromSeq, long toSeq);
 
+    /// T-0175 — FIX 5.0 REPLAY recovery request via `ApplicationMessageRequest
+    /// (35=BW)` (the FIXT.1.1 carrier; counterpart of [#onReplayRequest]'s `35=V`
+    /// range). The venue dialect carries `Symbol (55)` (the instrument),
+    /// `ApplBegSeqNum (1182)` / `ApplEndSeqNum (1183)` (the `RptSeq` range), and
+    /// `ApplReqID (1346)` (echoed on the `35=BX` `ApplicationMessageRequestAck`).
+    /// Routes to the same replay engine as [#onReplayRequest]; the implementor
+    /// emits the `35=BX` ack and re-streams the retained `35=X`.
+    ///
+    /// Default is a no-op so non-Artio / logging receivers need not implement it.
+    ///
+    /// @param session        the acquired Artio session
+    /// @param symbolAscii    `Symbol (55)` bytes (US-ASCII)
+    /// @param symbolLength   valid bytes in `symbolAscii`
+    /// @param applReqIdAscii `ApplReqID (1346)` bytes (US-ASCII)
+    /// @param applReqIdLength valid bytes in `applReqIdAscii`
+    /// @param fromSeq        `ApplBegSeqNum (1182)` — first `RptSeq` of the range
+    /// @param toSeq          `ApplEndSeqNum (1183)` — last `RptSeq` of the range
+    default void onApplicationMessageRequest(final Session session,
+                                             final byte[] symbolAscii, final int symbolLength,
+                                             final byte[] applReqIdAscii, final int applReqIdLength,
+                                             final long fromSeq, final long toSeq) {
+        // No-op by default.
+    }
+
     /// Session disconnect — drop all subscriptions for the session.
     ///
     /// @param session the disconnecting session

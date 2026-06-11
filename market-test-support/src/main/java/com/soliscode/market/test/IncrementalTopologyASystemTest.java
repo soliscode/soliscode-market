@@ -67,6 +67,11 @@ public abstract class IncrementalTopologyASystemTest {
     private final CopyOnWriteArrayList<ArtioFixTestClient> additionalArtioClients =
             new CopyOnWriteArrayList<>();
 
+    /// T-0175 — extra MD clients spawned by [#additionalFixtMarketDataClient];
+    /// stopped on `@AfterEach`.
+    private final CopyOnWriteArrayList<ArtioMarketDataTestClient> additionalMdClients =
+            new CopyOnWriteArrayList<>();
+
     /// Creates an IncrementalTopologyASystemTest.
     protected IncrementalTopologyASystemTest() {}
 
@@ -262,6 +267,29 @@ public abstract class IncrementalTopologyASystemTest {
         return client;
     }
 
+    /// T-0175 — spins up an extra MD client that logs on with the **FIXT.1.1**
+    /// session layer and the given `DefaultApplVerID (1137)`, pinned to the
+    /// venue's embedded `MediaDriver`. The `senderCompId` MUST be mapped to a
+    /// FIXT.1.1 dialect plugin in the active profile
+    /// (`market.md-fix.dialects.<senderCompId>`). Tracked + stopped on `@AfterEach`.
+    ///
+    /// @param senderCompId     the FIXT.1.1 client's SenderCompID
+    /// @param defaultApplVerId the `DefaultApplVerID` value (e.g. `"9"` for FIX 5.0 SP2)
+    /// @return a started FIXT.1.1 [ArtioMarketDataTestClient]
+    protected ArtioMarketDataTestClient additionalFixtMarketDataClient(
+            final String senderCompId, final String defaultApplVerId) {
+        MediaDriver driver = Objects.requireNonNull(autowiredMediaDriver,
+                "MediaDriver must be available; market.artio.enabled=true required");
+        ArtioMarketDataTestClient client = new ArtioMarketDataTestClient(
+                "localhost", SharedPorts.mdPort(), senderCompId, "IMARKET",
+                ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+                driver.aeronDirectoryName());
+        client.enableFixt11(defaultApplVerId);
+        client.start();
+        additionalMdClients.add(client);
+        return client;
+    }
+
     @AfterEach
     void stopAdditionalArtioClients() {
         for (ArtioFixTestClient client : additionalArtioClients) {
@@ -272,6 +300,14 @@ public abstract class IncrementalTopologyASystemTest {
             }
         }
         additionalArtioClients.clear();
+        for (ArtioMarketDataTestClient client : additionalMdClients) {
+            try {
+                client.stop();
+            } catch (RuntimeException e) {
+                // Best-effort teardown.
+            }
+        }
+        additionalMdClients.clear();
     }
 
     private void waitForVenueSessionRegistered(final String senderCompId, final String targetCompId) {
