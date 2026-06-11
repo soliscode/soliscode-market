@@ -179,6 +179,12 @@ views, reusable encode buffers), preserving the hot-path constraint.
 - A new order-entry dialect is a **new jar + a `ServiceLoader` entry + a config
   mapping** — no changes to `market-matching`, `market-sequencer`, or the platform
   session machinery (NFR N-08).
+- **Deployment & boot lifecycle** follow F-038's model — `ServiceLoader` discovery
+  on the venue's primary classloader (third-party jars deployed via rebuild-in or a
+  Spring Boot `PropertiesLauncher` `loader.path` drop-in dir), fail-fast boot
+  validation, the all-processes-identical-jars invariant for failover dictionary
+  parity, and the single-classloader caveat. See F-040 `design.md` §10; the exact
+  packaging guide is a tech-design deliverable.
 
 ## Related
 

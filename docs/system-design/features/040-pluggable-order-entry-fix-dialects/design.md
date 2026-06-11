@@ -168,7 +168,95 @@ market-api      com.soliscode.market.api.features         — SessionLayerFeatur
 `market-session` stays Spring-free (MOD-2). New dialect = new jar + `ServiceLoader`
 descriptor + config mapping (MOD-3 / N-08).
 
-## 10. Threading & allocation
+## 10. Plugin packaging, deployment & boot lifecycle
+
+How a third-party codebase ships an order-entry dialect and how the venue loads
+it. Mirrors F-038's deployment model; the exact packaging-guide specifics are
+deferred to tech-design (a `third-party-plugin-guide.md`), as F-038 did.
+
+### 10.1 Authoring (compile-only dependency on `market-api`)
+A plugin author depends **only** on `market-api` (the SPI module) at `provided`
+scope — they get `OeFixFormatPlugin`, `OePluginManifest`, the neutral views, and
+`OeCapabilities`, never the engine. They implement the plugin, ship a FIX
+dictionary XML as a classpath resource (`dictionarySource()`), and add a
+`ServiceLoader` descriptor to their jar:
+
+```
+# META-INF/services/com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin
+com.acme.fixoe.AcmeFix44OePlugin
+```
+
+### 10.2 Deployment onto the venue classpath
+Discovery is `ServiceLoader.load(OeFixFormatPlugin.class)` on the venue's
+**primary classloader** (mirroring `MdFixConfiguration.discoverPlugins()`), so the
+plugin jar must be on that classpath. `market-app` is a Spring Boot **fat jar**
+(`spring-boot-maven-plugin repackage`), which gives two supported routes:
+
+- **(a) Rebuild-in** — add the plugin jar as a `market-app` dependency and rebuild;
+  it lands in `BOOT-INF/lib` and the default `JarLauncher` discovers it. Simplest;
+  appropriate for venue-vendored dialects.
+- **(b) Drop-in directory (no rebuild)** — launch via Spring Boot's
+  `PropertiesLauncher` with `loader.path=plugins/` (e.g. `-Dloader.path=plugins/`)
+  and place the plugin jar (plus its non-platform transitive deps) in `plugins/`.
+  `ServiceLoader` then discovers it without rebuilding the venue. This is the
+  true third-party drop-in path. **Note:** the default fat-jar `JarLauncher` does
+  **not** scan an external dir; selecting `PropertiesLauncher` (a repackage-layout
+  choice) is the enabling step and is a tech-design deliverable.
+
+### 10.3 Enablement & configuration
+The operator enables and binds the dialect via the `market.oe-fix.*` namespace
+(peer of `market.md-fix.*`):
+
+```yaml
+market:
+  oe-fix:
+    enabled: true
+    default-dialect: fix.4.4.oe.standard
+    dialects:
+      ACMECLIENT: fix.4.4.acme          # SenderCompID -> formatId (DIA-1)
+    plugins:
+      fix.4.4.acme:
+        config: { enabled: true }       # default true; per-plugin enablement
+```
+
+Plugin-private configuration lives under `market.oe-fix.plugins.<formatId>.config.*`
+and is delivered opaquely to the plugin via `OeStartupContext` at `start()` — the
+venue does not interpret it. A dialect that introduces a **new `BeginString`
+family** (e.g. FIXT.1.1, FIX.4.2) also needs its **session** dictionary registered
+on the order-entry acceptor (`overrideAcceptorFixDictionary`); a same-family
+dialect (e.g. `fix.4.4.acme`) reuses the FIX.4.4 session dictionary already
+present.
+
+### 10.4 Boot validation & lifecycle (fail-fast)
+`OeFixConfiguration` discovers, filters by `enabled`, and validates **before any
+session is accepted** — boot fails (the venue does not start) on any of:
+
+- duplicate `(formatId, schemaVersion)` across loaded jars — ERROR naming **both**
+  offending jars (OEP-3);
+- `beginString`/`applVerId` inconsistency (FIXT.1.1 ⇒ `applVerId` required);
+- malformed / unparseable dictionary XML — ERROR naming the offending plugin;
+- a plugin throwing from `start()` — ERROR naming the plugin + exception; `stop()`
+  is invoked best-effort on every already-started plugin before exit.
+
+On success each plugin is wrapped in a `SafePluginProxy` and assigned a dense
+index. At Logon, `SessionDialectResolver` binds the `SenderCompID` to the
+`formatId`; the acceptor routes that session's decode/encode through the bound
+plugin.
+
+### 10.5 Operational invariants & caveats
+- **Identical jars across all venue processes** — every process in a venue
+  (primary + each standby, across topologies) MUST load the **identical**
+  plugin-jar set. Divergent jars produce divergent effective dictionaries, so a
+  standby could not reproduce the primary's wire output after failover. Enforcing
+  jar parity across hosts is an operator-deployment concern (out of design scope),
+  same as F-038.
+- **Classloader isolation (v1)** — discovery uses the venue's primary classloader;
+  there is no per-plugin classloader, so two plugins with conflicting transitive
+  dependencies could collide. v1 relies on tightly-controlled in-tree plugins plus
+  operator vetting of third-party jars; a per-plugin classloader is a future
+  extension, not in scope.
+
+## 11. Threading & allocation
 
 - Inbound decode: Artio library poll thread; reusable flyweight views; no
   per-message heap allocation.
@@ -177,7 +265,7 @@ descriptor + config mapping (MOD-3 / N-08).
 - The platform's `OrderContextStore` / `PreTradeValidator` / dispatch are unchanged
   and remain on their existing threads.
 
-## 11. Open questions (resolve during implementation)
+## 12. Open questions (resolve during implementation)
 
 - **OQ-1** — exact `OeRequestSink` shape: one polymorphic `accept(view)` vs.
   per-message-type sink methods. Lean per-type for allocation-free dispatch;

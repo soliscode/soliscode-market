@@ -176,11 +176,38 @@ Adding an order-entry dialect MUST require only a new plugin jar, a `ServiceLoad
 descriptor, and a config mapping — no changes to `market-matching`,
 `market-sequencer`, or the platform session machinery.
 
+### Deployment & Lifecycle (DEP)
+
+#### Rule DEP-1 — `ServiceLoader` discovery on the venue classpath
+Plugins (in-tree and third-party) MUST be discovered via `ServiceLoader` on the
+venue's primary classloader. A third-party plugin is deployed by placing its jar
+on that classpath — either rebuilt into the venue (`BOOT-INF/lib`) or dropped into
+an external directory loaded via Spring Boot `PropertiesLauncher` `loader.path`.
+The plugin author MUST compile only against `market-api`.
+
+#### Rule DEP-2 — Identical plugin jars across all venue processes
+Every process in a venue (primary + each standby, across all topologies) MUST load
+the identical plugin-jar set. Jar divergence yields divergent effective
+dictionaries and a standby that cannot reproduce the primary's wire output after
+failover. (Enforcing jar parity across hosts is an operator-deployment concern.)
+
+#### Rule DEP-3 — Fail-fast boot validation
+Boot MUST fail (the venue does not start), before any session is accepted, on:
+a duplicate `(formatId, schemaVersion)` (ERROR naming both jars); an
+inconsistent manifest (FIXT.1.1 without `applVerId`); a malformed/unparseable
+dictionary (ERROR naming the plugin); or a plugin throwing from `start()` (ERROR
+naming the plugin; best-effort `stop()` on already-started plugins). Mirrors F-038.
+
+#### Rule DEP-4 — Plugin-private configuration via `OeStartupContext`
+Per-plugin configuration under `market.oe-fix.plugins.<formatId>.config.*` MUST be
+delivered opaquely to the plugin through `OeStartupContext` at `start()`; the venue
+MUST NOT interpret it.
+
 ## Acceptance Criteria (by implementation task)
 
 ### T-0180 — SPI + registry + FIX 4.4 strangler
-- [ ] OEP-1..5, DEC-1..3, ENC-1..3, MOD-1..3 satisfied; `OeFixFormatPlugin` SPI +
-  registry + `ServiceLoader` discovery + boot validation in place.
+- [ ] OEP-1..5, DEC-1..3, ENC-1..3, MOD-1..3, DEP-1..4 satisfied; `OeFixFormatPlugin`
+  SPI + registry + `ServiceLoader` discovery + fail-fast boot validation in place.
 - [ ] MIG-1..3 satisfied; `fix.4.4.oe.standard` runs the live path with a wire-diff
   parity test (MIG-2).
 - [ ] `OeFixConfiguration` / `OeFixProperties` wired (`market.oe-fix.*`).
