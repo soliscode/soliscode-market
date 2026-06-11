@@ -280,6 +280,14 @@ class EtcdStoresSmokeIT {
                 LockSupport.parkNanos(Duration.ofMillis(50).toNanos());
             }
             assertThat(mgr.isActive()).as("manager should acquire lease").isTrue();
+            // T-0176: the acquired callback fires asynchronously relative to
+            // isActive() flipping true, so wait briefly for the count rather than
+            // reading it immediately (a narrow timing window — perturbed by the
+            // vertx 4.5.28 bump — otherwise makes this assertion flaky).
+            long acquiredDeadline = System.nanoTime() + Duration.ofSeconds(2).toNanos();
+            while (System.nanoTime() < acquiredDeadline && acquiredCount.get() < 1) {
+                LockSupport.parkNanos(Duration.ofMillis(20).toNanos());
+            }
             assertThat(acquiredCount.get()).isEqualTo(1);
             assertThat(mgr.currentHolder()).contains("test-coord");
         }
