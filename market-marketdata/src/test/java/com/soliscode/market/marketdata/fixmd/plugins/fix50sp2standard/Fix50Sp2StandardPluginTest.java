@@ -1,5 +1,6 @@
 package com.soliscode.market.marketdata.fixmd.plugins.fix50sp2standard;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.OptionalInt;
 
@@ -12,6 +13,7 @@ import com.soliscode.market.api.fixmd.spi.events.SnapshotEvent;
 import com.soliscode.market.marketdata.fixmd.plugins.fix44standard.Fix44StandardPlugin;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// T-0034 — verifies the FIX 5.0 SP2 plugin's FIXT.1.1 identity and that it
 /// shares the version-stable MD body encoding with the FIX 4.4 plugin: the
@@ -54,6 +56,37 @@ final class Fix50Sp2StandardPluginTest {
         p44.encodeIncrementalRefreshBody(inc, v44, 0);
         p50.encodeIncrementalRefreshBody(inc, v50, 0);
         assertThat(p50.lastMdReqIdSpliceOffset()).isEqualTo(p44.lastMdReqIdSpliceOffset());
+    }
+
+    @Test
+    void encodesApplicationMessageRequestAckBody() {
+        // T-0175: 35=BX body — 35=BX | 1346=<reqId> | 1347=0 | 1348=<type>.
+        final byte[] reqId = "AR-7".getBytes(StandardCharsets.US_ASCII);
+        final byte[] out = new byte[128];
+        final int n = Fix50Sp2StandardPlugin.encodeApplicationMessageRequestAck(
+                reqId, 0, reqId.length,
+                Fix50Sp2StandardPlugin.APPL_RESPONSE_TYPE_REQUEST_PROCEEDING, out, 0);
+        final String soh = String.valueOf((char) 0x01);
+        assertThat(new String(out, 0, n, StandardCharsets.US_ASCII))
+                .isEqualTo("35=BX" + soh + "1346=AR-7" + soh + "1347=0" + soh + "1348=0" + soh);
+    }
+
+    @Test
+    void applicationMessageRequestAckCarriesNoDataResponseType() {
+        final byte[] reqId = "X".getBytes(StandardCharsets.US_ASCII);
+        final byte[] out = new byte[64];
+        final int n = Fix50Sp2StandardPlugin.encodeApplicationMessageRequestAck(
+                reqId, 0, reqId.length,
+                Fix50Sp2StandardPlugin.APPL_RESPONSE_TYPE_NO_DATA, out, 0);
+        assertThat(new String(out, 0, n, StandardCharsets.US_ASCII))
+                .endsWith(String.valueOf((char) 0x01) + "1348=2" + (char) 0x01);
+    }
+
+    @Test
+    void applicationMessageRequestAckRejectsOutOfRangeResponseType() {
+        assertThatThrownBy(() -> Fix50Sp2StandardPlugin.encodeApplicationMessageRequestAck(
+                new byte[] {(byte) 'A'}, 0, 1, 10, new byte[32], 0))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private static SnapshotEvent snapshot() {

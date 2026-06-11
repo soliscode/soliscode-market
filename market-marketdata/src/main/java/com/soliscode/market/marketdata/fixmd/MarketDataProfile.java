@@ -52,12 +52,13 @@ public record MarketDataProfile(
         AUTO,
         /// The range rides on the existing `MarketDataRequest (35=V,
         /// SubscriptionRequestType=1)` carrying `1182`/`1183`. The pre-5.0
-        /// carrier; the only one wired end-to-end today (T-0169).
+        /// carrier, used by FIX 4.x sessions (T-0169).
         MARKET_DATA_REQUEST,
-        /// The FIX 5.0 `ApplicationMessageRequest (35=BW)` carrier (with an
-        /// `ApplicationMessageReport (35=BX)` close). Recognised but not yet wired
-        /// end-to-end — deferred to the FIX 5.0 / FIXT.1.1 session work (T-0034),
-        /// which adds the 5.0 codecs this carrier needs.
+        /// The FIX 5.0 `ApplicationMessageRequest (35=BW)` carrier, acknowledged
+        /// by an `ApplicationMessageRequestAck (35=BX)`. Wired end-to-end for
+        /// FIXT.1.1 sessions (T-0175): `MdArtioSessionHandler` decodes the inbound
+        /// `35=BW` range and routes it through the same replay engine as the
+        /// `35=V` carrier; `Fix50Sp2StandardPlugin` encodes the `35=BX` ack.
         APPLICATION_MESSAGE_REQUEST;
 
         /// Resolves this carrier setting against an inbound session's

@@ -218,12 +218,11 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         dispatcher.setReplayRecovery(replay, newProfile.effectiveReplayRingSlots());
         if (replay) {
             // The request carrier is resolved per-session from the bound dialect's
-            // FIX version (AUTO → 35=V for FIX 4.x, 35=BW for FIXT.1.1/5.0). Only
-            // the 35=V carrier is wired end-to-end today; a FIXT.1.1 session that
-            // resolves to 35=BW is handled by the inbound recognition path, which
-            // logs the T-0034 deferral.
-            log.info("MarketDataProfile recovery=REPLAY active: ringSlots={} requestCarrier={} "
-                    + "(35=BW carrier deferred to FIX 5.0 / FIXT.1.1 support, T-0034)",
+            // FIX version (AUTO → 35=V for FIX 4.x, 35=BW for FIXT.1.1/5.0). Both
+            // carriers are wired end-to-end: the 35=V range (T-0169) and the FIX
+            // 5.0 35=BW ApplicationMessageRequest (T-0175), routed through the same
+            // carrier-agnostic replay engine.
+            log.info("MarketDataProfile recovery=REPLAY active: ringSlots={} requestCarrier={}",
                     newProfile.effectiveReplayRingSlots(), newProfile.replayRequestCarrier());
         }
     }

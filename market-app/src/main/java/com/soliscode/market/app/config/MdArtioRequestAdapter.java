@@ -14,6 +14,7 @@ import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+import com.soliscode.market.marketdata.fixmd.plugins.fix50sp2standard.Fix50Sp2StandardPlugin;
 import com.soliscode.market.session.SessionOutboundWriter;
 
 import io.aeron.Publication;
@@ -57,6 +58,14 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
     /// `MarketDataFIXAcceptor` for incremental-disabled / dialect-binding /
     /// limit-exceeded / too-many-symbols paths).
     private static final String REJ_OTHER = "99";
+
+    /// T-0175 — FIXT.1.1 `BeginString (8)` field bytes for framing the `35=BX`
+    /// ApplicationMessageRequestAck (sent only on FIXT.1.1 sessions).
+    private static final byte[] BEGIN_STRING_FIXT11 = "8=FIXT.1.1".getBytes(StandardCharsets.US_ASCII);
+    /// T-0175 — `ApplVerID (1128) = 9` (FIX 5.0 SP2) for the `35=BX` header.
+    private static final byte[] APPL_VER_ID_FIX50SP2 = "9".getBytes(StandardCharsets.US_ASCII);
+    /// `MsgType (35) = BX` packed little-endian as Artio's `messageType` long.
+    private static final long MSG_TYPE_APPL_MSG_REQ_ACK = 'B' | ('X' << 8);
 
     private final MdFixAcceptorBridge bridge;
     private final DepthCacheStore depthCacheStore;
@@ -195,6 +204,76 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         final boolean queued = bridge.onReplayRequestArtio(session, instrumentId, fromSeq, toSeq);
         LOG.info("MD replay request: session={} symbol={} range=[{}, {}] queued={}",
                 session.id(), symbol, fromSeq, toSeq, queued);
+    }
+
+    @Override
+    public void onApplicationMessageRequest(final Session session,
+                                            final byte[] symbolAscii, final int symbolLength,
+                                            final byte[] applReqIdAscii, final int applReqIdLength,
+                                            final long fromSeq, final long toSeq) {
+        Objects.requireNonNull(session, "session");
+        // T-0175: the FIX 5.0 35=BW carrier (FIXT.1.1 sessions). Resolve the
+        // instrument and queue the same carrier-agnostic replay as the 35=V
+        // path, then acknowledge with a 35=BX ApplicationMessageRequestAck:
+        // ApplResponseType=0 (proceeding) when the retained 35=X re-stream
+        // follows, =2 (no data) when there is nothing to replay.
+        final byte[] applReqId = copyOf(applReqIdAscii, applReqIdLength);
+        final String symbol = new String(symbolAscii, 0, symbolLength, StandardCharsets.US_ASCII);
+        final int instrumentId = symbolToInstrument.getOrDefault(symbol, -1);
+        if (instrumentId < 0 || fromSeq < 1L || toSeq < fromSeq) {
+            LOG.info("MD 35=BW replay rejected (unknown symbol / bad range): session={} symbol={} range=[{}, {}]",
+                    session.id(), symbol, fromSeq, toSeq);
+            sendApplicationMessageRequestAck(session, applReqId,
+                    Fix50Sp2StandardPlugin.APPL_RESPONSE_TYPE_NO_DATA);
+            return;
+        }
+        // Send the 35=BX ack BEFORE queuing the replay: the ack is framed on this
+        // (library poll) thread and its sequence number is assigned here, while
+        // the replayed 35=X are sent on the MD dispatch/writer thread. Queuing
+        // wakes that thread, so emitting the ack first — then offering to the
+        // replay queue (which establishes happens-before for the drain) — keeps
+        // the session's outbound sequence monotonic (35=BX < replayed 35=X) and
+        // avoids a cross-thread MsgSeqNum race.
+        sendApplicationMessageRequestAck(session, applReqId,
+                Fix50Sp2StandardPlugin.APPL_RESPONSE_TYPE_REQUEST_PROCEEDING);
+        final boolean queued = bridge.onReplayRequestArtio(session, instrumentId, fromSeq, toSeq);
+        LOG.info("MD 35=BW replay request: session={} symbol={} range=[{}, {}] queued={}",
+                session.id(), symbol, fromSeq, toSeq, queued);
+    }
+
+    /// T-0175 — frames + sends a FIX 5.0 `35=BX ApplicationMessageRequestAck`
+    /// (FIXT.1.1 / `1128=9`) acknowledging a `35=BW` request. The body is encoded
+    /// by [Fix50Sp2StandardPlugin#encodeApplicationMessageRequestAck] (the
+    /// 5.0-only message lives on the 5.0 plugin); this framer adds the FIXT.1.1
+    /// session header and serialises through [SessionOutboundWriter].
+    private void sendApplicationMessageRequestAck(final Session session, final byte[] applReqId,
+                                                  final int applResponseType) {
+        if (!session.isActive()) {
+            return;
+        }
+        final int bodyLen = Fix50Sp2StandardPlugin.encodeApplicationMessageRequestAck(
+                applReqId, 0, applReqId.length, applResponseType, rejectBodyBuffer, 0);
+        final int seqNum = session.lastSentMsgSeqNum() + 1;
+        final byte[] senderCompIdBytes = session.compositeKey().localCompId()
+                .getBytes(StandardCharsets.US_ASCII);
+        final byte[] targetCompIdBytes = session.compositeKey().remoteCompId()
+                .getBytes(StandardCharsets.US_ASCII);
+        rejectFramer.frame(
+                rejectBodyBuffer, 0, bodyLen,
+                rejectBodyBuffer, 0, 0, /*spliceOffset=*/ -1,
+                senderCompIdBytes, 0, senderCompIdBytes.length,
+                targetCompIdBytes, 0, targetCompIdBytes.length,
+                BEGIN_STRING_FIXT11, APPL_VER_ID_FIX50SP2, 0, APPL_VER_ID_FIX50SP2.length,
+                seqNum, System.currentTimeMillis());
+        final long position = SessionOutboundWriter.send(session,
+                rejectFramer.buffer(), rejectFramer.frameOffset(), rejectFramer.frameLength(),
+                seqNum, MSG_TYPE_APPL_MSG_REQ_ACK);
+        if (position < 0L) {
+            final boolean backPressure = position == Publication.BACK_PRESSURED
+                    || position == Publication.ADMIN_ACTION;
+            LOG.warn("MD 35=BX ack trySend failed (position={}{}): session={}",
+                    position, backPressure ? ", back-pressured" : "", session.id());
+        }
     }
 
     @Override

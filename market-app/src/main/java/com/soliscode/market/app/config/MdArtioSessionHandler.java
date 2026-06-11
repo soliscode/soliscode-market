@@ -49,6 +49,12 @@ public final class MdArtioSessionHandler implements SessionHandler {
     /// single-character `V` is just `0x56`.
     private static final long MSG_TYPE_MARKET_DATA_REQUEST = 'V';
 
+    /// T-0175 — `MsgType (35) = BW` (FIX 5.0 `ApplicationMessageRequest`) packed
+    /// little-endian: `'B' | ('W' << 8)` = `0x5742`. The FIXT.1.1 REPLAY-recovery
+    /// carrier (`MarketDataProfile.ReplayRequestCarrier.APPLICATION_MESSAGE_REQUEST`),
+    /// the 5.0-native counterpart of the FIX 4.x `35=V` range carrier.
+    private static final long MSG_TYPE_APPLICATION_MESSAGE_REQUEST = 'B' | ('W' << 8);
+
     private final MdRequestReceiver receiver;
     private final OtfParser parser;
     private final MdRequestOtfAcceptor acceptor;
@@ -91,7 +97,9 @@ public final class MdArtioSessionHandler implements SessionHandler {
                             final int sequenceIndex, final long messageType,
                             final long timestampInNs, final long position,
                             final OnMessageInfo messageInfo) {
-        if (messageType != MSG_TYPE_MARKET_DATA_REQUEST) {
+        final boolean marketDataRequest = messageType == MSG_TYPE_MARKET_DATA_REQUEST;
+        final boolean applicationMessageRequest = messageType == MSG_TYPE_APPLICATION_MESSAGE_REQUEST;
+        if (!marketDataRequest && !applicationMessageRequest) {
             return Action.CONTINUE;
         }
         acceptor.reset();
@@ -104,8 +112,32 @@ public final class MdArtioSessionHandler implements SessionHandler {
                         session, acceptor.applVerIdBuffer(), acceptor.applVerIdLength())) {
             return Action.CONTINUE;
         }
-        dispatch(session);
+        if (applicationMessageRequest) {
+            // T-0175: FIX 5.0 35=BW REPLAY carrier (FIXT.1.1 sessions).
+            dispatchApplicationMessageRequest(session);
+        } else {
+            dispatch(session);
+        }
         return Action.CONTINUE;
+    }
+
+    /// T-0175 — dispatches a decoded `35=BW ApplicationMessageRequest` as a
+    /// REPLAY-recovery request. The venue dialect carries `Symbol (55)` (the
+    /// instrument), `ApplBegSeqNum (1182)` / `ApplEndSeqNum (1183)` (the
+    /// `RptSeq` range), and `ApplReqID (1346)` (the request correlation id,
+    /// echoed on the `35=BX` ack). Routed through the carrier-agnostic
+    /// [MdRequestReceiver#onApplicationMessageRequest]; a missing symbol or an
+    /// absent range is dropped (the latter is malformed for a retransmission).
+    private void dispatchApplicationMessageRequest(final Session session) {
+        if (acceptor.symbolLength() == 0 || !acceptor.hasReplayRange()) {
+            LOG.warn("Discarding 35=BW with missing Symbol/range: session={} symbolLen={} range=[{}, {}]",
+                    session.id(), acceptor.symbolLength(), acceptor.applBegSeqNo(), acceptor.applEndSeqNo());
+            return;
+        }
+        receiver.onApplicationMessageRequest(session,
+                acceptor.symbolBuffer(), acceptor.symbolLength(),
+                acceptor.applReqIdBuffer(), acceptor.applReqIdLength(),
+                acceptor.applBegSeqNo(), acceptor.applEndSeqNo());
     }
 
     private void dispatch(final Session session) {
@@ -190,13 +222,18 @@ public final class MdArtioSessionHandler implements SessionHandler {
         // T-0034 / ADR-034: per-message ApplVerID override (FIXT.1.1 header
         // field; validated against the session's bound version per Rule DIC-4).
         private static final int TAG_APPL_VER_ID = 1128;
+        // T-0175: FIX 5.0 ApplicationMessageRequest (35=BW) correlation id,
+        // echoed on the 35=BX ApplicationMessageRequestAck.
+        private static final int TAG_APPL_REQ_ID = 1346;
 
         private final byte[] symbolBuffer = new byte[FIELD_BUFFER_SIZE];
         private final byte[] mdReqIdBuffer = new byte[FIELD_BUFFER_SIZE];
         private final byte[] applVerIdBuffer = new byte[FIELD_BUFFER_SIZE];
+        private final byte[] applReqIdBuffer = new byte[FIELD_BUFFER_SIZE];
         private int symbolLength;
         private int mdReqIdLength;
         private int applVerIdLength;
+        private int applReqIdLength;
         private byte subscriptionRequestType;
         private boolean incremental;
         private int noRelatedSym;
@@ -211,6 +248,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
             symbolLength = 0;
             mdReqIdLength = 0;
             applVerIdLength = 0;
+            applReqIdLength = 0;
             subscriptionRequestType = 0;
             incremental = false;
             noRelatedSym = 0;
@@ -224,6 +262,8 @@ public final class MdArtioSessionHandler implements SessionHandler {
         int mdReqIdLength() { return mdReqIdLength; }
         byte[] applVerIdBuffer() { return applVerIdBuffer; }
         int applVerIdLength() { return applVerIdLength; }
+        byte[] applReqIdBuffer() { return applReqIdBuffer; }
+        int applReqIdLength() { return applReqIdLength; }
         byte subscriptionRequestType() { return subscriptionRequestType; }
         boolean isIncremental() { return incremental; }
         int noRelatedSym() { return noRelatedSym; }
@@ -289,6 +329,11 @@ public final class MdArtioSessionHandler implements SessionHandler {
                     final int copy = Math.min(length, applVerIdBuffer.length);
                     buffer.getBytes(applVerIdBuffer, offset, copy);
                     applVerIdLength = copy;
+                }
+                case TAG_APPL_REQ_ID -> {
+                    final int copy = Math.min(length, applReqIdBuffer.length);
+                    buffer.getBytes(applReqIdBuffer, offset, copy);
+                    applReqIdLength = copy;
                 }
                 default -> {
                     // Unknown / non-relevant tag — ignored. Plugin-dialect
