@@ -57,10 +57,12 @@ class MarketDataFixt11ReplaySystemTest extends IncrementalTopologyASystemTest {
         // next 35=X arrivals are the replayed copies).
         fixtClient.requestReplayApplicationMessage("AAPL", seqs[0], seqs[2]);
 
-        // The venue acknowledges with 35=BX (ApplResponseType=0 — proceeding).
+        // The venue acknowledges with a spec-accurate 35=BX: ApplResponseType=0
+        // (proceeding) and the NoApplIDs group echoing RefApplID(1355)=Symbol.
         final FixView ack = fixtClient.awaitApplicationMessageAck(TIMEOUT);
         assertThat(ack.getString(FixTags.MSG_TYPE)).isEqualTo("BX");
         assertThat(ack.getInt(1348)).as("ApplResponseType = request proceeding").isZero();
+        assertThat(ack.getString(1355)).as("RefApplID echoes the instrument stream").isEqualTo("AAPL");
 
         // ...then re-streams the retained 35=X in RptSeq order — no gaps.
         final FixView r0 = fixtClient.awaitIncremental("AAPL", TIMEOUT);
@@ -70,6 +72,14 @@ class MarketDataFixt11ReplaySystemTest extends IncrementalTopologyASystemTest {
         assertThat(r0.getInt(FixTags.RPT_SEQ)).isEqualTo(seqs[0]);
         assertThat(r1.getInt(FixTags.RPT_SEQ)).isEqualTo(seqs[1]);
         assertThat(r2.getInt(FixTags.RPT_SEQ)).isEqualTo(seqs[2]);
+
+        // ...and a 35=BY ApplicationMessageReport completes the retransmission:
+        // ApplReportType(1426)=3 with ApplLastSeqNum(1357) = the last replayed RptSeq.
+        final FixView report = fixtClient.awaitApplicationMessageReport(TIMEOUT);
+        assertThat(report.getString(FixTags.MSG_TYPE)).isEqualTo("BY");
+        assertThat(report.getInt(1426)).as("ApplReportType = ApplLastSeqNum").isEqualTo(3);
+        assertThat(report.getString(1355)).isEqualTo("AAPL");
+        assertThat(report.getInt(1357)).as("ApplLastSeqNum = last replayed RptSeq").isEqualTo(seqs[2]);
 
         // The live incremental stream resumes contiguously.
         final String resumeId = UUID.randomUUID().toString().substring(0, 8);

@@ -12,6 +12,7 @@ Build a production-grade electronic market that:
 - Matches orders using a pluggable matching engine, with a Central Limit Order Book (CLOB) as the first implementation
 - Supports RFQ (Request-for-Quote) workflows via a pluggable RFQ engine; each instrument may be configured for order entry, RFQ, or both
 - Publishes execution reports and market data back to participants over FIX
+- Aims for the **session-layer and market-data FIX implementations to be a reference implementation** of the protocol — correct and spec-conformant (FIX 4.4 and FIXT.1.1 / FIX 5.0 SP2), exercising the protocol the way the standard intends — *in addition to* being high-performance and configurable. Pragmatic shortcuts are acceptable as interim steps but the standing goal is conformance; deviations from the spec are tracked as conformance tasks, not left as silent dialect quirks
 - Achieves both low latency and high throughput by keeping the execution critical path allocation-free and GC-pause-free
 - Offloads all non-execution work (logging, market data broadcast, audit/reporting) to separate threads or processes so they cannot stall matching
 - Is horizontally scalable at every layer — session handling, matching, and market data can each be scaled independently

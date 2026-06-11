@@ -59,34 +59,54 @@ final class Fix50Sp2StandardPluginTest {
     }
 
     @Test
-    void encodesApplicationMessageRequestAckBody() {
-        // T-0175: 35=BX body — 35=BX | 1346=<reqId> | 1347=0 | 1348=<type>.
+    void encodesApplicationMessageRequestAckBodyWithNoApplIDsGroup() {
+        // T-0177: spec-accurate 35=BX — 35=BX | 1346 | 1347=0 | 1348 | NoApplIDs
+        // group { 1355=RefApplID, 1182=from, 1183=to }.
         final byte[] reqId = "AR-7".getBytes(StandardCharsets.US_ASCII);
+        final byte[] symbol = "AAPL".getBytes(StandardCharsets.US_ASCII);
         final byte[] out = new byte[128];
         final int n = Fix50Sp2StandardPlugin.encodeApplicationMessageRequestAck(
-                reqId, 0, reqId.length,
+                reqId, 0, reqId.length, symbol, 0, symbol.length, 5L, 8L,
                 Fix50Sp2StandardPlugin.APPL_RESPONSE_TYPE_REQUEST_PROCEEDING, out, 0);
         final String soh = String.valueOf((char) 0x01);
         assertThat(new String(out, 0, n, StandardCharsets.US_ASCII))
-                .isEqualTo("35=BX" + soh + "1346=AR-7" + soh + "1347=0" + soh + "1348=0" + soh);
+                .isEqualTo("35=BX" + soh + "1346=AR-7" + soh + "1347=0" + soh + "1348=0" + soh
+                        + "1351=1" + soh + "1355=AAPL" + soh + "1182=5" + soh + "1183=8" + soh);
     }
 
     @Test
     void applicationMessageRequestAckCarriesNoDataResponseType() {
         final byte[] reqId = "X".getBytes(StandardCharsets.US_ASCII);
-        final byte[] out = new byte[64];
+        final byte[] symbol = "MSFT".getBytes(StandardCharsets.US_ASCII);
+        final byte[] out = new byte[128];
         final int n = Fix50Sp2StandardPlugin.encodeApplicationMessageRequestAck(
-                reqId, 0, reqId.length,
+                reqId, 0, reqId.length, symbol, 0, symbol.length, 1L, 1L,
                 Fix50Sp2StandardPlugin.APPL_RESPONSE_TYPE_NO_DATA, out, 0);
         assertThat(new String(out, 0, n, StandardCharsets.US_ASCII))
-                .endsWith(String.valueOf((char) 0x01) + "1348=2" + (char) 0x01);
+                .contains(String.valueOf((char) 0x01) + "1348=2" + (char) 0x01);
     }
 
     @Test
     void applicationMessageRequestAckRejectsOutOfRangeResponseType() {
         assertThatThrownBy(() -> Fix50Sp2StandardPlugin.encodeApplicationMessageRequestAck(
-                new byte[] {(byte) 'A'}, 0, 1, 10, new byte[32], 0))
+                new byte[] {(byte) 'A'}, 0, 1, new byte[] {(byte) 'S'}, 0, 1, 1L, 1L,
+                10, new byte[64], 0))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void encodesApplicationMessageReportBody() {
+        // T-0177: 35=BY — 35=BY | 1356=<reportId> | 1426=3 | NoApplIDs group
+        // { 1355=RefApplID, 1357=ApplLastSeqNum }.
+        final byte[] reportId = "RPT-3".getBytes(StandardCharsets.US_ASCII);
+        final byte[] symbol = "AAPL".getBytes(StandardCharsets.US_ASCII);
+        final byte[] out = new byte[128];
+        final int n = Fix50Sp2StandardPlugin.encodeApplicationMessageReport(
+                reportId, 0, reportId.length, symbol, 0, symbol.length, 8L, out, 0);
+        final String soh = String.valueOf((char) 0x01);
+        assertThat(new String(out, 0, n, StandardCharsets.US_ASCII))
+                .isEqualTo("35=BY" + soh + "1356=RPT-3" + soh + "1426=3" + soh
+                        + "1351=1" + soh + "1355=AAPL" + soh + "1357=8" + soh);
     }
 
     private static SnapshotEvent snapshot() {

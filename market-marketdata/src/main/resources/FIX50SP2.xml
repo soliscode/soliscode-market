@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  FIX 5.0 SP2 application dictionary for the fix.5.0sp2.standard market-data
+  plugin (T-0177). Focused fragment: the standard header/trailer plus the
+  market-data and application-sequencing messages this plugin emits/decodes
+  (35=W/X/f/h/Y/BW/BX/BY) and the fields they use — not the entire FIX 5.0 SP2
+  message catalogue. The session layer is FIXT.1.1 (Artio's fixt codecs); this
+  dictionary covers the *application* version (ApplVerID=9) carried over it.
+
+  On the MD path this is informational: inbound 35=V/35=BW is parsed by a
+  generic OTF tag-walk and outbound bytes are plugin-emitted, with the engine's
+  messageValidationStrategy=none(), so the dictionary is not consulted for
+  validation. It is shipped so the plugin no longer falls back to a minimal stub
+  and so third-party tooling has a real schema for the venue's 5.0 SP2 MD dialect.
+-->
+<fix type="FIX" major="5" minor="0" servicepack="2">
+    <header>
+        <field name="BeginString" required="Y"/>
+        <field name="BodyLength" required="Y"/>
+        <field name="MsgType" required="Y"/>
+        <field name="SenderCompID" required="Y"/>
+        <field name="TargetCompID" required="Y"/>
+        <field name="MsgSeqNum" required="Y"/>
+        <field name="SendingTime" required="Y"/>
+        <field name="ApplVerID" required="N"/>
+    </header>
+
+    <trailer>
+        <field name="CheckSum" required="Y"/>
+    </trailer>
+
+    <messages>
+        <message name="MarketDataSnapshotFullRefresh" msgtype="W" msgcat="app">
+            <field name="MDReqID" required="N"/>
+            <field name="Symbol" required="Y"/>
+            <field name="RptSeq" required="N"/>
+            <group name="NoMDEntries" required="Y">
+                <field name="MDEntryType" required="Y"/>
+                <field name="MDEntryPx" required="N"/>
+                <field name="MDEntrySize" required="N"/>
+                <field name="SecurityTradingStatus" required="N"/>
+            </group>
+        </message>
+
+        <message name="MarketDataIncrementalRefresh" msgtype="X" msgcat="app">
+            <field name="MDReqID" required="N"/>
+            <field name="RptSeq" required="N"/>
+            <field name="Symbol" required="N"/>
+            <group name="NoMDEntries" required="Y">
+                <field name="MDUpdateAction" required="Y"/>
+                <field name="MDEntryType" required="N"/>
+                <field name="MDEntryPx" required="N"/>
+                <field name="MDEntrySize" required="N"/>
+                <field name="Symbol" required="N"/>
+            </group>
+        </message>
+
+        <message name="SecurityStatus" msgtype="f" msgcat="app">
+            <field name="RptSeq" required="N"/>
+            <field name="Symbol" required="Y"/>
+            <field name="SecurityTradingStatus" required="N"/>
+            <field name="HaltReason" required="N"/>
+        </message>
+
+        <message name="TradingSessionStatus" msgtype="h" msgcat="app">
+            <field name="TradSesStatus" required="Y"/>
+        </message>
+
+        <message name="MarketDataRequestReject" msgtype="Y" msgcat="app">
+            <field name="MDReqID" required="Y"/>
+            <field name="MDReqRejReason" required="N"/>
+            <field name="Text" required="N"/>
+        </message>
+
+        <message name="ApplicationMessageRequest" msgtype="BW" msgcat="app">
+            <field name="ApplReqID" required="Y"/>
+            <field name="ApplReqType" required="Y"/>
+            <group name="NoApplIDs" required="Y">
+                <field name="RefApplID" required="Y"/>
+                <field name="ApplBegSeqNum" required="N"/>
+                <field name="ApplEndSeqNum" required="N"/>
+            </group>
+        </message>
+
+        <message name="ApplicationMessageRequestAck" msgtype="BX" msgcat="app">
+            <field name="ApplReqID" required="Y"/>
+            <field name="ApplReqType" required="N"/>
+            <field name="ApplResponseType" required="N"/>
+            <group name="NoApplIDs" required="N">
+                <field name="RefApplID" required="Y"/>
+                <field name="ApplBegSeqNum" required="N"/>
+                <field name="ApplEndSeqNum" required="N"/>
+            </group>
+        </message>
+
+        <message name="ApplicationMessageReport" msgtype="BY" msgcat="app">
+            <field name="ApplReportID" required="Y"/>
+            <field name="ApplReportType" required="Y"/>
+            <group name="NoApplIDs" required="N">
+                <field name="RefApplID" required="Y"/>
+                <field name="ApplLastSeqNum" required="N"/>
+            </group>
+        </message>
+    </messages>
+
+    <components/>
+
+    <fields>
+        <field number="8" name="BeginString" type="STRING"/>
+        <field number="9" name="BodyLength" type="LENGTH"/>
+        <field number="10" name="CheckSum" type="STRING"/>
+        <field number="34" name="MsgSeqNum" type="SEQNUM"/>
+        <field number="35" name="MsgType" type="STRING">
+            <value enum="W" description="MARKET_DATA_SNAPSHOT_FULL_REFRESH"/>
+            <value enum="X" description="MARKET_DATA_INCREMENTAL_REFRESH"/>
+            <value enum="f" description="SECURITY_STATUS"/>
+            <value enum="h" description="TRADING_SESSION_STATUS"/>
+            <value enum="Y" description="MARKET_DATA_REQUEST_REJECT"/>
+            <value enum="BW" description="APPLICATION_MESSAGE_REQUEST"/>
+            <value enum="BX" description="APPLICATION_MESSAGE_REQUEST_ACK"/>
+            <value enum="BY" description="APPLICATION_MESSAGE_REPORT"/>
+        </field>
+        <field number="49" name="SenderCompID" type="STRING"/>
+        <field number="52" name="SendingTime" type="UTCTIMESTAMP"/>
+        <field number="55" name="Symbol" type="STRING"/>
+        <field number="56" name="TargetCompID" type="STRING"/>
+        <field number="58" name="Text" type="STRING"/>
+        <field number="83" name="RptSeq" type="INT"/>
+        <field number="146" name="NoRelatedSym" type="NUMINGROUP"/>
+        <field number="262" name="MDReqID" type="STRING"/>
+        <field number="263" name="SubscriptionRequestType" type="CHAR"/>
+        <field number="264" name="MarketDepth" type="INT"/>
+        <field number="265" name="MDUpdateType" type="INT"/>
+        <field number="267" name="NoMDEntryTypes" type="NUMINGROUP"/>
+        <field number="268" name="NoMDEntries" type="NUMINGROUP"/>
+        <field number="269" name="MDEntryType" type="CHAR">
+            <value enum="0" description="BID"/>
+            <value enum="1" description="OFFER"/>
+            <value enum="2" description="TRADE"/>
+            <value enum="f" description="TRADING_SESSION_STATUS"/>
+        </field>
+        <field number="270" name="MDEntryPx" type="PRICE"/>
+        <field number="271" name="MDEntrySize" type="QTY"/>
+        <field number="279" name="MDUpdateAction" type="CHAR">
+            <value enum="0" description="NEW"/>
+            <value enum="1" description="CHANGE"/>
+            <value enum="2" description="DELETE"/>
+        </field>
+        <field number="281" name="MDReqRejReason" type="CHAR"/>
+        <field number="326" name="SecurityTradingStatus" type="INT"/>
+        <field number="327" name="HaltReason" type="INT"/>
+        <field number="340" name="TradSesStatus" type="INT"/>
+        <field number="1128" name="ApplVerID" type="STRING"/>
+        <field number="1137" name="DefaultApplVerID" type="STRING"/>
+        <field number="1182" name="ApplBegSeqNum" type="SEQNUM"/>
+        <field number="1183" name="ApplEndSeqNum" type="SEQNUM"/>
+        <field number="1346" name="ApplReqID" type="STRING"/>
+        <field number="1347" name="ApplReqType" type="INT">
+            <value enum="0" description="RETRANSMISSION_OF_INDEXED_APPLICATION_MESSAGES"/>
+        </field>
+        <field number="1348" name="ApplResponseType" type="INT">
+            <value enum="0" description="REQUEST_PROCEEDING"/>
+            <value enum="1" description="REQUEST_COMPLETED_APPLIED"/>
+            <value enum="2" description="REQUEST_COMPLETED_NO_DATA"/>
+        </field>
+        <field number="1351" name="NoApplIDs" type="NUMINGROUP"/>
+        <field number="1355" name="RefApplID" type="STRING"/>
+        <field number="1356" name="ApplReportID" type="STRING"/>
+        <field number="1357" name="ApplLastSeqNum" type="SEQNUM"/>
+        <field number="1426" name="ApplReportType" type="INT">
+            <value enum="0" description="RESET"/>
+            <value enum="1" description="HEARTBEAT"/>
+            <value enum="2" description="APPLICATION_MESSAGE_RESEND"/>
+            <value enum="3" description="APPL_LAST_SEQ_NUM"/>
+        </field>
+    </fields>
+</fix>

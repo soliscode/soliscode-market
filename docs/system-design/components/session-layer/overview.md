@@ -8,6 +8,8 @@
 
 Owns the FIX session lifecycle, pre-trade validation, order context management, and the translation between FIX messages and domain commands/events. In Topology B/C, provides crash recovery with event-log catch-up and quiescence-gated planned updates.
 
+**Design goal — reference implementation.** Beyond being high-performance and configurable, the FIX session layer has a stated goal to be a *reference implementation* of the protocol: correct and spec-conformant (FIX 4.4, FIXT.1.1) rather than a minimal, just-works dialect. Pragmatic shortcuts are acceptable as interim steps, but spec deviations are tracked as conformance tasks, not left as silent quirks (see [constitution.md §1](../../system/constitution.md)).
+
 ## 2. Interfaces
 
 ### Provided

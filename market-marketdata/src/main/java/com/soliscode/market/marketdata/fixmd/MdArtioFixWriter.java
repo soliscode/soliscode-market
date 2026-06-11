@@ -248,17 +248,31 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
         final byte msgType = slot.msgType();
         final int spliceOffset;
         final byte[] mdReqId;
+        // Artio's `messageType` long is the MsgType ASCII packed little-endian;
+        // single-char types are the byte itself, the two-char `35=BY` is packed.
+        final long artioMessageType;
         switch (msgType) {
             case FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH,
                  FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH -> {
                 spliceOffset = slot.spliceOffset();
                 mdReqId = subscriber.mdReqId();
+                artioMessageType = msgType;
             }
             case FrameSlot.MSG_TYPE_SECURITY_STATUS,
                  FrameSlot.MSG_TYPE_TRADING_SESSION_STATUS -> {
                 // No MDReqID on 35=f / 35=h.
                 spliceOffset = -1;
                 mdReqId = MdArtioFramerConstants.EMPTY;
+                artioMessageType = msgType;
+            }
+            case FrameSlot.MSG_TYPE_APPL_MSG_REPORT -> {
+                // T-0177: 35=BY ApplicationMessageReport (REPLAY complete) — no
+                // MDReqID, and the wire MsgType is the two chars "BY" (packed
+                // little-endian 'B' | ('Y' << 8)); the body already carries
+                // "35=BY", so this only fixes the Artio messageType metadata.
+                spliceOffset = -1;
+                mdReqId = MdArtioFramerConstants.EMPTY;
+                artioMessageType = 'B' | ('Y' << 8);
             }
             default -> {
                 log.warn("md-artio-fix-writer-{}: unknown msgType 0x{} — dropping slot",
@@ -292,7 +306,7 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
 
         final long position = session.trySend(
                 framer.buffer(), framer.frameOffset(), framer.frameLength(),
-                seqNum, (long) msgType);
+                seqNum, artioMessageType);
 
         if (position < 0L) {
             // BACK_PRESSURED / ADMIN_ACTION / NOT_CONNECTED — telemetry hook

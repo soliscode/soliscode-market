@@ -28,6 +28,7 @@ import com.soliscode.market.api.fixmd.spi.events.TradingSessionStatusEvent;
 import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheSnapshotProvider;
 import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.fixmd.plugins.fix50sp2standard.Fix50Sp2StandardPlugin;
 
 import uk.co.real_logic.artio.session.CompositeKey;
 
@@ -97,6 +98,12 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// single-dispatch-thread invariant holds.
     private final ConcurrentLinkedQueue<PendingReplayRequest> pendingReplayRequests =
             new ConcurrentLinkedQueue<>();
+
+    /// T-0177 — monotonic `ApplReportID (1356)` counter for `35=BY` reports
+    /// (MD dispatch thread only).
+    private long applReportSeq;
+    /// T-0177 — reusable buffer for encoding a `35=BY` body (MD dispatch thread).
+    private final byte[] applReportBuffer = new byte[256];
 
     /// `(artio-session-key, instrumentId)` → registered subscription. Needed
     /// for the unsubscribe path: the Artio handler receives a `35=V` with
@@ -647,11 +654,43 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         int n = 0;
         PendingReplayRequest pending;
         while ((pending = pendingReplayRequests.poll()) != null) {
-            dispatcher.replayRange(pending.subscription, pending.instrumentId,
+            final int replayed = dispatcher.replayRange(pending.subscription, pending.instrumentId,
                     pending.fromSeq, pending.toSeq, convergenceSource);
+            // T-0177: on a successful retransmission (35=X actually re-streamed)
+            // to a FIXT.1.1 / FIX 5.0 SP2 subscriber, emit a 35=BY
+            // ApplicationMessageReport (ApplReportType=3 ApplLastSeqNum) so the
+            // client gets an explicit retransmission-complete report. Emitted here
+            // on the dispatch thread after the replayed 35=X, so its sequence
+            // number follows them monotonically. (The aged-out fallback re-streams
+            // a fresh 35=W instead of the range and gets no 35=BY.)
+            if (replayed > 0 && pending.subscription.applVerIdAscii().length > 0) {
+                emitReplayCompleteReport(pending.subscription, pending.instrumentId, pending.toSeq);
+            }
             n++;
         }
         return n;
+    }
+
+    /// T-0177 — encodes and emits a FIX 5.0 SP2 `35=BY ApplicationMessageReport`
+    /// (REPLAY complete) for a FIXT.1.1 subscriber. `RefApplID (1355)` = the
+    /// instrument Symbol (ADR-035), resolved from the depth cache;
+    /// `ApplLastSeqNum (1357)` = the last replayed `RptSeq`. The 5.0-only message
+    /// is encoded by the FIX 5.0 plugin; the dispatcher frames + sends it.
+    /// MD dispatch thread only — `applReportBuffer` / `applReportSeq` need no
+    /// synchronisation.
+    private void emitReplayCompleteReport(final SubscriberSnapshot sub, final int instrumentId,
+                                          final long lastSeq) {
+        final DepthCacheEntry entry = depthCacheStore.get(instrumentId);
+        if (entry == null) {
+            return;
+        }
+        final byte[] refApplId = entry.symbol().getBytes(StandardCharsets.US_ASCII);
+        final byte[] reportId =
+                ("AMR-RPT-" + (++applReportSeq)).getBytes(StandardCharsets.US_ASCII);
+        final int len = Fix50Sp2StandardPlugin.encodeApplicationMessageReport(
+                reportId, 0, reportId.length, refApplId, 0, refApplId.length,
+                lastSeq, applReportBuffer, 0);
+        dispatcher.emitApplicationMessageReport(sub, applReportBuffer, len);
     }
 
     /// Test-only inspection: returns the depth of the synthetic-event queue.

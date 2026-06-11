@@ -218,12 +218,14 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         // ApplResponseType=0 (proceeding) when the retained 35=X re-stream
         // follows, =2 (no data) when there is nothing to replay.
         final byte[] applReqId = copyOf(applReqIdAscii, applReqIdLength);
+        // T-0177: the instrument rides as RefApplID (the application-stream id).
+        final byte[] refApplId = copyOf(symbolAscii, symbolLength);
         final String symbol = new String(symbolAscii, 0, symbolLength, StandardCharsets.US_ASCII);
         final int instrumentId = symbolToInstrument.getOrDefault(symbol, -1);
         if (instrumentId < 0 || fromSeq < 1L || toSeq < fromSeq) {
             LOG.info("MD 35=BW replay rejected (unknown symbol / bad range): session={} symbol={} range=[{}, {}]",
                     session.id(), symbol, fromSeq, toSeq);
-            sendApplicationMessageRequestAck(session, applReqId,
+            sendApplicationMessageRequestAck(session, applReqId, refApplId, fromSeq, toSeq,
                     Fix50Sp2StandardPlugin.APPL_RESPONSE_TYPE_NO_DATA);
             return;
         }
@@ -234,25 +236,30 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         // replay queue (which establishes happens-before for the drain) — keeps
         // the session's outbound sequence monotonic (35=BX < replayed 35=X) and
         // avoids a cross-thread MsgSeqNum race.
-        sendApplicationMessageRequestAck(session, applReqId,
+        sendApplicationMessageRequestAck(session, applReqId, refApplId, fromSeq, toSeq,
                 Fix50Sp2StandardPlugin.APPL_RESPONSE_TYPE_REQUEST_PROCEEDING);
         final boolean queued = bridge.onReplayRequestArtio(session, instrumentId, fromSeq, toSeq);
         LOG.info("MD 35=BW replay request: session={} symbol={} range=[{}, {}] queued={}",
                 session.id(), symbol, fromSeq, toSeq, queued);
     }
 
-    /// T-0175 — frames + sends a FIX 5.0 `35=BX ApplicationMessageRequestAck`
-    /// (FIXT.1.1 / `1128=9`) acknowledging a `35=BW` request. The body is encoded
-    /// by [Fix50Sp2StandardPlugin#encodeApplicationMessageRequestAck] (the
-    /// 5.0-only message lives on the 5.0 plugin); this framer adds the FIXT.1.1
-    /// session header and serialises through [SessionOutboundWriter].
+    /// T-0175 / T-0177 — frames + sends a FIX 5.0 SP2 `35=BX
+    /// ApplicationMessageRequestAck` (FIXT.1.1 / `1128=9`) acknowledging a `35=BW`
+    /// request. The body is encoded by
+    /// [Fix50Sp2StandardPlugin#encodeApplicationMessageRequestAck] (the 5.0-only
+    /// message lives on the 5.0 plugin), echoing the requested `RefApplID` +
+    /// range in the `NoApplIDs` group; this framer adds the FIXT.1.1 session
+    /// header and serialises through [SessionOutboundWriter].
     private void sendApplicationMessageRequestAck(final Session session, final byte[] applReqId,
+                                                  final byte[] refApplId,
+                                                  final long fromSeq, final long toSeq,
                                                   final int applResponseType) {
         if (!session.isActive()) {
             return;
         }
         final int bodyLen = Fix50Sp2StandardPlugin.encodeApplicationMessageRequestAck(
-                applReqId, 0, applReqId.length, applResponseType, rejectBodyBuffer, 0);
+                applReqId, 0, applReqId.length, refApplId, 0, refApplId.length,
+                fromSeq, toSeq, applResponseType, rejectBodyBuffer, 0);
         final int seqNum = session.lastSentMsgSeqNum() + 1;
         final byte[] senderCompIdBytes = session.compositeKey().localCompId()
                 .getBytes(StandardCharsets.US_ASCII);
