@@ -43,7 +43,12 @@
         <jacoco.surefireArgLine></jacoco.surefireArgLine>
 
         <!-- Dependency versions -->
-        <spring.boot.version>3.5.13</spring.boot.version>
+        <!-- T-0178: Spring Boot patch bump 3.5.13 -> 3.5.15 for the 2026-06 OWASP
+             CVE sweep (CVE-2026-40971/40974 spring-boot 9.8, CVE-2026-41293/43512
+             tomcat-embed-core 9.8, CVE-2026-41842/41850/41851 spring-web/core,
+             CVE-2026-42581 netty 9.8). One BOM bump covers spring-boot / spring-web
+             / spring-core / tomcat-embed-core / reactor-netty. Same-minor patch. -->
+        <spring.boot.version>3.5.15</spring.boot.version>
         <jctools.version>4.0.5</jctools.version>
         <sbe.version>1.37.1</sbe.version>
         <agrona.version>2.4.0</agrona.version>
@@ -61,23 +66,38 @@
              4.5.11 for CVE-2024-8391; T-0175 bumped to 4.5.28 for CVE-2025-11965 /
              CVE-2025-11966 (HTTP, CVSS 7.5). Same-minor, API-compatible patch. -->
         <vertx.version>4.5.28</vertx.version>
-        <!-- T-0174: force patched gRPC + Protobuf. jetcd 0.7.7 transitively pulls
-             grpc 1.60.0 (CVE-2024-11407, fixed 1.68.2) and protobuf-java 3.24.0
-             (CVE-2024-7254, fixed 3.25.5). Both are API-compatible bumps within
-             the same major line. -->
-        <grpc.version>1.68.2</grpc.version>
-        <protobuf.version>3.25.5</protobuf.version>
+        <!-- Force patched gRPC + Protobuf on jetcd 0.7.7 (jetcd pulls grpc 1.60.0 /
+             protobuf 3.24.0). T-0174 bumped to grpc 1.68.2 / protobuf 3.25.5 for
+             CVE-2024-11407 / CVE-2024-7254; T-0178 bumps grpc to 1.82.0 for
+             CVE-2026-33186 (grpc-core/grpc-protobuf 9.1). grpc 1.82.0 still aligns
+             to protobuf 3.25.8 (no protobuf-4 jump), so protobuf is bumped to
+             3.25.8 to match — both API-compatible within the same major line. -->
+        <grpc.version>1.82.0</grpc.version>
+        <protobuf.version>3.25.8</protobuf.version>
+        <!-- T-0178: force patched Netty for the 2026-06 OWASP sweep
+             (netty-transport 4.1.132 → CVE-2026-42581 9.8 + 9 more). Netty arrives
+             transitively via grpc-netty and Spring/reactor-netty; the netty-bom is
+             imported first (below) so this version wins over both. 4.1.135 (latest
+             4.1.x) still carried CVE-2026-42582 (7.5), so bumped to the 4.2 line —
+             4.2.15 clears it and is verified compatible with grpc-netty 1.82 (the
+             real etcd CAS path: EtcdStoresSmokeIT / EtcdTestHarnessSmokeIT green). -->
+        <netty.version>4.2.15.Final</netty.version>
         <spring.retry.version>2.0.7</spring.retry.version>
-        <log4j2.version>2.23.1</log4j2.version>
+        <!-- T-0178: log4j 2.x bump for the 2026-06 OWASP sweep (CVE-2026-34478/
+             34479/34480/34481 on log4j-api 7.5). Imported as a BOM below to
+             override Spring Boot's managed log4j. -->
+        <log4j2.version>2.25.4</log4j2.version>
         <slf4j.version>2.0.13</slf4j.version>
         <lmax.disruptor.version>3.4.4</lmax.disruptor.version>
         <junit.version>5.11.0</junit.version>
-        <assertj.version>3.26.3</assertj.version>
+        <!-- T-0178: assertj bump for the 2026-06 OWASP sweep (CVE-2026-24400 9.1). -->
+        <assertj.version>3.27.7</assertj.version>
         <mockito.version>5.13.0</mockito.version>
         <jmh.version>1.37</jmh.version>
         <micrometer.version>1.13.4</micrometer.version>
         <flyway.version>10.18.0</flyway.version>
-        <postgresql.version>42.7.4</postgresql.version>
+        <!-- T-0178: postgresql bump for the 2026-06 OWASP sweep (CVE-2026-42198 7.5). -->
+        <postgresql.version>42.7.11</postgresql.version>
         <h2.version>2.3.232</h2.version>
         <jackson.version>2.17.2</jackson.version>
         <maven.compiler.plugin.version>3.13.0</maven.compiler.plugin.version>
@@ -113,6 +133,24 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- T-0178: Netty + Log4j BOMs imported BEFORE the Spring Boot BOM so
+                 their (patched) versions win over Spring Boot's managed ones for
+                 the 2026-06 OWASP sweep. First-declared wins in dependencyManagement. -->
+            <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-bom</artifactId>
+                <version>${netty.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.logging.log4j</groupId>
+                <artifactId>log4j-bom</artifactId>
+                <version>${log4j2.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
             <!-- Spring Boot BOM -->
             <dependency>
                 <groupId>org.springframework.boot</groupId>
