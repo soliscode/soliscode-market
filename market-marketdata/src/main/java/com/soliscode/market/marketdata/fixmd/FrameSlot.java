@@ -38,6 +38,15 @@ public final class FrameSlot {
     /// market-state change).
     public static final byte MSG_TYPE_TRADING_SESSION_STATUS = (byte) 'h';
 
+    /// T-0177 — internal routing sentinel for the FIX 5.0 SP2
+    /// `ApplicationMessageReport (35=BY)` emitted on REPLAY completion. The wire
+    /// MsgType is the two-character `BY`, carried in the plugin-emitted body
+    /// (`35=BY<SOH>…`); this single byte only routes the slot through the writer
+    /// (no `MDReqID`, like `35=f`/`35=h`) and is mapped to Artio's two-char
+    /// `messageType` at send time. The `'Y'` value is the second char and never
+    /// collides with the single-char MD types above.
+    public static final byte MSG_TYPE_APPL_MSG_REPORT = (byte) 'Y';
+
     private final byte[] bodyBuf;
     private @Nullable SubscriberSnapshot subscriber;
     private int bodyLength;

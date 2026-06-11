@@ -62,6 +62,8 @@ final class MdArtioSessionHandlerReplayRoutingTest {
     /// Builds a `35=BW` frame; omits `1182`/`1183` when `from`/`to` are null.
     private static byte[] bw(final String applReqId, final String symbol,
                              final @Nullable String from, final @Nullable String to) {
+        // T-0177: spec-accurate 35=BW — the instrument rides as RefApplID(1355)
+        // inside the NoApplIDs(1351) group, with the range as 1182/1183.
         final StringBuilder body = new StringBuilder()
                 .append("35=BW").append(SOH)
                 .append("34=3").append(SOH)
@@ -70,7 +72,8 @@ final class MdArtioSessionHandlerReplayRoutingTest {
                 .append("52=20260611-00:00:00.000").append(SOH)
                 .append("1346=").append(applReqId).append(SOH)
                 .append("1347=0").append(SOH)
-                .append("55=").append(symbol).append(SOH);
+                .append("1351=1").append(SOH)
+                .append("1355=").append(symbol).append(SOH);
         if (from != null && to != null) {
             body.append("1182=").append(from).append(SOH)
                 .append("1183=").append(to).append(SOH);

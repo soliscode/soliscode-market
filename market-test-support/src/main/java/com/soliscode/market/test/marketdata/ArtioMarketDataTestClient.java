@@ -110,6 +110,9 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// T-0175: captured `ApplicationMessageRequestAck (35=BX)` responses to a
     /// FIX 5.0 `35=BW` REPLAY request.
     private final BlockingQueue<FixView> applicationMessageAckQueue = new LinkedBlockingQueue<>();
+    /// T-0177: captured `ApplicationMessageReport (35=BY)` retransmission-complete
+    /// reports.
+    private final BlockingQueue<FixView> applicationMessageReportQueue = new LinkedBlockingQueue<>();
     /// Symbols this client currently believes it has open subscriptions for.
     /// The bridge tracks subscription state per `(session, instrumentId)` and
     /// makes a second `subscribe` for the same pair a no-op (no fresh initial
@@ -422,11 +425,14 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         synchronized (this) {
             reqId = "AMR-" + (++reqIdCounter);
         }
-        // 35=BW body: 1346=<ApplReqID> 1347=0 55=<symbol> 1182=<from> 1183=<to>.
+        // T-0177: spec-accurate 35=BW body — ApplReqID(1346), ApplReqType(1347)=0,
+        // and a NoApplIDs(1351) group { RefApplID(1355)=symbol, ApplBegSeqNum(1182),
+        // ApplEndSeqNum(1183) } per FIX 5.0 SP2 application sequencing.
         final String body = "35=BW" + SOH_CHAR
                 + "1346=" + reqId + SOH_CHAR
                 + "1347=0" + SOH_CHAR
-                + "55=" + symbol + SOH_CHAR
+                + "1351=1" + SOH_CHAR
+                + "1355=" + symbol + SOH_CHAR
                 + "1182=" + fromSeq + SOH_CHAR
                 + "1183=" + toSeq + SOH_CHAR;
         final byte[] bodyBytes = body.getBytes(StandardCharsets.US_ASCII);
@@ -465,6 +471,25 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted awaiting 35=BX", e);
+        }
+    }
+
+    /// T-0177 — returns the next `ApplicationMessageReport (35=BY)` (REPLAY
+    /// retransmission complete) within `timeout`, or throws on timeout.
+    ///
+    /// @param timeout the maximum time to wait
+    /// @return the next `35=BY` report
+    public FixView awaitApplicationMessageReport(final Duration timeout) {
+        try {
+            final FixView msg =
+                    applicationMessageReportQueue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (msg == null) {
+                throw new AssertionError("No 35=BY ApplicationMessageReport within " + timeout);
+            }
+            return msg;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted awaiting 35=BY", e);
         }
     }
 
@@ -780,6 +805,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         incrementalQueues.values().forEach(BlockingQueue::clear);
         rejectQueue.clear();
         applicationMessageAckQueue.clear();
+        applicationMessageReportQueue.clear();
     }
 
     /// Drains in-flight snapshots by polling all queues for `window`, then
@@ -945,6 +971,10 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             // T-0175: ApplicationMessageRequestAck for a 35=BW REPLAY request.
             allMessages.add(view);
             applicationMessageAckQueue.offer(view);
+        } else if ("BY".equals(msgType)) {
+            // T-0177: ApplicationMessageReport — retransmission complete.
+            allMessages.add(view);
+            applicationMessageReportQueue.offer(view);
         }
         return Action.CONTINUE;
     }

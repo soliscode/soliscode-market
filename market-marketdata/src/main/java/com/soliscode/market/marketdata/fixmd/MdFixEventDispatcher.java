@@ -423,6 +423,32 @@ public final class MdFixEventDispatcher {
         return false;
     }
 
+    /// T-0177 — offers a pre-encoded FIX 5.0 SP2 `ApplicationMessageReport (35=BY)`
+    /// body to one subscriber, on the MD dispatch thread, immediately after its
+    /// REPLAY `35=X` re-stream. The body is plugin-emitted (the dialect-specific
+    /// `Fix50Sp2StandardPlugin`); this dispatcher stays format-agnostic — it only
+    /// frames the slot (the writer adds the FIXT.1.1 header) and offers it, so the
+    /// `35=BY` is sent with the next sequence number, monotonically after the
+    /// replayed `35=X` (single writer thread, FIFO).
+    ///
+    /// @param sub        the subscriber to report completion to
+    /// @param body       the pre-encoded `35=BY` body (`35=BY<SOH>…`)
+    /// @param bodyLength valid bytes in `body`
+    public void emitApplicationMessageReport(final SubscriberSnapshot sub,
+                                             final byte[] body, final int bodyLength) {
+        final FrameSlotWriter writer = writerPool.writerFor(sub.session());
+        final FrameSlot slot = writer.slotPool().acquire();
+        if (slot == null) {
+            return;
+        }
+        slot.populate(sub, body, 0, bodyLength, /*initialSnapshot=*/ false, sub.pluginIndex(),
+                /*spliceOffset=*/ -1, FrameSlot.MSG_TYPE_APPL_MSG_REPORT, /*rptSeq=*/ 0L);
+        stampLatency(slot);
+        if (writer.offer(slot)) {
+            sub.pendingFrames().incrementAndGet();
+        }
+    }
+
     /// Delivers a single `35=W` snapshot to one (active) subscriber — the REPLAY
     /// aged-out fallback. Encodes the body for the subscriber's plugin and offers
     /// it via the standard slot path (which advances `lastSnapshotSeq`).
