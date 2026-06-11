@@ -1,0 +1,189 @@
+package com.soliscode.market.api.fixoe.spi;
+
+/// Read-only, dialect-agnostic source view of an `ExecutionReport (35=8)` (F-040 /
+/// ADR-036). The platform fills a reusable instance from a matching event +
+/// `OrderContext` and passes it to
+/// [OeFixFormatPlugin#encodeExecutionReportBody]; the plugin reads it and emits
+/// its dialect's wire bytes — mapping [OeExecType] / [OeOrdStatus] / side /
+/// orderType / timeInForce / peg to its own wire values and tag numbers, and
+/// applying its own price scale.
+///
+/// Prices are fixed-point ×10,000 in the domain; the plugin applies its dialect
+/// scale on encode. Optional fields use `has*()` guards.
+public interface OeExecReportView {
+
+    /// Returns server order id (`OrderID (37)` source).
+    ///
+    /// @return server order id (`OrderID (37)` source)
+    long orderId();
+
+    /// Returns platform-generated `ExecID (17)`.
+    ///
+    /// @return platform-generated `ExecID (17)`
+    CharSequence execId();
+
+    /// Returns domain execution type.
+    ///
+    /// @return domain execution type
+    OeExecType execType();
+
+    /// Returns domain order status.
+    ///
+    /// @return domain order status
+    OeOrdStatus ordStatus();
+
+    /// Returns `ClOrdID (11)`.
+    ///
+    /// @return `ClOrdID (11)`
+    CharSequence clOrdId();
+
+    /// Returns whether an `OrigClOrdID (41)` applies (replace).
+    ///
+    /// @return whether an `OrigClOrdID (41)` applies (replace)
+    boolean hasOrigClOrdId();
+
+    /// Returns `OrigClOrdID (41)` (empty if not a replace).
+    ///
+    /// @return `OrigClOrdID (41)` (empty if not a replace)
+    CharSequence origClOrdId();
+
+    /// Returns whether an `ExecRefID (19)` applies (trade bust/correct).
+    ///
+    /// @return whether an `ExecRefID (19)` applies (trade bust/correct)
+    boolean hasExecRefId();
+
+    /// Returns referenced fill id for bust/correct (0 if absent).
+    ///
+    /// @return referenced fill id for bust/correct (0 if absent)
+    long execRefId();
+
+    /// Returns `Symbol (55)`.
+    ///
+    /// @return `Symbol (55)`
+    CharSequence symbol();
+
+    /// Returns domain side: 0=Buy, 1=Sell.
+    ///
+    /// @return domain side: 0=Buy, 1=Sell
+    int side();
+
+    /// Returns domain `OrderType` wire value.
+    ///
+    /// @return domain `OrderType` wire value
+    int orderType();
+
+    /// Returns order quantity.
+    ///
+    /// @return order quantity
+    long orderQty();
+
+    /// Returns whether a limit price applies.
+    ///
+    /// @return whether a limit price applies
+    boolean hasPrice();
+
+    /// Returns limit price, fixed-point ×10,000 (0 if absent).
+    ///
+    /// @return limit price, fixed-point ×10,000 (0 if absent)
+    long price();
+
+    /// Returns domain `TimeInForce` wire value.
+    ///
+    /// @return domain `TimeInForce` wire value
+    int timeInForce();
+
+    /// Returns whether a stop price applies.
+    ///
+    /// @return whether a stop price applies
+    boolean hasStopPx();
+
+    /// Returns stop price, fixed-point ×10,000 (0 if absent).
+    ///
+    /// @return stop price, fixed-point ×10,000 (0 if absent)
+    long stopPx();
+
+    /// Returns raw FIX `ExpireDate (432)` for GTD (empty if absent).
+    ///
+    /// @return raw FIX `ExpireDate (432)` for GTD (empty if absent)
+    CharSequence expireDate();
+
+    /// Returns cumulative filled quantity (`CumQty (14)`).
+    ///
+    /// @return cumulative filled quantity (`CumQty (14)`)
+    long cumQty();
+
+    /// Returns remaining open quantity (`LeavesQty (151)`).
+    ///
+    /// @return remaining open quantity (`LeavesQty (151)`)
+    long leavesQty();
+
+    /// Returns average fill price, fixed-point ×10,000 (`AvgPx (6)`).
+    ///
+    /// @return average fill price, fixed-point ×10,000 (`AvgPx (6)`)
+    long avgPx();
+
+    /// Returns whether this report carries a fill (`LastPx`/`LastQty`).
+    ///
+    /// @return whether this report carries a fill (`LastPx`/`LastQty`)
+    boolean hasFill();
+
+    /// Returns last fill price, fixed-point ×10,000 (0 if no fill).
+    ///
+    /// @return last fill price, fixed-point ×10,000 (0 if no fill)
+    long lastPx();
+
+    /// Returns last fill quantity (0 if no fill).
+    ///
+    /// @return last fill quantity (0 if no fill)
+    long lastQty();
+
+    /// Returns whether a `TradeReportID (571)` applies.
+    ///
+    /// @return whether a `TradeReportID (571)` applies
+    boolean hasTradeReportId();
+
+    /// Returns fill id for `TradeReportID (571)` (0 if absent).
+    ///
+    /// @return fill id for `TradeReportID (571)` (0 if absent)
+    long tradeReportId();
+
+    /// Returns whether an `Account (1)` applies.
+    ///
+    /// @return whether an `Account (1)` applies
+    boolean hasAccount();
+
+    /// Returns `Account (1)` (empty if absent).
+    ///
+    /// @return `Account (1)` (empty if absent)
+    CharSequence account();
+
+    /// Returns `ExecInst (18)` flags bitmask.
+    ///
+    /// @return `ExecInst (18)` flags bitmask
+    int execInstFlags();
+
+    /// Returns `PegType` wire byte.
+    ///
+    /// @return `PegType` wire byte
+    byte pegType();
+
+    /// Returns signed peg tick offset (0 if absent).
+    ///
+    /// @return signed peg tick offset (0 if absent)
+    int pegOffset();
+
+    /// Returns peg price cap, fixed-point ×10,000 (0 if absent).
+    ///
+    /// @return peg price cap, fixed-point ×10,000 (0 if absent)
+    long pegLimitPrice();
+
+    /// Returns whether a `Text (58)` applies.
+    ///
+    /// @return whether a `Text (58)` applies
+    boolean hasText();
+
+    /// Returns `Text (58)` (empty if absent).
+    ///
+    /// @return `Text (58)` (empty if absent)
+    CharSequence text();
+}
