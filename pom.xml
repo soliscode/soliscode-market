@@ -57,8 +57,10 @@
         <artio.version>0.177</artio.version>
         <chronicle.queue.version>5.25ea3</chronicle.queue.version>
         <jetcd.version>0.7.7</jetcd.version>
-        <!-- T-0165: patched Vert.x (jetcd transitively pulls 4.5.1 — CVE-2024-8391). -->
-        <vertx.version>4.5.11</vertx.version>
+        <!-- Patched Vert.x (jetcd transitively pulls an older 4.5.x). T-0165 pinned
+             4.5.11 for CVE-2024-8391; T-0175 bumped to 4.5.28 for CVE-2025-11965 /
+             CVE-2025-11966 (HTTP, CVSS 7.5). Same-minor, API-compatible patch. -->
+        <vertx.version>4.5.28</vertx.version>
         <!-- T-0174: force patched gRPC + Protobuf. jetcd 0.7.7 transitively pulls
              grpc 1.60.0 (CVE-2024-11407, fixed 1.68.2) and protobuf-java 3.24.0
              (CVE-2024-7254, fixed 3.25.5). Both are API-compatible bumps within
