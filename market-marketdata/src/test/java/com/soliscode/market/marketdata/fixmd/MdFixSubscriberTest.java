@@ -14,6 +14,7 @@ import com.soliscode.market.api.fixmd.spi.MdFixFormatPlugin;
 import com.soliscode.market.api.fixmd.spi.PluginManifest;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -47,11 +48,12 @@ final class MdFixSubscriberTest {
         pluginRegistry = mock(MdFixPluginRegistry.class);
         subscriptions = new MdFixSubscriptionRegistry();
         formatIdResolver = mock(Function.class);
-        // T-0034: subscribe reads the bound plugin's manifest for dialect
-        // framing bytes; stub the FIX 4.4 plugin for the default format id.
+        // T-0034: subscribe reads the bound plugin's manifest (by dense index)
+        // for dialect framing bytes; stub the FIX 4.4 plugin at the indices the
+        // tests resolve (pluginIndex(FORMAT_ID) returns 0 or 3 below).
         final MdFixFormatPlugin fix44Plugin = mock(MdFixFormatPlugin.class);
         when(fix44Plugin.manifest()).thenReturn(FIX44_MANIFEST);
-        when(pluginRegistry.pluginByFormatId(FORMAT_ID)).thenReturn(fix44Plugin);
+        when(pluginRegistry.pluginAtIndex(anyInt())).thenReturn(fix44Plugin);
         subscriber = new MdFixSubscriber(pluginRegistry, subscriptions, formatIdResolver);
     }
 
