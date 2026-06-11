@@ -8,6 +8,8 @@
 
 Broadcasts configurable-depth order book snapshots to FIX subscribers on a separate port from order entry. In Topology B/C, runs in an active-passive warm-standby configuration with a current `DepthCache` at the time of promotion.
 
+**Design goal — reference implementation.** Beyond being high-performance and configurable, the market-data FIX implementation has a stated goal to be a *reference implementation* of the protocol — correct and spec-conformant across the supported dialects (FIX 4.4 and FIXT.1.1 / FIX 5.0 SP2, the latter via the F-038 plugin SPI), including application-sequencing / REPLAY recovery. Pragmatic shortcuts (e.g. a venue-dialect `35=BW`) are acceptable as interim steps, but spec deviations are tracked as conformance tasks (e.g. strict FIX 5.0 SP2 application sequencing), not left as silent quirks (see [constitution.md §1](../../system/constitution.md)).
+
 ## 2. Interfaces
 
 ### Provided
