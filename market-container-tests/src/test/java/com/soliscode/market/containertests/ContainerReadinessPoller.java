@@ -9,8 +9,8 @@ import java.time.Duration;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /// Stateless HTTP utility that polls Spring Actuator endpoints over a retry loop.
 /// All methods block the calling thread until the condition is satisfied or the
@@ -52,7 +52,7 @@ public final class ContainerReadinessPoller {
                     JsonNode components = root.path("components");
                     JsonNode component = components.path(componentName);
                     if (!component.isMissingNode()) {
-                        String status = component.path("status").asText("");
+                        String status = component.path("status").asString("");
                         if ("UP".equals(status)) {
                             return;
                         }
@@ -122,7 +122,7 @@ public final class ContainerReadinessPoller {
         JsonNode root = MAPPER.readTree(json);
         JsonNode measurements = root.path("measurements");
         for (JsonNode measurement : measurements) {
-            if ("VALUE".equals(measurement.path("statistic").asText())) {
+            if ("VALUE".equals(measurement.path("statistic").asString())) {
                 return (long) measurement.path("value").asDouble();
             }
         }

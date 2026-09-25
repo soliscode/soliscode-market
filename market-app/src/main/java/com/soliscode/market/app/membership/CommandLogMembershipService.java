@@ -10,8 +10,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.api.Account;
 import com.soliscode.market.api.AccountUpdate;
 import com.soliscode.market.api.AdminCommandType;
@@ -27,6 +25,9 @@ import com.soliscode.market.api.SessionUpdate;
 import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 /// Topology B/C primary-side `MembershipService`. Wraps an
 /// `InMemoryMembershipService` for reads + apply + listeners, and layers on
@@ -311,7 +312,7 @@ public final class CommandLogMembershipService implements MembershipService {
         String json;
         try {
             json = mapper.writeValueAsString(entity);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException(
                     "failed to serialize entity for broadcast", ex);
         }

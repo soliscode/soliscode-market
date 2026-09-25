@@ -5,13 +5,14 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.orchestrator.handoff.WorkerReport;
 import com.soliscode.market.orchestrator.handoff.WorkerReportStore;
 
 import io.etcd.jetcd.ByteSequence;
 import io.etcd.jetcd.Client;
 import io.etcd.jetcd.kv.GetResponse;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 /// Per-worker report store. Each worker publishes a [WorkerReport] under
 /// `/market/orchestrator/workers/<workerId>`; the coordinator reads them
@@ -43,7 +44,7 @@ public final class EtcdWorkerReportStore implements WorkerReportStore {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted publishing worker report", e);
-        } catch (ExecutionException | TimeoutException | java.io.IOException e) {
+        } catch (ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed publishing worker report", e);
         }
     }
@@ -64,7 +65,7 @@ public final class EtcdWorkerReportStore implements WorkerReportStore {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading worker report", e);
-        } catch (ExecutionException | TimeoutException | java.io.IOException e) {
+        } catch (ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading worker report", e);
         }
     }

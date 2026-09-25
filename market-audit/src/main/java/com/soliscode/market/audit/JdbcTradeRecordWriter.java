@@ -6,6 +6,7 @@ import java.sql.SQLException;
 
 import javax.sql.DataSource;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -42,12 +43,14 @@ public class JdbcTradeRecordWriter implements TradeRecordWriterImpl {
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (shard_id, seq_no) DO NOTHING";
 
-    private final DataSource dataSource;
+    private final @Nullable DataSource dataSource;
 
     /// Creates a JDBC-backed trade record writer.
     ///
-    /// @param dataSourceArg connection pool for trade record persistence
-    public JdbcTradeRecordWriter(final DataSource dataSourceArg) {
+    /// @param dataSourceArg connection pool for the non-transactional
+    ///        [#write] fallback; `null` when no `DataSource` bean exists (the
+    ///        transactional path uses the caller's connection and never needs it)
+    public JdbcTradeRecordWriter(final @Nullable DataSource dataSourceArg) {
         this.dataSource = dataSourceArg;
     }
 
@@ -55,6 +58,10 @@ public class JdbcTradeRecordWriter implements TradeRecordWriterImpl {
     public void write(final TradeRecord record) {
         // Non-transactional fallback — not used in the normal Topology B/C path.
         // Obtains its own connection and commits immediately.
+        if (dataSource == null) {
+            log.error("Failed to write trade record: no DataSource configured");
+            return;
+        }
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(INSERT_SQL)) {
             bindRecord(ps, record, 1);

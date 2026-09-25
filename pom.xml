@@ -47,8 +47,15 @@
              CVE sweep (CVE-2026-40971/40974 spring-boot 9.8, CVE-2026-41293/43512
              tomcat-embed-core 9.8, CVE-2026-41842/41850/41851 spring-web/core,
              CVE-2026-42581 netty 9.8). One BOM bump covers spring-boot / spring-web
-             / spring-core / tomcat-embed-core / reactor-netty. Same-minor patch. -->
-        <spring.boot.version>3.5.15</spring.boot.version>
+             / spring-core / tomcat-embed-core / reactor-netty. Same-minor patch.
+             T-0184: major bump 3.5.15 -> 4.1.1 (Spring Framework 7, Jackson 3, modular
+             auto-configuration, Testcontainers 2, JUnit 6). Needed by the SolisCode WebUI
+             framework consumed by admin-ui. Micrometer / Flyway / JUnit / Mockito / SLF4J /
+             H2 / Jackson are now left to the Boot BOM instead of being pinned here.
+             4.1.1 rather than 4.1.0: 4.1.0's spring-core/spring-web 7.0.8 and
+             tomcat-embed-core 11.0.22 fail the OWASP gate (2026-09 NVD data, CVSS up
+             to 9.8); 4.1.1 carries spring 7.0.9 / tomcat 11.0.24. -->
+        <spring.boot.version>4.1.1</spring.boot.version>
         <jctools.version>4.0.5</jctools.version>
         <sbe.version>1.37.1</sbe.version>
         <agrona.version>2.4.0</agrona.version>
@@ -64,8 +71,9 @@
         <jetcd.version>0.7.7</jetcd.version>
         <!-- Patched Vert.x (jetcd transitively pulls an older 4.5.x). T-0165 pinned
              4.5.11 for CVE-2024-8391; T-0175 bumped to 4.5.28 for CVE-2025-11965 /
-             CVE-2025-11966 (HTTP, CVSS 7.5). Same-minor, API-compatible patch. -->
-        <vertx.version>4.5.28</vertx.version>
+             CVE-2025-11966 (HTTP, CVSS 7.5); T-0184 bumped to 4.5.34 for
+             CVE-2026-15075 / CVE-2026-15076 (7.5). Same-minor, API-compatible patch. -->
+        <vertx.version>4.5.34</vertx.version>
         <!-- Force patched gRPC + Protobuf on jetcd 0.7.7 (jetcd pulls grpc 1.60.0 /
              protobuf 3.24.0). T-0174 bumped to grpc 1.68.2 / protobuf 3.25.5 for
              CVE-2024-11407 / CVE-2024-7254; T-0178 bumps grpc to 1.82.0 for
@@ -80,26 +88,26 @@
              imported first (below) so this version wins over both. 4.1.135 (latest
              4.1.x) still carried CVE-2026-42582 (7.5), so bumped to the 4.2 line —
              4.2.15 clears it and is verified compatible with grpc-netty 1.82 (the
-             real etcd CAS path: EtcdStoresSmokeIT / EtcdTestHarnessSmokeIT green). -->
-        <netty.version>4.2.15.Final</netty.version>
-        <spring.retry.version>2.0.7</spring.retry.version>
+             real etcd CAS path: EtcdStoresSmokeIT / EtcdTestHarnessSmokeIT green).
+             T-0184: 4.2.18.Final for the 2026-09 netty-transport CVE batch
+             (CVE-2026-56817 9.8 and others); Boot 4.1.1 itself manages 4.2.17. -->
+        <netty.version>4.2.18.Final</netty.version>
+        <!-- T-0184: embedded Tomcat override. Boot 4.1.1 manages 11.0.24, which the OWASP gate
+             flags (2026-09 NVD: CVE-2026-65905 / CVE-2026-65637 9.8, CVE-2026-68525 /
+             CVE-2026-65182 9.1, and others). Tomcat publishes no BOM, so the three embed
+             artifacts are pinned explicitly in dependencyManagement below; explicit entries
+             win over the imported Boot BOM. Drop this once Boot manages >= this version. -->
+        <tomcat.version>11.0.26</tomcat.version>
         <!-- T-0178: log4j 2.x bump for the 2026-06 OWASP sweep (CVE-2026-34478/
              34479/34480/34481 on log4j-api 7.5). Imported as a BOM below to
              override Spring Boot's managed log4j. -->
         <log4j2.version>2.25.4</log4j2.version>
-        <slf4j.version>2.0.13</slf4j.version>
         <lmax.disruptor.version>3.4.4</lmax.disruptor.version>
-        <junit.version>5.11.0</junit.version>
         <!-- T-0178: assertj bump for the 2026-06 OWASP sweep (CVE-2026-24400 9.1). -->
         <assertj.version>3.27.7</assertj.version>
-        <mockito.version>5.13.0</mockito.version>
         <jmh.version>1.37</jmh.version>
-        <micrometer.version>1.13.4</micrometer.version>
-        <flyway.version>10.18.0</flyway.version>
         <!-- T-0178: postgresql bump for the 2026-06 OWASP sweep (CVE-2026-42198 7.5). -->
         <postgresql.version>42.7.11</postgresql.version>
-        <h2.version>2.3.232</h2.version>
-        <jackson.version>2.17.2</jackson.version>
         <maven.compiler.plugin.version>3.13.0</maven.compiler.plugin.version>
         <maven.surefire.plugin.version>3.5.0</maven.surefire.plugin.version>
         <maven.failsafe.plugin.version>3.5.0</maven.failsafe.plugin.version>
@@ -151,20 +159,28 @@
                 <scope>import</scope>
             </dependency>
 
+            <!-- T-0184: patched embedded Tomcat (see tomcat.version). -->
+            <dependency>
+                <groupId>org.apache.tomcat.embed</groupId>
+                <artifactId>tomcat-embed-core</artifactId>
+                <version>${tomcat.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.tomcat.embed</groupId>
+                <artifactId>tomcat-embed-el</artifactId>
+                <version>${tomcat.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.tomcat.embed</groupId>
+                <artifactId>tomcat-embed-websocket</artifactId>
+                <version>${tomcat.version}</version>
+            </dependency>
+
             <!-- Spring Boot BOM -->
             <dependency>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-dependencies</artifactId>
                 <version>${spring.boot.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-
-            <!-- Testcontainers BOM -->
-            <dependency>
-                <groupId>org.testcontainers</groupId>
-                <artifactId>testcontainers-bom</artifactId>
-                <version>1.20.4</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
@@ -388,19 +404,7 @@
                 <version>${protobuf.version}</version>
             </dependency>
 
-            <!-- Spring Retry -->
-            <dependency>
-                <groupId>org.springframework.retry</groupId>
-                <artifactId>spring-retry</artifactId>
-                <version>${spring.retry.version}</version>
-            </dependency>
-
             <!-- Logging: SLF4J + Log4j2 -->
-            <dependency>
-                <groupId>org.slf4j</groupId>
-                <artifactId>slf4j-api</artifactId>
-                <version>${slf4j.version}</version>
-            </dependency>
             <dependency>
                 <groupId>org.apache.logging.log4j</groupId>
                 <artifactId>log4j-slf4j2-impl</artifactId>
@@ -417,30 +421,6 @@
                 <version>${lmax.disruptor.version}</version>
             </dependency>
 
-            <!-- Micrometer -->
-            <dependency>
-                <groupId>io.micrometer</groupId>
-                <artifactId>micrometer-core</artifactId>
-                <version>${micrometer.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>io.micrometer</groupId>
-                <artifactId>micrometer-registry-prometheus</artifactId>
-                <version>${micrometer.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>io.micrometer</groupId>
-                <artifactId>micrometer-registry-statsd</artifactId>
-                <version>${micrometer.version}</version>
-            </dependency>
-
-            <!-- Flyway -->
-            <dependency>
-                <groupId>org.flywaydb</groupId>
-                <artifactId>flyway-core</artifactId>
-                <version>${flyway.version}</version>
-            </dependency>
-
             <!-- PostgreSQL driver -->
             <dependency>
                 <groupId>org.postgresql</groupId>
@@ -449,38 +429,11 @@
                 <scope>runtime</scope>
             </dependency>
 
-            <!-- H2 (test scope only) -->
-            <dependency>
-                <groupId>com.h2database</groupId>
-                <artifactId>h2</artifactId>
-                <version>${h2.version}</version>
-                <scope>test</scope>
-            </dependency>
-
-            <!-- Jackson -->
-            <dependency>
-                <groupId>com.fasterxml.jackson.core</groupId>
-                <artifactId>jackson-databind</artifactId>
-                <version>${jackson.version}</version>
-            </dependency>
-
             <!-- Test dependencies -->
-            <dependency>
-                <groupId>org.junit.jupiter</groupId>
-                <artifactId>junit-jupiter</artifactId>
-                <version>${junit.version}</version>
-                <scope>test</scope>
-            </dependency>
             <dependency>
                 <groupId>org.assertj</groupId>
                 <artifactId>assertj-core</artifactId>
                 <version>${assertj.version}</version>
-                <scope>test</scope>
-            </dependency>
-            <dependency>
-                <groupId>org.mockito</groupId>
-                <artifactId>mockito-core</artifactId>
-                <version>${mockito.version}</version>
                 <scope>test</scope>
             </dependency>
             <!-- JSpecify: industry-standard nullness annotations. Required by
@@ -517,6 +470,14 @@
                     <groupId>org.springframework.boot</groupId>
                     <artifactId>spring-boot-maven-plugin</artifactId>
                     <version>${spring.boot.version}</version>
+                    <configuration>
+                        <!-- T-0184: Boot 4 stopped packaging optional dependencies into
+                             repackaged jars by default. market-app declares aeron-client /
+                             aeron-archive as optional, and without them every multi-JVM
+                             topology dies at boot with NoClassDefFoundError
+                             (io.aeron.archive.client.ArchiveException). -->
+                        <includeOptional>true</includeOptional>
+                    </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>

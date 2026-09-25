@@ -3,8 +3,8 @@ spring:
     name: market
   autoconfigure:
     exclude:
-      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
-      - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration
   # Per-role profile groups (T-0093 — see role-profile-decomposition.md).
   # Existing topology bundles now resolve to the set of per-role profiles
   # that today's @Configuration classes match. As @Profile annotations land

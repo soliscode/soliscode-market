@@ -3,7 +3,6 @@ package com.soliscode.market.app;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.retry.annotation.EnableRetry;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 import com.soliscode.market.app.config.AdminProperties;
@@ -74,7 +73,6 @@ import com.soliscode.market.app.config.TransportProperties;
         InstrumentGroupsProperties.class,
         FeaturesProperties.class
 })
-@EnableRetry
 @EnableScheduling
 public final class MarketApplication {
 

@@ -11,8 +11,6 @@ import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.orchestrator.deploy.DeployStateStore;
 import com.soliscode.market.orchestrator.deploy.DeployStepRecord;
 
@@ -27,6 +25,8 @@ import io.etcd.jetcd.op.CmpTarget;
 import io.etcd.jetcd.op.Op;
 import io.etcd.jetcd.options.GetOption;
 import io.etcd.jetcd.options.PutOption;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 /// Etcd-backed store for per-process deploy state during a rolling deploy.
 ///
@@ -76,7 +76,7 @@ public final class EtcdDeployStateStore implements DeployStateStore {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading deploy step", e);
-        } catch (ExecutionException | TimeoutException | java.io.IOException e) {
+        } catch (ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading deploy step", e);
         }
     }
@@ -98,7 +98,7 @@ public final class EtcdDeployStateStore implements DeployStateStore {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading deploy steps", e);
-        } catch (ExecutionException | TimeoutException | java.io.IOException e) {
+        } catch (ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading deploy steps", e);
         }
     }
@@ -125,7 +125,7 @@ public final class EtcdDeployStateStore implements DeployStateStore {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted writing deploy step", e);
-        } catch (ExecutionException | TimeoutException | JsonProcessingException e) {
+        } catch (ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed writing deploy step", e);
         }
     }

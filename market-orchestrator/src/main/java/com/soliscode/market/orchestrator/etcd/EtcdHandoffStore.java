@@ -9,8 +9,6 @@ import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.orchestrator.handoff.HandoffRecord;
 import com.soliscode.market.orchestrator.handoff.HandoffStore;
 
@@ -25,6 +23,8 @@ import io.etcd.jetcd.op.Cmp;
 import io.etcd.jetcd.op.CmpTarget;
 import io.etcd.jetcd.op.Op;
 import io.etcd.jetcd.options.PutOption;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 /// Thin etcd-backed store for the coordinator's [HandoffRecord].
 ///
@@ -71,7 +71,7 @@ public final class EtcdHandoffStore implements HandoffStore {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading handoff record", e);
-        } catch (ExecutionException | TimeoutException | java.io.IOException e) {
+        } catch (ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading handoff record", e);
         }
     }
@@ -101,7 +101,7 @@ public final class EtcdHandoffStore implements HandoffStore {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted writing handoff record", e);
-        } catch (ExecutionException | TimeoutException | JsonProcessingException e) {
+        } catch (ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed writing handoff record", e);
         }
     }

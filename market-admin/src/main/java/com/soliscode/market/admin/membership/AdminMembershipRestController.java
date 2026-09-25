@@ -24,7 +24,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.market.admin.AdminApiKeyFilter;
 import com.soliscode.market.api.Account;
 import com.soliscode.market.api.AccountUpdate;
@@ -38,6 +37,8 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionType;
 import com.soliscode.market.api.SessionUpdate;
+
+import tools.jackson.databind.JsonNode;
 
 /// REST endpoints for `MembershipService` firm + account CRUD. Feature 031 Phase 3b.2.
 ///
@@ -183,7 +184,7 @@ public class AdminMembershipRestController {
                     "reason is mandatory for membership mutations");
         }
         Integer id = body.hasNonNull("id") ? body.get("id").asInt() : null;
-        String name = body.hasNonNull("name") ? body.get("name").asText() : null;
+        String name = body.hasNonNull("name") ? body.get("name").asString() : null;
         boolean smpEnabled = body.hasNonNull("smpEnabled") && body.get("smpEnabled").asBoolean();
         if (id == null || name == null) {
             return badRequest("MISSING_FIELD",
@@ -217,7 +218,7 @@ public class AdminMembershipRestController {
                     "reason is mandatory for membership mutations");
         }
         String name = body != null && body.hasNonNull("name")
-                ? body.get("name").asText() : null;
+                ? body.get("name").asString() : null;
         Boolean smpEnabled = (body != null && body.hasNonNull("smpEnabled"))
                 ? body.get("smpEnabled").asBoolean() : null;
         FirmUpdate update = new FirmUpdate(name, smpEnabled);
@@ -293,7 +294,7 @@ public class AdminMembershipRestController {
         }
         Integer id      = body.hasNonNull("id")      ? body.get("id").asInt()      : null;
         Integer firmId  = body.hasNonNull("firmId")  ? body.get("firmId").asInt()  : null;
-        String  name    = body.hasNonNull("name")    ? body.get("name").asText()   : null;
+        String  name    = body.hasNonNull("name")    ? body.get("name").asString()   : null;
         if (id == null || firmId == null || name == null) {
             return badRequest("MISSING_FIELD",
                     "id, firmId, and name are required");
@@ -516,12 +517,12 @@ public class AdminMembershipRestController {
         if (body == null || !body.hasNonNull("reason")) {
             return null;
         }
-        String reason = body.get("reason").asText();
+        String reason = body.get("reason").asString();
         return reason.isBlank() ? null : reason;
     }
 
     private static @Nullable String optString(final @Nullable JsonNode body, final String field) {
-        return body != null && body.hasNonNull(field) ? body.get(field).asText() : null;
+        return body != null && body.hasNonNull(field) ? body.get(field).asString() : null;
     }
 
     private static @Nullable Long optLong(final @Nullable JsonNode body, final String field) {

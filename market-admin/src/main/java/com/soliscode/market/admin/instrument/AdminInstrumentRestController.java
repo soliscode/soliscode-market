@@ -24,7 +24,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.market.admin.AdminApiKeyFilter;
 import com.soliscode.market.api.FieldOverride;
 import com.soliscode.market.api.Instrument;
@@ -35,6 +34,8 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
+
+import tools.jackson.databind.JsonNode;
 
 /// REST endpoints for `InstrumentService` instrument CRUD. Feature 031 Phase 5.
 ///
@@ -127,7 +128,7 @@ public class AdminInstrumentRestController {
             return badRequest("MISSING_REASON", "reason is mandatory for instrument mutations");
         }
         Integer id = body.hasNonNull("id") ? body.get("id").asInt() : null;
-        String symbol = body.hasNonNull("symbol") ? body.get("symbol").asText() : null;
+        String symbol = body.hasNonNull("symbol") ? body.get("symbol").asString() : null;
         if (id == null || symbol == null) {
             return badRequest("MISSING_FIELD", "id and symbol are required");
         }
@@ -227,7 +228,7 @@ public class AdminInstrumentRestController {
         } else if (body.get("rfqQuoteWindowType").isNull()) {
             rfqQuoteWindowType = FieldOverride.clear();
         } else {
-            String wt = body.get("rfqQuoteWindowType").asText();
+            String wt = body.get("rfqQuoteWindowType").asString();
             try {
                 rfqQuoteWindowType = FieldOverride.set(RfqWindowType.valueOf(wt));
             } catch (IllegalArgumentException ex) {
@@ -247,9 +248,9 @@ public class AdminInstrumentRestController {
                     continue;
                 }
                 try {
-                    modes.add(TradingMode.valueOf(e.asText()));
+                    modes.add(TradingMode.valueOf(e.asString()));
                 } catch (IllegalArgumentException ex) {
-                    return badRequest("INVALID", "unknown sessionType: " + e.asText());
+                    return badRequest("INVALID", "unknown sessionType: " + e.asString());
                 }
             }
             sessionTypeEligibility = FieldOverride.set(Set.copyOf(modes));
@@ -376,12 +377,12 @@ public class AdminInstrumentRestController {
         if (body == null || !body.hasNonNull("reason")) {
             return null;
         }
-        String reason = body.get("reason").asText();
+        String reason = body.get("reason").asString();
         return reason.isBlank() ? null : reason;
     }
 
     private static @Nullable String optString(final @Nullable JsonNode body, final String field) {
-        return body != null && body.hasNonNull(field) ? body.get(field).asText() : null;
+        return body != null && body.hasNonNull(field) ? body.get(field).asString() : null;
     }
 
     private static @Nullable Long optLong(final @Nullable JsonNode body, final String field) {
@@ -395,7 +396,7 @@ public class AdminInstrumentRestController {
             return FieldOverride.keep();
         }
         JsonNode n = body.get(field);
-        return n.isNull() ? FieldOverride.clear() : FieldOverride.set(n.asText());
+        return n.isNull() ? FieldOverride.clear() : FieldOverride.set(n.asString());
     }
 
     /// Reads a three-state integer override.
@@ -431,7 +432,7 @@ public class AdminInstrumentRestController {
         Set<String> values = new LinkedHashSet<>();
         for (JsonNode e : n) {
             if (e != null && !e.isNull()) {
-                values.add(e.asText());
+                values.add(e.asString());
             }
         }
         return FieldOverride.set(Set.copyOf(values));

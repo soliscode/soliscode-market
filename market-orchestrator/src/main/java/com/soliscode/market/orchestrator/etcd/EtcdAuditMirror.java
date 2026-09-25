@@ -10,8 +10,6 @@ import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.orchestrator.audit.AuditMirror;
 import com.soliscode.market.orchestrator.audit.AuditRecord;
 
@@ -20,6 +18,8 @@ import io.etcd.jetcd.Client;
 import io.etcd.jetcd.KeyValue;
 import io.etcd.jetcd.kv.GetResponse;
 import io.etcd.jetcd.options.GetOption;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 /// Cross-process-visible mirror of orchestrator audit records.
 ///
@@ -73,7 +73,7 @@ public final class EtcdAuditMirror implements AuditMirror {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.warn("interrupted appending audit mirror record {}", record.recordId());
-        } catch (ExecutionException | TimeoutException | JsonProcessingException e) {
+        } catch (ExecutionException | TimeoutException | JacksonException e) {
             // Mirror is best-effort — failure is logged, not propagated.
             log.warn("audit mirror append failed for record {}: {}",
                 record.recordId(), e.getMessage());
@@ -99,7 +99,7 @@ public final class EtcdAuditMirror implements AuditMirror {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading audit mirror", e);
-        } catch (ExecutionException | TimeoutException | java.io.IOException e) {
+        } catch (ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading audit mirror", e);
         }
     }

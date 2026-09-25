@@ -13,10 +13,11 @@ import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.orchestrator.host.HostStateReport;
+
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /// Production `java.net.http.HttpClient`-backed implementation of
 /// [AgentClient]. Talks to the agent on each host via the REST API from
@@ -53,7 +54,7 @@ public final class HttpAgentClient implements AgentClient {
         String body;
         try {
             body = mapper.writeValueAsString(java.util.Map.of("command", command));
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new AgentCallException("failed to encode start request", e);
         }
         HttpResponse<String> resp = call(hostId,
@@ -83,7 +84,7 @@ public final class HttpAgentClient implements AgentClient {
         }
         JsonNode n = parse(resp.body());
         return Optional.of(new ProcessStatusResult(
-            n.path("role").asText(role),
+            n.path("role").asString(role),
             n.path("running").asBoolean(false),
             n.path("pid").asLong(-1),
             n.path("startedAtNs").asLong(0),
@@ -102,7 +103,7 @@ public final class HttpAgentClient implements AgentClient {
         }
         try {
             return Optional.of(mapper.readValue(resp.body(), HostStateReport.class));
-        } catch (java.io.IOException e) {
+        } catch (JacksonException e) {
             throw new AgentCallException("failed to decode hostReport", e);
         }
     }
@@ -146,7 +147,7 @@ public final class HttpAgentClient implements AgentClient {
     private JsonNode parse(final String body) {
         try {
             return mapper.readTree(body);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new AgentCallException("malformed agent response body", e);
         }
     }

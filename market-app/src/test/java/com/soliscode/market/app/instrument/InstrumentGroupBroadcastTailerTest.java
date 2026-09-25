@@ -12,8 +12,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.soliscode.market.api.ChangeSource;
 import com.soliscode.market.api.FieldOverride;
 import com.soliscode.market.api.GroupUpdate;
@@ -22,6 +20,8 @@ import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
+
+import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -59,7 +59,7 @@ class InstrumentGroupBroadcastTailerTest {
         queueDir = Files.createTempDirectory("instrument-group-broadcast-");
         writer = new AdminBroadcastChannel(queueDir.toString(), false);
         reader = new AdminBroadcastChannel(queueDir.toString(), true);
-        mapper = new ObjectMapper().registerModule(new JavaTimeModule());
+        mapper = new ObjectMapper();
 
         primaryInner = new InMemoryInstrumentGroupService();
         relayInner = new InMemoryInstrumentGroupService();
