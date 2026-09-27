@@ -1,6 +1,6 @@
-# ADR 037 — Market Event Feed: out-of-process Chronicle → Kafka projection
+# ADR 037 — Market Event Feed: read-only Chronicle projection with Kafka and WebUI outputs
 
-**Status:** Accepted — 2026-09-26 (T-0187). **Related:** ADR-005, ADR-013, ADR-015, ADR-016, ADR-033; #186 (admin-ui).
+**Status:** Accepted — 2026-09-26 (T-0187). **Amended** 2026-09-27 (T-0196): the feed is split into a transport-agnostic core plus two outputs, and the dev monolith needs no Kafka (see [Amendments](#amendments)). **Related:** ADR-005, ADR-013, ADR-015, ADR-016, ADR-033; #186 (admin-ui).
 
 ## Context
 
@@ -25,9 +25,21 @@ Out-of-process tailing of these queues is already an established, SLA-safe patte
 
 **What the consumer side offers.** The WebUI data-source SPI is a keyed-record model (`SubscriptionListener.onRecord/onPatch/onDelete/onClear`). The framework ships `webui-plugin-kafka` (`KafkaConsumerPlugin`, id `soliscode.kafka-consumer`) whose contract is: String record key → `RecordKey`; value = **flat JSON object** → one row (nested values are stringified); **null value = tombstone → `onDelete`**; one topic per table (`TableSpec.sourceOptions["topic"]`); every subscription gets its own consumer group starting at `earliest`, so reading a log-compacted topic from the start yields current state. It only ever emits whole rows (`onRecord`), never patches.
 
+**WebUI's own internal bus.** The framework is two-tier: an *adapter* tier hosts data-source plugins and a *UI-server* tier renders views, connected by an internal bus (WebUI ADR-0003, `webui-transport-spi`: keyed delta streams, snapshot-then-resume with per-partition watermarks, gap detection, lease fencing). It has two implementations that pass one shared contract suite: `webui-transport-inproc` ("monolith/test transport … with semantics identical to Kafka") and `webui-transport-kafka` (distributed deployments, with plugins in a separate `webui-adapter-app`). A data-source plugin never knows which bus carries its records. The bus's wire format (Protobuf `BusRecord` on `swp.records.<table>`, lease and demand records) is internal to WebUI and is not a public integration contract.
+
+**Dev / monolith requirement (added 2026-09-27).** The dev topology — a Topology B venue plus the WebUI monolith on one machine — must work **without a Kafka installation**. Kafka is acceptable for production and for external consumers only.
+
 ## Decision
 
-We will add **`market-event-feed`**: a separate deployable process that tails the venue's existing Chronicle Queues **read-only**, projects them into keyed state and event records, and publishes them to **Kafka** — log-compacted *state* topics for current-state consumers (the admin UI) and retention-based *event* topics for history consumers (trade/regulatory reporting). Kafka is a **read-side projection only**: all commands stay on the typed admin REST API. **No Kafka client is ever permitted in a venue process.** The feed is named and scoped as a general venue event feed, not a UI backend, so that later consumers attach to Kafka without touching the venue.
+We will build the **market event feed** as a transport-agnostic projection core with two outputs:
+
+- **`market-event-feed-core`** (library) tails the venue's existing Chronicle Queues **read-only** and projects them into keyed state rows and event records. It emits them through a small output interface (`FeedSink`: upsert, delete, clear and status per keyed row; append for event records). It has no dependency on Kafka or WebUI.
+- **Kafka output — `market-event-feed`** (production). A separate deployable process that runs the core and publishes to **Kafka**: log-compacted *state* topics for current-state consumers (the admin UI through `KafkaConsumerPlugin`) and retention-based *event* topics for history consumers (trade and regulatory reporting). This is the only mode in which external consumers attach, and the SLA-isolation rules I-1…I-7 (§2) apply to it in full.
+- **WebUI output — the venue data-source plugin** (dev monolith). A WebUI `DataSourcePlugin` in `admin-ui` that embeds the core and maps `FeedSink` calls onto `SubscriptionListener` callbacks. The WebUI plugin host carries the rows over WebUI's own bus: in-process in the monolith, so **dev needs no Kafka at all**.
+
+Both outputs are **read-side projections only**: all commands stay on the typed admin REST API. **No Kafka client is ever permitted in a venue process.** The feed stays named and scoped as a general venue event feed, not a UI backend, so later consumers attach to the Kafka output without touching the venue.
+
+**Production mode (Kafka output):**
 
 ```mermaid
 flowchart LR
@@ -46,11 +58,39 @@ flowchart LR
     UI -->|"commands: typed REST, X-Admin-Key"| PRI
 ```
 
-### 1. Process and module
+**Dev mode (WebUI output, no Kafka):**
 
-- New Maven module **`market-event-feed`** producing its own executable jar and running as its own JVM. It is **not** a profile of `market-app` — that would put `kafka-clients` into the venue jar.
-- Compile dependencies: `market-api`, `market-transport` (SBE codecs, `AdminBroadcastFrame`, Chronicle tailers), `kafka-clients`. It must **not** depend on business-logic modules (`market-session`, `market-matching`, `market-rfq`, `market-sequencer`); any tailer/decoder it needs that lives in one of them moves to `market-transport`.
-- Deployed as a new orchestrator role (`event-feed`) in the manifest. In Topology B it runs on the venue host (the queues are host-local).
+```mermaid
+flowchart LR
+    subgraph host["Dev host (Topology B venue + WebUI monolith)"]
+        SEQ["Sequencer"] -->|writes| CL[("Command log")]
+        MATCH["Matching"] -->|writes| EL[("Event log")]
+        PRI["Primary (admin-active)"] -->|writes| AB[("Admin broadcast")]
+        subgraph mono["WebUI monolith JVM"]
+            PLUG["Venue data-source plugin (embeds market-event-feed-core)"]
+            BUS["WebUI in-process bus"]
+            VIEWS["UI-server tier (views)"]
+            PLUG --> BUS --> VIEWS
+        end
+        CL -. read-only tail .-> PLUG
+        EL -. read-only tail .-> PLUG
+        AB -. read-only tail .-> PLUG
+        VIEWS -->|"commands: typed REST, X-Admin-Key"| PRI
+    end
+```
+
+### 1. Modules, processes, and deployment modes
+
+- **`market-event-feed-core`** (library jar). Compile dependencies: `market-api` and `market-transport` only (SBE codecs, `AdminBroadcastFrame`, Chronicle tailers). It must **not** depend on business-logic modules (`market-session`, `market-matching`, `market-rfq`, `market-sequencer`); any tailer or decoder it needs that lives in one of them moves to `market-transport`. No Kafka and no WebUI dependency. It holds the source tailers, checkpointing, projections, conflation, `feed-status`, and the `FeedSink` output interface.
+- **`market-event-feed`** (executable jar, own JVM): core plus `kafka-clients`. It maps `FeedSink` onto the §3 topic and record contract. It is **not** a profile of `market-app`, which would put `kafka-clients` into the venue jar. Deployed as a new orchestrator role (`event-feed`) in the manifest; in Topology B it runs on the venue host, because the queues are host-local.
+- **Venue data-source plugin** (in `admin-ui`'s shaded `-plugin` jar): core plus the WebUI SPI (`provided`). It maps `FeedSink` onto `SubscriptionListener` (`onRecord` for upserts, `onDelete`, `onClear`) and serves `snapshot()` from the core's current state. The shaded jar bundles `market-event-feed-core`, `market-transport` and Chronicle behind the plugin host's child-first classloader. The host JVM (monolith or `webui-adapter-app`) must be launched with Chronicle's required JVM flags (`--add-opens` / `--add-exports` for its Unsafe and internal-API access).
+
+| Mode | Output | Where the core runs | Kafka? | Isolation rules |
+|------|--------|---------------------|--------|-----------------|
+| **Production** | `market-event-feed` → Kafka topics → `KafkaConsumerPlugin` | Dedicated `event-feed` JVM on the venue host | Yes | I-1…I-7 in full |
+| **Dev monolith** | Venue data-source plugin → WebUI in-process bus | Inside the WebUI monolith JVM, on the dev host | **No** | I-1, I-2, I-3, I-5 hold; I-4, I-6, I-7 relaxed (see §2) |
+
+The same projection code and the same row shapes serve both modes, so a panel's table spec is the same except for its source (`soliscode.kafka-consumer` with `sourceOptions.topic` in production, the venue plugin in dev).
 
 ### 2. SLA-isolation rules (normative)
 
@@ -64,7 +104,17 @@ flowchart LR
 | **I-6** | Kafka brokers run off the venue host, so broker disk I/O and page cache do not compete with the venue. |
 | **I-7** | Verification gate. The implementation task must show no regression in the `market-perf-tests` latency/throughput gates with the feed running at maximum input rate, against a baseline without it. |
 
+**Scope by mode.** The rules above are normative for the **production** mode (the Kafka output), the only mode used with a production venue. In the **dev monolith** mode the core runs inside the WebUI JVM on the dev host:
+
+- **I-1, I-2, I-3, I-5 still hold.** No Kafka anywhere. The embedded core uses the same read-only tailers and the same checkpoint and gap handling. A slow UI only makes the plugin lag; it never reaches the venue.
+- **I-4 is relaxed.** Projection work shares the WebUI JVM. Its heap and GC are separate from the venue's, because it is still a separate process from every venue process, but there is no dedicated core pinning.
+- **I-6 is not applicable** (no broker). **I-7 is not required** (dev has no SLA).
+
+The embedded mode is **not approved for a production venue host**. A production WebUI deployment consumes the Kafka output instead.
+
 ### 3. Topic and record contract
+
+The core defines the **row shapes** (entity, key, fields) and the Kafka output maps them onto topics. The WebUI output delivers the same rows as table records, so the record rules below (flat fields, full rows, tombstone deletes, `v` / `srcSeq` / `ts`) hold in both modes.
 
 **Naming.** `market.<venue>.state.<entity>` (log-compacted) and `market.<venue>.events.<type>` (time/size-retained). `<venue>` is the venue id, so several venues can share a cluster.
 
@@ -104,6 +154,7 @@ flowchart LR
 - State topics are idempotent (full-row upserts), so re-publishing after a crash or replay is harmless. Event topics use the idempotent Kafka producer plus a stable dedup key (`eventSeqNo`, mirroring ADR-013 rule P-17), so reporting consumers can deduplicate.
 - **Gap / cold start** (I-3, or a feed with no checkpoint): reference-data topics are rebuilt with a one-off snapshot read of the typed admin REST GET endpoints (low rate, only on resync) and published as full rows; market topics (`book`, `trade-stats`) are rebuilt from the live stream — `BOOK_CHANGED` is already a full depth snapshot, so the first event per instrument restores the row. A gap is surfaced on `feed-status`.
 - Conflation: `book` and `trade-stats` publish the latest state per instrument at most once per configurable interval (default target 250 ms). The feed holds one pre-sized slot per instrument, so conflation memory is bounded by the instrument universe, not by event rate.
+- **Dev monolith mode.** The plugin is a single subscriber, so it needs no event-topic retention and no Kafka-level dedup. On plugin start it cold-starts: rebuild reference state (a REST snapshot or a replay of the retained admin broadcast), then tail live. It serves `snapshot()` from the core's in-memory current state, and WebUI's bus supplies snapshot-then-resume to views. The core's checkpoint is optional in this mode.
 
 ### 5. Commands and session connectivity
 
@@ -116,11 +167,24 @@ flowchart LR
 |--------|-------------|-----------------|
 | **Kafka producer inside venue processes** | Services publish to Kafka directly as they mutate state | `KafkaProducer` allocates per send, runs its own I/O and batching threads, and blocks when `buffer.memory` is full. That violates N-03/N-04 on the hot path and competes for CPU/GC even on the admin path. It also adds an infrastructure dependency to layer-isolated modules. |
 | **REST polling from the UI** | Panels poll the admin REST API | Load on the `admin-active` process grows with operators × panels × poll rate. Stale between polls. No history or replay for reporting consumers. |
-| **WebUI plugin tails Chronicle directly** | The admin-ui data-source plugin reads the queues itself | Chronicle is host-local, so the WebUI server's HTTP/websocket load would move onto the trading host. It gives a single consumer with no fan-out or replay, and cannot be reused for reporting. |
+| **WebUI plugin tails Chronicle directly** | The admin-ui data-source plugin reads the queues itself | Rejected **as the production mechanism**: Chronicle is host-local, so the WebUI server's HTTP/websocket load would move onto the trading host. It gives a single consumer with no fan-out or replay, and cannot be reused for reporting. *(Amendment 1: adopted for the **dev monolith mode only**, as the WebUI output of the shared core, where the dev host has no SLA — see §1 and §2 "Scope by mode".)* |
 | **FIX market-data client to the MD relay** | UI consumes the existing FIX MD feed for book panels | Covers market data only. FIX depth messages are not keyed rows, and it ties the UI to FIX. It remains a valid path for MD-only consumers. |
 | **Extend the ADR-013 TCP relay / a gRPC stream** | Venue-side server streams to UI and reporting consumers | Puts per-consumer connection state and fan-out work on a venue process. It is a bespoke protocol with no retention or compaction, and business consumers would each need a custom client. |
 | **Aeron (IPC/UDP or Archive) to external consumers** | Publish projections over Aeron, which the venue already uses | Excellent transport, but not a business-integration store: no keyed compaction or late-joiner current state for the UI, and reporting ecosystems integrate with Kafka, not Aeron. |
 | **Out-of-process Chronicle → Kafka feed (chosen)** | `market-event-feed` tails the logs and publishes compacted state topics and event topics | Venue write path unchanged. Isolation by process boundary (I-1…I-7). One feed serves many consumers, with replay and late-joiner state. The WebUI Kafka plugin works as-is. |
+
+**Options for running dev without Kafka (Amendment 1).** In-memory messaging only works when producer and consumer share a JVM, so "swap Kafka for an in-memory implementation" is really "run the projection inside the consumer's JVM in dev".
+
+| Option | Description | Verdict |
+|--------|-------------|---------|
+| **Our own messaging API with Kafka and in-memory implementations** | A `FeedTransport` interface between the feed process and its consumers | Rejected. The in-memory implementation cannot cross from the feed process to the WebUI process, so it only helps if the feed runs inside WebUI anyway, and at that point WebUI's own bus already provides the switch. It would duplicate a tested abstraction. |
+| **Reuse WebUI's internal bus (`webui-transport-spi`) for the whole feed** | The feed publishes WebUI `BusRecord`s, in-proc in dev and on Kafka in production | Rejected as the feed's *external* contract. The bus wire format and its lease and demand semantics are internal to WebUI, and reporting consumers must not couple to them. Adopted for the *UI path only*: the venue plugin rides the bus through the plugin host without touching its format. |
+| **Spring Cloud Stream binders** | Binder abstraction over Kafka and other brokers | Rejected. Its in-memory binder is test-only, and it brings Spring into the feed. |
+| **Apache Camel (`kafka:` ↔ `seda:` / `vm:`)** | Swap endpoint URIs per environment | Rejected. A heavy integration framework for one route, and in-memory is still same-JVM only. |
+| **SmallRye Reactive Messaging** | Kafka connector and in-memory connector | Rejected. The in-memory connector is test-oriented, and the library is Quarkus-centric. |
+| **Chronicle Queue as a local broker** | The feed writes projected rows to its own Chronicle queue; a consumer tails it | Rejected for the UI. It is same-host only and has no compaction, so every consumer must replay from the start or rely on periodic snapshots, and WebUI would still need a custom Chronicle plugin. It remains a possible future option for a non-Kafka *external* output. |
+| **Embedded or lightweight broker in dev (embedded Kafka, Redpanda, single-node KRaft)** | Keep one code path and run a small broker locally | Rejected for dev. It is still a broker to install and run, which is the thing the dev requirement rules out. Embedded Kafka remains the **test** broker for the Kafka output's own tests. |
+| **Core with two outputs; WebUI output uses the plugin host and bus (chosen)** | `market-event-feed-core` plus a Kafka output process plus a WebUI data-source plugin | Same projection code and row shapes in both modes. No Kafka in dev. The production path is unchanged. The UI-side in-memory/Kafka switch is WebUI's own tested bus. |
 
 ## Consequences
 
@@ -130,34 +194,54 @@ flowchart LR
 - One projection serves the admin UI now and trade/regulatory reporting later, with replay (event topics) and instant current state (compacted topics).
 - The feed exposes data the REST API does not have, such as instrument groups and trading-schedule transitions.
 - The UI side needs no custom transport: `KafkaConsumerPlugin` consumes the state topics unchanged.
+- **Dev needs no Kafka** (Amendment 1). The dev monolith runs the same projection core as a WebUI plugin over WebUI's in-process bus. Kafka is only a production and external-consumer concern.
+- The core's `FeedSink` interface makes the projections testable with an in-memory sink, so projection tests need no broker.
 
 **Negative**
 
-- **New infrastructure.** Kafka is not in the stack today. It brings a cluster to run, monitor, and secure (ACLs — the topics carry membership and trade data), and a regulated-retention policy for event topics.
+- **New infrastructure in production.** Kafka is not in the stack today. Production brings a cluster to run, monitor, and secure (ACLs — the topics carry membership and trade data), and a regulated-retention policy for event topics. Dev is exempt (Amendment 1).
+- **Two outputs to maintain** (Amendment 1). Row shapes live once in the core, but the Kafka and WebUI mappings must stay equivalent. A shared contract test runs the same projection scenario through both outputs and compares the rows.
+- **Chronicle inside the WebUI host JVM** (dev mode). The plugin jar bundles Chronicle, and the monolith must be launched with Chronicle's JVM flags. The dev projection work shares the WebUI JVM; that is acceptable only because dev has no SLA (§2 "Scope by mode").
 - **Duplicated derivation.** The feed re-derives some state outside the venue (instrument status, trade stats, kill-switch state). The projections must be tested against the venue's own view — for example, comparison tests against admin REST and FIX MD in system-test scenarios.
 - **Venue-host footprint in Topology B.** The feed shares the host (page cache, memory bandwidth, non-isolated cores). This is mitigated by I-4/I-6 and proven by I-7, but not zero.
 - **Eventual consistency.** UI views lag the venue by the pipeline latency plus the conflation interval. `feed-status` exposes the lag so the UI can show it.
 - **Placement in Topology C is unresolved.** The queues are host-local on the matching host (see open questions).
-- **Spring confinement.** If the feed is a Spring Boot app, it joins `market-app` / `market-admin` / `market-orchestrator` on the Spring-annotation confinement list (CLAUDE.md / constitution to be amended in the implementation task).
+- **Spring confinement.** If the standalone Kafka-output process is a Spring Boot app, it joins `market-app` / `market-admin` / `market-orchestrator` on the Spring-annotation confinement list (CLAUDE.md / constitution to be amended in that task). The core stays Spring-free in either case, because it is embedded in the WebUI host.
 
 ## Implementation
 
-- **Module:** `market-event-feed` (standalone jar). Depends on `market-api`, `market-transport`, `kafka-clients`. Add `bannedDependencies` for `org.apache.kafka:*` to all venue modules and `market-app` (I-1).
-- **Sources:** event log through the `EventLogTailer` interface (`market-api`) with the Chronicle implementation. Admin broadcast through a read-only `AdminBroadcastChannel` tailer. Command log through a read-only sequencer-log tailer (relocated to `market-transport` if it currently lives in `market-sequencer`).
-- **Projections:** `InstrumentProjection`, `InstrumentGroupProjection`, `MembershipProjection`, `ConfigProjection`, `InstrumentStatusProjection`, `KillSwitchProjection`, `BookProjection` (conflated), `TradeStatsProjection` (conflated), `TradeEventPublisher`, `AdminAuditPublisher`. Checkpoint store per source.
-- **Orchestration:** `event-feed` role in the orchestrator manifest (ADR-026); Kafka bootstrap servers and venue id in its config.
-- **admin-ui (#186):** WebUI `TableSpec`s with `sourceOptions.topic` = the state topics, consumed by `soliscode.kafka-consumer`. Commands go through a REST-backed command plugin.
-- **Suggested task split** (to be filed): (1) feed skeleton with checkpointing, `feed-status` and the I-1 enforcer ban; (2) reference-data projections (instruments, groups, membership, config); (3) instrument-status and kill-switch projections; (4) conflated book and trade-stats; (5) event topics (trades, admin-audit); (6) the I-7 perf gate; (7) admin-ui panels on the state topics; (8) fix the legacy admin REST routes that ignore their path variable.
+- **`market-event-feed-core`** (library): depends on `market-api` and `market-transport` only.
+  - **Sources:** event log through the `EventLogTailer` interface (`market-api`) with the Chronicle implementation; admin broadcast through a read-only `AdminBroadcastChannel` tailer; command log through a read-only sequencer-log tailer (relocated to `market-transport` if it currently lives in `market-sequencer`).
+  - **Projections:** `InstrumentProjection`, `InstrumentGroupProjection`, `MembershipProjection`, `ConfigProjection`, `InstrumentStatusProjection`, `KillSwitchProjection`, `BookProjection` (conflated), `TradeStatsProjection` (conflated), plus event records for trades and admin audit.
+  - **Plumbing:** a checkpoint store per source, `feed-status`, and the `FeedSink` interface with an in-memory test sink.
+- **Build ban (I-1):** `maven-enforcer` `bannedDependencies` on `org.apache.kafka:*` for every venue module and `market-app`.
+- **`market-event-feed`** (Kafka output, production): core plus `kafka-clients`. Handles topic mapping, the idempotent producer, bounded buffering and outage pause, and the `event-feed` orchestrator role (ADR-026). Its tests use an embedded KRaft broker.
+- **Venue data-source plugin** (WebUI output, dev): in `admin-ui`'s shaded `-plugin` jar. Maps `FeedSink` to `SubscriptionListener`, and serves `snapshot()` from the core's state. The monolith launch configuration adds Chronicle's JVM flags.
+- **admin-ui panels:** the same table specs in both modes; only the source differs (the venue plugin in dev, `soliscode.kafka-consumer` with `sourceOptions.topic` in production). Commands use typed REST.
+- **Task split** (filed; re-cut by T-0196):
+
+  | Task | Scope | Blocked by |
+  |------|-------|-----------|
+  | #188 | `market-event-feed-core`: readers, checkpointing, `FeedSink` + in-memory sink, `feed-status`, I-1 ban | — |
+  | #189 | Reference-data projections (instruments, groups, membership, config) | #188 |
+  | #190 | Instrument-status and kill-switch projections | #188 |
+  | #191 | Conflated book and trade-stats projections | #188 |
+  | #197 | Kafka output: `market-event-feed` process, topics, producer, outage handling, orchestrator role | #188 |
+  | #198 | WebUI output: venue data-source plugin (Kafka-free dev mode) | #188 |
+  | #192 | Event records and topics (trades, admin-audit) | #188, #197 |
+  | #193 | Fix legacy admin REST routes that ignore their path variable | — |
+  | #194 | I-7 perf gate (production mode) | #189, #190, #191, #192, #197 |
+  | #195 | admin-ui panels on both outputs, plus REST commands | #189, #190, #191, #193, #197, #198 |
 
 ## Open Questions
 
-1. **Kafka availability.** Does the target deployment already run Kafka, or does this project introduce it?
+1. **Kafka availability in production.** Does the production deployment already run Kafka, or does this project introduce it? *(Amendment 1: dev and monolith environments need no Kafka.)*
 2. **Freshness target.** About 1 s end-to-end is assumed. A sub-100 ms target would change the conflation defaults and producer `linger.ms`.
 3. **Book depth.** Top-N (which N?) or full depth on the `book` topic?
 4. **Event-topic retention.** How much trade and admin-audit history is retained, and does regulatory reporting require longer retention or a downstream archive?
 5. **Session connectivity.** Is the v1 ≤ 1 Hz poll acceptable, or should the session-status broadcast record come first?
 6. **Topology C placement.** Should the feed run on the matching host, or remotely via the ADR-013 relay (event log) plus an equivalent for the command log and admin broadcast?
-7. **Runtime.** Spring Boot app (like `market-orchestrator`) or a plain Java main?
+7. **Runtime.** Should the standalone Kafka-output process be a Spring Boot app (like `market-orchestrator`) or a plain Java main? (The core is Spring-free either way.)
 
 ## Relationship to other decisions
 
@@ -165,3 +249,9 @@ flowchart LR
 - **ADR-013:** reuses the tail-the-event-log pattern and the `EventLogTailer` abstraction; also the likely Topology C transport.
 - **ADR-015 / ADR-016:** admin mutations already propagate through the command log and admin broadcast; the feed projects them rather than adding a new publication path.
 - **ADR-033:** the same principle — non-critical fan-out stays off the critical path — applied one step further, off the venue processes entirely.
+
+## Amendments
+
+| # | Date | Task | Change |
+|---|------|------|--------|
+| 1 | 2026-09-27 | T-0196 (#196) | **Core/output split and a Kafka-free dev mode.** New requirement: the dev topology (Topology B venue plus WebUI monolith) must run without a Kafka installation. The feed becomes `market-event-feed-core` (a transport-agnostic library with a `FeedSink` output interface) plus two outputs: the Kafka output (standalone `market-event-feed`, production, isolation rules I-1…I-7 unchanged) and the WebUI output (a venue data-source plugin in `admin-ui`, dev monolith, running over WebUI's in-process bus). Added §2 "Scope by mode", the rejected messaging-abstraction options, the revised open questions 1 and 7, and the re-cut task split (#188 narrowed to the core; new #197 and #198). Sections updated in place: Status, Context, Decision, §1, §2, §3 preamble, §4, Options Considered, Consequences, Implementation, Open Questions. |
