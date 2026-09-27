@@ -1,0 +1,110 @@
+package com.soliscode.market.eventfeed;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.eventfeed.source.CommandLogRecord;
+import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+import com.soliscode.market.transport.chronicle.BookChangedLogRecord;
+
+/// The projections to run over each venue source (ADR-037 §3). Both outputs —
+/// the Kafka output (T-0197) and the WebUI venue plugin (T-0198) — build their
+/// runtime from the same set, so their rows match.
+///
+/// [#standard] is the production set. It grows as the projection tasks land
+/// (#189 reference data, #190 instrument status and kill switch, #191 book and
+/// trade stats); until then it is empty and the feed emits only `feed-status`.
+///
+/// @param commandLog projections over the command log
+/// @param eventLog projections over the event log
+/// @param bookChanged projections over the book-changed log
+/// @param adminBroadcast projections over the admin broadcast
+public record VenueProjections(
+        List<Projection<? super CommandLogRecord>> commandLog,
+        List<Projection<? super MatchingEvent>> eventLog,
+        List<Projection<? super BookChangedLogRecord>> bookChanged,
+        List<Projection<? super AdminBroadcastFrame.Decoded>> adminBroadcast) {
+
+    /// Copies each list defensively.
+    ///
+    /// @param commandLog projections over the command log
+    /// @param eventLog projections over the event log
+    /// @param bookChanged projections over the book-changed log
+    /// @param adminBroadcast projections over the admin broadcast
+    public VenueProjections {
+        commandLog = List.copyOf(commandLog);
+        eventLog = List.copyOf(eventLog);
+        bookChanged = List.copyOf(bookChanged);
+        adminBroadcast = List.copyOf(adminBroadcast);
+    }
+
+    /// Returns the production projection set (currently empty; see the type doc).
+    ///
+    /// @return the production projection set
+    public static VenueProjections standard() {
+        return builder().build();
+    }
+
+    /// Returns a builder for a custom set, e.g. for tests.
+    ///
+    /// @return a builder with no projections
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /// Builds a [VenueProjections].
+    public static final class Builder {
+
+        private final List<Projection<? super CommandLogRecord>> commandLog = new ArrayList<>();
+        private final List<Projection<? super MatchingEvent>> eventLog = new ArrayList<>();
+        private final List<Projection<? super BookChangedLogRecord>> bookChanged = new ArrayList<>();
+        private final List<Projection<? super AdminBroadcastFrame.Decoded>> adminBroadcast = new ArrayList<>();
+
+        private Builder() {
+        }
+
+        /// Adds a command-log projection.
+        ///
+        /// @param projection the projection
+        /// @return this builder
+        public Builder commandLog(final Projection<? super CommandLogRecord> projection) {
+            commandLog.add(projection);
+            return this;
+        }
+
+        /// Adds an event-log projection.
+        ///
+        /// @param projection the projection
+        /// @return this builder
+        public Builder eventLog(final Projection<? super MatchingEvent> projection) {
+            eventLog.add(projection);
+            return this;
+        }
+
+        /// Adds a book-changed-log projection.
+        ///
+        /// @param projection the projection
+        /// @return this builder
+        public Builder bookChanged(final Projection<? super BookChangedLogRecord> projection) {
+            bookChanged.add(projection);
+            return this;
+        }
+
+        /// Adds an admin-broadcast projection.
+        ///
+        /// @param projection the projection
+        /// @return this builder
+        public Builder adminBroadcast(final Projection<? super AdminBroadcastFrame.Decoded> projection) {
+            adminBroadcast.add(projection);
+            return this;
+        }
+
+        /// Returns the projection set.
+        ///
+        /// @return the projection set
+        public VenueProjections build() {
+            return new VenueProjections(commandLog, eventLog, bookChanged, adminBroadcast);
+        }
+    }
+}

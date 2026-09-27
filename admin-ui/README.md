@@ -15,9 +15,10 @@ How the admin UI gets its data (ADR-037, amended by T-0196):
 | **Dev** (Topology B venue + monolith on one host, no Kafka) | The **venue data-source plugin** from this module (T-0198) embeds `market-event-feed-core` and reads the venue's Chronicle queues read-only | Typed admin REST API |
 | **Production** | The `market-event-feed` process (T-0197) publishes Kafka state topics; the stock `soliscode.kafka-consumer` plugin reads them | Typed admin REST API |
 
-> Status: the module currently holds the packaging only. The venue data-source plugin arrives in
-> T-0198; the panels and the command path in T-0195. The gaps listed under
-> [Known gaps](#known-gaps) apply to the WebUI `0.1.0-SNAPSHOT` framework as of 2026-09-27.
+> Status: the venue data-source plugin (`soliscode.market-venue`, T-0198) is here; it serves the
+> `feed-status` table today and the per-entity tables as projections #189–#191 land. The panels and
+> the command path come in T-0195. The gaps under [Known gaps](#known-gaps) apply to the WebUI
+> `0.1.0-SNAPSHOT` framework as of 2026-09-27.
 
 ## 1. Install the WebUI framework locally
 
@@ -41,9 +42,11 @@ mvn -pl admin-ui -am verify
 # → admin-ui/target/admin-ui-1.0-SNAPSHOT-plugin.jar
 ```
 
-`verify` also runs the packaging IT (`AdminUiPluginJarIT`). It checks that the manifest carries
-`SolisCode-SPI-Version` equal to `solis.spi.version` (the host compares it for **equality** with each
-plugin's `PluginDescriptor` version) and that no SPI classes were shaded in.
+`verify` also runs the WebUI SPI conformance kit against the plugin and the packaging IT
+(`AdminUiPluginJarIT`). The IT checks the manifest's `SolisCode-SPI-Version` equals
+`solis.spi.version`, that no SPI classes (or SLF4J) were shaded in, and then loads the jar through the
+host's real `PluginDiscovery`, asserting every plugin's descriptor SPI version equals the manifest's
+(the host compares them for **equality**).
 
 ## 3. Run the monolith (`webui-run` profile)
 
@@ -85,7 +88,54 @@ java --sun-misc-unsafe-memory-access=allow \
 Dev mode is **not approved for a production venue host** (ADR-037 §2 "Scope by mode"): the projection
 work shares the WebUI JVM on the venue's host.
 
-## 4. Topology B configuration
+## 4. The venue data-source plugin (dev mode)
+
+`soliscode.market-venue` embeds `market-event-feed-core` and serves each feed entity as a live table
+(SUBSCRIBE and SNAPSHOT). It reads the venue's queues **read-only**, waits for any that do not exist
+yet (never creating them), keeps no checkpoint, and cold-starts on every plugin start.
+
+| Config key | Meaning | Default |
+|------------|---------|---------|
+| `commandLogDir` | the venue's `market.persistence.command-log-path` | required |
+| `eventLogDir` | the venue's `market.persistence.event-log-path` (the book-changed log lives below it) | required |
+| `adminBroadcastDir` | the venue's admin broadcast queue directory (single-JVM Topology B writes none; point it anywhere, it is never created) | required |
+| `statusIntervalMs` | refresh interval of the `feed-status` table | `1000` |
+| `table.<tableId>` | the feed entity a table maps to | the table id |
+
+Tables map to entities **by table id** (or a `table.<tableId>` override), not by `sourceOptions`
+(see [Known gaps](#known-gaps)). Rows carry their key columns as fields. Entities served today:
+
+- `feed-status`, key `feed`: `sinkAccepting`, `lastCommitTs`, `projectionErrors`, and per source
+  (`commandLog…`, `adminBroadcast…`, `eventLog…`, `bookChanged…`) `Open`, `Pos`, `Lag`, `Gap`.
+
+More entities (`instruments`, `instrument-groups`, `firms`, `accounts`, `sessions`, `config`,
+`instrument-status`, `kill-switch`, `book`, `trade-stats`) arrive with projections #189–#191.
+
+Application Definition fragment:
+
+```json
+{
+  "dataSources": [
+    { "id": "venue", "plugin": "soliscode.market-venue", "adapterGroup": "monolith",
+      "config": {
+        "commandLogDir": "/var/market/commands",
+        "eventLogDir": "/var/market/events",
+        "adminBroadcastDir": "/var/market/admin-broadcast"
+      } }
+  ],
+  "tables": [
+    { "id": "feed-status", "type": "source", "source": "venue", "key": ["feed"],
+      "columns": [ { "id": "feed", "type": "string" }, { "id": "eventLogOpen", "type": "bool" },
+                   { "id": "eventLogLag", "type": "int64" } ] }
+  ]
+}
+```
+
+Health is `UP` while the feed thread runs and `DOWN` after it stops. A venue queue that does not
+exist yet is a normal state shown per source on `feed-status`, not degraded health. Launch the
+monolith with the Chronicle JVM flags from section 3.
+
+## 5. Topology B configuration
 
 Plugins are configured per **data source** in the monolith's Application Definition (`dataSources[]`:
 `{"id", "plugin", "adapterGroup", "config": {…string values…}}`), and tables bind to a source by id.

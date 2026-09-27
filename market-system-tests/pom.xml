@@ -58,6 +58,25 @@
             <artifactId>market-test-support</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- T-0198: the admin-ui venue data-source plugin (ADR-037 dev mode) run against a real
+             Topology B venue, plus the WebUI SPI it implements (provided in admin-ui, so not
+             transitive). Test scope only; no Kafka anywhere (ban-kafka-clients). -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>admin-ui</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode.webui</groupId>
+            <artifactId>webui-datasource-spi</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode.webui</groupId>
+            <artifactId>webui-common</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>

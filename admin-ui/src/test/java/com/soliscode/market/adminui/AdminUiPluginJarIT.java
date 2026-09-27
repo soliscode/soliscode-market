@@ -2,12 +2,20 @@ package com.soliscode.market.adminui;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.soliscode.webui.datasource.spi.Capability;
+import com.soliscode.webui.datasource.spi.Version;
+import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
+import com.soliscode.webui.plugin.host.discovery.PluginDiscovery;
+import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -16,13 +24,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// the SPI version the host compares against each plugin's `PluginDescriptor`, and the SPI itself is
 /// not bundled (the host's child-first loader must link its own copy).
 ///
-/// The host-side half — loading the jar through `PluginDiscovery` and asserting the manifest version
-/// equals every plugin's descriptor version — needs the first plugin and is added by T-0198.
+/// The host-side half (T-0198, with the first plugin): the jar is loaded through the host's real
+/// `PluginDiscovery` — manifest header, `META-INF/services` entry, public no-arg constructor, and
+/// child-first isolation — and every discovered plugin's descriptor SPI version must equal the
+/// manifest's (the host's equality rule).
 class AdminUiPluginJarIT {
 
     private static final String MANIFEST_SPI_VERSION = "SolisCode-SPI-Version";
     private static final List<String> SPI_PACKAGES = List.of(
             "com/soliscode/webui/datasource/spi/", "com/soliscode/webui/common/");
+
+    @TempDir
+    Path pluginDir;
 
     @Test
     void pluginJar_carriesTheSpiVersion_andBundlesNoSpiClasses() throws Exception {
@@ -42,7 +55,34 @@ class AdminUiPluginJarIT {
             assertThat(entries).noneMatch(name -> name.matches("META-INF/[^/]+\\.(SF|DSA|RSA)"));
             assertThat(entries).as("compile-scope market modules are shaded in")
                     .anyMatch(name -> name.startsWith("com/soliscode/market/api/"));
+            assertThat(entries).as("the venue plugin's embedded feed core and Chronicle are shaded in (T-0198)")
+                    .anyMatch(name -> name.startsWith("com/soliscode/market/eventfeed/"))
+                    .anyMatch(name -> name.startsWith("net/openhft/chronicle/queue/"));
+            assertThat(entries).as("the SLF4J API is left to the host, so the core logs into the server's logging")
+                    .doesNotContain("org/slf4j/Logger.class", "org/slf4j/LoggerFactory.class");
+            assertThat(entries).contains("META-INF/services/com.soliscode.webui.datasource.spi.DataSourcePlugin");
         }
         assertThat(Files.size(jar)).isPositive();
+    }
+
+    @Test
+    void theHostDiscoversTheVenuePlugin_withADescriptorMatchingTheManifest() throws Exception {
+        Path jar = Path.of(System.getProperty("admin-ui.plugin.jar"));
+        Version manifestVersion = Version.parse(System.getProperty("solis.spi.version"));
+        Files.copy(jar, pluginDir.resolve(jar.getFileName()), StandardCopyOption.REPLACE_EXISTING);
+
+        PluginRegistry registry = PluginDiscovery.discover(pluginDir);
+
+        assertThat(registry.all()).isNotEmpty();
+        for (DiscoveredPlugin plugin : registry.all()) {
+            assertThat(plugin.descriptor().spiVersion()).as(plugin.pluginId()).isEqualTo(manifestVersion);
+        }
+        DiscoveredPlugin venue = registry.find(VenueDataSourcePlugin.PLUGIN_ID).orElseThrow();
+        assertThat(venue.servesData()).isTrue();
+        assertThat(venue.descriptor().capabilities()).contains(Capability.SUBSCRIBE, Capability.SNAPSHOT);
+        assertThat(venue.pluginClass().getClassLoader())
+                .as("loaded from the jar in its own child-first loader, not the test classpath")
+                .isNotSameAs(VenueDataSourcePlugin.class.getClassLoader());
+        assertThat(venue.asDataSource().descriptor().pluginId()).isEqualTo(VenueDataSourcePlugin.PLUGIN_ID);
     }
 }

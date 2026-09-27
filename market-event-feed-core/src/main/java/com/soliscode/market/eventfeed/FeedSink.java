@@ -7,7 +7,9 @@ package com.soliscode.market.eventfeed;
 ///
 /// **Entities and streams.** `entity` names a keyed state table (e.g.
 /// `instruments`, `book`, `feed-status`) whose rows are replaced whole by
-/// [#upsert] and removed by [#delete]. `stream` names an append-only event
+/// [#upsert] and removed by [#delete]. A row must carry its own key column(s)
+/// as fields (e.g. the `feed-status` row keyed `feed` has a `feed` field): table
+/// consumers such as WebUI require every key column to be present in the row. `stream` names an append-only event
 /// stream (e.g. `trades`, `admin-audit`) fed by [#append]. Names are
 /// lower-case kebab-case.
 ///

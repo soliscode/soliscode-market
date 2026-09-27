@@ -21,6 +21,9 @@ public record FeedStatus(List<SourceStatus> sources, boolean sinkAccepting, long
     /// Key of the single `feed-status` row.
     public static final String ROW_KEY = "feed";
 
+    /// Key column of the `feed-status` row.
+    public static final String ROW_KEY_COLUMN = "feed";
+
     /// Row schema version of `feed-status`.
     public static final int ROW_VERSION = 1;
 
@@ -44,13 +47,15 @@ public record FeedStatus(List<SourceStatus> sources, boolean sinkAccepting, long
         return sources.stream().filter(s -> s.name().equals(name)).findFirst();
     }
 
-    /// Renders the status as the flat `feed-status` row. Per-source fields are
+    /// Renders the status as the flat `feed-status` row, keyed and carrying the key column
+    /// `feed` = [#ROW_KEY] (rows carry their own key columns, ADR-037 §3). Per-source fields are
     /// prefixed with the camel-cased source name, e.g. `event-log` →
     /// `eventLogOpen`, `eventLogPos`, `eventLogLag`, `eventLogGap`.
     ///
     /// @return the row
     public FeedRow toRow() {
         FeedRow.Builder row = FeedRow.builder(ROW_VERSION, statusSeq, timestampMillis)
+                .string(ROW_KEY_COLUMN, ROW_KEY)
                 .bool("sinkAccepting", sinkAccepting)
                 .int64("lastCommitTs", lastCommitMillis)
                 .int64("projectionErrors", projectionErrors);

@@ -52,9 +52,8 @@
              Host SPI is 0.5.0 (webui HostSpi.VERSION as of 2026-09-25). -->
         <solis.spi.version>0.5.0</solis.spi.version>
 
-        <!-- No production sources here yet. The first plugin (the venue data-source plugin) lands in
-             T-0198, which re-enables this gate; until then it would be a check that cannot fail. -->
-        <jacoco.check.skip>true</jacoco.check.skip>
+        <!-- Coverage gate re-enabled in T-0198 with the first plugin (the venue data-source plugin). -->
+        <jacoco.minimum.coverage>0.70</jacoco.minimum.coverage>
     </properties>
 
     <dependencies>
@@ -95,6 +94,16 @@
             <groupId>com.soliscode</groupId>
             <artifactId>market-admin</artifactId>
         </dependency>
+        <!-- The venue data-source plugin (T-0198, ADR-037 dev mode) embeds the feed core; it and its
+             transitive market-transport / Chronicle / Agrona are shaded into the plugin jar. -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-event-feed-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+        </dependency>
 
         <!-- The plugin conformance kit. Subclass AbstractDataSourcePluginTck once per plugin: it pins
              what the host relies on and cannot check per call — lifecycle idempotence, per-key
@@ -115,6 +124,13 @@
         <dependency>
             <groupId>org.assertj</groupId>
             <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Test scope only: the real venue event-log writer, so plugin tests read exactly what a
+             venue writes. Never compile scope (the plugin must not bundle venue business modules). -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-matching</artifactId>
             <scope>test</scope>
         </dependency>
         <!-- The host's real discovery code, so a packaging IT can load the built jar exactly as the
@@ -156,6 +172,11 @@
                                          SPI shipping inside the jar. -->
                                     <exclude>com.soliscode.webui:webui-datasource-spi</exclude>
                                     <exclude>com.soliscode.webui:webui-common</exclude>
+                                    <!-- Not shaded on purpose: with no copy in the jar the child-first
+                                         loader falls through to the HOST's SLF4J, so the embedded feed
+                                         core logs into the server's logging instead of a bundled
+                                         binding-less (NOP) SLF4J. -->
+                                    <exclude>org.slf4j:slf4j-api</exclude>
                                 </excludes>
                             </artifactSet>
                             <filters>
@@ -187,6 +208,16 @@
                 </executions>
             </plugin>
 
+            <!-- The venue plugin embeds Chronicle Queue / Agrona, which need JDK-internal access: the
+                 same flags the venue and the monolith (admin-ui/README.md) run with. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
+                </configuration>
+            </plugin>
+
             <!-- Integration tests run at `verify`, after `package`, so a packaging IT can open the
                  jar that was actually built. A unit test would run before the jar exists. The root
                  POM only pins failsafe's version, so the goals must be bound here or no IT runs. -->
@@ -194,6 +225,7 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
                 <configuration>
+                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
                     <systemPropertyVariables>
                         <admin-ui.plugin.jar>${project.build.directory}/${project.build.finalName}-plugin.jar</admin-ui.plugin.jar>
                         <solis.spi.version>${solis.spi.version}</solis.spi.version>
