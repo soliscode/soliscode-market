@@ -24,6 +24,7 @@
         <module>market-event-feed-core</module>
         <module>market-app</module>
         <module>market-orchestrator</module>
+        <module>admin-ui</module>
         <module>market-test-support</module>
         <module>market-system-tests</module>
         <module>market-container-tests</module>
@@ -121,6 +122,13 @@
              T-0197) may set this to true. -->
         <kafka.ban.skip>false</kafka.ban.skip>
         <jacoco.version>0.8.13</jacoco.version>
+
+        <!-- SolisCode WebUI framework (gitlab.com/soliscode/soliscode-webui), consumed by admin-ui.
+             Not published to any repository yet, so it is resolved from the LOCAL repository: build
+             it in that checkout with `mvn -P consumer-artifacts install` (the profile also attaches
+             the sources and javadoc jars — the SPI's contracts live in its javadoc, not in prose
+             docs, so an IDE with them attached is the real documentation). -->
+        <webui.version>0.1.0-SNAPSHOT</webui.version>
         <checkstyle.version>13.4.2</checkstyle.version>
         <errorprone.version>2.39.0</errorprone.version>
         <nullaway.version>0.12.3</nullaway.version>
@@ -188,6 +196,19 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-dependencies</artifactId>
                 <version>${spring.boot.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <!-- SolisCode WebUI BOM. Safe beside the Spring Boot BOM above: it manages ONLY
+                 com.soliscode.webui artifacts, so there is nothing for the two to disagree about and
+                 first-declaration-wins does not come into play. It covers 12 of the framework's 26
+                 modules; anything outside that list (webui-plugin-host, webui-metadata, webui-expr,
+                 webui-command, ...) carries an explicit ${webui.version} at its use site. -->
+            <dependency>
+                <groupId>com.soliscode.webui</groupId>
+                <artifactId>webui-bom</artifactId>
+                <version>${webui.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
