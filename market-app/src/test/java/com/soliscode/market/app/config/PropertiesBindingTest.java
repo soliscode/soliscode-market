@@ -35,6 +35,7 @@ class PropertiesBindingTest {
 
     /// Minimal registration of the roots under test.
     @EnableConfigurationProperties({
+            ArtioProperties.class,
             MatchingProperties.class,
             SessionsProperties.class,
             SessionStoreProperties.class
@@ -97,6 +98,24 @@ class PropertiesBindingTest {
             assertThat(sessionStore.massCancel()).isNotNull();
             assertThat(sessionStore.massCancel().totalAffectedSemantics())
                     .isEqualTo(MassCancelTotalAffectedSemantics.CONFIRMED);
+        }
+    }
+
+    @Test
+    void artioMarketDataLibraryStreams_defaultToArtio_andBindFromCli() {
+        try (ConfigurableApplicationContext ctx = boot()) {
+            ArtioProperties.MarketData md = ctx.getBean(ArtioProperties.class).marketData();
+            assertThat(md.inboundLibraryStream()).isEqualTo(1);
+            assertThat(md.outboundLibraryStream()).isEqualTo(2);
+        }
+        // T-0199: the Topology C primary moves its MD engine off the defaults.
+        try (ConfigurableApplicationContext ctx = boot(
+                "--market.artio.market-data.inbound-library-stream=17",
+                "--market.artio.market-data.outbound-library-stream=18")) {
+            ArtioProperties.MarketData md = ctx.getBean(ArtioProperties.class).marketData();
+            assertThat(md.inboundLibraryStream()).isEqualTo(17);
+            assertThat(md.outboundLibraryStream()).isEqualTo(18);
+            assertThat(md.enabled()).isTrue();
         }
     }
 

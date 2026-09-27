@@ -16,6 +16,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.test.ArtioVenueSessions;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixView;
@@ -78,7 +79,7 @@ class TopologyCRecoveryNoReconnectSystemTest {
             ArtioFixTestClient client1 = null;
             try {
                 ctx1.getBean(MarketStateManager.class).open();
-                client1 = startClient(oePort1, aeronDir, CLIENT_COMP_ID);
+                client1 = startClient(ctx1, oePort1, aeronDir, CLIENT_COMP_ID);
 
                 Encoder gtc = ArtioNewOrderSingleBuilder.create()
                         .clOrdId(gtcClOrdId).symbol("AAPL").side('1')
@@ -167,7 +168,8 @@ class TopologyCRecoveryNoReconnectSystemTest {
                         "--market.artio.aeron-directory=" + aeronDir);
     }
 
-    private static ArtioFixTestClient startClient(final int port, final String aeronDir,
+    private static ArtioFixTestClient startClient(final ConfigurableApplicationContext venue,
+                                                  final int port, final String aeronDir,
                                                   final String senderCompId) {
         ArtioFixTestClient client = new ArtioFixTestClient(
                 "localhost", port, senderCompId, ACCEPTOR_COMP_ID,
@@ -175,6 +177,8 @@ class TopologyCRecoveryNoReconnectSystemTest {
                 aeronDir);
         client.libraryStreamIds(13, 14);
         client.start();
+        // T-0199: the first business message must not race the venue's session acquisition.
+        ArtioVenueSessions.awaitAcquired(venue, ACCEPTOR_COMP_ID, senderCompId, Duration.ofSeconds(10));
         return client;
     }
 

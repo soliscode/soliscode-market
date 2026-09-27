@@ -232,6 +232,9 @@ public class MdArtioLibraryConfiguration {
                     }
                 });
         cfg.aeronContext().aeronDirectoryName(engine.configuration().aeronContext().aeronDirectoryName());
+        // T-0199: talk to this engine on its own library streams, never the Artio defaults.
+        cfg.inboundLibraryStream(engine.configuration().inboundLibraryStream());
+        cfg.outboundLibraryStream(engine.configuration().outboundLibraryStream());
 
         FixLibrary library = FixLibrary.connect(cfg);
         libRef[0] = library;

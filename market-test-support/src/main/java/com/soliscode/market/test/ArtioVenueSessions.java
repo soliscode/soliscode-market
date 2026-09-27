@@ -1,0 +1,50 @@
+package com.soliscode.market.test;
+
+import java.time.Duration;
+import java.util.concurrent.locks.LockSupport;
+
+import org.springframework.context.ConfigurableApplicationContext;
+
+import com.soliscode.market.session.ArtioMarketAcceptor;
+
+/// T-0199 — waits for the venue to take ownership of a client's order-entry session.
+///
+/// A client's `start()` returns when its Logon is answered, but the venue's Artio engine answers
+/// the Logon itself, before the venue's `FixLibrary` has acquired the session. Anything the client
+/// sends in between reaches an engine-managed session and is dropped: the engines run without an
+/// inbound archive, so the library acquires with `NO_MESSAGE_REPLAY` (see
+/// `SessionArtioLibraryConfiguration`, #155). A test that sends its first business message right
+/// after `start()` therefore loses it under load and times out waiting for the reply, on every
+/// rerun. Tests call [#awaitAcquired] between `start()` and their first send.
+public final class ArtioVenueSessions {
+
+    private static final long POLL_NANOS = 5_000_000L;
+
+    private ArtioVenueSessions() {
+    }
+
+    /// Blocks until the venue in `venueContext` has acquired the session `acceptorCompId` →
+    /// `clientCompId` (its `onSessionAcquired` registration has completed).
+    ///
+    /// @param venueContext the Spring context running the venue's order-entry acceptor
+    /// @param acceptorCompId the venue's acceptor CompID
+    /// @param clientCompId the client's CompID
+    /// @param timeout how long to wait
+    /// @throws IllegalStateException if the context has no Artio acceptor, or the session is not
+    ///         acquired within `timeout`
+    public static void awaitAcquired(final ConfigurableApplicationContext venueContext,
+            final String acceptorCompId, final String clientCompId, final Duration timeout) {
+        ArtioMarketAcceptor acceptor = venueContext.getBeanProvider(ArtioMarketAcceptor.class).getIfAvailable();
+        if (acceptor == null) {
+            throw new IllegalStateException("No ArtioMarketAcceptor in the venue context");
+        }
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (!acceptor.isSessionRegistered(acceptorCompId, clientCompId)) {
+            if (System.nanoTime() - deadline > 0) {
+                throw new IllegalStateException("Venue did not acquire session " + acceptorCompId + "->"
+                        + clientCompId + " within " + timeout);
+            }
+            LockSupport.parkNanos(POLL_NANOS);
+        }
+    }
+}

@@ -15,6 +15,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.test.ArtioVenueSessions;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
@@ -72,7 +73,7 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
         ArtioFixTestClient client1 = null;
         try {
             ctx1.getBean(MarketStateManager.class).open();
-            client1 = startClient(oePort1, CLIENT1_COMP_ID, ctx1.getBean(MediaDriver.class));
+            client1 = startClient(ctx1, oePort1, CLIENT1_COMP_ID, ctx1.getBean(MediaDriver.class));
 
             client1.send(gtcBid(survivor1, "1"), survivor1);
             assertThat(execType(client1.awaitExecReport(survivor1, TIMEOUT)))
@@ -103,7 +104,7 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
         try {
             ctx2.getBean(MarketStateManager.class).open();
             MediaDriver driver2 = ctx2.getBean(MediaDriver.class);
-            client2 = startClient(oePort2, CLIENT2_COMP_ID, driver2);
+            client2 = startClient(ctx2, oePort2, CLIENT2_COMP_ID, driver2);
 
             client2.send(gtcBid(fresh, "2"), fresh);
             assertThat(execType(client2.awaitExecReport(fresh, TIMEOUT)))
@@ -121,7 +122,7 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
 
             // Verify CLIENT1's survivors are still on the book by having
             // CLIENT1 reconnect and submit a crossing sell.
-            client1 = startClient(oePort2, CLIENT1_COMP_ID, driver2);
+            client1 = startClient(ctx2, oePort2, CLIENT1_COMP_ID, driver2);
             String crossingSell = UUID.randomUUID().toString().substring(0, 8);
             client1.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(crossingSell).symbol("AAPL").side('2')
@@ -174,7 +175,8 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
                         "--market.persistence.enabled=true");
     }
 
-    private static ArtioFixTestClient startClient(final int port, final String senderCompId,
+    private static ArtioFixTestClient startClient(final ConfigurableApplicationContext venue,
+                                                  final int port, final String senderCompId,
             final MediaDriver mediaDriver) {
         ArtioFixTestClient client = new ArtioFixTestClient(
                 "localhost", port, senderCompId, ACCEPTOR_COMP_ID,
@@ -182,6 +184,8 @@ class TopologyCCancelAllParticipantIsolationSystemTest {
                 mediaDriver.aeronDirectoryName());
         client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
         client.start();
+        // T-0199: the first business message must not race the venue's session acquisition.
+        ArtioVenueSessions.awaitAcquired(venue, ACCEPTOR_COMP_ID, senderCompId, Duration.ofSeconds(10));
         return client;
     }
 

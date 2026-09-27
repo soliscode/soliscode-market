@@ -15,6 +15,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.test.ArtioVenueSessions;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixView;
@@ -76,7 +77,7 @@ class PersistenceRestartSystemTest {
         ArtioFixTestClient client1 = null;
         try {
             ctx1.getBean(MarketStateManager.class).open();
-            client1 = startClient(oePort1, ctx1.getBean(MediaDriver.class));
+            client1 = startClient(ctx1, oePort1, ctx1.getBean(MediaDriver.class));
 
             // Resting buy at price 1: no counter-party at this price,
             // so it rests in the book without filling.
@@ -111,7 +112,7 @@ class PersistenceRestartSystemTest {
         ArtioFixTestClient client2 = null;
         try {
             ctx2.getBean(MarketStateManager.class).open();
-            client2 = startClient(oePort2, ctx2.getBean(MediaDriver.class));
+            client2 = startClient(ctx2, oePort2, ctx2.getBean(MediaDriver.class));
 
             // Crossing sell at price 1 hits the recovered resting buy.
             client2.send(ArtioNewOrderSingleBuilder.create()
@@ -163,13 +164,16 @@ class PersistenceRestartSystemTest {
                         "--market.persistence.enabled=true");
     }
 
-    private static ArtioFixTestClient startClient(final int port, final MediaDriver mediaDriver) {
+    private static ArtioFixTestClient startClient(final ConfigurableApplicationContext venue,
+                                                  final int port, final MediaDriver mediaDriver) {
         ArtioFixTestClient client = new ArtioFixTestClient(
                 "localhost", port, CLIENT_COMP_ID, ACCEPTOR_COMP_ID,
                 ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
                 mediaDriver.aeronDirectoryName());
         client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
         client.start();
+        // T-0199: the first business message must not race the venue's session acquisition.
+        ArtioVenueSessions.awaitAcquired(venue, ACCEPTOR_COMP_ID, CLIENT_COMP_ID, Duration.ofSeconds(10));
         return client;
     }
 

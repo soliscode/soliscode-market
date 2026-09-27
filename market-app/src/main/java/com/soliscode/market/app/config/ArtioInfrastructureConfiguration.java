@@ -196,6 +196,10 @@ public class ArtioInfrastructureConfiguration {
                 // 35=V path.
                 .messageValidationStrategy(MessageValidationStrategy.none())
                 .printStartupWarnings(false);
+        // T-0199: library streams are configurable so co-resident MD engines
+        // on one MediaDriver (Topology C primary + relay) don't cross-talk.
+        cfg.inboundLibraryStream(properties.marketData().inboundLibraryStream());
+        cfg.outboundLibraryStream(properties.marketData().outboundLibraryStream());
 
         // T-0034 / ADR-034: register the MD FIXT.1.1 / application-version Logon
         // negotiation strategy (DIA-4 / DIA-5 via SessionDialectResolver) on the
