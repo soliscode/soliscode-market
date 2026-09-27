@@ -102,6 +102,7 @@ public final class FeedRuntime implements AutoCloseable {
         int work = 0;
         for (SourceBinding<?> binding : bindings) {
             work += binding.pump();
+            binding.tick(now);
         }
         if (now - lastCommitAttemptMillis >= checkpointIntervalMillis) {
             commit(now);
@@ -249,6 +250,17 @@ public final class FeedRuntime implements AutoCloseable {
                     projectionErrors++;
                     log.error("source {}: projection {} failed on index {}; record skipped", source.name(),
                             projection, index, e);
+                }
+            }
+        }
+
+        private void tick(final long nowMillis) {
+            for (Projection<? super R> projection : projections) {
+                try {
+                    projection.onTick(nowMillis, sink);
+                } catch (RuntimeException e) {
+                    projectionErrors++;
+                    log.error("source {}: projection {} failed on tick", source.name(), projection, e);
                 }
             }
         }

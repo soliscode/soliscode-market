@@ -432,6 +432,26 @@ NFR N-01 (≤1 ms round-trip) and N-03 (allocation-free hot path) require a low-
 
 For Topology B and C production deployments, the matching thread(s) should be pinned to isolated CPU cores using OS-level CPU isolation. Recommended approach: (1) isolate CPUs in the kernel boot parameters with `isolcpus=N` or `nohz_full=N`; (2) use `taskset -c N java ...` to launch the matching process on the isolated core; (3) within the JVM, use Agrona's `AffinityLock.acquireLock(N)` in the `InstrumentProcessor` thread startup to pin the matching thread to core N. CPU isolation prevents OS scheduler interference and timer interrupts from disrupting the matching thread's latency profile.
 
+
+### Admin broadcast (market event feed prerequisite)
+
+The market event feed (ADR-037) sees reference-data mutations (instruments, instrument groups,
+firms, accounts, sessions, config) only through the admin broadcast queue. Enable it on the
+admin-active process in **every** Topology B/C deployment, single-JVM Topology B included (T-0189):
+
+```yaml
+market:
+  admin:
+    broadcast:
+      mode: PRIMARY          # the admin-active process writes; relays / standbys use TAILER
+      log-path: /var/market/admin-broadcast
+```
+
+It is on the admin path only, never the order hot path. The feed reads `log-path` read-only (the
+venue plugin's `adminBroadcastDir`). It rebuilds boot-seeded state from the typed admin REST GETs
+on every cold start, so the admin REST API must be reachable from the feed
+(`adminRestBaseUrl`, plus `adminApiKey` when `market.admin.rest.api-key` or `credentials-path` is set).
+
 ## 8. Warm-Up Procedure
 
 JIT compilation does not reach steady state immediately. Without warm-up, the first few minutes of production traffic execute interpreted or partially compiled code, which can exceed the N-01 latency budget.

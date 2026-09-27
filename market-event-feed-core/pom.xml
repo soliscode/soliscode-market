@@ -45,6 +45,12 @@
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
         </dependency>
+        <!-- Reference-data projections parse the venue's entity JSON (admin broadcast ENTITY_JSON
+             frames and the typed admin REST snapshot); Jackson 3, as the venue writes it (T-0189). -->
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
         <!-- JSpecify @Nullable / @NonNull annotations interpreted by NullAway -->
         <dependency>
             <groupId>org.jspecify</groupId>

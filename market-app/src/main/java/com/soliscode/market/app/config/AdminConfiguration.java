@@ -29,12 +29,14 @@ import com.soliscode.market.admin.AdminStartupChecker;
 import com.soliscode.market.admin.SimpleAdminResponse;
 import com.soliscode.market.admin.auth.AdminCredentialsStore;
 import com.soliscode.market.admin.config.AdminConfigRestController;
+import com.soliscode.market.admin.instrument.AdminInstrumentGroupRestController;
 import com.soliscode.market.admin.instrument.AdminInstrumentRestController;
 import com.soliscode.market.admin.jmx.InstrumentMBean;
 import com.soliscode.market.admin.jmx.MembershipMBean;
 import com.soliscode.market.admin.jmx.SystemConfigMBean;
 import com.soliscode.market.admin.membership.AdminMembershipRestController;
 import com.soliscode.market.admin.response.AdminResponseConverter;
+import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.SystemConfigService;
@@ -356,6 +358,18 @@ public class AdminConfiguration {
     public AdminInstrumentRestController adminInstrumentRestController(
             final InstrumentService instrumentService) {
         return new AdminInstrumentRestController(instrumentService);
+    }
+
+    /// Read-only admin REST controller for instrument groups (T-0189): `GET /admin/instrument-groups`
+    /// and `GET /admin/instrument-groups/{groupId}`, used by the market event feed's cold-start
+    /// snapshot (ADR-037 §4).
+    ///
+    /// @param instrumentGroupService the instrument-group service
+    /// @return Spring-registered REST controller
+    @Bean
+    public AdminInstrumentGroupRestController adminInstrumentGroupRestController(
+            final InstrumentGroupService instrumentGroupService) {
+        return new AdminInstrumentGroupRestController(instrumentGroupService);
     }
 
     /// Creates the startup checker that verifies admin transport connectivity.

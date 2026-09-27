@@ -18,6 +18,8 @@ import com.soliscode.market.eventfeed.VenueFeed;
 import com.soliscode.market.eventfeed.VenuePaths;
 import com.soliscode.market.eventfeed.VenueProjections;
 import com.soliscode.market.eventfeed.checkpoint.NoCheckpointStore;
+import com.soliscode.market.eventfeed.reference.AdminRestSnapshotSource;
+import com.soliscode.market.eventfeed.reference.AdminSnapshotSource;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Capability;
@@ -50,11 +52,15 @@ import com.soliscode.webui.datasource.spi.Version;
 /// | `eventLogDir` | the venue's `market.persistence.event-log-path` (book-changed log below it) | required |
 /// | `adminBroadcastDir` | the venue's admin broadcast queue directory | required |
 /// | `statusIntervalMs` | how often the `feed-status` table is refreshed | `1000` |
+/// | `adminRestBaseUrl` | admin-active base URL for the reference-data resync | none (broadcast only) |
+/// | `adminApiKey` | `X-Admin-Key` for the admin REST API | none |
+/// | `adminRestTimeoutMs` | per-request timeout of the resync reads | `5000` |
 /// | `table.<tableId>` | the feed entity a WebUI table maps to | the table id itself |
 ///
 /// A table is mapped to an entity by its **table id** (or a `table.<tableId>` override), not by
 /// `TableSpec.sourceOptions`, which the WebUI monolith does not populate from metadata. Entities:
-/// `feed-status` (key `feed`) now; `instruments`, `book`, … as projections #189–#191 land.
+/// `feed-status` (key `feed`); `instruments`, `instrument-groups`, `firms`, `accounts`, `sessions`,
+/// `config` (#189); `instrument-status`, `kill-switch`, `book`, `trade-stats` as #190–#191 land.
 ///
 /// **Lifecycle.** [#start] opens nothing eagerly: the core waits for each venue queue to exist and
 /// never creates it (rule I-2). There is no checkpoint; every start is a cold start. The core runs
@@ -79,11 +85,15 @@ public final class VenueDataSourcePlugin implements DataSourcePlugin {
     static final String ADMIN_BROADCAST_DIR = "adminBroadcastDir";
     static final String STATUS_INTERVAL_MS = "statusIntervalMs";
     static final String TABLE_PREFIX = "table.";
+    static final String ADMIN_REST_BASE_URL = "adminRestBaseUrl";
+    static final String ADMIN_API_KEY = "adminApiKey";
+    static final String ADMIN_REST_TIMEOUT_MS = "adminRestTimeoutMs";
 
     private static final long DEFAULT_STATUS_INTERVAL_MS = 1_000L;
     private static final Duration STOP_TIMEOUT = Duration.ofSeconds(10);
+    private static final long DEFAULT_ADMIN_REST_TIMEOUT_MS = 5_000L;
 
-    private final VenueProjections projections;
+    private final @Nullable VenueProjections projectionsOverride;
     private final AtomicReference<HealthStatus> health =
             new AtomicReference<>(HealthStatus.down("not started"));
 
@@ -95,7 +105,7 @@ public final class VenueDataSourcePlugin implements DataSourcePlugin {
     /// Creates the plugin with the production projection set. The host constructs plugins through
     /// this public no-arg constructor.
     public VenueDataSourcePlugin() {
-        this(VenueProjections.standard());
+        this.projectionsOverride = null;
     }
 
     /// Creates the plugin with a specific projection set, for embedding and tests. The host never
@@ -103,7 +113,7 @@ public final class VenueDataSourcePlugin implements DataSourcePlugin {
     ///
     /// @param projectionsArg the projections to run over the venue sources
     public VenueDataSourcePlugin(final VenueProjections projectionsArg) {
-        this.projections = projectionsArg;
+        this.projectionsOverride = projectionsArg;
     }
 
     @Override
@@ -133,6 +143,9 @@ public final class VenueDataSourcePlugin implements DataSourcePlugin {
         PluginContext ctx = requireInitialised();
         VenuePaths venue = requirePaths();
         WebUiFeedSink sink = new WebUiFeedSink(ctx.logger());
+        VenueProjections projections = projectionsOverride != null
+                ? projectionsOverride
+                : VenueProjections.standard(adminSnapshotSource(ctx.config()), System::currentTimeMillis);
         FeedRuntime runtime = VenueFeed.builder(venue, projections)
                 .sink(sink)
                 .checkpointStore(new NoCheckpointStore())
@@ -215,6 +228,14 @@ public final class VenueDataSourcePlugin implements DataSourcePlugin {
         } catch (RuntimeException e) {
             logger.log(Level.ERROR, "venue feed stopped with an error", e);
         }
+    }
+
+    private static @Nullable AdminSnapshotSource adminSnapshotSource(final Config config) {
+        return config.getString(ADMIN_REST_BASE_URL)
+                .<AdminSnapshotSource>map(url -> new AdminRestSnapshotSource(url,
+                        config.getString(ADMIN_API_KEY).orElse(null),
+                        Duration.ofMillis(config.getLong(ADMIN_REST_TIMEOUT_MS, DEFAULT_ADMIN_REST_TIMEOUT_MS))))
+                .orElse(null);
     }
 
     private static Path requiredPath(final Config config, final String key) {

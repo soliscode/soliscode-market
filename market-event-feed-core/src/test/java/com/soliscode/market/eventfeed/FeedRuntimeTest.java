@@ -174,6 +174,35 @@ class FeedRuntimeTest {
     }
 
     @Test
+    void projectionsAreTickedEveryCycle_evenBeforeTheirSourceExists() {
+        Path venue = tmp.resolve("venue/values");
+        List<Long> ticks = new ArrayList<>();
+        Projection<Long> ticking = new Projection<>() {
+            @Override
+            public void onRecord(final Long record, final long srcSeq, final FeedSink out) {
+            }
+
+            @Override
+            public void onTick(final long nowMillis, final FeedSink out) {
+                ticks.add(nowMillis);
+                if (ticks.size() == 2) {
+                    throw new IllegalStateException("tick failure is contained");
+                }
+            }
+        };
+        try (FeedRuntime runtime = FeedRuntime.builder().sink(sink).clock(clock::get)
+                .source(TestQueues.longSource(SOURCE, venue), List.of(ticking)).build()) {
+            runtime.doWork();
+            clock.addAndGet(5L);
+            runtime.doWork();
+            clock.addAndGet(5L);
+            runtime.doWork();
+            assertThat(ticks).containsExactly(1_000_000L, 1_000_005L, 1_000_010L);
+            assertThat(runtime.status().projectionErrors()).isEqualTo(1L);
+        }
+    }
+
+    @Test
     void maxRecordsPerCycle_boundsWorkPerCycle() {
         Path venue = tmp.resolve("venue/values");
         TestQueues.writeLongs(venue, 1, 2, 3, 4, 5);

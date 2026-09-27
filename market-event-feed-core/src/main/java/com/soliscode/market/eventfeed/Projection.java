@@ -30,4 +30,13 @@ public interface Projection<R> {
     /// @param sink the output to emit to
     default void onSourceReset(final OpenResult reason, final FeedSink sink) {
     }
+
+    /// Called once per runtime cycle, whether or not the source produced records, so a projection
+    /// can do time-based work without a record to trigger it — e.g. retrying a resynchronisation
+    /// that failed (T-0189). Must be cheap and must not block for long: it runs on the feed thread.
+    ///
+    /// @param nowMillis the runtime clock, epoch millis
+    /// @param sink the output to emit to
+    default void onTick(final long nowMillis, final FeedSink sink) {
+    }
 }

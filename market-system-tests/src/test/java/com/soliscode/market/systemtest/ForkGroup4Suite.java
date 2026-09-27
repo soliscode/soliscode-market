@@ -36,6 +36,7 @@ import org.junit.platform.suite.api.Suite;
         TopologyBCancelReplaceSystemTest.class,
         TopologyBMarketDataDepthSystemTest.class,
         TopologyBMultiProcessSystemTest.class,
+        TopologyBReferenceDataFeedSystemTest.class,
         TopologyBSmokeTest.class,
         TopologyBSmpSystemTest.class,
         TopologyBStopOrderSystemTest.class,

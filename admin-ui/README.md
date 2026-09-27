@@ -98,8 +98,11 @@ yet (never creating them), keeps no checkpoint, and cold-starts on every plugin 
 |------------|---------|---------|
 | `commandLogDir` | the venue's `market.persistence.command-log-path` | required |
 | `eventLogDir` | the venue's `market.persistence.event-log-path` (the book-changed log lives below it) | required |
-| `adminBroadcastDir` | the venue's admin broadcast queue directory (single-JVM Topology B writes none; point it anywhere, it is never created) | required |
+| `adminBroadcastDir` | the venue's admin broadcast queue directory = its `market.admin.broadcast.log-path` (see below) | required |
 | `statusIntervalMs` | refresh interval of the `feed-status` table | `1000` |
+| `adminRestBaseUrl` | the admin-active process's base URL; reference tables are rebuilt from its typed `GET /admin/…` on every cold start | none: broadcast only, YAML boot seeds missing |
+| `adminApiKey` | `X-Admin-Key` for those reads (keep it out of the repository) | none |
+| `adminRestTimeoutMs` | per-request timeout of those reads | `5000` |
 | `table.<tableId>` | the feed entity a table maps to | the table id |
 
 Tables map to entities **by table id** (or a `table.<tableId>` override), not by `sourceOptions`
@@ -107,9 +110,23 @@ Tables map to entities **by table id** (or a `table.<tableId>` override), not by
 
 - `feed-status`, key `feed`: `sinkAccepting`, `lastCommitTs`, `projectionErrors`, and per source
   (`commandLog…`, `adminBroadcast…`, `eventLog…`, `bookChanged…`) `Open`, `Pos`, `Lag`, `Gap`.
+- Reference data (T-0189), one row per entity with every field of the venue's entity JSON
+  flattened into columns (nested objects → camelCase-prefixed columns, sets → sorted
+  comma-joined strings):
+  - `instruments`, key `id`
+  - `instrument-groups`, key `groupId`
+  - `firms`, key `id`
+  - `accounts`, key `id`; closed accounts stay, with `closed = true`
+  - `sessions`, key `sessionKey` = `<senderCompId>/<targetCompId>`; removed sessions stay, with
+    `removed = true`
+  - `config`, key `name`: `type`, `mutability`, `takesEffect`, `requiredRole`, and `value` as a string
 
-More entities (`instruments`, `instrument-groups`, `firms`, `accounts`, `sessions`, `config`,
-`instrument-status`, `kill-switch`, `book`, `trade-stats`) arrive with projections #189–#191.
+`instrument-status`, `kill-switch`, `book` and `trade-stats` arrive with #190–#191.
+
+**The venue must publish the admin broadcast** for reference tables to update live: set
+`market.admin.broadcast.mode=PRIMARY` and `market.admin.broadcast.log-path` on the admin-active
+process (single-JVM Topology B included, T-0189), and point `adminBroadcastDir` at that path.
+Without it, mutations reach no queue and the tables only show the cold-start REST snapshot.
 
 Application Definition fragment:
 

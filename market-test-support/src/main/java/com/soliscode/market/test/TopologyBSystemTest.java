@@ -128,6 +128,12 @@ public abstract class TopologyBSystemTest {
                 + ProcessHandle.current().pid()
                 + "-" + System.nanoTime();
 
+        static final String ADMIN_BROADCAST =
+                System.getProperty("java.io.tmpdir")
+                + java.io.File.separator
+                + "market-test-b-admin-broadcast-"
+                + ProcessHandle.current().pid()
+                + "-" + System.nanoTime();
         static String dcStorePath() {
             return DC_STORE_PATH;
         }
@@ -275,6 +281,8 @@ public abstract class TopologyBSystemTest {
                 SharedPorts::eventLogPath);
         registry.add("market.persistence.snapshot-path",
                 SharedPorts::snapshotPath);
+        registry.add("market.admin.broadcast.log-path",
+                () -> SharedPorts.ADMIN_BROADCAST);
         registry.add("market.transport.type",
                 () -> "SOCKET");
         registry.add("market.metrics.enabled",
@@ -404,6 +412,14 @@ public abstract class TopologyBSystemTest {
     /// @return the event log directory path
     protected static String eventLogPath() {
         return SharedPorts.EVENT_LOG;
+    }
+
+    /// Returns the admin broadcast queue path for subclass use (T-0189: single-JVM Topology B
+    /// publishes the admin broadcast in PRIMARY mode).
+    ///
+    /// @return the admin broadcast directory path
+    protected static String adminBroadcastPath() {
+        return SharedPorts.ADMIN_BROADCAST;
     }
 
     /// Returns the snapshot path for subclass use.

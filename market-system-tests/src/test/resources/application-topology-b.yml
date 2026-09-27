@@ -44,6 +44,13 @@ market:
   admin:
     enabled: true
     command-rate-limit: 100
+    # T-0189 (ADR-015 / ADR-037): single-JVM Topology B publishes reference-data mutations on the
+    # admin broadcast, as multi-process setups already do, so the market event feed can project
+    # them. Admin path only. The test base classes override log-path with a per-JVM directory;
+    # this fallback keeps any other topology-b context bootable.
+    broadcast:
+      mode: PRIMARY
+      log-path: ${java.io.tmpdir}/market-test-b-admin-broadcast
   rate-limit:
     enabled: false
   risk:

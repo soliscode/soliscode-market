@@ -2,8 +2,13 @@ package com.soliscode.market.eventfeed;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.LongSupplier;
+
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.eventfeed.reference.AdminSnapshotSource;
+import com.soliscode.market.eventfeed.reference.ReferenceDataProjection;
 import com.soliscode.market.eventfeed.source.CommandLogRecord;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 import com.soliscode.market.transport.chronicle.BookChangedLogRecord;
@@ -12,9 +17,9 @@ import com.soliscode.market.transport.chronicle.BookChangedLogRecord;
 /// the Kafka output (T-0197) and the WebUI venue plugin (T-0198) — build their
 /// runtime from the same set, so their rows match.
 ///
-/// [#standard] is the production set. It grows as the projection tasks land
-/// (#189 reference data, #190 instrument status and kill switch, #191 book and
-/// trade stats); until then it is empty and the feed emits only `feed-status`.
+/// [#standard] is the production set. It grows as the projection tasks land:
+/// #189 reference data (landed), #190 instrument status and kill switch, #191
+/// book and trade stats.
 ///
 /// @param commandLog projections over the command log
 /// @param eventLog projections over the event log
@@ -39,11 +44,17 @@ public record VenueProjections(
         adminBroadcast = List.copyOf(adminBroadcast);
     }
 
-    /// Returns the production projection set (currently empty; see the type doc).
+    /// Returns the production projection set.
     ///
+    /// @param adminSnapshots the venue's admin REST API for the reference-data resync, or `null` to
+    ///        build reference tables from the admin broadcast alone (YAML boot seeds then missing)
+    /// @param clock epoch-millis clock
     /// @return the production projection set
-    public static VenueProjections standard() {
-        return builder().build();
+    public static VenueProjections standard(final @Nullable AdminSnapshotSource adminSnapshots,
+            final LongSupplier clock) {
+        return builder()
+                .adminBroadcast(new ReferenceDataProjection(adminSnapshots, clock))
+                .build();
     }
 
     /// Returns a builder for a custom set, e.g. for tests.
