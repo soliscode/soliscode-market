@@ -258,6 +258,7 @@ The project is a multi-module Maven build (see [`docs/tech-design/reference/buil
 | `market-marketdata` | Depth-of-book broadcast (FIX/SBE feeds), MD event pump, HA relay |
 | `market-audit` | Off-critical-path async logging and trade records |
 | `market-eod` | End-of-day processing — settlement positions, file generation, daily volume reset |
+| `market-event-feed-core` | Market event feed core (ADR-037) — read-only Chronicle tailers over the venue logs, projections, checkpointing, `FeedSink` output; embedded by the Kafka output and the WebUI venue plugin. No Kafka/WebUI/Spring; `ban-kafka-clients` enforcer rule keeps Kafka out of every venue module |
 | `market-admin` | Admin interface (FIX 4.4 admin sessions + REST API + JMX) — kill switch, halt, participant management, runtime config reload |
 | `market-app` | Spring Boot entry point; DI wiring; selects Transport + Codec by topology |
 | `market-orchestrator` | Production orchestration — coordinator, agent, venue state machine (ADR 026); standalone Spring Boot app |

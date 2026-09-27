@@ -112,6 +112,8 @@ graph TD
     market_admin["market-admin"] --> market_api
     market_admin --> market_transport
     market_eod["market-eod"] --> market_api
+    market_event_feed_core["market-event-feed-core"] --> market_api
+    market_event_feed_core --> market_transport
     market_app["market-app"] --> market_refdata
     market_app --> market_session
     market_app --> market_sequencer
@@ -159,6 +161,7 @@ graph TD
 | `market-audit` | market-api | Off-critical-path audit services |
 | `market-admin` | market-api, market-transport | Admin interface: FIX admin sessions, REST controllers, JMX MBeans (Spring web/JMX annotations sanctioned here — see "Spring annotation confinement" below). DI wiring still lives in `market-app` |
 | `market-eod` | market-api | End-of-day processing: settlement position computation, file generation, daily volume reset (Feature 029) |
+| `market-event-feed-core` | market-api, market-transport | Transport-agnostic core of the market event feed (ADR-037, T-0188): read-only Chronicle tailers over the command log, event log, book-changed log and admin broadcast; checkpointing; projections; `FeedSink` output interface. Not a venue process: embedded by the Kafka output (`market-event-feed`, T-0197) and the WebUI venue plugin (`admin-ui`, T-0198). Test scope only on `market-matching` / `market-sequencer` (writer-layout contract tests) |
 | `market-app` | market-refdata, market-session, market-sequencer, market-matching, market-rfq, market-marketdata, market-audit, market-transport, market-eod, market-admin | Spring Boot entry point, DI wiring |
 | `market-orchestrator` | market-api, market-admin | Production orchestration: coordinator + agent + venue state machine (ADR 026). A standalone Spring Boot application |
 | `market-test-support` | market-api, market-app, market-matching | Shared test infrastructure: `ArtioFixTestClient`, market-data test clients, FIX message builders, topology test base classes. Compile-scope deps because it is a published test-infra library; never on a production deployment classpath |

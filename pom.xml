@@ -21,6 +21,7 @@
         <module>market-audit</module>
         <module>market-admin</module>
         <module>market-eod</module>
+        <module>market-event-feed-core</module>
         <module>market-app</module>
         <module>market-orchestrator</module>
         <module>market-test-support</module>
@@ -113,6 +114,12 @@
         <maven.failsafe.plugin.version>3.5.0</maven.failsafe.plugin.version>
         <maven.checkstyle.plugin.version>3.3.1</maven.checkstyle.plugin.version>
         <maven.jar.plugin.version>3.4.2</maven.jar.plugin.version>
+        <maven.enforcer.plugin.version>3.6.1</maven.enforcer.plugin.version>
+        <!-- ADR-037 rule I-1 (T-0188): no Kafka client in any venue process. The
+             ban-kafka-clients enforcer execution below is ON for every module; only a
+             module that is not a venue process (the market-event-feed Kafka output,
+             T-0197) may set this to true. -->
+        <kafka.ban.skip>false</kafka.ban.skip>
         <jacoco.version>0.8.13</jacoco.version>
         <checkstyle.version>13.4.2</checkstyle.version>
         <errorprone.version>2.39.0</errorprone.version>
@@ -199,6 +206,11 @@
             <dependency>
                 <groupId>com.soliscode</groupId>
                 <artifactId>market-transport</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-event-feed-core</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -614,6 +626,35 @@
         </pluginManagement>
 
         <plugins>
+            <!-- ADR-037 rule I-1: fail the build if any module that is a venue process
+                 (or feeds one) resolves org.apache.kafka:*, directly or transitively, in
+                 any scope. Opt-out per module via kafka.ban.skip (see property). -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <version>${maven.enforcer.plugin.version}</version>
+                <executions>
+                    <execution>
+                        <id>ban-kafka-clients</id>
+                        <phase>validate</phase>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${kafka.ban.skip}</skip>
+                            <rules>
+                                <bannedDependencies>
+                                    <excludes>
+                                        <exclude>org.apache.kafka</exclude>
+                                    </excludes>
+                                    <searchTransitive>true</searchTransitive>
+                                    <message>ADR-037 rule I-1: no Kafka client may be on the classpath of a venue module. Only the market-event-feed Kafka output may depend on org.apache.kafka (set kafka.ban.skip there).</message>
+                                </bannedDependencies>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>

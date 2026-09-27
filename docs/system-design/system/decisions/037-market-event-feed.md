@@ -18,7 +18,8 @@ The same stream of venue facts is wanted by consumers beyond the UI — trade re
 | Queue | Writer | Roll | Carries |
 |-------|--------|------|---------|
 | Command log | Sequencer (`SequencerLogWriter`) | hourly | Every sequenced command, including admin commands (halt, kill switch, bust/correct, …) |
-| Event log | Matching (`ChronicleQueueTransport`, `event-log-path`) | daily | `MatchingEvent` SBE: `EXEC_REPORT`, `BOOK_CHANGED` (depth snapshot), `PRICE_REFERENCE`, `BUST_CORRECTION`, `PHASE_CHANGE`, `KILL_SWITCH_ACK` |
+| Event log | Matching (`EventLogWriter`, `event-log-path`) | daily | One fixed-layout `MatchingEvent` record per event routed by the matching engine: `eventType`, `orderId`, `execType`, fill price / quantity, leaves / cumulative quantity, `eventSeqNo`, two timestamps, `clOrdId`. **No instrumentId or side on execution reports.** `PHASE_CHANGE` reuses the envelope: `orderId` = instrumentId, `execType` = `TradingState`, `fillPrice` = `AuctionSubPhase`, `fillQuantity` = uncross deadline. *(Corrected by T-0188: the original text listed `BOOK_CHANGED` depth here.)* |
+| Book-changed log | Matching (`BookChangedLogWriter`, `<event-log-path>/book-changed`) | daily | One full depth snapshot per book-changing command: instrumentId, bid and ask level counts, then (price, quantity) per level, best first. Derived data: the writer drops an entry on append failure, so each entry must be treated as a full snapshot, never a delta. *(Added by T-0188.)* |
 | Admin broadcast | Primary (`AdminBroadcastChannel`) | hourly | One decoded `AdminBroadcastFrame` per reference-data mutation: instruments, instrument groups, system config, firms/accounts/sessions, trading-schedule transitions |
 
 Out-of-process tailing of these queues is already an established, SLA-safe pattern: in Topology B the session layer and audit consumer read the event log with a local `ChronicleQueueTailer` (ADR-013), and relay/standby processes tail `AdminBroadcastChannel`. A Chronicle tailer reads memory-mapped files; the writer is unaware of it. No queue-file retention/deletion logic exists in the codebase today (roll cycles only).
@@ -33,7 +34,7 @@ Out-of-process tailing of these queues is already an established, SLA-safe patte
 
 We will build the **market event feed** as a transport-agnostic projection core with two outputs:
 
-- **`market-event-feed-core`** (library) tails the venue's existing Chronicle Queues **read-only** and projects them into keyed state rows and event records. It emits them through a small output interface (`FeedSink`: upsert, delete, clear and status per keyed row; append for event records). It has no dependency on Kafka or WebUI.
+- **`market-event-feed-core`** (library) tails the venue's existing Chronicle Queues **read-only** (command log, event log, book-changed log, admin broadcast) and projects them into keyed state rows and event records. It emits them through a small output interface (`FeedSink`: upsert, delete, clear and status per keyed row; append for event records). It has no dependency on Kafka or WebUI.
 - **Kafka output — `market-event-feed`** (production). A separate deployable process that runs the core and publishes to **Kafka**: log-compacted *state* topics for current-state consumers (the admin UI through `KafkaConsumerPlugin`) and retention-based *event* topics for history consumers (trade and regulatory reporting). This is the only mode in which external consumers attach, and the SLA-isolation rules I-1…I-7 (§2) apply to it in full.
 - **WebUI output — the venue data-source plugin** (dev monolith). A WebUI `DataSourcePlugin` in `admin-ui` that embeds the core and maps `FeedSink` calls onto `SubscriptionListener` callbacks. The WebUI plugin host carries the rows over WebUI's own bus: in-process in the monolith, so **dev needs no Kafka at all**.
 
@@ -46,10 +47,12 @@ flowchart LR
     subgraph venue["Venue host (Topology B)"]
         SEQ["Sequencer"] -->|writes| CL[("Command log")]
         MATCH["Matching"] -->|writes| EL[("Event log")]
+        MATCH -->|writes| BCL[("Book-changed log")]
         PRI["Primary (admin-active)"] -->|writes| AB[("Admin broadcast")]
         FEED["market-event-feed (own JVM, non-isolated cores)"]
         CL -. read-only tail .-> FEED
         EL -. read-only tail .-> FEED
+        BCL -. read-only tail .-> FEED
         AB -. read-only tail .-> FEED
     end
     FEED -->|"compacted state topics / event topics"| K[("Kafka (off venue host)")]
@@ -65,6 +68,7 @@ flowchart LR
     subgraph host["Dev host (Topology B venue + WebUI monolith)"]
         SEQ["Sequencer"] -->|writes| CL[("Command log")]
         MATCH["Matching"] -->|writes| EL[("Event log")]
+        MATCH -->|writes| BCL[("Book-changed log")]
         PRI["Primary (admin-active)"] -->|writes| AB[("Admin broadcast")]
         subgraph mono["WebUI monolith JVM"]
             PLUG["Venue data-source plugin (embeds market-event-feed-core)"]
@@ -74,6 +78,7 @@ flowchart LR
         end
         CL -. read-only tail .-> PLUG
         EL -. read-only tail .-> PLUG
+        BCL -. read-only tail .-> PLUG
         AB -. read-only tail .-> PLUG
         VIEWS -->|"commands: typed REST, X-Admin-Key"| PRI
     end
@@ -124,20 +129,20 @@ The core defines the **row shapes** (entity, key, fields) and the Kafka output m
 |--------------|-----|--------|------|
 | `instruments` | instrumentId | Admin broadcast (instrument mutations) + boot seed | Low |
 | `instrument-groups` | groupId | Admin broadcast | Low |
-| `instrument-status` | instrumentId | Event log `PHASE_CHANGE` + `PRICE_REFERENCE` | Low |
+| `instrument-status` | instrumentId | Event log `PHASE_CHANGE` (instrumentId in `orderId`, state in `execType`, sub-phase in `fillPrice`) + `PRICE_REFERENCE` | Low |
 | `firms` / `accounts` | firmId / accountId | Admin broadcast | Low |
 | `sessions` | `<senderCompId>/<targetCompId>` | Admin broadcast (+ connectivity, §5) | Low |
 | `config` | config key | Admin broadcast | Low |
 | `kill-switch` | `<scope>:<id>` | Command log (kill / block / unblock) + event log `KILL_SWITCH_ACK` | Low |
-| `book` | instrumentId | Event log `BOOK_CHANGED`, **conflated** | High → bounded |
-| `trade-stats` | instrumentId | Event log `EXEC_REPORT` fills (last, volume, VWAP, count), **conflated** | High → bounded |
+| `book` | instrumentId | Book-changed log (full depth snapshot per entry), **conflated** | High → bounded |
+| `trade-stats` | instrumentId | Event log `EXEC_REPORT` fills joined to the command log on `orderId` for instrumentId and side (execution reports carry neither), with `BUST_CORRECTION` applied (last, volume, VWAP, count); **conflated** | High → bounded |
 | `feed-status` | `feed` | The feed itself: per-source read position, lag, gap flag, last publish time | Low |
 
 **Event topics (v1)** — append-only history, for reporting consumers:
 
 | Topic type | Key | Source |
 |------------|-----|--------|
-| `trades` | instrumentId | Event log `EXEC_REPORT` fills and `BUST_CORRECTION` |
+| `trades` | instrumentId | Event log `EXEC_REPORT` fills and `BUST_CORRECTION`, joined to the command log on `orderId` for instrumentId and side |
 | `admin-audit` | entity key | Every admin mutation from the command log / admin broadcast, with principal and reason |
 
 **Record rules.**
@@ -211,7 +216,7 @@ The core defines the **row shapes** (entity, key, fields) and the Kafka output m
 ## Implementation
 
 - **`market-event-feed-core`** (library): depends on `market-api` and `market-transport` only.
-  - **Sources:** event log through the `EventLogTailer` interface (`market-api`) with the Chronicle implementation; admin broadcast through a read-only `AdminBroadcastChannel` tailer; command log through a read-only sequencer-log tailer (relocated to `market-transport` if it currently lives in `market-sequencer`).
+  - **Sources** (`VenueSources`, all read-only `ChronicleFeedSource`s): the command log (`SequencerLogWriter` frames: sequence number plus the verbatim command payload), the event log (`EventLogRecordCodec`), the book-changed log (`BookChangedLogCodec`) and the admin broadcast (`AdminBroadcastFrame.decode`, read without `AdminBroadcastChannel`, whose constructor opens the queue writable). The event-log and book-changed decoders live in `market-transport` next to the other codecs; the Topology B session catch-up tailer moved there too (`ChronicleEventLogTailer`).
   - **Projections:** `InstrumentProjection`, `InstrumentGroupProjection`, `MembershipProjection`, `ConfigProjection`, `InstrumentStatusProjection`, `KillSwitchProjection`, `BookProjection` (conflated), `TradeStatsProjection` (conflated), plus event records for trades and admin audit.
   - **Plumbing:** a checkpoint store per source, `feed-status`, and the `FeedSink` interface with an in-memory test sink.
 - **Build ban (I-1):** `maven-enforcer` `bannedDependencies` on `org.apache.kafka:*` for every venue module and `market-app`.
@@ -255,3 +260,4 @@ The core defines the **row shapes** (entity, key, fields) and the Kafka output m
 | # | Date | Task | Change |
 |---|------|------|--------|
 | 1 | 2026-09-27 | T-0196 (#196) | **Core/output split and a Kafka-free dev mode.** New requirement: the dev topology (Topology B venue plus WebUI monolith) must run without a Kafka installation. The feed becomes `market-event-feed-core` (a transport-agnostic library with a `FeedSink` output interface) plus two outputs: the Kafka output (standalone `market-event-feed`, production, isolation rules I-1…I-7 unchanged) and the WebUI output (a venue data-source plugin in `admin-ui`, dev monolith, running over WebUI's in-process bus). Added §2 "Scope by mode", the rejected messaging-abstraction options, the revised open questions 1 and 7, and the re-cut task split (#188 narrowed to the core; new #197 and #198). Sections updated in place: Status, Context, Decision, §1, §2, §3 preamble, §4, Options Considered, Consequences, Implementation, Open Questions. |
+| 2 | 2026-09-27 | T-0188 (#188) | **Source corrections found while implementing the core.** The event log does not carry book depth: depth is in a separate book-changed log (`<event-log-path>/book-changed`), now the fourth source and the source of `book`. Event-log execution reports carry no instrumentId or side, so `trade-stats` and `trades` join fills to the command log on `orderId`. `PHASE_CHANGE` encoding documented. Sections updated: Context (queue table), Decision, §3 tables, Implementation. |

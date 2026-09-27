@@ -2,13 +2,11 @@ package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
 
-import net.openhft.chronicle.bytes.Bytes;
 import net.openhft.chronicle.queue.ChronicleQueue;
 import net.openhft.chronicle.queue.ExcerptTailer;
 import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
 
 import org.jctools.queues.SpscArrayQueue;
-import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -18,7 +16,6 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.Codec;
-import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.EventLogTailerSupplier;
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.MatchingCommand;
@@ -32,11 +29,11 @@ import com.soliscode.market.matching.BookDeltaBufferPool;
 import com.soliscode.market.matching.EventLogRelayServer;
 import com.soliscode.market.matching.InMemoryLeaseManager;
 import com.soliscode.market.sequencer.EmbeddedSequencer;
+import com.soliscode.market.transport.chronicle.ChronicleEventLogTailer;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
 import com.soliscode.market.transport.codec.text.TextCodec;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
 import com.soliscode.market.transport.inprocess.InProcessTransportMatchingSide;
-import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 
 /// Wires transport, codec, and relay beans for Topology B
 /// (multi-process local) and Topology C (multi-machine).
@@ -235,7 +232,7 @@ public class TopologyBCConfiguration {
             if (position > 0) {
                 tailer.moveToIndex(position);
             }
-            return new ChronicleQueueEventLogTailer(tailer);
+            return new ChronicleEventLogTailer(tailer);
         };
     }
 
@@ -267,59 +264,5 @@ public class TopologyBCConfiguration {
                 (host, port) -> log.info(
                         "Event log relay published at {}:{}",
                         host, port));
-    }
-
-    /// Chronicle Queue adapter implementing `EventLogTailer` for
-    /// Topology B local reads. Wraps a Chronicle Queue
-    /// `ExcerptTailer` and decodes raw event log entries into
-    /// `MatchingEvent` instances.
-    ///
-    /// Package-private -- only used by the tailer supplier lambda.
-    static final class ChronicleQueueEventLogTailer
-            implements EventLogTailer {
-
-        private final ExcerptTailer tailer;
-        private final MutableMatchingEvent reusableEvent =
-                new MutableMatchingEvent();
-        private long position;
-
-        ChronicleQueueEventLogTailer(final ExcerptTailer tailerArg) {
-            this.tailer = tailerArg;
-        }
-
-        @Override
-        public @Nullable MatchingEvent poll() {
-            try (var dc = tailer.readingDocument()) {
-                if (!dc.isPresent() || dc.wire() == null) {
-                    return null;
-                }
-                Bytes<?> bytes =
-                        dc.wire().bytes();
-                if (bytes.readRemaining() == 0) {
-                    return null;
-                }
-                reusableEvent.reset();
-                reusableEvent.eventType(bytes.readInt());
-                reusableEvent.orderId(bytes.readLong());
-                reusableEvent.execType(bytes.readInt());
-                reusableEvent.fillPrice(bytes.readLong());
-                reusableEvent.fillQuantity(bytes.readLong());
-                reusableEvent.leavesQuantity(bytes.readLong());
-                reusableEvent.cumulativeQuantity(
-                        bytes.readLong());
-                reusableEvent.eventSeqNo(bytes.readLong());
-                reusableEvent.receiptTimestampNs(
-                        bytes.readLong());
-                reusableEvent.executionTimestampNs(
-                        bytes.readLong());
-                position = dc.index();
-                return reusableEvent;
-            }
-        }
-
-        @Override
-        public long currentPosition() {
-            return position;
-        }
     }
 }
