@@ -22,6 +22,7 @@ import com.soliscode.market.marketdata.MdEventPump;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixWriterPool;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
+import com.soliscode.market.session.SessionOutboundWriter;
 
 import uk.co.real_logic.artio.engine.FixEngine;
 import uk.co.real_logic.artio.library.FixLibrary;
@@ -302,7 +303,7 @@ public class MdArtioLibraryConfiguration {
 
         private void pollLoop() {
             while (running.get() && !library.isClosed()) {
-                int work = library.poll(POLL_FRAGMENT_LIMIT);
+                int work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
                 if (work == 0 && idleParkNanos > 0L) {
                     LockSupport.parkNanos(idleParkNanos);
                 }

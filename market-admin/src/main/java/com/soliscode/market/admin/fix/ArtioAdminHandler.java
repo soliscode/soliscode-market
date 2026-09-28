@@ -35,6 +35,7 @@ import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.features.CatalogValue;
 import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.session.SessionOutboundWriter;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.ValidationError;
@@ -469,7 +470,7 @@ public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHa
 
     private static void trySend(final Session session, final Encoder enc, final String label) {
         try {
-            long pos = session.trySend(enc);
+            long pos = SessionOutboundWriter.send(session, enc);
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on {} rc={} session={}",
                         label, pos, session.compositeKey());

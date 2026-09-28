@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
+import com.soliscode.market.session.SessionOutboundWriter;
 import com.soliscode.market.session.artiogen.builder.MarketDataRequestEncoder;
 import com.soliscode.market.test.fix.ArtioFixView;
 import com.soliscode.market.test.fix.FixTags;
@@ -448,11 +449,11 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                 target, 0, target.length,
                 beginString, applVerId, 0, applVerId.length,
                 seqNum, System.currentTimeMillis());
-        final long result = s.trySend(framer.buffer(), framer.frameOffset(), framer.frameLength(),
-                seqNum, /*messageType=*/ 'B' | ('W' << 8));
+        final long result = SessionOutboundWriter.send(s, framer.buffer(), framer.frameOffset(),
+                framer.frameLength(), seqNum, /*messageType=*/ 'B' | ('W' << 8));
         if (result < 0) {
             throw new IllegalStateException(
-                    "Session.trySend(35=BW) returned " + result + " for symbol=" + symbol);
+                    "send(35=BW) returned " + result + " for symbol=" + symbol);
         }
     }
 
@@ -540,10 +541,10 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         MarketDataRequestEncoder.RelatedSymGroupEncoder syms = enc.relatedSymGroup(1);
         syms.instrument().symbol(symbol);
 
-        long result = s.trySend(enc);
+        long result = SessionOutboundWriter.send(s, enc);
         if (result < 0) {
             throw new IllegalStateException(
-                    "Session.trySend(MarketDataRequestEncoder) returned " + result
+                    "send(MarketDataRequestEncoder) returned " + result
                             + " for reqId=" + reqId + " symbol=" + symbol);
         }
     }
@@ -1015,7 +1016,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         running = true;
         Thread t = new Thread(() -> {
             while (running && !lib.isClosed()) {
-                int work = lib.poll(POLL_FRAGMENT_LIMIT);
+                int work = SessionOutboundWriter.poll(lib, POLL_FRAGMENT_LIMIT);
                 if (work == 0) {
                     LockSupport.parkNanos(1_000_000L);
                 }

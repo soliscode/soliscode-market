@@ -136,6 +136,12 @@
             <groupId>com.soliscode</groupId>
             <artifactId>market-transport</artifactId>
         </dependency>
+        <!-- T-0204: SessionOutboundWriter — the only legal Artio send path
+             (per-publication lock). -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-session</artifactId>
+        </dependency>
         <!-- JSpecify @Nullable / @NonNull annotations interpreted by NullAway -->
         <dependency>
             <groupId>org.jspecify</groupId>
