@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingEvent;
 
@@ -81,6 +82,20 @@ class AuditEventConsumerTest {
     }
 
     @Test
+    void should_skipVenueStateEvents_whoseExecTypeLooksLikeAFill() throws InterruptedException {
+        // T-0190: PHASE_CHANGE reuses execType for the TradingState (2 = OPENING_AUCTION = FILL's
+        // wire value), KILL_SWITCH_ACK for the scope (2 = FIRM); neither is a trade.
+        eventQueue.add(event(EventType.PHASE_CHANGE.wireValue(), ExecType.FILL.wireValue(), 1L, 0L, 0L));
+        eventQueue.add(event(EventType.KILL_SWITCH_ACK.wireValue(), ExecType.FILL.wireValue(), 7L, 1L, 0L));
+        eventQueue.add(event(EventType.PRICE_REFERENCE.wireValue(), ExecType.PARTIAL_FILL.wireValue(), 1L,
+                10000L, 0L));
+        AuditEventConsumer consumer = new AuditEventConsumer(
+            eventQueue::poll, writer, watermark, metrics, 100);
+        runAndStop(consumer);
+        assertThat(writer.records).isEmpty();
+    }
+
+    @Test
     void should_processMultipleFillEvents() throws InterruptedException {
         eventQueue.add(fillEvent(ExecType.FILL.wireValue(), 1L, 10000L, 100L));
         eventQueue.add(fillEvent(ExecType.PARTIAL_FILL.wireValue(), 2L, 9900L, 50L));
@@ -113,8 +128,13 @@ class AuditEventConsumerTest {
     }
 
     private MatchingEvent fillEvent(final int execType, final long orderId, final long fillPx, final long fillQty) {
+        return event(1, execType, orderId, fillPx, fillQty);
+    }
+
+    private MatchingEvent event(final int eventType, final int execType, final long orderId, final long fillPx,
+            final long fillQty) {
         return new MatchingEvent() {
-            @Override public int eventType() { return 1; }
+            @Override public int eventType() { return eventType; }
             @Override public long orderId() { return orderId; }
             @Override public int execType() { return execType; }
             @Override public long fillPrice() { return fillPx; }

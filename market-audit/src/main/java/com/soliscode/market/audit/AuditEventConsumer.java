@@ -12,6 +12,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingEvent;
 
@@ -231,6 +232,11 @@ public class AuditEventConsumer {
     }
 
     private boolean isFillEvent(final MatchingEvent event) {
+        // T-0190: venue-state events (PHASE_CHANGE, KILL_SWITCH_ACK, PRICE_REFERENCE) reuse the
+        // execType field for other values, which would otherwise read as fills.
+        if (!EventType.isExecutionReport(event.eventType())) {
+            return false;
+        }
         int execType = event.execType();
         return execType == ExecType.PARTIAL_FILL.wireValue()
             || execType == ExecType.FILL.wireValue();

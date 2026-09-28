@@ -63,6 +63,8 @@ public final class AdminCommandHandler implements com.soliscode.market.api.Admin
             return handleBlockTarget(command);
         } else if (type == AdminCommandType.UNBLOCK_TARGET.wireValue()) {
             return handleUnblockTarget(command);
+        } else if (type == AdminCommandType.QUERY_BLOCKED.wireValue()) {
+            return ok(command.correlationId(), blockedJson());
         } else if (type == AdminCommandType.SUSPEND_PARTICIPANT.wireValue()
                 || type == AdminCommandType.UNSUSPEND_PARTICIPANT.wireValue()
                 || type == AdminCommandType.QUERY_ALL_SESSIONS.wireValue()
@@ -141,6 +143,14 @@ public final class AdminCommandHandler implements com.soliscode.market.api.Admin
         String verb = block ? "blocked" : "unblocked";
         log.warn("Kill-switch {} {} {}", scope, id, verb);
         return ok(command.correlationId(), scope + " " + id + " " + verb);
+    }
+
+    /// T-0190: `QUERY_BLOCKED` — the current kill-switch blocks, as
+    /// `{"sessions":[..],"firms":[..],"accounts":[..]}` (ids ascending).
+    private String blockedJson() {
+        return "{\"sessions\":" + killSwitchRegistry.blockedSessions()
+                + ",\"firms\":" + killSwitchRegistry.blockedFirms()
+                + ",\"accounts\":" + killSwitchRegistry.blockedAccounts() + "}";
     }
 
     // --- response builders ---

@@ -1,5 +1,8 @@
 package com.soliscode.market.session;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -93,6 +96,27 @@ public final class KillSwitchRegistry {
         return blockedSessions.contains(sessionId)
             || (firmId != 0 && blockedFirms.contains(firmId))
             || (accountId != 0 && blockedAccounts.contains(accountId));
+    }
+
+    /// T-0190: the blocked session ids, ascending (a copy).
+    ///
+    /// @return the blocked session ids
+    public List<Integer> blockedSessions() { return sorted(blockedSessions); }
+
+    /// T-0190: the blocked firm ids, ascending (a copy).
+    ///
+    /// @return the blocked firm ids
+    public List<Integer> blockedFirms() { return sorted(blockedFirms); }
+
+    /// T-0190: the blocked account ids, ascending (a copy).
+    ///
+    /// @return the blocked account ids
+    public List<Integer> blockedAccounts() { return sorted(blockedAccounts); }
+
+    private static List<Integer> sorted(final Set<Integer> ids) {
+        List<Integer> copy = new ArrayList<>(ids);
+        Collections.sort(copy);
+        return copy;
     }
 
     /// Clears all kill-switch state. Used in tests and for operator override.

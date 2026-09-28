@@ -93,6 +93,12 @@ public class AdminCommandRouter {
             return routeKillSwitch(command);
         }
 
+        // T-0190: unblock lifts the session-layer block, then is sequenced to the matching layer
+        // as KILL_SWITCH_RELEASE so it reaches the command and event logs.
+        if (commandType == AdminCommandType.UNBLOCK_TARGET.wireValue()) {
+            return routeUnblock(command);
+        }
+
         try {
             AdminTransport target = selectTarget(commandType);
             if (target == null) {
@@ -143,6 +149,24 @@ public class AdminCommandRouter {
             return sequencerTransport.send(command);
         } catch (AdminTimeoutException e) {
             return SimpleAdminResponse.timeout(command.correlationId(), "sequencer (KILL_SWITCH)");
+        }
+    }
+
+    /// Two-step unblock: session layer (lift the block), then sequencer (release record).
+    private AdminResponse routeUnblock(final AdminCommand command) {
+        AdminResponse sessionResponse;
+        try {
+            sessionResponse = sessionTransport.send(command);
+        } catch (AdminTimeoutException e) {
+            return SimpleAdminResponse.timeout(command.correlationId(), "session (UNBLOCK_TARGET)");
+        }
+        if (sessionResponse.status() != AdminResponseStatus.OK.wireValue()) {
+            return sessionResponse;
+        }
+        try {
+            return sequencerTransport.send(command);
+        } catch (AdminTimeoutException e) {
+            return SimpleAdminResponse.timeout(command.correlationId(), "sequencer (KILL_SWITCH_RELEASE)");
         }
     }
 

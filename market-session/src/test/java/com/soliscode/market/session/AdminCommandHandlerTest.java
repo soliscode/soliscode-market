@@ -110,6 +110,16 @@ class AdminCommandHandlerTest {
     }
 
     @Test
+    void handle_queryBlocked_listsEveryBlockedTarget() {
+        killSwitchRegistry.blockSession(12);
+        killSwitchRegistry.blockSession(3);
+        killSwitchRegistry.blockFirm(5);
+        AdminResponse resp = handler.handle(command(AdminCommandType.QUERY_BLOCKED.wireValue(), 0, 0, 0, 8L));
+        assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
+        assertThat(resp.payload()).isEqualTo("{\"sessions\":[3, 12],\"firms\":[5],\"accounts\":[]}");
+    }
+
+    @Test
     void handle_delegatesToSessionAdminHandler_forQueryAllSessions() {
         AdminResponse resp = handler.handle(command(AdminCommandType.QUERY_ALL_SESSIONS.wireValue(), 0, 0, 0, 6L));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());

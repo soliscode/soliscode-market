@@ -1,5 +1,6 @@
 package com.soliscode.market.admin;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Tag;
@@ -59,5 +60,17 @@ class AdminInstrumentResolverTest {
     void should_handleEmptyInstrumentList() {
         AdminInstrumentResolver empty = new AdminInstrumentResolver(List.of());
         assertThat(empty.isKnownSymbol("AAPL")).isFalse();
+    }
+
+    @Test
+    void liveSource_resolvesInstrumentsAddedAfterConstruction() {
+        List<AdminInstrumentResolver.InstrumentEntry> live = new ArrayList<>();
+        AdminInstrumentResolver resolver = new AdminInstrumentResolver(() -> live);
+        assertThat(resolver.isKnownSymbol("AAPL")).isFalse();
+
+        live.add(new AdminInstrumentResolver.InstrumentEntry("AAPL", 1));
+
+        assertThat(resolver.resolveSymbol("AAPL")).isEqualTo(1);
+        assertThat(resolver.resolveId(1)).isEqualTo("AAPL");
     }
 }

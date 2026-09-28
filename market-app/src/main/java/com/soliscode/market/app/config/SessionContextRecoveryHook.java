@@ -42,6 +42,7 @@ public final class SessionContextRecoveryHook {
     private static final Logger log = LoggerFactory.getLogger(SessionContextRecoveryHook.class);
 
     private final boolean persistenceEnabled;
+    private final EventLogCatchUpReader.@Nullable CatchUpResult catchUpResult;
 
     /// Runs the session-side recovery sequence when both writer
     /// (presence signal — actual `setLogWriter` is upstream) and
@@ -63,8 +64,10 @@ public final class SessionContextRecoveryHook {
             EventLogCatchUpReader.CatchUpResult result = eventLogCatchUp.catchUp();
             log.info("EventLog catch-up complete: events={}, highWatermark={}",
                     result.eventCount(), result.highWatermark());
+            this.catchUpResult = result;
         } else {
             log.info("Session context recovery hook: persistence disabled, skipping replay");
+            this.catchUpResult = null;
         }
         // Recovery is complete once replay+catch-up finish (persistence
         // enabled) or trivially when there is nothing to replay (disabled).
@@ -91,5 +94,13 @@ public final class SessionContextRecoveryHook {
     /// @return `true` when persistence was enabled at construction time
     public boolean persistenceEnabled() {
         return persistenceEnabled;
+    }
+
+    /// The startup event-log catch-up's result — the replay that rebuilds session state after a
+    /// restart. Visible for recovery tests.
+    ///
+    /// @return the result, or `null` when persistence is disabled
+    public EventLogCatchUpReader.@Nullable CatchUpResult catchUpResult() {
+        return catchUpResult;
     }
 }

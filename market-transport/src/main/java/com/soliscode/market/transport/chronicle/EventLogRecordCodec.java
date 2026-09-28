@@ -25,10 +25,19 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 /// | executionTimestampNs | long |
 /// | clOrdId | UTF-8 string |
 ///
-/// `PHASE_CHANGE` events reuse the envelope: `orderId` carries the
-/// instrumentId, `execType` the `TradingState` wire value, `fillPrice` the
-/// `AuctionSubPhase` wire value and `fillQuantity` the auction uncross
-/// deadline (see `InstrumentProcessor.emitPhaseChange`).
+/// The venue-state events (T-0190) reuse the envelope:
+///
+/// - `PHASE_CHANGE`: `orderId` = instrumentId, `execType` = `TradingState` wire value,
+///   `fillPrice` = `AuctionSubPhase` wire value, `fillQuantity` = auction uncross deadline,
+///   `leavesQuantity` = admin transition token (0 if none).
+/// - `PRICE_REFERENCE`: `orderId` = instrumentId, `execType` = source (1 = with a phase change,
+///   the last trade price; 2 = auction uncross), `fillPrice` = reference price.
+/// - `KILL_SWITCH_ACK`: `orderId` = target id, `execType` = `KillSwitchScope` wire value
+///   (1 session, 2 firm, 3 account), `fillPrice` = 1 blocked / 0 released,
+///   `leavesQuantity` = the command's sequence number.
+///
+/// The matching recovery fence has `eventType` −1. Readers of order events skip all of these
+/// (`EventType.isExecutionReport`). See `InstrumentProcessor` for the emission points.
 ///
 /// Thread safety: stateless; safe from any thread.
 public final class EventLogRecordCodec {

@@ -29,4 +29,16 @@ public enum EventType {
     public int wireValue() {
         return wireValue;
     }
+
+    /// Returns whether an event-log / matching-event `eventType` is an execution report: an order
+    /// ack, fill, cancel, reject, replace, expire, bust or correction (T-0190). Readers that act on
+    /// orders (session catch-up, audit) must skip every other type — `PHASE_CHANGE`,
+    /// `KILL_SWITCH_ACK`, `PRICE_REFERENCE`, the recovery fence — whose `orderId` / `execType`
+    /// fields carry other data. `0` is accepted as an unset legacy value.
+    ///
+    /// @param eventType the event's type discriminator
+    /// @return `true` for execution reports
+    public static boolean isExecutionReport(final int eventType) {
+        return eventType == EXEC_REPORT.wireValue || eventType == 0;
+    }
 }

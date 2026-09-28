@@ -194,7 +194,7 @@ public class AdminRestController {
         SimpleAdminCommand command = new SimpleAdminCommand(
             AdminCommandType.QUERY_BLOCKED.wireValue(), -1, correlationId);
         AdminResponse response = router.route(command, "rest@query");
-        return converter.toResponseEntity(response, "query-blocked", null);
+        return converter.toQueryResponseEntity(response, "query-blocked");
     }
 
     // --- Participant endpoints ---
@@ -227,7 +227,18 @@ public class AdminRestController {
     /// @return response containing instrument state
     @GetMapping("/instruments/{symbol}/state")
     public ResponseEntity<?> queryInstrumentState(final @PathVariable String symbol) {
-        return routeInstrumentCommand(symbol, AdminCommandType.QUERY_INSTRUMENT_STATE, "query-state");
+        long correlationId = correlationIdGenerator.next();
+        int instrumentId;
+        try {
+            instrumentId = instrumentResolver.resolveSymbol(symbol);
+        } catch (InstrumentNotFoundException e) {
+            return converter.toResponseEntity(
+                SimpleAdminResponse.notFound(correlationId, e.getMessage()), "query-state", symbol);
+        }
+        SimpleAdminCommand command = new SimpleAdminCommand(
+            AdminCommandType.QUERY_INSTRUMENT_STATE.wireValue(), instrumentId, correlationId);
+        // T-0190: the body is the instrument's current trading state, as JSON.
+        return converter.toQueryResponseEntity(router.route(command, "rest@query"), "query-state");
     }
 
     /// Queries the order book for the given instrument.

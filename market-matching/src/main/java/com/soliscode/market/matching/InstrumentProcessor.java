@@ -56,6 +56,11 @@ public final class InstrumentProcessor implements Runnable {
     /// changes rather than on BBO changes.
     static final int PEG_IDX_LAST       = 5;
 
+    /// T-0190 `PRICE_REFERENCE` source: the last trade price, reported with a phase change.
+    static final int PRICE_REFERENCE_PHASE_CHANGE = 1;
+    /// T-0190 `PRICE_REFERENCE` source: an auction's execution (uncross) price.
+    static final int PRICE_REFERENCE_AUCTION_UNCROSS = 2;
+
     private static final Logger log = LoggerFactory.getLogger(InstrumentProcessor.class);
 
     private static final int MAX_DEPTH = 10;
@@ -206,6 +211,15 @@ public final class InstrumentProcessor implements Runnable {
     /// Always allocated; `phaseChangeEvent` is reset and refilled per
     /// transition so PHASE_CHANGE emission is allocation-free.
     private final ClobMatchingEngine.MutableMatchingEventImpl phaseChangeEvent;
+
+    /// T-0190: reusable envelope for event-log-only venue events (`PRICE_REFERENCE`,
+    /// `KILL_SWITCH_ACK`), so their emission is allocation-free.
+    private final ClobMatchingEngine.MutableMatchingEventImpl venueEvent =
+            new ClobMatchingEngine.MutableMatchingEventImpl();
+
+    /// T-0190: the admin transition token of the `STATE_TRANSITION` being applied (0 if none),
+    /// echoed in `leavesQuantity` of the `PHASE_CHANGE`s it emits.
+    private long transitionToken;
 
     // Inbound command queue (in Topology A: InProcessTransport's internal queue drain)
     private final Transport<MatchingCommand, MatchingEvent> inboundTransport;
@@ -707,7 +721,13 @@ public final class InstrumentProcessor implements Runnable {
                 subPhase = AuctionSubPhase.NONE;
             }
             long deadlineNanos = command.price();
-            handleStateTransition(target, subPhase, deadlineNanos);
+            // T-0190: an admin transition carries a token in stopPrice, echoed on its PHASE_CHANGEs.
+            transitionToken = Math.max(0L, command.stopPrice());
+            try {
+                handleStateTransition(target, subPhase, deadlineNanos);
+            } finally {
+                transitionToken = 0L;
+            }
             lastAppliedSeqNo = seqNo;
             return;
         }
@@ -748,7 +768,29 @@ public final class InstrumentProcessor implements Runnable {
             return;
         }
 
-        // 3c. Kill-switch commands — handled by InstrumentRouter fan-out, not here
+        // 3c. T-0190: sequenced kill switch — cancel this instrument's orders for the target.
+        //     MatchingInstruments fans the command out to every instrument and emits the single
+        //     KILL_SWITCH_ACK. A release has no order effect here (the block lives in the
+        //     session layer); it is sequenced so it reaches the command and event logs.
+        if (commandType == CommandType.KILL_SWITCH_SESSION.wireValue()) {
+            onKillSwitchSession(command.sessionId());
+            lastAppliedSeqNo = seqNo;
+            return;
+        }
+        if (commandType == CommandType.KILL_SWITCH_FIRM.wireValue()) {
+            onKillSwitchFirm(command.firmId());
+            lastAppliedSeqNo = seqNo;
+            return;
+        }
+        if (commandType == CommandType.KILL_SWITCH_ACCOUNT.wireValue()) {
+            onKillSwitchAccount(command.accountId());
+            lastAppliedSeqNo = seqNo;
+            return;
+        }
+        if (commandType == CommandType.KILL_SWITCH_RELEASE.wireValue()) {
+            lastAppliedSeqNo = seqNo;
+            return;
+        }
 
         // 4. Pre-order state guard
         if (commandType == CommandType.NEW_ORDER.wireValue()) {
@@ -1131,8 +1173,13 @@ public final class InstrumentProcessor implements Runnable {
                     matchingEngine.lastTradePx(),
                     target == TradingState.CLOSING_AUCTION);
 
+            // T-0190: the auction/UNCROSSING transition happened first, so it is reported first.
+            // Emitted after it, the auto-transition below is the state a consumer applying
+            // PHASE_CHANGE events in order ends in (previously the order was reversed).
+            emitPhaseChange(target, subPhase, 0L);
             if (result.hasCrossing()) {
                 applyAuctionFills(result);
+                emitPriceReference(result.executionPrice(), PRICE_REFERENCE_AUCTION_UNCROSS);
                 // Feature 026 Rule IMD-10 (auction uncross clause): emit
                 // one BookDelta reflecting all affected level changes
                 // after the uncross completes. The STATE_TRANSITION path
@@ -1177,6 +1224,8 @@ public final class InstrumentProcessor implements Runnable {
             // auto-transition so the session-side cache observes the
             // exit from UNCROSSING.
             emitPhaseChange(autoNext, AuctionSubPhase.NONE, 0L);
+            emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
+            return;
         }
 
         // F-035 / TD-20: emit PHASE_CHANGE for the primary transition.
@@ -1185,6 +1234,72 @@ public final class InstrumentProcessor implements Runnable {
         // matching layer's authoritative state.
         emitPhaseChange(target, subPhase,
                 subPhase == AuctionSubPhase.COLLECTING ? auctionUncrossDeadlineNanos : 0L);
+        emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
+    }
+
+    /// T-0190: emits a [EventType#PRICE_REFERENCE] event to the event log only (no session
+    /// delivery). Encoded in the `MatchingEvent` envelope:
+    ///
+    ///   - `orderId` = `instrumentId`
+    ///   - `execType` = the source: [#PRICE_REFERENCE_PHASE_CHANGE] (the instrument's last trade
+    ///     price, reported with every phase change) or [#PRICE_REFERENCE_AUCTION_UNCROSS] (the
+    ///     auction's execution price)
+    ///   - `fillPrice` = the reference price (fixed-point); skipped when no price exists yet (0)
+    ///
+    /// @param price the reference price
+    /// @param source the source code
+    private void emitPriceReference(final long price, final int source) {
+        if (price <= 0L) {
+            return;
+        }
+        venueEvent.reset();
+        venueEvent.eventType(EventType.PRICE_REFERENCE.wireValue())
+                .orderId(instrumentId & 0xFFFF_FFFFL)
+                .execType(source)
+                .fillPrice(price)
+                .executionTimestampNs(System.nanoTime())
+                .clOrdId("");
+        appendToEventLogOnly(venueEvent);
+    }
+
+    /// T-0190: emits a [EventType#KILL_SWITCH_ACK] event to the event log only, confirming that a
+    /// sequenced kill switch or release has been applied by the matching layer. Called once per
+    /// command by `MatchingInstruments`, after the fan-out. Encoded in the envelope:
+    ///
+    ///   - `orderId` = the target id (session, firm or account)
+    ///   - `execType` = the `KillSwitchScope` wire value
+    ///   - `fillPrice` = 1 for a block (kill switch), 0 for a release
+    ///   - `leavesQuantity` = the command's sequence number
+    ///
+    /// @param scopeWire the `KillSwitchScope` wire value
+    /// @param targetId the session, firm or account id
+    /// @param blocked `true` for a kill switch, `false` for a release
+    /// @param seqNo the command's sequence number
+    void emitKillSwitchAck(final int scopeWire, final int targetId, final boolean blocked, final long seqNo) {
+        venueEvent.reset();
+        venueEvent.eventType(EventType.KILL_SWITCH_ACK.wireValue())
+                .orderId(targetId & 0xFFFF_FFFFL)
+                .execType(scopeWire)
+                .fillPrice(blocked ? 1L : 0L)
+                .leavesQuantity(seqNo)
+                .executionTimestampNs(System.nanoTime())
+                .clOrdId("");
+        appendToEventLogOnly(venueEvent);
+    }
+
+    /// Writes a venue-state event to the event log without delivering it to any session: these
+    /// events carry no order, and the session outbound path would treat them as execution reports.
+    /// Skipped on a standby and during recovery replay, like [#routeEvent].
+    private void appendToEventLogOnly(final MatchingEvent event) {
+        if (leaseManager != null && !leaseManager.isHeld()) {
+            return;
+        }
+        if (recoveryMode) {
+            return;
+        }
+        if (eventLogWriter != null) {
+            eventLogWriter.append(event);
+        }
     }
 
     /// Emits a [EventType#PHASE_CHANGE] event via the existing per-session
@@ -1208,7 +1323,7 @@ public final class InstrumentProcessor implements Runnable {
                 .execType(state.wireValue())
                 .fillPrice(subPhase.wireValue())
                 .fillQuantity(auctionUncrossDeadlineNanos)
-                .leavesQuantity(0)
+                .leavesQuantity(transitionToken)
                 .cumulativeQuantity(0)
                 .eventSeqNo(0)
                 .receiptTimestampNs(0)

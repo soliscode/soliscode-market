@@ -3,6 +3,7 @@ package com.soliscode.market.systemtest;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
@@ -15,6 +16,7 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
+import com.soliscode.market.app.config.SessionContextRecoveryHook;
 import com.soliscode.market.session.EventLogCatchUpReader;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.test.ArtioVenueSessions;
@@ -108,9 +110,12 @@ class SessionRecoverySystemTest {
         ConfigurableApplicationContext ctx2 = startContext(
                 oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
         try {
-            EventLogCatchUpReader catchUpReader =
-                    ctx2.getBean(EventLogCatchUpReader.class);
-            EventLogCatchUpReader.CatchUpResult result = catchUpReader.catchUp();
+            // The startup catch-up (SessionContextRecoveryHook) is the replay that rebuilds session
+            // state; a second catchUp() here would start from its watermark. (Before T-0190 that second
+            // call passed only by counting venue-state events written after boot — the recovery fence,
+            // scheduler PHASE_CHANGEs — which catch-up now skips.)
+            EventLogCatchUpReader.CatchUpResult result = Objects.requireNonNull(
+                    ctx2.getBean(SessionContextRecoveryHook.class).catchUpResult());
 
             Assertions.assertThat(result.eventCount())
                     .as("event log must contain entries after a fill — "

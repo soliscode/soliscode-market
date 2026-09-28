@@ -772,9 +772,37 @@ public enum EventType {
 |-------|------|-----------|-------|
 | 1 | EXEC_REPORT | Matching → Session (per-session SPSC) | Order lifecycle event (New, Fill, Cancelled, etc.) |
 | 2 | BOOK_CHANGED | Matching → Market Data (off-critical-path queue) | Depth snapshot after each book-changing operation |
-| 3 | PRICE_REFERENCE | Matching → Session (per-session SPSC) | Best bid/ask update for price-band validation |
-| 4 | PHASE_CHANGE | Matching → Session (broadcast) | Instrument or market phase transition notification (Feature 016) |
-| 5 | KILL_SWITCH_ACK | Matching → Admin/Session | Acknowledgement after matching layer completes kill switch processing (Feature 020) |
+| 3 | PRICE_REFERENCE | Matching → event log | Instrument reference price (T-0190) |
+| 4 | BUST_CORRECTION | Matching → Session / event log | Trade bust or correction |
+| 5 | PHASE_CHANGE | Matching → Session + event log | Instrument phase transition (Feature 016); updates `SessionTradingStateCache` |
+| 6 | KILL_SWITCH_ACK | Matching → event log | Kill switch / release completed on every instrument (Feature 020, T-0190) |
+
+**Venue-state event encodings (T-0190).** `PHASE_CHANGE`, `PRICE_REFERENCE` and `KILL_SWITCH_ACK` reuse
+the `MatchingEvent` fields as below. `PRICE_REFERENCE` and `KILL_SWITCH_ACK` are written to the event
+log only; `PHASE_CHANGE` is also delivered to the session layer, which keeps `SessionTradingStateCache`
+in step with it. Every consumer that reads order events from the log (session catch-up, audit) skips
+all three via `EventType.isExecutionReport`. The market event feed projects them into the `instrument-status` and
+`kill-switch` tables (ADR-037).
+
+| Event | `orderId` | `execType` | `fillPrice` | Other |
+|-------|-----------|------------|-------------|-------|
+| `PHASE_CHANGE` | instrumentId | `TradingState` wire value | `AuctionSubPhase` wire value | `fillQuantity` = phase deadline; `leavesQuantity` = admin transition token (0 if none) |
+| `PRICE_REFERENCE` | instrumentId | source: 1 = with a phase change (last trade price), 2 = auction uncross (execution price) | the price | emitted only when the price is > 0 |
+| `KILL_SWITCH_ACK` | target id (session / firm / account) | `KillSwitchScope` wire value (1 session, 2 firm, 3 account) | 1 = blocked, 0 = released | `leavesQuantity` = the command's sequence number |
+
+A `PHASE_CHANGE` is emitted for every transition — scheduled, admin (halt / resume / resume-auction /
+suspend / unsuspend / intraday-auction trigger, sequenced as `STATE_TRANSITION`) and automatic; an
+auction uncross emits `PHASE_CHANGE(…, UNCROSSING)` before its fills, then the next phase.
+`PRICE_REFERENCE` follows each phase change once the instrument has traded, and each uncross that
+executes. `KILL_SWITCH_ACK` is emitted once per `KILL_SWITCH_*` / `KILL_SWITCH_RELEASE` command,
+after it has been applied on every instrument.
+
+**Admin transition token.** An admin `STATE_TRANSITION` carries a token in `stopPrice`, echoed in
+`leavesQuantity` of the `PHASE_CHANGE`s it emits. The admin handler writes the target state to the
+session cache so the next order is gated at once, but a still-queued older `PHASE_CHANGE` would then
+overwrite it. So the handler instead waits (bounded, 2 s) until the session poller has applied the
+tagged `PHASE_CHANGE`, and with it every earlier one. It writes the cache directly only if the JVM
+has no `PHASE_CHANGE` feed or the wait times out.
 
 ### 3.8 RfqCommandType
 

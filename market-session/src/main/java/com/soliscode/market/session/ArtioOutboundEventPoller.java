@@ -115,6 +115,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
         this.exposureReleaseHandler = exposureReleaseHandlerArg;
         this.positionFillHandler = positionFillHandlerArg;
         this.sessionTradingStateCache = sessionTradingStateCacheArg;
+        if (sessionTradingStateCacheArg != null) {
+            sessionTradingStateCacheArg.attachPhaseChangeFeed();
+        }
         this.massCancelConfirmationSink = massCancelConfirmationSinkArg;
         this.sessionByParticipant = sessionByParticipantArg;
     }
@@ -302,5 +305,10 @@ public final class ArtioOutboundEventPoller implements Runnable {
         }
         sessionTradingStateCache.updateFromPhaseChange(
                 instrumentId, state, subPhase, deadlineNanos, transitionNanos);
+        // T-0190: an admin transition's token (leavesQuantity) tells its waiting handler this
+        // PHASE_CHANGE — and every earlier one — has been applied.
+        if (event.leavesQuantity() > 0) {
+            sessionTradingStateCache.recordTransitionToken(instrumentId, event.leavesQuantity());
+        }
     }
 }

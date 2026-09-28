@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.market.api.EventLogTailer;
+import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderContext;
 
@@ -50,8 +51,13 @@ class EventLogCatchUpReaderTest {
     }
 
     private static MatchingEvent event(final long orderId, final long seqNo, final String clOrdId) {
+        return event(1, orderId, seqNo, clOrdId);
+    }
+
+    private static MatchingEvent event(final int eventType, final long orderId, final long seqNo,
+                                       final String clOrdId) {
         return new MatchingEvent() {
-            @Override public int eventType() { return 1; }
+            @Override public int eventType() { return eventType; }
             @Override public long orderId() { return orderId; }
             @Override public int execType() { return 2; }
             @Override public long fillPrice() { return 10_000L; }
@@ -114,6 +120,27 @@ class EventLogCatchUpReaderTest {
         verify(duplicateEventFilter).primeFromCatchUp(0, 30L);
         // Every event with a known context replayed through the builder.
         verify(execReportBuilder, org.mockito.Mockito.times(3))
+                .build(any(MatchingEvent.class), any(MutableOrderContext.class), eq(0));
+    }
+
+    @Test
+    void catchUp_skipsVenueStateEvents_evenWhenTheirIdCollidesWithAnOrder() {
+        // T-0190: PHASE_CHANGE / KILL_SWITCH_ACK / PRICE_REFERENCE carry an instrument or target id
+        // in orderId; order 1 exists, and none of them may be replayed as its execution report.
+        orderContextStore.put(makeCtx(1L, "ORD-1"));
+        Deque<MatchingEvent> events = new ArrayDeque<>(List.of(
+                event(EventType.PHASE_CHANGE.wireValue(), 1L, 0L, ""),
+                event(EventType.KILL_SWITCH_ACK.wireValue(), 1L, 0L, ""),
+                event(EventType.PRICE_REFERENCE.wireValue(), 1L, 0L, ""),
+                event(1L, 10L, "ORD-1")));
+        var reader = new EventLogCatchUpReader(
+                watermark, orderContextStore, execReportBuilder, duplicateEventFilter,
+                1, position -> new FakeTailer(events, 4096L));
+
+        EventLogCatchUpReader.CatchUpResult result = reader.catchUp();
+
+        assertThat(result.eventCount()).isEqualTo(1);
+        verify(execReportBuilder, org.mockito.Mockito.times(1))
                 .build(any(MatchingEvent.class), any(MutableOrderContext.class), eq(0));
     }
 

@@ -1,0 +1,267 @@
+package com.soliscode.market.matching;
+
+import java.lang.reflect.Proxy;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Consumer;
+
+import net.openhft.chronicle.queue.ExcerptTailer;
+import net.openhft.chronicle.wire.DocumentContext;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.KillSwitchScope;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.PostCloseMode;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.transport.chronicle.EventLogRecordCodec;
+import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
+import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0190 — the venue-state events the matching layer writes to the event log: one
+/// `KILL_SWITCH_ACK` per kill switch / release, `PRICE_REFERENCE` with phase changes and at an
+/// auction uncross, and `PHASE_CHANGE`s in the order the transitions happen.
+@Tag("unit")
+class VenueEventEmissionTest {
+
+    private static final int AAPL = 1;
+    private static final int MSFT = 2;
+    private static final long PRICE = 100_0000L;
+
+    private final RecordingTransport session = new RecordingTransport();
+    private EventLogWriter eventLog;
+    private MatchingInstruments instruments;
+    private long seq;
+
+    @BeforeEach
+    void setUp(final @TempDir Path dir) {
+        eventLog = new EventLogWriter(dir.resolve("events").toString());
+        instruments = new MatchingInstruments(this::processor);
+        instruments.getOrCreate(AAPL);
+        instruments.getOrCreate(MSFT);
+    }
+
+    @AfterEach
+    void tearDown() {
+        eventLog.close();
+    }
+
+    @Test
+    void killSwitch_cancelsTheTargetOnEveryInstrument_andIsAcknowledgedOnce() {
+        dispatch(buy(101, AAPL, PRICE));
+        dispatch(buy(102, MSFT, PRICE));
+
+        long killSeq = dispatch(new MutableMatchingCommand()
+                .commandType(CommandType.KILL_SWITCH_FIRM.wireValue()).instrumentId(-1).firmId(1));
+
+        assertThat(session.execTypes(101)).contains(ExecType.CANCELLED.wireValue());
+        assertThat(session.execTypes(102)).contains(ExecType.CANCELLED.wireValue());
+        List<MatchingEvent> acks = logged(EventType.KILL_SWITCH_ACK);
+        assertThat(acks).hasSize(1);
+        MatchingEvent ack = acks.get(0);
+        assertThat(ack.execType()).isEqualTo(KillSwitchScope.FIRM.wireValue());
+        assertThat(ack.orderId()).isEqualTo(1L);
+        assertThat(ack.fillPrice()).as("blocked").isEqualTo(1L);
+        assertThat(ack.leavesQuantity()).as("command seqNo").isEqualTo(killSeq);
+        assertThat(session.count(EventType.KILL_SWITCH_ACK)).as("not delivered to sessions").isZero();
+    }
+
+    @Test
+    void release_isAcknowledgedWithItsScopeAndTarget() {
+        dispatch(new MutableMatchingCommand()
+                .commandType(CommandType.KILL_SWITCH_RELEASE.wireValue()).instrumentId(-1)
+                .quantity(KillSwitchScope.ACCOUNT.wireValue()).accountId(9));
+
+        List<MatchingEvent> acks = logged(EventType.KILL_SWITCH_ACK);
+        assertThat(acks).hasSize(1);
+        assertThat(acks.get(0).execType()).isEqualTo(KillSwitchScope.ACCOUNT.wireValue());
+        assertThat(acks.get(0).orderId()).isEqualTo(9L);
+        assertThat(acks.get(0).fillPrice()).as("released").isZero();
+    }
+
+    @Test
+    void phaseChange_carriesTheLastTradePriceAsReference_forItsInstrumentOnly() {
+        dispatch(buy(101, MSFT, PRICE));
+        dispatch(sell(102, MSFT, PRICE));
+
+        dispatch(transition(MSFT, TradingState.HALTED, AuctionSubPhase.NONE));
+
+        List<MatchingEvent> references = logged(EventType.PRICE_REFERENCE);
+        assertThat(references).hasSize(1);
+        assertThat(references.get(0).orderId()).isEqualTo((long) MSFT);
+        assertThat(references.get(0).execType()).isEqualTo(InstrumentProcessor.PRICE_REFERENCE_PHASE_CHANGE);
+        assertThat(references.get(0).fillPrice()).isEqualTo(PRICE);
+    }
+
+    @Test
+    void noReference_isEmittedBeforeTheFirstTrade() {
+        dispatch(transition(AAPL, TradingState.HALTED, AuctionSubPhase.NONE));
+        assertThat(logged(EventType.PRICE_REFERENCE)).isEmpty();
+        assertThat(logged(EventType.PHASE_CHANGE)).hasSize(1);
+    }
+
+    @Test
+    void auctionUncross_reportsUncrossingBeforeTheAutoTransition_andItsPrice() {
+        dispatch(transition(AAPL, TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING));
+        dispatch(buy(101, AAPL, PRICE));
+        dispatch(sell(102, AAPL, PRICE));
+
+        dispatch(transition(AAPL, TradingState.INTRADAY_AUCTION, AuctionSubPhase.UNCROSSING));
+
+        List<MatchingEvent> phases = logged(EventType.PHASE_CHANGE);
+        MatchingEvent uncrossing = phases.get(phases.size() - 2);
+        MatchingEvent after = phases.get(phases.size() - 1);
+        assertThat(uncrossing.execType()).isEqualTo(TradingState.INTRADAY_AUCTION.wireValue());
+        assertThat(uncrossing.fillPrice()).isEqualTo(AuctionSubPhase.UNCROSSING.wireValue());
+        assertThat(after.execType()).as("the last PHASE_CHANGE is the state the instrument is in")
+                .isEqualTo(TradingState.CONTINUOUS.wireValue());
+        assertThat(logged(EventType.PRICE_REFERENCE))
+                .anyMatch(e -> e.execType() == InstrumentProcessor.PRICE_REFERENCE_AUCTION_UNCROSS
+                        && e.fillPrice() == PRICE);
+    }
+
+    @Test
+    void adminTransitionToken_isEchoedOnItsPhaseChange_andUntaggedTransitionsCarryNone() {
+        dispatch(transition(AAPL, TradingState.HALTED, AuctionSubPhase.NONE).stopPrice(77L));
+        dispatch(transition(AAPL, TradingState.CONTINUOUS, AuctionSubPhase.NONE));
+
+        List<MatchingEvent> phases = logged(EventType.PHASE_CHANGE);
+        assertThat(phases).extracting(MatchingEvent::leavesQuantity).containsExactly(77L, 0L);
+    }
+
+    // ------------------------------------------------------------------
+
+    private long dispatch(final MatchingCommand command) {
+        instruments.dispatch(++seq, command);
+        return seq;
+    }
+
+    private List<MatchingEvent> logged(final EventType type) {
+        List<MatchingEvent> events = new ArrayList<>();
+        ExcerptTailer tailer = eventLog.queue().createTailer();
+        while (true) {
+            try (DocumentContext dc = tailer.readingDocument()) {
+                if (!dc.isPresent()) {
+                    break;
+                }
+                MutableMatchingEvent event = new MutableMatchingEvent();
+                if (EventLogRecordCodec.decode(dc.wire().bytes(), event) && event.eventType() == type.wireValue()) {
+                    events.add(event);
+                }
+            }
+        }
+        return events;
+    }
+
+    private static MutableMatchingCommand buy(final long orderId, final int instrumentId, final long price) {
+        return MatchingCommandFixtures.limitBuy(orderId, price, 10).instrumentId(instrumentId);
+    }
+
+    private static MutableMatchingCommand sell(final long orderId, final int instrumentId, final long price) {
+        return MatchingCommandFixtures.limitSell(orderId, price, 10).instrumentId(instrumentId);
+    }
+
+    private static MutableMatchingCommand transition(final int instrumentId, final TradingState state,
+            final AuctionSubPhase subPhase) {
+        return new MutableMatchingCommand()
+                .commandType(CommandType.STATE_TRANSITION.wireValue())
+                .instrumentId(instrumentId)
+                .quantity(state.wireValue())
+                .displayQuantity(subPhase.wireValue() + 1L);
+    }
+
+    @SuppressWarnings("unchecked")
+    private InstrumentProcessor processor(final int instrumentId) {
+        StopList stopList = new StopList(8, 16, new StopEntryPool(16), new ArrayDequePool<>(16, 4), 4);
+        OrderManager orderManager = new OrderManager(64, new OrderStatePool(64), stopList);
+        ClosingPriceStore closingPriceStore = new ClosingPriceStore(4);
+        Transport<MatchingCommand, MatchingEvent>[] sessionTransports = new Transport[4];
+        Arrays.fill((Object[]) sessionTransports, session);
+        return new InstrumentProcessor(
+                instrumentId, orderManager, EngineFixtures.defaultEngine(), stopList,
+                new BookChangedBufferPool(8, 5),
+                new InstrumentStateStore(instrumentId, TradingState.CONTINUOUS),
+                new AuctionManager(MaxVolumeAuctionStrategy.INSTANCE, closingPriceStore, instrumentId),
+                null, new PostCloseManager(PostCloseMode.NO_ENTRY, closingPriceStore), closingPriceStore,
+                PostCloseMode.NO_ENTRY,
+                (Transport<MatchingCommand, MatchingEvent>) (Transport<?, ?>) new RecordingTransport(),
+                sessionTransports, null, null,
+                syntheticCommand(), eventLog, null, null, null);
+    }
+
+    private static SyntheticMatchingCommand syntheticCommand() {
+        return (SyntheticMatchingCommand) Proxy.newProxyInstance(
+                SyntheticMatchingCommand.class.getClassLoader(),
+                new Class<?>[] {SyntheticMatchingCommand.class},
+                (proxy, method, args) -> {
+                    Class<?> type = method.getReturnType();
+                    if (type == SyntheticMatchingCommand.class) {
+                        return proxy;
+                    } else if (type == int.class) {
+                        return 0;
+                    } else if (type == long.class) {
+                        return 0L;
+                    } else if (type == boolean.class) {
+                        return false;
+                    } else if (type == String.class) {
+                        return "";
+                    }
+                    return null;
+                });
+    }
+
+    /// Records outbound (session) events: eventType, orderId, execType.
+    private static final class RecordingTransport implements Transport<Object, Object> {
+        private final List<long[]> events = new ArrayList<>();
+
+        @Override
+        public boolean send(final Object command) {
+            MatchingEvent event = (MatchingEvent) command;
+            events.add(new long[] {event.eventType(), event.orderId(), event.execType()});
+            return true;
+        }
+
+        List<Integer> execTypes(final long orderId) {
+            List<Integer> types = new ArrayList<>();
+            for (long[] e : events) {
+                if (e[0] == EventType.EXEC_REPORT.wireValue() && e[1] == orderId) {
+                    types.add((int) e[2]);
+                }
+            }
+            return types;
+        }
+
+        long count(final EventType type) {
+            return events.stream().filter(e -> e[0] == type.wireValue()).count();
+        }
+
+        @Override
+        public @Nullable Object poll() {
+            return null;
+        }
+
+        @Override
+        public int drain(final Consumer<Object> handler, final int limit) {
+            return 0;
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+}

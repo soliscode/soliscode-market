@@ -129,11 +129,11 @@ The core defines the **row shapes** (entity, key, fields) and the Kafka output m
 |--------------|-----|--------|------|
 | `instruments` | instrumentId | Admin broadcast (instrument mutations) + boot seed | Low |
 | `instrument-groups` | groupId | Admin broadcast | Low |
-| `instrument-status` | instrumentId | Event log `PHASE_CHANGE` (instrumentId in `orderId`, state in `execType`, sub-phase in `fillPrice`) + `PRICE_REFERENCE` | Low |
+| `instrument-status` | instrumentId | Event log `PHASE_CHANGE` (instrumentId in `orderId`, state in `execType`, sub-phase in `fillPrice`) + `PRICE_REFERENCE` (reference price and source). A row appears at the instrument's first `PHASE_CHANGE` | Low |
 | `firms` / `accounts` | firmId / accountId | Admin broadcast | Low |
 | `sessions` | `<senderCompId>/<targetCompId>` | Admin broadcast (+ connectivity, §5) | Low |
 | `config` | config key | Admin broadcast | Low |
-| `kill-switch` | `<scope>:<id>` | Command log (kill / block / unblock) + event log `KILL_SWITCH_ACK` | Low |
+| `kill-switch` | `<scope>:<id>` | Command log `KILL_SWITCH_*` adds the row unconfirmed, `KILL_SWITCH_RELEASE` (unblock) deletes it; event log `KILL_SWITCH_ACK` for the same command sequence number confirms it. Cleared by the recovery fence (blocks are not persisted) | Low |
 | `book` | instrumentId | Book-changed log (full depth snapshot per entry), **conflated** | High → bounded |
 | `trade-stats` | instrumentId | Event log `EXEC_REPORT` fills joined to the command log on `orderId` for instrumentId and side (execution reports carry neither), with `BUST_CORRECTION` applied (last, volume, VWAP, count); **conflated** | High → bounded |
 | `feed-status` | `feed` | The feed itself: per-source read position, lag, gap flag, last publish time | Low |

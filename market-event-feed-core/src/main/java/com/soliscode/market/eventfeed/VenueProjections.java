@@ -6,19 +6,24 @@ import java.util.function.LongSupplier;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.Codec;
+import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.eventfeed.reference.AdminSnapshotSource;
 import com.soliscode.market.eventfeed.reference.ReferenceDataProjection;
 import com.soliscode.market.eventfeed.source.CommandLogRecord;
+import com.soliscode.market.eventfeed.state.InstrumentStatusProjection;
+import com.soliscode.market.eventfeed.state.KillSwitchProjection;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 import com.soliscode.market.transport.chronicle.BookChangedLogRecord;
+import com.soliscode.market.transport.codec.sbe.SbeCodec;
 
 /// The projections to run over each venue source (ADR-037 §3). Both outputs —
 /// the Kafka output (T-0197) and the WebUI venue plugin (T-0198) — build their
 /// runtime from the same set, so their rows match.
 ///
 /// [#standard] is the production set. It grows as the projection tasks land:
-/// #189 reference data (landed), #190 instrument status and kill switch, #191
+/// #189 reference data and #190 instrument status and kill switch (landed), #191
 /// book and trade stats.
 ///
 /// @param commandLog projections over the command log
@@ -44,7 +49,7 @@ public record VenueProjections(
         adminBroadcast = List.copyOf(adminBroadcast);
     }
 
-    /// Returns the production projection set.
+    /// Returns the production projection set for a venue on the default (SBE) command codec.
     ///
     /// @param adminSnapshots the venue's admin REST API for the reference-data resync, or `null` to
     ///        build reference tables from the admin broadcast alone (YAML boot seeds then missing)
@@ -52,8 +57,24 @@ public record VenueProjections(
     /// @return the production projection set
     public static VenueProjections standard(final @Nullable AdminSnapshotSource adminSnapshots,
             final LongSupplier clock) {
+        return standard(adminSnapshots, new SbeCodec(), clock);
+    }
+
+    /// Returns the production projection set.
+    ///
+    /// @param adminSnapshots the venue's admin REST API for the reference-data resync, or `null` to
+    ///        build reference tables from the admin broadcast alone (YAML boot seeds then missing)
+    /// @param commandCodec the venue's command-log codec (`market.codec.type`)
+    /// @param clock epoch-millis clock
+    /// @return the production projection set
+    public static VenueProjections standard(final @Nullable AdminSnapshotSource adminSnapshots,
+            final Codec<MatchingCommand, MatchingEvent> commandCodec, final LongSupplier clock) {
+        KillSwitchProjection killSwitch = new KillSwitchProjection(commandCodec, clock);
         return builder()
                 .adminBroadcast(new ReferenceDataProjection(adminSnapshots, clock))
+                .eventLog(new InstrumentStatusProjection(clock))
+                .commandLog(killSwitch.commandLog())
+                .eventLog(killSwitch.eventLog())
                 .build();
     }
 

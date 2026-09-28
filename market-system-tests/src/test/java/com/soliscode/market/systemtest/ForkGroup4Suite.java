@@ -40,6 +40,7 @@ import org.junit.platform.suite.api.Suite;
         TopologyBSmokeTest.class,
         TopologyBSmpSystemTest.class,
         TopologyBStopOrderSystemTest.class,
+        TopologyBVenueStateFeedSystemTest.class,
         TopologyBVenuePluginDevModeSystemTest.class,
         TopologyCAdminApiSystemTest.class,
         TopologyCAdminInstrumentRestSystemTest.class,

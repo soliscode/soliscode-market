@@ -112,6 +112,29 @@ class AdminCommandRouterTest {
     }
 
     @Test
+    void should_routeUnblock_toSessionThenSequencer() {
+        router.route(new SimpleAdminCommand()
+            .withCommandType(AdminCommandType.UNBLOCK_TARGET.wireValue())
+            .withParameter(KillSwitchScope.FIRM.wireValue())
+            .withFirmId(5).withCorrelationId(1L), "op");
+        assertThat(java.util.Objects.requireNonNull(sessionTransport.lastCommand).commandType())
+            .isEqualTo(AdminCommandType.UNBLOCK_TARGET.wireValue());
+        AdminCommand sequenced = java.util.Objects.requireNonNull(sequencerTransport.lastCommand);
+        assertThat(sequenced.commandType()).isEqualTo(AdminCommandType.UNBLOCK_TARGET.wireValue());
+        assertThat(sequenced.firmId()).isEqualTo(5);
+    }
+
+    @Test
+    void should_notSequenceUnblock_whenSessionLayerRejectsIt() {
+        sessionTransport.responseStatus = AdminResponseStatus.ERROR.wireValue();
+        AdminResponse response = router.route(new SimpleAdminCommand()
+            .withCommandType(AdminCommandType.UNBLOCK_TARGET.wireValue())
+            .withCorrelationId(1L), "op");
+        assertThat(response.status()).isEqualTo(AdminResponseStatus.ERROR.wireValue());
+        assertThat(sequencerTransport.lastCommand).isNull();
+    }
+
+    @Test
     void should_returnTimeoutResponse_whenTransportTimesOut() {
         sequencerTransport.shouldTimeout = true;
         SimpleAdminCommand cmd = new SimpleAdminCommand()
