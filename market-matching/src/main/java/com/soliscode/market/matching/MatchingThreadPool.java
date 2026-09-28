@@ -5,8 +5,9 @@ import org.slf4j.LoggerFactory;
 
 /// Creates and manages the fixed-size pool of matching threads.
 ///
-/// Each thread runs the event loop of its assigned `InstrumentProcessor`.
-/// Instrument assignment is `instrumentId % poolSize`, determined at startup.
+/// Each thread runs the event loop of one `MatchingShard`, which dispatches commands to the
+/// per-instrument processors it owns (T-0202). Only one shard is supported until multi-shard
+/// inbound routing exists (T-0203).
 ///
 /// Thread safety: startup/shutdown methods are not thread-safe; call from a
 /// single orchestration thread (Spring lifecycle or main thread).
@@ -15,23 +16,23 @@ public final class MatchingThreadPool {
     private static final Logger log = LoggerFactory.getLogger(MatchingThreadPool.class);
 
     private final Thread[] threads;
-    private final InstrumentProcessor[] processors;
+    private final MatchingShard[] shards;
     private final int poolSize;
 
     /// Creates a matching thread pool.
     ///
     /// @param poolSizeArg number of matching threads to create
-    /// @param processorsArg processors (length must equal `poolSize`)
-    public MatchingThreadPool(final int poolSizeArg, final InstrumentProcessor[] processorsArg) {
+    /// @param shardsArg shard loops, one per thread (length must equal `poolSize`)
+    public MatchingThreadPool(final int poolSizeArg, final MatchingShard[] shardsArg) {
         if (poolSizeArg <= 0) {
             throw new IllegalArgumentException("poolSize must be positive");
         }
-        if (processorsArg.length != poolSizeArg) {
+        if (shardsArg.length != poolSizeArg) {
             throw new IllegalArgumentException(
-                "processors.length (" + processorsArg.length + ") must equal poolSize (" + poolSizeArg + ")");
+                "shards.length (" + shardsArg.length + ") must equal poolSize (" + poolSizeArg + ")");
         }
         this.poolSize   = poolSizeArg;
-        this.processors = processorsArg;
+        this.shards     = shardsArg;
         this.threads    = new Thread[poolSizeArg];
     }
 
@@ -39,10 +40,10 @@ public final class MatchingThreadPool {
     public void start() {
         for (int i = 0; i < poolSize; i++) {
             final int idx = i;
-            threads[i] = new Thread(processors[i], "matching-" + i);
+            threads[i] = new Thread(shards[i], "matching-" + i);
             threads[i].setDaemon(false);
             threads[i].start();
-            log.info("Started matching thread {} (processor index {})", threads[i].getName(), idx);
+            log.info("Started matching thread {} (shard {})", threads[i].getName(), idx);
         }
     }
 
@@ -56,9 +57,9 @@ public final class MatchingThreadPool {
     ///
     /// @param timeoutMs maximum wait time per thread in milliseconds
     public void shutdown(final long timeoutMs) {
-        for (InstrumentProcessor processor : processors) {
-            if (processor != null) {
-                processor.stop();
+        for (MatchingShard shard : shards) {
+            if (shard != null) {
+                shard.stop();
             }
         }
         for (int i = 0; i < poolSize; i++) {

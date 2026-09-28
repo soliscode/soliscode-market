@@ -35,11 +35,14 @@ import com.soliscode.market.api.UpdateAction;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 
-/// Single-threaded owner of all mutable state for one or more instruments.
+/// Single-threaded owner of all mutable matching state for **one instrument**: its order book
+/// (`ClobMatchingEngine`), `OrderManager`, `StopList`, trading state, auctions and pegs.
 ///
-/// Central orchestration point on the matching thread. Receives sequenced commands
-/// from `InstrumentRouter`, dispatches through `OrderManager` and
-/// `ClobMatchingEngine`, and routes resulting events to per-session transports.
+/// T-0202: a shard thread (`MatchingShard`) owns several processors and dispatches each
+/// sequenced command to the processor of its instrument through `MatchingInstruments`; fan-out
+/// commands reach every processor. Before T-0202 one processor served a whole shard, so every
+/// instrument on it shared one book and one trading state. Routes resulting events to
+/// per-session transports.
 ///
 /// Thread safety: NOT thread-safe. All access must come from the owning matching thread.
 public final class InstrumentProcessor implements Runnable {
@@ -163,9 +166,6 @@ public final class InstrumentProcessor implements Runnable {
     private final long[] previousBidQtys   = new long[MAX_DEPTH];
     private final long[] previousAskPrices = new long[MAX_DEPTH];
     private final long[] previousAskQtys   = new long[MAX_DEPTH];
-
-    // for BookChanged event
-    private int lastCommandInstrumentId;
 
     // Deferred state transition during book-frozen phases
     private @Nullable TradingState pendingStateTransition;
@@ -434,6 +434,22 @@ public final class InstrumentProcessor implements Runnable {
         this.expireStagedOrderSink     = tifSupport::expireStagedOrder;
         this.phaseChangeEvent          = new ClobMatchingEngine.MutableMatchingEventImpl();
     }
+    /// T-0202: the per-instrument trading state this processor owns.
+    ///
+    /// @return the state store
+    InstrumentStateStore stateStore() {
+        return stateStore;
+    }
+
+    /// T-0202: applies a pending lease promotion. Called by the owning `MatchingShard` loop, which
+    /// replaces this processor's own `run()` loop in production.
+    void pollPromotion() {
+        if (promotionPending) {
+            onLeaseAcquired();
+            promotionPending = false;
+        }
+    }
+
     /// Returns the last applied sequence number (volatile read).
     ///
     /// @return the last applied sequence number
@@ -599,7 +615,7 @@ public final class InstrumentProcessor implements Runnable {
             try {
                 onCommand((MatchingCommand) cmd);
             } catch (Exception e) {
-                log.error("Error processing command on shard {}", instrumentId, e);
+                log.error("Error processing command for instrument {}", instrumentId, e);
             }
         };
         final PollIdle.Idler idler = PollIdle.newIdler();
@@ -665,13 +681,6 @@ public final class InstrumentProcessor implements Runnable {
             promotionPending = false;
         }
 
-        // Only track real per-instrument commands. Broadcast commands (CancelAll,
-        // KillSwitch*) carry instrumentId=0 and should not overwrite the last
-        // known instrumentId used for BookChanged emission.
-        if (command.instrumentId() > 0) {
-            lastCommandInstrumentId = command.instrumentId();
-        }
-
         int commandType = command.commandType();
 
         // 2. State transition
@@ -718,7 +727,7 @@ public final class InstrumentProcessor implements Runnable {
             previousAskDepth = -1;
             previousBidDepthHash = 0L;
             previousAskDepthHash = 0L;
-            log.info("Matching engine reset for shard {}", instrumentId);
+            log.info("Matching engine reset for instrument {}", instrumentId);
             return;
         }
 
@@ -1414,11 +1423,11 @@ public final class InstrumentProcessor implements Runnable {
             // pool exhausted — skip this update
             return;
         }
-        buf.populate(lastCommandInstrumentId,
+        buf.populate(instrumentId,
                 bidPrices, bidQtys, bidCount,
                 askPrices, askQtys, askCount);
         buf.sequenceNumber(++bookSeqNo);
-        LatencyTaps.recordBookChanged(lastCommandInstrumentId, bookSeqNo);
+        LatencyTaps.recordBookChanged(instrumentId, bookSeqNo);
 
         if (bookChangedLogWriter != null) {
             bookChangedLogWriter.append(buf);
@@ -1473,9 +1482,9 @@ public final class InstrumentProcessor implements Runnable {
             return false;
         }
 
-        delta.setInstrumentId(lastCommandInstrumentId);
+        delta.setInstrumentId(instrumentId);
         delta.setSequenceNumber(++bookSeqNo);
-        LatencyTaps.recordBookChanged(lastCommandInstrumentId, bookSeqNo);
+        LatencyTaps.recordBookChanged(instrumentId, bookSeqNo);
 
         appendDeltaEntries(delta, /*side=*/0,
                 previousBidPrices, previousBidQtys, previousBidDepth < 0 ? 0 : previousBidDepth,

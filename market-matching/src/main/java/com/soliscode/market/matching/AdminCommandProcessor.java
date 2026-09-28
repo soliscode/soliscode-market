@@ -23,9 +23,11 @@ public final class AdminCommandProcessor {
 
     private static final Logger log = LoggerFactory.getLogger(AdminCommandProcessor.class);
 
-    // indexed by instrumentId
+    // T-0202: per-instrument processors and their state. Null when built from the legacy arrays.
+    private final @Nullable MatchingInstruments instruments;
+    // Legacy lookup (tests): indexed by instrumentId
     private final InstrumentStateStore[] stateStores;
-    // all processors for kill-switch fan-out
+    // Legacy lookup (tests): all processors for kill-switch fan-out
     private final InstrumentProcessor[]  processors;
 
     // Feature 022: fill index and pool for bust/correction
@@ -53,6 +55,30 @@ public final class AdminCommandProcessor {
                                   final @Nullable FillEntryPool fillEntryPoolArg,
                                   final int fillIndexCapacity,
                                   final @Nullable ConfigProvider configProviderArg) {
+        this(null, stateStoresArg, processorsArg, fillEntryPoolArg, fillIndexCapacity, configProviderArg);
+    }
+
+    /// T-0202 production constructor: instrument state is looked up per instrument in `instrumentsArg`.
+    ///
+    /// @param instrumentsArg the per-instrument processors
+    /// @param fillEntryPoolArg pool for fill entries; null if disabled
+    /// @param fillIndexCapacity capacity for the fill index; 0 to disable
+    /// @param configProviderArg runtime config provider; null if config updates disabled
+    public AdminCommandProcessor(final MatchingInstruments instrumentsArg,
+                                  final @Nullable FillEntryPool fillEntryPoolArg,
+                                  final int fillIndexCapacity,
+                                  final @Nullable ConfigProvider configProviderArg) {
+        this(instrumentsArg, new InstrumentStateStore[0], new InstrumentProcessor[0],
+             fillEntryPoolArg, fillIndexCapacity, configProviderArg);
+    }
+
+    private AdminCommandProcessor(final @Nullable MatchingInstruments instrumentsArg,
+                                  final InstrumentStateStore[] stateStoresArg,
+                                  final InstrumentProcessor[] processorsArg,
+                                  final @Nullable FillEntryPool fillEntryPoolArg,
+                                  final int fillIndexCapacity,
+                                  final @Nullable ConfigProvider configProviderArg) {
+        this.instruments    = instrumentsArg;
         this.stateStores    = stateStoresArg;
         this.processors     = processorsArg;
         this.fillEntryPool  = fillEntryPoolArg;
@@ -130,17 +156,26 @@ public final class AdminCommandProcessor {
 
         if (instrumentId == -1) {
             // Apply to all instruments
+            MatchingInstruments registry = instruments;
+            if (registry != null) {
+                for (InstrumentProcessor processor : registry.all()) {
+                    processor.stateStore().transition(processor.instrumentId, targetState);
+                }
+                return;
+            }
             for (int i = 0; i < stateStores.length; i++) {
                 InstrumentStateStore store = stateStores[i];
                 if (store != null) {
                     store.transition(i, targetState);
                 }
             }
-        } else if (instrumentId >= 0 && instrumentId < stateStores.length
-                   && stateStores[instrumentId] != null) {
-            stateStores[instrumentId].transition(instrumentId, targetState);
+            return;
+        }
+        InstrumentStateStore store = stateStore(instrumentId);
+        if (store != null) {
+            store.transition(instrumentId, targetState);
         } else {
-            log.warn("AdminCommandProcessor: instrumentId {} out of range", instrumentId);
+            log.warn("AdminCommandProcessor: no matching state for instrumentId {}", instrumentId);
         }
     }
 
@@ -163,8 +198,21 @@ public final class AdminCommandProcessor {
         log.info("Config updated via admin command: {} = {}", key, value);
     }
 
+    private @Nullable InstrumentStateStore stateStore(final int instrumentId) {
+        MatchingInstruments registry = instruments;
+        if (registry != null) {
+            return registry.stateStore(instrumentId);
+        }
+        return instrumentId >= 0 && instrumentId < stateStores.length ? stateStores[instrumentId] : null;
+    }
+
+    private InstrumentProcessor[] processors() {
+        MatchingInstruments registry = instruments;
+        return registry != null ? registry.all() : processors;
+    }
+
     private void handleKillSwitch(final AdminCommand command, final AdminCommandType cmdType) {
-        for (InstrumentProcessor processor : processors) {
+        for (InstrumentProcessor processor : processors()) {
             if (processor == null) {
                 continue;
             }
@@ -345,11 +393,14 @@ public final class AdminCommandProcessor {
                  .executionTimestampNs(System.nanoTime())
                  .clOrdId("");
 
-        // Route event via all processors (the session layer will determine
-        // the correct session from the orderId's upper 16 bits)
-        for (InstrumentProcessor processor : processors) {
+        // Route the event once, through any processor: routing only writes the event log and
+        // hands it to the session transport, which finds the session from the orderId's upper
+        // 16 bits. T-0202: with one processor per instrument, routing through every processor
+        // would deliver one copy per instrument.
+        for (InstrumentProcessor processor : processors()) {
             if (processor != null) {
                 processor.routeBustCorrectionEvent(bustEvent);
+                return;
             }
         }
     }

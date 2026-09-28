@@ -29,6 +29,7 @@ import org.junit.platform.suite.api.Suite;
         AuctionTifsSystemTest.class,
         CancelOnDisconnectSystemTest.class,
         CancelReplaceFieldValidationSystemTest.class,
+        CrossInstrumentIsolationSystemTest.class,
         DropCopySystemTest.class,
         DynamicSessionAcceptanceSystemTest.class,
         EndOfDaySystemTest.class,

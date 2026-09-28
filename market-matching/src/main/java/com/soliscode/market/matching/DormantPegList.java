@@ -1,5 +1,7 @@
 package com.soliscode.market.matching;
 
+import java.util.Arrays;
+
 import org.agrona.collections.Long2ObjectHashMap;
 import org.jspecify.annotations.Nullable;
 
@@ -61,6 +63,10 @@ public final class DormantPegList {
         }
         int subIdx = resolveSubIndex(pegType, side);
         int slot = sizes[subIdx];
+        if (slot == dormantIds[subIdx].length) {
+            // T-0202: pre-sized per instrument; grow rather than fail (allocates — rare).
+            dormantIds[subIdx] = Arrays.copyOf(dormantIds[subIdx], Math.max(16, dormantIds[subIdx].length * 2));
+        }
         dormantIds[subIdx][slot] = orderId;
         sizes[subIdx] = slot + 1;
 

@@ -96,6 +96,25 @@ class MatchingRecoveryCoordinatorTest {
     }
 
     @Test
+    void should_replayFromTheOldestSnapshot_when_instrumentsWereSnapshottedAtDifferentSequences() {
+        // T-0202: snapshots are per instrument. Replaying after the newest (700) would skip
+        // commands 501..700 that instrument 7 (snapshotted at 500) still needs.
+        when(snapshotLoader.loadAll()).thenReturn(Map.of(
+                7, new SnapshotLoader.InstrumentSnapshot(
+                        7, 500L, TradingState.CONTINUOUS, 0L,
+                        Collections.emptyList(), Collections.emptyList()),
+                8, new SnapshotLoader.InstrumentSnapshot(
+                        8, 700L, TradingState.CONTINUOUS, 0L,
+                        Collections.emptyList(), Collections.emptyList())));
+
+        StubLogReplayer replayer = new StubLogReplayer();
+        new MatchingRecoveryCoordinator(snapshotLoader, watermarkStore, replayer, eventLogWriter, router)
+                .recover();
+
+        assertThat(replayer.startSeqNo).isEqualTo(501L);
+    }
+
+    @Test
     void should_replayFromWatermark_when_watermarkHigher() {
         when(snapshotLoader.loadAll()).thenReturn(Map.of(42,
                 new SnapshotLoader.InstrumentSnapshot(

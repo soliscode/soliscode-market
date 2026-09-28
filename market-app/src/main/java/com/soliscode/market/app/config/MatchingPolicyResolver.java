@@ -133,6 +133,28 @@ final class MatchingPolicyResolver {
         return defaultTick > 0 ? defaultTick : 1L;
     }
 
+    /// T-0202: resolves the peg tick size of one instrument — its configured `tickSize`, else the
+    /// peg block's `defaultTickSize`, falling back to the engine default of 1.
+    ///
+    /// @param instruments configured instrument list (null permitted)
+    /// @param instrumentId the instrument
+    /// @param peg the peg configuration block
+    /// @return resolved tick size in fixed-point units
+    static long resolveInstrumentTickSize(
+            final @Nullable List<InstrumentsProperties.InstrumentConfig> instruments,
+            final int instrumentId,
+            final MatchingProperties.Peg peg) {
+        if (instruments != null) {
+            for (InstrumentsProperties.InstrumentConfig cfg : instruments) {
+                if (cfg.id() == instrumentId && cfg.tickSize() > 0) {
+                    return (long) cfg.tickSize();
+                }
+            }
+        }
+        long defaultTick = peg.defaultTickSize();
+        return defaultTick > 0 ? defaultTick : 1L;
+    }
+
     /// Builds the engine `PegConfig` from the `market.matching.peg` block.
     ///
     /// @param peg the peg configuration block

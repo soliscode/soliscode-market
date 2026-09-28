@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.matching.InstrumentProcessor;
+import com.soliscode.market.matching.MatchingInstruments;
 import com.soliscode.market.test.TopologyBSystemTest;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
@@ -65,7 +66,7 @@ class SessionLayerWarmStandbyRtoSystemTest extends TopologyBSystemTest {
     private LeaseManager leaseManager;
 
     @Autowired
-    private List<InstrumentProcessor> instrumentProcessors;
+    private MatchingInstruments matchingInstruments;
 
     @BeforeEach
     void resetCaptured() {
@@ -125,7 +126,7 @@ class SessionLayerWarmStandbyRtoSystemTest extends TopologyBSystemTest {
         leaseManager.release(token);
         long newToken = leaseManager.tryAcquire();
         assertThat(newToken).as("standby re-acquires the lease").isGreaterThanOrEqualTo(0);
-        for (InstrumentProcessor proc : instrumentProcessors) {
+        for (InstrumentProcessor proc : instrumentProcessors()) {
             proc.setPromotionPending();
         }
         waitForPromotionProcessed();
@@ -162,7 +163,7 @@ class SessionLayerWarmStandbyRtoSystemTest extends TopologyBSystemTest {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500);
         while (System.nanoTime() < deadline) {
             boolean allProcessed = true;
-            for (InstrumentProcessor proc : instrumentProcessors) {
+            for (InstrumentProcessor proc : instrumentProcessors()) {
                 if (proc.isPromotionPending()) {
                     allProcessed = false;
                     break;
@@ -173,5 +174,10 @@ class SessionLayerWarmStandbyRtoSystemTest extends TopologyBSystemTest {
             }
             Thread.onSpinWait();
         }
+    }
+
+    /// T-0202: the matching layer has one processor per instrument, held by `MatchingInstruments`.
+    private List<InstrumentProcessor> instrumentProcessors() {
+        return List.of(matchingInstruments.all());
     }
 }

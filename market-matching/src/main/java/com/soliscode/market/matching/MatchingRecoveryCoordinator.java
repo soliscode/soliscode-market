@@ -91,7 +91,11 @@ public final class MatchingRecoveryCoordinator {
         // Step 1: Load snapshots
         Map<Integer, SnapshotLoader.InstrumentSnapshot> snapshots =
                 snapshotLoader.loadAll();
-        long maxSnapshotSeqNo = 0L;
+        // T-0202: snapshots are per instrument and may be taken at different sequence numbers,
+        // so replay must start after the OLDEST one — starting after the newest would skip commands
+        // an earlier-snapshotted instrument still needs. (With one snapshot per shard, oldest and
+        // newest were the same.)
+        long oldestSnapshotSeqNo = 0L;
 
         if (snapshots.isEmpty()) {
             log.info("No snapshots found -- full replay required");
@@ -106,8 +110,8 @@ public final class MatchingRecoveryCoordinator {
                         snap.orders().size(),
                         snap.stops().size(),
                         snap.tradingState());
-                if (snap.snapshotSeqNo() > maxSnapshotSeqNo) {
-                    maxSnapshotSeqNo = snap.snapshotSeqNo();
+                if (oldestSnapshotSeqNo == 0L || snap.snapshotSeqNo() < oldestSnapshotSeqNo) {
+                    oldestSnapshotSeqNo = snap.snapshotSeqNo();
                 }
             }
         }
@@ -118,7 +122,7 @@ public final class MatchingRecoveryCoordinator {
 
         // Step 3: Determine replay start
         long replayStart =
-                Math.max(maxSnapshotSeqNo, watermarkSeqNo) + 1;
+                Math.max(oldestSnapshotSeqNo, watermarkSeqNo) + 1;
         log.info("Replay start position: {}", replayStart);
 
         // Step 4: Replay commands (suppress event-log writes during replay —
@@ -142,7 +146,7 @@ public final class MatchingRecoveryCoordinator {
                 + " (snapshotSeqNo={} watermarkSeqNo={}"
                 + " replayStart={})",
                 replayed, elapsedMs,
-                maxSnapshotSeqNo, watermarkSeqNo, replayStart);
+                oldestSnapshotSeqNo, watermarkSeqNo, replayStart);
     }
 
     /// Returns true if recovery has completed successfully.

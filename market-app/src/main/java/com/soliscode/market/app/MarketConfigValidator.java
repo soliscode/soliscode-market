@@ -468,6 +468,12 @@ public class MarketConfigValidator implements SmartInitializingSingleton {
     private void validateMatchingThreadCount(final List<String> errors) {
         if (matching.threadCount() < 1) {
             errors.add("matching.thread-count must be >= 1");
+        } else if (matching.threadCount() > 1) {
+            // T-0202: every matching thread would consume the same inbound command queue (an MPSC
+            // queue in-process; the whole Chronicle queue per shard in multi-process), so commands
+            // would be lost or applied twice. Multi-shard routing is T-0203.
+            errors.add("matching.thread-count must be 1: multi-shard matching is not supported yet"
+                    + " (every shard would consume the same inbound command queue; see T-0203)");
         }
     }
 
