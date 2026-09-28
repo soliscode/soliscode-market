@@ -304,18 +304,22 @@ public class AdminConfiguration {
     /// @param adminInstrumentResolver instrument resolver
     /// @param adminResponseConverter response converter
     /// @param adminCorrelationIdGenerator correlation ID generator
+    /// @param sessionRegistry the session registry the session-layer admin handler acts on; resolves
+    ///        a participant CompID in the path to its live session id (T-0193)
     /// @return REST controller
     @Bean
     public AdminRestController adminRestController(
             final AdminCommandRouter adminCommandRouter,
             final AdminInstrumentResolver adminInstrumentResolver,
             final AdminResponseConverter adminResponseConverter,
-            final AdminCorrelationIdGenerator adminCorrelationIdGenerator) {
+            final AdminCorrelationIdGenerator adminCorrelationIdGenerator,
+            final SessionRegistry sessionRegistry) {
         return new AdminRestController(
                 adminCommandRouter,
                 adminInstrumentResolver,
                 adminResponseConverter,
-                adminCorrelationIdGenerator);
+                adminCorrelationIdGenerator,
+                sessionRegistry::sessionIdForCompId);
     }
 
     /// Typed-key admin REST controller (Feature 031 Phase 2). Wires

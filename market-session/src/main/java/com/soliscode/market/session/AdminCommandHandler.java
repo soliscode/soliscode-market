@@ -7,6 +7,7 @@ import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
+import com.soliscode.market.api.KillSwitchScope;
 
 /// Handles session-layer admin commands from the admin transport.
 ///
@@ -97,15 +98,49 @@ public final class AdminCommandHandler implements com.soliscode.market.api.Admin
     }
 
     private AdminResponse handleBlockTarget(final AdminCommand command) {
-        int sessionId = command.sessionId();
-        killSwitchRegistry.blockSession(sessionId);
-        return ok(command.correlationId(), "Session " + sessionId + " blocked");
+        return applyBlock(command, true);
     }
 
     private AdminResponse handleUnblockTarget(final AdminCommand command) {
-        int sessionId = command.sessionId();
-        killSwitchRegistry.unblockSession(sessionId);
-        return ok(command.correlationId(), "Session " + sessionId + " unblocked");
+        return applyBlock(command, false);
+    }
+
+    /// T-0193: blocks or unblocks exactly the target the command names — the scope in
+    /// `parameter()` selects the registry and the matching id field. A command without a
+    /// recognised scope is rejected rather than falling back to session 0.
+    private AdminResponse applyBlock(final AdminCommand command, final boolean block) {
+        KillSwitchScope scope = KillSwitchScope.fromWireValue(command.parameter());
+        if (scope == null) {
+            return response(AdminResponseStatus.ERROR.wireValue(), command.correlationId(),
+                            "Missing or unknown kill-switch scope: " + command.parameter());
+        }
+        int id = scope.targetId(command);
+        switch (scope) {
+            case SESSION -> {
+                if (block) {
+                    killSwitchRegistry.blockSession(id);
+                } else {
+                    killSwitchRegistry.unblockSession(id);
+                }
+            }
+            case FIRM -> {
+                if (block) {
+                    killSwitchRegistry.blockFirm(id);
+                } else {
+                    killSwitchRegistry.unblockFirm(id);
+                }
+            }
+            case ACCOUNT -> {
+                if (block) {
+                    killSwitchRegistry.blockAccount(id);
+                } else {
+                    killSwitchRegistry.unblockAccount(id);
+                }
+            }
+        }
+        String verb = block ? "blocked" : "unblocked";
+        log.warn("Kill-switch {} {} {}", scope, id, verb);
+        return ok(command.correlationId(), scope + " " + id + " " + verb);
     }
 
     // --- response builders ---

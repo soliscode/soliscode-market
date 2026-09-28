@@ -1,5 +1,7 @@
 package com.soliscode.market.admin;
 
+import java.util.Objects;
+
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -8,6 +10,7 @@ import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
+import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.transport.admin.AdminTimeoutException;
 import com.soliscode.market.transport.admin.AdminTransport;
 
@@ -110,8 +113,11 @@ public class AdminCommandRouter {
     private AdminResponse routeKillSwitch(final AdminCommand command) {
         // Step 1: BLOCK_TARGET to session layer
         long blockCorrelationId = correlationIdGenerator.next();
+        // T-0193: carry the scope so the session layer blocks the firm / account, not session 0.
+        KillSwitchScope scope = Objects.requireNonNull(KillSwitchScope.ofKillSwitch(command.commandType()));
         SimpleAdminCommand blockCommand = new SimpleAdminCommand()
             .withCommandType(AdminCommandType.BLOCK_TARGET.wireValue())
+            .withParameter(scope.wireValue())
             .withSessionId(command.sessionId())
             .withFirmId(command.firmId())
             .withAccountId(command.accountId())

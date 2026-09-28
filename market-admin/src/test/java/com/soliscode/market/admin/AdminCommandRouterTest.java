@@ -9,6 +9,7 @@ import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
+import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.transport.admin.AdminTimeoutException;
 import com.soliscode.market.transport.admin.AdminTransport;
 
@@ -84,6 +85,30 @@ class AdminCommandRouterTest {
         assertThat(sequencerTransport.lastCommand).isNotNull();
         assertThat(java.util.Objects.requireNonNull(sequencerTransport.lastCommand).commandType())
             .isEqualTo(AdminCommandType.KILL_SWITCH_SESSION.wireValue());
+    }
+
+    @Test
+    void should_blockExactlyTheKilledTarget_withItsScope() {
+        router.route(new SimpleAdminCommand()
+            .withCommandType(AdminCommandType.KILL_SWITCH_SESSION.wireValue())
+            .withSessionId(42).withCorrelationId(1L), "op");
+        AdminCommand block = java.util.Objects.requireNonNull(sessionTransport.lastCommand);
+        assertThat(block.parameter()).isEqualTo(KillSwitchScope.SESSION.wireValue());
+        assertThat(block.sessionId()).isEqualTo(42);
+
+        router.route(new SimpleAdminCommand()
+            .withCommandType(AdminCommandType.KILL_SWITCH_FIRM.wireValue())
+            .withFirmId(5).withCorrelationId(2L), "op");
+        block = java.util.Objects.requireNonNull(sessionTransport.lastCommand);
+        assertThat(block.parameter()).isEqualTo(KillSwitchScope.FIRM.wireValue());
+        assertThat(block.firmId()).isEqualTo(5);
+
+        router.route(new SimpleAdminCommand()
+            .withCommandType(AdminCommandType.KILL_SWITCH_ACCOUNT.wireValue())
+            .withAccountId(9).withCorrelationId(3L), "op");
+        block = java.util.Objects.requireNonNull(sessionTransport.lastCommand);
+        assertThat(block.parameter()).isEqualTo(KillSwitchScope.ACCOUNT.wireValue());
+        assertThat(block.accountId()).isEqualTo(9);
     }
 
     @Test

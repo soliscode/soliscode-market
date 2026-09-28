@@ -39,6 +39,16 @@ market:
           heartbeat-interval: 30
           cancel-on-disconnect: true
           allowed-instruments: "*"
+    # T-0193 — a second firm, so the admin kill-switch / participant REST
+    # test can show that acting on one participant leaves another untouched.
+    - name: "Admin Test Firm 2"
+      id: 2
+      sessions:
+        - target-comp-id: ARTIOACLIENT2
+          sender-comp-id: AMARKET
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
   sessions:
     acceptor-comp-id: AMARKET
     list:

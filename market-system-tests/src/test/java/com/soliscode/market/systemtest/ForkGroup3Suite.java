@@ -20,6 +20,7 @@ import org.junit.platform.suite.api.Suite;
         AdminApiSystemTest.class,
         AdminHaltResumeSystemTest.class,
         AdminInstrumentRestSystemTest.class,
+        AdminKillSwitchRestTargetSystemTest.class,
         AdminMembershipRestSystemTest.class,
         AdminRestAuthSystemTest.class,
         AonRestingSystemTest.class,

@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.soliscode.market.admin.response.AdminResponseConverter;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
+import com.soliscode.market.api.KillSwitchScope;
 
 /// Spring @RestController implementing all /admin/** REST endpoints.
 ///
@@ -29,6 +30,7 @@ public class AdminRestController {
     private final AdminInstrumentResolver instrumentResolver;
     private final AdminResponseConverter converter;
     private final AdminCorrelationIdGenerator correlationIdGenerator;
+    private final AdminSessionResolver sessionResolver;
 
     /// Creates the REST controller with all required collaborators.
     ///
@@ -36,15 +38,18 @@ public class AdminRestController {
     /// @param instrumentResolverArg resolves instrument symbols to IDs
     /// @param converterArg converts responses to Spring ResponseEntity
     /// @param correlationIdGeneratorArg generates correlation IDs
+    /// @param sessionResolverArg resolves a participant CompID to its live session id (T-0193)
     public AdminRestController(
             final AdminCommandRouter routerArg,
             final AdminInstrumentResolver instrumentResolverArg,
             final AdminResponseConverter converterArg,
-            final AdminCorrelationIdGenerator correlationIdGeneratorArg) {
+            final AdminCorrelationIdGenerator correlationIdGeneratorArg,
+            final AdminSessionResolver sessionResolverArg) {
         this.router = routerArg;
         this.instrumentResolver = instrumentResolverArg;
         this.converter = converterArg;
         this.correlationIdGenerator = correlationIdGeneratorArg;
+        this.sessionResolver = sessionResolverArg;
     }
 
     // --- Instrument state-changing endpoints ---
@@ -111,12 +116,8 @@ public class AdminRestController {
     /// @return response indicating success or failure
     @PostMapping("/kill-switch/session/{compId}")
     public ResponseEntity<?> killSwitchSession(final @PathVariable String compId) {
-        long correlationId = correlationIdGenerator.next();
-        SimpleAdminCommand command = new SimpleAdminCommand()
-            .withCommandType(AdminCommandType.KILL_SWITCH_SESSION.wireValue())
-            .withCorrelationId(correlationId);
-        AdminResponse response = router.route(command, "rest@kill-switch");
-        return converter.toResponseEntity(response, "kill-switch-session", null);
+        return routeSessionCommand(compId, AdminCommandType.KILL_SWITCH_SESSION, "kill-switch-session",
+                "rest@kill-switch");
     }
 
     /// Activates the kill switch for the given firm.
@@ -155,7 +156,13 @@ public class AdminRestController {
     /// @return response indicating success or failure
     @PostMapping("/kill-switch/session/{compId}/unblock")
     public ResponseEntity<?> unblockSession(final @PathVariable String compId) {
-        return routeUnblockCommand("unblock-session");
+        long correlationId = correlationIdGenerator.next();
+        int sessionId = sessionResolver.sessionIdForCompId(compId);
+        if (sessionId < 0) {
+            return sessionNotFound(correlationId, compId, "unblock-session");
+        }
+        return routeUnblockCommand(correlationId, KillSwitchScope.SESSION,
+                new SimpleAdminCommand().withSessionId(sessionId), "unblock-session");
     }
 
     /// Unblocks a previously killed firm.
@@ -164,7 +171,8 @@ public class AdminRestController {
     /// @return response indicating success or failure
     @PostMapping("/kill-switch/firm/{firmId}/unblock")
     public ResponseEntity<?> unblockFirm(final @PathVariable int firmId) {
-        return routeUnblockCommand("unblock-firm");
+        return routeUnblockCommand(correlationIdGenerator.next(), KillSwitchScope.FIRM,
+                new SimpleAdminCommand().withFirmId(firmId), "unblock-firm");
     }
 
     /// Unblocks a previously killed account.
@@ -173,7 +181,8 @@ public class AdminRestController {
     /// @return response indicating success or failure
     @PostMapping("/kill-switch/account/{accountId}/unblock")
     public ResponseEntity<?> unblockAccount(final @PathVariable int accountId) {
-        return routeUnblockCommand("unblock-account");
+        return routeUnblockCommand(correlationIdGenerator.next(), KillSwitchScope.ACCOUNT,
+                new SimpleAdminCommand().withAccountId(accountId), "unblock-account");
     }
 
     /// Queries the list of currently blocked targets.
@@ -196,11 +205,8 @@ public class AdminRestController {
     /// @return response indicating success or failure
     @PostMapping("/participants/{compId}/suspend")
     public ResponseEntity<?> suspendParticipant(final @PathVariable String compId) {
-        long correlationId = correlationIdGenerator.next();
-        SimpleAdminCommand command = new SimpleAdminCommand(
-            AdminCommandType.SUSPEND_PARTICIPANT.wireValue(), -1, correlationId);
-        AdminResponse response = router.route(command, "rest@participant");
-        return converter.toResponseEntity(response, "suspend-participant", null);
+        return routeSessionCommand(compId, AdminCommandType.SUSPEND_PARTICIPANT, "suspend-participant",
+                "rest@participant");
     }
 
     /// Unsuspends the given participant.
@@ -209,11 +215,8 @@ public class AdminRestController {
     /// @return response indicating success or failure
     @PostMapping("/participants/{compId}/unsuspend")
     public ResponseEntity<?> unsuspendParticipant(final @PathVariable String compId) {
-        long correlationId = correlationIdGenerator.next();
-        SimpleAdminCommand command = new SimpleAdminCommand(
-            AdminCommandType.UNSUSPEND_PARTICIPANT.wireValue(), -1, correlationId);
-        AdminResponse response = router.route(command, "rest@participant");
-        return converter.toResponseEntity(response, "unsuspend-participant", null);
+        return routeSessionCommand(compId, AdminCommandType.UNSUSPEND_PARTICIPANT, "unsuspend-participant",
+                "rest@participant");
     }
 
     // --- Read-only query endpoints ---
@@ -260,17 +263,19 @@ public class AdminRestController {
         return converter.toResponseEntity(response, "query-all-sessions", null);
     }
 
-    /// Queries detailed state for the given session.
+    /// Queries detailed state (open orders, rate-limit utilisation, OTR) for the participant's
+    /// live session.
     ///
-    /// @param compId the session CompID
-    /// @return response containing session detail
+    /// T-0193: kept rather than retired. It is not shadowed by the typed membership route
+    /// `GET /admin/sessions/{senderCompId}/{targetCompId}` (a different number of path segments),
+    /// and it reports live runtime state that the typed configuration view does not.
+    ///
+    /// @param compId the participant CompID
+    /// @return response containing session detail, or 404 if no session is bound for `compId`
     @GetMapping("/sessions/{compId}")
     public ResponseEntity<?> querySessionDetail(final @PathVariable String compId) {
-        long correlationId = correlationIdGenerator.next();
-        SimpleAdminCommand command = new SimpleAdminCommand(
-            AdminCommandType.QUERY_SESSION_DETAIL.wireValue(), -1, correlationId);
-        AdminResponse response = router.route(command, "rest@query");
-        return converter.toResponseEntity(response, "query-session-detail", null);
+        return routeSessionCommand(compId, AdminCommandType.QUERY_SESSION_DETAIL, "query-session-detail",
+                "rest@query");
     }
 
     /// Queries the state of the given participant.
@@ -279,11 +284,8 @@ public class AdminRestController {
     /// @return response containing participant state
     @GetMapping("/participants/{compId}")
     public ResponseEntity<?> queryParticipant(final @PathVariable String compId) {
-        long correlationId = correlationIdGenerator.next();
-        SimpleAdminCommand command = new SimpleAdminCommand(
-            AdminCommandType.QUERY_PARTICIPANT.wireValue(), -1, correlationId);
-        AdminResponse response = router.route(command, "rest@query");
-        return converter.toResponseEntity(response, "query-participant", null);
+        return routeSessionCommand(compId, AdminCommandType.QUERY_PARTICIPANT, "query-participant",
+                "rest@query");
     }
 
     /// Queries aggregate system health across all target processes.
@@ -338,11 +340,40 @@ public class AdminRestController {
         return converter.toResponseEntity(response, commandName, symbol);
     }
 
-    private ResponseEntity<?> routeUnblockCommand(final String commandName) {
+    /// T-0193: routes a command targeting one participant's live session, resolving the CompID in the
+    /// path to the session id the session layer keys by.
+    private ResponseEntity<?> routeSessionCommand(final String compId, final AdminCommandType commandType,
+            final String commandName, final String operatorId) {
         long correlationId = correlationIdGenerator.next();
-        SimpleAdminCommand command = new SimpleAdminCommand(
-            AdminCommandType.UNBLOCK_TARGET.wireValue(), -1, correlationId);
+        int sessionId = sessionResolver.sessionIdForCompId(compId);
+        if (sessionId < 0) {
+            return sessionNotFound(correlationId, compId, commandName);
+        }
+        SimpleAdminCommand command = new SimpleAdminCommand()
+            .withCommandType(commandType.wireValue())
+            .withInstrumentId(-1)
+            .withSessionId(sessionId)
+            .withCorrelationId(correlationId);
+        AdminResponse response = router.route(command, operatorId);
+        return converter.toResponseEntity(response, commandName, null);
+    }
+
+    /// T-0193: `UNBLOCK_TARGET` carries its scope in `parameter` and the id in the scope's field.
+    private ResponseEntity<?> routeUnblockCommand(final long correlationId, final KillSwitchScope scope,
+            final SimpleAdminCommand target, final String commandName) {
+        SimpleAdminCommand command = target
+            .withCommandType(AdminCommandType.UNBLOCK_TARGET.wireValue())
+            .withInstrumentId(-1)
+            .withParameter(scope.wireValue())
+            .withCorrelationId(correlationId);
         AdminResponse response = router.route(command, "rest@unblock");
         return converter.toResponseEntity(response, commandName, null);
+    }
+
+    private ResponseEntity<?> sessionNotFound(final long correlationId, final String compId,
+            final String commandName) {
+        return converter.toResponseEntity(
+            SimpleAdminResponse.notFound(correlationId, "No live session for CompID " + compId),
+            commandName, null);
     }
 }

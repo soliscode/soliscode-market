@@ -13,6 +13,7 @@ import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
 import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.refdata.InMemoryMembershipService;
 
@@ -68,18 +69,44 @@ class AdminCommandHandlerTest {
     }
 
     @Test
-    void handle_blockTarget_blocksSession() {
-        AdminResponse resp = handler.handle(command(AdminCommandType.BLOCK_TARGET.wireValue(), 9, 0, 0, 4L));
+    void handle_blockTarget_blocksExactlyTheScopedTarget() {
+        AdminResponse resp = handler.handle(scoped(AdminCommandType.BLOCK_TARGET, KillSwitchScope.SESSION, 9, 0, 0));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
         assertThat(killSwitchRegistry.isSessionBlocked(9)).isTrue();
+
+        handler.handle(scoped(AdminCommandType.BLOCK_TARGET, KillSwitchScope.FIRM, 0, 5, 0));
+        handler.handle(scoped(AdminCommandType.BLOCK_TARGET, KillSwitchScope.ACCOUNT, 0, 0, 6));
+        assertThat(killSwitchRegistry.isFirmBlocked(5)).isTrue();
+        assertThat(killSwitchRegistry.isAccountBlocked(6)).isTrue();
+        // T-0193 regression: a firm / account block must not block session 0.
+        assertThat(killSwitchRegistry.isSessionBlocked(0)).isFalse();
     }
 
     @Test
-    void handle_unblockTarget_unblocksSession() {
+    void handle_unblockTarget_unblocksExactlyTheScopedTarget() {
         killSwitchRegistry.blockSession(11);
-        AdminResponse resp = handler.handle(command(AdminCommandType.UNBLOCK_TARGET.wireValue(), 11, 0, 0, 5L));
+        killSwitchRegistry.blockSession(12);
+        killSwitchRegistry.blockFirm(5);
+        killSwitchRegistry.blockFirm(8);
+        killSwitchRegistry.blockAccount(6);
+
+        AdminResponse resp = handler.handle(scoped(AdminCommandType.UNBLOCK_TARGET, KillSwitchScope.SESSION, 11, 0, 0));
         assertThat(resp.status()).isEqualTo(AdminResponseStatus.OK.wireValue());
+        handler.handle(scoped(AdminCommandType.UNBLOCK_TARGET, KillSwitchScope.FIRM, 0, 5, 0));
+        handler.handle(scoped(AdminCommandType.UNBLOCK_TARGET, KillSwitchScope.ACCOUNT, 0, 0, 6));
+
         assertThat(killSwitchRegistry.isSessionBlocked(11)).isFalse();
+        assertThat(killSwitchRegistry.isFirmBlocked(5)).isFalse();
+        assertThat(killSwitchRegistry.isAccountBlocked(6)).isFalse();
+        assertThat(killSwitchRegistry.isSessionBlocked(12)).isTrue();
+        assertThat(killSwitchRegistry.isFirmBlocked(8)).isTrue();
+    }
+
+    @Test
+    void handle_blockOrUnblock_withoutScope_isRejected() {
+        AdminResponse resp = handler.handle(command(AdminCommandType.BLOCK_TARGET.wireValue(), 9, 0, 0, 4L));
+        assertThat(resp.status()).isEqualTo(AdminResponseStatus.ERROR.wireValue());
+        assertThat(killSwitchRegistry.isSessionBlocked(9)).isFalse();
     }
 
     @Test
@@ -100,13 +127,23 @@ class AdminCommandHandlerTest {
 
     private static AdminCommand command(final int type, final int sessionId, final int firmId, final int accountId,
                                         final long correlationId) {
+        return command(type, sessionId, firmId, accountId, correlationId, 0L);
+    }
+
+    private static AdminCommand scoped(final AdminCommandType type, final KillSwitchScope scope, final int sessionId,
+                                       final int firmId, final int accountId) {
+        return command(type.wireValue(), sessionId, firmId, accountId, 1L, scope.wireValue());
+    }
+
+    private static AdminCommand command(final int type, final int sessionId, final int firmId, final int accountId,
+                                        final long correlationId, final long parameter) {
         return new AdminCommand() {
             @Override public int commandType()     { return type; }
             @Override public int sessionId()       { return sessionId; }
             @Override public int instrumentId()    { return -1; }
             @Override public int firmId()          { return firmId; }
             @Override public int accountId()       { return accountId; }
-            @Override public long parameter()      { return 0L; }
+            @Override public long parameter()      { return parameter; }
             @Override public long correlationId()  { return correlationId; }
         };
     }

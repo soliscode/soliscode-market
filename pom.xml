@@ -518,6 +518,15 @@
                     <version>${maven.compiler.plugin.version}</version>
                     <configuration>
                         <release>25</release>
+                        <!--
+                            T-0193: keep method parameter names in the class files. Spring
+                            Framework 7 no longer falls back to debug info to name an unnamed
+                            @PathVariable / @RequestParam, so without this every such handler
+                            argument fails at runtime with "Name for argument ... not specified"
+                            (a regression from the Boot 4 upgrade, T-0184). Spring Boot's own
+                            parent POM sets this; we don't inherit from it.
+                        -->
+                        <parameters>true</parameters>
                     </configuration>
                 </plugin>
                 <!--
