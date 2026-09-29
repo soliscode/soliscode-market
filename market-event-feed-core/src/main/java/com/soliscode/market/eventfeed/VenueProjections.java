@@ -9,6 +9,8 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.api.Codec;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.eventfeed.market.BookProjection;
+import com.soliscode.market.eventfeed.market.TradeStatsProjection;
 import com.soliscode.market.eventfeed.reference.AdminSnapshotSource;
 import com.soliscode.market.eventfeed.reference.ReferenceDataProjection;
 import com.soliscode.market.eventfeed.source.CommandLogRecord;
@@ -23,8 +25,7 @@ import com.soliscode.market.transport.codec.sbe.SbeCodec;
 /// runtime from the same set, so their rows match.
 ///
 /// [#standard] is the production set. It grows as the projection tasks land:
-/// #189 reference data and #190 instrument status and kill switch (landed), #191
-/// book and trade stats.
+/// #189 reference data, #190 instrument status and kill switch, #191 book and trade stats.
 ///
 /// @param commandLog projections over the command log
 /// @param eventLog projections over the event log
@@ -35,6 +36,13 @@ public record VenueProjections(
         List<Projection<? super MatchingEvent>> eventLog,
         List<Projection<? super BookChangedLogRecord>> bookChanged,
         List<Projection<? super AdminBroadcastFrame.Decoded>> adminBroadcast) {
+
+    /// `book` levels per side (ADR-037 open question 3).
+    public static final int BOOK_DEPTH = 10;
+    /// Conflation interval of `book` and `trade-stats` (ADR-037 open question 2: ~1 s freshness).
+    public static final long CONFLATION_INTERVAL_MILLIS = 250L;
+    /// Recent fills `trade-stats` keeps for busts and corrections.
+    public static final int TRADE_FILL_HISTORY = 1 << 18;
 
     /// Copies each list defensively.
     ///
@@ -70,11 +78,16 @@ public record VenueProjections(
     public static VenueProjections standard(final @Nullable AdminSnapshotSource adminSnapshots,
             final Codec<MatchingCommand, MatchingEvent> commandCodec, final LongSupplier clock) {
         KillSwitchProjection killSwitch = new KillSwitchProjection(commandCodec, clock);
+        TradeStatsProjection tradeStats = new TradeStatsProjection(commandCodec, CONFLATION_INTERVAL_MILLIS,
+                TRADE_FILL_HISTORY, clock);
         return builder()
                 .adminBroadcast(new ReferenceDataProjection(adminSnapshots, clock))
                 .eventLog(new InstrumentStatusProjection(clock))
                 .commandLog(killSwitch.commandLog())
                 .eventLog(killSwitch.eventLog())
+                .bookChanged(new BookProjection(BOOK_DEPTH, CONFLATION_INTERVAL_MILLIS, clock))
+                .commandLog(tradeStats.commandLog())
+                .eventLog(tradeStats.eventLog())
                 .build();
     }
 

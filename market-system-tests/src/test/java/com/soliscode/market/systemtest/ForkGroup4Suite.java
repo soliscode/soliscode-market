@@ -35,6 +35,7 @@ import org.junit.platform.suite.api.Suite;
         SessionRecoverySystemTest.class,
         TopologyBCancelReplaceSystemTest.class,
         TopologyBMarketDataDepthSystemTest.class,
+        TopologyBMarketFeedSystemTest.class,
         TopologyBMultiProcessSystemTest.class,
         TopologyBReferenceDataFeedSystemTest.class,
         TopologyBSmokeTest.class,
