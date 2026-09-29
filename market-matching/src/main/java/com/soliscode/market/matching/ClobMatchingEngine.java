@@ -79,7 +79,8 @@ public final class ClobMatchingEngine implements MatchingEngine {
 
     // Feature 022: fill ID counter — monotonically increasing per-engine fill identity.
     // currentFillId is valid across the two emitFillEvent calls that form one fill pair.
-    private long fillIdCounter = 0;
+    /// T-0209: venue-unique fill ids; shared by the registry's engines (see [FillIdAllocator]).
+    private FillIdAllocator fillIds = new FillIdAllocator();
     private long currentFillId = 0;
 
     // Feature 016: matching gate — false during auction collection and non-matching phases.
@@ -356,6 +357,14 @@ public final class ClobMatchingEngine implements MatchingEngine {
     ///
     /// @param px the last trade price (fixed-point x 10,000)
     public void setLastTradePx(final long px) { this.lastTradePx = px; }
+
+    /// T-0209: sets the allocator this engine takes fill ids from — the one shared by every
+    /// instrument of its registry. Defaults to a private allocator numbering 1, 2, 3, …
+    ///
+    /// @param allocator the allocator
+    public void setFillIdAllocator(final FillIdAllocator allocator) {
+        this.fillIds = allocator;
+    }
 
     /// Returns the total quantity available on the opposite side at prices
     /// that would match the given order, up to `maxQty`.
@@ -699,7 +708,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
                 long newRestingQty = restingQty - fillQty;
 
                 // Emit fill events
-                currentFillId = ++fillIdCounter;
+                currentFillId = fillIds.next();
                 final boolean commandIsBuy = command.side() == Side.BUY.wireValue();
                 if (fillPairListener != null) {
                     long buyOrderId  = commandIsBuy ? command.orderId() : resting.orderId();

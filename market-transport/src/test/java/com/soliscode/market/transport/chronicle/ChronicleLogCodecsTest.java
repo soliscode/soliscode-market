@@ -43,6 +43,34 @@ class ChronicleLogCodecsTest {
     }
 
     @Test
+    void eventLogCodec_readsTheTrailingFillId_withAndWithoutDecodingClOrdId() {
+        for (String clOrdId : new String[] {"ORD-1", ""}) {
+            MutableMatchingEvent skipped = new MutableMatchingEvent();
+            Bytes<?> first = eventLogEntry(5L, clOrdId);
+            first.writeLong(42L << 20 | 1L);
+            assertThat(EventLogRecordCodec.decode(first, skipped)).isTrue();
+            assertThat(skipped.fillId()).as("decode, clOrdId='%s'", clOrdId).isEqualTo(42L << 20 | 1L);
+            assertThat(first.readRemaining()).isZero();
+
+            MutableMatchingEvent full = new MutableMatchingEvent();
+            Bytes<?> second = eventLogEntry(5L, clOrdId);
+            second.writeLong(7L);
+            assertThat(EventLogRecordCodec.decodeWithClOrdId(second, full)).isTrue();
+            assertThat(full.clOrdId()).isEqualTo(clOrdId);
+            assertThat(full.fillId()).isEqualTo(7L);
+        }
+    }
+
+    @Test
+    void eventLogCodec_entryWrittenBeforeT0209_decodesWithFillIdZero() {
+        MutableMatchingEvent event = new MutableMatchingEvent().fillId(99L);
+
+        assertThat(EventLogRecordCodec.decode(eventLogEntry(5L, "ORD-1"), event)).isTrue();
+        assertThat(event.orderId()).isEqualTo(5L);
+        assertThat(event.fillId()).isZero();
+    }
+
+    @Test
     void chronicleEventLogTailer_readsEntriesAndTracksPosition() {
         Path dir = tmp.resolve("events");
         long index;
@@ -100,6 +128,7 @@ class ChronicleLogCodecsTest {
                 .isInstanceOf(IllegalStateException.class);
     }
 
+    /// An entry in the pre-T-0209 layout (no trailing fill id).
     private static Bytes<?> eventLogEntry(final long orderId, final String clOrdId) {
         Bytes<?> bytes = Bytes.allocateElasticOnHeap();
         bytes.writeInt(1).writeLong(orderId).writeInt(2)

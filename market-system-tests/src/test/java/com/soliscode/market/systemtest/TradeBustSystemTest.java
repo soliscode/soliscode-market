@@ -161,9 +161,68 @@ class TradeBustSystemTest extends TopologyASystemTest {
                 .isEqualTo(99.0);
     }
 
+    /// T-0209: fill ids are unique across instruments. Before T-0209 each instrument's engine
+    /// numbered its fills from 1, so the first AAPL fill and the first MSFT fill shared an id and
+    /// busting one could reach the other. Busting the MSFT fill must bust only the MSFT orders,
+    /// and the AAPL fill must still be bustable afterwards.
+    @Test
+    void bustOnTheSecondInstrument_leavesTheFirstInstrumentsFillIntact() {
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
+        String[] aapl = cross(client2, "AAPL");
+        String[] msft = cross(client2, "MSFT");
+        String aaplFill = aapl[2];
+        String msftFill = msft[2];
+        assertThat(msftFill).as("fill ids of different instruments").isNotEqualTo(aaplFill);
+
+        bust(Long.parseLong(msftFill), 3L);
+        assertThat(stringField(artioOrderEntryClient.awaitExecReportWithType(msft[0], 'H', TIMEOUT),
+                FixTags.EXEC_REF_ID)).isEqualTo(msftFill);
+        client2.awaitExecReportWithType(msft[1], 'H', TIMEOUT);
+
+        bust(Long.parseLong(aaplFill), 4L);
+        assertThat(stringField(artioOrderEntryClient.awaitExecReportWithType(aapl[0], 'H', TIMEOUT),
+                FixTags.EXEC_REF_ID)).isEqualTo(aaplFill);
+        client2.awaitExecReportWithType(aapl[1], 'H', TIMEOUT);
+        assertThat(artioOrderEntryClient.capturedMessages()).as("each order busted exactly once")
+                .filteredOn(m -> "8".equals(m.msgType()) && m.isSetField(FixTags.EXEC_TYPE)
+                        && m.getChar(FixTags.EXEC_TYPE) == 'H'
+                        && java.util.Set.of(aapl[0], msft[0]).contains(stringField(m, FixTags.CL_ORD_ID)))
+                .extracting(m -> stringField(m, FixTags.EXEC_REF_ID))
+                .containsExactlyInAnyOrder(msftFill, aaplFill);
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    /// Crosses 10@100 on `symbol`: ARTIOCLIENT1 buys, `seller` sells.
+    ///
+    /// @return the buy ClOrdID, the sell ClOrdID and the fill's TradeReportID
+    private String[] cross(final ArtioFixTestClient seller, final String symbol) {
+        String buyId = uniqueId();
+        String sellId = uniqueId();
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(buyId).symbol(symbol).side('1').orderType('2')
+                .quantity("10").price("100").build(), buyId);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        seller.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(sellId).symbol(symbol).side('2').orderType('2')
+                .quantity("10").price("100").build(), sellId);
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        seller.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        String tradeReportId = stringField(buyFill, FixTags.TRADE_REPORT_ID);
+        assertThat(tradeReportId).as("%s fill must carry a TradeReportID", symbol).isNotEmpty();
+        return new String[] {buyId, sellId, tradeReportId};
+    }
+
+    private void bust(final long fillId, final long correlationId) {
+        adminCommandRouter.route(
+                new SimpleAdminCommand()
+                        .withCommandType(AdminCommandType.BUST_TRADE.wireValue())
+                        .withFillId(fillId)
+                        .withCorrelationId(correlationId),
+                "test-operator");
+    }
 
     private static String uniqueId() {
         return UUID.randomUUID().toString().substring(0, 8);

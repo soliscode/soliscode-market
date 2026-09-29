@@ -46,6 +46,8 @@ public final class MatchingInstruments {
     private @Nullable Consumer<InstrumentProcessor> initializer;
     private boolean recoveryMode;
     private boolean started;
+    /// T-0209: one fill-id allocator for every instrument (all on the matching thread).
+    private final FillIdAllocator fillIds = new FillIdAllocator();
     private volatile long lastSequence;
 
     /// Creates an empty registry.
@@ -161,6 +163,7 @@ public final class MatchingInstruments {
         if (seqNo > lastSequence) {
             lastSequence = seqNo;
         }
+        fillIds.beginCommand(seqNo); // T-0209: this command's fills are numbered under its seqNo
         int commandType = command.commandType();
         int instrumentId = command.instrumentId();
         if (isFanOut(commandType)
@@ -235,6 +238,7 @@ public final class MatchingInstruments {
             throw new IllegalStateException("Duplicate processor for instrument " + instrumentId);
         }
         processor.setRecoveryMode(recoveryMode);
+        processor.setFillIdAllocator(fillIds);
         Consumer<InstrumentProcessor> hook = initializer;
         if (hook != null) {
             hook.accept(processor);

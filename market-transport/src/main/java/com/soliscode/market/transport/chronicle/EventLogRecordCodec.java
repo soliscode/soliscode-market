@@ -23,7 +23,8 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 /// | eventSeqNo | long |
 /// | receiptTimestampNs | long |
 /// | executionTimestampNs | long |
-/// | clOrdId | UTF-8 string |
+/// | clOrdId | UTF-8 string (stop-bit length + bytes) |
+/// | fillId | long — T-0209; absent in entries written before it (read as 0) |
 ///
 /// The venue-state events (T-0190) reuse the envelope:
 ///
@@ -45,13 +46,51 @@ public final class EventLogRecordCodec {
     private EventLogRecordCodec() {
     }
 
-    /// Decodes the fixed-width fields of one entry into `into`, leaving
-    /// `clOrdId` unread. Does not allocate.
+    /// Decodes one entry into `into`, skipping (not decoding) `clOrdId`. Does not allocate.
     ///
     /// @param bytes the entry bytes, positioned at the start of the entry
     /// @param into the reusable event to populate (reset first)
     /// @return `false` if the entry is empty, `true` once decoded
     public static boolean decode(final Bytes<?> bytes, final MutableMatchingEvent into) {
+        if (!decodeFixed(bytes, into)) {
+            return false;
+        }
+        if (bytes.readRemaining() > 0) {
+            long clOrdIdLength = bytes.readStopBit();
+            if (clOrdIdLength > 0) {
+                bytes.readSkip(clOrdIdLength);
+            }
+        }
+        readFillId(bytes, into);
+        return true;
+    }
+
+    /// Decodes an entry including the trailing `clOrdId`. Allocates the
+    /// `clOrdId` string; use [#decode] on allocation-sensitive paths.
+    ///
+    /// @param bytes the entry bytes, positioned at the start of the entry
+    /// @param into the reusable event to populate (reset first)
+    /// @return `false` if the entry is empty, `true` once decoded
+    public static boolean decodeWithClOrdId(final Bytes<?> bytes, final MutableMatchingEvent into) {
+        if (!decodeFixed(bytes, into)) {
+            return false;
+        }
+        if (bytes.readRemaining() > 0) {
+            String clOrdId = bytes.readUtf8();
+            into.clOrdId(clOrdId == null ? "" : clOrdId);
+        }
+        readFillId(bytes, into);
+        return true;
+    }
+
+    /// T-0209: the trailing fill id, when the entry has one.
+    private static void readFillId(final Bytes<?> bytes, final MutableMatchingEvent into) {
+        if (bytes.readRemaining() >= Long.BYTES) {
+            into.fillId(bytes.readLong());
+        }
+    }
+
+    private static boolean decodeFixed(final Bytes<?> bytes, final MutableMatchingEvent into) {
         if (bytes.readRemaining() == 0) {
             return false;
         }
@@ -66,23 +105,6 @@ public final class EventLogRecordCodec {
         into.eventSeqNo(bytes.readLong());
         into.receiptTimestampNs(bytes.readLong());
         into.executionTimestampNs(bytes.readLong());
-        return true;
-    }
-
-    /// Decodes an entry including the trailing `clOrdId`. Allocates the
-    /// `clOrdId` string; use [#decode] on allocation-sensitive paths.
-    ///
-    /// @param bytes the entry bytes, positioned at the start of the entry
-    /// @param into the reusable event to populate (reset first)
-    /// @return `false` if the entry is empty, `true` once decoded
-    public static boolean decodeWithClOrdId(final Bytes<?> bytes, final MutableMatchingEvent into) {
-        if (!decode(bytes, into)) {
-            return false;
-        }
-        if (bytes.readRemaining() > 0) {
-            String clOrdId = bytes.readUtf8();
-            into.clOrdId(clOrdId == null ? "" : clOrdId);
-        }
         return true;
     }
 }

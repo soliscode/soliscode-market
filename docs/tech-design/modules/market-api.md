@@ -807,6 +807,11 @@ broadcast) only when a `PHASE_CHANGE` changes the state or sub-phase, so the ann
 re-broadcast unchanged states. `KILL_SWITCH_ACK` is emitted once per `KILL_SWITCH_*` / `KILL_SWITCH_RELEASE` command,
 after it has been applied on every instrument.
 
+**Fill identity (T-0209).** `MatchingEvent.fillId()` is venue-unique and restart-stable:
+`(commandSeqNo << 20) | n` (see Feature 022 tech design §3.3). It is carried on every transport (SBE
+`MatchingEvent` field 12, text codec `fillId`) and as the trailing `long` of each event-log entry,
+for fills, busts (ExecType 7) and corrections (ExecType 8); 0 for other events and for auction fills.
+
 **Admin transition token.** An admin `STATE_TRANSITION` carries a token in `stopPrice`, echoed in
 `leavesQuantity` of the `PHASE_CHANGE`s it emits. The admin handler writes the target state to the
 session cache so the next order is gated at once, but a still-queued older `PHASE_CHANGE` would then

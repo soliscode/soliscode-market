@@ -103,6 +103,21 @@ The `MatchingEvent` fields carry the following semantics for bust/correction eve
 
 ### 3.3 fillId Transport in MatchingEvent
 
+> **Superseded by T-0209 (2026-09-29).** `MatchingEvent` now carries `fillId` in its own field: SBE
+> `MatchingEvent` (templateId=2) field 12 at offset 136 (`sinceVersion=3`, blockLength 144), the text
+> codec key `fillId`, and a trailing `long` in each event-log entry (entries written before T-0209
+> decode as 0). The implementation never repurposed `eventSeqNo`; the paragraph below is the
+> original design.
+>
+> **Fill-id layout (T-0209).** `fillId = (commandSeqNo << 20) | n`, where `commandSeqNo` is the
+> sequence number of the command that produced the fill and `n` counts that command's fills from 1
+> (`FillIdAllocator`, one per `MatchingInstruments` registry). Ids are unique across instruments —
+> each engine used to number its fills from 1, so fills of different instruments collided in
+> `AdminCommandProcessor.fillIndex` after #202 — and stable across restarts, because replaying the
+> command log regenerates them. The sign bit stays clear, so a correction's id
+> (`fillId ^ Long.MIN_VALUE`) never collides with a fill. `TradeReportID (571)` and `ExecRefID (19)`
+> carry these ids.
+
 `MatchingEvent` has an existing `eventSeqNo` field (8 bytes, offset 44). Bust and correction events are not written to the event log (they are admin-path, not hot-path events in Topology A; in Topology B/C they are written to the event log like any other event). The matching layer sets `eventSeqNo` to the `fillId` on `BustCancel` and `BustCorrect` events so the session layer can look up the fill record without an additional field. The session layer reads `eventSeqNo` as `fillId` when `execType` is 7 or 8.
 
 ---

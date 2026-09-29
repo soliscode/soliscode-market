@@ -82,6 +82,7 @@ public class TextCodec implements Codec<MatchingCommand, MatchingEvent> {
                 case "leavesQuantity"       -> mutableEvent.leavesQuantity(Long.parseLong(val));
                 case "cumulativeQuantity"   -> mutableEvent.cumulativeQuantity(Long.parseLong(val));
                 case "eventSeqNo"           -> mutableEvent.eventSeqNo(Long.parseLong(val));
+                case "fillId"               -> mutableEvent.fillId(Long.parseLong(val));
                 default -> { /* ignore unknown keys */ }
             }
         }
@@ -99,6 +100,7 @@ public class TextCodec implements Codec<MatchingCommand, MatchingEvent> {
         sb.append("|leavesQuantity=").append(event.leavesQuantity());
         sb.append("|cumulativeQuantity=").append(event.cumulativeQuantity());
         sb.append("|eventSeqNo=").append(event.eventSeqNo());
+        sb.append("|fillId=").append(event.fillId());
         byte[] bytes = sb.toString().getBytes(StandardCharsets.UTF_8);
         buffer.position(offset);
         buffer.put(bytes);

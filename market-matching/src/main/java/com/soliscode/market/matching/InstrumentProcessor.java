@@ -458,6 +458,13 @@ public final class InstrumentProcessor implements Runnable {
         return stateStore;
     }
 
+    /// T-0209: sets the fill-id allocator shared by the registry's instruments.
+    ///
+    /// @param allocator the allocator
+    void setFillIdAllocator(final FillIdAllocator allocator) {
+        matchingEngine.setFillIdAllocator(allocator);
+    }
+
     /// T-0202: applies a pending lease promotion. Called by the owning `MatchingShard` loop, which
     /// replaces this processor's own `run()` loop in production.
     void pollPromotion() {

@@ -43,7 +43,8 @@ class VenueSourcesContractTest {
             writer.append(new MutableMatchingEvent()
                     .eventType(EventType.EXEC_REPORT.wireValue()).orderId(42L).execType(2)
                     .fillPrice(10_050L).fillQuantity(300L).leavesQuantity(700L).cumulativeQuantity(300L)
-                    .eventSeqNo(9L).receiptTimestampNs(111L).executionTimestampNs(222L).clOrdId("C1"));
+                    .eventSeqNo(9L).receiptTimestampNs(111L).executionTimestampNs(222L).clOrdId("C1")
+                    .fillId(5L << 20 | 1L));
             writer.append(new MutableMatchingEvent()
                     .eventType(EventType.PHASE_CHANGE.wireValue()).orderId(7L).execType(3)
                     .fillPrice(1L).fillQuantity(5_000L).clOrdId(""));
@@ -56,13 +57,13 @@ class VenueSourcesContractTest {
             while (source.poll((e, i) -> seen.add(e.eventType() + ":" + e.orderId() + ":" + e.execType() + ":"
                     + e.fillPrice() + ":" + e.fillQuantity() + ":" + e.leavesQuantity() + ":"
                     + e.cumulativeQuantity() + ":" + e.eventSeqNo() + ":" + e.receiptTimestampNs() + ":"
-                    + e.executionTimestampNs()))) {
+                    + e.executionTimestampNs() + ":" + e.fillId()))) {
                 // drain
             }
         }
         assertThat(seen).containsExactly(
-                EventType.EXEC_REPORT.wireValue() + ":42:2:10050:300:700:300:9:111:222",
-                EventType.PHASE_CHANGE.wireValue() + ":7:3:1:5000:0:0:0:0:0");
+                EventType.EXEC_REPORT.wireValue() + ":42:2:10050:300:700:300:9:111:222:" + (5L << 20 | 1L),
+                EventType.PHASE_CHANGE.wireValue() + ":7:3:1:5000:0:0:0:0:0:0");
     }
 
     @Test

@@ -17,6 +17,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.soliscode.market.api.AdminCommand;
+import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventType;
@@ -213,7 +215,89 @@ class VenueEventEmissionTest {
                 .containsExactly((long) AAPL, (long) MSFT);
     }
 
+    @Test
+    void fillsOfDifferentInstruments_getDistinctIds_carriedInTheEventLog() {
+        dispatch(buy(101, AAPL, PRICE));
+        long aaplTrade = dispatch(sell(102, AAPL, PRICE));
+        dispatch(buy(103, MSFT, PRICE));
+        long msftTrade = dispatch(sell(104, MSFT, PRICE));
+
+        List<MatchingEvent> fills = fills();
+        assertThat(fills).extracting(MatchingEvent::orderId, MatchingEvent::fillId).containsExactlyInAnyOrder(
+                tuple(101L, fillId(aaplTrade)), tuple(102L, fillId(aaplTrade)),
+                tuple(103L, fillId(msftTrade)), tuple(104L, fillId(msftTrade)));
+        assertThat(fillId(aaplTrade)).isNotEqualTo(fillId(msftTrade));
+    }
+
+    @Test
+    void bustingAFillOfOneInstrument_leavesAnotherInstrumentsFill_evenWithEqualPerInstrumentCounts() {
+        AdminCommandProcessor admin = new AdminCommandProcessor(instruments, new FillEntryPool(16), 64, null);
+        instruments.setInitializer(processor -> processor.setAdminCommandProcessor(admin));
+        dispatch(buy(101, AAPL, PRICE));
+        long aaplTrade = dispatch(sell(102, AAPL, PRICE));
+        dispatch(buy(103, MSFT, PRICE));
+        long msftTrade = dispatch(sell(104, MSFT, PRICE));
+        // Before T-0209 both instruments' first fill was fill 1, and the second overwrote the first.
+        assertThat(admin.fillIndex().keySet()).containsExactlyInAnyOrder(fillId(aaplTrade), fillId(msftTrade));
+
+        admin.onCommand(++seq, new BustCommand(AdminCommandType.BUST_TRADE.wireValue(), fillId(msftTrade)));
+
+        assertThat(admin.fillIndex().keySet()).containsExactly(fillId(aaplTrade));
+        assertThat(logged(EventType.EXEC_REPORT)).filteredOn(e -> e.execType() == ExecType.BUST_CANCEL.wireValue())
+                .extracting(MatchingEvent::orderId, MatchingEvent::fillId)
+                .containsExactlyInAnyOrder(tuple(103L, fillId(msftTrade)), tuple(104L, fillId(msftTrade)));
+    }
+
+    @Test
+    void replayingTheCommandLog_regeneratesTheSameFillIds_andNewCommandsContinuePastThem() {
+        AdminCommandProcessor admin = new AdminCommandProcessor(instruments, new FillEntryPool(16), 64, null);
+        instruments.setInitializer(processor -> processor.setAdminCommandProcessor(admin));
+        List<MatchingCommand> commands = List.of(buy(101, AAPL, PRICE), sell(102, AAPL, PRICE),
+                buy(103, MSFT, PRICE), sell(104, MSFT, PRICE));
+        commands.forEach(this::dispatch);
+        java.util.Set<Long> before = new java.util.TreeSet<>(admin.fillIndex().keySet());
+
+        // A restarted venue: fresh processors, the same commands replayed under the same seqNos.
+        MatchingInstruments restarted = new MatchingInstruments(this::processor);
+        AdminCommandProcessor restartedAdmin = new AdminCommandProcessor(restarted, new FillEntryPool(16), 64, null);
+        restarted.setInitializer(processor -> processor.setAdminCommandProcessor(restartedAdmin));
+        restarted.setRecoveryMode(true);
+        for (int i = 0; i < commands.size(); i++) {
+            restarted.dispatch(i + 1L, commands.get(i));
+        }
+        restarted.setRecoveryMode(false);
+        assertThat(restartedAdmin.fillIndex().keySet()).containsExactlyInAnyOrderElementsOf(before);
+
+        restarted.dispatch(5L, buy(105, AAPL, PRICE));
+        restarted.dispatch(6L, sell(106, AAPL, PRICE));
+        assertThat(restartedAdmin.fillIndex().keySet()).contains(fillId(6L))
+                .allSatisfy(id -> assertThat(id).isLessThanOrEqualTo(fillId(6L)));
+        assertThat(fillId(6L)).isGreaterThan(before.stream().max(Long::compare).orElseThrow());
+    }
+
     // ------------------------------------------------------------------
+
+    /// The fill id of the first fill of the command with sequence number `seqNo`.
+    private static long fillId(final long seqNo) {
+        return (seqNo << FillIdAllocator.FILL_BITS) | 1L;
+    }
+
+    private List<MatchingEvent> fills() {
+        return logged(EventType.EXEC_REPORT).stream()
+                .filter(e -> e.execType() == ExecType.FILL.wireValue()
+                        || e.execType() == ExecType.PARTIAL_FILL.wireValue())
+                .toList();
+    }
+
+    /// A bust / correct admin command for one fill.
+    private record BustCommand(int commandType, long fillId) implements AdminCommand {
+        @Override public int sessionId() { return 0; }
+        @Override public int instrumentId() { return 0; }
+        @Override public int firmId() { return 0; }
+        @Override public int accountId() { return 0; }
+        @Override public long parameter() { return 0L; }
+        @Override public long correlationId() { return 0L; }
+    }
 
     private long dispatch(final MatchingCommand command) {
         instruments.dispatch(++seq, command);

@@ -92,6 +92,7 @@ public class SbeCodec implements Codec<MatchingCommand, MatchingEvent> {
         eventEncoder.receiptTimestampNs(event.receiptTimestampNs());
         eventEncoder.executionTimestampNs(event.executionTimestampNs());
         encodeClOrdIdEvent(event.clOrdId(), eventEncoder);
+        eventEncoder.fillId(event.fillId()); // T-0209
         return eventEncoder.encodedLength();
     }
 

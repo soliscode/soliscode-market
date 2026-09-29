@@ -212,4 +212,11 @@ class SbeCodecMatchingEventTest {
         assertThat(decoded.fillPrice()).isEqualTo(0L);
         assertThat(decoded.eventSeqNo()).isEqualTo(0L);
     }
+
+    @Test
+    void fillId_roundTrips() {
+        codec.encodeEvent(partialFillEvent(777L).fillId(3L << 20 | 2L), buffer, 0);
+
+        assertThat(codec.decode(buffer, 0).fillId()).isEqualTo(3L << 20 | 2L);
+    }
 }

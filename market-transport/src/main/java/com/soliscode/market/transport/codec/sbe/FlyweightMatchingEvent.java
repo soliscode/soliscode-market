@@ -29,6 +29,7 @@ public class FlyweightMatchingEvent implements MatchingEvent {
     @Override public long eventSeqNo()           { return decoder.eventSeqNo(); }
     @Override public long receiptTimestampNs()   { return decoder.receiptTimestampNs(); }
     @Override public long executionTimestampNs() { return decoder.executionTimestampNs(); }
+    @Override public long fillId()               { return decoder.fillId(); }
 
     @Override
     public String clOrdId() {
