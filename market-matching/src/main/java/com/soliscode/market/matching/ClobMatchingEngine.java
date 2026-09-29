@@ -15,6 +15,7 @@ import com.soliscode.market.api.MatchingEngine;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderType;
 import com.soliscode.market.api.Side;
+import com.soliscode.market.api.SortedLongKeyMap;
 
 /// CLOB (Central Limit Order Book) matching engine implementation. Price-time priority.
 ///
@@ -1042,6 +1043,43 @@ public final class ClobMatchingEngine implements MatchingEngine {
     // -------------------------------------------------------------------------
     // Test reset
     // -------------------------------------------------------------------------
+
+    /// T-0210: writes the book to a venue snapshot — `lastTradePx`, then each side's entries in
+    /// price priority and, within a level, time priority.
+    ///
+    /// @param out the snapshot
+    void writeSnapshot(final SnapshotBuffer out) {
+        out.putLong(lastTradePx);
+        writeSide(out, bids);
+        writeSide(out, asks);
+    }
+
+    /// T-0210: restores the section written by [#writeSnapshot] into this (empty) engine.
+    /// Re-inserting each side's entries in order rebuilds the levels and their time priority.
+    ///
+    /// @param in the snapshot
+    void restoreSnapshot(final SnapshotBuffer in) {
+        lastTradePx = in.getLong();
+        restoreSide(in, bids);
+        restoreSide(in, asks);
+    }
+
+    private static void writeSide(final SnapshotBuffer out, final OrderBook side) {
+        out.putInt(side.orderCount());
+        SortedLongKeyMap<ArrayDeque<OrderEntry>> levels = side.levels();
+        for (int i = 0; i < levels.size(); i++) {
+            for (OrderEntry entry : levels.valueAt(i)) {
+                SnapshotSections.writeEntry(out, entry);
+            }
+        }
+    }
+
+    private void restoreSide(final SnapshotBuffer in, final OrderBook side) {
+        int count = in.getInt();
+        for (int i = 0; i < count; i++) {
+            side.insert(SnapshotSections.readEntry(in, orderEntryPool));
+        }
+    }
 
     /// Resets all mutable engine state: releases all order entries back
     /// to the pool, clears both order book sides, zeroes sweep/trade

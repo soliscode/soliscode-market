@@ -64,11 +64,10 @@ import com.soliscode.market.matching.OrderStatePool;
 import com.soliscode.market.matching.PostCloseManager;
 import com.soliscode.market.matching.SelfMatchPrevention;
 import com.soliscode.market.matching.SelfMatchPreventionKey;
-import com.soliscode.market.matching.SnapshotWriter;
 import com.soliscode.market.matching.StopEntry;
 import com.soliscode.market.matching.StopEntryPool;
 import com.soliscode.market.matching.StopList;
-import com.soliscode.market.matching.WatermarkStore;
+import com.soliscode.market.matching.VenueSnapshotter;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
@@ -122,8 +121,6 @@ public class MatchingConfiguration {
     /// @param eventLogWriter event log writer (null in Topology A)
     /// @param bookChangedLogWriter book-changed log writer
     ///     (null in Topology A)
-    /// @param snapshotWriter snapshot writer (null in Topology A)
-    /// @param watermarkStore watermark store (null in Topology A)
     /// @param bookDeltaPool BookDelta buffer pool (Feature 026)
     /// @param meterRegistry metrics registry (null when metrics disabled)
     /// @param systemConfigService runtime system-config service
@@ -145,10 +142,6 @@ public class MatchingConfiguration {
             EventLogWriter eventLogWriter,
             final @Autowired(required = false)
             BookChangedLogWriter bookChangedLogWriter,
-            final @Autowired(required = false)
-            SnapshotWriter snapshotWriter,
-            final @Autowired(required = false)
-            WatermarkStore watermarkStore,
             final @Autowired(required = false)
             BookDeltaBufferPool bookDeltaPool,
             final @Autowired(required = false)
@@ -263,8 +256,6 @@ public class MatchingConfiguration {
                     new MutableSyntheticMatchingCommand(),
                     eventLogWriter,
                     bookChangedLogWriter,
-                    snapshotWriter,
-                    watermarkStore,
                     deltaEmission,
                     entryPolicy,
                     pendingQueueCapacity);
@@ -387,6 +378,8 @@ public class MatchingConfiguration {
     /// @param instrumentRouter router (ensures fill listener wired before start)
     /// @param recoveryCoordinator recovery coordinator (null in
     ///     Topology A when persistence is disabled)
+    /// @param venueSnapshotter takes venue snapshots between command batches (null when
+    ///     persistence is disabled)
     /// @return matching thread pool
     @Bean(initMethod = "start", destroyMethod = "stop")
     public MatchingThreadPool matchingThreadPool(
@@ -398,8 +391,11 @@ public class MatchingConfiguration {
             final InstrumentRouter instrumentRouter,
             final @Autowired(required = false)
             MatchingRecoveryCoordinator
-                    recoveryCoordinator) {
+                    recoveryCoordinator,
+            final @Autowired(required = false)
+            VenueSnapshotter venueSnapshotter) {
         MatchingShard shard = new MatchingShard(0, matchingInstruments, matchingSideTransport, commandLogger);
+        shard.setSnapshotter(venueSnapshotter); // T-0210: null without persistence
         return new MatchingThreadPool(1, new MatchingShard[] {shard});
     }
 }

@@ -209,7 +209,7 @@ class MatchingInstrumentsTest {
                 null,
                 null,
                 syntheticCommand(),
-                null, null, null, null);
+                null, null);
     }
 
     private static ClobMatchingEngine book(final MatchingInstruments instruments, final int instrumentId) {

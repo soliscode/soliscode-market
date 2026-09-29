@@ -1,6 +1,5 @@
 package com.soliscode.market.matching;
 
-import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -275,6 +274,22 @@ class VenueEventEmissionTest {
         assertThat(fillId(6L)).isGreaterThan(before.stream().max(Long::compare).orElseThrow());
     }
 
+    @Test
+    void aStopWhoseFillTriggersAnotherStop_cascades_withoutFailingTheCommand() {
+        // T-0210: the cascade re-entered StopList.checkTriggers, which reuses one list — the outer
+        // loop over it then threw ConcurrentModificationException and aborted the command.
+        dispatch(sell(201, AAPL, 101));
+        dispatch(sell(202, AAPL, 102));
+        dispatch(sell(203, AAPL, 103));
+        dispatch(MatchingCommandFixtures.stopBuy(301, 101, 10).instrumentId(AAPL));
+        dispatch(MatchingCommandFixtures.stopBuy(302, 102, 10).instrumentId(AAPL));
+
+        dispatch(buy(101, AAPL, 101)); // trades at 101: triggers 301, whose fill at 102 triggers 302
+
+        assertThat(session.execTypes(301)).contains(ExecType.FILL.wireValue());
+        assertThat(session.execTypes(302)).contains(ExecType.FILL.wireValue());
+    }
+
     // ------------------------------------------------------------------
 
     /// The fill id of the first fill of the command with sequence number `seqNo`.
@@ -354,28 +369,7 @@ class VenueEventEmissionTest {
                 PostCloseMode.NO_ENTRY,
                 (Transport<MatchingCommand, MatchingEvent>) (Transport<?, ?>) new RecordingTransport(),
                 sessionTransports, null, lease,
-                syntheticCommand(), eventLog, null, null, null);
-    }
-
-    private static SyntheticMatchingCommand syntheticCommand() {
-        return (SyntheticMatchingCommand) Proxy.newProxyInstance(
-                SyntheticMatchingCommand.class.getClassLoader(),
-                new Class<?>[] {SyntheticMatchingCommand.class},
-                (proxy, method, args) -> {
-                    Class<?> type = method.getReturnType();
-                    if (type == SyntheticMatchingCommand.class) {
-                        return proxy;
-                    } else if (type == int.class) {
-                        return 0;
-                    } else if (type == long.class) {
-                        return 0L;
-                    } else if (type == boolean.class) {
-                        return false;
-                    } else if (type == String.class) {
-                        return "";
-                    }
-                    return null;
-                });
+                new TestSyntheticCommand(), eventLog, null);
     }
 
     /// A lease this process holds or not.

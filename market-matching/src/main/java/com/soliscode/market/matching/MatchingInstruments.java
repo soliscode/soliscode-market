@@ -138,6 +138,16 @@ public final class MatchingInstruments {
         return processor == null ? null : processor.stateStore();
     }
 
+    /// T-0210: records that the registry was restored from a venue snapshot taken at `seqNo`, so
+    /// sequencing continues after it.
+    ///
+    /// @param seqNo the snapshot's sequence number
+    void restoredTo(final long seqNo) {
+        if (seqNo > lastSequence) {
+            lastSequence = seqNo;
+        }
+    }
+
     /// Returns the highest sequence number dispatched so far (0 before any).
     ///
     /// @return the last sequence number

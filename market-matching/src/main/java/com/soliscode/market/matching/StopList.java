@@ -222,6 +222,38 @@ public final class StopList {
         triggeredList.clear();
     }
 
+    /// T-0210: writes every stop to a venue snapshot — buy side then sell side, each in trigger
+    /// priority and, within a price, time priority (the order [#add] rebuilds).
+    ///
+    /// @param out the snapshot
+    void writeSnapshot(final SnapshotBuffer out) {
+        out.putInt(stopIndex.size());
+        writeSide(out, buyStopsByPrice);
+        writeSide(out, sellStopsByPrice);
+    }
+
+    /// T-0210: restores the section written by [#writeSnapshot] into this (empty) stop list.
+    ///
+    /// @param in the snapshot
+    void restoreSnapshot(final SnapshotBuffer in) {
+        int count = in.getInt();
+        for (int i = 0; i < count; i++) {
+            StopEntry stop = claim();
+            if (stop == null) {
+                throw new IllegalStateException("Stop-entry pool exhausted restoring a snapshot");
+            }
+            add(SnapshotSections.readStop(in, stop));
+        }
+    }
+
+    private static void writeSide(final SnapshotBuffer out, final SortedLongKeyMap<ArrayDeque<StopEntry>> side) {
+        for (int i = 0; i < side.size(); i++) {
+            for (StopEntry stop : side.valueAt(i)) {
+                SnapshotSections.writeStop(out, stop);
+            }
+        }
+    }
+
     /// Iterates all stop entries across both sides in no particular order.
     /// Used by `SnapshotWriter` for snapshot serialization. No allocation.
     ///

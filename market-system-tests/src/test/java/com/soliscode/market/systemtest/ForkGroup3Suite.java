@@ -54,6 +54,7 @@ import org.junit.platform.suite.api.Suite;
         PartialMatchSystemTest.class,
         PerInstrumentRfqWindowSystemTest.class,
         PersistenceRestartSystemTest.class,
+        RecoveryRestoresBooksSystemTest.class,
         PreTradeCheckSystemTest.class,
         PreTradeRiskLimitSystemTest.class,
         PriceTimePrioritySystemTest.class,

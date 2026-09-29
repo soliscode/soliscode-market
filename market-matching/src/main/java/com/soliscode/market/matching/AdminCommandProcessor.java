@@ -1,5 +1,7 @@
 package com.soliscode.market.matching;
 
+import java.util.Arrays;
+
 import org.agrona.collections.Long2ObjectHashMap;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -285,6 +287,45 @@ public final class AdminCommandProcessor {
     /// @return the fill index map keyed by fill ID
     public Long2ObjectHashMap<FillEntry> fillIndex() {
         return fillIndex;
+    }
+
+    /// T-0210: writes the bustable-fill index to a venue snapshot (ascending fill id).
+    ///
+    /// @param out the snapshot
+    void writeFillIndex(final SnapshotBuffer out) {
+        long[] ids = new long[fillIndex.size()];
+        int n = 0;
+        for (Long2ObjectHashMap<FillEntry>.KeyIterator it = fillIndex.keySet().iterator(); it.hasNext();) {
+            ids[n++] = it.nextLong();
+        }
+        Arrays.sort(ids, 0, n);
+        out.putInt(n);
+        for (int i = 0; i < n; i++) {
+            FillEntry entry = fillIndex.get(ids[i]);
+            out.putLong(entry.fillId()).putLong(entry.buyOrderId()).putLong(entry.sellOrderId())
+                    .putLong(entry.fillPrice()).putLong(entry.fillQty()).putBoolean(entry.busted());
+        }
+    }
+
+    /// T-0210: restores the index written by [#writeFillIndex] into this (empty) index, so fills
+    /// from before the snapshot stay bustable.
+    ///
+    /// @param in the snapshot
+    void restoreFillIndex(final SnapshotBuffer in) {
+        int n = in.getInt();
+        for (int i = 0; i < n; i++) {
+            long fillId = in.getLong();
+            long buyOrderId = in.getLong();
+            long sellOrderId = in.getLong();
+            long fillPrice = in.getLong();
+            long fillQty = in.getLong();
+            boolean busted = in.getBoolean();
+            recordFill(fillId, buyOrderId, sellOrderId, fillPrice, fillQty);
+            FillEntry entry = fillIndex.get(fillId);
+            if (entry != null) {
+                entry.busted(busted);
+            }
+        }
     }
 
     /// Sets the post-settlement bust listener. Called by market-app wiring after EOD beans load.

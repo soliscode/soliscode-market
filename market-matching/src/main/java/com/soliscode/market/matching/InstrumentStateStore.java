@@ -154,6 +154,30 @@ public class InstrumentStateStore {
         this.intradayAuctionCount = 0;
     }
 
+    /// T-0210: writes the trading state to a venue snapshot.
+    ///
+    /// @param out the snapshot
+    void writeSnapshot(final SnapshotBuffer out) {
+        out.putInt(state.wireValue()).putInt(subPhase.wireValue()).putInt(intradayAuctionCount)
+                .putLong(auctionUncrossDeadlineNanos);
+    }
+
+    /// T-0210: restores the section written by [#writeSnapshot], without a transition (no
+    /// listener, no legality check).
+    ///
+    /// @param in the snapshot
+    void restoreSnapshot(final SnapshotBuffer in) {
+        TradingState restoredState = TradingState.fromWireValue(in.getInt());
+        AuctionSubPhase restoredSubPhase = AuctionSubPhase.fromWireValue(in.getInt());
+        if (restoredState == null || restoredSubPhase == null) {
+            throw new IllegalStateException("Unknown trading state in snapshot for instrument " + instrumentId);
+        }
+        this.state = restoredState;
+        this.subPhase = restoredSubPhase;
+        this.intradayAuctionCount = in.getInt();
+        this.auctionUncrossDeadlineNanos = in.getLong();
+    }
+
     /// Sets the upcoming auction-uncross deadline in monotonic-clock nanoseconds.
     /// Producer-side; called by `InstrumentProcessor` when entering an auction
     /// `COLLECTING` sub-phase. Pass `0L` to clear (e.g., on transition out of

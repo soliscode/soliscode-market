@@ -13,6 +13,26 @@ All classes that implement this feature already exist in the module designs (mar
 
 ---
 
+## As Implemented (T-0210)
+
+> The recovery and snapshot design below (Scenarios 1–2, the per-instrument snapshot format,
+> `SnapshotWriter` / `SnapshotLoader` / `WatermarkStore`) is superseded. See
+> `docs/tech-design/cross-cutting/persistence.md` §2 "Venue Snapshot" and §4 "Recovery" for the
+> implemented design:
+>
+> - **Recovery** (`MatchingRecoveryCoordinator`): restore the newest valid **venue snapshot** — every
+>   instrument's complete matching state at one command sequence number `S`, plus the bustable-fill
+>   index — then replay the command log from `S + 1`; with no snapshot, replay the whole log. There is
+>   no matching-layer watermark: the old one skipped commands without restoring state and lost resting
+>   orders after 64 commands.
+> - **Snapshots** (`VenueSnapshotter`, `VenueSnapshots`, `VenueSnapshotStore`): taken on the matching
+>   thread between command batches every `snapshot-interval-seconds`, written off-thread to
+>   `venue-{seqNo}.snap` with a CRC32 trailer; the newest two are kept.
+> - **Equivalence**: restoring a snapshot and replaying the rest gives state byte-identical to a full
+>   replay, at every cut point of a scenario covering books, icebergs, stops, AON, pegs (active and
+>   dormant), auctions and busts (`VenueSnapshotEquivalenceTest`); restart system test
+>   `RecoveryRestoresBooksSystemTest`.
+
 ## Affected Modules
 
 | Module | Impact | Description |

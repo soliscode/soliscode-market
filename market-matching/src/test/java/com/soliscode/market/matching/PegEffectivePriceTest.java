@@ -82,8 +82,6 @@ class PegEffectivePriceTest {
                 null,
                 new StubSyntheticCommand(),
                 null,
-                null,
-                null,
                 null);
 
         // Enable all peg types; tick size = 10,000 (1 price unit in fixed-point × 10,000)
@@ -435,7 +433,7 @@ class PegEffectivePriceTest {
                 auctionManager, null, postCloseManager, cps, PostCloseMode.NO_ENTRY,
                 new NoopTransport<>(), sessionTransports,
                 (Transport<?, BookChanged>) null, null,
-                new StubSyntheticCommand(), null, null, null, null);
+                new StubSyntheticCommand(), null, null);
         PegConfig config = new PegConfig(
                 true,
                 Set.of(PegType.BID_PEG.wireValue(), PegType.ASK_PEG.wireValue(),

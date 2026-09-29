@@ -21,13 +21,14 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.audit.AuditEventLogWatermark;
 import com.soliscode.market.audit.FileAuditEventLogWatermark;
 import com.soliscode.market.audit.JdbcAuditEventLogWatermark;
+import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.matching.BookChangedLogWriter;
 import com.soliscode.market.matching.EventLogWriter;
 import com.soliscode.market.matching.InstrumentRouter;
+import com.soliscode.market.matching.MatchingInstruments;
 import com.soliscode.market.matching.MatchingRecoveryCoordinator;
-import com.soliscode.market.matching.SnapshotLoader;
-import com.soliscode.market.matching.SnapshotWriter;
-import com.soliscode.market.matching.WatermarkStore;
+import com.soliscode.market.matching.VenueSnapshotStore;
+import com.soliscode.market.matching.VenueSnapshotter;
 import com.soliscode.market.sequencer.SequencerLogReplayer;
 import com.soliscode.market.sequencer.SequencerLogWriter;
 import com.soliscode.market.session.OrderContextLogWriter;
@@ -36,7 +37,7 @@ import com.soliscode.market.session.OrderContextStore;
 /// Wires persistence-layer beans active only in Topology B/C
 /// (`market.persistence.enabled=true`).
 ///
-/// Provides the event log, snapshot, watermark, command log replay,
+/// Provides the event log, venue snapshots (T-0210), command log replay,
 /// and recovery coordinator beans needed for durable matching-layer
 /// state. Also supplies the `AuditEventLogWatermark` bean used by
 /// the audit pipeline.
@@ -49,10 +50,8 @@ import com.soliscode.market.session.OrderContextStore;
         name = "market.persistence.enabled", havingValue = "true")
 public class PersistenceConfiguration {
 
-    /// Default snapshot buffer capacity: enough for 20 000 orders
-    /// and 2 000 stop entries per instrument.
-    private static final int DEFAULT_MAX_ORDERS = 20_000;
-    private static final int DEFAULT_MAX_STOPS = 2_000;
+    /// T-0210: venue snapshot interval when `snapshot-interval-seconds` is unset.
+    private static final int DEFAULT_SNAPSHOT_INTERVAL_SECONDS = 300;
 
     /// Creates persistence configuration.
     public PersistenceConfiguration() {}
@@ -100,39 +99,32 @@ public class PersistenceConfiguration {
         return new BookChangedLogWriter(dir);
     }
 
-    /// Creates the snapshot writer with a pre-allocated buffer.
+    /// T-0210: venue snapshots under `market.persistence.snapshot-path` (the newest two are kept).
     ///
     /// @param persistence persistence properties
-    /// @return snapshot writer
+    /// @return the snapshot store
     @Bean
-    public SnapshotWriter snapshotWriter(final PersistenceProperties persistence) {
-        int capacity = SnapshotWriter.computeBufferCapacity(
-                DEFAULT_MAX_ORDERS, DEFAULT_MAX_STOPS);
-        return new SnapshotWriter(
-                Path.of(Objects.requireNonNull(persistence.snapshotPath())),
-                capacity);
+    public VenueSnapshotStore venueSnapshotStore(final PersistenceProperties persistence) {
+        return new VenueSnapshotStore(Path.of(Objects.requireNonNull(persistence.snapshotPath())), 2);
     }
 
-    /// Creates the snapshot loader for recovery.
+    /// T-0210: takes a venue snapshot every `market.persistence.snapshot-interval-seconds` (default
+    /// 300 when unset or not positive) on the matching thread, between command batches.
     ///
     /// @param persistence persistence properties
-    /// @return snapshot loader
-    @Bean
-    public SnapshotLoader snapshotLoader(final PersistenceProperties persistence) {
-        return new SnapshotLoader(
-                Path.of(Objects.requireNonNull(persistence.snapshotPath())));
-    }
-
-    /// Creates the watermark store. The watermark file is stored
-    /// under the event log directory as `watermark`.
-    ///
-    /// @param persistence persistence properties
-    /// @return watermark store
-    @Bean
-    public WatermarkStore watermarkStore(final PersistenceProperties persistence) {
-        return new WatermarkStore(
-                Path.of(Objects.requireNonNull(persistence.eventLogPath()),
-                        "watermark"));
+    /// @param matchingInstruments the per-instrument processors
+    /// @param adminCommandProcessor holds the bustable-fill index
+    /// @param store the snapshot store
+    /// @return the snapshotter
+    @Bean(destroyMethod = "close")
+    public VenueSnapshotter venueSnapshotter(
+            final PersistenceProperties persistence,
+            final MatchingInstruments matchingInstruments,
+            final AdminCommandProcessor adminCommandProcessor,
+            final VenueSnapshotStore store) {
+        int interval = persistence.snapshotIntervalSeconds() > 0
+                ? persistence.snapshotIntervalSeconds() : DEFAULT_SNAPSHOT_INTERVAL_SECONDS;
+        return new VenueSnapshotter(matchingInstruments, adminCommandProcessor, store, interval);
     }
 
     /// Creates the command log replayer backed by the sequencer
@@ -153,27 +145,24 @@ public class PersistenceConfiguration {
 
     /// Creates the matching recovery coordinator. Recovery runs
     /// during bean creation so that it completes before the
-    /// matching thread pool starts.
+    /// matching thread pool starts: the newest venue snapshot is
+    /// restored and the command log replayed after it (T-0210).
     ///
-    /// @param snapshotLoader snapshot loader
-    /// @param watermarkStore watermark store
+    /// @param venueSnapshotStore venue snapshots
     /// @param commandLogReplayer command log replayer
     /// @param eventLogWriter event log writer
-    /// @param instrumentRouter instrument router for replay
-    ///     dispatch
+    /// @param instrumentRouter instrument router for snapshot restore and replay dispatch
     /// @return recovery coordinator (already recovered)
     @Bean
     public MatchingRecoveryCoordinator matchingRecoveryCoordinator(
-            final SnapshotLoader snapshotLoader,
-            final WatermarkStore watermarkStore,
+            final VenueSnapshotStore venueSnapshotStore,
             final CommandLogReplayer commandLogReplayer,
             final EventLogWriter eventLogWriter,
             final InstrumentRouter instrumentRouter) {
         MatchingRecoveryCoordinator coordinator =
                 new MatchingRecoveryCoordinator(
-                        snapshotLoader, watermarkStore,
-                        commandLogReplayer, eventLogWriter,
-                        instrumentRouter);
+                        venueSnapshotStore, commandLogReplayer,
+                        eventLogWriter, instrumentRouter);
         coordinator.recover();
         return coordinator;
     }

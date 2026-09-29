@@ -80,7 +80,7 @@ class PegCascadeTest {
                 INSTRUMENT_ID, orderManager, engine, stopList, bookChangedPool,
                 stateStore, auctionManager, null, postCloseManager, closingPriceStore,
                 PostCloseMode.NO_ENTRY, inbound, sessionTransports, null, null,
-                new TestSyntheticMatchingCommand(), null, null, null, null);
+                new TestSyntheticMatchingCommand(), null, null);
 
         PegConfig cfg = new PegConfig(
                 true,

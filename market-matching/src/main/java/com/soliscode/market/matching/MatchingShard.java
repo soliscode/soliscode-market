@@ -33,6 +33,8 @@ public final class MatchingShard implements Runnable {
     private final @Nullable MatchingCommandLogger commandLogger;
 
     private volatile boolean running = true;
+    /// T-0210: takes venue snapshots between command batches; `null` without persistence.
+    private volatile @Nullable VenueSnapshotter snapshotter;
 
     /// Creates the loop.
     ///
@@ -76,9 +78,20 @@ public final class MatchingShard implements Runnable {
         while (running) {
             pollPromotions();
             int drained = inboundTransport.drain(rawHandler, DRAIN_LIMIT);
+            VenueSnapshotter snapshots = snapshotter;
+            if (snapshots != null) {
+                snapshots.maybeSnapshot(); // between batches: no command is in flight
+            }
             idler.idle(drained);
         }
         inboundTransport.drain(rawHandler, Integer.MAX_VALUE);
+    }
+
+    /// T-0210: sets the snapshotter this loop calls between command batches.
+    ///
+    /// @param snapshotterArg the snapshotter, or `null` for none
+    public void setSnapshotter(final @Nullable VenueSnapshotter snapshotterArg) {
+        this.snapshotter = snapshotterArg;
     }
 
     /// Signals the loop to stop after draining the remaining commands.

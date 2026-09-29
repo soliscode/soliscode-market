@@ -103,8 +103,6 @@ class InstrumentProcessorPromotionTest {
                 leaseManager,
                 new TestSyntheticMatchingCommand(),
                 null,            // EventLogWriter
-                null,            // BookChangedLogWriter
-                null,            // SnapshotWriter
                 null);           // WatermarkStore
 
         nextSeqNo = 1;

@@ -43,6 +43,14 @@ public final class InstrumentRouter {
         adminCommandProcessor.onCommand(seqNo, command);
     }
 
+    /// T-0210: restores a venue snapshot into the (fresh) processors and the fill index.
+    ///
+    /// @param snapshot the snapshot bytes
+    /// @return the snapshot's sequence number
+    public long restoreSnapshot(final byte[] snapshot) {
+        return VenueSnapshots.restore(snapshot, instruments, adminCommandProcessor);
+    }
+
     /// Enables or disables recovery mode on all processors.
     /// Called by `MatchingRecoveryCoordinator` around log replay so that
     /// event-log writes (which must run on the matching thread) are skipped

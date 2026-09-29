@@ -14,9 +14,9 @@ Persistence is active only in Topology B (multi-process, single machine) and Top
 | Matching event log | Chronicle Queue (memory-mapped append-only) | OS page-cache (no fsync) | ~128 bytes per entry; tailed independently by audit consumer |
 | Session OrderContext log | Chronicle Queue (memory-mapped append-only) | OS page-cache (no fsync) | 104-byte fixed-length binary records |
 | BookChanged event log | Chronicle Queue (memory-mapped append-only) | OS page-cache (no fsync) | Derived data; ~512 bytes variable; Topology B only |
-| Order book snapshots | Per-instrument binary files | Periodic (configurable interval, default 300s) | SBE-encoded OrderBook + StopList with CRC32 trailer |
+| Venue snapshots (T-0210) | One binary file per snapshot, all instruments | Periodic (`snapshot-interval-seconds`, default 300 s); newest two kept | `VenueSnapshots` format (complete matching state + fill index) with CRC32 trailer |
 | Configuration (JDBC mode) | PostgreSQL (production) / H2 (test) | Transactional | Flyway-managed schema; tables for properties, instruments, sessions |
-| Watermarks | Small metadata files | Updated after each event batch | `WatermarkStore` (matching), `SessionEventLogWatermark` (session), `AuditEventLogWatermark` (audit) |
+| Watermarks | Small metadata files | Updated after each event batch | `SessionEventLogWatermark` (session), `AuditEventLogWatermark` (audit). The matching layer has none since T-0210: its recovery point is the venue snapshot's sequence number |
 | Reference prices | File (CSV) or JDBC table | On shutdown and periodic | Selected by `market.session.reference-price.store-type` |
 
 ### fsync Policy
@@ -52,8 +52,7 @@ In Topology A (`market.topology=single-process`):
 - `EventLogWriter` replaced by `NoOpEventLogWriter` (null object pattern)
 - `SequencerLogTransport` replaced by `InProcessSequencerTransport` (no log file)
 - `OrderContextStore` does not open a Chronicle Queue log
-- `WatermarkStore` replaced by an in-memory counter
-- `SnapshotWriter` and `SnapshotLoader` are not instantiated
+- `VenueSnapshotStore` and `VenueSnapshotter` are not instantiated
 - `RecoveryHealthIndicator` reports UP immediately
 
 ## 2. Schema
@@ -128,11 +127,11 @@ In Topology A (`market.topology=single-process`):
 | *(padding)* | -- | 2 bytes | |
 | **Total** | | **104 bytes** | |
 
-### Order Book Snapshot (Binary File)
+### Venue Snapshot (Binary File, T-0210)
 
-File format: per-instrument binary snapshot using SBE-encoded `OrderBook` + `StopList` state, followed by a CRC32 trailer.
+One file per snapshot holding **every instrument's complete matching state at one command sequence number** (taken on the matching thread between command batches, so it is a consistent cut), plus the bustable-fill index. Per instrument: last applied sequence number, trading state (state, sub-phase, intraday auction count, uncross deadline, pending transition), market-data sequence and delta caches, the book (both sides in price then time priority), every live order state (leaves, cum, iceberg display/hidden and pending refill, peg fields, AON flag), the participant / firm / account order indexes in order, stops, the AON facility, peg slots, dormant pegs and their entries, staged auction orders, the closing price and circuit-breaker state. Layout: see `VenueSnapshots` (magic `VSNP`, version, sequence number, sections, end marker), followed by a CRC32 trailer.
 
-Naming convention: `{snapshot-dir}/{instrumentId}_{seqNo}.snap`
+Naming convention: `{snapshot-path}/venue-{seqNo, 20 digits}.snap`, written to a temporary file and atomically renamed; the newest two are kept.
 
 ## 3. Migrations
 
@@ -150,10 +149,13 @@ Production uses PostgreSQL; test scope uses H2 with the same Flyway migrations.
 
 ### Crash Recovery Protocol (Matching Layer, Topology B/C)
 
-1. `SnapshotLoader` scans `snapshot-dir`, loads the latest valid snapshot per instrument (CRC32 verified) into `OrderManager` and `ClobMatchingEngine`/`StopList`
-2. `SequencerLogReplayer` opens a Chronicle Queue tailer at the snapshot's `seqNo` position and replays commands via `InstrumentProcessor`; each command with `seqNo <= last-applied` (from `WatermarkStore`) is skipped
-3. On replay completion, `InstrumentProcessor` sets `RecoveryHealthIndicator` to RECOVERED
-4. `market-app` waits for `RecoveryHealthIndicator.isRecovered()` before opening the matching-layer transport endpoint
+`MatchingRecoveryCoordinator` (T-0210):
+
+1. `VenueSnapshotStore.latest()` returns the newest snapshot whose CRC is valid (corrupt or truncated files are skipped, falling back to the next older one). If there is one, it is restored into the fresh instrument processors and the fill index (`InstrumentRouter.restoreSnapshot`) — every instrument as of its sequence number `S`.
+2. `SequencerLogReplayer` replays the command log from `S + 1`, or from the start when there is no snapshot, in recovery mode (no event-log writes or session delivery). Each processor skips commands at or below its own last applied sequence number.
+3. The RECOVERY_FENCE is written to the event log and the coordinator reports recovered before the matching thread starts.
+
+The command log is never truncated, so a full replay always rebuilds the exact pre-crash state; a snapshot only shortens it. Restoring a snapshot and replaying the rest gives state byte-identical to a full replay (`VenueSnapshotEquivalenceTest`). *(Before T-0210 recovery skipped every command up to a watermark written every 64 commands without restoring any state, so resting orders were lost on restart; the per-instrument snapshot path was never triggered.)*
 
 ### Crash Recovery Protocol (Session Layer, Topology B/C)
 
@@ -166,7 +168,7 @@ Production uses PostgreSQL; test scope uses H2 with the same Flyway migrations.
 
 | Trigger | Format | Retention |
 |---------|--------|-----------|
-| `SnapshotScheduler` at `market.persistence.snapshot-interval-seconds` (default 300s); delivered as control message on matching thread's MPSC queue | SBE-encoded OrderBook + StopList per instrument with CRC32 trailer | At least two days of command log segments retained regardless of snapshot age; corrupt snapshots skipped (next-oldest attempted) |
+| `VenueSnapshotter` on the matching thread, between command batches, at most every `market.persistence.snapshot-interval-seconds` (default 300 s) and only when commands were applied since the last one; serialized in memory, written by a single I/O thread (a snapshot due while one is still being written waits for the next batch) | `VenueSnapshots` format, all instruments at one sequence number, CRC32 trailer | Newest two snapshots kept; the command log is kept in full (recovery can always fall back to a full replay); corrupt snapshots skipped (next-oldest attempted) |
 
 Snapshot consistency: synchronous serialization on the matching thread. Single-threaded ownership means no concurrent readers/writers during serialization -- no locks, copy-on-write, or sequence barriers required.
 

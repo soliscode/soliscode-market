@@ -96,8 +96,6 @@ class PegDormantActivationTest {
                 null,    // LeaseManager null = always held
                 new TestSyntheticMatchingCommand(),
                 null,
-                null,
-                null,
                 null);
 
         // All four peg types enabled; ACCEPT_AND_HOLD on missing reference
