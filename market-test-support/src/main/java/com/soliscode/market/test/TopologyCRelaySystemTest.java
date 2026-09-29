@@ -447,7 +447,7 @@ public abstract class TopologyCRelaySystemTest {
         if (cachedArtioMarketDataClient == null) {
             cachedArtioMarketDataClient = PooledArtioClientSupport.startMdClient(
                     "localhost", SharedPorts.MD_PORT, "ARTIOCMDPOOL", "CMARKET",
-                    Objects.requireNonNull(mediaDriver).aeronDirectoryName());
+                    Objects.requireNonNull(mediaDriver).aeronDirectoryName(), relayContext);
         }
         this.orderEntryClient = Objects.requireNonNull(cachedOrderEntryClient);
         this.marketDataClient = Objects.requireNonNull(cachedMarketDataClient);

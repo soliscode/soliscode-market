@@ -83,7 +83,8 @@ class MassCancelDispatchedSystemTest {
 
         static synchronized void ensureStarted(final Environment env,
                 final com.soliscode.market.session.MarketStateManager marketStateManager,
-                final MediaDriver mediaDriver) {
+                final MediaDriver mediaDriver,
+                final org.springframework.context.ConfigurableApplicationContext ctx) {
             if (initialized) {
                 return;
             }
@@ -104,6 +105,9 @@ class MassCancelDispatchedSystemTest {
                     ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
                     mediaDriver.aeronDirectoryName());
             md.start();
+            // T-0208: a 35=V sent before the venue's MD library acquires the session is dropped.
+            com.soliscode.market.test.ArtioVenueSessions.awaitMdAcquired(ctx, "MTMARKET", "ARTIOMTMTCLIENT1",
+                    java.time.Duration.ofSeconds(10));
             marketDataClient = md;
 
             initialized = true;
@@ -142,9 +146,10 @@ class MassCancelDispatchedSystemTest {
             final @Autowired Environment env,
             final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
             final @Autowired MediaDriver mediaDriver,
+            final @Autowired org.springframework.context.ConfigurableApplicationContext ctx,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
-        SharedClients.ensureStarted(env, marketStateManager, mediaDriver);
+        SharedClients.ensureStarted(env, marketStateManager, mediaDriver, ctx);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
         if (testResetService != null) {

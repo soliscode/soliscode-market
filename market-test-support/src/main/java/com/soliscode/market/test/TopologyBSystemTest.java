@@ -255,7 +255,7 @@ public abstract class TopologyBSystemTest {
 
             artioMarketDataClient = PooledArtioClientSupport.startMdClient(
                     "localhost", mdPort, "ARTIOTBPOOLMD", "TBMARKET",
-                    mediaDriver.aeronDirectoryName());
+                    mediaDriver.aeronDirectoryName(), ctx);
 
             boundEnv = env;
             initialized = true;

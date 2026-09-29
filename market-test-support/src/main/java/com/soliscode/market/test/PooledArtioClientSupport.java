@@ -5,6 +5,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.locks.LockSupport;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.api.MembershipService;
@@ -48,6 +49,25 @@ public final class PooledArtioClientSupport {
     public static ArtioMarketDataTestClient startMdClient(
             final String host, final int port, final String compIdPrefix,
             final String targetCompId, final String aeronDir) {
+        return startMdClient(host, port, compIdPrefix, targetCompId, aeronDir, null);
+    }
+
+    /// Starts a pooled Artio market-data client and, T-0208, waits until the venue's MD library has
+    /// acquired its session: a `35=V` sent before that is dropped (see
+    /// [ArtioVenueSessions#awaitMdAcquired]).
+    ///
+    /// @param host         acceptor host
+    /// @param port         market-data port
+    /// @param compIdPrefix topology-specific CompID prefix (e.g. {@code "ARTIOCMDPOOL"})
+    /// @param targetCompId venue acceptor CompID (e.g. {@code "CMARKET"})
+    /// @param aeronDir     shared MediaDriver aeron directory
+    /// @param mdContext    the Spring context running the venue's market-data acceptor, or
+    ///                     {@code null} not to wait
+    /// @return a started client whose session the venue has acquired
+    public static ArtioMarketDataTestClient startMdClient(
+            final String host, final int port, final String compIdPrefix,
+            final String targetCompId, final String aeronDir,
+            final @Nullable ConfigurableApplicationContext mdContext) {
         RuntimeException last = null;
         for (int i = 0; i < START_ATTEMPTS; i++) {
             MemberIdLeasePool.Lease lease =
@@ -58,6 +78,10 @@ public final class PooledArtioClientSupport {
             c.setMaxStartAttempts(1);
             try {
                 c.start();
+                if (mdContext != null) {
+                    ArtioVenueSessions.awaitMdAcquired(mdContext, targetCompId, lease.compId(compIdPrefix),
+                            REGISTRATION_WAIT);
+                }
                 return c;
             } catch (RuntimeException e) {
                 last = e;

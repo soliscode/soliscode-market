@@ -86,7 +86,8 @@ class AuctionTifsStagedSystemTest {
 
         static synchronized void ensureStarted(final Environment env,
                 final com.soliscode.market.session.MarketStateManager mgr,
-                final MediaDriver mediaDriver) {
+                final MediaDriver mediaDriver,
+                final org.springframework.context.ConfigurableApplicationContext ctx) {
             if (initialized) {
                 return;
             }
@@ -107,6 +108,9 @@ class AuctionTifsStagedSystemTest {
                     ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
                     mediaDriver.aeronDirectoryName());
             md.start();
+            // T-0208: a 35=V sent before the venue's MD library acquires the session is dropped.
+            com.soliscode.market.test.ArtioVenueSessions.awaitMdAcquired(ctx, "STMARKET", "ARTIOMDSTCLIENT1",
+                    java.time.Duration.ofSeconds(10));
             marketDataClient = md;
 
             initialized = true;
@@ -150,9 +154,10 @@ class AuctionTifsStagedSystemTest {
     void ensureClients(
             final @Autowired Environment env,
             final @Autowired com.soliscode.market.session.MarketStateManager mgr,
+            final @Autowired org.springframework.context.ConfigurableApplicationContext ctx,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
-        SharedClients.ensureStarted(env, mgr, mediaDriver);
+        SharedClients.ensureStarted(env, mgr, mediaDriver, ctx);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
         if (testResetService != null) {
