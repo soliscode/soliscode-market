@@ -129,7 +129,7 @@ The core defines the **row shapes** (entity, key, fields) and the Kafka output m
 |--------------|-----|--------|------|
 | `instruments` | instrumentId | Admin broadcast (instrument mutations) + boot seed | Low |
 | `instrument-groups` | groupId | Admin broadcast | Low |
-| `instrument-status` | instrumentId | Event log `PHASE_CHANGE` (instrumentId in `orderId`, state in `execType`, sub-phase in `fillPrice`) + `PRICE_REFERENCE` (reference price and source). A row appears at the instrument's first `PHASE_CHANGE` | Low |
+| `instrument-status` | instrumentId | Event log `PHASE_CHANGE` (instrumentId in `orderId`, state in `execType`, sub-phase in `fillPrice`) + `PRICE_REFERENCE` (reference price and source). Every instrument has a row from venue start: matching announces each instrument's current state when it starts (T-0206) | Low |
 | `firms` / `accounts` | firmId / accountId | Admin broadcast | Low |
 | `sessions` | `<senderCompId>/<targetCompId>` | Admin broadcast (+ connectivity, §5) | Low |
 | `config` | config key | Admin broadcast | Low |

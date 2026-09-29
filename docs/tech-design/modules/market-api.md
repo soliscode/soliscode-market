@@ -794,7 +794,17 @@ A `PHASE_CHANGE` is emitted for every transition — scheduled, admin (halt / re
 suspend / unsuspend / intraday-auction trigger, sequenced as `STATE_TRANSITION`) and automatic; an
 auction uncross emits `PHASE_CHANGE(…, UNCROSSING)` before its fills, then the next phase.
 `PRICE_REFERENCE` follows each phase change once the instrument has traded, and each uncross that
-executes. `KILL_SWITCH_ACK` is emitted once per `KILL_SWITCH_*` / `KILL_SWITCH_RELEASE` command,
+executes.
+
+**Start-up announcement (T-0206).** When the matching thread starts — after recovery, before its
+first command — every instrument emits its current state as a `PHASE_CHANGE` (no token), followed by
+a `PRICE_REFERENCE` if it has traded. So do instruments first seen later (before their first command
+is applied) and, on promotion, a standby's instruments (a standby emits nothing while it does not
+hold the lease). Each processor announces once. The event log thus describes every instrument from
+venue start, and the session trading-state cache takes the recovered state after a restart instead
+of its YAML-seeded default. The session cache fires its transition listeners (the `35=f`
+broadcast) only when a `PHASE_CHANGE` changes the state or sub-phase, so the announcement does not
+re-broadcast unchanged states. `KILL_SWITCH_ACK` is emitted once per `KILL_SWITCH_*` / `KILL_SWITCH_RELEASE` command,
 after it has been applied on every instrument.
 
 **Admin transition token.** An admin `STATE_TRANSITION` carries a token in `stopPrice`, echoed in

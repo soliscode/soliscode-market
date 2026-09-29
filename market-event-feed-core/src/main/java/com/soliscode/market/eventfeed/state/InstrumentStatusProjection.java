@@ -20,7 +20,8 @@ import com.soliscode.market.eventfeed.source.OpenResult;
 ///
 /// - `PHASE_CHANGE` — the instrument's trading phase and auction sub-phase, emitted by the matching
 ///   layer for every scheduled and admin (halt / resume / suspend / unsuspend / auction trigger)
-///   transition, in the order they happen;
+///   transition, in the order they happen, and for every instrument's current state when matching
+///   starts (T-0206), so each instrument has a row from venue start;
 /// - `PRICE_REFERENCE` — the instrument's reference price: the last trade price reported with each
 ///   phase change, or an auction's execution price.
 ///

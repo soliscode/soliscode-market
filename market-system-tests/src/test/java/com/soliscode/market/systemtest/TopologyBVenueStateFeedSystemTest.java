@@ -26,6 +26,7 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedRuntime;
@@ -36,13 +37,14 @@ import com.soliscode.market.eventfeed.reference.AdminRestSnapshotSource;
 import com.soliscode.market.eventfeed.sink.InMemoryFeedSink;
 import com.soliscode.market.eventfeed.state.InstrumentStatusProjection;
 import com.soliscode.market.eventfeed.state.KillSwitchProjection;
+import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.test.SharedPortAllocator;
 
 import tools.jackson.databind.JsonNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// T-0190 comparison test: the market event feed's `instrument-status` and `kill-switch` tables
+/// T-0190 / T-0206 comparison test: the market event feed's `instrument-status` and `kill-switch` tables
 /// equal the venue's admin REST views — `GET /admin/instruments/{symbol}/state` and
 /// `GET /admin/kill-switch/blocked` — after every step of an admin scenario.
 ///
@@ -51,8 +53,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// and resume-via-auction on two instruments, then firm and account kill switches and unblocks. The
 /// feed runs the production projection set over an in-memory sink; after each step its rows must
 /// converge on the REST views. Instrument rows are compared on the REST columns (envelope and the
-/// reference-price columns excluded) for each instrument the scenario has transitioned so far (an
-/// instrument has a row from its first `PHASE_CHANGE`); kill-switch rows count as blocked once confirmed by the
+/// reference-price columns excluded) for every configured instrument — each has a row from venue
+/// start, when matching announces its state (T-0206); kill-switch rows count as blocked once confirmed by the
 /// matching layer's `KILL_SWITCH_ACK`.
 @Tag("system")
 class TopologyBVenueStateFeedSystemTest {
@@ -74,9 +76,6 @@ class TopologyBVenueStateFeedSystemTest {
     private String baseUrl;
     private AdminRestSnapshotSource rest;
     private InMemoryFeedSink sink;
-    /// Instruments the scenario has transitioned; the feed has a row only from an instrument's first
-    /// `PHASE_CHANGE` (the venue emits none at boot).
-    private final Set<String> touched = new TreeSet<>();
 
     @AfterEach
     void stopAll() throws InterruptedException {
@@ -93,19 +92,12 @@ class TopologyBVenueStateFeedSystemTest {
     void instrumentStatusAndKillSwitchTables_followTheAdminRestViews() throws Exception {
         Path root = work.resolve("venue");
         venue = startVenue(root);
-        baseUrl = "http://127.0.0.1" + ":" + venue.getEnvironment().getRequiredProperty("local.server.port");
-        rest = new AdminRestSnapshotSource(baseUrl, null, Duration.ofSeconds(5));
-        sink = new InMemoryFeedSink();
-        feed = VenueFeed.builder(
-                        new VenuePaths(root.resolve("commands"), root.resolve("events"),
-                                root.resolve("admin-broadcast")),
-                        VenueProjections.standard(rest, System::currentTimeMillis))
-                .sink(sink)
-                .statusIntervalMillis(100L)
-                .idleParkNanos(TimeUnit.MILLISECONDS.toNanos(1))
-                .build();
-        feedThread = new Thread(feed::run, "t0190-feed");
-        feedThread.start();
+        useVenue();
+        startFeed(root);
+
+        // --- T-0206: every instrument has a row before any transition ---
+        awaitEqual("venue start instrument-status", this::feedStatus, this::restStatus);
+        assertThat(feedStatus()).containsOnlyKeys(INSTRUMENTS.keySet());
 
         // --- instrument transitions ---
         step("/admin/instruments/AAPL/halt");
@@ -128,15 +120,64 @@ class TopologyBVenueStateFeedSystemTest {
         assertThat(sink.rows(KillSwitchProjection.ENTITY)).as("unblock deletes the rows").isEmpty();
     }
 
-    /// Posts one admin command, then waits for both feed tables to match the REST views.
-    private void step(final String path) throws Exception {
-        INSTRUMENTS.keySet().stream().filter(symbol -> path.startsWith("/admin/instruments/" + symbol + "/"))
-                .forEach(touched::add);
+    /// T-0206: after a restart the matching layer announces the recovered state, so an instrument
+    /// halted before the restart is reported — and gated by the session layer — as HALTED after it,
+    /// and the feed's row agrees.
+    @Test
+    void haltedInstrument_staysHaltedAcrossARestart_inTheSessionCacheAndTheFeed() throws Exception {
+        Path root = work.resolve("venue");
+        venue = startVenue(root);
+        useVenue();
+        postCommand("/admin/instruments/AAPL/halt");
+        assertThat(rest.get("/admin/instruments/AAPL/state").path("tradingState").asString()).isEqualTo("HALTED");
+        venue.close();
+
+        venue = startVenue(root);
+        useVenue();
+        startFeed(root);
+
+        SessionTradingStateCache cache = venue.getBean(SessionTradingStateCache.class);
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (cache.getState(1) != TradingState.HALTED && System.nanoTime() < deadline) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+        }
+        assertThat(cache.getState(1)).as("pre-trade gate after restart").isEqualTo(TradingState.HALTED);
+        assertThat(cache.getState(2)).isEqualTo(TradingState.CONTINUOUS);
+        awaitEqual("restart instrument-status", this::feedStatus, this::restStatus);
+        assertThat(feedStatus().get("AAPL")).containsEntry("tradingState", "HALTED");
+    }
+
+    private void useVenue() {
+        baseUrl = "http://127.0.0.1" + ":" + venue.getEnvironment().getRequiredProperty("local.server.port");
+        rest = new AdminRestSnapshotSource(baseUrl, null, Duration.ofSeconds(5));
+    }
+
+    private void startFeed(final Path root) {
+        sink = new InMemoryFeedSink();
+        feed = VenueFeed.builder(
+                        new VenuePaths(root.resolve("commands"), root.resolve("events"),
+                                root.resolve("admin-broadcast")),
+                        VenueProjections.standard(rest, System::currentTimeMillis))
+                .sink(sink)
+                .statusIntervalMillis(100L)
+                .idleParkNanos(TimeUnit.MILLISECONDS.toNanos(1))
+                .build();
+        feedThread = new Thread(feed::run, "t0190-feed");
+        feedThread.start();
+    }
+
+    /// Posts one admin command and checks it succeeded.
+    private void postCommand(final String path) throws Exception {
         HttpResponse<String> response = http.send(
                 HttpRequest.newBuilder(URI.create(baseUrl + path)).timeout(Duration.ofSeconds(5))
                         .POST(HttpRequest.BodyPublishers.noBody()).build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as("POST %s: %s", path, response.body()).isEqualTo(200);
+    }
+
+    /// Posts one admin command, then waits for both feed tables to match the REST views.
+    private void step(final String path) throws Exception {
+        postCommand(path);
         awaitEqual(path + " instrument-status", this::feedStatus, this::restStatus);
         awaitEqual(path + " kill-switch", this::feedBlocked, this::restBlocked);
     }
@@ -155,7 +196,7 @@ class TopologyBVenueStateFeedSystemTest {
 
     private Map<String, Map<String, Object>> restStatus() {
         Map<String, Map<String, Object>> view = new TreeMap<>();
-        touched.forEach(symbol -> {
+        INSTRUMENTS.keySet().forEach(symbol -> {
             JsonNode state = rest.get("/admin/instruments/" + symbol + "/state");
             Map<String, Object> row = new TreeMap<>();
             row.put("instrumentId", state.path("instrumentId").asLong());

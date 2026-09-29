@@ -22,6 +22,7 @@ import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.KillSwitchScope;
+import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PostCloseMode;
@@ -32,6 +33,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 /// T-0190 — the venue-state events the matching layer writes to the event log: one
 /// `KILL_SWITCH_ACK` per kill switch / release, `PRICE_REFERENCE` with phase changes and at an
@@ -47,6 +49,7 @@ class VenueEventEmissionTest {
     private EventLogWriter eventLog;
     private MatchingInstruments instruments;
     private long seq;
+    private @Nullable FakeLease lease;
 
     @BeforeEach
     void setUp(final @TempDir Path dir) {
@@ -144,6 +147,72 @@ class VenueEventEmissionTest {
         assertThat(phases).extracting(MatchingEvent::leavesQuantity).containsExactly(77L, 0L);
     }
 
+    @Test
+    void start_announcesEveryInstrumentsState_once_withAReferenceOnlyForTradedInstruments() {
+        dispatch(buy(101, MSFT, PRICE));
+        dispatch(sell(102, MSFT, PRICE));
+        dispatch(transition(AAPL, TradingState.HALTED, AuctionSubPhase.NONE));
+        int phasesBefore = logged(EventType.PHASE_CHANGE).size();
+        int referencesBefore = logged(EventType.PRICE_REFERENCE).size();
+
+        instruments.start();
+        instruments.start();
+
+        List<MatchingEvent> phases = logged(EventType.PHASE_CHANGE);
+        List<MatchingEvent> announced = phases.subList(phasesBefore, phases.size());
+        assertThat(announced).extracting(MatchingEvent::orderId, MatchingEvent::execType, MatchingEvent::leavesQuantity)
+                .containsExactly(
+                        tuple((long) AAPL, TradingState.HALTED.wireValue(), 0L),
+                        tuple((long) MSFT, TradingState.CONTINUOUS.wireValue(), 0L));
+        List<MatchingEvent> references = logged(EventType.PRICE_REFERENCE);
+        assertThat(references.subList(referencesBefore, references.size()))
+                .extracting(MatchingEvent::orderId, MatchingEvent::fillPrice)
+                .containsExactly(tuple((long) MSFT, PRICE));
+    }
+
+    @Test
+    void instrumentFirstSeenAfterStart_isAnnouncedBeforeItsFirstCommandIsApplied() {
+        instruments.start();
+        int before = logged(EventType.PHASE_CHANGE).size();
+
+        dispatch(transition(3, TradingState.HALTED, AuctionSubPhase.NONE));
+
+        List<MatchingEvent> phases = logged(EventType.PHASE_CHANGE);
+        assertThat(phases.subList(before, phases.size()))
+                .extracting(MatchingEvent::orderId, MatchingEvent::execType)
+                .containsExactly(
+                        tuple(3L, TradingState.CONTINUOUS.wireValue()),
+                        tuple(3L, TradingState.HALTED.wireValue()));
+    }
+
+    @Test
+    void nothingIsAnnounced_inRecoveryMode() {
+        instruments.setRecoveryMode(true);
+        instruments.start();
+        assertThat(logged(EventType.PHASE_CHANGE)).isEmpty();
+    }
+
+    @Test
+    void standby_announcesNothing_untilPromoted_thenOnce() {
+        lease = new FakeLease();
+        instruments = new MatchingInstruments(this::processor);
+        instruments.getOrCreate(AAPL);
+        instruments.getOrCreate(MSFT);
+
+        instruments.start();
+        assertThat(logged(EventType.PHASE_CHANGE)).as("standby").isEmpty();
+
+        lease.held = true;
+        for (InstrumentProcessor processor : instruments.all()) {
+            processor.setPromotionPending();
+            processor.pollPromotion();
+        }
+        instruments.start();
+
+        assertThat(logged(EventType.PHASE_CHANGE)).extracting(MatchingEvent::orderId)
+                .containsExactly((long) AAPL, (long) MSFT);
+    }
+
     // ------------------------------------------------------------------
 
     private long dispatch(final MatchingCommand command) {
@@ -200,7 +269,7 @@ class VenueEventEmissionTest {
                 null, new PostCloseManager(PostCloseMode.NO_ENTRY, closingPriceStore), closingPriceStore,
                 PostCloseMode.NO_ENTRY,
                 (Transport<MatchingCommand, MatchingEvent>) (Transport<?, ?>) new RecordingTransport(),
-                sessionTransports, null, null,
+                sessionTransports, null, lease,
                 syntheticCommand(), eventLog, null, null, null);
     }
 
@@ -223,6 +292,34 @@ class VenueEventEmissionTest {
                     }
                     return null;
                 });
+    }
+
+    /// A lease this process holds or not.
+    private static final class FakeLease implements LeaseManager {
+        private boolean held;
+
+        @Override
+        public long tryAcquire() {
+            return held ? 1L : -1L;
+        }
+
+        @Override
+        public void heartbeat(final long fencingToken) {
+        }
+
+        @Override
+        public void release(final long fencingToken) {
+        }
+
+        @Override
+        public boolean isHeld() {
+            return held;
+        }
+
+        @Override
+        public long currentFencingToken() {
+            return 1L;
+        }
     }
 
     /// Records outbound (session) events: eventType, orderId, execType.

@@ -221,6 +221,9 @@ public final class InstrumentProcessor implements Runnable {
     /// echoed in `leavesQuantity` of the `PHASE_CHANGE`s it emits.
     private long transitionToken;
 
+    /// T-0206: whether this processor has announced its current state (see [#announceState]).
+    private boolean stateAnnounced;
+
     // Inbound command queue (in Topology A: InProcessTransport's internal queue drain)
     private final Transport<MatchingCommand, MatchingEvent> inboundTransport;
 
@@ -1089,6 +1092,28 @@ public final class InstrumentProcessor implements Runnable {
 
         log.info("Promotion complete: {} triggered-pending "
                 + "stops submitted", pending.size());
+
+        // T-0206: a promoted standby has announced nothing yet (it discards events while it
+        // does not hold the lease).
+        announceState();
+    }
+
+    /// T-0206: publishes this instrument's current state — `PHASE_CHANGE(state, sub-phase, uncross
+    /// deadline)` and, once it has traded, `PRICE_REFERENCE(last trade)` — so the event log and the
+    /// session layer describe every instrument from the start, not from its first transition.
+    ///
+    /// Called on the matching thread once recovery has finished: by `MatchingInstruments` when the
+    /// matching thread starts or creates the processor later, and on lease promotion. Emits once;
+    /// does nothing in recovery mode or while this process does not hold the lease (a standby
+    /// announces when promoted).
+    void announceState() {
+        if (stateAnnounced || recoveryMode || (leaseManager != null && !leaseManager.isHeld())) {
+            return;
+        }
+        stateAnnounced = true;
+        emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(),
+                stateStore.getAuctionUncrossDeadlineNanos());
+        emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
     }
 
     private void handleStateTransition(final TradingState target, final AuctionSubPhase subPhase) {

@@ -70,6 +70,8 @@ public final class MatchingShard implements Runnable {
                 LOG.error("Error processing command on shard {}", shardIndex, e);
             }
         };
+        // T-0206: publish every instrument's current state before the first command.
+        instruments.start();
         PollIdle.Idler idler = PollIdle.newIdler();
         while (running) {
             pollPromotions();

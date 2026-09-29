@@ -178,4 +178,20 @@ class SessionTradingStateCacheTest {
         assertThat(b).containsExactly(TradingState.HALTED, TradingState.CONTINUOUS);
         assertThat(cache.transitionListenerCount()).isEqualTo(2);
     }
+
+    @Test
+    void phaseChangeThatChangesNothing_doesNotFireTheTransitionListeners() {
+        SessionTradingStateCache fresh = new SessionTradingStateCache();
+        List<TradingState> fired = new ArrayList<>();
+        fresh.addTransitionListener((id, state, reason, nanos) -> fired.add(state));
+
+        fresh.updateFromPhaseChange(1, TradingState.HALTED, AuctionSubPhase.NONE, 0L, 1L);
+        fresh.updateFromPhaseChange(1, TradingState.HALTED, AuctionSubPhase.NONE, 0L, 2L);
+        fresh.updateFromPhaseChange(1, TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING, 0L, 3L);
+        fresh.updateFromPhaseChange(1, TradingState.INTRADAY_AUCTION, AuctionSubPhase.UNCROSSING, 0L, 4L);
+
+        assertThat(fired).containsExactly(TradingState.HALTED, TradingState.INTRADAY_AUCTION,
+                TradingState.INTRADAY_AUCTION);
+        assertThat(fresh.snapshot(1).updatedNanos()).as("the snapshot is still refreshed").isEqualTo(4L);
+    }
 }

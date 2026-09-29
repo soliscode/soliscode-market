@@ -45,6 +45,7 @@ public final class MatchingInstruments {
 
     private @Nullable Consumer<InstrumentProcessor> initializer;
     private boolean recoveryMode;
+    private boolean started;
     private volatile long lastSequence;
 
     /// Creates an empty registry.
@@ -103,7 +104,20 @@ public final class MatchingInstruments {
         }
         register(created);
         LOG.info("Matching processor created for instrument {}", instrumentId);
+        if (started) {
+            created.announceState(); // T-0206: an instrument first seen after start
+        }
         return created;
+    }
+
+    /// T-0206: called by the matching thread when it starts, after recovery: each processor
+    /// announces its current state ([InstrumentProcessor#announceState]), as does every processor
+    /// created from now on.
+    public void start() {
+        started = true;
+        for (InstrumentProcessor processor : all) {
+            processor.announceState();
+        }
     }
 
     /// Returns every processor.

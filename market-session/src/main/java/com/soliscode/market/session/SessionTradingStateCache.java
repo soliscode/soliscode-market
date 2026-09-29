@@ -37,7 +37,7 @@ public final class SessionTradingStateCache {
     private volatile boolean phaseChangeFeed;
 
     /// T-0035 transition listener registry. Fired from `setState` and
-    /// `updateFromPhaseChange` after the cache write completes. Used by
+    /// `updateFromPhaseChange` (when the state or sub-phase changes) after the cache write completes. Used by
     /// `SecurityStatusBroadcaster` to fan-out `35=f` to logged-in FIX
     /// sessions on every state transition.
     private final CopyOnWriteArrayList<TransitionListener> listeners = new CopyOnWriteArrayList<>();
@@ -133,8 +133,13 @@ public final class SessionTradingStateCache {
                                        final AuctionSubPhase subPhase,
                                        final long auctionUncrossDeadlineNanos,
                                        final long transitionNanos) {
-        stateMap.put(instrumentId, new PhaseSnapshot(state, subPhase,
+        PhaseSnapshot previous = stateMap.put(instrumentId, new PhaseSnapshot(state, subPhase,
                 auctionUncrossDeadlineNanos, transitionNanos));
+        // T-0206: the matching layer re-announces every instrument's state when it starts; a
+        // PHASE_CHANGE that changes nothing is not a transition (no 35=f fan-out).
+        if (previous != null && previous.state() == state && previous.subPhase() == subPhase) {
+            return;
+        }
         fireTransition(instrumentId, state, 0, transitionNanos);
     }
 
