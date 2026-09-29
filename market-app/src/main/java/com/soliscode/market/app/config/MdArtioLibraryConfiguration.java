@@ -169,17 +169,28 @@ public class MdArtioLibraryConfiguration {
     /// @param applVerIdValidatorProvider T-0034 per-message `ApplVerID (1128)`
     ///        validator (DIC-4), present only when the F-038 plugin subsystem is
     ///        enabled; each acquired session's handler runs it before dispatch
+    /// @param mdArtioSessions records each acquired session (T-0208)
     /// @return the session-acquire handler
     @Bean
     public SessionAcquireHandler mdArtioSessionAcquireHandler(
             final MdRequestReceiver receiver,
-            final ObjectProvider<MdApplVerIdValidator> applVerIdValidatorProvider) {
+            final ObjectProvider<MdApplVerIdValidator> applVerIdValidatorProvider,
+            final MdArtioSessions mdArtioSessions) {
         final MdApplVerIdValidator applVerIdValidator = applVerIdValidatorProvider.getIfAvailable();
         return (session, acquiredInfo) -> {
             LOG.info("MD Artio session acquired: id={} compId={}/{}",
                     session.id(), session.compositeKey().localCompId(), session.compositeKey().remoteCompId());
+            mdArtioSessions.onAcquired(session);
             return new MdArtioSessionHandler(receiver, applVerIdValidator);
         };
+    }
+
+    /// T-0208: the MD sessions this library has acquired (see [MdArtioSessions]).
+    ///
+    /// @return the registry
+    @Bean
+    public MdArtioSessions mdArtioSessions() {
+        return new MdArtioSessions();
     }
 
     /// `FixLibrary` connected to the venue's `FixEngine` over `aeron:ipc`.

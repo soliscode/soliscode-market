@@ -5,9 +5,11 @@ import java.util.concurrent.locks.LockSupport;
 
 import org.springframework.context.ConfigurableApplicationContext;
 
+import com.soliscode.market.app.config.MdArtioSessions;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 
-/// T-0199 — waits for the venue to take ownership of a client's order-entry session.
+/// T-0199 — waits for the venue to take ownership of a client's order-entry session (and, T-0208,
+/// market-data session).
 ///
 /// A client's `start()` returns when its Logon is answered, but the venue's Artio engine answers
 /// the Logon itself, before the venue's `FixLibrary` has acquired the session. Anything the client
@@ -43,6 +45,33 @@ public final class ArtioVenueSessions {
             if (System.nanoTime() - deadline > 0) {
                 throw new IllegalStateException("Venue did not acquire session " + acceptorCompId + "->"
                         + clientCompId + " within " + timeout);
+            }
+            LockSupport.parkNanos(POLL_NANOS);
+        }
+    }
+
+    /// T-0208: blocks until the venue in `venueContext` has acquired the market-data session
+    /// `acceptorCompId` → `clientCompId` on its MD library — the market-data counterpart of
+    /// [#awaitAcquired]. A `35=V` sent before that is dropped, and the client waits in vain for its
+    /// snapshot.
+    ///
+    /// @param venueContext the Spring context running the venue's market-data acceptor
+    /// @param acceptorCompId the venue's acceptor CompID
+    /// @param clientCompId the client's CompID
+    /// @param timeout how long to wait
+    /// @throws IllegalStateException if the context has no MD Artio library, or the session is not
+    ///         acquired within `timeout`
+    public static void awaitMdAcquired(final ConfigurableApplicationContext venueContext,
+            final String acceptorCompId, final String clientCompId, final Duration timeout) {
+        MdArtioSessions sessions = venueContext.getBeanProvider(MdArtioSessions.class).getIfAvailable();
+        if (sessions == null) {
+            throw new IllegalStateException("No MD Artio library (MdArtioSessions) in the venue context");
+        }
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (!sessions.isAcquired(acceptorCompId, clientCompId)) {
+            if (System.nanoTime() - deadline > 0) {
+                throw new IllegalStateException("Venue did not acquire market-data session " + acceptorCompId
+                        + "->" + clientCompId + " within " + timeout);
             }
             LockSupport.parkNanos(POLL_NANOS);
         }
