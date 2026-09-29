@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
 import com.soliscode.market.session.SessionOutboundWriter;
 import com.soliscode.market.session.artiogen.builder.MarketDataRequestEncoder;
+import com.soliscode.market.session.artiogen.builder.TestRequestEncoder;
 import com.soliscode.market.test.fix.ArtioFixView;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
@@ -77,6 +78,8 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     public static final int DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30;
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtioMarketDataTestClient.class);
+    /// T-0207: bound on an [#awaitVenueProcessed] barrier.
+    private static final Duration BARRIER_TIMEOUT = Duration.ofSeconds(10);
 
     private static final int POLL_FRAGMENT_LIMIT = 10;
 
@@ -111,6 +114,8 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// T-0175: captured `ApplicationMessageRequestAck (35=BX)` responses to a
     /// FIX 5.0 `35=BW` REPLAY request.
     private final BlockingQueue<FixView> applicationMessageAckQueue = new LinkedBlockingQueue<>();
+    /// T-0207: pending [#awaitVenueProcessed] barriers, by `TestReqID`.
+    private final ConcurrentHashMap<String, CountDownLatch> heartbeatWaiters = new ConcurrentHashMap<>();
     /// T-0177: captured `ApplicationMessageReport (35=BY)` retransmission-complete
     /// reports.
     private final BlockingQueue<FixView> applicationMessageReportQueue = new LinkedBlockingQueue<>();
@@ -381,11 +386,52 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// `SubscriptionRequestType=2 (DISABLE_PREVIOUS_SNAPSHOT_UPDATE_REQUEST)`.
     ///
     /// @param symbol the instrument symbol to unsubscribe from
+    ///
+    /// T-0207: returns only once the venue has applied the unsubscribe ([#awaitVenueProcessed]).
+    /// FIX has no acknowledgement for an unsubscribe, so without that barrier a book change caused
+    /// right after this call can still be fanned out to the subscription and arrive as a `35=X`.
     public void unsubscribe(final String symbol) {
         synchronized (this) {
             String reqId = "MDREQ-UNSUB-" + (++reqIdCounter);
             sendMarketDataRequest(reqId, symbol, '2' /* DISABLE_PREVIOUS */, -1 /* unused */);
             activeSubscriptions.remove(symbol);
+        }
+        if (!awaitVenueProcessed(BARRIER_TIMEOUT)) {
+            throw new AssertionError("Venue did not answer the unsubscribe barrier for " + symbol
+                    + " within " + BARRIER_TIMEOUT);
+        }
+    }
+
+    /// T-0207: waits until the venue has processed every message this client sent before the call.
+    ///
+    /// Sends a `TestRequest (35=1)` with a fresh `TestReqID` and waits for the venue's `Heartbeat
+    /// (35=0)` echoing it. The venue handles a session's inbound messages in order on one poll thread
+    /// (a `35=V` subscribe / unsubscribe is applied to the subscription registry there, synchronously),
+    /// so the heartbeat is sent only after every earlier request has been applied; and anything the
+    /// venue sent before the heartbeat reaches this client first, on the same session.
+    ///
+    /// @param timeout how long to wait for the heartbeat
+    /// @return `true` if the heartbeat arrived in time
+    public boolean awaitVenueProcessed(final Duration timeout) {
+        final String testReqId = "BARRIER-" + System.nanoTime();
+        final CountDownLatch answered = new CountDownLatch(1);
+        heartbeatWaiters.put(testReqId, answered);
+        try {
+            final TestRequestEncoder request = new TestRequestEncoder();
+            if (fixtDefaultApplVerId != null) {
+                request.header().beginString("FIXT.1.1"); // as for the 35=V, see sendMarketDataRequest
+            }
+            request.testReqID(testReqId);
+            final long result = SessionOutboundWriter.send(sessionOrThrow(), request);
+            if (result < 0) {
+                throw new IllegalStateException("send(TestRequestEncoder) returned " + result);
+            }
+            return answered.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } finally {
+            heartbeatWaiters.remove(testReqId);
         }
     }
 
@@ -722,12 +768,23 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             if (msg != null) {
                 throw new AssertionError(
                         "Unexpected MarketDataIncrementalRefresh received for symbol="
-                                + symbol + " within " + within);
+                                + symbol + " within " + within + ": " + describe(msg));
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted", e);
         }
+    }
+
+    /// The fields of a captured message that identify it in a failure message.
+    private static String describe(final FixView msg) {
+        StringBuilder text = new StringBuilder();
+        for (int tag : new int[] {FixTags.MD_REQ_ID, FixTags.RPT_SEQ, FixTags.MD_ENTRY_PX, FixTags.MD_ENTRY_SIZE}) {
+            if (msg.isSetField(tag)) {
+                text.append(tag).append('=').append(msg.getString(tag)).append(' ');
+            }
+        }
+        return text.toString().trim();
     }
 
     // --- Capture management ---
@@ -764,9 +821,9 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         // cleanup never fires between tests).
         //
         // The bridge processes the 35=V on the library poll thread, which
-        // is asynchronous to this call. Wait briefly so a subsequent
-        // `subscribe` from the same test method does not race past the
-        // unsubscribe — otherwise the bridge sees the new subscribe before
+        // is asynchronous to this call. Wait for the venue to apply it so a
+        // subsequent `subscribe` from the same test method does not race past
+        // the unsubscribe — otherwise the bridge sees the new subscribe before
         // the old subscription is dropped, treats it as a duplicate, and
         // the test misses both the initial snapshot AND every
         // BookChanged-driven update that follows.
@@ -790,16 +847,11 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                 activeSubscriptions.clear();
             }
         }
-        if (anyUnsubscribed) {
-            // Empirically tuned: 50ms covers the wire round-trip plus the
-            // bridge's library-poll-thread drain plus the matching-thread
-            // CoW publish cycle in the common case. Higher values (200ms)
-            // were measured to make things WORSE because each test in the
-            // suite pays the cost — driving overall CPU/scheduling
-            // contention up. The pause is best-effort; tests that
-            // subscribe + immediately await snapshots already absorb
-            // remaining slack via the 20s `awaitSnapshotWith` deadline.
-            LockSupport.parkNanos(Duration.ofMillis(50L).toNanos());
+        if (anyUnsubscribed && !awaitVenueProcessed(BARRIER_TIMEOUT)) {
+            // T-0207: replaces an empirically tuned 50 ms pause with a barrier that proves the venue
+            // has applied the unsubscribes (see awaitVenueProcessed). Best-effort here: a missed
+            // barrier only risks the next subscribe racing the unsubscribe, as the pause did.
+            LOG.warn("clearCaptured: venue did not answer the unsubscribe barrier within {}", BARRIER_TIMEOUT);
         }
         allMessages.clear();
         snapshotQueues.values().forEach(BlockingQueue::clear);
@@ -963,6 +1015,14 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                     if (q != null) {
                         q.offer(view);
                     }
+                }
+            }
+        } else if ("0".equals(msgType)) {
+            // T-0207: a heartbeat answering an awaitVenueProcessed barrier.
+            if (view.isSetField(FixTags.TEST_REQ_ID)) {
+                final CountDownLatch waiter = heartbeatWaiters.get(view.getString(FixTags.TEST_REQ_ID));
+                if (waiter != null) {
+                    waiter.countDown();
                 }
             }
         } else if ("Y".equals(msgType)) {
