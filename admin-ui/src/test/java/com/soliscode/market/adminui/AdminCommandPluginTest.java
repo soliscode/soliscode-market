@@ -45,9 +45,14 @@ class AdminCommandPluginTest {
             exchanges.add(new Exchange(exchange.getRequestMethod(), exchange.getRequestURI().getRawPath(),
                     exchange.getRequestURI().getRawQuery(), exchange.getRequestHeaders().getFirst("X-Admin-Key"),
                     new String(body, StandardCharsets.UTF_8)));
-            byte[] out = responseBody.getBytes(StandardCharsets.UTF_8);
+            boolean lookup = "GET".equals(exchange.getRequestMethod());
+            String answer = !lookup ? responseBody : exchange.getRequestURI().getPath().endsWith("/7")
+                    ? "{\"instrument\":{\"id\":7,\"symbol\":\"AAPL\"}}"
+                    : "{\"code\":\"NOT_FOUND\",\"reason\":\"unknown instrument 9\"}";
+            byte[] out = answer.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(status, out.length);
+            exchange.sendResponseHeaders(lookup && answer.contains("NOT_FOUND") ? 404 : lookup ? 200 : status,
+                    out.length);
             try (OutputStream os = exchange.getResponseBody()) {
                 os.write(out);
             }
@@ -98,6 +103,30 @@ class AdminCommandPluginTest {
         assertThat(exchanges.get(0).query()).isEqualTo("reason=runaway+algo");
         assertThat(exchanges.get(0).body()).isEmpty();
         assertThat(exchanges.get(1).path()).isEqualTo("/admin/kill-switch/firm/3/unblock");
+    }
+
+    @Test
+    void aTradingStateHalt_looksUpTheSymbol_andUsesTheSequencedRoute() {
+        Outcome outcome = run("market.trading.halt", Map.of("instrumentId", 7L, "reason", "news pending"));
+
+        assertThat(outcome.result).isNotNull();
+        assertThat(exchanges).hasSize(2);
+        assertThat(exchanges.get(0).method()).isEqualTo("GET");
+        assertThat(exchanges.get(0).path()).isEqualTo("/admin/instruments/7");
+        assertThat(exchanges.get(0).apiKey()).isEqualTo("secret-key");
+        assertThat(exchanges.get(1).method()).isEqualTo("POST");
+        assertThat(exchanges.get(1).path()).isEqualTo("/admin/instruments/AAPL/halt");
+        assertThat(exchanges.get(1).query()).isEqualTo("reason=news+pending");
+        assertThat(exchanges.get(1).body()).as("no JSON body: the sequenced, symbol-keyed route").isEmpty();
+    }
+
+    @Test
+    void aTradingStateCommand_forAnUnknownInstrument_isRejectedWithTheApisCode() {
+        Outcome outcome = run("market.trading.halt", Map.of("instrumentId", 9L, "reason", "r"));
+
+        assertThat(outcome.code).isEqualTo("NOT_FOUND");
+        assertThat(outcome.message).isEqualTo("unknown instrument 9");
+        assertThat(exchanges).hasSize(1);
     }
 
     @Test

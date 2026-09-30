@@ -169,7 +169,7 @@ Plugins are configured per **data source** in the monolith's Application Definit
 
 [`webui/market-admin-dev.json`](webui/market-admin-dev.json) and
 [`webui/market-admin-prod.json`](webui/market-admin-prod.json) define the admin UI: the same eleven
-tables, ten panels and sixteen commands in both (ADR-037: one set of table specs, two sources). Only
+tables, ten panels and twenty-two commands in both (ADR-037: one set of table specs, two sources). Only
 the `venue` data source differs:
 
 | File | `venue` source | Tables |
@@ -223,7 +223,7 @@ REST API** (ADR-037 §5), because the stock `soliscode.rest` cannot send `X-Admi
 like `/admin/instruments/{id}/halt`. Config: `adminRestBaseUrl` (required), `adminApiKey`,
 `httpTimeoutMs` (connect timeout, default 5000).
 
-- Commands (`AdminCommandPlugin.ROUTES`): `market.instrument.halt|resume|suspend|unsuspend`,
+- Commands (`AdminCommandPlugin.ROUTES`): `market.trading.halt|resume|resume-auction|suspend|unsuspend|trigger-auction` (the matching trading state, via the sequenced symbol-keyed routes; the plugin reads the symbol first), `market.instrument.halt|resume|suspend|unsuspend` (the pre-trade flags),
   `market.firm.suspend|resume`, `market.account.close`, `market.session.remove`,
   `market.config.set|reset`, `market.kill-switch.session|firm|account` and their `.unblock`.
 - Every command needs a non-blank `reason`; without one it is rejected on that field and never sent.

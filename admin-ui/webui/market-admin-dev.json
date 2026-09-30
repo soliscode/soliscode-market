@@ -780,7 +780,7 @@
     {
       "id": "panel.market-overview",
       "title": "Market Overview",
-      "description": "Feed health, instrument trading status and halt/resume/suspend commands.",
+      "description": "Feed health and each instrument's trading state, with halt, resume, suspend and auction commands on the matching engine.",
       "layout": {
         "direction": "column",
         "children": [
@@ -886,7 +886,7 @@
                     "label": "Halt",
                     "placement": "context",
                     "target": {
-                      "command": "market.instrument.halt",
+                      "command": "market.trading.halt",
                       "bind": {
                         "instrumentId": "row.instrumentId"
                       },
@@ -901,7 +901,7 @@
                     "label": "Resume",
                     "placement": "context",
                     "target": {
-                      "command": "market.instrument.resume",
+                      "command": "market.trading.resume",
                       "bind": {
                         "instrumentId": "row.instrumentId"
                       },
@@ -912,11 +912,26 @@
                     "menuOrder": 20
                   },
                   {
+                    "name": "resume-auction",
+                    "label": "Resume via Auction",
+                    "placement": "context",
+                    "target": {
+                      "command": "market.trading.resume-auction",
+                      "bind": {
+                        "instrumentId": "row.instrumentId"
+                      },
+                      "mode": "form"
+                    },
+                    "menuLocation": "Resume via Auction",
+                    "menuGroup": "1_row",
+                    "menuOrder": 30
+                  },
+                  {
                     "name": "suspend",
                     "label": "Suspend",
                     "placement": "context",
                     "target": {
-                      "command": "market.instrument.suspend",
+                      "command": "market.trading.suspend",
                       "bind": {
                         "instrumentId": "row.instrumentId"
                       },
@@ -924,14 +939,14 @@
                     },
                     "menuLocation": "Suspend",
                     "menuGroup": "1_row",
-                    "menuOrder": 30
+                    "menuOrder": 40
                   },
                   {
                     "name": "unsuspend",
                     "label": "Unsuspend",
                     "placement": "context",
                     "target": {
-                      "command": "market.instrument.unsuspend",
+                      "command": "market.trading.unsuspend",
                       "bind": {
                         "instrumentId": "row.instrumentId"
                       },
@@ -939,11 +954,26 @@
                     },
                     "menuLocation": "Unsuspend",
                     "menuGroup": "1_row",
-                    "menuOrder": 40
+                    "menuOrder": 50
+                  },
+                  {
+                    "name": "trigger-auction",
+                    "label": "Trigger Auction",
+                    "placement": "context",
+                    "target": {
+                      "command": "market.trading.trigger-auction",
+                      "bind": {
+                        "instrumentId": "row.instrumentId"
+                      },
+                      "mode": "form"
+                    },
+                    "menuLocation": "Trigger Auction",
+                    "menuGroup": "1_row",
+                    "menuOrder": 60
                   }
                 ]
               },
-              "title": "Instrument status"
+              "title": "Instrument trading status"
             }
           }
         ]
@@ -952,7 +982,7 @@
     {
       "id": "panel.instruments",
       "title": "Instruments",
-      "description": "Instrument reference data.",
+      "description": "Instrument reference data. Halt / suspend here set the pre-trade flags that reject new orders; the matching trading state is on Market Overview.",
       "view": {
         "id": "instruments",
         "type": "table",
@@ -1016,7 +1046,7 @@
           "rowActions": [
             {
               "name": "halt",
-              "label": "Halt",
+              "label": "Halt Order Entry",
               "placement": "context",
               "target": {
                 "command": "market.instrument.halt",
@@ -1025,13 +1055,13 @@
                 },
                 "mode": "form"
               },
-              "menuLocation": "Halt",
+              "menuLocation": "Halt Order Entry",
               "menuGroup": "1_row",
               "menuOrder": 10
             },
             {
               "name": "resume",
-              "label": "Resume",
+              "label": "Resume Order Entry",
               "placement": "context",
               "target": {
                 "command": "market.instrument.resume",
@@ -1040,9 +1070,39 @@
                 },
                 "mode": "form"
               },
-              "menuLocation": "Resume",
+              "menuLocation": "Resume Order Entry",
               "menuGroup": "1_row",
               "menuOrder": 20
+            },
+            {
+              "name": "suspend",
+              "label": "Suspend (pre-trade)",
+              "placement": "context",
+              "target": {
+                "command": "market.instrument.suspend",
+                "bind": {
+                  "instrumentId": "row.id"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Suspend (pre-trade)",
+              "menuGroup": "1_row",
+              "menuOrder": 30
+            },
+            {
+              "name": "unsuspend",
+              "label": "Unsuspend (pre-trade)",
+              "placement": "context",
+              "target": {
+                "command": "market.instrument.unsuspend",
+                "bind": {
+                  "instrumentId": "row.id"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Unsuspend (pre-trade)",
+              "menuGroup": "1_row",
+              "menuOrder": 40
             }
           ]
         }
@@ -1673,8 +1733,134 @@
   ],
   "commands": [
     {
+      "id": "market.trading.halt",
+      "title": "Halt Trading",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.trading.resume",
+      "title": "Resume Trading",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.trading.resume-auction",
+      "title": "Resume via Auction",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.trading.suspend",
+      "title": "Suspend Trading",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.trading.unsuspend",
+      "title": "Unsuspend Trading",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.trading.trigger-auction",
+      "title": "Trigger Intraday Auction",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
       "id": "market.instrument.halt",
-      "title": "Halt Instrument",
+      "title": "Halt Order Entry (pre-trade)",
       "source": "market-admin",
       "timeoutMs": 10000,
       "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
@@ -1695,7 +1881,7 @@
     },
     {
       "id": "market.instrument.resume",
-      "title": "Resume Instrument",
+      "title": "Resume Order Entry (pre-trade)",
       "source": "market-admin",
       "timeoutMs": 10000,
       "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
@@ -1716,7 +1902,7 @@
     },
     {
       "id": "market.instrument.suspend",
-      "title": "Suspend Instrument",
+      "title": "Suspend Instrument (pre-trade)",
       "source": "market-admin",
       "timeoutMs": 10000,
       "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
@@ -1737,7 +1923,7 @@
     },
     {
       "id": "market.instrument.unsuspend",
-      "title": "Unsuspend Instrument",
+      "title": "Unsuspend Instrument (pre-trade)",
       "source": "market-admin",
       "timeoutMs": 10000,
       "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",

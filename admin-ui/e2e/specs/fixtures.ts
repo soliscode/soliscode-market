@@ -1,0 +1,112 @@
+import { type APIRequestContext, type Locator, type Page, test as base, expect } from '@playwright/test';
+
+// T-0195 shared helpers. Selectors follow WebUI's own e2e suites (client/apps/demo/e2e-system,
+// client/apps/dev-harness/e2e): the shell's connection state, the panel catalog ("Add Panel"),
+// `[data-sc-panel="<id>"]` panels, pooled grid rows `.sc-row[data-key]` and cells
+// `.sc-cell[data-col="<column>"]`.
+
+const MONOLITH = `http://localhost:${process.env.MONOLITH_PORT ?? '8090'}`;
+export const VENUE = process.env.MARKET_ADMIN_URL ?? 'http://localhost:8080';
+export const ADMIN_KEY = process.env.MARKET_ADMIN_KEY ?? 'e2e-admin-key';
+
+/** The market app's panels (admin-ui/webui/generate-definitions.py). */
+export const PANELS = {
+  overview: 'panel.market-overview',
+  instruments: 'panel.instruments',
+  groups: 'panel.instrument-groups',
+  firms: 'panel.firms',
+  accounts: 'panel.accounts',
+  sessions: 'panel.sessions',
+  config: 'panel.config',
+  killSwitch: 'panel.kill-switch',
+  book: 'panel.book',
+  tradeStats: 'panel.trade-stats',
+} as const;
+
+async function resetWorkspace(request: APIRequestContext): Promise<void> {
+  const res = await request.post(`${MONOLITH}/dev/workspace/reset`);
+  if (!res.ok()) {
+    throw new Error(`workspace reset failed: ${String(res.status())}`);
+  }
+}
+
+export const test = base.extend<{
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+  workspaceReset: void;
+}>({
+  workspaceReset: [
+    async ({ request }, use) => {
+      await resetWorkspace(request);
+      await use();
+    },
+    { auto: true },
+  ],
+});
+
+export { expect };
+
+/** Boot the shell to a connected, rendered state. */
+export async function boot(page: Page): Promise<void> {
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected', { timeout: 30_000 });
+  await expect(page.locator('[data-testid="shell-root"]')).toHaveAttribute('data-ready', 'true');
+}
+
+/** Open a panel from the catalog (an unknown app starts with an empty layout) and return it. */
+export async function openPanel(page: Page, panelId: string, title: string): Promise<Locator> {
+  const panel = page.locator(`[data-sc-panel="${panelId}"]`);
+  if (!(await panel.isVisible())) {
+    await page.getByRole('button', { name: 'Add Panel' }).click();
+    const catalog = page.locator('.sc-catalog-dialog');
+    await catalog.waitFor();
+    await catalog.getByText(title, { exact: true }).click();
+    await page.keyboard.press('Escape');
+  }
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+/** The live row with key `key` in a panel's grid (optionally a named view of a multi-view panel). */
+export function row(panel: Locator, key: string): Locator {
+  return panel.locator(`.sc-row[data-key="${key}"]`);
+}
+
+/** One cell of a row. */
+export function cell(rowLocator: Locator, column: string): Locator {
+  return rowLocator.locator(`.sc-cell[data-col="${column}"]`);
+}
+
+/**
+ * Changes an instrument's matching trading state behind the UI, through the venue's sequenced,
+ * symbol-keyed route (the typed `/admin/instruments/{id}/halt` sets only the pre-trade flag).
+ */
+export async function tradingState(
+  request: APIRequestContext,
+  symbol: string,
+  action: 'halt' | 'resume',
+  reason: string,
+): Promise<void> {
+  const res = await request.post(`${VENUE}/admin/instruments/${symbol}/${action}?reason=${encodeURIComponent(reason)}`, {
+    headers: { 'X-Admin-Key': ADMIN_KEY },
+  });
+  if (!res.ok()) {
+    throw new Error(`${action} ${symbol} → ${String(res.status())}: ${await res.text()}`);
+  }
+}
+
+/** Calls the venue's typed admin REST API directly (to mutate state behind the UI's back). */
+export async function adminRest(
+  request: APIRequestContext,
+  method: 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  body: Record<string, unknown>,
+): Promise<void> {
+  const res = await request.fetch(`${VENUE}${path}`, {
+    method,
+    headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
+    data: body,
+  });
+  if (!res.ok()) {
+    throw new Error(`${method} ${path} → ${String(res.status())}: ${await res.text()}`);
+  }
+}

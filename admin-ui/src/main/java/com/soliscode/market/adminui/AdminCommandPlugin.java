@@ -41,9 +41,16 @@ import tools.jackson.databind.node.ObjectNode;
 ///
 /// **Commands.** The metadata command id selects a route in [#ROUTES]; `{name}` segments of the path
 /// are filled from the command's params (URL-encoded), and the listed body params are sent as a JSON
-/// object (every value as a string: the API coerces it to the key's type). The kill-switch routes
-/// take the reason as a query parameter, as the venue's `AdminRestController` does. Every command
-/// needs a non-blank `reason`; without one it is rejected here with a field error, never sent.
+/// object (every value as a string: the API coerces it to the key's type). The kill-switch and
+/// trading-state routes take the reason as a query parameter, as the venue's `AdminRestController`
+/// does. Every command needs a non-blank `reason`; without one it is rejected here with a field
+/// error, never sent.
+///
+/// **Two halts.** `market.instrument.*` are the typed instrument-service commands: they set the
+/// reference-data `halted` / `suspended` flags that pre-trade checks enforce. `market.trading.*` change
+/// the matching engine's trading state (`instrument-status`) through the sequenced `AdminRestController`
+/// routes, which are keyed by symbol: the plugin first reads the instrument (`GET
+/// /admin/instruments/{instrumentId}`) for its symbol.
 ///
 /// **Outcome.** A 2xx response is the command's result (the response object's scalar fields). Any
 /// other status rejects with the API's code — `code` from a typed endpoint (`MISSING_REASON`,
@@ -78,6 +85,12 @@ public final class AdminCommandPlugin implements ActionPlugin {
             body("market.instrument.resume", "POST", "/admin/instruments/{instrumentId}/resume"),
             body("market.instrument.suspend", "POST", "/admin/instruments/{instrumentId}/suspend"),
             body("market.instrument.unsuspend", "POST", "/admin/instruments/{instrumentId}/unsuspend"),
+            trading("market.trading.halt", "halt"),
+            trading("market.trading.resume", "resume"),
+            trading("market.trading.resume-auction", "resume-auction"),
+            trading("market.trading.suspend", "suspend"),
+            trading("market.trading.unsuspend", "unsuspend"),
+            trading("market.trading.trigger-auction", "trigger-auction"),
             body("market.firm.suspend", "POST", "/admin/firms/{firmId}/suspend"),
             body("market.firm.resume", "POST", "/admin/firms/{firmId}/resume"),
             body("market.account.close", "DELETE", "/admin/accounts/{accountId}"),
@@ -164,17 +177,22 @@ public final class AdminCommandPlugin implements ActionPlugin {
             callback.reject("UNAVAILABLE", PLUGIN_ID + " plugin is not running", List.of());
             return;
         }
-        HttpRequest request;
-        try {
-            request = request(base, route, command);
-        } catch (MissingParamException e) {
-            callback.reject("MISSING_PARAM", e.getMessage(), List.of(new FieldError(e.param, e.getMessage())));
-            return;
-        }
         callback.ack();
         HttpResponse<String> response;
         try {
+            FieldMap params = command.params();
+            if (route.symbolLookup()) {
+                String symbol = symbolOf(client, base, param(params, "instrumentId"), command, callback);
+                if (symbol == null) {
+                    return;
+                }
+                params = FieldMap.builder().put("symbol", symbol).build().merge(params);
+            }
+            HttpRequest request = request(base, route, params, command.timeout());
             response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (MissingParamException e) {
+            callback.reject("MISSING_PARAM", e.getMessage(), List.of(new FieldError(e.param, e.getMessage())));
+            return;
         } catch (IOException e) {
             LOG.log(Level.WARNING, () -> "admin command " + command.commandId() + " failed: " + e);
             callback.reject("UNAVAILABLE", "the venue admin API could not be reached: " + e.getMessage(), List.of());
@@ -187,11 +205,33 @@ public final class AdminCommandPlugin implements ActionPlugin {
         deliver(response, callback);
     }
 
+    /// The symbol of `instrumentId`, read from the typed instrument API; `null` (the command rejected)
+    /// if it cannot be read.
+    private @Nullable String symbolOf(final HttpClient client, final String base, final @Nullable String instrumentId,
+            final CommandRequest command, final CommandCallback callback) throws IOException, InterruptedException {
+        if (instrumentId == null || instrumentId.isBlank()) {
+            throw new MissingParamException("instrumentId");
+        }
+        HttpRequest.Builder get = HttpRequest.newBuilder(URI.create(base + "/admin/instruments/"
+                        + URLEncoder.encode(instrumentId, StandardCharsets.UTF_8)))
+                .timeout(command.timeout()).header("Accept", "application/json").GET();
+        if (apiKey != null) {
+            get.header(API_KEY_HEADER, apiKey);
+        }
+        HttpResponse<String> response = client.send(get.build(), HttpResponse.BodyHandlers.ofString());
+        String symbol = text(parse(response.body()).path("instrument"), "symbol");
+        if (response.statusCode() / 100 != 2 || symbol == null) {
+            deliver(response, callback);
+            return null;
+        }
+        return symbol;
+    }
+
     /// Builds the HTTP request for one command.
-    HttpRequest request(final String base, final Route route, final CommandRequest command) {
-        String reason = param(command.params(), REASON);
-        StringBuilder uri = new StringBuilder(base).append(expand(route.path(), command.params()));
-        HttpRequest.Builder builder = HttpRequest.newBuilder().timeout(command.timeout());
+    HttpRequest request(final String base, final Route route, final FieldMap params, final Duration timeout) {
+        String reason = param(params, REASON);
+        StringBuilder uri = new StringBuilder(base).append(expand(route.path(), params));
+        HttpRequest.Builder builder = HttpRequest.newBuilder().timeout(timeout);
         if (apiKey != null) {
             builder.header(API_KEY_HEADER, apiKey);
         }
@@ -201,7 +241,7 @@ public final class AdminCommandPlugin implements ActionPlugin {
         } else {
             ObjectNode body = JSON.createObjectNode();
             for (String name : route.bodyParams()) {
-                String value = param(command.params(), name);
+                String value = param(params, name);
                 if (value == null) {
                     throw new MissingParamException(name);
                 }
@@ -293,17 +333,25 @@ public final class AdminCommandPlugin implements ActionPlugin {
     }
 
     private static @Nullable String text(final JsonNode body, final String field) {
-        JsonNode value = body.get(field);
+        JsonNode value = body.path(field);
+        if (value.isMissingNode()) {
+            return null;
+        }
         return value == null || value.isNull() || !value.isValueNode() ? null : value.asString();
     }
 
     private static Map.Entry<String, Route> body(final String commandId, final String method, final String path,
             final String... bodyParams) {
-        return Map.entry(commandId, new Route(method, path, List.of(bodyParams), false));
+        return Map.entry(commandId, new Route(method, path, List.of(bodyParams), false, false));
     }
 
     private static Map.Entry<String, Route> query(final String commandId, final String path) {
-        return Map.entry(commandId, new Route("POST", path, List.of(), true));
+        return Map.entry(commandId, new Route("POST", path, List.of(), true, false));
+    }
+
+    private static Map.Entry<String, Route> trading(final String commandId, final String action) {
+        return Map.entry(commandId, new Route("POST", "/admin/instruments/{symbol}/" + action, List.of(), true,
+                true));
     }
 
     /// One command's REST route.
@@ -311,8 +359,10 @@ public final class AdminCommandPlugin implements ActionPlugin {
     /// @param method the HTTP method
     /// @param path the path, with `{param}` segments filled from the command's params
     /// @param bodyParams params sent in the JSON body besides the reason
-    /// @param reasonInQuery whether the reason goes in the query string (legacy kill-switch routes)
-    public record Route(String method, String path, List<String> bodyParams, boolean reasonInQuery) {
+    /// @param reasonInQuery whether the reason goes in the query string (legacy `AdminRestController` routes)
+    /// @param symbolLookup whether `{symbol}` is read from the instrument named by the `instrumentId` param
+    public record Route(String method, String path, List<String> bodyParams, boolean reasonInQuery,
+            boolean symbolLookup) {
     }
 
     /// A path or body param the command did not carry.
