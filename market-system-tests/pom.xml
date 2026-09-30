@@ -22,6 +22,10 @@
         <!-- T-0154: surefire fork JVMs for the suite; override with
              -Dsystem.tests.fork.count=N on weaker machines or in CI. -->
         <system.tests.fork.count>4</system.tests.fork.count>
+        <!-- T-0197: the Kafka feed system tests run the market-event-feed output and an embedded
+             broker next to an in-JVM venue. This test module is not a venue process and ships
+             nothing, so rule I-1's Kafka ban does not apply to it (market-app stays banned). -->
+        <kafka.ban.skip>true</kafka.ban.skip>
     </properties>
 
     <dependencies>
@@ -37,6 +41,55 @@
         <dependency>
             <groupId>com.soliscode</groupId>
             <artifactId>market-app</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- T-0197: the event feed's Kafka output, its embedded KRaft test broker (test-jar) and the
+             broker's server jars, and the orchestrator's manifest / launch classes for the
+             event-feed role test. -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-event-feed</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-event-feed</artifactId>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka_2.13</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-server</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-metadata</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-raft</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-storage</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-server-common</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-orchestrator</artifactId>
             <scope>test</scope>
         </dependency>
         <!-- T-0131: market-admin is pulled in transitively via market-app

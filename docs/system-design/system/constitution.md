@@ -103,6 +103,8 @@ The system is composed of five independent layers. **No layer has a compile-time
 
 **Exception — `market-admin`:** `market-admin` is an intentional exception to the annotation-free layer isolation rule. It contains Spring MVC annotations (`@RestController`, `@RequestMapping`) on `AdminRestController` only, and depends on `market-api` and `market-transport` (for `AdminTransport` and SBE-encoded admin messages). It does not depend on any business-logic module (`market-session`, `market-matching`, `market-rfq`, `market-sequencer`). This is acceptable because the admin API is not on the latency-critical path.
 
+**Spring confinement.** Spring annotations live only in the application and composition modules: `market-app` (all venue DI wiring), `market-admin` (its operator-facing REST/JMX surface, per the exception above), and the standalone Spring Boot processes that are not venue processes — `market-orchestrator` (ADR-026) and `market-event-feed`, the market event feed's Kafka output (ADR-037, T-0197). Every other module, including `market-event-feed-core`, has zero Spring imports.
+
 ---
 
 ## 5. Anti-Patterns (Never Do These)

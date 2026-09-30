@@ -185,6 +185,24 @@ class KafkaFeedSinkTest {
     }
 
     @Test
+    void aSendTurnedAwayForMissingMetadata_isRetried_notTakenAsAFailure() {
+        // max.block.ms = 1: sends to brand-new topics are rejected before buffering (the Kafka 4
+        // producer reports that through the callback, not by throwing), until metadata arrives.
+        KafkaFeedSettings defaults = KafkaFeedSettings.defaults(broker.bootstrapServers());
+        sink = new KafkaFeedSink(topics, new KafkaFeedSettings(defaults.bootstrapServers(), defaults.partitions(),
+                defaults.replicationFactor(), 0L, 0L, 1L, 10_000L, Map.of()));
+        for (int i = 0; i < 25; i++) {
+            sink.upsert("t" + (i % 5), "k" + i, FeedRow.builder(1, i, i).string("k", "k" + i).build());
+        }
+
+        assertThat(sink.awaitDrained(TIMEOUT)).isTrue();
+        assertThat(sink.failure()).isEmpty();
+        for (int t = 0; t < 5; t++) {
+            assertThat(readAll(topics.state("t" + t), 5)).hasSize(5);
+        }
+    }
+
+    @Test
     void theFeedPauses_whenTooMuchIsPending() {
         broker.stop();
         try {

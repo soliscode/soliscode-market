@@ -9,6 +9,11 @@ spring:
 server:
   port: 8097
 
+logging:
+  level:
+    # The Kafka clients log every config block at INFO; warnings (e.g. broker unreachable) still show.
+    org.apache.kafka: WARN
+
 management:
   endpoints:
     web:

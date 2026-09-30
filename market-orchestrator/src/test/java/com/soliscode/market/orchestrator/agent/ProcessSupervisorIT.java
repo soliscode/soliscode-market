@@ -1,11 +1,14 @@
 package com.soliscode.market.orchestrator.agent;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -45,6 +48,20 @@ class ProcessSupervisorIT {
         waitFor(() -> !s.get("sleeper").orElseThrow().isRunning(),
             Duration.ofSeconds(2));
         assertThat(s.get("sleeper").orElseThrow().isRunning()).isFalse();
+    }
+
+    @Test
+    void aChattyChild_isNotBlockedByItsOutput_andLogsToItsRoleFile(@TempDir final Path logs) throws Exception {
+        ProcessSupervisor s = new ProcessSupervisor(Duration.ofSeconds(2),
+            () -> new CircuitBreaker(3, Duration.ofMinutes(5)), (role, event) -> { }, logs);
+        // ~1 MB of output: far past a pipe buffer, which nobody would read.
+        s.start("chatty", List.of("sh", "-c", "i=0; while [ $i -lt 20000 ]; do "
+            + "echo 'line of output padding padding padding padding'; i=$((i+1)); done; echo done"));
+
+        waitFor(() -> !s.get("chatty").orElseThrow().isRunning(), Duration.ofSeconds(20));
+
+        assertThat(s.get("chatty").orElseThrow().isRunning()).as("the child ran to completion").isFalse();
+        assertThat(Files.readString(logs.resolve("chatty.log"))).endsWith("done\n");
     }
 
     // Note: stop_hungProcess_escalatesToSigkill is deferred to a future

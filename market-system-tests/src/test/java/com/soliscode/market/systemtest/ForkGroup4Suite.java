@@ -34,6 +34,8 @@ import org.junit.platform.suite.api.Suite;
         SessionLayerWarmStandbyRtoSystemTest.class,
         SessionRecoverySystemTest.class,
         TopologyBCancelReplaceSystemTest.class,
+        TopologyBEventFeedRoleSystemTest.class,
+        TopologyBKafkaFeedSystemTest.class,
         TopologyBMarketDataDepthSystemTest.class,
         TopologyBMarketFeedSystemTest.class,
         TopologyBMultiProcessSystemTest.class,

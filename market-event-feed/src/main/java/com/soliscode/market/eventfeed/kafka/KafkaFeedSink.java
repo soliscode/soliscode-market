@@ -11,6 +11,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
@@ -26,6 +27,7 @@ import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
@@ -235,24 +237,30 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
         }
     }
 
-    /// Hands one record to the producer; its acknowledgement settles the pending count.
+    /// Hands one record to the producer; its acknowledgement settles the pending count. `false` if the
+    /// producer turned it away before buffering it (topic metadata unavailable within `max.block.ms`,
+    /// buffer exhausted): the caller retries it. The Kafka 4 producer reports that through the
+    /// returned future and the callback, not by throwing, so it must not be taken as a failure.
     private boolean send(final Send send) {
         if (!ensureTopic(send.topic(), send.compacted())) {
             return false;
         }
-        try {
-            producer.send(new ProducerRecord<>(send.topic(), send.key(), send.value()), (metadata, error) -> {
-                if (error == null) {
-                    pending.decrementAndGet();
-                } else {
-                    fail(error);
-                }
-            });
-            return true;
-        } catch (org.apache.kafka.common.errors.TimeoutException e) {
-            log.debug("broker unavailable for {} ({}); retrying", send.topic(), e.getMessage());
+        Attempt attempt = new Attempt();
+        Future<RecordMetadata> result = producer.send(new ProducerRecord<>(send.topic(), send.key(), send.value()),
+                (metadata, error) -> {
+                    if (error == null) {
+                        pending.decrementAndGet();
+                    } else if (attempt.returned || !(error instanceof RetriableException)) {
+                        // After buffering only a non-retriable error (or expiry) reaches the callback.
+                        fail(error);
+                    }
+                });
+        attempt.returned = true;
+        if (rejectedBeforeBuffering(result)) {
+            log.debug("broker unavailable for {}; retrying", send.topic());
             return false;
         }
+        return true;
     }
 
     private boolean sendStatus(final FeedRow status) {
@@ -262,17 +270,36 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
                 statusSlot.compareAndSet(null, status);
                 return false;
             }
-            producer.send(new ProducerRecord<>(topic, FeedStatus.ROW_KEY, encode(status)), (metadata, error) -> {
-                if (error != null) {
-                    log.warn("feed-status not delivered: {}", error.toString());
-                }
-            });
+            Future<RecordMetadata> result = producer.send(
+                    new ProducerRecord<>(topic, FeedStatus.ROW_KEY, encode(status)), (metadata, error) -> {
+                        if (error != null && !(error instanceof RetriableException)) {
+                            log.warn("feed-status not delivered: {}", error.toString());
+                        }
+                    });
+            if (rejectedBeforeBuffering(result)) {
+                statusSlot.compareAndSet(null, status);
+                return false;
+            }
             return true;
-        } catch (org.apache.kafka.common.errors.TimeoutException e) {
-            statusSlot.compareAndSet(null, status);
-            return false;
         } catch (InterruptException e) {
             return false;
+        }
+    }
+
+    /// Whether `send` completed at once with a retriable error, i.e. the record never entered the
+    /// producer's buffer.
+    private static boolean rejectedBeforeBuffering(final Future<RecordMetadata> result) {
+        if (!result.isDone()) {
+            return false;
+        }
+        try {
+            result.get();
+            return false;
+        } catch (ExecutionException e) {
+            return e.getCause() instanceof RetriableException;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new InterruptException(e);
         }
     }
 
@@ -425,5 +452,11 @@ public final class KafkaFeedSink implements FeedSink, AutoCloseable {
 
     /// Tombstone every live key of a state topic.
     private record Clear(String topic) implements Op {
+    }
+
+    /// Whether `producer.send` has returned for one record: a callback before that is a rejection
+    /// before buffering (handled by the caller when retriable).
+    private static final class Attempt {
+        private volatile boolean returned;
     }
 }
