@@ -42,6 +42,29 @@ class AdminCommandRouterTest {
     }
 
     @Test
+    void everyMutation_isAudited_withItsOutcome_butNotAQuery() {
+        java.util.List<String> audited = new java.util.ArrayList<>();
+        AdminCommandRouter auditing = new AdminCommandRouter(sequencerTransport, sessionTransport,
+            matchingTransport, marketDataTransport, new AdminCommandLogger(),
+            new AdminHealthAggregator(sequencerTransport, sessionTransport, matchingTransport,
+                marketDataTransport, 5000),
+            new AdminCorrelationIdGenerator(),
+            (command, response) -> audited.add(command.commandType() + ":" + command.reason() + ":"
+                + response.status()));
+
+        auditing.route(new SimpleAdminCommand().withCommandType(AdminCommandType.HALT_INSTRUMENT.wireValue())
+            .withReason("news").withCorrelationId(1L), "op");
+        auditing.route(new SimpleAdminCommand().withCommandType(AdminCommandType.KILL_SWITCH_FIRM.wireValue())
+            .withFirmId(3).withReason("runaway").withCorrelationId(2L), "op");
+        auditing.route(new SimpleAdminCommand().withCommandType(
+            AdminCommandType.QUERY_INSTRUMENT_STATE.wireValue()).withCorrelationId(3L), "op");
+
+        assertThat(audited).containsExactly(
+            AdminCommandType.HALT_INSTRUMENT.wireValue() + ":news:0",
+            AdminCommandType.KILL_SWITCH_FIRM.wireValue() + ":runaway:0");
+    }
+
+    @Test
     void should_routeHaltInstrument_toSequencer() {
         SimpleAdminCommand cmd = new SimpleAdminCommand()
             .withCommandType(AdminCommandType.HALT_INSTRUMENT.wireValue())

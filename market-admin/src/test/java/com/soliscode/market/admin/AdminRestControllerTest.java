@@ -1,14 +1,21 @@
 package com.soliscode.market.admin;
 
+import java.util.Set;
+
+import jakarta.servlet.http.HttpServletRequest;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import com.soliscode.market.admin.response.AdminResponseConverter;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.KillSwitchScope;
+import com.soliscode.market.api.Principal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -50,6 +57,38 @@ class AdminRestControllerTest {
     // ------------------------------------------------------------------
     // Instrument endpoints
     // ------------------------------------------------------------------
+
+    @Test
+    void aRoutedCommand_carriesTheRequestPrincipal_andReasonParameter() {
+        HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
+        Principal alice = new Principal("alice", Set.of("VENUE_OPERATOR"), "rest:10.0.0.1");
+        Mockito.when(request.getAttribute(AdminApiKeyFilter.REQUEST_ATTRIBUTE)).thenReturn(alice);
+        Mockito.when(request.getParameter("reason")).thenReturn("news pending");
+        Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        try {
+            controller.haltInstrument("AAPL");
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+
+        Mockito.verify(router).route(Mockito.argThat(cmd -> alice.equals(cmd.principal())
+                && "news pending".equals(cmd.reason())), Mockito.anyString());
+    }
+
+    @Test
+    void aRequestWithoutAKey_isAuditedAsAnonymous_withAnEmptyReason() {
+        HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        try {
+            controller.killSwitchFirm(3);
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+
+        Mockito.verify(router).route(Mockito.argThat(cmd -> cmd.principal() != null
+                && "anonymous".equals(cmd.principal().name()) && cmd.reason().isEmpty()), Mockito.anyString());
+    }
 
     @Test
     void haltInstrument_knownSymbol_routes() {

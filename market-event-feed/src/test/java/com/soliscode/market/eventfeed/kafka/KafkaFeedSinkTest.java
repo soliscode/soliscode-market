@@ -100,6 +100,8 @@ class KafkaFeedSinkTest {
 
         assertThat(cleanupPolicy(topics.state("instruments"))).isEqualTo(TopicConfig.CLEANUP_POLICY_COMPACT);
         assertThat(cleanupPolicy(topics.events("trades"))).isEqualTo(TopicConfig.CLEANUP_POLICY_DELETE);
+        assertThat(topicConfig(topics.events("trades"), TopicConfig.RETENTION_MS_CONFIG))
+                .as("event topics keep 30 days (ADR-037 open question 4)").isEqualTo("2592000000");
         assertThat(topics.state("instruments")).isEqualTo("market." + venue + ".state.instruments");
         assertThat(topics.events("trades")).isEqualTo("market." + venue + ".events.trades");
 
@@ -249,12 +251,16 @@ class KafkaFeedSinkTest {
     }
 
     private static String cleanupPolicy(final String topic) throws Exception {
+        return topicConfig(topic, TopicConfig.CLEANUP_POLICY_CONFIG);
+    }
+
+    private static String topicConfig(final String topic, final String key) throws Exception {
         Properties props = new Properties();
         props.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, broker.bootstrapServers());
         try (Admin admin = Admin.create(props)) {
             ConfigResource resource = new ConfigResource(ConfigResource.Type.TOPIC, topic);
             Config config = admin.describeConfigs(List.of(resource)).all().get(10, TimeUnit.SECONDS).get(resource);
-            return config.get(TopicConfig.CLEANUP_POLICY_CONFIG).value();
+            return config.get(key).value();
         }
     }
 

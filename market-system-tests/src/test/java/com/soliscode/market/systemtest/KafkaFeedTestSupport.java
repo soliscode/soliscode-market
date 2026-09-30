@@ -135,6 +135,42 @@ final class KafkaFeedTestSupport {
     /// [#compactedState].
     static Map<String, Map<String, JsonNode>> referenceState(final VenuePaths paths) {
         InMemoryFeedSink sink = new InMemoryFeedSink();
+        runUntilIdle(paths, sink);
+        Map<String, Map<String, JsonNode>> state = new HashMap<>();
+        for (String entity : STATE_ENTITIES) {
+            Map<String, JsonNode> rows = new TreeMap<>();
+            sink.rows(entity).forEach((key, row) -> rows.put(key, toJson(row)));
+            state.put(entity, rows);
+        }
+        return state;
+    }
+
+    /// T-0192: the records of an event stream from the standard projections run uninterrupted over the
+    /// venue's logs, by their deduplication field (`eventSeqNo`, `auditSeq`), in the JSON form of
+    /// [#dedupedEvents].
+    static Map<Long, JsonNode> referenceEvents(final VenuePaths paths, final String stream, final String dedupField) {
+        InMemoryFeedSink sink = new InMemoryFeedSink();
+        runUntilIdle(paths, sink);
+        Map<Long, JsonNode> records = new TreeMap<>();
+        for (InMemoryFeedSink.Event event : sink.events(stream)) {
+            JsonNode record = toJson(event.record());
+            records.putIfAbsent(record.get(dedupField).asLong(), record);
+        }
+        return records;
+    }
+
+    /// T-0192: an event topic as a reporting consumer deduplicating on `dedupField` sees it: the first
+    /// record per value (a feed restarted from its checkpoint may re-emit), without `ts`.
+    static Map<Long, JsonNode> dedupedEvents(final String bootstrap, final String topic, final String dedupField) {
+        Map<Long, JsonNode> records = new TreeMap<>();
+        for (ConsumerRecord<String, String> record : readAll(bootstrap, topic)) {
+            JsonNode value = withoutTimestamp(JSON.readTree(record.value()));
+            records.putIfAbsent(value.get(dedupField).asLong(), value);
+        }
+        return records;
+    }
+
+    private static void runUntilIdle(final VenuePaths paths, final InMemoryFeedSink sink) {
         try (FeedRuntime runtime = VenueFeed.builder(paths, VenueProjections.standard(null, System::currentTimeMillis))
                 .sink(sink)
                 .build()) {
@@ -150,13 +186,6 @@ final class KafkaFeedTestSupport {
                 LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5));
             }
         }
-        Map<String, Map<String, JsonNode>> state = new HashMap<>();
-        for (String entity : STATE_ENTITIES) {
-            Map<String, JsonNode> rows = new TreeMap<>();
-            sink.rows(entity).forEach((key, row) -> rows.put(key, toJson(row)));
-            state.put(entity, rows);
-        }
-        return state;
     }
 
     /// Waits until `condition` holds.

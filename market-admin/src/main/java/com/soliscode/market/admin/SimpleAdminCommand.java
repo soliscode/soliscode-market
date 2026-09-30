@@ -1,6 +1,9 @@
 package com.soliscode.market.admin;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.market.api.AdminCommand;
+import com.soliscode.market.api.Principal;
 
 /// Mutable builder / value object for AdminCommand instances created by the admin layer.
 ///
@@ -18,6 +21,8 @@ public class SimpleAdminCommand implements AdminCommand {
     private long fillId;
     private long correctedPrice;
     private long correctedQty;
+    private @Nullable Principal principal;
+    private String reason = "";
 
     /// Creates an empty command for builder-style construction.
     public SimpleAdminCommand() {}
@@ -55,6 +60,10 @@ public class SimpleAdminCommand implements AdminCommand {
     @Override public long correctedPrice()  { return correctedPrice; }
     /// {@inheritDoc}
     @Override public long correctedQty()    { return correctedQty; }
+    /// {@inheritDoc}
+    @Override public @Nullable Principal principal() { return principal; }
+    /// {@inheritDoc}
+    @Override public String reason()        { return reason; }
 
     /// Sets the command type.
     ///
@@ -132,5 +141,23 @@ public class SimpleAdminCommand implements AdminCommand {
     /// @return this instance for chaining
     public SimpleAdminCommand withCorrectedQty(final long correctedQtyArg) {
         this.correctedQty = correctedQtyArg; return this;
+    }
+
+    /// T-0192: sets the actor who issued the command, for the audit record.
+    ///
+    /// @param principalArg the principal, or `null` if unknown
+    /// @return this command
+    public SimpleAdminCommand withPrincipal(final @Nullable Principal principalArg) {
+        this.principal = principalArg;
+        return this;
+    }
+
+    /// T-0192: sets the operator's reason, for the audit record.
+    ///
+    /// @param reasonArg the reason; `null` is stored as empty
+    /// @return this command
+    public SimpleAdminCommand withReason(final @Nullable String reasonArg) {
+        this.reason = reasonArg == null ? "" : reasonArg;
+        return this;
     }
 }

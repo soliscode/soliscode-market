@@ -9,6 +9,7 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.api.Codec;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.eventfeed.audit.AdminAuditProjection;
 import com.soliscode.market.eventfeed.market.BookProjection;
 import com.soliscode.market.eventfeed.market.TradeStatsProjection;
 import com.soliscode.market.eventfeed.reference.AdminSnapshotSource;
@@ -89,6 +90,7 @@ public record VenueProjections(
                 TRADE_FILL_HISTORY, clock);
         return builder()
                 .adminBroadcast(referenceData)
+                .adminBroadcast(new AdminAuditProjection())
                 .eventLog(instrumentStatus)
                 .commandLog(killSwitch.commandLog())
                 .eventLog(killSwitch.eventLog())

@@ -1,5 +1,9 @@
 package com.soliscode.market.admin;
 
+import java.util.Set;
+
+import jakarta.servlet.http.HttpServletRequest;
+
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -8,17 +12,25 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import com.soliscode.market.admin.response.AdminResponseConverter;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.KillSwitchScope;
+import com.soliscode.market.api.Principal;
 
 /// Spring @RestController implementing all /admin/** REST endpoints.
 ///
 /// This is the sole class in market-admin that carries Spring annotations
 /// (@RestController, @RequestMapping, @PostMapping, @GetMapping). All other
 /// classes are annotation-free POJOs wired by AdminConfiguration in market-app.
+///
+/// T-0192: every routed command carries the request's actor for the admin audit trail — the
+/// `X-Admin-Key` principal set by `AdminApiKeyFilter` (anonymous when no key is configured) — and
+/// the operator's reason from the optional `reason` request parameter (`?reason=...`).
 ///
 /// Thread safety: shared-read — stateless; all mutable state is in
 /// AdminCommandRouter and its transports.
@@ -131,7 +143,7 @@ public class AdminRestController {
             .withCommandType(AdminCommandType.KILL_SWITCH_FIRM.wireValue())
             .withFirmId(firmId)
             .withCorrelationId(correlationId);
-        AdminResponse response = router.route(command, "rest@kill-switch");
+        AdminResponse response = route(command, "rest@kill-switch");
         return converter.toResponseEntity(response, "kill-switch-firm", null);
     }
 
@@ -146,7 +158,7 @@ public class AdminRestController {
             .withCommandType(AdminCommandType.KILL_SWITCH_ACCOUNT.wireValue())
             .withAccountId(accountId)
             .withCorrelationId(correlationId);
-        AdminResponse response = router.route(command, "rest@kill-switch");
+        AdminResponse response = route(command, "rest@kill-switch");
         return converter.toResponseEntity(response, "kill-switch-account", null);
     }
 
@@ -193,7 +205,7 @@ public class AdminRestController {
         long correlationId = correlationIdGenerator.next();
         SimpleAdminCommand command = new SimpleAdminCommand(
             AdminCommandType.QUERY_BLOCKED.wireValue(), -1, correlationId);
-        AdminResponse response = router.route(command, "rest@query");
+        AdminResponse response = route(command, "rest@query");
         return converter.toQueryResponseEntity(response, "query-blocked");
     }
 
@@ -238,7 +250,7 @@ public class AdminRestController {
         SimpleAdminCommand command = new SimpleAdminCommand(
             AdminCommandType.QUERY_INSTRUMENT_STATE.wireValue(), instrumentId, correlationId);
         // T-0190: the body is the instrument's current trading state, as JSON.
-        return converter.toQueryResponseEntity(router.route(command, "rest@query"), "query-state");
+        return converter.toQueryResponseEntity(route(command, "rest@query"), "query-state");
     }
 
     /// Queries the order book for the given instrument.
@@ -258,7 +270,7 @@ public class AdminRestController {
         long correlationId = correlationIdGenerator.next();
         SimpleAdminCommand command = new SimpleAdminCommand(
             AdminCommandType.QUERY_ALL_INSTRUMENTS.wireValue(), -1, correlationId);
-        AdminResponse response = router.route(command, "rest@query");
+        AdminResponse response = route(command, "rest@query");
         return converter.toResponseEntity(response, "query-all-instruments", null);
     }
 
@@ -270,7 +282,7 @@ public class AdminRestController {
         long correlationId = correlationIdGenerator.next();
         SimpleAdminCommand command = new SimpleAdminCommand(
             AdminCommandType.QUERY_ALL_SESSIONS.wireValue(), -1, correlationId);
-        AdminResponse response = router.route(command, "rest@query");
+        AdminResponse response = route(command, "rest@query");
         return converter.toResponseEntity(response, "query-all-sessions", null);
     }
 
@@ -307,7 +319,7 @@ public class AdminRestController {
         long correlationId = correlationIdGenerator.next();
         SimpleAdminCommand command = new SimpleAdminCommand(
             AdminCommandType.QUERY_SYSTEM_HEALTH.wireValue(), -1, correlationId);
-        AdminResponse response = router.route(command, "rest@health");
+        AdminResponse response = route(command, "rest@health");
         return converter.toResponseEntity(response, "query-health", null);
     }
 
@@ -329,11 +341,24 @@ public class AdminRestController {
             .withConfigKey(key)
             .withParameter(value)
             .withCorrelationId(correlationId);
-        AdminResponse response = router.route(command, "rest@config");
+        AdminResponse response = route(command, "rest@config");
         return converter.toResponseEntity(response, "update-config", key);
     }
 
     // --- Helpers ---
+
+    /// T-0192: routes `command` with the current request's principal and `reason` parameter attached.
+    private AdminResponse route(final SimpleAdminCommand command, final String operatorId) {
+        RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+        if (attributes instanceof ServletRequestAttributes servlet) {
+            HttpServletRequest request = servlet.getRequest();
+            Object principal = request.getAttribute(AdminApiKeyFilter.REQUEST_ATTRIBUTE);
+            command.withPrincipal(principal instanceof Principal known ? known
+                            : new Principal("anonymous", Set.of(), "rest:unauthenticated"))
+                    .withReason(request.getParameter("reason"));
+        }
+        return router.route(command, operatorId);
+    }
 
     private ResponseEntity<?> routeInstrumentCommand(
             final String symbol, final AdminCommandType commandType, final String commandName) {
@@ -347,7 +372,7 @@ public class AdminRestController {
                 commandName, symbol);
         }
         SimpleAdminCommand command = new SimpleAdminCommand(commandType.wireValue(), instrumentId, correlationId);
-        AdminResponse response = router.route(command, "rest@instrument");
+        AdminResponse response = route(command, "rest@instrument");
         return converter.toResponseEntity(response, commandName, symbol);
     }
 
@@ -365,7 +390,7 @@ public class AdminRestController {
             .withInstrumentId(-1)
             .withSessionId(sessionId)
             .withCorrelationId(correlationId);
-        AdminResponse response = router.route(command, operatorId);
+        AdminResponse response = route(command, operatorId);
         return converter.toResponseEntity(response, commandName, null);
     }
 
@@ -377,7 +402,7 @@ public class AdminRestController {
             .withInstrumentId(-1)
             .withParameter(scope.wireValue())
             .withCorrelationId(correlationId);
-        AdminResponse response = router.route(command, "rest@unblock");
+        AdminResponse response = route(command, "rest@unblock");
         return converter.toResponseEntity(response, commandName, null);
     }
 

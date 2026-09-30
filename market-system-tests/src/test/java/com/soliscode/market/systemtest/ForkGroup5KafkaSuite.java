@@ -13,6 +13,7 @@ import org.junit.platform.suite.api.Suite;
 @Suite
 @SelectClasses({
         TopologyBEventFeedRoleSystemTest.class,
+        TopologyBKafkaEventTopicsSystemTest.class,
         TopologyBKafkaFeedSystemTest.class
 })
 public class ForkGroup5KafkaSuite {
