@@ -194,7 +194,10 @@
                          (inside group 4) fails if any *SystemTest class is
                          missing from the partition. -->
                     <includes>
-                        <include>**/ForkGroup[1-4]Suite.java</include>
+                        <include>**/ForkGroup1Suite.java</include>
+                        <include>**/ForkGroup2Suite.java</include>
+                        <include>**/ForkGroup3Suite.java</include>
+                        <include>**/ForkGroup4Suite.java</include>
                     </includes>
                     <forkCount>${system.tests.fork.count}</forkCount>
                     <reuseForks>true</reuseForks>

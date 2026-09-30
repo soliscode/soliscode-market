@@ -81,7 +81,7 @@ separately; the known residual flake families are tracked in T-0157 and
 T-0123).
 
 **Fork-affinity partition (T-0158).** Surefire runs ONLY the four
-`ForkGroup[1-4]Suite` classes (see the `includes` pattern in
+`ForkGroup1Suite`…`ForkGroup4Suite` classes (see the `includes` pattern in
 `market-system-tests/pom.xml`); each suite lands in its own fork, so every
 shared Spring context config boots once per run and its Artio engines live for
 the fork's lifetime (between tests, state is reset via
