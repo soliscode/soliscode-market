@@ -92,6 +92,14 @@
             <artifactId>market-orchestrator</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- T-0195: the stock WebUI Kafka consumer plugin, the production admin UI's source, for the
+             dual-output equivalence test (Kafka group only). -->
+        <dependency>
+            <groupId>com.soliscode.webui</groupId>
+            <artifactId>webui-plugin-kafka</artifactId>
+            <version>${webui.version}</version>
+            <scope>test</scope>
+        </dependency>
         <!-- T-0131: market-admin is pulled in transitively via market-app
              at compile / runtime, but admin-facing TopologyB/C tests
              (TopologyCAdminHaltResumeSystemTest, TopologyCAuctionStateGateSystemTest,
@@ -246,6 +254,7 @@
                             <classpathDependencyExcludes>
                                 <classpathDependencyExclude>org.apache.kafka:*</classpathDependencyExclude>
                                 <classpathDependencyExclude>com.soliscode:market-event-feed</classpathDependencyExclude>
+                                <classpathDependencyExclude>com.soliscode.webui:webui-plugin-kafka</classpathDependencyExclude>
                             </classpathDependencyExcludes>
                         </configuration>
                     </execution>

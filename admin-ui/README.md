@@ -194,6 +194,11 @@ switch, unblock), Accounts (close, kill switch, unblock), Sessions (remove, kill
 Runtime Config (set, reset), Kill Switches, Order Book, Trade Stats. Every action opens its command's
 form with the row's ids filled in; the operator adds the mandatory reason.
 
+**Dual-output equivalence** (ADR-037 Consequences): `TopologyBDualOutputEquivalenceSystemTest`
+(market-system-tests, Kafka group) runs one venue scenario through both sources — this plugin, and
+the Kafka feed read by the stock `soliscode.kafka-consumer` — and requires every table's rows, as each
+plugin hands them to a view, to be identical apart from `ts` (each output's emission time).
+
 Running them needs the WebUI changes in [Known gaps](#known-gaps): the monolith loads its definition
 from its own classpath only, and production tables need `sourceOptions`.
 
