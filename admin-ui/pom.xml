@@ -125,6 +125,15 @@
             <version>${webui.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- T-0195: WebUI's own metadata validator, so the market's app definitions (admin-ui/webui/)
+             are checked by the rules the monolith applies when it activates them.
+             NOT in webui-bom, so it carries an explicit version. -->
+        <dependency>
+            <groupId>com.soliscode.webui</groupId>
+            <artifactId>webui-metadata</artifactId>
+            <version>${webui.version}</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.assertj</groupId>
             <artifactId>assertj-core</artifactId>

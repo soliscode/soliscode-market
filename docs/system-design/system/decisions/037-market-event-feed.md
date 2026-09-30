@@ -133,7 +133,7 @@ The core defines the **row shapes** (entity, key, fields) and the Kafka output m
 | `firms` / `accounts` | firmId / accountId | Admin broadcast | Low |
 | `sessions` | `<senderCompId>/<targetCompId>` | Admin broadcast (+ connectivity, §5) | Low |
 | `config` | config key | Admin broadcast | Low |
-| `kill-switch` | `<scope>:<id>` | Command log `KILL_SWITCH_*` adds the row unconfirmed, `KILL_SWITCH_RELEASE` (unblock) deletes it; event log `KILL_SWITCH_ACK` for the same command sequence number confirms it. Cleared by the recovery fence (blocks are not persisted) | Low |
+| `kill-switch` | `<scope>:<id>` (column `blockKey`; WebUI reserves `key`, T-0195) | Command log `KILL_SWITCH_*` adds the row unconfirmed, `KILL_SWITCH_RELEASE` (unblock) deletes it; event log `KILL_SWITCH_ACK` for the same command sequence number confirms it. Cleared by the recovery fence (blocks are not persisted) | Low |
 | `book` | instrumentId | Book-changed log (full depth snapshot per entry), top 10 levels per side, **conflated** (250 ms) | High → bounded |
 | `trade-stats` | instrumentId | Event log `EXEC_REPORT` fills joined to the command log on `orderId` for instrumentId and side (execution reports carry neither), one count per trade (`fillId`, T-0209), with busts (ExecType 7) and corrections (ExecType 8) applied against a bounded history of recent fills (last, volume, VWAP, count); cumulative since the start of the retained logs (no end-of-day marker is logged); **conflated** (250 ms) | High → bounded |
 | `feed-status` | `feed` | The feed itself: per-source read position, lag, gap flag, last publish time | Low |
