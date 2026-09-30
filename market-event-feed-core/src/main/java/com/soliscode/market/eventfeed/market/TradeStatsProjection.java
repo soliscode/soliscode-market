@@ -20,6 +20,8 @@ import com.soliscode.market.api.Side;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedSink;
 import com.soliscode.market.eventfeed.Projection;
+import com.soliscode.market.eventfeed.StateCodec;
+import com.soliscode.market.eventfeed.StatefulProjection;
 import com.soliscode.market.eventfeed.source.CommandLogRecord;
 import com.soliscode.market.eventfeed.source.OpenResult;
 
@@ -51,7 +53,7 @@ import com.soliscode.market.eventfeed.source.OpenResult;
 /// fill ring of fixed capacity — none grows with the event rate.
 ///
 /// Thread safety: feed thread only.
-public final class TradeStatsProjection {
+public final class TradeStatsProjection implements StatefulProjection {
 
     /// Entity name.
     public static final String ENTITY = "trade-stats";
@@ -147,6 +149,101 @@ public final class TradeStatsProjection {
                 sink.clear(ENTITY);
             }
         };
+    }
+
+    @Override
+    public String stateKey() {
+        return ENTITY;
+    }
+
+    /// T-0197: everything — the order join, parked fills, the fill history and each instrument's
+    /// statistics — so a resumed feed counts exactly as an uninterrupted one.
+    @Override
+    public byte[] saveState() {
+        StateCodec out = StateCodec.writer();
+        out.putInt(orders.size());
+        orders.forEach((orderId, packed) -> out.putLong(orderId).putLong(packed));
+        out.putInt(pending.size());
+        for (PendingEvent event : pending) {
+            out.putLong(event.orderId()).putInt(event.execType()).putLong(event.price()).putLong(event.qty())
+                    .putLong(event.leaves()).putLong(event.fillId()).putLong(event.srcSeq());
+        }
+        out.putInt(ringFillId.length).putInt(ringNext);
+        for (int i = 0; i < ringFillId.length; i++) {
+            out.putLong(ringFillId[i]).putInt(ringInstrument[i]).putLong(ringPx[i]).putLong(ringQty[i])
+                    .putBoolean(ringBusted[i]);
+        }
+        out.putInt(fillSlots.size());
+        fillSlots.forEach((fillId, slot) -> out.putLong(fillId).putLong(slot));
+        out.putInt(stats.size());
+        stats.forEach((instrumentId, st) -> {
+            out.putInt(instrumentId).putLong(st.tradeCount).putLong(st.volume).putDouble(st.notional)
+                    .putLong(st.lastPx).putLong(st.lastQty).putLong(st.lastFillId).putInt(st.recentNext)
+                    .putLong(st.srcSeq).putBoolean(st.dirty).putLong(st.lastEmitMillis);
+            for (long recent : st.recent) {
+                out.putLong(recent);
+            }
+        });
+        return out.toByteArray();
+    }
+
+    @Override
+    public void restoreState(final byte[] state) {
+        StateCodec in = StateCodec.reader(state);
+        orders.clear();
+        pending.clear();
+        fillSlots.clear();
+        stats.clear();
+        dirty.clear();
+        int orderCount = in.getInt();
+        for (int i = 0; i < orderCount; i++) {
+            orders.put(in.getLong(), in.getLong());
+        }
+        int pendingCount = in.getInt();
+        for (int i = 0; i < pendingCount; i++) {
+            pending.addLast(new PendingEvent(in.getLong(), in.getInt(), in.getLong(), in.getLong(), in.getLong(),
+                    in.getLong(), in.getLong()));
+        }
+        int savedCapacity = in.getInt();
+        int savedNext = in.getInt();
+        if (savedCapacity != ringFillId.length) {
+            throw new IllegalStateException("Saved fill history capacity " + savedCapacity
+                    + " differs from the configured " + ringFillId.length);
+        }
+        ringNext = savedNext;
+        for (int i = 0; i < ringFillId.length; i++) {
+            ringFillId[i] = in.getLong();
+            ringInstrument[i] = in.getInt();
+            ringPx[i] = in.getLong();
+            ringQty[i] = in.getLong();
+            ringBusted[i] = in.getBoolean();
+        }
+        int slotCount = in.getInt();
+        for (int i = 0; i < slotCount; i++) {
+            fillSlots.put(in.getLong(), in.getLong());
+        }
+        int statCount = in.getInt();
+        for (int i = 0; i < statCount; i++) {
+            int instrumentId = in.getInt();
+            Stats st = new Stats();
+            st.tradeCount = in.getLong();
+            st.volume = in.getLong();
+            st.notional = in.getDouble();
+            st.lastPx = in.getLong();
+            st.lastQty = in.getLong();
+            st.lastFillId = in.getLong();
+            st.recentNext = in.getInt();
+            st.srcSeq = in.getLong();
+            st.dirty = in.getBoolean();
+            st.lastEmitMillis = in.getLong();
+            for (int r = 0; r < RECENT_FILLS; r++) {
+                st.recent[r] = in.getLong();
+            }
+            stats.put(instrumentId, st);
+            if (st.dirty) {
+                dirty.addInt(instrumentId);
+            }
+        }
     }
 
     private void onCommand(final CommandLogRecord record) {

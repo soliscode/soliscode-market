@@ -18,6 +18,8 @@ import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedSink;
 import com.soliscode.market.eventfeed.Projection;
+import com.soliscode.market.eventfeed.StateCodec;
+import com.soliscode.market.eventfeed.StatefulProjection;
 import com.soliscode.market.eventfeed.source.OpenResult;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 
@@ -48,7 +50,7 @@ import tools.jackson.databind.json.JsonMapper;
 /// `takesEffect`, `requiredRole`) comes from the snapshot.
 ///
 /// Thread safety: feed thread only.
-public final class ReferenceDataProjection implements Projection<AdminBroadcastFrame.Decoded> {
+public final class ReferenceDataProjection implements Projection<AdminBroadcastFrame.Decoded>, StatefulProjection {
 
     /// Row schema version of every reference-data entity.
     public static final int ROW_VERSION = 1;
@@ -127,6 +129,38 @@ public final class ReferenceDataProjection implements Projection<AdminBroadcastF
             default -> {
                 // not reference data (instrument status, kill switch, … — #190)
             }
+        }
+    }
+
+    @Override
+    public String stateKey() {
+        return "reference-data";
+    }
+
+    /// T-0197: the config rows (their snapshot metadata is merged into later config changes), the
+    /// config keys awaiting it, and whether a REST resync is still pending.
+    @Override
+    public byte[] saveState() {
+        StateCodec out = StateCodec.writer().putBoolean(resyncPending).putInt(configRows.size());
+        configRows.forEach((key, row) -> out.putString(key).putRow(row));
+        out.putInt(pendingConfigKeys.size());
+        pendingConfigKeys.forEach(out::putString);
+        return out.toByteArray();
+    }
+
+    @Override
+    public void restoreState(final byte[] state) {
+        StateCodec in = StateCodec.reader(state);
+        resyncPending = in.getBoolean();
+        configRows.clear();
+        int rows = in.getInt();
+        for (int i = 0; i < rows; i++) {
+            configRows.put(in.getString(), in.getRow());
+        }
+        pendingConfigKeys.clear();
+        int keys = in.getInt();
+        for (int i = 0; i < keys; i++) {
+            pendingConfigKeys.add(in.getString());
         }
     }
 

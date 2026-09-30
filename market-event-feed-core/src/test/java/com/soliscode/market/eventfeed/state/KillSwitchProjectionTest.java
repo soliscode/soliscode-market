@@ -115,6 +115,22 @@ class KillSwitchProjectionTest {
         assertThat(row("SESSION:5")).containsEntry("confirmed", false);
     }
 
+    @Test
+    void anAckAfterRestoringTheState_confirmsTheRow_andAnOlderAckIsStillIgnored() {
+        command(10L, kill(CommandType.KILL_SWITCH_FIRM).firmId(7));
+        command(11L, release(KillSwitchScope.FIRM).firmId(7));
+        command(12L, kill(CommandType.KILL_SWITCH_FIRM).firmId(7));
+        KillSwitchProjection restored = new KillSwitchProjection(codec, () -> 42L);
+        restored.restoreState(projection.saveState());
+
+        restored.eventLog().onRecord(new MutableMatchingEvent().eventType(EventType.KILL_SWITCH_ACK.wireValue())
+                .orderId(7).execType(KillSwitchScope.FIRM.wireValue()).fillPrice(1L).leavesQuantity(10L), 1L, sink);
+        assertThat(row("FIRM:7")).as("ack of an older command").containsEntry("confirmed", false);
+        restored.eventLog().onRecord(new MutableMatchingEvent().eventType(EventType.KILL_SWITCH_ACK.wireValue())
+                .orderId(7).execType(KillSwitchScope.FIRM.wireValue()).fillPrice(1L).leavesQuantity(12L), 2L, sink);
+        assertThat(row("FIRM:7")).containsEntry("confirmed", true);
+    }
+
     private void command(final long seq, final MatchingCommand command) {
         ByteBuffer buffer = ByteBuffer.allocate(4096);
         int length = codec.encode(command, buffer, 0);

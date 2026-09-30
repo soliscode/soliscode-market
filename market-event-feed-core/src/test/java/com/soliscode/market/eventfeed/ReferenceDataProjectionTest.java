@@ -98,6 +98,21 @@ class ReferenceDataProjectionTest {
     }
 
     @Test
+    void aConfigSetAfterRestoringTheState_keepsTheSnapshotMetadata() {
+        admin.defaults();
+        projection.onSourceReset(OpenResult.COLD_START, sink);
+        ReferenceDataProjection restored = new ReferenceDataProjection(admin, clock::get);
+        restored.restoreState(projection.saveState());
+
+        restored.onRecord(frame(AdminCommandType.UPDATE_CONFIG_TYPED, new AdminBroadcastFrame.Entry("market.cap",
+                AdminBroadcastFrame.TypeTag.LONG, AdminBroadcastFrame.encodeLong(500L))), 11L, sink);
+
+        assertThat(sink.row(ReferenceEntities.CONFIG, "market.cap").orElseThrow().fields())
+                .containsEntry("value", "500").containsEntry("mutability", "LIVE").containsEntry("type", "Long");
+        assertThat(restored).extracting("resyncPending").isEqualTo(false);
+    }
+
+    @Test
     void anUnreachableAdminApi_isRetriedWithBackoff_withoutTouchingTheTables() {
         admin.unavailable = true;
         projection.onSourceReset(OpenResult.COLD_START, sink);

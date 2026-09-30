@@ -13,6 +13,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.eventfeed.checkpoint.Checkpoint;
 import com.soliscode.market.eventfeed.checkpoint.CheckpointStore;
 import com.soliscode.market.eventfeed.checkpoint.NoCheckpointStore;
 import com.soliscode.market.eventfeed.source.FeedSource;
@@ -52,6 +53,7 @@ public final class FeedRuntime implements AutoCloseable {
     private final int maxRecordsPerCycle;
     private final long idleParkNanos;
     private final Map<String, Long> positions;
+    private final List<StatefulProjection> stateful;
 
     private Map<String, Long> lastSaved;
     private long lastCommitAttemptMillis;
@@ -75,8 +77,11 @@ public final class FeedRuntime implements AutoCloseable {
         this.statusIntervalMillis = builder.statusIntervalMillis;
         this.maxRecordsPerCycle = builder.maxRecordsPerCycle;
         this.idleParkNanos = builder.idleParkNanos;
-        this.positions = new HashMap<>(checkpointStore.load());
+        Checkpoint checkpoint = checkpointStore.load();
+        this.positions = new HashMap<>(checkpoint.positions());
         this.lastSaved = Map.copyOf(positions);
+        this.stateful = List.copyOf(builder.stateful);
+        restoreStates(checkpoint);
         long now = clock.getAsLong();
         this.lastCommitAttemptMillis = now;
         this.lastStatusMillis = now - statusIntervalMillis;
@@ -171,8 +176,29 @@ public final class FeedRuntime implements AutoCloseable {
         }
         lastCommitMillis = now;
         if (!positions.equals(lastSaved)) {
-            checkpointStore.save(Map.copyOf(positions));
+            Map<String, byte[]> states = new HashMap<>();
+            for (StatefulProjection projection : stateful) {
+                states.put(projection.stateKey(), projection.saveState());
+            }
+            checkpointStore.save(new Checkpoint(positions, states));
             lastSaved = Map.copyOf(positions);
+        }
+    }
+
+    /// T-0197: restores each stateful projection saved with the checkpoint. A source that then opens
+    /// cold or with a gap resets its projections, discarding it.
+    private void restoreStates(final Checkpoint checkpoint) {
+        for (StatefulProjection projection : stateful) {
+            byte[] state = checkpoint.states().get(projection.stateKey());
+            if (state == null) {
+                continue;
+            }
+            try {
+                projection.restoreState(state);
+            } catch (RuntimeException e) {
+                projectionErrors++;
+                log.error("projection state {} could not be restored; it starts empty", projection.stateKey(), e);
+            }
         }
     }
 
@@ -288,6 +314,7 @@ public final class FeedRuntime implements AutoCloseable {
         private final List<PendingSource<?>> pending = new ArrayList<>();
         private @Nullable FeedSink sink;
         private CheckpointStore checkpointStore = new NoCheckpointStore();
+        private final List<StatefulProjection> stateful = new ArrayList<>();
         private LongSupplier clock = System::currentTimeMillis;
         private long checkpointIntervalMillis = TimeUnit.SECONDS.toMillis(1);
         private long statusIntervalMillis = TimeUnit.SECONDS.toMillis(1);
@@ -304,6 +331,15 @@ public final class FeedRuntime implements AutoCloseable {
         /// @return this builder
         public Builder sink(final FeedSink sinkArg) {
             this.sink = sinkArg;
+            return this;
+        }
+
+        /// T-0197: adds projections whose state is saved with the checkpoint.
+        ///
+        /// @param projections the stateful projections
+        /// @return this builder
+        public Builder stateful(final List<? extends StatefulProjection> projections) {
+            this.stateful.addAll(projections);
             return this;
         }
 

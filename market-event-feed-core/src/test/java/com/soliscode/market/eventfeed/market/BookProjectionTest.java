@@ -108,6 +108,21 @@ class BookProjectionTest {
         assertThat(row(7)).containsEntry("bid1Px", 90L);
     }
 
+    @Test
+    void aChangeNotYetEmitted_survivesSavingAndRestoringTheState() {
+        projection.onRecord(book(7, new long[][] {{100, 5}}, new long[0][]), 1L, sink);
+        projection.onTick(now.get(), sink);
+        now.addAndGet(10);
+        projection.onRecord(book(7, new long[][] {{101, 6}}, new long[0][]), 2L, sink); // conflated, pending
+
+        BookProjection restored = new BookProjection(3, 250L, now::get);
+        restored.restoreState(projection.saveState());
+        now.addAndGet(250);
+        restored.onTick(now.get(), sink);
+
+        assertThat(row(7)).containsEntry("bid1Px", 101L).containsEntry("bid1Qty", 6L).containsEntry("srcSeq", 2L);
+    }
+
     private Map<String, Object> row(final int instrumentId) {
         return sink.row(BookProjection.ENTITY, Integer.toString(instrumentId)).orElseThrow().fields();
     }

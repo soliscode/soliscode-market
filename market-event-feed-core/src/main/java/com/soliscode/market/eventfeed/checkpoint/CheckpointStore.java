@@ -1,22 +1,19 @@
 package com.soliscode.market.eventfeed.checkpoint;
 
-import java.util.Map;
-
-/// Persists the feed's per-source read positions (ADR-037 §4). Positions are
-/// saved only after the output confirms everything emitted so far is durable,
-/// so a restart resumes without loss (and may re-emit idempotent full rows).
+/// Persists the feed's per-source read positions and its stateful projections' state (ADR-037 §4,
+/// T-0197). A checkpoint is saved only after the output confirms everything emitted so far is
+/// durable, so a restart resumes exactly where it left off (and may re-emit idempotent full rows).
 ///
 /// Thread safety: used by the single feed thread only.
 public interface CheckpointStore {
 
-    /// Returns the saved positions by source name; empty when there is no checkpoint (the feed cold-starts).
+    /// Returns the saved checkpoint; [Checkpoint#EMPTY] when there is none (the feed cold-starts).
     ///
-    /// @return the saved positions by source name; empty when there is no
-    ///         checkpoint (the feed cold-starts)
-    Map<String, Long> load();
+    /// @return the saved checkpoint
+    Checkpoint load();
 
-    /// Replaces the saved positions.
+    /// Replaces the saved checkpoint.
     ///
-    /// @param positions the last consumed index by source name
-    void save(Map<String, Long> positions);
+    /// @param checkpoint the positions and projection states to save
+    void save(Checkpoint checkpoint);
 }
