@@ -51,6 +51,10 @@
 
              Host SPI is 0.5.0 (webui HostSpi.VERSION as of 2026-09-25). -->
         <solis.spi.version>0.5.0</solis.spi.version>
+        <!-- T-0195: the ACTION SPI version (a separate interface, versioned separately), written into
+             the manifest as SolisCode-Action-SPI-Version and required to EQUAL the version
+             AdminCommandPlugin's descriptor declares. Host action SPI is 0.1.0 (HostSpi.ACTION_VERSION). -->
+        <solis.action.spi.version>0.1.0</solis.action.spi.version>
 
         <!-- Coverage gate re-enabled in T-0198 with the first plugin (the venue data-source plugin). -->
         <jacoco.minimum.coverage>0.70</jacoco.minimum.coverage>
@@ -200,6 +204,7 @@
                                     implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                     <manifestEntries>
                                         <SolisCode-SPI-Version>${solis.spi.version}</SolisCode-SPI-Version>
+                                        <SolisCode-Action-SPI-Version>${solis.action.spi.version}</SolisCode-Action-SPI-Version>
                                     </manifestEntries>
                                 </transformer>
                             </transformers>
@@ -229,6 +234,7 @@
                     <systemPropertyVariables>
                         <admin-ui.plugin.jar>${project.build.directory}/${project.build.finalName}-plugin.jar</admin-ui.plugin.jar>
                         <solis.spi.version>${solis.spi.version}</solis.spi.version>
+                        <solis.action.spi.version>${solis.action.spi.version}</solis.action.spi.version>
                     </systemPropertyVariables>
                 </configuration>
                 <executions>

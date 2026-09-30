@@ -60,7 +60,8 @@ class AdminUiPluginJarIT {
                     .anyMatch(name -> name.startsWith("net/openhft/chronicle/queue/"));
             assertThat(entries).as("the SLF4J API is left to the host, so the core logs into the server's logging")
                     .doesNotContain("org/slf4j/Logger.class", "org/slf4j/LoggerFactory.class");
-            assertThat(entries).contains("META-INF/services/com.soliscode.webui.datasource.spi.DataSourcePlugin");
+            assertThat(entries).contains("META-INF/services/com.soliscode.webui.datasource.spi.DataSourcePlugin",
+                    "META-INF/services/com.soliscode.webui.plugin.spi.ActionPlugin");
         }
         assertThat(Files.size(jar)).isPositive();
     }
@@ -74,8 +75,15 @@ class AdminUiPluginJarIT {
         PluginRegistry registry = PluginDiscovery.discover(pluginDir);
 
         assertThat(registry.all()).isNotEmpty();
+        Version manifestActionVersion = Version.parse(System.getProperty("solis.action.spi.version"));
         for (DiscoveredPlugin plugin : registry.all()) {
-            assertThat(plugin.descriptor().spiVersion()).as(plugin.pluginId()).isEqualTo(manifestVersion);
+            if (plugin.servesData()) {
+                assertThat(plugin.descriptor().spiVersion()).as(plugin.pluginId()).isEqualTo(manifestVersion);
+            }
+            if (plugin.servesActions()) {
+                assertThat(plugin.descriptor().actionSpiVersion()).as(plugin.pluginId())
+                        .isEqualTo(manifestActionVersion);
+            }
         }
         DiscoveredPlugin venue = registry.find(VenueDataSourcePlugin.PLUGIN_ID).orElseThrow();
         assertThat(venue.servesData()).isTrue();
@@ -84,5 +92,10 @@ class AdminUiPluginJarIT {
                 .as("loaded from the jar in its own child-first loader, not the test classpath")
                 .isNotSameAs(VenueDataSourcePlugin.class.getClassLoader());
         assertThat(venue.asDataSource().descriptor().pluginId()).isEqualTo(VenueDataSourcePlugin.PLUGIN_ID);
+
+        // T-0195: the admin command plugin, an action-only plugin in the same jar.
+        DiscoveredPlugin commands = registry.find(AdminCommandPlugin.PLUGIN_ID).orElseThrow();
+        assertThat(commands.servesActions()).isTrue();
+        assertThat(commands.servesData()).isFalse();
     }
 }
