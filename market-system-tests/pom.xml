@@ -194,7 +194,7 @@
                          (inside group 4) fails if any *SystemTest class is
                          missing from the partition. -->
                     <includes>
-                        <include>**/ForkGroup*Suite.java</include>
+                        <include>**/ForkGroup[1-4]Suite.java</include>
                     </includes>
                     <forkCount>${system.tests.fork.count}</forkCount>
                     <reuseForks>true</reuseForks>
@@ -232,6 +232,36 @@
                     <rerunFailingTestsCount>2</rerunFailingTestsCount>
 
                 </configuration>
+                <executions>
+                    <!-- T-0197: the four fork groups run WITHOUT Kafka on the runtime classpath, as
+                         every venue process and the dev-mode WebUI plugin do (ADR-037 rule I-1;
+                         TopologyBVenuePluginDevModeSystemTest asserts it). The Kafka jars here serve
+                         only the Kafka feed tests, which run in their own execution below. -->
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <classpathDependencyExcludes>
+                                <classpathDependencyExclude>org.apache.kafka:*</classpathDependencyExclude>
+                                <classpathDependencyExclude>com.soliscode:market-event-feed</classpathDependencyExclude>
+                            </classpathDependencyExcludes>
+                        </configuration>
+                    </execution>
+                    <!-- T-0197: fork group 5, the Kafka feed tests (market-event-feed + embedded
+                         broker), in one fork with Kafka on the classpath. -->
+                    <execution>
+                        <id>kafka-feed-system-tests</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <includes combine.self="override">
+                                <include>**/ForkGroup5KafkaSuite.java</include>
+                            </includes>
+                            <forkCount>1</forkCount>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

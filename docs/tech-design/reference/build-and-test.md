@@ -81,7 +81,7 @@ separately; the known residual flake families are tracked in T-0157 and
 T-0123).
 
 **Fork-affinity partition (T-0158).** Surefire runs ONLY the four
-`ForkGroup*Suite` classes (see the `includes` pattern in
+`ForkGroup[1-4]Suite` classes (see the `includes` pattern in
 `market-system-tests/pom.xml`); each suite lands in its own fork, so every
 shared Spring context config boots once per run and its Artio engines live for
 the fork's lifetime (between tests, state is reset via
@@ -91,6 +91,15 @@ family is split across groups 1+2 for balance). **When adding a test class,
 add it to exactly one `ForkGroup*Suite`** — same group as its config family;
 `ForkGroupMembershipTest` (group 4) fails the build if a class is in no group
 or in two. Single-class runs (`-Dtest=Foo`) bypass the suites and still work.
+
+**Kafka feed group (T-0197).** Groups 1–4 run with every `org.apache.kafka`
+jar and `market-event-feed` excluded from the runtime classpath
+(`classpathDependencyExcludes` on the `default-test` execution), so venue and
+dev-mode plugin tests see the no-Kafka classpath of a venue process (ADR-037
+rule I-1). The Kafka feed tests are in `ForkGroup5KafkaSuite`, run by a second
+surefire execution (`kafka-feed-system-tests`, one fork) with Kafka present.
+A single-class run of a Kafka feed test must select that execution:
+`mvn -pl market-system-tests test-compile surefire:test@kafka-feed-system-tests -Dskip.system.tests=false -Dtest=...`.
 
 ## 2. Module Graph
 
