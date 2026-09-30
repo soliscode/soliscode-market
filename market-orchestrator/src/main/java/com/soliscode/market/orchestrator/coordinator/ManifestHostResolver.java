@@ -10,6 +10,7 @@ import java.util.function.Supplier;
 import com.soliscode.market.orchestrator.deploy.DeployDriver;
 import com.soliscode.market.orchestrator.manifest.ArtifactSpec;
 import com.soliscode.market.orchestrator.manifest.DeploymentManifest;
+import com.soliscode.market.orchestrator.manifest.EventFeedSpec;
 import com.soliscode.market.orchestrator.manifest.HostSpec;
 import com.soliscode.market.orchestrator.manifest.RoleSpec;
 
@@ -49,6 +50,21 @@ import com.soliscode.market.orchestrator.manifest.RoleSpec;
 /// broadcast config's profile list (sequencer-active/standby, orchestrator
 /// roles, etcd) receive the property too but ignore it — the role-gated
 /// bean simply doesn't activate.
+///
+/// **Event feed** (T-0197): `event-feed` launches the feed's own artefact
+/// ([EventFeedSpec#jar]), not the venue jar, with the same JVM flags (the
+/// feed tails Chronicle queues):
+/// ```
+/// java <JVM-flags> [eventFeed.jvmOptions]
+///      -jar <eventFeed.jar>
+///      --spring.config.additional-location=file:<configOverlay>
+///      --server.port=<eventFeed.httpPort>
+///      --market.event-feed.venue-id=<eventFeed.venueId>
+///      --market.event-feed.bootstrap-servers=<eventFeed.bootstrapServers>
+///      --market.event-feed.admin-broadcast-path=<transportRoot>/admin
+///      --market.event-feed.checkpoint-file=<eventFeed.checkpointFile | transportRoot/event-feed/feed.checkpoint>
+/// ```
+/// The venue's command log and event log paths come from the shared overlay.
 public final class ManifestHostResolver implements DeployDriver.HostResolver {
 
     /// Roles that need the matching-channel Chronicle Queue transport.
@@ -111,7 +127,33 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
             throw new IllegalArgumentException(
                 "Host " + hostId + " does not declare role " + roleWire);
         }
+        if (role == RoleSpec.EVENT_FEED) {
+            EventFeedSpec feed = m.eventFeed();
+            if (feed == null) {
+                throw new IllegalStateException(
+                    "Manifest declares " + processId + " but has no eventFeed section");
+            }
+            return new DeployDriver.ProcessRef(hostId, roleWire, buildEventFeedCommand(m.artifact(), feed));
+        }
         return new DeployDriver.ProcessRef(hostId, roleWire, buildCommand(m.artifact(), role));
+    }
+
+    private List<String> buildEventFeedCommand(final ArtifactSpec artifact, final EventFeedSpec feed) {
+        List<String> cmd = new ArrayList<>();
+        cmd.add("java");
+        cmd.addAll(JVM_FLAGS);
+        cmd.addAll(feed.jvmOptions());
+        cmd.add("-jar");
+        cmd.add(feed.jar());
+        cmd.add("--spring.config.additional-location=file:" + artifact.configOverlay());
+        cmd.add("--server.port=" + feed.httpPort());
+        cmd.add("--market.event-feed.venue-id=" + feed.venueId());
+        cmd.add("--market.event-feed.bootstrap-servers=" + feed.bootstrapServers());
+        cmd.add("--market.event-feed.admin-broadcast-path=" + adminChroniclePath());
+        String checkpoint = feed.checkpointFile();
+        cmd.add("--market.event-feed.checkpoint-file="
+            + (checkpoint != null ? checkpoint : transportRoot + "/event-feed/feed.checkpoint"));
+        return cmd;
     }
 
     private List<String> buildCommand(final ArtifactSpec artifact, final RoleSpec role) {

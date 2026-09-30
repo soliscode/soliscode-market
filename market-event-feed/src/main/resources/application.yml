@@ -1,0 +1,24 @@
+# T-0197: the market event feed's Kafka output (ADR-037). Every venue-specific value comes from the
+# deployment's configuration overlay or the orchestrator's `event-feed` role command line.
+spring:
+  application:
+    name: market-event-feed
+  main:
+    banner-mode: "off"
+
+server:
+  port: 8097
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,info
+
+market:
+  event-feed:
+    # The venue's queues default to the venue's own settings in the shared overlay.
+    command-log-path: ${market.persistence.command-log-path:}
+    event-log-path: ${market.persistence.event-log-path:}
+    admin-broadcast-path: ${market.admin.broadcast.log-path:}
+    codec: ${market.codec.type:SBE}

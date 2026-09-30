@@ -1,0 +1,86 @@
+package com.soliscode.market.eventfeed.kafka;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Properties;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
+
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.health.contributor.HealthIndicator;
+import org.springframework.boot.health.contributor.Status;
+import org.springframework.context.ConfigurableApplicationContext;
+
+import com.soliscode.market.eventfeed.FeedSink;
+
+import io.micrometer.core.instrument.MeterRegistry;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0197: the Spring Boot process boots from its `market.event-feed.*` settings, reports healthy,
+/// exports the lag gauges, and publishes `feed-status` while it waits for the venue's queues.
+class EventFeedApplicationTest {
+
+    @TempDir
+    Path dir;
+
+    @Test
+    void theProcess_boots_isHealthy_andPublishesItsStatus() throws Exception {
+        try (EmbeddedKafkaBroker broker = EmbeddedKafkaBroker.start(dir.resolve("broker"))) {
+            Path venue = Files.createDirectories(dir.resolve("venue"));
+            try (ConfigurableApplicationContext app = new SpringApplicationBuilder(EventFeedApplication.class)
+                    .web(WebApplicationType.NONE)
+                    .run("--market.event-feed.venue-id=APPTEST",
+                            "--market.event-feed.bootstrap-servers=" + broker.bootstrapServers(),
+                            "--market.persistence.command-log-path=" + venue.resolve("commands"),
+                            "--market.persistence.event-log-path=" + venue.resolve("events"),
+                            "--market.admin.broadcast.log-path=" + venue.resolve("admin-broadcast"),
+                            "--market.event-feed.checkpoint-file=" + dir.resolve("feed.checkpoint"),
+                            "--market.event-feed.status-interval-millis=100")) {
+
+                HealthIndicator health = app.getBean("eventFeedHealthIndicator", HealthIndicator.class);
+                assertThat(health.health().getStatus()).isEqualTo(Status.UP);
+                assertThat(app.getBean(MeterRegistry.class).find("market.event.feed.source.lag")
+                        .tag("source", "event-log").gauge()).isNotNull();
+
+                ConsumerRecord<String, String> status = firstRecord(broker,
+                        new FeedTopics("market", "APPTEST").state(FeedSink.FEED_STATUS_ENTITY));
+                assertThat(status.key()).isEqualTo("feed");
+                assertThat(status.value()).contains("\"feed\":\"feed\"").contains("\"eventLogOpen\":false");
+            }
+        }
+    }
+
+    private static ConsumerRecord<String, String> firstRecord(final EmbeddedKafkaBroker broker, final String topic) {
+        Properties props = new Properties();
+        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, broker.bootstrapServers());
+        props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
+            TopicPartition partition = new TopicPartition(topic, 0);
+            while (System.nanoTime() < deadline) {
+                if (consumer.partitionsFor(topic, Duration.ofSeconds(2)).isEmpty()) {
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(100));
+                    continue;
+                }
+                consumer.assign(List.of(partition));
+                consumer.seekToBeginning(List.of(partition));
+                for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
+                    return record;
+                }
+            }
+        }
+        throw new AssertionError("no record on " + topic);
+    }
+}
