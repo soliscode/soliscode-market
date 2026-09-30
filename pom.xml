@@ -22,6 +22,7 @@
         <module>market-admin</module>
         <module>market-eod</module>
         <module>market-event-feed-core</module>
+        <module>market-event-feed</module>
         <module>market-app</module>
         <module>market-orchestrator</module>
         <module>admin-ui</module>
@@ -233,6 +234,17 @@
                 <groupId>com.soliscode</groupId>
                 <artifactId>market-event-feed-core</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-event-feed</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.soliscode</groupId>
+                <artifactId>market-event-feed</artifactId>
+                <version>${project.version}</version>
+                <type>test-jar</type>
             </dependency>
             <dependency>
                 <groupId>com.soliscode</groupId>

@@ -31,11 +31,13 @@ import com.soliscode.market.transport.codec.sbe.SbeCodec;
 /// @param eventLog projections over the event log
 /// @param bookChanged projections over the book-changed log
 /// @param adminBroadcast projections over the admin broadcast
+/// @param stateful projections whose state is saved with the checkpoint (T-0197)
 public record VenueProjections(
         List<Projection<? super CommandLogRecord>> commandLog,
         List<Projection<? super MatchingEvent>> eventLog,
         List<Projection<? super BookChangedLogRecord>> bookChanged,
-        List<Projection<? super AdminBroadcastFrame.Decoded>> adminBroadcast) {
+        List<Projection<? super AdminBroadcastFrame.Decoded>> adminBroadcast,
+        List<StatefulProjection> stateful) {
 
     /// `book` levels per side (ADR-037 open question 3).
     public static final int BOOK_DEPTH = 10;
@@ -50,11 +52,13 @@ public record VenueProjections(
     /// @param eventLog projections over the event log
     /// @param bookChanged projections over the book-changed log
     /// @param adminBroadcast projections over the admin broadcast
+    /// @param stateful projections whose state is saved with the checkpoint
     public VenueProjections {
         commandLog = List.copyOf(commandLog);
         eventLog = List.copyOf(eventLog);
         bookChanged = List.copyOf(bookChanged);
         adminBroadcast = List.copyOf(adminBroadcast);
+        stateful = List.copyOf(stateful);
     }
 
     /// Returns the production projection set for a venue on the default (SBE) command codec.
@@ -77,17 +81,25 @@ public record VenueProjections(
     /// @return the production projection set
     public static VenueProjections standard(final @Nullable AdminSnapshotSource adminSnapshots,
             final Codec<MatchingCommand, MatchingEvent> commandCodec, final LongSupplier clock) {
+        ReferenceDataProjection referenceData = new ReferenceDataProjection(adminSnapshots, clock);
+        InstrumentStatusProjection instrumentStatus = new InstrumentStatusProjection(clock);
         KillSwitchProjection killSwitch = new KillSwitchProjection(commandCodec, clock);
+        BookProjection book = new BookProjection(BOOK_DEPTH, CONFLATION_INTERVAL_MILLIS, clock);
         TradeStatsProjection tradeStats = new TradeStatsProjection(commandCodec, CONFLATION_INTERVAL_MILLIS,
                 TRADE_FILL_HISTORY, clock);
         return builder()
-                .adminBroadcast(new ReferenceDataProjection(adminSnapshots, clock))
-                .eventLog(new InstrumentStatusProjection(clock))
+                .adminBroadcast(referenceData)
+                .eventLog(instrumentStatus)
                 .commandLog(killSwitch.commandLog())
                 .eventLog(killSwitch.eventLog())
-                .bookChanged(new BookProjection(BOOK_DEPTH, CONFLATION_INTERVAL_MILLIS, clock))
+                .bookChanged(book)
                 .commandLog(tradeStats.commandLog())
                 .eventLog(tradeStats.eventLog())
+                .stateful(referenceData)
+                .stateful(instrumentStatus)
+                .stateful(killSwitch)
+                .stateful(book)
+                .stateful(tradeStats)
                 .build();
     }
 
@@ -105,6 +117,7 @@ public record VenueProjections(
         private final List<Projection<? super MatchingEvent>> eventLog = new ArrayList<>();
         private final List<Projection<? super BookChangedLogRecord>> bookChanged = new ArrayList<>();
         private final List<Projection<? super AdminBroadcastFrame.Decoded>> adminBroadcast = new ArrayList<>();
+        private final List<StatefulProjection> stateful = new ArrayList<>();
 
         private Builder() {
         }
@@ -145,11 +158,20 @@ public record VenueProjections(
             return this;
         }
 
+        /// T-0197: adds a projection whose state is saved with the checkpoint.
+        ///
+        /// @param projection the projection
+        /// @return this builder
+        public Builder stateful(final StatefulProjection projection) {
+            stateful.add(projection);
+            return this;
+        }
+
         /// Returns the projection set.
         ///
         /// @return the projection set
         public VenueProjections build() {
-            return new VenueProjections(commandLog, eventLog, bookChanged, adminBroadcast);
+            return new VenueProjections(commandLog, eventLog, bookChanged, adminBroadcast, stateful);
         }
     }
 }

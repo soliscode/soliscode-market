@@ -1,7 +1,5 @@
 package com.soliscode.market.eventfeed.checkpoint;
 
-import java.util.Map;
-
 /// A [CheckpointStore] that keeps nothing: every start is a cold start. Used by
 /// the dev-mode WebUI output (ADR-037 §4), which rebuilds its state on each
 /// plugin start.
@@ -12,12 +10,12 @@ public final class NoCheckpointStore implements CheckpointStore {
     }
 
     @Override
-    public Map<String, Long> load() {
-        return Map.of();
+    public Checkpoint load() {
+        return Checkpoint.EMPTY;
     }
 
     @Override
-    public void save(final Map<String, Long> positions) {
+    public void save(final Checkpoint checkpoint) {
         // intentionally discarded
     }
 }

@@ -2,8 +2,10 @@ package com.soliscode.market.eventfeed.market;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.Test;
 
@@ -127,6 +129,43 @@ class TradeStatsProjectionTest {
             conflated.eventLog().onTick(now.get(), sink);
         }
         assertThat(sink.operations() - before).as("100 fills over 100 ms: one row").isEqualTo(1L);
+    }
+
+    @Test
+    void savingAndRestoringTheState_atAnyPoint_givesTheUninterruptedResult() {
+        List<Consumer<TradeStatsProjection>> steps = List.of(
+                t -> command(t, 1, Side.BUY), t -> command(t, 2, Side.SELL),
+                t -> command(t, 3, Side.BUY), t -> command(t, 4, Side.SELL),
+                t -> event(t, ExecType.FILL, 1, 100, 10, F1, 0), t -> event(t, ExecType.FILL, 2, 100, 10, F1, 0),
+                t -> event(t, ExecType.FILL, 3, 110, 30, F2, 0),
+                t -> event(t, ExecType.FILL, 5, 90, 1, F2 + 7, 0), // parked: order 5's command comes later
+                t -> event(t, ExecType.FILL, 4, 110, 30, F2, 0),
+                t -> event(t, ExecType.BUST_CANCEL, 3, 110, 30, F2, 0),
+                t -> event(t, ExecType.BUST_CORRECT, 1, 105, 8, F1, 0),
+                t -> command(t, 5, Side.BUY));
+        Map<String, Object> expected = run(steps, -1);
+        for (int cut = 0; cut <= steps.size(); cut++) {
+            assertThat(run(steps, cut)).as("restored after step %d", cut).isEqualTo(expected);
+        }
+    }
+
+    /// Runs the steps, saving and restoring into a fresh projection after `cut` steps (-1: never).
+    private Map<String, Object> run(final List<Consumer<TradeStatsProjection>> steps, final int cut) {
+        InMemoryFeedSink out = new InMemoryFeedSink();
+        TradeStatsProjection target = new TradeStatsProjection(codec, 0L, 64, now::get);
+        for (int i = 0; i < steps.size(); i++) {
+            if (i == cut) {
+                byte[] state = target.saveState();
+                target = new TradeStatsProjection(codec, 0L, 64, now::get);
+                target.restoreState(state);
+            }
+            steps.get(i).accept(target);
+        }
+        target.eventLog().onTick(now.get(), out);
+        Map<String, Object> row = new java.util.TreeMap<>(
+                out.row(TradeStatsProjection.ENTITY, Integer.toString(INSTRUMENT)).orElseThrow().fields());
+        row.remove("srcSeq");
+        return row;
     }
 
     // ------------------------------------------------------------------

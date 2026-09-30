@@ -17,6 +17,8 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedSink;
 import com.soliscode.market.eventfeed.Projection;
+import com.soliscode.market.eventfeed.StateCodec;
+import com.soliscode.market.eventfeed.StatefulProjection;
 import com.soliscode.market.eventfeed.source.CommandLogRecord;
 import com.soliscode.market.eventfeed.source.OpenResult;
 
@@ -37,7 +39,7 @@ import com.soliscode.market.eventfeed.source.OpenResult;
 /// clears the table; so does a reset of either source (both then replay from the start).
 ///
 /// Thread safety: feed thread only.
-public final class KillSwitchProjection {
+public final class KillSwitchProjection implements StatefulProjection {
 
     /// Entity name.
     public static final String ENTITY = "kill-switch";
@@ -93,6 +95,35 @@ public final class KillSwitchProjection {
                 clear(sink);
             }
         };
+    }
+
+    @Override
+    public String stateKey() {
+        return ENTITY;
+    }
+
+    /// T-0197: each target's last applied command and its blocked / confirmed flags.
+    @Override
+    public byte[] saveState() {
+        StateCodec out = StateCodec.writer().putInt(targets.size());
+        targets.forEach((key, target) -> out.putString(key).putLong(target.commandSeq)
+                .putBoolean(target.blocked).putBoolean(target.confirmed));
+        return out.toByteArray();
+    }
+
+    @Override
+    public void restoreState(final byte[] state) {
+        StateCodec in = StateCodec.reader(state);
+        targets.clear();
+        int count = in.getInt();
+        for (int i = 0; i < count; i++) {
+            String key = in.getString();
+            Target target = new Target();
+            target.commandSeq = in.getLong();
+            target.blocked = in.getBoolean();
+            target.confirmed = in.getBoolean();
+            targets.put(key, target);
+        }
     }
 
     private void onCommand(final CommandLogRecord record, final long srcSeq, final FeedSink sink) {

@@ -81,7 +81,7 @@ separately; the known residual flake families are tracked in T-0157 and
 T-0123).
 
 **Fork-affinity partition (T-0158).** Surefire runs ONLY the four
-`ForkGroup*Suite` classes (see the `includes` pattern in
+`ForkGroup1Suite`…`ForkGroup4Suite` classes (see the `includes` pattern in
 `market-system-tests/pom.xml`); each suite lands in its own fork, so every
 shared Spring context config boots once per run and its Artio engines live for
 the fork's lifetime (between tests, state is reset via
@@ -91,6 +91,15 @@ family is split across groups 1+2 for balance). **When adding a test class,
 add it to exactly one `ForkGroup*Suite`** — same group as its config family;
 `ForkGroupMembershipTest` (group 4) fails the build if a class is in no group
 or in two. Single-class runs (`-Dtest=Foo`) bypass the suites and still work.
+
+**Kafka feed group (T-0197).** Groups 1–4 run with every `org.apache.kafka`
+jar and `market-event-feed` excluded from the runtime classpath
+(`classpathDependencyExcludes` on the `default-test` execution), so venue and
+dev-mode plugin tests see the no-Kafka classpath of a venue process (ADR-037
+rule I-1). The Kafka feed tests are in `ForkGroup5KafkaSuite`, run by a second
+surefire execution (`kafka-feed-system-tests`, one fork) with Kafka present.
+A single-class run of a Kafka feed test must select that execution:
+`mvn -pl market-system-tests test-compile surefire:test@kafka-feed-system-tests -Dskip.system.tests=false -Dtest=...`.
 
 ## 2. Module Graph
 
@@ -114,6 +123,7 @@ graph TD
     market_eod["market-eod"] --> market_api
     market_event_feed_core["market-event-feed-core"] --> market_api
     market_event_feed_core --> market_transport
+    market_event_feed["market-event-feed"] --> market_event_feed_core
     market_app["market-app"] --> market_refdata
     market_app --> market_session
     market_app --> market_sequencer
@@ -132,6 +142,8 @@ graph TD
     market_system_tests["market-system-tests\n(test only)"] -.-> market_app
     market_system_tests -.-> market_admin
     market_system_tests -.-> market_test_support
+    market_system_tests -.-> market_event_feed
+    market_system_tests -.-> market_orchestrator
     market_container_tests["market-container-tests\n(test only)"] -.-> market_app
     market_container_tests -.-> market_test_support
     market_perf_tests["market-perf-tests"] --> market_marketdata
@@ -162,10 +174,11 @@ graph TD
 | `market-admin` | market-api, market-transport | Admin interface: FIX admin sessions, REST controllers, JMX MBeans (Spring web/JMX annotations sanctioned here — see "Spring annotation confinement" below). DI wiring still lives in `market-app` |
 | `market-eod` | market-api | End-of-day processing: settlement position computation, file generation, daily volume reset (Feature 029) |
 | `market-event-feed-core` | market-api, market-transport | Transport-agnostic core of the market event feed (ADR-037, T-0188): read-only Chronicle tailers over the command log, event log, book-changed log and admin broadcast; checkpointing; projections; `FeedSink` output interface. Not a venue process: embedded by the Kafka output (`market-event-feed`, T-0197) and the WebUI venue plugin (`admin-ui`, T-0198). Test scope only on `market-matching` / `market-sequencer` (writer-layout contract tests) |
+| `market-event-feed` | market-event-feed-core | The market event feed's Kafka output (ADR-037, T-0197): a standalone Spring Boot process (orchestrator role `event-feed`, own boot jar) mapping `FeedSink` onto compacted state topics and retained event topics. The only module allowed `org.apache.kafka` (`kafka.ban.skip=true`); publishes a test-jar with the embedded KRaft test broker |
 | `market-app` | market-refdata, market-session, market-sequencer, market-matching, market-rfq, market-marketdata, market-audit, market-transport, market-eod, market-admin | Spring Boot entry point, DI wiring |
 | `market-orchestrator` | market-api, market-admin | Production orchestration: coordinator + agent + venue state machine (ADR 026). A standalone Spring Boot application |
 | `market-test-support` | market-api, market-app, market-matching | Shared test infrastructure: `ArtioFixTestClient`, market-data test clients, FIX message builders, topology test base classes. Compile-scope deps because it is a published test-infra library; never on a production deployment classpath |
-| `market-system-tests` | market-app, market-admin, market-test-support (all test scope) | **Test only.** End-to-end system tests via the external FIX wire API. Excluded from `mvn test` by default; run via `mvn -pl market-system-tests test -Dskip.system.tests=false` (install the reactor first). See [system-tests.md](../system-tests.md) and [system-test-execution-model.md](system-test-execution-model.md) |
+| `market-system-tests` | market-app, market-admin, market-test-support, market-event-feed (+ test-jar), market-orchestrator (all test scope) | **Test only.** End-to-end system tests via the external FIX wire API. Excluded from `mvn test` by default; run via `mvn -pl market-system-tests test -Dskip.system.tests=false` (install the reactor first). See [system-tests.md](../system-tests.md) and [system-test-execution-model.md](system-test-execution-model.md) |
 | `market-container-tests` | market-app (provided), market-test-support (test) | **Test only.** Container/orchestration-level tests |
 | `market-perf-tests` | market-marketdata, market-matching, market-transport, market-test-support | JMH benchmarks + latency/throughput/allocation ITs. Gated behind `-Dskip.perf.tests=false` |
 | `market-coverage` | market-system-tests | Jacoco aggregation module |

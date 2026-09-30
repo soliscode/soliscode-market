@@ -1,5 +1,6 @@
 package com.soliscode.market.orchestrator.manifest;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -111,6 +112,34 @@ class ManifestValidatorTest {
         ManifestValidator.ValidationResult result = validator.validate(dup);
         assertThat(result.valid()).isFalse();
         assertThat(result.errors()).anyMatch(e -> e.contains("Duplicate host id"));
+    }
+
+    @Test
+    void eventFeed_requiresItsSection_andAtMostOnePerVenue() {
+        DeploymentManifest d = canonicalTopologyD();
+        List<HostSpec> hosts = new ArrayList<>();
+        for (HostSpec h : d.hosts()) {
+            List<RoleSpec> roles = new ArrayList<>(h.roles());
+            roles.add(RoleSpec.EVENT_FEED);
+            hosts.add(new HostSpec(h.id(), h.address(), roles));
+        }
+        DeploymentManifest twoFeedsNoSection = new DeploymentManifest(d.version(), d.topology(), d.region(),
+            d.artifact(), hosts, d.secrets(), d.observability());
+
+        ManifestValidator.ValidationResult result = validator.validate(twoFeedsNoSection);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors()).anyMatch(e -> e.contains("At most 1 event-feed"))
+            .anyMatch(e -> e.contains("no eventFeed section"));
+
+        List<HostSpec> oneFeed = new ArrayList<>(d.hosts());
+        List<RoleSpec> roles = new ArrayList<>(oneFeed.get(0).roles());
+        roles.add(RoleSpec.EVENT_FEED);
+        oneFeed.set(0, new HostSpec(oneFeed.get(0).id(), oneFeed.get(0).address(), roles));
+        DeploymentManifest valid = new DeploymentManifest(d.version(), d.topology(), d.region(), d.artifact(),
+            oneFeed, d.secrets(), d.observability(),
+            new EventFeedSpec("/opt/market-event-feed-boot.jar", "kafka:9092", "XNAS", 8097, null, null));
+        assertThat(validator.validate(valid).valid()).isTrue();
     }
 
     private static DeploymentManifest canonicalTopologyD() {

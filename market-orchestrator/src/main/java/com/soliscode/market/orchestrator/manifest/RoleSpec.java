@@ -43,6 +43,9 @@ public enum RoleSpec {
     ADMIN_ACTIVE("admin-active"),
     /// The standby admin process.
     ADMIN_STANDBY("admin-standby"),
+    /// The market event feed's Kafka output (ADR-037, T-0197); launched from its own artefact
+    /// ([EventFeedSpec]), not the venue jar.
+    EVENT_FEED("event-feed"),
 
     // Orchestrator self-supervision
     /// The per-host orchestrator agent.

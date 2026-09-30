@@ -20,6 +20,7 @@ import java.util.Set;
 ///     `session-active` per region)
 ///   - Etcd quorum size (single node in B; 3 in C/D/E)
 ///   - Host id uniqueness
+///   - At most one `event-feed`, and an `eventFeed` section when one is declared (T-0197)
 ///
 /// **What is NOT validated**:
 ///
@@ -44,6 +45,7 @@ public final class ManifestValidator {
         validateRoleCardinality(m, errors);
         validateEtcdQuorum(m, errors);
         validateNoForbiddenCoLocations(m, errors);
+        validateEventFeed(m, errors);
 
         return errors.isEmpty() ? ValidationResult.ok()
             : ValidationResult.errors(errors);
@@ -240,6 +242,18 @@ public final class ManifestValidator {
                 errors.add("Host " + h.id() + " has " + sessionsOnHost
                     + " session-active roles; only 1 permitted (ADR-025)");
             }
+        }
+    }
+
+    /// T-0197: an `event-feed` role needs the manifest's `eventFeed` section, and a venue runs at
+    /// most one feed (its checkpoint and topics are per venue).
+    private static void validateEventFeed(final DeploymentManifest m, final List<String> errors) {
+        int feeds = countRole(m, RoleSpec.EVENT_FEED);
+        if (feeds > 1) {
+            errors.add("At most 1 event-feed per venue (got " + feeds + ")");
+        }
+        if (feeds > 0 && m.eventFeed() == null) {
+            errors.add("event-feed role declared but the manifest has no eventFeed section");
         }
     }
 

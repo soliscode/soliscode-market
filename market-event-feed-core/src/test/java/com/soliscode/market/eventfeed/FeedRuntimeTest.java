@@ -4,12 +4,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.soliscode.market.eventfeed.checkpoint.Checkpoint;
 import com.soliscode.market.eventfeed.checkpoint.FileCheckpointStore;
 import com.soliscode.market.eventfeed.sink.InMemoryFeedSink;
 import com.soliscode.market.eventfeed.source.FeedSource;
@@ -86,6 +88,75 @@ class FeedRuntimeTest {
     }
 
     @Test
+    void restart_restoresStatefulProjections_fromTheCheckpoint() {
+        Path venue = tmp.resolve("venue/values");
+        Path checkpoint = tmp.resolve("feed/checkpoint");
+        TestQueues.writeLongs(venue, 1, 2, 3);
+        SummingProjection first = new SummingProjection();
+        try (FeedRuntime runtime = summing(venue, checkpoint, first)) {
+            runtime.doWork();
+            clock.addAndGet(INTERVAL);
+            runtime.doWork();
+        }
+
+        TestQueues.writeLongs(venue, 4, 5);
+        SummingProjection second = new SummingProjection();
+        try (FeedRuntime runtime = summing(venue, checkpoint, second)) {
+            runtime.doWork();
+        }
+        assertThat(second.total).as("continues from the checkpointed total, not from zero").isEqualTo(15L);
+        assertThat(sink.row("total", "total").orElseThrow().fields()).containsEntry("total", 15L);
+    }
+
+    @Test
+    void aProjectionStateThatCannotBeRestored_isCounted_andTheProjectionStartsEmpty() {
+        Path venue = tmp.resolve("venue/values");
+        Path checkpoint = tmp.resolve("feed/checkpoint");
+        new FileCheckpointStore(checkpoint, List.of(venue)).save(
+                new Checkpoint(Map.of(), Map.of("total", new byte[] {1})));
+        SummingProjection broken = new SummingProjection();
+        try (FeedRuntime runtime = summing(venue, checkpoint, broken)) {
+            assertThat(runtime.status().projectionErrors()).isEqualTo(1L);
+        }
+        assertThat(broken.total).isZero();
+    }
+
+    private FeedRuntime summing(final Path venue, final Path checkpoint, final SummingProjection target) {
+        return FeedRuntime.builder().sink(sink).clock(clock::get)
+                .checkpointIntervalMillis(INTERVAL).statusIntervalMillis(INTERVAL)
+                .source(TestQueues.longSource(SOURCE, venue), List.of(target))
+                .stateful(List.of(target))
+                .checkpointStore(new FileCheckpointStore(checkpoint, List.of(venue)))
+                .build();
+    }
+
+    /// Keeps a running total — state a resumed feed must not lose.
+    private static final class SummingProjection implements Projection<Long>, StatefulProjection {
+        private long total;
+
+        @Override
+        public void onRecord(final Long record, final long srcSeq, final FeedSink out) {
+            total += record;
+            out.upsert("total", "total", FeedRow.builder(1, srcSeq, 0L).int64("total", total).build());
+        }
+
+        @Override
+        public String stateKey() {
+            return "total";
+        }
+
+        @Override
+        public byte[] saveState() {
+            return StateCodec.writer().putLong(total).toByteArray();
+        }
+
+        @Override
+        public void restoreState(final byte[] state) {
+            total = StateCodec.reader(state).getLong();
+        }
+    }
+
+    @Test
     void checkpointedIndexThatNoLongerExists_flagsAGap_resetsProjections_andReplays() {
         Path venue = tmp.resolve("venue/values");
         Path checkpoint = tmp.resolve("feed/checkpoint");
@@ -150,7 +221,7 @@ class FeedRuntimeTest {
         clock.addAndGet(INTERVAL);
         runtime.doWork();
         runtime.close();
-        assertThat(new FileCheckpointStore(checkpoint, List.of()).load()).containsKey(SOURCE);
+        assertThat(new FileCheckpointStore(checkpoint, List.of()).load().positions()).containsKey(SOURCE);
         assertThat(sink.commits()).isPositive();
     }
 

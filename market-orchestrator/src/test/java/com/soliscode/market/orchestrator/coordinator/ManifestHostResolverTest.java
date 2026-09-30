@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.market.orchestrator.deploy.DeployDriver.ProcessRef;
 import com.soliscode.market.orchestrator.manifest.ArtifactSpec;
 import com.soliscode.market.orchestrator.manifest.DeploymentManifest;
+import com.soliscode.market.orchestrator.manifest.EventFeedSpec;
 import com.soliscode.market.orchestrator.manifest.HostSpec;
 import com.soliscode.market.orchestrator.manifest.ObservabilitySpec;
 import com.soliscode.market.orchestrator.manifest.RoleSpec;
@@ -213,6 +214,43 @@ class ManifestHostResolverTest {
         assertThatThrownBy(() -> resolver.resolve("host-1:matching-primary"))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("No manifest in etcd");
+    }
+
+    @Test
+    void event_feed_role_launches_the_feed_jar_with_its_kafka_settings() {
+        DeploymentManifest base = manifestForRoles(RoleSpec.SEQUENCER_ACTIVE, RoleSpec.EVENT_FEED);
+        DeploymentManifest manifest = new DeploymentManifest(base.version(), base.topology(), base.region(),
+            base.artifact(), base.hosts(), base.secrets(), base.observability(),
+            new EventFeedSpec("/path/to/market-event-feed-boot.jar", "kafka-1:9092,kafka-2:9092", "XNAS", 8097,
+                null, List.of("-Xmx512m")));
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(manifest), TRANSPORT_ROOT);
+
+        ProcessRef ref = resolver.resolve("host-1:event-feed");
+
+        assertThat(ref.role()).isEqualTo("event-feed");
+        List<String> command = ref.command();
+        assertThat(command.get(command.indexOf("-jar") + 1)).isEqualTo("/path/to/market-event-feed-boot.jar");
+        assertThat(command.indexOf("-Xmx512m")).isLessThan(command.indexOf("-jar"));
+        assertThat(command)
+            .contains("--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED")
+            .contains("--spring.config.additional-location=file:" + OVERLAY)
+            .contains("--server.port=8097")
+            .contains("--market.event-feed.venue-id=XNAS")
+            .contains("--market.event-feed.bootstrap-servers=kafka-1:9092,kafka-2:9092")
+            .contains("--market.event-feed.admin-broadcast-path=" + TRANSPORT_ROOT + "/admin")
+            .contains("--market.event-feed.checkpoint-file=" + TRANSPORT_ROOT + "/event-feed/feed.checkpoint")
+            .doesNotContain(JAR)
+            .noneMatch(arg -> arg.startsWith("--spring.profiles.active"))
+            .noneMatch(arg -> arg.startsWith("--market.topology"));
+    }
+
+    @Test
+    void event_feed_role_without_an_event_feed_section_is_rejected() {
+        ManifestHostResolver resolver = resolverFor(RoleSpec.EVENT_FEED);
+
+        assertThatThrownBy(() -> resolver.resolve("host-1:event-feed"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("no eventFeed section");
     }
 
     private static String pathArg(final List<String> command) {

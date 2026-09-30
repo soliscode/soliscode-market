@@ -13,6 +13,8 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedSink;
 import com.soliscode.market.eventfeed.Projection;
+import com.soliscode.market.eventfeed.StateCodec;
+import com.soliscode.market.eventfeed.StatefulProjection;
 import com.soliscode.market.eventfeed.source.OpenResult;
 
 /// The `instrument-status` state table (ADR-037 §3, T-0190), keyed by instrumentId, from the event
@@ -30,7 +32,7 @@ import com.soliscode.market.eventfeed.source.OpenResult;
 /// reference exists. A reset of the event-log source clears the table; the replay rebuilds it.
 ///
 /// Thread safety: feed thread only.
-public final class InstrumentStatusProjection implements Projection<MatchingEvent> {
+public final class InstrumentStatusProjection implements Projection<MatchingEvent>, StatefulProjection {
 
     /// Entity name.
     public static final String ENTITY = "instrument-status";
@@ -79,6 +81,40 @@ public final class InstrumentStatusProjection implements Projection<MatchingEven
     public void onSourceReset(final OpenResult reason, final FeedSink sink) {
         statuses.clear();
         sink.clear(ENTITY);
+    }
+
+    @Override
+    public String stateKey() {
+        return ENTITY;
+    }
+
+    /// T-0197: each instrument's known phase and reference price.
+    @Override
+    public byte[] saveState() {
+        StateCodec out = StateCodec.writer().putInt(statuses.size());
+        statuses.forEach((instrumentId, status) -> {
+            TradingState state = status.state;
+            out.putInt(instrumentId).putInt(state == null ? -1 : state.wireValue())
+                    .putInt(status.subPhase.wireValue()).putLong(status.referencePrice).putInt(status.referenceSource);
+        });
+        return out.toByteArray();
+    }
+
+    @Override
+    public void restoreState(final byte[] saved) {
+        StateCodec in = StateCodec.reader(saved);
+        statuses.clear();
+        int count = in.getInt();
+        for (int i = 0; i < count; i++) {
+            Status status = new Status(in.getInt());
+            int state = in.getInt();
+            status.state = state < 0 ? null : TradingState.fromWireValue(state);
+            AuctionSubPhase subPhase = AuctionSubPhase.fromWireValue(in.getInt());
+            status.subPhase = subPhase == null ? AuctionSubPhase.NONE : subPhase;
+            status.referencePrice = in.getLong();
+            status.referenceSource = in.getInt();
+            statuses.put(status.instrumentId, status);
+        }
     }
 
     private Status status(final MatchingEvent event) {

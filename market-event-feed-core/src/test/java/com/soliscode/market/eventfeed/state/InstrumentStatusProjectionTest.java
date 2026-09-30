@@ -75,6 +75,18 @@ class InstrumentStatusProjectionTest {
         assertThat(row("1")).doesNotContainKey("referencePrice");
     }
 
+    @Test
+    void aPriceReferenceAfterRestoringTheState_updatesTheKnownRow() {
+        projection.onRecord(phase(1, TradingState.HALTED, AuctionSubPhase.NONE), 1L, sink);
+        InstrumentStatusProjection restored = new InstrumentStatusProjection(() -> 42L);
+        restored.restoreState(projection.saveState());
+
+        restored.onRecord(reference(1, 150_0000L, InstrumentStatusProjection.SOURCE_PHASE_CHANGE), 2L, sink);
+
+        assertThat(row("1")).containsEntry("tradingState", "HALTED").containsEntry("referencePrice", 150_0000L)
+                .containsEntry("srcSeq", 2L);
+    }
+
     private Map<String, Object> row(final String key) {
         return sink.row(InstrumentStatusProjection.ENTITY, key).orElseThrow().fields();
     }

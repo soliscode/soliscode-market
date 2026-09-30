@@ -8,6 +8,8 @@ import org.agrona.collections.IntArrayList;
 import com.soliscode.market.eventfeed.FeedRow;
 import com.soliscode.market.eventfeed.FeedSink;
 import com.soliscode.market.eventfeed.Projection;
+import com.soliscode.market.eventfeed.StateCodec;
+import com.soliscode.market.eventfeed.StatefulProjection;
 import com.soliscode.market.eventfeed.source.OpenResult;
 import com.soliscode.market.transport.chronicle.BookChangedLogRecord;
 
@@ -25,7 +27,7 @@ import com.soliscode.market.transport.chronicle.BookChangedLogRecord;
 /// venue's fixed-point values.
 ///
 /// Thread safety: feed thread only.
-public final class BookProjection implements Projection<BookChangedLogRecord> {
+public final class BookProjection implements Projection<BookChangedLogRecord>, StatefulProjection {
 
     /// Entity name.
     public static final String ENTITY = "book";
@@ -109,6 +111,59 @@ public final class BookProjection implements Projection<BookChangedLogRecord> {
         slots.clear();
         dirty.clear();
         sink.clear(ENTITY);
+    }
+
+    @Override
+    public String stateKey() {
+        return ENTITY;
+    }
+
+    /// T-0197: the slots, including changes not yet emitted (so a resumed feed still emits them).
+    @Override
+    public byte[] saveState() {
+        StateCodec out = StateCodec.writer().putInt(depth).putInt(slots.size());
+        slots.forEach((instrumentId, slot) -> {
+            out.putInt(instrumentId).putInt(slot.bidLevels).putInt(slot.askLevels).putLong(slot.srcSeq)
+                    .putBoolean(slot.dirty).putLong(slot.lastEmitMillis);
+            for (int i = 0; i < depth; i++) {
+                out.putLong(slot.bidPx[i]).putLong(slot.bidQty[i]).putLong(slot.askPx[i]).putLong(slot.askQty[i]);
+            }
+        });
+        return out.toByteArray();
+    }
+
+    @Override
+    public void restoreState(final byte[] state) {
+        StateCodec in = StateCodec.reader(state);
+        int savedDepth = in.getInt();
+        slots.clear();
+        dirty.clear();
+        int count = in.getInt();
+        for (int n = 0; n < count; n++) {
+            int instrumentId = in.getInt();
+            Slot slot = new Slot(depth);
+            slot.bidLevels = Math.min(depth, in.getInt());
+            slot.askLevels = Math.min(depth, in.getInt());
+            slot.srcSeq = in.getLong();
+            slot.dirty = in.getBoolean();
+            slot.lastEmitMillis = in.getLong();
+            for (int i = 0; i < savedDepth; i++) {
+                long bp = in.getLong();
+                long bq = in.getLong();
+                long ap = in.getLong();
+                long aq = in.getLong();
+                if (i < depth) {
+                    slot.bidPx[i] = bp;
+                    slot.bidQty[i] = bq;
+                    slot.askPx[i] = ap;
+                    slot.askQty[i] = aq;
+                }
+            }
+            slots.put(instrumentId, slot);
+            if (slot.dirty) {
+                dirty.addInt(instrumentId);
+            }
+        }
     }
 
     private void emit(final int instrumentId, final Slot slot, final FeedSink sink) {

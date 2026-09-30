@@ -24,7 +24,7 @@ class ForkGroupMembershipTest {
 
     private static final List<Class<?>> SUITES = List.of(
             ForkGroup1Suite.class, ForkGroup2Suite.class,
-            ForkGroup3Suite.class, ForkGroup4Suite.class);
+            ForkGroup3Suite.class, ForkGroup4Suite.class, ForkGroup5KafkaSuite.class);
 
     @Test
     void everySystemTestClassIsInExactlyOneForkGroup() throws IOException {

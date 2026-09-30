@@ -22,6 +22,7 @@ public final class VenueFeed {
                 .source(VenueSources.commandLog(paths.commandLogDir()), projections.commandLog())
                 .source(VenueSources.adminBroadcast(paths.adminBroadcastDir()), projections.adminBroadcast())
                 .source(VenueSources.eventLog(paths.eventLogDir()), projections.eventLog())
-                .source(VenueSources.bookChanged(paths.eventLogDir()), projections.bookChanged());
+                .source(VenueSources.bookChanged(paths.eventLogDir()), projections.bookChanged())
+                .stateful(projections.stateful());
     }
 }

@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.LockSupport;
@@ -31,7 +32,8 @@ import com.soliscode.market.test.etcd.EtcdTestHarness;
 ///   3. Spawn the agent JVM(s) similarly.
 ///   4. Poll each process's actuator `/health` endpoint until UP.
 ///   5. Substitute the manifest template's `${marketAppJar}` and
-///      `${configOverlay}` tokens and write the result to the work dir.
+///      `${configOverlay}` tokens, plus any set with [Builder#token], and
+///      write the result to the work dir.
 ///   6. On close: SIGTERM all spawned JVMs with a grace window, escalate
 ///      to SIGKILL on timeout, then close the etcd handle.
 ///
@@ -145,6 +147,7 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
         private String bearerToken = "";
         private int coordinatorPort;
         private int agentPort;
+        private final Map<String, String> tokens = new LinkedHashMap<>();
 
         /// Package-private — use {@link OrchestratorProcessFixture#builder()}.
         private Builder() { }
@@ -196,6 +199,13 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
         /// @param p the agent HTTP port
         /// @return this builder
         public Builder agentPort(final int p) { this.agentPort = p; return this; }
+
+        /// Sets an extra manifest template token, e.g. `eventFeedJar` for `${eventFeedJar}`.
+        ///
+        /// @param name the token name, without `${` `}`
+        /// @param value its replacement
+        /// @return this builder
+        public Builder token(final String name, final String value) { tokens.put(name, value); return this; }
 
         /// Renders the manifest, starts etcd, and launches the coordinator and
         /// agent processes, blocking until both report ready.
@@ -251,6 +261,7 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
             Path manifest = substituteManifest(manifestTemplate,
                 marketAppJar.toAbsolutePath().toString(),
                 configOverlay.toAbsolutePath().toString(),
+                tokens,
                 workDir.resolve("topology-b-substituted.yaml"));
 
             return new OrchestratorProcessFixture(
@@ -317,11 +328,15 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
 
         private static Path substituteManifest(final Path template, final String marketAppJar,
                                                   final String configOverlay,
+                                                  final Map<String, String> extraTokens,
                                                   final Path out) throws IOException {
             String body = Files.readString(template);
             String substituted = body
                 .replace("${marketAppJar}", marketAppJar)
                 .replace("${configOverlay}", configOverlay);
+            for (Map.Entry<String, String> token : extraTokens.entrySet()) {
+                substituted = substituted.replace("${" + token.getKey() + "}", token.getValue());
+            }
             Files.writeString(out, substituted);
             return out;
         }
