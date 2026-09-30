@@ -205,7 +205,14 @@ public enum AdminCommandType {
     /// wire-level counterpart of the in-process bean. Gated by
     /// `market.testing.reset-enabled`; inert in production. Carries a single
     /// marker entry (consumers key off the command type, not the payload).
-    RESET_VENUE_STATE(69, false, true, false);
+    RESET_VENUE_STATE(69, false, true, false),
+
+    /// T-0192: audit record of an admin mutation routed through `AdminCommandRouter` (halt, resume,
+    /// suspend, auctions, kill switches and their release, participant suspension, trade bust and
+    /// correction), which otherwise leaves no record of who issued it and why. Broadcast-only (never
+    /// routed); the frame carries the principal and reason in its header and the original command's
+    /// type, target and outcome as entries. Consumers other than the audit trail ignore it.
+    ADMIN_AUDIT(70, false, false, false);
 
     private final int wireValue;
     private final boolean sequenced;

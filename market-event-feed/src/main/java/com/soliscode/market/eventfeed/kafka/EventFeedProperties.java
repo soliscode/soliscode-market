@@ -26,7 +26,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 /// @param codec the venue's command-log codec (`SBE` or `TEXT`, as `market.codec.type`)
 /// @param partitions partitions for new topics (0 = broker default)
 /// @param replicationFactor replication factor for new topics (0 = broker default)
-/// @param eventRetentionMillis `retention.ms` for new event topics (0 = broker default)
+/// @param eventRetentionMillis `retention.ms` for new event topics: 30 days by default (ADR-037 open
+///        question 4 — longer regulatory retention is a downstream archive's job); 0 = broker default
 /// @param lingerMillis the producer's `linger.ms`
 /// @param maxBlockMillis the producer's `max.block.ms`
 /// @param maxPending operations queued or unacknowledged before the feed pauses its sources
@@ -48,7 +49,7 @@ public record EventFeedProperties(
         @DefaultValue("SBE") String codec,
         @DefaultValue("0") int partitions,
         @DefaultValue("0") short replicationFactor,
-        @DefaultValue("0") long eventRetentionMillis,
+        @DefaultValue("2592000000") long eventRetentionMillis,
         @DefaultValue("20") long lingerMillis,
         @DefaultValue("5000") long maxBlockMillis,
         @DefaultValue("10000") long maxPending,

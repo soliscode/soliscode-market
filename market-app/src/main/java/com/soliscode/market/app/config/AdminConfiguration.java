@@ -2,11 +2,16 @@ package com.soliscode.market.app.config;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 
 
+import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -14,9 +19,11 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.EnableMBeanExport;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 import org.springframework.jmx.support.RegistrationPolicy;
 
 import com.soliscode.market.admin.AdminApiKeyFilter;
+import com.soliscode.market.admin.AdminAuditSink;
 import com.soliscode.market.admin.AdminCommandLogger;
 import com.soliscode.market.admin.AdminCommandRateLimiter;
 import com.soliscode.market.admin.AdminCommandRouter;
@@ -52,6 +59,7 @@ import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.SessionAdminCommandHandler;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.SessionTradingStateCache;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminTransport;
 import com.soliscode.market.transport.admin.InProcessAdminTransport;
 
@@ -260,6 +268,9 @@ public class AdminConfiguration {
     /// @param adminCommandLogger command logger
     /// @param adminHealthAggregator health aggregator
     /// @param adminCorrelationIdGenerator correlation ID generator
+    /// @param broadcastChannel the admin broadcast, when this process has one
+    /// @param broadcastMode `market.admin.broadcast.mode` (PRIMARY writes the broadcast)
+    /// @param environment the active profiles (`admin-active` writes the role-driven broadcast)
     /// @return command router
     @Bean
     public AdminCommandRouter adminCommandRouter(
@@ -269,7 +280,10 @@ public class AdminConfiguration {
             final @Qualifier("marketDataAdminTransport") AdminTransport marketDataAdminTransport,
             final AdminCommandLogger adminCommandLogger,
             final AdminHealthAggregator adminHealthAggregator,
-            final AdminCorrelationIdGenerator adminCorrelationIdGenerator) {
+            final AdminCorrelationIdGenerator adminCorrelationIdGenerator,
+            final ObjectProvider<AdminBroadcastChannel> broadcastChannel,
+            final @Value("${market.admin.broadcast.mode:}") String broadcastMode,
+            final Environment environment) {
         return new AdminCommandRouter(
                 sequencerAdminTransport,
                 sessionAdminTransport,
@@ -277,7 +291,19 @@ public class AdminConfiguration {
                 marketDataAdminTransport,
                 adminCommandLogger,
                 adminHealthAggregator,
-                adminCorrelationIdGenerator);
+                adminCorrelationIdGenerator,
+                adminAuditSink(broadcastChannel.getIfAvailable(), broadcastMode, environment));
+    }
+
+    /// T-0192: the router records every admin mutation on the admin broadcast (`ADMIN_AUDIT`) when
+    /// this process writes it — `broadcast.mode=PRIMARY`, or the role-driven `admin-active` — and
+    /// records nothing otherwise (no broadcast, or a tailing reader such as `admin-standby`).
+    static AdminAuditSink adminAuditSink(final @Nullable AdminBroadcastChannel channel, final String broadcastMode,
+            final Environment environment) {
+        boolean writer = "PRIMARY".equals(broadcastMode)
+                || Arrays.asList(environment.getActiveProfiles()).contains("admin-active");
+        return channel != null && writer ? new BroadcastAdminAuditSink(channel, Clock.systemUTC())
+                : AdminAuditSink.NONE;
     }
 
     /// Creates the REST controller for admin endpoints.

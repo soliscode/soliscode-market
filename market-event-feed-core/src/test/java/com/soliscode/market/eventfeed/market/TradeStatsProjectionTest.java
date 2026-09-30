@@ -107,6 +107,34 @@ class TradeStatsProjectionTest {
     }
 
     @Test
+    void everyReport_isATradeRecord_withItsSideAndEventSeqNo() {
+        order(1, Side.BUY);   // seq 1
+        order(2, Side.SELL);  // seq 2
+        trade(1, 2, 100, 10, F1, 0);                   // seq 3, 4
+        fill(3, 101, 4, F2, 0);                        // seq 5: order 3's command not read yet — parked
+        order(3, Side.SELL);                           // seq 6: resolves it
+        both(ExecType.BUST_CORRECT, 1, 2, 105, 8, F1); // seq 7, 8: sides from the fill history
+        event(projection, ExecType.BUST_CANCEL, 3, 101, 4, F2, 0); // seq 9: the seller's side of F2
+
+        assertThat(trades()).containsExactly(
+                "3 BUY FILL " + F1 + " 100 10 7",
+                "4 SELL FILL " + F1 + " 100 10 7",
+                "5 SELL FILL " + F2 + " 101 4 7",
+                "7 BUY BUST_CORRECT " + F1 + " 105 8 7",
+                "8 SELL BUST_CORRECT " + F1 + " 105 8 7",
+                "9 SELL BUST_CANCEL " + F2 + " 101 4 7");
+        assertThat(row()).as("the stats are unchanged by the records").containsEntry("tradeCount", 1L)
+                .containsEntry("volume", 8L);
+    }
+
+    @Test
+    void aBustOfAFillOlderThanTheHistory_isStillRecorded_withoutInstrumentOrSide() {
+        event(projection, ExecType.BUST_CANCEL, 42, 100, 1, F1, 0);
+
+        assertThat(trades()).containsExactly("1 BUY BUST_CANCEL " + F1 + " 100 1 0");
+    }
+
+    @Test
     void anEventLogReset_clearsTheTable() {
         order(1, Side.BUY);
         order(2, Side.SELL);
@@ -128,7 +156,9 @@ class TradeStatsProjectionTest {
             now.addAndGet(1);
             conflated.eventLog().onTick(now.get(), sink);
         }
-        assertThat(sink.operations() - before).as("100 fills over 100 ms: one row").isEqualTo(1L);
+        long rows = sink.operations() - before - sink.events(TradeStatsProjection.TRADES).size();
+        assertThat(rows).as("100 fills over 100 ms: one row").isEqualTo(1L);
+        assertThat(sink.events(TradeStatsProjection.TRADES)).as("but every fill is a trade record").hasSize(100);
     }
 
     @Test
@@ -206,8 +236,20 @@ class TradeStatsProjectionTest {
 
     private void event(final TradeStatsProjection target, final ExecType type, final long orderId, final long px,
             final long qty, final long fillId, final long leaves) {
+        long index = ++seq;
         target.eventLog().onRecord(new MutableMatchingEvent().eventType(EventType.EXEC_REPORT.wireValue())
                 .orderId(orderId).execType(type.wireValue()).fillPrice(px).fillQuantity(qty)
-                .leavesQuantity(leaves).fillId(fillId), ++seq, sink);
+                .leavesQuantity(leaves).fillId(fillId), index, sink);
+    }
+
+    /// The trade records emitted so far, as "eventSeqNo side execType fillId px qty instrumentId"; the
+    /// eventSeqNo is the report's event-log index (here, `seq`).
+    private List<String> trades() {
+        return sink.events(TradeStatsProjection.TRADES).stream().map(e -> {
+            Map<String, Object> r = e.record().fields();
+            assertThat(e.key()).isEqualTo(r.get("instrumentId").toString());
+            return r.get("eventSeqNo") + " " + r.get("side") + " " + r.get("execType") + " "
+                    + r.get("fillId") + " " + r.get("px") + " " + r.get("qty") + " " + r.get("instrumentId");
+        }).toList();
     }
 }

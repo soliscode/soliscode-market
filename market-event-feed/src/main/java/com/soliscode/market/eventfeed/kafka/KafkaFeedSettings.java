@@ -18,6 +18,9 @@ public record KafkaFeedSettings(String bootstrapServers, Optional<Integer> parti
         Optional<Short> replicationFactor, long eventRetentionMillis, long lingerMillis, long maxBlockMillis,
         long maxPending, Map<String, String> producerOverrides) {
 
+    /// Default `retention.ms` of the event topics: 30 days (ADR-037 open question 4).
+    public static final long DEFAULT_EVENT_RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000;
+
     /// Validates the settings and copies the overrides.
     public KafkaFeedSettings {
         if (bootstrapServers == null || bootstrapServers.isBlank()) {
@@ -29,13 +32,14 @@ public record KafkaFeedSettings(String bootstrapServers, Optional<Integer> parti
         producerOverrides = Map.copyOf(producerOverrides);
     }
 
-    /// Settings with broker-default topic layout and the default producer tuning.
+    /// Settings with broker-default partitions and replication, 30-day event retention and the
+    /// default producer tuning.
     ///
     /// @param bootstrapServers the cluster's `bootstrap.servers`
     /// @return default settings for that cluster
     public static KafkaFeedSettings defaults(final String bootstrapServers) {
-        return new KafkaFeedSettings(bootstrapServers, Optional.empty(), Optional.empty(), 0L, 20L, 5_000L, 10_000L,
-                Map.of());
+        return new KafkaFeedSettings(bootstrapServers, Optional.empty(), Optional.empty(),
+                DEFAULT_EVENT_RETENTION_MILLIS, 20L, 5_000L, 10_000L, Map.of());
     }
 
     /// Returns a copy with a different pause threshold.

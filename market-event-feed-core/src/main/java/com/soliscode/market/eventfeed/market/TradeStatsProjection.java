@@ -49,6 +49,15 @@ import com.soliscode.market.eventfeed.source.OpenResult;
 /// Columns: `instrumentId`, `tradeCount`, `volume`, `vwap` (fixed-point price units, 0 without
 /// trades), `lastPx`, `lastQty`.
 ///
+/// **Trade records (T-0192).** The same join also feeds the `trades` event stream: one record per
+/// execution report — each side of every fill, and every bust and correction report — keyed by
+/// instrumentId and carrying the report's `eventSeqNo` — its event-log queue index, which
+/// `EventLogWriter` returns as the event sequence number (the stored `eventSeqNo` field is not
+/// populated) — the stable deduplication key (a record is re-emitted after a restart from the
+/// checkpoint, never lost). A bust or correction report comes
+/// after its order has left the join (filled), so its instrument and side come from the fill
+/// history; one of a fill older than the history is still recorded, with instrument and side 0.
+///
 /// Memory: one slot per instrument, a join map bounded by the live orders, a pending buffer and a
 /// fill ring of fixed capacity — none grows with the event rate.
 ///
@@ -58,8 +67,12 @@ public final class TradeStatsProjection implements StatefulProjection {
     /// Entity name.
     public static final String ENTITY = "trade-stats";
 
+    /// Event stream of trade records (T-0192).
+    public static final String TRADES = "trades";
+
     private static final Logger LOG = LoggerFactory.getLogger(TradeStatsProjection.class);
     private static final int ROW_VERSION = 1;
+    private static final int TRADE_VERSION = 1;
     private static final long MISSING = -1L;
     private static final int RECENT_FILLS = 16;
     private static final int MAX_PENDING = 100_000;
@@ -71,7 +84,7 @@ public final class TradeStatsProjection implements StatefulProjection {
     /// orderId → (instrumentId << 8 | side).
     private final Long2LongHashMap orders = new Long2LongHashMap(MISSING);
     /// Fills read before their order's command, in arrival order.
-    private final ArrayDeque<PendingEvent> pending = new ArrayDeque<>();
+    private final ArrayDeque<Report> pending = new ArrayDeque<>();
 
     // Fill ring: slot → fill; fillId → slot.
     private final long[] ringFillId;
@@ -79,6 +92,9 @@ public final class TradeStatsProjection implements StatefulProjection {
     private final long[] ringPx;
     private final long[] ringQty;
     private final boolean[] ringBusted;
+    /// The buy and sell orders of each remembered fill, for the side of its bust / correction reports.
+    private final long[] ringBuyOrder;
+    private final long[] ringSellOrder;
     private final Long2LongHashMap fillSlots = new Long2LongHashMap(MISSING);
     private int ringNext;
 
@@ -104,6 +120,8 @@ public final class TradeStatsProjection implements StatefulProjection {
         this.ringPx = new long[fillHistoryCapacity];
         this.ringQty = new long[fillHistoryCapacity];
         this.ringBusted = new boolean[fillHistoryCapacity];
+        this.ringBuyOrder = new long[fillHistoryCapacity];
+        this.ringSellOrder = new long[fillHistoryCapacity];
     }
 
     /// Returns the command-log half: the orderId → instrument / side join.
@@ -113,7 +131,7 @@ public final class TradeStatsProjection implements StatefulProjection {
         return new Projection<>() {
             @Override
             public void onRecord(final CommandLogRecord record, final long srcSeq, final FeedSink sink) {
-                onCommand(record);
+                onCommand(record, sink);
             }
 
             @Override
@@ -130,8 +148,10 @@ public final class TradeStatsProjection implements StatefulProjection {
         return new Projection<>() {
             @Override
             public void onRecord(final MatchingEvent event, final long srcSeq, final FeedSink sink) {
-                onEvent(event.eventType(), event.orderId(), event.execType(), event.fillPrice(),
-                        event.fillQuantity(), event.leavesQuantity(), event.fillId(), srcSeq);
+                if (event.eventType() == EventType.EXEC_REPORT.wireValue()) {
+                    onReport(new Report(event.orderId(), event.execType(), event.fillPrice(), event.fillQuantity(),
+                            event.leavesQuantity(), event.fillId(), srcSeq), sink);
+                }
             }
 
             @Override
@@ -164,14 +184,14 @@ public final class TradeStatsProjection implements StatefulProjection {
         out.putInt(orders.size());
         orders.forEach((orderId, packed) -> out.putLong(orderId).putLong(packed));
         out.putInt(pending.size());
-        for (PendingEvent event : pending) {
+        for (Report event : pending) {
             out.putLong(event.orderId()).putInt(event.execType()).putLong(event.price()).putLong(event.qty())
                     .putLong(event.leaves()).putLong(event.fillId()).putLong(event.srcSeq());
         }
         out.putInt(ringFillId.length).putInt(ringNext);
         for (int i = 0; i < ringFillId.length; i++) {
             out.putLong(ringFillId[i]).putInt(ringInstrument[i]).putLong(ringPx[i]).putLong(ringQty[i])
-                    .putBoolean(ringBusted[i]);
+                    .putBoolean(ringBusted[i]).putLong(ringBuyOrder[i]).putLong(ringSellOrder[i]);
         }
         out.putInt(fillSlots.size());
         fillSlots.forEach((fillId, slot) -> out.putLong(fillId).putLong(slot));
@@ -201,7 +221,7 @@ public final class TradeStatsProjection implements StatefulProjection {
         }
         int pendingCount = in.getInt();
         for (int i = 0; i < pendingCount; i++) {
-            pending.addLast(new PendingEvent(in.getLong(), in.getInt(), in.getLong(), in.getLong(), in.getLong(),
+            pending.addLast(new Report(in.getLong(), in.getInt(), in.getLong(), in.getLong(), in.getLong(),
                     in.getLong(), in.getLong()));
         }
         int savedCapacity = in.getInt();
@@ -217,6 +237,8 @@ public final class TradeStatsProjection implements StatefulProjection {
             ringPx[i] = in.getLong();
             ringQty[i] = in.getLong();
             ringBusted[i] = in.getBoolean();
+            ringBuyOrder[i] = in.getLong();
+            ringSellOrder[i] = in.getLong();
         }
         int slotCount = in.getInt();
         for (int i = 0; i < slotCount; i++) {
@@ -246,7 +268,7 @@ public final class TradeStatsProjection implements StatefulProjection {
         }
     }
 
-    private void onCommand(final CommandLogRecord record) {
+    private void onCommand(final CommandLogRecord record, final FeedSink sink) {
         MatchingCommand command;
         try {
             command = codec.decodeCommand(ByteBuffer.wrap(record.payloadCopy()), 0);
@@ -260,35 +282,89 @@ public final class TradeStatsProjection implements StatefulProjection {
         long orderId = command.orderId();
         orders.put(orderId, ((long) command.instrumentId() << 8) | (command.side() & 0xFF));
         if (!pending.isEmpty()) {
-            resolvePending(orderId);
+            resolvePending(orderId, sink);
         }
     }
 
-    private void onEvent(final int eventType, final long orderId, final int execType, final long price,
-            final long qty, final long leaves, final long fillId, final long srcSeq) {
-        if (eventType != EventType.EXEC_REPORT.wireValue()) {
-            return;
-        }
+    private void onReport(final Report report, final FeedSink sink) {
+        int execType = report.execType();
         if (execType == ExecType.BUST_CANCEL.wireValue()) {
-            bust(fillId, srcSeq);
+            appendAdjustment(report, sink);
+            bust(report.fillId(), report.srcSeq());
         } else if (execType == ExecType.BUST_CORRECT.wireValue()) {
-            correct(fillId, price, qty, srcSeq);
+            appendAdjustment(report, sink);
+            correct(report.fillId(), report.price(), report.qty(), report.srcSeq());
         } else if ((execType == ExecType.FILL.wireValue() || execType == ExecType.PARTIAL_FILL.wireValue())
-                && qty > 0) {
-            if (fillId != 0 && fillSlots.get(fillId) != MISSING) {
-                retireIfDone(orderId, leaves); // the trade's other side, already counted
-                return;
-            }
-            long order = orders.get(orderId);
+                && report.qty() > 0) {
+            long order = orders.get(report.orderId());
             if (order == MISSING) {
-                park(orderId, execType, price, qty, leaves, fillId, srcSeq);
+                park(report);
                 return;
             }
-            fill((int) (order >>> 8), (int) (order & 0xFF), price, qty, fillId, srcSeq);
-            retireIfDone(orderId, leaves);
+            int instrumentId = (int) (order >>> 8);
+            int side = (int) (order & 0xFF);
+            appendTrade(report, instrumentId, side, sink);
+            long fillId = report.fillId();
+            if (fillId != 0 && fillSlots.get(fillId) != MISSING) {
+                noteSide(slotOf(fillId), report.orderId(), side); // the trade's other side, already counted
+            } else {
+                fill(instrumentId, side, report.price(), report.qty(), fillId, report.srcSeq());
+                if (fillId != 0) {
+                    noteSide(slotOf(fillId), report.orderId(), side);
+                }
+            }
+            retireIfDone(report.orderId(), report.leaves());
         } else if (execType == ExecType.CANCELLED.wireValue() || execType == ExecType.REJECTED.wireValue()
                 || execType == ExecType.EXPIRED.wireValue()) {
-            orders.remove(orderId);
+            orders.remove(report.orderId());
+        }
+    }
+
+    /// A bust or correction report: its order has left the join, so the instrument and side come from
+    /// the remembered fill (instrument and side 0 once the fill is older than the history).
+    private void appendAdjustment(final Report report, final FeedSink sink) {
+        int slot = slotOf(report.fillId());
+        int instrumentId = 0;
+        int side = 0;
+        if (slot >= 0) {
+            instrumentId = ringInstrument[slot];
+            side = ringSellOrder[slot] == report.orderId() ? Side.SELL.wireValue() : Side.BUY.wireValue();
+        }
+        appendTrade(report, instrumentId, side, sink);
+    }
+
+    private void appendTrade(final Report report, final int instrumentId, final int side, final FeedSink sink) {
+        sink.append(TRADES, Integer.toString(instrumentId),
+                FeedRow.builder(TRADE_VERSION, report.srcSeq(), clock.getAsLong())
+                        .int64("eventSeqNo", report.srcSeq())
+                        .int64("instrumentId", instrumentId)
+                        .int64("orderId", report.orderId())
+                        .string("side", side == Side.SELL.wireValue() ? "SELL" : "BUY")
+                        .string("execType", execTypeName(report.execType()))
+                        .int64("fillId", report.fillId())
+                        .int64("px", report.price())
+                        .int64("qty", report.qty())
+                        .int64("leavesQty", report.leaves())
+                        .build());
+    }
+
+    private static String execTypeName(final int wire) {
+        for (ExecType type : ExecType.values()) {
+            if (type.wireValue() == wire) {
+                return type.name();
+            }
+        }
+        return Integer.toString(wire);
+    }
+
+    private void noteSide(final int slot, final long orderId, final int side) {
+        if (slot < 0) {
+            return;
+        }
+        if (side == Side.SELL.wireValue()) {
+            ringSellOrder[slot] = orderId;
+        } else {
+            ringBuyOrder[slot] = orderId;
         }
     }
 
@@ -350,7 +426,12 @@ public final class TradeStatsProjection implements StatefulProjection {
         s.volume += qty - ringQty[original];
         s.notional += (double) price * qty - (double) ringPx[original] * ringQty[original];
         ringBusted[original] = true;
+        long buyOrder = ringBuyOrder[original];
+        long sellOrder = ringSellOrder[original];
         remember(correctedFillId, instrumentId, price, qty);
+        int corrected = slotOf(correctedFillId);
+        ringBuyOrder[corrected] = buyOrder;
+        ringSellOrder[corrected] = sellOrder;
         for (int i = 0; i < RECENT_FILLS; i++) {
             if (s.recent[i] == originalFillId) {
                 s.recent[i] = correctedFillId;
@@ -392,6 +473,8 @@ public final class TradeStatsProjection implements StatefulProjection {
         ringPx[slot] = price;
         ringQty[slot] = qty;
         ringBusted[slot] = false;
+        ringBuyOrder[slot] = 0L;
+        ringSellOrder[slot] = 0L;
         fillSlots.put(fillId, slot);
     }
 
@@ -406,23 +489,21 @@ public final class TradeStatsProjection implements StatefulProjection {
         }
     }
 
-    private void park(final long orderId, final int execType, final long price, final long qty, final long leaves,
-            final long fillId, final long srcSeq) {
+    private void park(final Report report) {
         if (pending.size() >= MAX_PENDING) {
-            PendingEvent dropped = pending.pollFirst();
+            Report dropped = pending.pollFirst();
             LOG.warn("Trade-stats pending buffer full; dropping a fill of order {} whose command was never read",
-                    dropped == null ? 0 : dropped.orderId);
+                    dropped == null ? 0 : dropped.orderId());
         }
-        pending.addLast(new PendingEvent(orderId, execType, price, qty, leaves, fillId, srcSeq));
+        pending.addLast(report);
     }
 
-    private void resolvePending(final long orderId) {
+    private void resolvePending(final long orderId, final FeedSink sink) {
         int n = pending.size();
         for (int i = 0; i < n; i++) {
-            PendingEvent event = pending.pollFirst();
-            if (event.orderId == orderId) {
-                onEvent(EventType.EXEC_REPORT.wireValue(), event.orderId, event.execType, event.price, event.qty,
-                        event.leaves, event.fillId, event.srcSeq);
+            Report event = pending.pollFirst();
+            if (event.orderId() == orderId) {
+                onReport(event, sink);
             } else {
                 pending.addLast(event);
             }
@@ -487,8 +568,8 @@ public final class TradeStatsProjection implements StatefulProjection {
         private long lastEmitMillis = Long.MIN_VALUE / 2;
     }
 
-    /// A fill read before its order's command.
-    private record PendingEvent(long orderId, int execType, long price, long qty, long leaves, long fillId,
+    /// One execution report; parked while its order's command has not been read.
+    private record Report(long orderId, int execType, long price, long qty, long leaves, long fillId,
             long srcSeq) {
     }
 }

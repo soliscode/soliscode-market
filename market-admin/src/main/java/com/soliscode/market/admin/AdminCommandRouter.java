@@ -35,6 +35,7 @@ public class AdminCommandRouter {
     private final AdminCommandLogger logger;
     private final AdminHealthAggregator healthAggregator;
     private final AdminCorrelationIdGenerator correlationIdGenerator;
+    private final AdminAuditSink auditSink;
 
     /// Creates the command router with the given transports and collaborators.
     ///
@@ -53,6 +54,29 @@ public class AdminCommandRouter {
             final AdminCommandLogger loggerArg,
             final AdminHealthAggregator healthAggregatorArg,
             final AdminCorrelationIdGenerator correlationIdGeneratorArg) {
+        this(sequencerTransportArg, sessionTransportArg, matchingTransportArg, marketDataTransportArg, loggerArg,
+                healthAggregatorArg, correlationIdGeneratorArg, AdminAuditSink.NONE);
+    }
+
+    /// Creates the command router with an audit sink for state-changing commands (T-0192).
+    ///
+    /// @param sequencerTransportArg transport for sequencer commands
+    /// @param sessionTransportArg transport for session-layer commands
+    /// @param matchingTransportArg transport for matching-engine queries
+    /// @param marketDataTransportArg transport for market data queries
+    /// @param loggerArg logs every command and response
+    /// @param healthAggregatorArg fans out health queries to all targets
+    /// @param correlationIdGeneratorArg generates correlation IDs for internal commands
+    /// @param auditSinkArg records every routed state-changing command with its outcome
+    public AdminCommandRouter(
+            final AdminTransport sequencerTransportArg,
+            final AdminTransport sessionTransportArg,
+            final AdminTransport matchingTransportArg,
+            final AdminTransport marketDataTransportArg,
+            final AdminCommandLogger loggerArg,
+            final AdminHealthAggregator healthAggregatorArg,
+            final AdminCorrelationIdGenerator correlationIdGeneratorArg,
+            final AdminAuditSink auditSinkArg) {
         this.sequencerTransport = sequencerTransportArg;
         this.sessionTransport = sessionTransportArg;
         this.matchingTransport = matchingTransportArg;
@@ -60,6 +84,7 @@ public class AdminCommandRouter {
         this.logger = loggerArg;
         this.healthAggregator = healthAggregatorArg;
         this.correlationIdGenerator = correlationIdGeneratorArg;
+        this.auditSink = auditSinkArg;
     }
 
     /// Routes the command to the appropriate target and returns the response.
@@ -73,7 +98,25 @@ public class AdminCommandRouter {
         long startNanos = System.nanoTime();
         AdminResponse response = doRoute(command);
         logger.log(command, response, operatorId, startNanos);
+        if (isMutation(command.commandType())) {
+            try {
+                auditSink.record(command, response);
+            } catch (RuntimeException e) {
+                log.error("Admin audit record failed: commandType={} correlationId={}", command.commandType(),
+                        command.correlationId(), e);
+            }
+        }
         return response;
+    }
+
+    /// T-0192: a state-changing command type, audited on every route (whatever its outcome).
+    private static boolean isMutation(final int commandType) {
+        for (AdminCommandType type : AdminCommandType.values()) {
+            if (type.wireValue() == commandType) {
+                return type.isStateMutating();
+            }
+        }
+        return false;
     }
 
     private AdminResponse doRoute(final AdminCommand command) {
