@@ -265,3 +265,11 @@ subscriptions.
    trace headers (no `X-Admin-Key`), and it sends command parameters as a JSON body to a fixed
    `command.<id>.url`, while the typed admin endpoints carry ids in the path
    (e.g. `/admin/instruments/{id}/halt`). **Resolved in the market:** the admin command plugin above.
+2. **The stock `soliscode.kafka-consumer` cannot create a consumer inside the monolith** (WebUI
+   `bebbbeef`, found by the production-mode browser tests, 2026-10-01). `new KafkaConsumer` runs on a
+   host thread (`DefaultPluginHost.reconcile` → `SourceRuntime.reconcile` → `subscribe`) whose
+   context class loader is the monolith's, which has no `kafka-clients`; Kafka resolves the default
+   of `sasl.oauthbearer.jwt.retriever.class` through that loader, so `ConsumerConfig` fails to
+   initialise (`DefaultJwtRetriever could not be found`) and every production table stays empty. Needs
+   an upstream fix (the plugin host, or the plugin, setting the plugin's class loader as the thread
+   context loader). The dev-mode plugin is unaffected.

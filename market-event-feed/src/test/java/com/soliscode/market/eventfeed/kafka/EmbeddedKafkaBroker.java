@@ -48,9 +48,9 @@ public final class EmbeddedKafkaBroker implements AutoCloseable {
     private final String clusterId = Uuid.randomUuid().toString();
     private @Nullable KafkaRaftServer server;
 
-    private EmbeddedKafkaBroker(final Path logDirArg) {
+    private EmbeddedKafkaBroker(final Path logDirArg, final int portArg) {
         this.logDir = logDirArg;
-        this.port = freePort();
+        this.port = portArg > 0 ? portArg : freePort();
         this.controllerPort = freePort();
     }
 
@@ -59,7 +59,17 @@ public final class EmbeddedKafkaBroker implements AutoCloseable {
     /// @param dir a directory the broker owns (its log directory is created inside)
     /// @return the running broker
     public static EmbeddedKafkaBroker start(final Path dir) {
-        EmbeddedKafkaBroker broker = new EmbeddedKafkaBroker(dir.resolve("kraft-logs"));
+        return start(dir, 0);
+    }
+
+    /// Formats a log directory under `dir` and starts the broker on `port` (0: a free port). Also run
+    /// standalone for the admin UI's production-mode browser tests (`admin-ui/e2e/local-kafka.sh`).
+    ///
+    /// @param dir a directory the broker owns
+    /// @param port the client port, or 0 for a free one
+    /// @return the running broker
+    public static EmbeddedKafkaBroker start(final Path dir, final int port) {
+        EmbeddedKafkaBroker broker = new EmbeddedKafkaBroker(dir.resolve("kraft-logs"), port);
         broker.format();
         broker.start();
         return broker;
