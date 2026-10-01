@@ -39,19 +39,17 @@ class AppDefinitionTest {
         assertThat(errors).isEmpty();
     }
 
-    /// The production tables name their Kafka topic in `sourceOptions`, which the WebUI snapshot this
-    /// module builds against does not accept yet (the upstream fix T-0195 depends on). Everything
-    /// else in the document must already validate.
+    /// The production tables name their Kafka topic in `sourceOptions` (WebUI #217, metadataVersion
+    /// 1.18): `market.${VENUE_ID}.state.<table>`, resolved from the monolith's environment.
     @Test
-    void theProdDefinition_passesWebUisValidator_apartFromSourceOptions() throws IOException {
-        ObjectNode prod = (ObjectNode) JSON.readTree(Files.readString(PROD));
-        for (JsonNode table : prod.get("tables")) {
+    void theProdDefinition_passesWebUisValidator_withATopicPerTable() throws IOException {
+        String prod = Files.readString(PROD);
+        for (JsonNode table : JSON.readTree(prod).get("tables")) {
             assertThat(table.path("sourceOptions").path("topic").asString())
                     .isEqualTo("market.${VENUE_ID}.state." + table.get("id").asString());
-            ((ObjectNode) table).remove("sourceOptions");
         }
 
-        assertThat(new MetadataValidator().validate(JSON.writeValueAsString(prod))).isEmpty();
+        assertThat(new MetadataValidator().validate(prod)).isEmpty();
     }
 
     @Test

@@ -4,7 +4,8 @@
   "description": "T-0195: browser tests of the market admin panels in the WebUI shell (Playwright).",
   "type": "module",
   "scripts": {
-    "e2e:dev": "playwright test",
+    "e2e": "playwright test",
+    "e2e:dev": "ADMIN_UI_MODE=dev playwright test",
     "e2e:prod": "ADMIN_UI_MODE=prod playwright test"
   },
   "devDependencies": {

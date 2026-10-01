@@ -12,8 +12,8 @@
 # Usage: admin-ui/e2e/stack.sh dev|prod      (after `mvn -DskipTests -Djacoco.check.skip=true install`
 #                                            and `mvn -pl admin-ui -P webui-run process-resources`)
 #
-# Needs the WebUI changes T-0195 depends on: `file:` support in webui.metadata.bundled, and (prod)
-# metadata `sourceOptions` reaching the stock soliscode.kafka-consumer.
+# The monolith loads the definition with --webui.metadata.bundled=file:<path> (WebUI #218; a missing
+# file fails startup), and prod tables reach soliscode.kafka-consumer through `sourceOptions` (#217).
 set -euo pipefail
 
 MODE="${1:-dev}"

@@ -122,12 +122,11 @@
         <dependency>
             <groupId>com.soliscode.webui</groupId>
             <artifactId>webui-datasource-tck</artifactId>
-            <version>${webui.version}</version>
             <scope>test</scope>
         </dependency>
         <!-- T-0195: WebUI's own metadata validator, so the market's app definitions (admin-ui/webui/)
              are checked by the rules the monolith applies when it activates them.
-             NOT in webui-bom, so it carries an explicit version. -->
+             NOT in webui-bom (it manages 13 of the 27 modules), so it carries an explicit version. -->
         <dependency>
             <groupId>com.soliscode.webui</groupId>
             <artifactId>webui-metadata</artifactId>
@@ -151,7 +150,7 @@
              covers the manifest-equals-descriptor rule, host loadability, the META-INF/services
              entry, the public no-arg constructor AND the classloader isolation.
 
-             NOT in webui-bom (it manages 12 of the 26 modules), so it carries an explicit version. -->
+             NOT in webui-bom (it manages 13 of the 27 modules), so it carries an explicit version. -->
         <dependency>
             <groupId>com.soliscode.webui</groupId>
             <artifactId>webui-plugin-host</artifactId>

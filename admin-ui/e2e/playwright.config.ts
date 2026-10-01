@@ -8,8 +8,10 @@ import { defineConfig, devices } from '@playwright/test';
 //   ADMIN_UI_MODE=prod           the market event feed publishing to $KAFKA_BOOTSTRAP_SERVERS, and the
 //                                stock soliscode.kafka-consumer
 //
-// WEBUI_REPO points at a soliscode-webui checkout: the shell is built and previewed from its
-// client/apps/demo, pointed at this monolith with VITE_SWP_URL (a WebUI change T-0195 depends on).
+// WEBUI_REPO points at a soliscode-webui checkout: the monolith serves no UI, so the shell is built and
+// previewed from its client/apps/demo, pointed at this monolith with VITE_SWP_URL (WebUI #219; a ws://
+// URL, which also sets the preview's CSP connect-src). `vite preview` reads its config once: kill a
+// leftover preview on :4174 before a run that follows a change here.
 const mode = process.env.ADMIN_UI_MODE ?? 'dev';
 const webuiRepo = process.env.WEBUI_REPO ?? `${process.env.HOME}/aidev/webui`;
 const monolithPort = process.env.MONOLITH_PORT ?? '8090';

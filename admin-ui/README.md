@@ -15,10 +15,8 @@ How the admin UI gets its data (ADR-037, amended by T-0196):
 | **Dev** (Topology B venue + monolith on one host, no Kafka) | The **venue data-source plugin** from this module (T-0198) embeds `market-event-feed-core` and reads the venue's Chronicle queues read-only | Typed admin REST API |
 | **Production** | The `market-event-feed` process (T-0197) publishes Kafka state topics; the stock `soliscode.kafka-consumer` plugin reads them | Typed admin REST API |
 
-> Status: the venue data-source plugin (`soliscode.market-venue`, T-0198) is here; it serves the
-> `feed-status` table today and the per-entity tables as projections #189–#191 land. The panels and
-> the command path come in T-0195. The gaps under [Known gaps](#known-gaps) apply to the WebUI
-> `0.1.0-SNAPSHOT` framework as of 2026-09-27.
+> Status: the venue data-source plugin (`soliscode.market-venue`, T-0198) serves every feed table; the
+> admin command plugin (`soliscode.market-admin`), the app definitions and the panels came with T-0195.
 
 ## 1. Install the WebUI framework locally
 
@@ -105,8 +103,11 @@ yet (never creating them), keeps no checkpoint, and cold-starts on every plugin 
 | `adminRestTimeoutMs` | per-request timeout of those reads | `5000` |
 | `table.<tableId>` | the feed entity a table maps to | the table id |
 
-Tables map to entities **by table id** (or a `table.<tableId>` override), not by `sourceOptions`
-(see [Known gaps](#known-gaps)). Rows carry their key columns as fields. Entities served today:
+Tables map to entities **by table id** (or a `table.<tableId>` override). This is a choice, not a
+limitation: the market's tables are named after the feed's entities, so the dev source needs no
+per-table settings, while the production definition's tables carry `sourceOptions.topic` for the
+Kafka consumer. The plugin ignores `sourceOptions`. Rows carry their key columns as fields. Entities
+served:
 
 - `feed-status`, key `feed`: `sinkAccepting`, `lastCommitTs`, `projectionErrors`, and per source
   (`commandLog…`, `adminBroadcast…`, `eventLog…`, `bookChanged…`) `Open`, `Pos`, `Lag`, `Gap`.
@@ -199,8 +200,16 @@ form with the row's ids filled in; the operator adds the mandatory reason.
 the Kafka feed read by the stock `soliscode.kafka-consumer` — and requires every table's rows, as each
 plugin hands them to a view, to be identical apart from `ts` (each output's emission time).
 
-Running them needs the WebUI changes in [Known gaps](#known-gaps): the monolith loads its definition
-from its own classpath only, and production tables need `sourceOptions`.
+The monolith loads one with `--webui.metadata.bundled=file:<path>` (a missing file or a directory
+fails startup, naming both the path and the property). `sourceOptions` needs `metadataVersion` 1.18,
+so both files declare it. Its `${NAME}` placeholders resolve from the monolith's environment when the
+definition activates; an unset variable logs a warning naming the table, key and variable, and
+resolves to empty.
+
+**Secrets.** WebUI strips `sourceOptions` from every definition it sends to browsers, but not
+`dataSources[].config`: an entitled browser sees the literal `${MARKET_ADMIN_KEY}` placeholder, never
+its value, which is expanded server-side. Keep real secrets out of both files; supply them through
+the monolith's environment only.
 
 ### Admin REST API (commands)
 
@@ -246,25 +255,13 @@ like `/admin/instruments/{id}/halt`. Config: `adminRestBaseUrl` (required), `adm
 | `autoOffsetReset` | where a new subscription starts; keep `earliest` so a compacted topic replays current state | `earliest` |
 
 Tables select their topic through `sourceOptions.topic`
-(`market.<venue>.state.<entity>`, ADR-037 §3). See the first known gap below.
+(`market.<venue>.state.<entity>`, ADR-037 §3; `market.${VENUE_ID}.state.<table>` in
+`market-admin-prod.json`). Changing a table's `sourceOptions` restarts the source and drops its open
+subscriptions.
 
 ## Known gaps
 
-As of WebUI `0.1.0-SNAPSHOT` (HEAD `542dd963`, 2026-09-25). Gaps 1, 3 and 4 are being fixed
-upstream in the WebUI project (T-0195 user decision, 2026-09-30).
-
-1. **Tables cannot carry `sourceOptions` from metadata.** The monolith's `MetadataSourceReconciler`
-   builds every `TableSpec` with empty `sourceOptions`, so a metadata table cannot tell
-   `soliscode.kafka-consumer` its `topic`, and the plugin refuses the subscription. The production
-   path through the monolith needs an upstream WebUI fix (or a workaround) before T-0195 can finish it.
-   Plugins written here must select what to serve by `tableId` or data-source `config`, not by
-   `sourceOptions`.
-2. **The stock `soliscode.rest` plugin cannot authenticate to the admin API.** It forwards only W3C
+1. **The stock `soliscode.rest` plugin cannot authenticate to the admin API.** It forwards only W3C
    trace headers (no `X-Admin-Key`), and it sends command parameters as a JSON body to a fixed
    `command.<id>.url`, while the typed admin endpoints carry ids in the path
    (e.g. `/admin/instruments/{id}/halt`). **Resolved in the market:** the admin command plugin above.
-3. **The monolith loads its Application Definition only from its own classpath**
-   (`MetadataService.read` → `getResourceAsStream`), so the market's definitions cannot be supplied
-   without rebuilding the monolith. Upstream: `file:` support in `webui.metadata.bundled`.
-4. **The demo shell connects to the gateway at `ws://<host>:8080` only** (`swp.worker.ts`), which
-   clashes with a venue on 8080. Upstream: a configurable gateway URL.

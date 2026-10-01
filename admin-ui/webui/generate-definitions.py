@@ -141,7 +141,7 @@ def definition(prod):
                  "config":{"commandLogDir":"${MARKET_COMMAND_LOG_DIR}","eventLogDir":"${MARKET_EVENT_LOG_DIR}",
                            "adminBroadcastDir":"${MARKET_ADMIN_BROADCAST_DIR}","adminRestBaseUrl":"${MARKET_ADMIN_URL}",
                            "adminApiKey":"${MARKET_ADMIN_KEY}"}})
-    return {"metadataVersion":"1.16",
+    return {"metadataVersion":"1.18",
             "app":{"id":"market-admin","version":"1.0.0","title":"SolisCode Market Admin" + ("" if prod else " (dev)")},
             "dataSources":[ds_venue,{"id":"market-admin","plugin":"soliscode.market-admin","adapterGroup":"monolith",
                            "config":{"adminRestBaseUrl":"${MARKET_ADMIN_URL}","adminApiKey":"${MARKET_ADMIN_KEY}"}}],
