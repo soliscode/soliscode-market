@@ -40,7 +40,7 @@ trap stop_broker EXIT
 
 run_gate() { # gate extra-args mode index
   local gate="$1" extra="$2" mode="$3" i="$4" feed=()
-  [[ "$mode" == "feed" ]] && feed=(-Dmarket.perf.event-feed.bootstrap="localhost:$BROKER_PORT")
+  [[ "$mode" == "feed" || "$mode" == "outage" ]] && feed=(-Dmarket.perf.event-feed.bootstrap="localhost:$BROKER_PORT")
   echo "$(date +%T) $gate $mode #$i"
   # shellcheck disable=SC2086
   (cd "$ROOT" && mvn -pl market-perf-tests verify -Dskip.perf.tests=false -Dit.test="$gate" \

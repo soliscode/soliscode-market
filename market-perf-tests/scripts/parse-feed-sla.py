@@ -18,7 +18,7 @@ LAT = re.compile(r"PERF latency_ms p50=([\d.]+) p95=([\d.]+) p99=([\d.]+)")
 SCEN = re.compile(r"PERF (?:mass-op )?scenario=(\S+)")
 THRU = re.compile(r"PERF throughput orders=\d+ rate=(\d+)/s")
 LABELED = re.compile(r"PERF (\S+) (?:\(\S+\) )?n=\d+ p50=[\d.]+ ms p95=[\d.]+ ms p99=([\d.]+) ms")
-T0072 = re.compile(r"\[T-0072\] (\S+) n=\d+ p50=[\d.]+ ms p95=[\d.]+ ms p99=([\d.]+) ms")
+T0072 = re.compile(r"\[T-0072\] (.+?) n=\d+ p50=[\d.]+ ms p95=[\d.]+ ms p99=([\d.]+) ms")
 MDTHRU = re.compile(r"PERF md\.throughput \(dev-B-Persistence\) MEAS subs=(\d+) target-rate=(\d+)/s .*"
                     r"obs-cli=(\d+)/s/sub loss=([\d.]+)%")
 FEEDLAG = re.compile(r"PERF feed max_event_log_lag=(-?\d+) samples=(\d+)")
