@@ -22,7 +22,7 @@ T0072 = re.compile(r"\[T-0072\] (.+?) n=\d+ p50=[\d.]+ ms p95=[\d.]+ ms p99=([\d
 MDTHRU = re.compile(r"PERF md\.throughput \(dev-B-Persistence\) MEAS subs=(\d+) target-rate=(\d+)/s .*"
                     r"obs-cli=(\d+)/s/sub loss=([\d.]+)%")
 FEEDLAG = re.compile(r"PERF feed max_event_log_lag=(-?\d+) samples=(\d+)")
-ALLOC = re.compile(r"·gc\.alloc\.rate\.norm\s+\S+\s+\d+\s+([\d.]+)")
+ALLOC = re.compile(r"^\s+gc\.alloc\.rate\.norm: (≈ 10⁻\S+|[\d.]+) B/op")
 
 
 def metrics(path):
@@ -58,8 +58,8 @@ def metrics(path):
                 found["feed max_event_log_lag"] = float(m.group(1))
             m = ALLOC.search(line)
             if m:
-                found.setdefault("alloc bytes/op (max)", 0.0)
-                found["alloc bytes/op (max)"] = max(found["alloc bytes/op (max)"], float(m.group(1)))
+                value = 0.0 if m.group(1).startswith("≈") else float(m.group(1))  # "≈ 10⁻³": effectively 0
+                found["alloc bytes/op (max)"] = max(found.get("alloc bytes/op (max)", 0.0), value)
     return found
 
 
@@ -97,7 +97,8 @@ for gate in gates:
     for name in names:
         b = [r[name] for r in base_runs if name in r]
         w = [r[name] for r in feed_runs if name in r]
-        if len(b) < 3 or len(w) < 3:
+        needed = 1 if name.startswith("alloc") else 3  # JMH bytes/op is deterministic: one run per mode
+        if len(b) < needed or len(w) < needed:
             # Too few runs completed this scenario in either mode for a median comparison (e.g. a
             # pre-existing failure such as #212): reported, not judged.
             print(f"| {name} | {len(b)} runs | {len(w)} runs | — | not measured (< 3 runs per mode) |")

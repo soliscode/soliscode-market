@@ -74,9 +74,11 @@ wait "$OUTAGE" # not a bare wait: the broker is a background job too
 # Allocation gate, once per mode; the feed replays the latest throughput run's logs alongside it.
 run_gate HotPathAllocationProfilingIT "" base 1
 TMP="${TMPDIR:-/tmp}"
-CMD=$(ls -td "$TMP"/market-test-ib-commands-* | head -1)
-EVT=$(ls -td "$TMP"/market-test-ib-events-* | head -1)
-ADM=$(ls -td "$TMP"/market-test-ib-admin-broadcast-* | head -1)
+# The queue directories end in the creation nanos; skip sibling files such as *-orderid-watermark.
+latest() { ls -td "$TMP"/"$1"-* | grep -E -- '-[0-9]+$' | head -1; }
+CMD=$(latest market-test-ib-commands)
+EVT=$(latest market-test-ib-events)
+ADM=$(latest market-test-ib-admin-broadcast)
 nice -n 10 java -XX:ActiveProcessorCount=2 -Xmx512m --enable-preview --sun-misc-unsafe-memory-access=allow \
   --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED \
   --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED \
