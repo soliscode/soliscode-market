@@ -67,8 +67,9 @@ echo "$(date +%T) outage run"
   kill -STOP $(pgrep -P "$BROKER_JVM" 2>/dev/null; echo "$BROKER_JVM") 2>/dev/null || true; sleep 20;
   kill -CONT $(pgrep -P "$BROKER_JVM" 2>/dev/null; echo "$BROKER_JVM") 2>/dev/null || true
   echo "$(date +%T) broker resumed" >> "$OUT/outage.txt" ) &
+OUTAGE=$!
 run_gate SustainedThroughputTopologyBIT "-Dmarket.perf.rate=1000" outage 1
-wait
+wait "$OUTAGE" # not a bare wait: the broker is a background job too
 
 # Allocation gate, once per mode; the feed replays the latest throughput run's logs alongside it.
 run_gate HotPathAllocationProfilingIT "" base 1
