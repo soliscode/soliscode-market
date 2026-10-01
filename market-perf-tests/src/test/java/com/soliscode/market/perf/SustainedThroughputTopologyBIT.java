@@ -8,6 +8,7 @@ import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// Run via:
 ///   mvn verify -pl market-perf-tests -Dskip.perf.tests=false
+@ExtendWith(EventFeedLoadExtension.class) // T-0194: the I-7 with-feed run
 class SustainedThroughputTopologyBIT extends com.soliscode.market.test.IncrementalTopologyBSystemTest {
 
     static final Duration AWAIT_TIMEOUT = Duration.ofSeconds(30);

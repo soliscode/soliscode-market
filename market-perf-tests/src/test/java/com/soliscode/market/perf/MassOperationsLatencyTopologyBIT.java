@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -64,6 +65,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   mvn -pl market-perf-tests verify -Dskip.perf.tests=false \
 ///       -Dmarket.perf.warmup-seconds=5 \
 ///       -Dmarket.perf.mass-batch=100
+@ExtendWith(EventFeedLoadExtension.class) // T-0194: the I-7 with-feed run
 class MassOperationsLatencyTopologyBIT extends com.soliscode.market.test.IncrementalTopologyBSystemTest {
 
     /// Number of orders submitted before each measured mass-cancel /

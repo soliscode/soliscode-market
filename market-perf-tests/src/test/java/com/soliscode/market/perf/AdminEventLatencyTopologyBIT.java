@@ -11,6 +11,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import com.soliscode.market.admin.AdminCommandRouter;
@@ -47,6 +48,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// NewOrder round-trip, which is bounded by the §4.3 NewOrder ack SLO
 /// (dev p99 < 5 ms — well under §4.8's < 500 ms / 1 s / 5 s budgets).
 @TestMethodOrder(MethodOrderer.MethodName.class)
+@ExtendWith(EventFeedLoadExtension.class) // T-0194: the I-7 with-feed run
 class AdminEventLatencyTopologyBIT extends com.soliscode.market.test.IncrementalTopologyBSystemTest {
 
     private static final Duration ORDER_TIMEOUT = Duration.ofSeconds(5);
