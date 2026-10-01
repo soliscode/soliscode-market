@@ -125,7 +125,7 @@ class AdminCommandPluginTest {
         Outcome outcome = run("market.trading.halt", Map.of("instrumentId", 9L, "reason", "r"));
 
         assertThat(outcome.code).isEqualTo("NOT_FOUND");
-        assertThat(outcome.message).isEqualTo("unknown instrument 9");
+        assertThat(outcome.message).isEqualTo("NOT_FOUND: unknown instrument 9");
         assertThat(exchanges).hasSize(1);
     }
 
@@ -149,10 +149,10 @@ class AdminCommandPluginTest {
         Outcome legacy = run("market.kill-switch.session", Map.of("compId", "X", "reason", "r"));
 
         assertThat(typed.code).isEqualTo("TYPE_MISMATCH");
-        assertThat(typed.message).isEqualTo("expected a long");
+        assertThat(typed.message).isEqualTo("TYPE_MISMATCH: expected a long");
         assertThat(typed.fieldErrors).extracting(FieldError::field).containsExactly("value");
         assertThat(legacy.code).isEqualTo("NOT_FOUND");
-        assertThat(legacy.message).isEqualTo("No live session for CompID X");
+        assertThat(legacy.message).isEqualTo("NOT_FOUND: No live session for CompID X");
     }
 
     @Test

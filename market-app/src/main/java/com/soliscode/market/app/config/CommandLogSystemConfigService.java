@@ -45,7 +45,8 @@ import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 /// Thread safety: `set` / `reset` / `applyAll` serialize writes on a
 /// synchronized `writeLock` so the broadcast ordering matches the
 /// overlay-apply ordering. Reads pass through to the inner
-/// `InMemorySystemConfigService` and are lock-free.
+/// `InMemorySystemConfigService` and are lock-free, except `readCommitted`, which waits for an
+/// in-flight write (the admin API's reads).
 public final class CommandLogSystemConfigService implements SystemConfigService {
 
     private static final Logger log = LoggerFactory.getLogger(
@@ -78,6 +79,16 @@ public final class CommandLogSystemConfigService implements SystemConfigService 
     @Override
     public <T> T get(final ConfigKey<T> key) {
         return local.get(key);
+    }
+
+    /// T-0195: waits for an in-flight `set` / `reset` / `applyAll`, each of which publishes its frame
+    /// before applying it, so a reader acting on the frame (the market event feed re-reading a reset
+    /// key) never sees the value from before it.
+    @Override
+    public <T> T readCommitted(final ConfigKey<T> key) {
+        synchronized (writeLock) {
+            return local.get(key);
+        }
     }
 
     @Override

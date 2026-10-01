@@ -143,6 +143,7 @@ public class InMemorySystemConfigService implements SystemConfigService {
         T oldValue = get(key);
         overlay.remove(key);
         T newValue = key.defaultValue();
+        mirrorToLegacy(key, newValue); // T-0195: else get() falls back to the overridden legacy mirror
         fireListeners(key, oldValue, newValue, ChangeSource.REST);
         return CompletableFuture.completedFuture(null);
     }
@@ -232,6 +233,10 @@ public class InMemorySystemConfigService implements SystemConfigService {
         if (value == null) {
             T oldValue = get(key);
             overlay.remove(key);
+            // T-0195: a set mirrors its value into the legacy provider, which get() falls back to for
+            // long-representable keys; a reset must put the default there too, or the key keeps
+            // reporting the overridden value.
+            mirrorToLegacy(key, key.defaultValue());
             fireListeners(key, oldValue, key.defaultValue(), ChangeSource.REPLAY);
             return;
         }

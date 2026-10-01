@@ -54,8 +54,9 @@ import tools.jackson.databind.node.ObjectNode;
 ///
 /// **Outcome.** A 2xx response is the command's result (the response object's scalar fields). Any
 /// other status rejects with the API's code — `code` from a typed endpoint (`MISSING_REASON`,
-/// `NOT_FOUND`, `TYPE_MISMATCH`, …) or `status` from a legacy one — and its message (`reason` or
-/// `message`); a missing reason or value is reported on that field. An unreachable API rejects with
+/// `NOT_FOUND`, `TYPE_MISMATCH`, …) or `status` from a legacy one — and the message
+/// `<code>: <reason or message>` (the WebUI shell displays messages, not codes); a missing reason or
+/// value is reported on that field. An unreachable API rejects with
 /// `UNAVAILABLE`.
 ///
 /// Config: `adminRestBaseUrl` (required, e.g. `http://venue-host:8080`), `adminApiKey` (the
@@ -280,7 +281,9 @@ public final class AdminCommandPlugin implements ActionPlugin {
         if (message == null) {
             message = "the venue admin API answered HTTP " + response.statusCode();
         }
-        callback.reject(code, message, fieldErrors(code, message));
+        // The shell shows the message, not the code: lead with the code so the operator sees it.
+        String shown = code + ": " + message;
+        callback.reject(code, shown, fieldErrors(code, shown));
     }
 
     /// A rejection that names one input goes on that field of the form.

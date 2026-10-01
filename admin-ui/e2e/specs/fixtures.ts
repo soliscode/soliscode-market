@@ -56,14 +56,34 @@ export async function boot(page: Page): Promise<void> {
 export async function openPanel(page: Page, panelId: string, title: string): Promise<Locator> {
   const panel = page.locator(`[data-sc-panel="${panelId}"]`);
   if (!(await panel.isVisible())) {
+    await closeDrawers(page);
     await page.getByRole('button', { name: 'Add Panel' }).click();
     const catalog = page.locator('.sc-catalog-dialog');
     await catalog.waitFor();
     await catalog.getByText(title, { exact: true }).click();
-    await page.keyboard.press('Escape');
+    await closeDrawers(page);
   }
   await expect(panel).toBeVisible();
   return panel;
+}
+
+/**
+ * Close the catalog (a right-hand drawer) or any other drawer, and WAIT until it is gone: its body
+ * keeps intercepting pointer events through the closing animation (WebUI dev-harness fixtures).
+ */
+async function closeDrawers(page: Page): Promise<void> {
+  const drawer = page.locator('.ant-drawer-body');
+  if ((await drawer.count()) === 0) {
+    return;
+  }
+  const close = page.locator('.ant-drawer-open .ant-drawer-close');
+  if ((await close.count()) > 0) {
+    await close.first().click();
+  } else {
+    await page.keyboard.press('Escape');
+  }
+  await drawer.first().waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => undefined);
+  await expect(page.locator('.ant-drawer-open')).toHaveCount(0);
 }
 
 /** The live row with key `key` in a panel's grid (optionally a named view of a multi-view panel). */

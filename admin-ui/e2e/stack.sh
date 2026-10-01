@@ -51,6 +51,8 @@ java "${JAVA_FLAGS[@]}" -Dmarket.topology=MULTI_PROCESS_LOCAL -jar "$ROOT/market
   --market.persistence.snapshot-path="$WORK/venue/snapshots" \
   --market.admin.broadcast.log-path="$MARKET_ADMIN_BROADCAST_DIR" \
   --market.admin.rest.api-key="$MARKET_ADMIN_KEY" \
+  --market.admin.rest.principal-name=e2e-operator \
+  --market.admin.rest.roles='*' \
   > "$WORK/venue.log" 2>&1 &
 PIDS+=($!)
 
@@ -80,6 +82,13 @@ WEBUI_PLUGINS_DIR="$WORK/plugins" java "${JAVA_FLAGS[@]}" -jar "$ROOT/admin-ui/t
 PIDS+=($!)
 
 echo "admin UI stack ($MODE): venue $MARKET_ADMIN_URL, monolith :${MONOLITH_PORT:-8090}; logs in $WORK"
-wait -n "${PIDS[@]}"
-echo "a stack process exited; see the logs in $WORK" >&2
-exit 1
+# Until any process exits (macOS bash 3.2 has no `wait -n`).
+while true; do
+  for pid in "${PIDS[@]}"; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "a stack process exited; see the logs in $WORK" >&2
+      exit 1
+    fi
+  done
+  sleep 1
+done

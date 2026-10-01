@@ -37,6 +37,20 @@ public interface SystemConfigService {
     /// @return the current value
     <T> T get(ConfigKey<T> key);
 
+    /// T-0195: the current value once any in-flight mutation of the config has been fully applied.
+    ///
+    /// For the admin API, whose readers act on a broadcast they have just seen: an implementation
+    /// that publishes a mutation before applying it locally (the broadcast log is the source of
+    /// truth) must not let such a reader see the broadcast ahead of the value. [#get] stays lock-free
+    /// for the trading paths; this read may wait for a writer.
+    ///
+    /// @param key the typed config key
+    /// @param <T> the value type
+    /// @return the current value, no earlier than the last published mutation
+    default <T> T readCommitted(final ConfigKey<T> key) {
+        return get(key);
+    }
+
     /// Sets a new value for the key. Runs ingress validation; on failure
     /// returns a future that completes exceptionally with a
     /// `ConfigValidationException` carrying the `ValidationResult`.
