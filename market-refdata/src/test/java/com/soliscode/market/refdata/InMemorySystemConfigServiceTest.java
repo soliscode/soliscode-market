@@ -136,6 +136,29 @@ class InMemorySystemConfigServiceTest {
         assertThat(seenValues).containsExactly(1_000_000L);
     }
 
+    /// T-0195: with the legacy provider the venue wires (SystemConfigCoreConfiguration), a set is
+    /// mirrored into it and get() falls back to it — a reset must revert the mirror too, or the key
+    /// keeps reporting the overridden value (found by the admin UI's config panel).
+    @Test
+    void reset_withALegacyMirror_revertsToDefault() throws Exception {
+        InMemorySystemConfigService svc = new InMemorySystemConfigService(new InMemoryConfigProvider());
+        svc.set(LIMIT_KEY, 5_000_000L, admin, "raise").get();
+
+        svc.reset(LIMIT_KEY, admin, "revert to baseline").get();
+
+        assertThat(svc.get(LIMIT_KEY)).isEqualTo(1_000_000L);
+    }
+
+    @Test
+    void aReplayedReset_withALegacyMirror_revertsToDefault() {
+        InMemorySystemConfigService svc = new InMemorySystemConfigService(new InMemoryConfigProvider());
+        svc.applyReplayed(LIMIT_KEY, 5_000_000L);
+
+        svc.applyReplayed(LIMIT_KEY, null);
+
+        assertThat(svc.get(LIMIT_KEY)).isEqualTo(1_000_000L);
+    }
+
     @Test
     void listener_receivesOldAndNewValues() throws Exception {
         SystemConfigService svc = new InMemorySystemConfigService();

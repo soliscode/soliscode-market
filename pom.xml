@@ -203,7 +203,7 @@
 
             <!-- SolisCode WebUI BOM. Safe beside the Spring Boot BOM above: it manages ONLY
                  com.soliscode.webui artifacts, so there is nothing for the two to disagree about and
-                 first-declaration-wins does not come into play. It covers 12 of the framework's 26
+                 first-declaration-wins does not come into play. It covers 13 of the framework's 27
                  modules; anything outside that list (webui-plugin-host, webui-metadata, webui-expr,
                  webui-command, ...) carries an explicit ${webui.version} at its use site. -->
             <dependency>

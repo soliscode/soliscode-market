@@ -149,7 +149,7 @@ public class AdminConfigRestController {
         entry.put("mutability", key.mutability().name());
         entry.put("takesEffect", key.takesEffect().name());
         entry.put("requiredRole", key.requiredRole().toString());
-        entry.put("currentValue", systemConfigService.get(key));
+        entry.put("currentValue", systemConfigService.readCommitted(key)); // T-0195: never ahead of a broadcast
         return entry;
     }
 

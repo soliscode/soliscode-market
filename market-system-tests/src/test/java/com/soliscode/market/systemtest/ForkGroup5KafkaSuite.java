@@ -12,6 +12,7 @@ import org.junit.platform.suite.api.Suite;
 /// the build if a `*SystemTest` class is in no group or in two.
 @Suite
 @SelectClasses({
+        TopologyBDualOutputEquivalenceSystemTest.class,
         TopologyBEventFeedRoleSystemTest.class,
         TopologyBKafkaEventTopicsSystemTest.class,
         TopologyBKafkaFeedSystemTest.class

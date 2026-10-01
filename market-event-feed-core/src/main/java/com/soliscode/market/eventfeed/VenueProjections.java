@@ -14,6 +14,7 @@ import com.soliscode.market.eventfeed.market.BookProjection;
 import com.soliscode.market.eventfeed.market.TradeStatsProjection;
 import com.soliscode.market.eventfeed.reference.AdminSnapshotSource;
 import com.soliscode.market.eventfeed.reference.ReferenceDataProjection;
+import com.soliscode.market.eventfeed.reference.ReferenceEntities;
 import com.soliscode.market.eventfeed.source.CommandLogRecord;
 import com.soliscode.market.eventfeed.state.InstrumentStatusProjection;
 import com.soliscode.market.eventfeed.state.KillSwitchProjection;
@@ -46,6 +47,13 @@ public record VenueProjections(
     public static final long CONFLATION_INTERVAL_MILLIS = 250L;
     /// Recent fills `trade-stats` keeps for busts and corrections.
     public static final int TRADE_FILL_HISTORY = 1 << 18;
+
+    /// T-0195: every state entity the [#standard] projections emit (not `feed-status`, the feed's own):
+    /// what an output's tables can be bound to.
+    public static final List<String> STANDARD_STATE_ENTITIES = List.of(ReferenceEntities.INSTRUMENTS,
+            ReferenceEntities.INSTRUMENT_GROUPS, ReferenceEntities.FIRMS, ReferenceEntities.ACCOUNTS,
+            ReferenceEntities.SESSIONS, ReferenceEntities.CONFIG, InstrumentStatusProjection.ENTITY,
+            KillSwitchProjection.ENTITY, BookProjection.ENTITY, TradeStatsProjection.ENTITY);
 
     /// Copies each list defensively.
     ///

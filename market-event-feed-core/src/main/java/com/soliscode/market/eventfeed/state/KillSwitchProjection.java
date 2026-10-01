@@ -38,11 +38,17 @@ import com.soliscode.market.eventfeed.source.OpenResult;
 /// Kill-switch blocks are not persisted across a venue restart, so the event log's recovery fence
 /// clears the table; so does a reset of either source (both then replay from the start).
 ///
+/// Columns: [#KEY_COLUMN] (the row key; not `key`, which WebUI reserves for a row's primary key in
+/// action expressions — T-0195), `scope`, `targetId`, `confirmed`, `commandSeq`.
+///
 /// Thread safety: feed thread only.
 public final class KillSwitchProjection implements StatefulProjection {
 
     /// Entity name.
     public static final String ENTITY = "kill-switch";
+
+    /// The key column, `<SCOPE>:<id>` (rows carry their key, ADR-037 §3 rule 6).
+    public static final String KEY_COLUMN = "blockKey";
 
     private static final Logger log = LoggerFactory.getLogger(KillSwitchProjection.class);
     private static final int ROW_VERSION = 1;
@@ -194,7 +200,7 @@ public final class KillSwitchProjection implements StatefulProjection {
             return;
         }
         sink.upsert(ENTITY, key, FeedRow.builder(ROW_VERSION, srcSeq, clock.getAsLong())
-                .string("key", key)
+                .string(KEY_COLUMN, key)
                 .string("scope", scope.name())
                 .int64("targetId", id)
                 .bool("confirmed", target.confirmed)

@@ -51,6 +51,10 @@
 
              Host SPI is 0.5.0 (webui HostSpi.VERSION as of 2026-09-25). -->
         <solis.spi.version>0.5.0</solis.spi.version>
+        <!-- T-0195: the ACTION SPI version (a separate interface, versioned separately), written into
+             the manifest as SolisCode-Action-SPI-Version and required to EQUAL the version
+             AdminCommandPlugin's descriptor declares. Host action SPI is 0.1.0 (HostSpi.ACTION_VERSION). -->
+        <solis.action.spi.version>0.1.0</solis.action.spi.version>
 
         <!-- Coverage gate re-enabled in T-0198 with the first plugin (the venue data-source plugin). -->
         <jacoco.minimum.coverage>0.70</jacoco.minimum.coverage>
@@ -118,6 +122,14 @@
         <dependency>
             <groupId>com.soliscode.webui</groupId>
             <artifactId>webui-datasource-tck</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- T-0195: WebUI's own metadata validator, so the market's app definitions (admin-ui/webui/)
+             are checked by the rules the monolith applies when it activates them.
+             NOT in webui-bom (it manages 13 of the 27 modules), so it carries an explicit version. -->
+        <dependency>
+            <groupId>com.soliscode.webui</groupId>
+            <artifactId>webui-metadata</artifactId>
             <version>${webui.version}</version>
             <scope>test</scope>
         </dependency>
@@ -138,7 +150,7 @@
              covers the manifest-equals-descriptor rule, host loadability, the META-INF/services
              entry, the public no-arg constructor AND the classloader isolation.
 
-             NOT in webui-bom (it manages 12 of the 26 modules), so it carries an explicit version. -->
+             NOT in webui-bom (it manages 13 of the 27 modules), so it carries an explicit version. -->
         <dependency>
             <groupId>com.soliscode.webui</groupId>
             <artifactId>webui-plugin-host</artifactId>
@@ -200,6 +212,7 @@
                                     implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                     <manifestEntries>
                                         <SolisCode-SPI-Version>${solis.spi.version}</SolisCode-SPI-Version>
+                                        <SolisCode-Action-SPI-Version>${solis.action.spi.version}</SolisCode-Action-SPI-Version>
                                     </manifestEntries>
                                 </transformer>
                             </transformers>
@@ -229,6 +242,7 @@
                     <systemPropertyVariables>
                         <admin-ui.plugin.jar>${project.build.directory}/${project.build.finalName}-plugin.jar</admin-ui.plugin.jar>
                         <solis.spi.version>${solis.spi.version}</solis.spi.version>
+                        <solis.action.spi.version>${solis.action.spi.version}</solis.action.spi.version>
                     </systemPropertyVariables>
                 </configuration>
                 <executions>
