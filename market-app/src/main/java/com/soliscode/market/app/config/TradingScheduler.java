@@ -29,6 +29,7 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.matching.AuctionUncrossDeadlineCalculator;
 import com.soliscode.market.session.DailyVolumeStore;
+import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
@@ -122,6 +123,11 @@ public class TradingScheduler {
     /// for the scheduled opening time. Defaults to false; production
     /// deployments rely on schedule-driven firing.
     private volatile boolean publishMarketOpenOnStart = false;
+
+    /// T-0195 — this JVM's own market state, when it hosts the session layer and no admin broadcast
+    /// consumer applies `MARKET_STATE_*` to it (single-JVM Topology B: the broadcast consumer runs only
+    /// in role-driven deployments). Market open / close then also apply here directly.
+    private volatile @Nullable MarketStateManager localMarketState;
 
     /// Pre-Feature-035 constructor — kept for source compatibility with
     /// existing call sites and tests. Defaults to `Clock.systemUTC()`,
@@ -246,6 +252,15 @@ public class TradingScheduler {
         this.publishMarketOpenOnStart = enabled;
     }
 
+    /// T-0195 — makes market open / close apply to this JVM's own market state as well as being
+    /// published, for a JVM that hosts the session layer without a broadcast consumer (single-JVM
+    /// Topology B). Without it such a venue's market can only be opened in-process.
+    ///
+    /// @param manager the local market state, or `null` for none
+    public void setLocalMarketState(final @Nullable MarketStateManager manager) {
+        this.localMarketState = manager;
+    }
+
     /// Starts the scheduled-boundary executor and arms one task per
     /// `(instrument, boundary)` pair derived from the per-instrument
     /// `Schedule`. Idempotent (subsequent calls are no-ops). Test
@@ -273,7 +288,7 @@ public class TradingScheduler {
         // where the market should be open the moment the scheduler is up.
         // Defaults to off — production deployments rely on schedule-driven
         // firing at the configured `Schedule.openTime`.
-        if (publishMarketOpenOnStart && adminBroadcastChannel != null) {
+        if (publishMarketOpenOnStart && (adminBroadcastChannel != null || localMarketState != null)) {
             publishMarketStateOpen("trading-scheduler", "bootstrap-on-start");
         }
     }
@@ -474,6 +489,16 @@ public class TradingScheduler {
     }
 
     private long publishMarketState(final boolean open, final String principal, final String reason) {
+        MarketStateManager local = localMarketState;
+        if (local != null) {
+            if (open) {
+                local.open();
+            } else {
+                local.close();
+            }
+            log.info("Applied MARKET_STATE_{} to this JVM's session layer (principal={}, reason='{}')",
+                open ? "OPEN" : "CLOSE", principal, reason);
+        }
         if (adminBroadcastChannel == null) {
             log.debug("Market-state {} publish skipped — no AdminBroadcastChannel wired",
                 open ? "OPEN" : "CLOSE");

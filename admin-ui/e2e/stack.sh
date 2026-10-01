@@ -53,6 +53,7 @@ java "${JAVA_FLAGS[@]}" -Dmarket.topology=MULTI_PROCESS_LOCAL -jar "$ROOT/market
   --market.admin.rest.api-key="$MARKET_ADMIN_KEY" \
   --market.admin.rest.principal-name=e2e-operator \
   --market.admin.rest.roles='*' \
+  --market.trading-scheduler.publish-market-open-on-start=true \
   > "$WORK/venue.log" 2>&1 &
 PIDS+=($!)
 

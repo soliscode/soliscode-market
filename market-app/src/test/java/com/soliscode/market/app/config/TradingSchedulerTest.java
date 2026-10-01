@@ -18,10 +18,12 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.session.DailyVolumeStore;
+import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.SessionTradingStateCache;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -126,6 +128,26 @@ final class TradingSchedulerTest {
     // ---------------------------------------------------------------------
     // T-0091 Phase C-3: market-state admin broadcast publish
     // ---------------------------------------------------------------------
+
+    /// T-0195: a single-JVM venue (no broadcast consumer applies MARKET_STATE_*) opens its own session
+    /// layer's market when the scheduler bootstraps the open — before, only in-process tests could.
+    @Test
+    void bootstrapOpen_alsoOpensTheLocalMarketState_whenNoBroadcastIsWired() {
+        newScheduler(Map.of(1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()),
+                Clock.systemUTC());
+        MarketStateManager market = new MarketStateManager();
+        scheduler.setLocalMarketState(market);
+        scheduler.setPublishMarketOpenOnStart(true);
+
+        scheduler.start();
+        try {
+            assertTrue(market.isOpen(), "the local market state is opened");
+            scheduler.publishMarketStateClose("operator", "close");
+            assertFalse(market.isOpen(), "and closed");
+        } finally {
+            scheduler.stop();
+        }
+    }
 
     @Test
     void publishMarketStateOpen_withoutChannel_isNoOpReturningMinusOne(

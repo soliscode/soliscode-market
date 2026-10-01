@@ -259,17 +259,26 @@ Tables select their topic through `sourceOptions.topic`
 `market-admin-prod.json`). Changing a table's `sourceOptions` restarts the source and drops its open
 subscriptions.
 
+## Browser tests (`e2e/`)
+
+Playwright over the real WebUI shell, in both modes (T-0195):
+
+    mvn -DskipTests -Djacoco.check.skip=true install && mvn -pl admin-ui -P webui-run process-resources
+    cd admin-ui/e2e && pnpm install
+    pnpm e2e:dev                                    # venue plugin, no Kafka
+    ./local-kafka.sh 19092 &                        # embedded KRaft broker (no Kafka install)
+    KAFKA_BOOTSTRAP_SERVERS=localhost:19092 pnpm e2e:prod
+
+`stack.sh` starts the venue (single-JVM Topology B on :8080, admin key `e2e-admin-key`, market opened
+at startup by `market.trading-scheduler.publish-market-open-on-start`), the event feed (prod), and
+the monolith on :8090 with the market definition; the shell is WebUI's `client/apps/demo` from
+`$WEBUI_REPO` (default `~/aidev/webui`). The specs open every panel, check that each one shows the
+venue's current state and follows live changes (order flow over a minimal FIX client, admin
+mutations behind the UI), and drive commands from the panels.
+
 ## Known gaps
 
 1. **The stock `soliscode.rest` plugin cannot authenticate to the admin API.** It forwards only W3C
    trace headers (no `X-Admin-Key`), and it sends command parameters as a JSON body to a fixed
    `command.<id>.url`, while the typed admin endpoints carry ids in the path
    (e.g. `/admin/instruments/{id}/halt`). **Resolved in the market:** the admin command plugin above.
-2. **The stock `soliscode.kafka-consumer` cannot create a consumer inside the monolith** (WebUI
-   `bebbbeef`, found by the production-mode browser tests, 2026-10-01). `new KafkaConsumer` runs on a
-   host thread (`DefaultPluginHost.reconcile` → `SourceRuntime.reconcile` → `subscribe`) whose
-   context class loader is the monolith's, which has no `kafka-clients`; Kafka resolves the default
-   of `sasl.oauthbearer.jwt.retriever.class` through that loader, so `ConsumerConfig` fails to
-   initialise (`DefaultJwtRetriever could not be found`) and every production table stays empty. Needs
-   an upstream fix (the plugin host, or the plugin, setting the plugin's class loader as the thread
-   context loader). The dev-mode plugin is unaffected.

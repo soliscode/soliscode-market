@@ -52,9 +52,16 @@ export async function boot(page: Page): Promise<void> {
   await expect(page.locator('[data-testid="shell-root"]')).toHaveAttribute('data-ready', 'true');
 }
 
-/** Open a panel from the catalog (an unknown app starts with an empty layout) and return it. */
+/**
+ * Show a panel: bring its tab to the front if it is already open (panels share a tab group, and a
+ * background tab does not render), else open it from the catalog (an unknown app starts empty).
+ */
 export async function openPanel(page: Page, panelId: string, title: string): Promise<Locator> {
   const panel = page.locator(`[data-sc-panel="${panelId}"]`);
+  const tab = page.locator('.sc-panel-tab', { hasText: title });
+  if (!(await panel.isVisible()) && (await tab.count()) > 0) {
+    await tab.first().click(); // already open in a tab group: bring it to the front
+  }
   if (!(await panel.isVisible())) {
     await closeDrawers(page);
     await page.getByRole('button', { name: 'Add Panel' }).click();
