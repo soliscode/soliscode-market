@@ -45,7 +45,7 @@ run_gate() { # gate extra-args mode index
   # shellcheck disable=SC2086
   (cd "$ROOT" && mvn -pl market-perf-tests verify -Dskip.perf.tests=false -Dit.test="$gate" \
       -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false -Djacoco.check.skip=true \
-      -Ddependency-check.skip=true $extra "${feed[@]}" > "$OUT/$gate.$mode.$i.log" 2>&1) || true
+      -Ddependency-check.skip=true $extra ${feed[@]+"${feed[@]}"} > "$OUT/$gate.$mode.$i.log" 2>&1) || true
 }
 
 start_broker
