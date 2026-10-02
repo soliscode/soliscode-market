@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +16,7 @@ import org.springframework.core.env.Environment;
 import com.soliscode.market.api.BookDelta;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixWriter;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+import com.soliscode.market.perf.EventFeedLoadExtension;
 import com.soliscode.market.test.IncrementalTopologyBSystemTest;
 import com.soliscode.market.test.marketdata.MarketDataTestClient;
 
@@ -36,6 +38,7 @@ import com.soliscode.market.test.marketdata.MarketDataTestClient;
 /// (successful Artio `trySend`), srv-bp (back-pressured), cli-rx (client-side
 /// `35=X` count, aggregate across all subscribers), obs-srv (server-side
 /// events/sec/sub), obs-cli (client-side events/sec/sub), loss (%).
+@ExtendWith(EventFeedLoadExtension.class) // T-0194: the I-7 with-feed run
 class MarketDataThroughputTopologyBIT extends IncrementalTopologyBSystemTest {
 
     private static final Logger log =
