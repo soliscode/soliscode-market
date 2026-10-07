@@ -23,6 +23,7 @@ import com.soliscode.market.api.OrderContext;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
@@ -47,6 +48,7 @@ class CancelReplyConformanceTest {
     private OrderContextStore orderContextStore;
     private ArtioFixTranslator translator;
     private ArtioExecutionReportBuilder builder;
+    private MarketStateManager marketState;
     private final List<CancelReject> cancelRejects = new ArrayList<>();
     private long seqNo = 1;
     /// Length of the message last built by [#message].
@@ -70,13 +72,13 @@ class CancelReplyConformanceTest {
                 "SENDER", "TARGET", 0, SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), true));
         sessionRegistry.bindSessionId(1, Objects.requireNonNull(sessionRegistry.get("SENDER", "TARGET")));
         orderContextStore = new OrderContextStore();
-        MarketStateManager msm = new MarketStateManager();
-        msm.open();
+        marketState = new MarketStateManager();
+        marketState.open();
         SessionTradingStateCache tc = new SessionTradingStateCache();
         tc.setState(1, TradingState.CONTINUOUS);
         PreTradeValidator preTradeValidator = new PreTradeValidator(
                 instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
-                msm, tc, sessionRegistry, new KillSwitchRegistry(), membershipService,
+                marketState, tc, sessionRegistry, new KillSwitchRegistry(), membershipService,
                 new RateLimitChecker(MessageWeightTable.allOnes(),
                         new FirmTokenBucketRegistry(), false, null, null, null),
                 Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
@@ -214,6 +216,65 @@ class CancelReplyConformanceTest {
             assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_OTHER);
             assertThat(r.order()).isSameAs(order);
         });
+    }
+
+    @Test
+    void replaceOfASuspendedOrder_isRejectedAsOther_withTheOrder() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        order.markSuspended();
+
+        translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 100, "100"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_OTHER);
+            assertThat(r.order()).isSameAs(order);
+            assertThat(r.reason()).isEqualTo("Cannot replace suspended order");
+        });
+    }
+
+    @Test
+    void replaceIncreasingADoNotIncreaseOrder_isRejectedAsOther() {
+        MutableOrderContext order = seedOrder("ORD-1", 100, ExecInstFlags.DNI);
+
+        translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 150, "100"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_OTHER);
+            assertThat(r.order()).isSameAs(order);
+            assertThat(r.reason()).startsWith("DNI");
+        });
+    }
+
+    @Test
+    void replaceReducingADoNotReduceOrder_isRejectedAsOther() {
+        MutableOrderContext order = seedOrder("ORD-1", 100, ExecInstFlags.DNR);
+
+        translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 50, "100"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_OTHER);
+            assertThat(r.order()).isSameAs(order);
+            assertThat(r.reason()).startsWith("DNR");
+        });
+    }
+
+    @Test
+    void replaceFailingAPreTradeCheck_isRejectedAsOther_withTheOrder() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+
+        // With the market closed, the replacement fails the pre-trade market-state check.
+        marketState.close();
+        translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 100, "101"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_OTHER);
+            assertThat(r.order()).isSameAs(order);
+        });
+        assertThat(order.isPendingReplace()).isFalse();
     }
 
     // ---------------------------------------------------------------- dispatch failure
@@ -396,15 +457,23 @@ class CancelReplyConformanceTest {
     }
 
     private MutableOrderContext seedOrder(final String clOrdId, final long qty) {
-        MutableOrderContext ctx = newOrder(clOrdId, qty);
+        return seedOrder(clOrdId, qty, ExecInstFlags.NONE);
+    }
+
+    private MutableOrderContext seedOrder(final String clOrdId, final long qty, final int execInst) {
+        MutableOrderContext ctx = newOrder(clOrdId, qty, execInst);
         orderContextStore.put(ctx);
         return ctx;
     }
 
     private static MutableOrderContext newOrder(final String clOrdId, final long qty) {
+        return newOrder(clOrdId, qty, ExecInstFlags.NONE);
+    }
+
+    private static MutableOrderContext newOrder(final String clOrdId, final long qty, final int execInst) {
         OrderContext immutable = new OrderContext(
                 ORDER_ID, clOrdId, 1, 1,
-                0, 0, 0, 1_000_000L, qty, 0L, 0L, 1, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+                0, 0, 0, 1_000_000L, qty, 0L, 0L, 1, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, execInst);
         return new MutableOrderContext(immutable, "AAPL", "ACCT1");
     }
 
