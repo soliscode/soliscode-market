@@ -2,7 +2,7 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.transport.codec.sbe.generated"
                    id="1"
-                   version="3"
+                   version="4"
                    semanticVersion="1.1"
                    description="Electronic Market SBE Message Schema"
                    byteOrder="littleEndian">
@@ -88,7 +88,11 @@
     <field name="leavesQuantity"      id="6"  type="int64"  offset="26"/>
     <field name="cumulativeQuantity"  id="7"  type="int64"  offset="34"/>
     <field name="eventSeqNo"          id="8"  type="int64"  offset="42"/>
-    <!-- 2 bytes padding at offset 50-51 -->
+    <!-- T-0219: a refused cancel (2) or cancel/replace (3) and why (RefusalReason), in the two
+         bytes that were padding at offsets 50-51, so the block length is unchanged. 0 = not a
+         refusal. Records older than version 4 read as the null value (255), mapped to 0. -->
+    <field name="refusedCommandType"  id="13" type="uint8"  offset="50" sinceVersion="4"/>
+    <field name="refusalReason"       id="14" type="uint8"  offset="51" sinceVersion="4"/>
     <field name="receiptTimestampNs"     id="9"  type="int64"  offset="52"/>
     <field name="executionTimestampNs"   id="10" type="int64"  offset="60"/>
     <!-- 4 bytes padding at offset 68-71 -->

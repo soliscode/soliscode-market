@@ -1189,6 +1189,8 @@ public final class ClobMatchingEngine implements MatchingEngine {
         private long executionTimestampNs;
         private String clOrdId = "";
         private long fillId;
+        private int refusedCommandType;
+        private int refusalReason;
 
         @Override public int eventType()              { return eventType; }
         @Override public long orderId()               { return orderId; }
@@ -1202,6 +1204,8 @@ public final class ClobMatchingEngine implements MatchingEngine {
         @Override public long executionTimestampNs()  { return executionTimestampNs; }
         @Override public String clOrdId()             { return clOrdId; }
         @Override public long fillId()                { return fillId; }
+        @Override public int refusedCommandType()     { return refusedCommandType; }
+        @Override public int refusalReason()          { return refusalReason; }
 
         MutableMatchingEventImpl eventType(final int v)             { this.eventType = v; return this; }
         MutableMatchingEventImpl orderId(final long v)              { this.orderId = v; return this; }
@@ -1215,12 +1219,20 @@ public final class ClobMatchingEngine implements MatchingEngine {
         MutableMatchingEventImpl executionTimestampNs(final long v) { this.executionTimestampNs = v; return this; }
         MutableMatchingEventImpl clOrdId(final String v)            { this.clOrdId = v != null ? v : ""; return this; }
         MutableMatchingEventImpl fillId(final long v)               { this.fillId = v; return this; }
+        /// T-0219: marks the event as the refusal of a cancel or cancel/replace request.
+        MutableMatchingEventImpl refusal(final int commandType, final int reason) {
+            this.refusedCommandType = commandType;
+            this.refusalReason = reason;
+            return this;
+        }
 
         void reset() {
             eventType = 0; orderId = 0; execType = 0; fillPrice = 0;
             fillQuantity = 0; leavesQuantity = 0; cumulativeQuantity = 0;
             eventSeqNo = 0; receiptTimestampNs = 0; executionTimestampNs = 0;
             clOrdId = ""; fillId = 0;
+            refusedCommandType = 0;
+            refusalReason = 0;
         }
 
         /// Copies every field from `src` into this entry (T-0147 — used by
@@ -1241,6 +1253,8 @@ public final class ClobMatchingEngine implements MatchingEngine {
             executionTimestampNs = src.executionTimestampNs();
             clOrdId              = src.clOrdId();
             fillId               = src.fillId();
+            refusedCommandType   = src.refusedCommandType();
+            refusalReason        = src.refusalReason();
         }
     }
 }

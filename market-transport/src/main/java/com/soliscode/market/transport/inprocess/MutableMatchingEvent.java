@@ -22,6 +22,8 @@ public class MutableMatchingEvent implements MatchingEvent {
     private long executionTimestampNs;
     private String clOrdId = "";
     private long fillId;
+    private int refusedCommandType;
+    private int refusalReason;
 
     /// Creates a new mutable matching event with all fields zeroed.
     public MutableMatchingEvent() {}
@@ -40,6 +42,8 @@ public class MutableMatchingEvent implements MatchingEvent {
     @Override public long executionTimestampNs()  { return executionTimestampNs; }
     @Override public String clOrdId()             { return clOrdId; }
     @Override public long fillId()                { return fillId; }
+    @Override public int refusedCommandType()     { return refusedCommandType; }
+    @Override public int refusalReason()          { return refusalReason; }
 
     // --- Fluent mutators ---
 
@@ -91,6 +95,15 @@ public class MutableMatchingEvent implements MatchingEvent {
     /// @param v the fill ID
     /// @return this instance for chaining
     public MutableMatchingEvent fillId(final long v)               { this.fillId = v;                return this; }
+    /// Marks the event as the refusal of a cancel or cancel/replace request (T-0219).
+    /// @param commandType the refused request's command type wire value (0 for none)
+    /// @param reason the refusal reason wire value (0 for none)
+    /// @return this instance for chaining
+    public MutableMatchingEvent refusal(final int commandType, final int reason) {
+        this.refusedCommandType = commandType;
+        this.refusalReason = reason;
+        return this;
+    }
 
     /// Resets all fields to zero / empty for object reuse.
     public void reset() {
@@ -106,6 +119,8 @@ public class MutableMatchingEvent implements MatchingEvent {
         executionTimestampNs = 0;
         clOrdId = "";
         fillId = 0;
+        refusedCommandType = 0;
+        refusalReason = 0;
     }
 
     @Override

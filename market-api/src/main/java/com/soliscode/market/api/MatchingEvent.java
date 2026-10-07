@@ -74,4 +74,33 @@ public interface MatchingEvent {
     default long fillId() {
         return 0;
     }
+
+    /// The type of the request this event refuses (T-0219): [CommandType#CANCEL] or
+    /// [CommandType#CANCEL_REPLACE] wire value, or 0 when the event is not a refusal.
+    ///
+    /// A refusal is reported with `execType` = [ExecType#REJECTED] **and** a non-zero refused
+    /// command type. It means the request was not applied and the order is unchanged: still
+    /// open if it was open. A consumer that treats `REJECTED` as the end of an order must
+    /// check [#isRequestRefusal()] first.
+    ///
+    /// @return the refused request's command type, or 0
+    default int refusedCommandType() {
+        return 0;
+    }
+
+    /// Why the request was refused (T-0219): a [RefusalReason] wire value, or 0 when the event
+    /// is not a refusal.
+    ///
+    /// @return the refusal reason wire value, or 0
+    default int refusalReason() {
+        return 0;
+    }
+
+    /// Returns whether this event reports a refused cancel or cancel/replace request rather
+    /// than something that happened to the order.
+    ///
+    /// @return `true` if [#refusedCommandType()] is set
+    default boolean isRequestRefusal() {
+        return refusedCommandType() != 0;
+    }
 }

@@ -66,6 +66,8 @@ public class TextCodec implements Codec<MatchingCommand, MatchingEvent> {
         buffer.get(bytes);
         String text = new String(bytes, StandardCharsets.UTF_8);
         mutableEvent.reset();
+        int refusedCommandType = 0;
+        int refusalReason = 0;
         for (String pair : text.split("\\|", -1)) {
             int eq = pair.indexOf('=');
             if (eq < 0) {
@@ -83,9 +85,12 @@ public class TextCodec implements Codec<MatchingCommand, MatchingEvent> {
                 case "cumulativeQuantity"   -> mutableEvent.cumulativeQuantity(Long.parseLong(val));
                 case "eventSeqNo"           -> mutableEvent.eventSeqNo(Long.parseLong(val));
                 case "fillId"               -> mutableEvent.fillId(Long.parseLong(val));
+                case "refusedCommandType"   -> refusedCommandType = Integer.parseInt(val);
+                case "refusalReason"        -> refusalReason = Integer.parseInt(val);
                 default -> { /* ignore unknown keys */ }
             }
         }
+        mutableEvent.refusal(refusedCommandType, refusalReason);
         return mutableEvent;
     }
 
@@ -101,6 +106,8 @@ public class TextCodec implements Codec<MatchingCommand, MatchingEvent> {
         sb.append("|cumulativeQuantity=").append(event.cumulativeQuantity());
         sb.append("|eventSeqNo=").append(event.eventSeqNo());
         sb.append("|fillId=").append(event.fillId());
+        sb.append("|refusedCommandType=").append(event.refusedCommandType());
+        sb.append("|refusalReason=").append(event.refusalReason());
         byte[] bytes = sb.toString().getBytes(StandardCharsets.UTF_8);
         buffer.position(offset);
         buffer.put(bytes);
