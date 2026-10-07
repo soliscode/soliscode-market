@@ -30,6 +30,7 @@ import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.matching.CollarKeys;
@@ -79,6 +80,7 @@ import com.soliscode.market.session.SessionRateLimitContextFactory;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.session.TradePairingCoordinator;
+import com.soliscode.market.session.fixoe.OeOutboundSender;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
@@ -394,6 +396,7 @@ public class SessionConfiguration {
     /// @param featureSet enabled-feature holder
     /// @param rejectCodeMapper venue reject-code mapper
     /// @param sessionStore session-store properties (ExecInst policy)
+    /// @param defaultOeFixPlugin the order-entry dialect plugin that decodes inbound orders (F-040)
     /// @return the Artio FIX translator
     @Bean
     public ArtioFixTranslator artioFixTranslator(
@@ -404,7 +407,8 @@ public class SessionConfiguration {
             final PreTradeValidator preTradeValidator,
             final FeatureSetHolder featureSet,
             final RejectCodeMapper rejectCodeMapper,
-            final SessionStoreProperties sessionStore) {
+            final SessionStoreProperties sessionStore,
+            final OeFixFormatPlugin defaultOeFixPlugin) {
 
         ArtioFixTranslator.MatchingCommandFactory commandFactory =
                 new ArtioFixTranslator.MatchingCommandFactory() {
@@ -490,7 +494,7 @@ public class SessionConfiguration {
         return new ArtioFixTranslator(
                 instrumentService, membershipService, sessionRegistry,
                 orderContextStore, preTradeValidator, commandFactory, featureSet,
-                policy, rejectCodeMapper);
+                policy, rejectCodeMapper, defaultOeFixPlugin);
     }
 
     /// T-0129 slice 4b — Artio execution-report builder. Mirrors the
@@ -539,6 +543,7 @@ public class SessionConfiguration {
     /// @param massCancelTimeoutExecutor scheduler for mass-cancel timeout fallback
     /// @param participantIdAllocator participant-id allocator (null in Topology A)
     /// @param orderIdAllocator order-id allocator (null in Topology A)
+    /// @param oeOutboundSender order-entry dialect sender (F-040)
     /// @return the Artio market acceptor
     @Bean
     @Primary
@@ -560,7 +565,8 @@ public class SessionConfiguration {
             final SessionStoreProperties sessionStore,
             final ScheduledExecutorService massCancelTimeoutExecutor,
             final @Autowired(required = false) ParticipantIdAllocator participantIdAllocator,
-            final @Autowired(required = false) OrderIdAllocator orderIdAllocator) {
+            final @Autowired(required = false) OrderIdAllocator orderIdAllocator,
+            final OeOutboundSender oeOutboundSender) {
         // Topology A: single shared transport. Per-session map kept as empty
         // placeholder; ArtioMarketAcceptor's dispatchMatching ignores it
         // and routes through sessionDispatcher directly (slice-4b cleanup
@@ -604,7 +610,8 @@ public class SessionConfiguration {
                 massCancelSemantics,
                 massCancelTimeoutSeconds,
                 massCancelTimeoutExecutor,
-                participantIdAllocator);
+                participantIdAllocator,
+                oeOutboundSender);
     }
 
     /// T-0041 — single daemon scheduler that fires the `CONFIRMED`
@@ -753,6 +760,7 @@ public class SessionConfiguration {
     /// @param exposureReleaseHandler exposure release handler
     /// @param positionFillHandler position fill handler
     /// @param sessionTradingStateCache trading-state cache
+    /// @param oeOutboundSender order-entry dialect sender (F-040)
     /// @return the Artio outbound event poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public ArtioOutboundEventPoller artioOutboundEventPoller(
@@ -764,7 +772,8 @@ public class SessionConfiguration {
             final @Autowired(required = false) TradePairingCoordinator tradePairingCoordinator,
             final ExposureReleaseHandler exposureReleaseHandler,
             final PositionFillHandler positionFillHandler,
-            final SessionTradingStateCache sessionTradingStateCache) {
+            final SessionTradingStateCache sessionTradingStateCache,
+            final OeOutboundSender oeOutboundSender) {
         return new ArtioOutboundEventPoller(
                 matchingTransport,
                 orderContextStore,
@@ -777,7 +786,8 @@ public class SessionConfiguration {
                 sessionTradingStateCache,
                 acceptor,
                 // T-0148 / ADR-020: restart-stable routing fallback.
-                acceptor::sessionForParticipant);
+                acceptor::sessionForParticipant,
+                oeOutboundSender);
     }
 
     /// Creates the test reset service for integration test isolation.

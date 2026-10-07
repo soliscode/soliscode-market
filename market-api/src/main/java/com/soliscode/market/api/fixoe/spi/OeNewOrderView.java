@@ -1,41 +1,75 @@
 package com.soliscode.market.api.fixoe.spi;
 
-/// Read-only, dialect-agnostic view of a decoded `NewOrderSingle (35=D)` (F-040 /
-/// ADR-036). The plugin populates a reusable instance during
-/// [OeFixFormatPlugin#decodeApplicationMessage] — mapping its dialect's tag set +
-/// wire values to these domain fields — and hands it to
-/// [OeRequestSink#onNewOrder]; the platform reads it (within the callback) to
-/// build the `MatchingCommand`, run pre-trade checks, and dispatch.
+/// Read-only, dialect-agnostic view of a decoded `NewOrderSingle (35=D)` (F-040 / ADR-036).
+/// The plugin fills a reusable instance during [OeFixFormatPlugin#decodeApplicationMessage],
+/// mapping its dialect's tags and wire values to the fields here, and hands it to
+/// [OeRequestSink#onNewOrder]. The platform reads it inside the callback to validate the order,
+/// build the `MatchingCommand`, run the pre-trade checks and dispatch.
 ///
-/// Domain encodings match `OrderContext`: `side` 0=Buy/1=Sell; `orderType` /
-/// `timeInForce` are the domain `OrderType` / `TimeInForce` wire values; prices
-/// are fixed-point scaled ×10,000; `pegType` is the `PegType` wire byte. Optional
-/// fields use `has*()` guards where `0` is ambiguous.
+/// **Encodings.** Enumerated fields carry the **canonical order-entry codes** of [OeCodes], not a
+/// dialect's wire values: the plugin owns the wire-value mapping (Rule DEC-2), the platform owns
+/// validation (Rule OEP-5). A wire value the plugin cannot map is passed through unchanged, so
+/// the platform rejects it with its usual reject text. Every optional field has a `has*()`
+/// presence flag, because the platform's validation distinguishes "absent" from a zero value.
+/// Prices are fixed-point x10,000.
+///
+/// The view is valid only during the sink callback: the plugin reuses the instance.
 public interface OeNewOrderView {
 
-    /// Returns `ClOrdID (11)`.
+    /// Returns `ClOrdID (11)` (empty if absent).
     ///
-    /// @return `ClOrdID (11)`
+    /// @return `ClOrdID (11)` (empty if absent)
     CharSequence clOrdId();
 
-    /// Returns `Symbol (55)` (the platform resolves it to an instrumentId).
+    /// Returns whether a `Symbol (55)` was present.
     ///
-    /// @return `Symbol (55)` (the platform resolves it to an instrumentId)
+    /// @return whether a `Symbol (55)` was present
+    boolean hasSymbol();
+
+    /// Returns `Symbol (55)` (empty if absent); the platform resolves it to an instrument.
+    ///
+    /// @return `Symbol (55)` (empty if absent); the platform resolves it to an instrument
     CharSequence symbol();
 
-    /// Returns domain side: 0=Buy, 1=Sell.
+    /// Returns the canonical side code ([OeCodes] `SIDE_*`); 0 if absent, and an unrecognised wire value is
+    /// passed through so the platform rejects it.
     ///
-    /// @return domain side: 0=Buy, 1=Sell
+    /// @return the canonical side code ([OeCodes] `SIDE_*`); 0 if absent, and an unrecognised wire value is
+    ///         passed through so the platform rejects it
     int side();
 
-    /// Returns domain `OrderType` wire value (0=Limit … 9=LOC).
+    /// Returns whether an `OrdType (40)` was present.
     ///
-    /// @return domain `OrderType` wire value (0=Limit … 9=LOC)
+    /// @return whether an `OrdType (40)` was present
+    boolean hasOrderType();
+
+    /// Returns the canonical order-type code ([OeCodes] `ORD_TYPE_*`); an unrecognised wire value is passed
+    /// through so the platform rejects it.
+    ///
+    /// @return the canonical order-type code ([OeCodes] `ORD_TYPE_*`); an unrecognised wire value is passed
+    ///         through so the platform rejects it
     int orderType();
 
-    /// Returns domain `TimeInForce` wire value (0=DAY … 6=GTD).
+    /// Returns whether a `HandlInst (21)` was present.
     ///
-    /// @return domain `TimeInForce` wire value (0=DAY … 6=GTD)
+    /// @return whether a `HandlInst (21)` was present
+    boolean hasHandlInst();
+
+    /// Returns the canonical handling-instruction code ([OeCodes#HANDL_INST_AUTOMATED_PRIVATE] is the only
+    /// accepted value); 0 if absent.
+    ///
+    /// @return the canonical handling-instruction code ([OeCodes#HANDL_INST_AUTOMATED_PRIVATE] is the only
+    ///         accepted value); 0 if absent
+    int handlInst();
+
+    /// Returns whether a `TimeInForce (59)` was present (the platform applies the default when it is not).
+    ///
+    /// @return whether a `TimeInForce (59)` was present (the platform applies the default when it is not)
+    boolean hasTimeInForce();
+
+    /// Returns the canonical time-in-force code ([OeCodes] `TIF_*`); 0 if absent.
+    ///
+    /// @return the canonical time-in-force code ([OeCodes] `TIF_*`); 0 if absent
     int timeInForce();
 
     /// Returns whether a `Price (44)` was present.
@@ -43,9 +77,9 @@ public interface OeNewOrderView {
     /// @return whether a `Price (44)` was present
     boolean hasPrice();
 
-    /// Returns limit price, fixed-point ×10,000 (0 if absent).
+    /// Returns the limit price, fixed-point x10,000 (0 if absent).
     ///
-    /// @return limit price, fixed-point ×10,000 (0 if absent)
+    /// @return the limit price, fixed-point x10,000 (0 if absent)
     long price();
 
     /// Returns whether a `StopPx (99)` was present.
@@ -53,24 +87,24 @@ public interface OeNewOrderView {
     /// @return whether a `StopPx (99)` was present
     boolean hasStopPx();
 
-    /// Returns stop trigger price, fixed-point ×10,000 (0 if absent).
+    /// Returns the stop trigger price, fixed-point x10,000 (0 if absent).
     ///
-    /// @return stop trigger price, fixed-point ×10,000 (0 if absent)
+    /// @return the stop trigger price, fixed-point x10,000 (0 if absent)
     long stopPx();
 
-    /// Returns `OrderQty (38)` in shares.
+    /// Returns `OrderQty (38)` in whole units (0 if absent).
     ///
-    /// @return `OrderQty (38)` in shares
+    /// @return `OrderQty (38)` in whole units (0 if absent)
     long orderQty();
 
-    /// Returns whether a `MaxFloor (111)` (iceberg display) was present.
+    /// Returns whether a `MaxFloor (111)` (iceberg display quantity) was present.
     ///
-    /// @return whether a `MaxFloor (111)` (iceberg display) was present
+    /// @return whether a `MaxFloor (111)` (iceberg display quantity) was present
     boolean hasDisplayQty();
 
-    /// Returns iceberg display clip size (0 if not iceberg).
+    /// Returns the iceberg display quantity (0 if absent).
     ///
-    /// @return iceberg display clip size (0 if not iceberg)
+    /// @return the iceberg display quantity (0 if absent)
     long displayQty();
 
     /// Returns whether a `MinQty (110)` was present.
@@ -78,9 +112,9 @@ public interface OeNewOrderView {
     /// @return whether a `MinQty (110)` was present
     boolean hasMinQty();
 
-    /// Returns minimum fill quantity (0 if absent).
+    /// Returns the minimum fill quantity (0 if absent).
     ///
-    /// @return minimum fill quantity (0 if absent)
+    /// @return the minimum fill quantity (0 if absent)
     long minQty();
 
     /// Returns whether an `Account (1)` was present.
@@ -93,28 +127,55 @@ public interface OeNewOrderView {
     /// @return `Account (1)` (empty if absent)
     CharSequence account();
 
-    /// Returns `ExecInst (18)` flags bitmask (domain `ExecInstFlags`).
+    /// Returns whether an `ExecInst (18)` was present.
     ///
-    /// @return `ExecInst (18)` flags bitmask (domain `ExecInstFlags`)
-    int execInstFlags();
+    /// @return whether an `ExecInst (18)` was present
+    boolean hasExecInst();
 
-    /// Returns `PegType` wire byte (0=NONE … 5=LAST_PEG).
+    /// Returns the execution instructions in canonical form: the space-separated FIX `ExecInst (18)` flag
+    /// characters (empty if absent). The platform parses and validates them.
     ///
-    /// @return `PegType` wire byte (0=NONE … 5=LAST_PEG)
-    byte pegType();
+    /// @return the execution instructions in canonical form: the space-separated FIX `ExecInst (18)` flag
+    ///         characters (empty if absent). The platform parses and validates them
+    CharSequence execInst();
 
-    /// Returns signed peg tick offset (0 if absent).
+    /// Returns whether a `PegPriceType (1094)` was present.
     ///
-    /// @return signed peg tick offset (0 if absent)
+    /// @return whether a `PegPriceType (1094)` was present
+    boolean hasPegPriceType();
+
+    /// Returns the canonical peg-price-type code ([OeCodes] `PEG_*`); 0 if absent.
+    ///
+    /// @return the canonical peg-price-type code ([OeCodes] `PEG_*`); 0 if absent
+    int pegPriceType();
+
+    /// Returns whether a `PegOffsetValue (211)` was present.
+    ///
+    /// @return whether a `PegOffsetValue (211)` was present
+    boolean hasPegOffset();
+
+    /// Returns the signed peg offset in ticks (0 if absent).
+    ///
+    /// @return the signed peg offset in ticks (0 if absent)
     int pegOffset();
 
-    /// Returns peg price cap, fixed-point ×10,000 (0 if absent).
+    /// Returns whether a `PegLimitPrice (1096)` was present.
     ///
-    /// @return peg price cap, fixed-point ×10,000 (0 if absent)
+    /// @return whether a `PegLimitPrice (1096)` was present
+    boolean hasPegLimitPrice();
+
+    /// Returns the peg price limit, fixed-point x10,000 (0 if absent).
+    ///
+    /// @return the peg price limit, fixed-point x10,000 (0 if absent)
     long pegLimitPrice();
 
-    /// Returns raw FIX `ExpireDate (432)` for GTD (empty if absent).
+    /// Returns whether an `ExpireDate (432)` was present.
     ///
-    /// @return raw FIX `ExpireDate (432)` for GTD (empty if absent)
+    /// @return whether an `ExpireDate (432)` was present
+    boolean hasExpireDate();
+
+    /// Returns `ExpireDate (432)` as `YYYYMMDD` (empty if absent).
+    ///
+    /// @return `ExpireDate (432)` as `YYYYMMDD` (empty if absent)
     CharSequence expireDate();
 }

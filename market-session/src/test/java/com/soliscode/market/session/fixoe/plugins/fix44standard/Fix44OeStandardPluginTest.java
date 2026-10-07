@@ -1,0 +1,314 @@
+package com.soliscode.market.session.fixoe.plugins.fix44standard;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.ServiceLoader;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
+import com.soliscode.market.api.fixoe.spi.OeCancelView;
+import com.soliscode.market.api.fixoe.spi.OeCodes;
+import com.soliscode.market.api.fixoe.spi.OeExecType;
+import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
+import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
+import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
+import com.soliscode.market.api.fixoe.spi.OeRequestSink;
+import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
+import com.soliscode.market.session.fixoe.MutableOeExecReportView;
+import com.soliscode.market.session.fixoe.MutableOeRejectView;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// The in-tree `fix.4.4.oe.standard` dialect: identity, discovery, inbound decode into the
+/// dialect-agnostic views, and the outbound body contract. Byte-level equality with the
+/// pre-plugin wire output is `Fix44OeWireParityTest`'s job.
+@Tag("unit")
+class Fix44OeStandardPluginTest {
+
+    private final Fix44OeStandardPlugin plugin = new Fix44OeStandardPlugin();
+    private final Capture sink = new Capture();
+
+    @Test
+    void manifest_identifiesTheFix44Dialect() {
+        assertThat(plugin.manifest().formatId()).isEqualTo("fix.4.4.oe.standard");
+        assertThat(plugin.manifest().beginString()).isEqualTo("FIX.4.4");
+        assertThat(plugin.manifest().applVerId()).isEmpty();
+        assertThat(plugin.manifest().schemaVersion()).isEqualTo(1);
+    }
+
+    @Test
+    void capabilities_listTheOrderEntryMessages() {
+        assertThat(plugin.capabilities().inboundMsgTypes()).containsExactlyInAnyOrder("D", "F", "G", "q");
+        assertThat(plugin.capabilities().outboundMsgTypes()).containsExactlyInAnyOrder("8", "9", "j");
+    }
+
+    @Test
+    void serviceLoader_discoversThePlugin() {
+        List<String> formatIds = new ArrayList<>();
+        for (OeFixFormatPlugin discovered : ServiceLoader.load(OeFixFormatPlugin.class)) {
+            formatIds.add(discovered.manifest().formatId());
+        }
+        assertThat(formatIds).contains(Fix44OeStandardPlugin.FORMAT_ID);
+    }
+
+    @Test
+    void dictionarySource_isTheSessionDictionary() throws Exception {
+        try (var stream = plugin.dictionarySource()) {
+            String head = new String(stream.readNBytes(400), StandardCharsets.UTF_8);
+            assertThat(head).contains("<fix");
+        }
+    }
+
+    @Test
+    void newOrder_decodesEveryMappedField() {
+        assertThat(decode('D', "35=D|11=ORD-1|55=AAPL|54=2|40=2|21=1|59=6|44=100.5|99=99.25|38=250|111=50|110=10|"
+                + "1=ACC1|18=G 6|1094=5|211=-2|1096=101.125|432=20260331|60=20260101-00:00:00.000|")).isTrue();
+        OeNewOrderView v = sink.newOrder();
+        assertThat(v.clOrdId().toString()).isEqualTo("ORD-1");
+        assertThat(v.hasSymbol()).isTrue();
+        assertThat(v.symbol().toString()).isEqualTo("AAPL");
+        assertThat(v.side()).isEqualTo(OeCodes.SIDE_SELL);
+        assertThat(v.hasOrderType()).isTrue();
+        assertThat(v.orderType()).isEqualTo(OeCodes.ORD_TYPE_LIMIT);
+        assertThat(v.hasHandlInst()).isTrue();
+        assertThat(v.handlInst()).isEqualTo(OeCodes.HANDL_INST_AUTOMATED_PRIVATE);
+        assertThat(v.hasTimeInForce()).isTrue();
+        assertThat(v.timeInForce()).isEqualTo(OeCodes.TIF_GTD);
+        assertThat(v.hasPrice()).isTrue();
+        assertThat(v.price()).isEqualTo(1_005_000L);
+        assertThat(v.hasStopPx()).isTrue();
+        assertThat(v.stopPx()).isEqualTo(992_500L);
+        assertThat(v.orderQty()).isEqualTo(250L);
+        assertThat(v.hasDisplayQty()).isTrue();
+        assertThat(v.displayQty()).isEqualTo(50L);
+        assertThat(v.hasMinQty()).isTrue();
+        assertThat(v.minQty()).isEqualTo(10L);
+        assertThat(v.hasAccount()).isTrue();
+        assertThat(v.account().toString()).isEqualTo("ACC1");
+        assertThat(v.hasExecInst()).isTrue();
+        assertThat(v.execInst().toString()).isEqualTo("G 6");
+        assertThat(v.hasPegPriceType()).isTrue();
+        assertThat(v.pegPriceType()).isEqualTo(OeCodes.PEG_PRIMARY);
+        assertThat(v.hasPegOffset()).isTrue();
+        assertThat(v.pegOffset()).isEqualTo(-2);
+        assertThat(v.hasPegLimitPrice()).isTrue();
+        assertThat(v.pegLimitPrice()).isEqualTo(1_011_250L);
+        assertThat(v.hasExpireDate()).isTrue();
+        assertThat(v.expireDate().toString()).isEqualTo("20260331");
+    }
+
+    @Test
+    void newOrder_reportsAbsentOptionalFieldsAsAbsent() {
+        assertThat(decode('D', "35=D|11=ORD-2|54=1|40=1|38=100|")).isTrue();
+        OeNewOrderView v = sink.newOrder();
+        assertThat(v.hasSymbol()).isFalse();
+        assertThat(v.hasHandlInst()).isFalse();
+        assertThat(v.hasTimeInForce()).isFalse();
+        assertThat(v.hasPrice()).isFalse();
+        assertThat(v.hasStopPx()).isFalse();
+        assertThat(v.hasDisplayQty()).isFalse();
+        assertThat(v.hasMinQty()).isFalse();
+        assertThat(v.hasAccount()).isFalse();
+        assertThat(v.hasExecInst()).isFalse();
+        assertThat(v.hasPegPriceType()).isFalse();
+        assertThat(v.hasPegOffset()).isFalse();
+        assertThat(v.hasPegLimitPrice()).isFalse();
+        assertThat(v.hasExpireDate()).isFalse();
+        assertThat(v.orderType()).isEqualTo(OeCodes.ORD_TYPE_MARKET);
+    }
+
+    @Test
+    void newOrder_passesLetterOrderTypesAndUnknownValuesThrough() {
+        decode('D', "35=D|11=A|55=AAPL|54=1|40=M|59=2|38=1|");
+        assertThat(sink.newOrder().orderType()).isEqualTo(OeCodes.ORD_TYPE_MARKET_ON_OPEN);
+        decode('D', "35=D|11=B|55=AAPL|54=1|40=C|59=5|38=1|");
+        assertThat(sink.newOrder().orderType()).isEqualTo(OeCodes.ORD_TYPE_MARKET_ON_CLOSE);
+        decode('D', "35=D|11=C|55=AAPL|54=1|40=P|38=1|");
+        assertThat(sink.newOrder().orderType()).isEqualTo(OeCodes.ORD_TYPE_PEGGED);
+        // An unmapped side or order type reaches the platform unchanged, to be rejected there.
+        decode('D', "35=D|11=D|55=AAPL|54=9|40=Z|38=1|");
+        assertThat(sink.newOrder().side()).isEqualTo(9);
+        assertThat(sink.newOrder().orderType()).isEqualTo('Z');
+    }
+
+    @Test
+    void decode_doesNotLeakFieldsFromThePreviousMessage() {
+        decode('D', "35=D|11=ORD-1|55=AAPL|54=2|40=2|59=1|44=100|38=10|1=ACC1|18=G|");
+        decode('D', "35=D|11=ORD-2|55=MSFT|54=1|40=1|38=5|");
+        OeNewOrderView v = sink.newOrder();
+        assertThat(v.clOrdId().toString()).isEqualTo("ORD-2");
+        assertThat(v.hasPrice()).isFalse();
+        assertThat(v.price()).isZero();
+        assertThat(v.hasAccount()).isFalse();
+        assertThat(v.account().length()).isZero();
+        assertThat(v.hasExecInst()).isFalse();
+        assertThat(v.hasTimeInForce()).isFalse();
+    }
+
+    @Test
+    void cancelReplace_decodesTheOrderFieldsAndTheOriginalId() {
+        assertThat(decode('G', "35=G|11=ORD-2|41=ORD-1|55=AAPL|54=1|38=80|44=99.75|")).isTrue();
+        OeCancelReplaceView v = sink.cancelReplace();
+        assertThat(v.clOrdId().toString()).isEqualTo("ORD-2");
+        assertThat(v.origClOrdId().toString()).isEqualTo("ORD-1");
+        assertThat(v.symbol().toString()).isEqualTo("AAPL");
+        assertThat(v.orderQty()).isEqualTo(80L);
+        assertThat(v.price()).isEqualTo(997_500L);
+        assertThat(v.hasOrderType()).isFalse();
+        assertThat(v.hasTimeInForce()).isFalse();
+    }
+
+    @Test
+    void cancel_decodesIdsAndSymbol() {
+        assertThat(decode('F', "35=F|11=CXL-1|41=ORD-1|55=AAPL|54=1|")).isTrue();
+        OeCancelView v = sink.cancel();
+        assertThat(v.clOrdId().toString()).isEqualTo("CXL-1");
+        assertThat(v.origClOrdId().toString()).isEqualTo("ORD-1");
+        assertThat(v.symbol().toString()).isEqualTo("AAPL");
+    }
+
+    @Test
+    void massCancel_decodesTypeAndOptionalSymbol() {
+        assertThat(decode('q', "35=q|11=MC-1|530=1|55=AAPL|")).isTrue();
+        OeMassCancelView bySymbol = sink.massCancel();
+        assertThat(bySymbol.clOrdId().toString()).isEqualTo("MC-1");
+        assertThat(bySymbol.massCancelRequestType()).isEqualTo('1');
+        assertThat(bySymbol.hasSymbol()).isTrue();
+        assertThat(bySymbol.symbol().toString()).isEqualTo("AAPL");
+
+        assertThat(decode('q', "35=q|11=MC-2|530=7|")).isTrue();
+        assertThat(sink.massCancel().massCancelRequestType()).isEqualTo('7');
+        assertThat(sink.massCancel().hasSymbol()).isFalse();
+    }
+
+    @Test
+    void decode_readsTheMessageAtAnOffsetInTheArray() {
+        byte[] message = fix("35=F|11=CXL-9|41=ORD-9|55=AAPL|");
+        byte[] padded = new byte[message.length + 20];
+        System.arraycopy(message, 0, padded, 13, message.length);
+        assertThat(plugin.decodeApplicationMessage('F', padded, 13, message.length, sink)).isTrue();
+        assertThat(sink.cancel().origClOrdId().toString()).isEqualTo("ORD-9");
+    }
+
+    @Test
+    void decode_returnsFalseForAMessageTypeTheDialectDoesNotHandle() {
+        byte[] message = fix("35=R|131=QR-1|");
+        assertThat(plugin.decodeApplicationMessage('R', message, 0, message.length, sink)).isFalse();
+        assertThat(sink.calls).isZero();
+    }
+
+    @Test
+    void encodedBodies_startWithTheirMessageType() {
+        byte[] out = new byte[2048];
+
+        MutableOeExecReportView report = new MutableOeExecReportView();
+        report.orderId(42L);
+        report.execId("7");
+        report.execType(OeExecType.NEW);
+        report.ordStatus(OeOrdStatus.NEW);
+        report.clOrdId("ORD-1");
+        report.symbol("AAPL");
+        report.side(OeCodes.SIDE_BUY);
+        int n = plugin.encodeExecutionReportBody(report, out, 5);
+        assertThat(text(out, 5, n)).startsWith("35=8|37=42|11=ORD-1|17=7|150=0|39=0|55=AAPL|54=1|").endsWith("|");
+
+        MutableOeCancelRejectView cancelReject = new MutableOeCancelRejectView();
+        cancelReject.set("NONE", "CXL-1", "ORD-1", OeOrdStatus.REJECTED, false, 1, "Unknown order");
+        n = plugin.encodeOrderCancelRejectBody(cancelReject, out, 0);
+        assertThat(text(out, 0, n)).isEqualTo("35=9|37=NONE|11=CXL-1|41=ORD-1|39=8|434=2|102=1|58=Unknown order|");
+
+        MutableOeRejectView reject = new MutableOeRejectView();
+        reject.set("D", 3, "Unsupported");
+        n = plugin.encodeBusinessRejectBody(reject, out, 0);
+        assertThat(text(out, 0, n)).isEqualTo("35=j|372=D|380=3|58=Unsupported|");
+    }
+
+    @Test
+    void encode_returnsMinusOneWhenTheBufferIsTooSmall() {
+        MutableOeExecReportView report = new MutableOeExecReportView();
+        report.execId("7");
+        byte[] tooSmall = new byte[64];
+        assertThat(plugin.encodeExecutionReportBody(report, tooSmall, 0)).isEqualTo(-1);
+
+        MutableOeCancelRejectView cancelReject = new MutableOeCancelRejectView();
+        cancelReject.set("NONE", "A", "B", OeOrdStatus.REJECTED, true, 99, null);
+        assertThat(plugin.encodeOrderCancelRejectBody(cancelReject, tooSmall, 0)).isEqualTo(-1);
+
+        MutableOeRejectView reject = new MutableOeRejectView();
+        reject.set("D", 3, "x");
+        assertThat(plugin.encodeBusinessRejectBody(reject, tooSmall, 0)).isEqualTo(-1);
+        assertThat(plugin.encodeBusinessRejectBody(reject, new byte[2048], 2000)).isEqualTo(-1);
+    }
+
+    private boolean decode(final char msgType, final String pipeDelimitedBody) {
+        byte[] message = fix(pipeDelimitedBody);
+        return plugin.decodeApplicationMessage(msgType, message, 0, message.length, sink);
+    }
+
+    /// A whole FIX message around the given body, with `|` for the field separator.
+    private static byte[] fix(final String pipeDelimitedBody) {
+        String body = pipeDelimitedBody.replace('|', '\u0001');
+        String message = "8=FIX.4.4\u00019=" + body.length() + "\u0001" + body + "10=000\u0001";
+        return message.getBytes(StandardCharsets.US_ASCII);
+    }
+
+    private static String text(final byte[] bytes, final int offset, final int length) {
+        assertThat(length).isPositive();
+        return new String(bytes, offset, length, StandardCharsets.US_ASCII).replace('\u0001', '|');
+    }
+
+    /// Records the view the plugin hands over.
+    private static final class Capture implements OeRequestSink {
+        private @Nullable OeNewOrderView newOrder;
+        private @Nullable OeCancelView cancel;
+        private @Nullable OeCancelReplaceView cancelReplace;
+        private @Nullable OeMassCancelView massCancel;
+        private int calls;
+
+        @Override
+        public void onNewOrder(final OeNewOrderView view) {
+            newOrder = view;
+            calls++;
+        }
+
+        @Override
+        public void onCancel(final OeCancelView view) {
+            cancel = view;
+            calls++;
+        }
+
+        @Override
+        public void onCancelReplace(final OeCancelReplaceView view) {
+            cancelReplace = view;
+            calls++;
+        }
+
+        @Override
+        public void onMassCancel(final OeMassCancelView view) {
+            massCancel = view;
+            calls++;
+        }
+
+        OeNewOrderView newOrder() {
+            assertThat(newOrder).isNotNull();
+            return java.util.Objects.requireNonNull(newOrder);
+        }
+
+        OeCancelView cancel() {
+            return java.util.Objects.requireNonNull(cancel);
+        }
+
+        OeCancelReplaceView cancelReplace() {
+            return java.util.Objects.requireNonNull(cancelReplace);
+        }
+
+        OeMassCancelView massCancel() {
+            return java.util.Objects.requireNonNull(massCancel);
+        }
+    }
+}

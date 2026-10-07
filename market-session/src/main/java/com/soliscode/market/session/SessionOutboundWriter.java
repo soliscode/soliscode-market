@@ -185,4 +185,50 @@ public final class SessionOutboundWriter {
             lock.unlock();
         }
     }
+
+    /// A message that is framed once its sequence number is known (see [#sendNextInSequence]).
+    public interface SequencedFrame {
+
+        /// Frames the message with the given sequence number.
+        ///
+        /// @param seqNum the sequence number to encode in the frame
+        void frame(int seqNum);
+
+        /// Returns the buffer holding the framed message.
+        ///
+        /// @return the buffer holding the framed message (valid after [#frame])
+        DirectBuffer buffer();
+
+        /// Returns the frame's offset in [#buffer()].
+        ///
+        /// @return the frame's offset in [#buffer()]
+        int offset();
+
+        /// Returns the frame's length in bytes.
+        ///
+        /// @return the frame's length in bytes
+        int length();
+    }
+
+    /// Serialized send of a message framed outside Artio's generated encoders (F-040: a dialect
+    /// plugin's body in the platform's frame). Reading the next sequence number, framing and
+    /// sending happen under the publication's send lock, so no other send on the session can
+    /// take the same number in between.
+    ///
+    /// @param session the Artio session
+    /// @param frame the message, framed by this call with the next sequence number
+    /// @param messageType Artio packed message type
+    /// @return the Aeron position; negative on backpressure/failure (the number is then unused)
+    public static long sendNextInSequence(final Session session, final SequencedFrame frame,
+            final long messageType) {
+        ReentrantLock lock = lockFor(publicationLock(session));
+        lock.lock();
+        try {
+            final int seqNum = session.lastSentMsgSeqNum() + 1;
+            frame.frame(seqNum);
+            return session.trySend(frame.buffer(), frame.offset(), frame.length(), seqNum, messageType);
+        } finally {
+            lock.unlock();
+        }
+    }
 }

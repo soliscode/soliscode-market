@@ -22,5 +22,7 @@ public enum OeExecType {
     /// A previously reported trade was corrected.
     TRADE_CORRECT,
     /// Order suspended (held pending a gate).
-    SUSPENDED
+    SUSPENDED,
+    /// An order-status report (answer to a status request; no state change).
+    ORDER_STATUS
 }

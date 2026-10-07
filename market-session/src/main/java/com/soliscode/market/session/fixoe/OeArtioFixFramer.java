@@ -122,17 +122,26 @@ public final class OeArtioFixFramer {
         buffer.putBytes(pos, pluginBody, bodyOffset, msgTypePrefixLen);
         pos += msgTypePrefixLen;
 
-        // 34=<seqNum><SOH>
-        buffer.putBytes(pos, SEQ_NUM_PREFIX);
-        pos += SEQ_NUM_PREFIX.length;
-        pos += ascii.putIntAscii(pos, seqNum);
-        buffer.putByte(pos++, SOH);
-
+        // Header field order is Artio's (35, 49, 56, 34, 52), so a framed message equals what
+        // the generated session header produced before the plugin (Rule MIG-2).
         // 49=<senderCompId><SOH>
         buffer.putBytes(pos, SENDER_COMP_PREFIX);
         pos += SENDER_COMP_PREFIX.length;
         buffer.putBytes(pos, senderCompIdAscii, senderCompIdOffset, senderCompIdLength);
         pos += senderCompIdLength;
+        buffer.putByte(pos++, SOH);
+
+        // 56=<targetCompId><SOH>
+        buffer.putBytes(pos, TARGET_COMP_PREFIX);
+        pos += TARGET_COMP_PREFIX.length;
+        buffer.putBytes(pos, targetCompIdAscii, targetCompIdOffset, targetCompIdLength);
+        pos += targetCompIdLength;
+        buffer.putByte(pos++, SOH);
+
+        // 34=<seqNum><SOH>
+        buffer.putBytes(pos, SEQ_NUM_PREFIX);
+        pos += SEQ_NUM_PREFIX.length;
+        pos += ascii.putIntAscii(pos, seqNum);
         buffer.putByte(pos++, SOH);
 
         // 52=<sendingTime><SOH>
@@ -141,13 +150,6 @@ public final class OeArtioFixFramer {
         final int timestampLen = timestampEncoder.encode(sendingTimeEpochMillis);
         buffer.putBytes(pos, timestampEncoder.buffer(), 0, timestampLen);
         pos += timestampLen;
-        buffer.putByte(pos++, SOH);
-
-        // 56=<targetCompId><SOH>
-        buffer.putBytes(pos, TARGET_COMP_PREFIX);
-        pos += TARGET_COMP_PREFIX.length;
-        buffer.putBytes(pos, targetCompIdAscii, targetCompIdOffset, targetCompIdLength);
-        pos += targetCompIdLength;
         buffer.putByte(pos++, SOH);
 
         // 1128=<applVerId><SOH> for FIXT dialects; suppressed for FIX 4.4.

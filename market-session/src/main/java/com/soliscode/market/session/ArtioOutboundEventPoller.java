@@ -15,17 +15,18 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PollIdle;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
+import com.soliscode.market.session.fixoe.MutableOeExecReportView;
+import com.soliscode.market.session.fixoe.OeOutboundSender;
 
 import uk.co.real_logic.artio.session.Session;
 
 /// Artio replacement for the former QFJ `SessionResponsePoller`. T-0129 slice 4c2b.
 ///
 /// Background daemon thread that drains [MatchingEvent] responses from the
-/// shared outbound transport, builds [ExecutionReportEncoder] via
-/// [ArtioExecutionReportBuilder], and dispatches each ER through the
-/// originating Artio [Session] resolved via
-/// [ArtioMarketAcceptor#idToSessionMap].
+/// shared outbound transport, fills an execution-report view via
+/// [ArtioExecutionReportBuilder], and sends each ER — encoded by the order-entry
+/// dialect plugin (F-040) through [OeOutboundSender] — on the originating Artio
+/// [Session] resolved via [ArtioMarketAcceptor#idToSessionMap].
 ///
 /// **Why a sibling.** The former QFJ-side `SessionResponsePoller` looked up
 /// per-session `SessionHandler` instances in an `activeSessions` map and
@@ -74,6 +75,11 @@ public final class ArtioOutboundEventPoller implements Runnable {
     /// layer restart carry the pre-restart id).
     private final Function<String, @Nullable Session> sessionByParticipant;
 
+    /// F-040: encodes (through the order-entry dialect plugin), frames and sends each report.
+    private final OeOutboundSender oeSender;
+    /// Reusable report view; owned by the poll thread.
+    private final MutableOeExecReportView reportView = new MutableOeExecReportView();
+
     private volatile boolean running = true;
     private volatile boolean paused;
     private @Nullable Thread thread;
@@ -94,6 +100,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
     ///                                    CONFIRMED mass-cancel registry
     /// @param sessionByParticipantArg     restart-stable fallback resolver:
     ///                                    participant CompID → live [Session]
+    /// @param oeSenderArg                 order-entry dialect sender (F-040)
     public ArtioOutboundEventPoller(
             final Transport<MatchingCommand, MatchingEvent> sharedTransportArg,
             final OrderContextStore orderContextStoreArg,
@@ -105,7 +112,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
             final @Nullable PositionFillHandler positionFillHandlerArg,
             final @Nullable SessionTradingStateCache sessionTradingStateCacheArg,
             final ArtioMarketAcceptor massCancelConfirmationSinkArg,
-            final Function<String, @Nullable Session> sessionByParticipantArg) {
+            final Function<String, @Nullable Session> sessionByParticipantArg,
+            final OeOutboundSender oeSenderArg) {
+        this.oeSender = oeSenderArg;
         this.sharedTransport = sharedTransportArg;
         this.orderContextStore = orderContextStoreArg;
         this.execReportBuilder = execReportBuilderArg;
@@ -237,10 +246,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
         }
 
         if (session != null) {
-            ExecutionReportEncoder enc = execReportBuilder.build(event, ctx, 0);
-            if (enc != null) {
-                // T-0152: all sends serialize through SessionOutboundWriter.
-                long pos = SessionOutboundWriter.send(session, enc);
+            if (execReportBuilder.fill(event, ctx, 0, reportView)) {
+                // T-0152: all sends serialize through SessionOutboundWriter (inside the sender).
+                long pos = oeSender.sendExecutionReport(session, reportView);
                 if (pos < 0L) {
                     LOG.warn("Artio backpressure on outbound ER rc={} session={}",
                             pos, session.compositeKey());

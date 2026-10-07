@@ -9,7 +9,9 @@ package com.soliscode.market.api.fixoe.spi;
 /// applying its own price scale.
 ///
 /// Prices are fixed-point ×10,000 in the domain; the plugin applies its dialect
-/// scale on encode. Optional fields use `has*()` guards.
+/// scale on encode. Optional fields use `has*()` guards. A **reject** report for an order the
+/// venue never accepted carries only what the request supplied: [#hasOrderDetails()] is
+/// `false` and the client order id and symbol are present only if the request had them.
 public interface OeExecReportView {
 
     /// Returns server order id (`OrderID (37)` source).
@@ -31,6 +33,11 @@ public interface OeExecReportView {
     ///
     /// @return domain order status
     OeOrdStatus ordStatus();
+
+    /// Returns whether a `ClOrdID (11)` applies (always, except a reject of a request that had none).
+    ///
+    /// @return whether a `ClOrdID (11)` applies (always, except a reject of a request that had none)
+    boolean hasClOrdId();
 
     /// Returns `ClOrdID (11)`.
     ///
@@ -57,14 +64,20 @@ public interface OeExecReportView {
     /// @return referenced fill id for bust/correct (0 if absent)
     long execRefId();
 
+    /// Returns whether a `Symbol (55)` applies (always, except a reject of a request that had none).
+    ///
+    /// @return whether a `Symbol (55)` applies (always, except a reject of a request that had none)
+    boolean hasSymbol();
+
     /// Returns `Symbol (55)`.
     ///
     /// @return `Symbol (55)`
     CharSequence symbol();
 
-    /// Returns domain side: 0=Buy, 1=Sell.
+    /// Returns the canonical side code ([OeCodes] `SIDE_*`).
     ///
-    /// @return domain side: 0=Buy, 1=Sell
+    /// @return the canonical side code ([OeCodes] `SIDE_*`); on a reject it echoes the
+    ///         request's side
     int side();
 
     /// Returns domain `OrderType` wire value.
@@ -186,4 +199,40 @@ public interface OeExecReportView {
     ///
     /// @return `Text (58)` (empty if absent)
     CharSequence text();
+
+    /// Returns whether the order's shape applies: order type, quantity, time in force, handling instruction
+    /// and transaction time. `false` on a reject of an order the venue never accepted.
+    ///
+    /// @return whether the order's shape applies: order type, quantity, time in force, handling instruction
+    ///         and transaction time. `false` on a reject of an order the venue never accepted
+    boolean hasOrderDetails();
+
+    /// Returns the transaction time, epoch milliseconds UTC (`TransactTime (60)`); meaningful when
+    /// [#hasOrderDetails()].
+    ///
+    /// @return the transaction time, epoch milliseconds UTC (`TransactTime (60)`); meaningful when
+    ///         [#hasOrderDetails()]
+    long transactTimeMillis();
+
+    /// Returns whether an `OrdRejReason (103)` applies (reject reports).
+    ///
+    /// @return whether an `OrdRejReason (103)` applies (reject reports)
+    boolean hasOrdRejReason();
+
+    /// Returns `OrdRejReason (103)` (0 if absent).
+    ///
+    /// @return `OrdRejReason (103)` (0 if absent)
+    int ordRejReason();
+
+    /// Returns whether a `MassStatusReqID (584)` applies (order-status reports answering a mass status
+    /// request).
+    ///
+    /// @return whether a `MassStatusReqID (584)` applies (order-status reports answering a mass status
+    ///         request)
+    boolean hasMassStatusReqId();
+
+    /// Returns `MassStatusReqID (584)` (empty if absent).
+    ///
+    /// @return `MassStatusReqID (584)` (empty if absent)
+    CharSequence massStatusReqId();
 }

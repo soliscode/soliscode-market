@@ -12,6 +12,8 @@ import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.session.fixoe.OeOutboundSender;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -31,7 +33,8 @@ class ArtioOutboundEventPollerPhaseChangeTest {
                 (Transport<MatchingCommand, MatchingEvent>) mock(Transport.class),
                 mock(OrderContextStore.class), mock(ArtioExecutionReportBuilder.class), new HashMap<>(),
                 mock(PendingCancelAllRegistry.class), null, null, null, cache,
-                mock(ArtioMarketAcceptor.class), participant -> null);
+                mock(ArtioMarketAcceptor.class), participant -> null,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         assertThat(cache.hasPhaseChangeFeed()).isTrue();
 
         poller.route(phaseChange(7, TradingState.HALTED, 0L));

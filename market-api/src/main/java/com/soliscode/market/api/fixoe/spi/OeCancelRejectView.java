@@ -39,4 +39,19 @@ public interface OeCancelRejectView {
     ///
     /// @return `Text (58)` describing the reject (empty if absent)
     CharSequence text();
+
+    /// Returns whether the request carried a `ClOrdID (11)`.
+    ///
+    /// @return whether the request carried a `ClOrdID (11)`
+    boolean hasClOrdId();
+
+    /// Returns whether the request carried an `OrigClOrdID (41)`.
+    ///
+    /// @return whether the request carried an `OrigClOrdID (41)`
+    boolean hasOrigClOrdId();
+
+    /// Returns whether a `Text (58)` applies.
+    ///
+    /// @return whether a `Text (58)` applies
+    boolean hasText();
 }

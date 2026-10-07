@@ -29,4 +29,9 @@ public interface OeRejectView {
     ///
     /// @return `Text (58)` (empty if absent)
     CharSequence text();
+
+    /// Returns whether a `Text (58)` applies.
+    ///
+    /// @return whether a `Text (58)` applies
+    boolean hasText();
 }

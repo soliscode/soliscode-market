@@ -62,10 +62,14 @@ public final class OeFixPluginRegistry {
             return;
         }
         validateUniqueness();
+        // Validate every plugin before starting any, so an invalid one never leaves others running.
         for (final OeFixFormatPlugin plugin : rawPlugins) {
             final OePluginManifest manifest = plugin.manifest();
             validateManifest(manifest);
             validateDictionaryWellFormed(plugin, manifest.formatId());
+        }
+        for (final OeFixFormatPlugin plugin : rawPlugins) {
+            final OePluginManifest manifest = plugin.manifest();
 
             final SafeOePluginProxy proxy = new SafeOePluginProxy(plugin);
             final Map<String, String> config =
@@ -73,6 +77,8 @@ public final class OeFixPluginRegistry {
             try {
                 proxy.start(new StartupContextImpl(manifest.formatId(), config));
             } catch (final Exception e) {
+                // Rule DEP-3: boot fails; plugins already started are stopped, best effort.
+                stop();
                 throw new IllegalStateException(
                         "oe-fix plugin '" + manifest.formatId() + "' threw on start(): "
                                 + e.getClass().getName() + ": " + e.getMessage(), e);
@@ -148,16 +154,20 @@ public final class OeFixPluginRegistry {
         return Set.copyOf(byFormatId.keySet());
     }
 
+    /// Rejects two plugins with the same format id. Rule OEP-3 makes `(formatId, schemaVersion)`
+    /// the identity, but a session binds to a dialect by format id alone, so a second schema
+    /// version of a loaded format would silently replace the first: both cases fail boot.
     private void validateUniqueness() {
-        final Map<String, String> seen = new HashMap<>();
+        final Map<String, OeFixFormatPlugin> seen = new HashMap<>();
         for (final OeFixFormatPlugin plugin : rawPlugins) {
             final OePluginManifest m = plugin.manifest();
-            final String key = m.formatId() + "#" + m.schemaVersion();
-            final String prior = seen.put(key, plugin.getClass().getName());
+            final OeFixFormatPlugin prior = seen.put(m.formatId(), plugin);
             if (prior != null) {
                 throw new IllegalStateException(
-                        "Duplicate OE FIX plugin identity (formatId, schemaVersion)=" + key
-                                + " declared by both " + prior + " and " + plugin.getClass().getName());
+                        "Duplicate OE FIX plugin formatId '" + m.formatId() + "' declared by both "
+                                + prior.getClass().getName() + " (schemaVersion "
+                                + prior.manifest().schemaVersion() + ") and " + plugin.getClass().getName()
+                                + " (schemaVersion " + m.schemaVersion() + ")");
             }
         }
     }

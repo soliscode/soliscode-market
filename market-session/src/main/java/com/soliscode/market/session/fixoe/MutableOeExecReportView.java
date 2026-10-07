@@ -4,24 +4,31 @@ import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 
-/// Reusable, mutable [OeExecReportView] the platform populates from a matching
-/// event + `OrderContext` and hands to the plugin's
-/// [com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin#encodeExecutionReportBody]
-/// (F-040 / ADR-036). Single-threaded use on the outbound path; [#reset()] clears
-/// it between reports so no per-report allocation is required.
+/// Reusable, mutable [OeExecReportView] the platform fills from a matching event and the order's
+/// context (or from a rejected request) and hands to the bound dialect plugin to encode (F-040 /
+/// ADR-036, Rule ENC-3: no allocation per report).
+///
+/// Call [#reset()], then the setters for the fields that apply; a setter for an optional field
+/// also sets its presence flag.
+///
+/// Thread safety: not thread-safe; one instance per sending thread.
 public final class MutableOeExecReportView implements OeExecReportView {
 
     private long orderId;
     private CharSequence execId = "";
     private OeExecType execType = OeExecType.NEW;
     private OeOrdStatus ordStatus = OeOrdStatus.NEW;
+    private boolean hasClOrdId;
     private CharSequence clOrdId = "";
     private boolean hasOrigClOrdId;
     private CharSequence origClOrdId = "";
     private boolean hasExecRefId;
     private long execRefId;
+    private boolean hasSymbol;
     private CharSequence symbol = "";
     private int side;
+    private boolean hasOrderDetails;
+    private long transactTimeMillis;
     private int orderType;
     private long orderQty;
     private boolean hasPrice;
@@ -46,20 +53,32 @@ public final class MutableOeExecReportView implements OeExecReportView {
     private long pegLimitPrice;
     private boolean hasText;
     private CharSequence text = "";
+    private boolean hasOrdRejReason;
+    private int ordRejReason;
+    private boolean hasMassStatusReqId;
+    private CharSequence massStatusReqId = "";
 
-    /// Clears every field back to its default so the instance can be reused.
+    /// Creates an empty view.
+    public MutableOeExecReportView() {
+    }
+
+    /// Clears every field to its absent or zero value.
     public void reset() {
         orderId = 0L;
         execId = "";
         execType = OeExecType.NEW;
         ordStatus = OeOrdStatus.NEW;
+        hasClOrdId = false;
         clOrdId = "";
         hasOrigClOrdId = false;
         origClOrdId = "";
         hasExecRefId = false;
         execRefId = 0L;
+        hasSymbol = false;
         symbol = "";
         side = 0;
+        hasOrderDetails = false;
+        transactTimeMillis = 0L;
         orderType = 0;
         orderQty = 0L;
         hasPrice = false;
@@ -84,209 +103,418 @@ public final class MutableOeExecReportView implements OeExecReportView {
         pegLimitPrice = 0L;
         hasText = false;
         text = "";
+        hasOrdRejReason = false;
+        ordRejReason = 0;
+        hasMassStatusReqId = false;
+        massStatusReqId = "";
     }
 
-    // --- setters (platform side) ---
-
     /// Sets the server order id.
-    /// @param value the server order id
-    public void orderId(final long value) { this.orderId = value; }
+    ///
+    /// @param orderIdArg the value
+    public void orderId(final long orderIdArg) {
+        this.orderId = orderIdArg;
+    }
 
-    /// Sets the `ExecID`.
-    /// @param value the `ExecID`
-    public void execId(final CharSequence value) { this.execId = value; }
+    /// Sets the execution id.
+    ///
+    /// @param execIdArg the value
+    public void execId(final CharSequence execIdArg) {
+        this.execId = execIdArg;
+    }
 
-    /// Sets the domain exec type.
-    /// @param value the domain exec type
-    public void execType(final OeExecType value) { this.execType = value; }
+    /// Sets the execution type.
+    ///
+    /// @param execTypeArg the value
+    public void execType(final OeExecType execTypeArg) {
+        this.execType = execTypeArg;
+    }
 
-    /// Sets the domain order status.
-    /// @param value the domain order status
-    public void ordStatus(final OeOrdStatus value) { this.ordStatus = value; }
+    /// Sets the order status.
+    ///
+    /// @param ordStatusArg the value
+    public void ordStatus(final OeOrdStatus ordStatusArg) {
+        this.ordStatus = ordStatusArg;
+    }
 
-    /// Sets the `ClOrdID`.
-    /// @param value the `ClOrdID`
-    public void clOrdId(final CharSequence value) { this.clOrdId = value; }
+    /// Sets the client order id (and marks it present).
+    ///
+    /// @param clOrdIdArg the value
+    public void clOrdId(final CharSequence clOrdIdArg) {
+        this.clOrdId = clOrdIdArg;
+        this.hasClOrdId = true;
+    }
 
-    /// Sets the `OrigClOrdID` (sets the presence flag).
-    /// @param value the `OrigClOrdID` (sets the presence flag)
-    public void origClOrdId(final CharSequence value) {
-        this.origClOrdId = value;
+    /// Sets the original client order id (and marks it present).
+    ///
+    /// @param origClOrdIdArg the value
+    public void origClOrdId(final CharSequence origClOrdIdArg) {
+        this.origClOrdId = origClOrdIdArg;
         this.hasOrigClOrdId = true;
     }
 
-    /// Sets the referenced fill id for bust/correct (sets the presence flag).
-    /// @param value the referenced fill id for bust/correct (sets the presence flag)
-    public void execRefId(final long value) {
-        this.execRefId = value;
+    /// Sets the referenced fill id (and marks it present).
+    ///
+    /// @param execRefIdArg the value
+    public void execRefId(final long execRefIdArg) {
+        this.execRefId = execRefIdArg;
         this.hasExecRefId = true;
     }
 
-    /// Sets the `Symbol`.
-    /// @param value the `Symbol`
-    public void symbol(final CharSequence value) { this.symbol = value; }
+    /// Sets the symbol (and marks it present).
+    ///
+    /// @param symbolArg the value
+    public void symbol(final CharSequence symbolArg) {
+        this.symbol = symbolArg;
+        this.hasSymbol = true;
+    }
 
-    /// Sets domain side (0=Buy, 1=Sell).
-    /// @param value domain side (0=Buy, 1=Sell)
-    public void side(final int value) { this.side = value; }
+    /// Sets the canonical side code.
+    ///
+    /// @param sideArg the value
+    public void side(final int sideArg) {
+        this.side = sideArg;
+    }
 
-    /// Sets domain order-type wire value.
-    /// @param value domain order-type wire value
-    public void orderType(final int value) { this.orderType = value; }
+    /// Sets the order's shape and marks the order details present.
+    ///
+    /// @param orderTypeArg the domain order type
+    /// @param orderQtyArg the order quantity
+    /// @param timeInForceArg the time-in-force code
+    /// @param transactTimeMillisArg the transaction time, epoch milliseconds
+    public void orderDetails(final int orderTypeArg, final long orderQtyArg, final int timeInForceArg,
+                             final long transactTimeMillisArg) {
+        this.hasOrderDetails = true;
+        this.orderType = orderTypeArg;
+        this.orderQty = orderQtyArg;
+        this.timeInForce = timeInForceArg;
+        this.transactTimeMillis = transactTimeMillisArg;
+    }
 
-    /// Sets the order quantity.
-    /// @param value the order quantity
-    public void orderQty(final long value) { this.orderQty = value; }
-
-    /// Sets the limit price (sets the presence flag).
-    /// @param value the limit price (sets the presence flag)
-    public void price(final long value) {
-        this.price = value;
+    /// Sets the limit price (and marks it present).
+    ///
+    /// @param priceArg the value
+    public void price(final long priceArg) {
+        this.price = priceArg;
         this.hasPrice = true;
     }
 
-    /// Sets domain time-in-force wire value.
-    /// @param value domain time-in-force wire value
-    public void timeInForce(final int value) { this.timeInForce = value; }
-
-    /// Sets the stop price (sets the presence flag).
-    /// @param value the stop price (sets the presence flag)
-    public void stopPx(final long value) {
-        this.stopPx = value;
+    /// Sets the stop price (and marks it present).
+    ///
+    /// @param stopPxArg the value
+    public void stopPx(final long stopPxArg) {
+        this.stopPx = stopPxArg;
         this.hasStopPx = true;
     }
 
-    /// Sets the raw FIX `ExpireDate`.
-    /// @param value the raw FIX `ExpireDate`
-    public void expireDate(final CharSequence value) { this.expireDate = value; }
-
-    /// Sets the cumulative filled quantity.
-    /// @param value the cumulative filled quantity
-    public void cumQty(final long value) { this.cumQty = value; }
-
-    /// Sets the remaining open quantity.
-    /// @param value the remaining open quantity
-    public void leavesQty(final long value) { this.leavesQty = value; }
-
-    /// Sets the average fill price.
-    /// @param value the average fill price
-    public void avgPx(final long value) { this.avgPx = value; }
-
-    /// Marks a fill on this report.
+    /// Sets the expiry date.
     ///
-    /// @param lastPxValue  the last fill price
-    /// @param lastQtyValue the last fill quantity
-    public void fill(final long lastPxValue, final long lastQtyValue) {
-        this.lastPx = lastPxValue;
-        this.lastQty = lastQtyValue;
-        this.hasFill = true;
+    /// @param expireDateArg the value
+    public void expireDate(final CharSequence expireDateArg) {
+        this.expireDate = expireDateArg;
     }
 
-    /// Sets the fill id for `TradeReportID` (sets the presence flag).
-    /// @param value the fill id for `TradeReportID` (sets the presence flag)
-    public void tradeReportId(final long value) {
-        this.tradeReportId = value;
+    /// Sets the cumulative filled quantity.
+    ///
+    /// @param cumQtyArg the value
+    public void cumQty(final long cumQtyArg) {
+        this.cumQty = cumQtyArg;
+    }
+
+    /// Sets the remaining quantity.
+    ///
+    /// @param leavesQtyArg the value
+    public void leavesQty(final long leavesQtyArg) {
+        this.leavesQty = leavesQtyArg;
+    }
+
+    /// Sets the average fill price.
+    ///
+    /// @param avgPxArg the value
+    public void avgPx(final long avgPxArg) {
+        this.avgPx = avgPxArg;
+    }
+
+    /// Sets the last fill and marks it present.
+    ///
+    /// @param lastPxArg the fill price
+    /// @param lastQtyArg the fill quantity
+    public void fill(final long lastPxArg, final long lastQtyArg) {
+        this.hasFill = true;
+        this.lastPx = lastPxArg;
+        this.lastQty = lastQtyArg;
+    }
+
+    /// Sets the trade report id (and marks it present).
+    ///
+    /// @param tradeReportIdArg the value
+    public void tradeReportId(final long tradeReportIdArg) {
+        this.tradeReportId = tradeReportIdArg;
         this.hasTradeReportId = true;
     }
 
-    /// Sets the `Account` (sets the presence flag).
-    /// @param value the `Account` (sets the presence flag)
-    public void account(final CharSequence value) {
-        this.account = value;
+    /// Sets the account (and marks it present).
+    ///
+    /// @param accountArg the value
+    public void account(final CharSequence accountArg) {
+        this.account = accountArg;
         this.hasAccount = true;
     }
 
-    /// Sets the `ExecInst` flags bitmask.
-    /// @param value the `ExecInst` flags bitmask
-    public void execInstFlags(final int value) { this.execInstFlags = value; }
-
-    /// Sets the peg state.
+    /// Sets the execution-instruction flags.
     ///
-    /// @param pegTypeValue   the `PegType` wire byte
-    /// @param pegOffsetValue the signed peg tick offset
-    /// @param pegLimitValue  the peg price cap
-    public void peg(final byte pegTypeValue, final int pegOffsetValue, final long pegLimitValue) {
-        this.pegType = pegTypeValue;
-        this.pegOffset = pegOffsetValue;
-        this.pegLimitPrice = pegLimitValue;
+    /// @param execInstFlagsArg the value
+    public void execInstFlags(final int execInstFlagsArg) {
+        this.execInstFlags = execInstFlagsArg;
     }
 
-    /// Sets the `Text` (sets the presence flag).
-    /// @param value the `Text` (sets the presence flag)
-    public void text(final CharSequence value) {
-        this.text = value;
+    /// Sets the peg parameters.
+    ///
+    /// @param pegTypeArg the peg type wire byte
+    /// @param pegOffsetArg the peg offset in ticks
+    /// @param pegLimitPriceArg the peg price limit
+    public void peg(final byte pegTypeArg, final int pegOffsetArg, final long pegLimitPriceArg) {
+        this.pegType = pegTypeArg;
+        this.pegOffset = pegOffsetArg;
+        this.pegLimitPrice = pegLimitPriceArg;
+    }
+
+    /// Sets the text (and marks it present).
+    ///
+    /// @param textArg the value
+    public void text(final CharSequence textArg) {
+        this.text = textArg;
         this.hasText = true;
     }
 
-    // --- OeExecReportView ---
+    /// Sets the order reject reason (and marks it present).
+    ///
+    /// @param ordRejReasonArg the value
+    public void ordRejReason(final int ordRejReasonArg) {
+        this.ordRejReason = ordRejReasonArg;
+        this.hasOrdRejReason = true;
+    }
 
-    @Override public long orderId() { return orderId; }
+    /// Sets the mass status request id (and marks it present).
+    ///
+    /// @param massStatusReqIdArg the value
+    public void massStatusReqId(final CharSequence massStatusReqIdArg) {
+        this.massStatusReqId = massStatusReqIdArg;
+        this.hasMassStatusReqId = true;
+    }
 
-    @Override public CharSequence execId() { return execId; }
+    @Override
+    public long orderId() {
+        return orderId;
+    }
 
-    @Override public OeExecType execType() { return execType; }
+    @Override
+    public CharSequence execId() {
+        return execId;
+    }
 
-    @Override public OeOrdStatus ordStatus() { return ordStatus; }
+    @Override
+    public OeExecType execType() {
+        return execType;
+    }
 
-    @Override public CharSequence clOrdId() { return clOrdId; }
+    @Override
+    public OeOrdStatus ordStatus() {
+        return ordStatus;
+    }
 
-    @Override public boolean hasOrigClOrdId() { return hasOrigClOrdId; }
+    @Override
+    public boolean hasClOrdId() {
+        return hasClOrdId;
+    }
 
-    @Override public CharSequence origClOrdId() { return origClOrdId; }
+    @Override
+    public CharSequence clOrdId() {
+        return clOrdId;
+    }
 
-    @Override public boolean hasExecRefId() { return hasExecRefId; }
+    @Override
+    public boolean hasOrigClOrdId() {
+        return hasOrigClOrdId;
+    }
 
-    @Override public long execRefId() { return execRefId; }
+    @Override
+    public CharSequence origClOrdId() {
+        return origClOrdId;
+    }
 
-    @Override public CharSequence symbol() { return symbol; }
+    @Override
+    public boolean hasExecRefId() {
+        return hasExecRefId;
+    }
 
-    @Override public int side() { return side; }
+    @Override
+    public long execRefId() {
+        return execRefId;
+    }
 
-    @Override public int orderType() { return orderType; }
+    @Override
+    public boolean hasSymbol() {
+        return hasSymbol;
+    }
 
-    @Override public long orderQty() { return orderQty; }
+    @Override
+    public CharSequence symbol() {
+        return symbol;
+    }
 
-    @Override public boolean hasPrice() { return hasPrice; }
+    @Override
+    public int side() {
+        return side;
+    }
 
-    @Override public long price() { return price; }
+    @Override
+    public boolean hasOrderDetails() {
+        return hasOrderDetails;
+    }
 
-    @Override public int timeInForce() { return timeInForce; }
+    @Override
+    public long transactTimeMillis() {
+        return transactTimeMillis;
+    }
 
-    @Override public boolean hasStopPx() { return hasStopPx; }
+    @Override
+    public int orderType() {
+        return orderType;
+    }
 
-    @Override public long stopPx() { return stopPx; }
+    @Override
+    public long orderQty() {
+        return orderQty;
+    }
 
-    @Override public CharSequence expireDate() { return expireDate; }
+    @Override
+    public boolean hasPrice() {
+        return hasPrice;
+    }
 
-    @Override public long cumQty() { return cumQty; }
+    @Override
+    public long price() {
+        return price;
+    }
 
-    @Override public long leavesQty() { return leavesQty; }
+    @Override
+    public int timeInForce() {
+        return timeInForce;
+    }
 
-    @Override public long avgPx() { return avgPx; }
+    @Override
+    public boolean hasStopPx() {
+        return hasStopPx;
+    }
 
-    @Override public boolean hasFill() { return hasFill; }
+    @Override
+    public long stopPx() {
+        return stopPx;
+    }
 
-    @Override public long lastPx() { return lastPx; }
+    @Override
+    public CharSequence expireDate() {
+        return expireDate;
+    }
 
-    @Override public long lastQty() { return lastQty; }
+    @Override
+    public long cumQty() {
+        return cumQty;
+    }
 
-    @Override public boolean hasTradeReportId() { return hasTradeReportId; }
+    @Override
+    public long leavesQty() {
+        return leavesQty;
+    }
 
-    @Override public long tradeReportId() { return tradeReportId; }
+    @Override
+    public long avgPx() {
+        return avgPx;
+    }
 
-    @Override public boolean hasAccount() { return hasAccount; }
+    @Override
+    public boolean hasFill() {
+        return hasFill;
+    }
 
-    @Override public CharSequence account() { return account; }
+    @Override
+    public long lastPx() {
+        return lastPx;
+    }
 
-    @Override public int execInstFlags() { return execInstFlags; }
+    @Override
+    public long lastQty() {
+        return lastQty;
+    }
 
-    @Override public byte pegType() { return pegType; }
+    @Override
+    public boolean hasTradeReportId() {
+        return hasTradeReportId;
+    }
 
-    @Override public int pegOffset() { return pegOffset; }
+    @Override
+    public long tradeReportId() {
+        return tradeReportId;
+    }
 
-    @Override public long pegLimitPrice() { return pegLimitPrice; }
+    @Override
+    public boolean hasAccount() {
+        return hasAccount;
+    }
 
-    @Override public boolean hasText() { return hasText; }
+    @Override
+    public CharSequence account() {
+        return account;
+    }
 
-    @Override public CharSequence text() { return text; }
+    @Override
+    public int execInstFlags() {
+        return execInstFlags;
+    }
+
+    @Override
+    public byte pegType() {
+        return pegType;
+    }
+
+    @Override
+    public int pegOffset() {
+        return pegOffset;
+    }
+
+    @Override
+    public long pegLimitPrice() {
+        return pegLimitPrice;
+    }
+
+    @Override
+    public boolean hasText() {
+        return hasText;
+    }
+
+    @Override
+    public CharSequence text() {
+        return text;
+    }
+
+    @Override
+    public boolean hasOrdRejReason() {
+        return hasOrdRejReason;
+    }
+
+    @Override
+    public int ordRejReason() {
+        return ordRejReason;
+    }
+
+    @Override
+    public boolean hasMassStatusReqId() {
+        return hasMassStatusReqId;
+    }
+
+    @Override
+    public CharSequence massStatusReqId() {
+        return massStatusReqId;
+    }
 }

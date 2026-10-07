@@ -12,6 +12,8 @@ import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.session.fixoe.OeOutboundSender;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.messages.DisconnectReason;
 import uk.co.real_logic.artio.session.CompositeKey;
@@ -68,7 +70,8 @@ class ArtioMarketAcceptorTest {
                 /* topologyA */ true,
                 /* dealerCompIdToId */ Map.of(),
                 MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
-                /* participantIdAllocator */ null);
+                /* participantIdAllocator */ null,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
     }
 
     @Test
@@ -128,7 +131,8 @@ class ArtioMarketAcceptorTest {
                 Map.of(), mock(Transport.class), null,
                 /* topologyA */ false, Map.of(),
                 MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
-                /* participantIdAllocator */ null);
+                /* participantIdAllocator */ null,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
 
         acceptorWithoutTopologyA.onSessionStart(session);
 
@@ -202,7 +206,8 @@ class ArtioMarketAcceptorTest {
                 Map.of(), mock(Transport.class), null,
                 /* topologyA */ false, Map.of(),
                 MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
-                /* participantIdAllocator */ null);
+                /* participantIdAllocator */ null,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
         Session session = mockSession(SENDER, TARGET, 109L);
         blocked.onSessionStart(session);
         assertThat(blocked.loggedInSessionIds()).isEmpty();
