@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.function.LongSupplier;
 
 import org.jspecify.annotations.Nullable;
 
@@ -12,7 +13,11 @@ import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.features.ExecInstFlags;
+import com.soliscode.market.api.fixoe.spi.OeCodes;
+import com.soliscode.market.api.fixoe.spi.OeExecType;
+import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
+import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 
 /// Artio sibling of the QFJ {@code ExecutionReportBuilder} — builds
 /// `ExecutionReport (35=8)` messages without depending on QuickFIX/J.
@@ -101,6 +106,9 @@ public final class ArtioExecutionReportBuilder {
     // Per-session rate-limit context — set by the session handler at Logon.
     private @Nullable SessionRateLimitContext sessionRateLimitCtx;
 
+    // Source of TransactTime (60); replaceable so the wire-parity test can hold it fixed.
+    private LongSupplier clock = System::currentTimeMillis;
+
     /// Creates a builder wired to the given session-layer components.
     ///
     /// @param execIdGeneratorArg     generator for assigning ExecID values
@@ -122,6 +130,13 @@ public final class ArtioExecutionReportBuilder {
     /// handler at Logon.
     ///
     /// @param ctx the rate-limit context, or `null` to clear
+    /// Replaces the clock behind `TransactTime (60)`. Test-only.
+    ///
+    /// @param clockArg epoch-millisecond clock
+    void setClock(final LongSupplier clockArg) {
+        this.clock = clockArg;
+    }
+
     void setSessionRateLimitCtx(final @Nullable SessionRateLimitContext ctx) {
         this.sessionRateLimitCtx = ctx;
     }
@@ -136,40 +151,11 @@ public final class ArtioExecutionReportBuilder {
     /// @return populated encoder, or `null` for a duplicate event
     @Nullable
     ExecutionReportEncoder build(final MatchingEvent event, final MutableOrderContext ctx, final int shardId) {
-        if (!duplicateEventFilter.accept(event, shardId)) {
+        if (!applyEvent(event, ctx, shardId)) {
             return null;
         }
-
         final int execType = event.execType();
-        final boolean isBustCancel  = execType == EXEC_BUST_CANCEL;
-        final boolean isBustCorrect = execType == EXEC_BUST_CORRECT;
-        final boolean isBustOrCorrect = isBustCancel || isBustCorrect;
-
-        // Update fill tracking (identical to QFJ-side).
-        if (event.fillQuantity() > 0) {
-            if (isBustCancel) {
-                ctx.reverseFill(event.fillQuantity(), event.fillPrice());
-            } else if (!isBustCorrect) {
-                ctx.addFill(event.fillQuantity(), event.fillPrice());
-                Instrument instCfg =
-                        instrumentService.findInstrument(ctx.instrumentId()).orElse(null);
-                if (instCfg != null) {
-                    lastTradePriceCache.updateClob(instCfg.id(), event.fillPrice());
-                }
-                if (sessionRateLimitCtx != null && sessionRateLimitCtx.otrMonitor() != null) {
-                    sessionRateLimitCtx.otrMonitor().recordTrade();
-                }
-            }
-        }
-
-        final boolean isResolution = execType == EXEC_FILL
-                || execType == EXEC_CANCELLED
-                || execType == EXEC_REJECTED
-                || execType == EXEC_REPLACE
-                || execType == EXEC_EXPIRED;
-        if (isResolution) {
-            ctx.setPendingReplace(false);
-        }
+        final boolean isBustOrCorrect = execType == EXEC_BUST_CANCEL || execType == EXEC_BUST_CORRECT;
 
         final long leavesQty = isBustOrCorrect ? ctx.leavesQty() : event.leavesQuantity();
 
@@ -211,6 +197,198 @@ public final class ArtioExecutionReportBuilder {
 
         return encoder;
     }
+
+    /// Applies a matching event's side effects to the order's context, once: the duplicate
+    /// filter, fill tracking, the last-trade price, the order-to-trade monitor and the
+    /// pending-replace flag. Shared by the dialect-plugin path ([#fill]) and the generated-codec
+    /// path ([#build]).
+    ///
+    /// @return `false` if the event is a duplicate and must not be reported
+    private boolean applyEvent(final MatchingEvent event, final MutableOrderContext ctx, final int shardId) {
+        if (!duplicateEventFilter.accept(event, shardId)) {
+            return false;
+        }
+
+        final int execType = event.execType();
+        final boolean isBustCancel  = execType == EXEC_BUST_CANCEL;
+        final boolean isBustCorrect = execType == EXEC_BUST_CORRECT;
+
+        // Update fill tracking (identical to QFJ-side).
+        if (event.fillQuantity() > 0) {
+            if (isBustCancel) {
+                ctx.reverseFill(event.fillQuantity(), event.fillPrice());
+            } else if (!isBustCorrect) {
+                ctx.addFill(event.fillQuantity(), event.fillPrice());
+                Instrument instCfg =
+                        instrumentService.findInstrument(ctx.instrumentId()).orElse(null);
+                if (instCfg != null) {
+                    lastTradePriceCache.updateClob(instCfg.id(), event.fillPrice());
+                }
+                if (sessionRateLimitCtx != null && sessionRateLimitCtx.otrMonitor() != null) {
+                    sessionRateLimitCtx.otrMonitor().recordTrade();
+                }
+            }
+        }
+
+        final boolean isResolution = execType == EXEC_FILL
+                || execType == EXEC_CANCELLED
+                || execType == EXEC_REJECTED
+                || execType == EXEC_REPLACE
+                || execType == EXEC_EXPIRED;
+        if (isResolution) {
+            ctx.setPendingReplace(false);
+        }
+        return true;
+    }
+
+    /// Fills `view` with the `ExecutionReport` for a matching event, for the session's dialect
+    /// plugin to encode (F-040 / ADR-036). Applies the event's side effects exactly as [#build]
+    /// does; a caller uses one or the other for an event, never both.
+    ///
+    /// @param event the matching event
+    /// @param ctx the order's context
+    /// @param shardId the matching shard the event came from
+    /// @param view the reusable view to fill
+    /// @return `false` if the event is a duplicate and nothing must be sent
+    public boolean fill(final MatchingEvent event, final MutableOrderContext ctx, final int shardId,
+                        final MutableOeExecReportView view) {
+        if (!applyEvent(event, ctx, shardId)) {
+            return false;
+        }
+        final int execType = event.execType();
+        final boolean isBustOrCorrect = execType == EXEC_BUST_CANCEL || execType == EXEC_BUST_CORRECT;
+        final long leavesQty = isBustOrCorrect ? ctx.leavesQty() : event.leavesQuantity();
+
+        view.reset();
+        view.orderId(ctx.orderId());
+        view.execId(execIdGenerator.next());
+        view.execType(oeExecType(mapExecType(execType)));
+        view.ordStatus(oeOrdStatus(deriveOrdStatus(execType, leavesQty, ctx.cumQty())));
+        view.clOrdId(ctx.clOrdId());
+        if (execType == EXEC_REPLACE && ctx.prevClOrdId() != null) {
+            view.origClOrdId(ctx.prevClOrdId());
+        }
+        if (isBustOrCorrect) {
+            view.execRefId(event.fillId());
+        }
+        fillInstrumentAndOrderShape(view, ctx, leavesQty);
+        if (event.fillQuantity() > 0) {
+            view.fill(event.fillPrice(), event.fillQuantity());
+            view.avgPx(computeAvgPxFixed(ctx));
+            if (event.fillId() != 0 && !isBustOrCorrect) {
+                view.tradeReportId(event.fillId());
+            }
+        }
+        if (execType == EXEC_CANCELLED && ctx.cancelText() != null) {
+            view.text(ctx.cancelText());
+            ctx.setCancelText(null);
+        }
+        return true;
+    }
+
+    /// Fills `view` with an order-status `ExecutionReport` (the answer to a mass status request).
+    ///
+    /// @param ctx the order's context
+    /// @param massStatusReqId the request's id, echoed on the report
+    /// @param view the reusable view to fill
+    public void fillOrderStatus(final MutableOrderContext ctx, final String massStatusReqId,
+                                final MutableOeExecReportView view) {
+        final long leavesQty = ctx.leavesQty();
+        final long cumQty = ctx.cumQty();
+        view.reset();
+        view.orderId(ctx.orderId());
+        view.execId(execIdGenerator.next());
+        view.execType(OeExecType.ORDER_STATUS);
+        view.ordStatus(ctx.isSuspended()
+                ? OeOrdStatus.SUSPENDED
+                : oeOrdStatus(deriveOrderStatusForStatus(leavesQty, cumQty)));
+        view.clOrdId(ctx.clOrdId());
+        fillInstrumentAndOrderShape(view, ctx, leavesQty);
+        view.avgPx(cumQty > 0 ? computeAvgPxFixed(ctx) : 0);
+        view.massStatusReqId(massStatusReqId);
+    }
+
+    /// Fills `view` with the `ExecutionReport` announcing that an order is suspended.
+    ///
+    /// @param ctx the order's context
+    /// @param view the reusable view to fill
+    public void fillSuspended(final MutableOrderContext ctx, final MutableOeExecReportView view) {
+        fillSuspendedReport(ctx, view, OeExecType.SUSPENDED, OeOrdStatus.SUSPENDED, ctx.leavesQty());
+    }
+
+    /// Fills `view` with the `ExecutionReport` for the cancel of a suspended order (terminal:
+    /// nothing remains).
+    ///
+    /// @param ctx the order's context
+    /// @param view the reusable view to fill
+    public void fillSuspendedCancel(final MutableOrderContext ctx, final MutableOeExecReportView view) {
+        fillSuspendedReport(ctx, view, OeExecType.CANCELLED, OeOrdStatus.CANCELLED, 0L);
+    }
+
+    private void fillSuspendedReport(final MutableOrderContext ctx, final MutableOeExecReportView view,
+                                     final OeExecType execType, final OeOrdStatus ordStatus,
+                                     final long leavesQty) {
+        final long cumQty = ctx.cumQty();
+        view.reset();
+        view.orderId(ctx.orderId());
+        view.execId(execIdGenerator.next());
+        view.execType(execType);
+        view.ordStatus(ordStatus);
+        view.clOrdId(ctx.clOrdId());
+        fillInstrumentAndOrderShape(view, ctx, leavesQty);
+        view.avgPx(cumQty > 0 ? computeAvgPxFixed(ctx) : 0);
+    }
+
+    private void fillInstrumentAndOrderShape(final MutableOeExecReportView view,
+                                             final MutableOrderContext ctx, final long leavesQty) {
+        view.symbol(ctx.symbol());
+        view.side(ctx.side() == 0 ? OeCodes.SIDE_BUY : OeCodes.SIDE_SELL);
+        view.orderDetails(ctx.orderType(), ctx.quantity(), ctx.timeInForce(), clock.getAsLong());
+        if (ctx.price() > 0) {
+            view.price(ctx.price());
+        }
+        if (ctx.stopPx() > 0) {
+            view.stopPx(ctx.stopPx());
+        }
+        if (ctx.expireDate() != null) {
+            view.expireDate(ctx.expireDate());
+        }
+        view.cumQty(ctx.cumQty());
+        view.leavesQty(leavesQty);
+        if (ctx.account() != null && !ctx.account().isEmpty()) {
+            view.account(ctx.account());
+        }
+        view.execInstFlags(ctx.execInst());
+        view.peg(ctx.pegType(), ctx.pegOffset(), ctx.pegLimitPrice());
+    }
+
+    private static OeExecType oeExecType(final char fixExecType) {
+        return switch (fixExecType) {
+            case FIX_EXEC_TRADE -> OeExecType.TRADE;
+            case FIX_EXEC_CANCELLED -> OeExecType.CANCELLED;
+            case FIX_EXEC_REJECTED -> OeExecType.REJECTED;
+            case FIX_EXEC_REPLACE -> OeExecType.REPLACED;
+            case FIX_EXEC_EXPIRED -> OeExecType.EXPIRED;
+            case FIX_EXEC_TRADE_CANCEL -> OeExecType.TRADE_CANCEL;
+            case FIX_EXEC_TRADE_CORRECT -> OeExecType.TRADE_CORRECT;
+            case FIX_EXEC_SUSPENDED -> OeExecType.SUSPENDED;
+            default -> OeExecType.NEW;
+        };
+    }
+
+    private static OeOrdStatus oeOrdStatus(final char fixOrdStatus) {
+        return switch (fixOrdStatus) {
+            case FIX_ORDSTATUS_PARTIAL -> OeOrdStatus.PARTIALLY_FILLED;
+            case FIX_ORDSTATUS_FILLED -> OeOrdStatus.FILLED;
+            case FIX_ORDSTATUS_CANCELLED -> OeOrdStatus.CANCELLED;
+            case FIX_ORDSTATUS_REJECTED -> OeOrdStatus.REJECTED;
+            case FIX_ORDSTATUS_REPLACED -> OeOrdStatus.REPLACED;
+            case FIX_ORDSTATUS_EXPIRED -> OeOrdStatus.EXPIRED;
+            case FIX_ORDSTATUS_SUSPENDED -> OeOrdStatus.SUSPENDED;
+            default -> OeOrdStatus.NEW;
+        };
+    }
+
 
     /// Builds an `ExecutionReport ExecType=I (OrderStatus)` snapshot
     /// from a live `MutableOrderContext` — the 35=AF (MassStatusRequest)
@@ -279,7 +457,7 @@ public final class ArtioExecutionReportBuilder {
     /// HandlInst, OrdType, OrderQty, Price, TimeInForce, StopPx,
     /// ExpireDate, TransactTime, CumQty, LeavesQty, Account, ExecInst,
     /// PegOffsetValue.
-    private static void populateInstrumentAndOrderShape(final ExecutionReportEncoder encoder,
+    private void populateInstrumentAndOrderShape(final ExecutionReportEncoder encoder,
                                                         final MutableOrderContext ctx,
                                                         final long leavesQty) {
         encoder.instrument().symbol(ctx.symbol());
@@ -408,8 +586,8 @@ public final class ArtioExecutionReportBuilder {
     /// Current wall-clock as FIX UTC timestamp ASCII
     /// (`YYYYMMDD-HH:mm:ss.SSS`). Equivalent to the QFJ-side's
     /// `LocalDateTime.now(ZoneOffset.UTC)` formatting.
-    private static String currentUtcTimestamp() {
-        LocalDateTime ldt = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC);
+    private String currentUtcTimestamp() {
+        LocalDateTime ldt = LocalDateTime.ofInstant(Instant.ofEpochMilli(clock.getAsLong()), ZoneOffset.UTC);
         return String.format("%04d%02d%02d-%02d:%02d:%02d.%03d",
                 ldt.getYear(), ldt.getMonthValue(), ldt.getDayOfMonth(),
                 ldt.getHour(), ldt.getMinute(), ldt.getSecond(),

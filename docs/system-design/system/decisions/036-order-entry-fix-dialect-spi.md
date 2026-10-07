@@ -195,3 +195,9 @@ views, reusable encode buffers), preserving the hot-path constraint.
 - F-040 feature folder: `docs/system-design/features/040-pluggable-order-entry-fix-dialects/`.
 - Implementation: T-0180 (SPI + registry + 4.4 strangler), T-0181 (negotiation +
   per-session codec selection), T-0182 (FIX 5.0 SP2 OE), T-0183 (FIX 4.2 OE).
+
+## Amendments
+
+| # | Date | Task | Change |
+|---|------|------|--------|
+| 1 | 2026-10-07 | T-0180 (#180) | **SPI as built, and the FIX 4.4 strangler.** (1) `decodeApplicationMessage` takes a heap `byte[]`, not a `DirectBuffer`, so no Agrona type enters `market-api`; the platform copies an off-heap inbound buffer into a reusable array. (2) The inbound views carry **canonical order-entry codes** (`OeCodes`) and a presence flag per optional field instead of domain enums: the platform's validation depends on raw values and on absence (handling instruction, default time in force, the legacy market-on-open/close order types, sell-short sides, the execution-instruction text quoted in a reject), and it must stay platform-owned (§2, OEP-5). The plugin still owns every wire-value mapping. (3) `OeExecReportView` covers reject and order-status reports (`OrdRejReason`, `MassStatusReqID`, transaction time, the reduced reject shape). (4) Two plugins with the same format id fail boot even with different schema versions, because a session binds by format id alone. (5) The parity gate of §5 is `Fix44OeWireParityTest`, byte for byte with nothing masked; the generated-codec report path is kept as its reference. (6) Still on Artio's generated codecs, outside the SPI: `OrderMassCancelReport (35=r)`, the inbound `OrderMassStatusRequest (35=AF)`, RFQ and drop copy. Details: F-040 `design.md` §3.1 and §7. |

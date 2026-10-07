@@ -139,7 +139,8 @@ class PropertiesBindingTest {
                 DropCopyProperties.class, EodProperties.class,
                 InstrumentsProperties.class, FirmsProperties.class,
                 TradingScheduleProperties.class, QuiescenceProperties.class,
-                InstrumentGroupsProperties.class, FeaturesProperties.class);
+                InstrumentGroupsProperties.class, FeaturesProperties.class,
+                OeFixProperties.class);
 
         List<String> violations = new ArrayList<>();
         Deque<Class<?>> queue = new ArrayDeque<>(roots);

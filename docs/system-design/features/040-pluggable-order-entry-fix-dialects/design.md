@@ -48,8 +48,8 @@ void             stop();
 OeCapabilities   capabilities();      // supported msg types + optional features (CAP-1)
 
 // INBOUND — OTF tag-walk -> dialect-agnostic flyweight via the sink (DEC-1/2)
-boolean decodeApplicationMessage(long msgType, DirectBuffer buf, int offset, int length,
-                                 OeRequestSink sink);
+boolean decodeApplicationMessage(long msgType, byte[] buf, int offset, int length,
+                                 OeRequestSink sink);   // heap array: no Agrona type in market-api
 
 // OUTBOUND — dialect-agnostic event view -> raw body bytes (ENC-1)
 int encodeExecutionReportBody(OeExecReportView view, byte[] out, int offset);
@@ -62,9 +62,12 @@ internals):
 - `OeRequestSink` — receives one of the reusable decoded views below; the
   platform implementation builds the `MatchingCommand`.
 - `OeNewOrderView` / `OeCancelView` / `OeCancelReplaceView` / `OeMassCancelView` —
-  read-only flyweights carrying **domain enums** (`Side`, `OrderType`,
-  `TimeInForce`, `PegType`) + scaled-long prices + identifiers. The plugin sets
-  these from its dialect tags/wire-values; the platform reads them.
+  read-only flyweights. Enumerated fields (side, order type, time in force, peg price
+  type, handling instruction) carry the **canonical order-entry codes** of `OeCodes`,
+  which the plugin maps its dialect's wire values to; every optional field has a
+  `has*()` presence flag; prices are scaled longs. `OeCancelReplaceView` extends
+  `OeNewOrderView` with the original order id. See §3.1 for why these are canonical
+  codes and not domain enums.
 - `OeExecReportView` / `OeCancelRejectView` / `OeRejectView` — read-only views the
   platform fills from a `MatchingEvent` + `OrderContext`; the plugin reads them and
   emits dialect bytes (its own ExecType/OrdStatus chars, tag set, price scale).
@@ -74,6 +77,42 @@ internals):
 The plugin is a pure translator: dialect ⇄ domain. Everything stateful
 (`OrderContextStore`, `PreTradeValidator`, dispatch, session protocol) is platform-owned
 and untouched (DEC-3 / MIG-3).
+
+### 3.1 As built (T-0180)
+
+Three points of the sketch above changed during implementation, each to keep the FIX 4.4
+strangler behaviour-identical:
+
+- **Inbound views carry canonical codes and presence flags, not domain enums.** The
+  platform's validation needs more than a domain value: it rejects on a handling
+  instruction other than "automated", distinguishes an absent time in force (default
+  DAY, or the original order's on a replace) from a zero one, checks the legacy
+  market-on-open/close order-type letters against the time in force, gates sell-short
+  sides by feature, and quotes the raw execution-instruction text in its reject. A
+  domain-enum view loses all of that. So the plugin maps wire values to `OeCodes` (the
+  canonical code space, numerically the FIX 4.4/5.0 values, so those dialects map by
+  identity), passes an unmappable value through unchanged, and the platform keeps every
+  validation and reject text (OEP-5, DEC-3). No dialect wire constant is left in the
+  platform's order path (DEC-2).
+- **Outbound report views cover the reject and status shapes.** `OeExecReportView` also
+  carries `OrdRejReason`, `MassStatusReqID`, a transaction time, and flags for a reject
+  of an order the venue never accepted (no order details; client order id and symbol only
+  if the request had them), plus `OeExecType.ORDER_STATUS`. The report's side is a
+  canonical code, so a reject can echo the request's side.
+- **Duplicate format ids fail boot, whatever their schema version.** A session binds to a
+  dialect by format id alone, so a second schema version of a loaded format would
+  silently replace the first.
+
+**Sending.** `OeOutboundSender` (in `market-session` `...session.fixoe`) asks the plugin for
+the body, frames it with `OeArtioFixFramer` and sends through
+`SessionOutboundWriter.sendNextInSequence`, which reads the next sequence number, frames
+and sends under the session's send lock. Each sending thread has its own buffers.
+
+**Not behind the SPI (unchanged, still on Artio's generated codecs):**
+`OrderMassCancelReport (35=r)`, the inbound `OrderMassStatusRequest (35=AF)`, the RFQ
+messages and drop copy (OQ-3). The acceptor's pre-scan that echoes the client order id,
+symbol and side on a reject still reads those four tags itself, because it runs before
+(and for messages other than) the dialect decode.
 
 ## 4. Inbound flow
 
@@ -134,6 +173,24 @@ Mirror ADR-031. `fix.4.4.oe.standard` re-expresses the live path:
   against the pre-strangler generated-codec output across the order-entry corpus;
   non-deterministic fields (`SendingTime(52)`, `MsgSeqNum(34)`, generated
   `ExecID(17)`) are enumerated and masked.
+  *As built (T-0180):* `Fix44OeWireParityTest` (`market-session`) feeds both paths the
+  same execution ids, sequence number, sending time and transaction time and compares
+  the whole frame with **nothing masked**. It covers matching-event reports for every
+  execution type across 27 order shapes, order-status and suspended reports, order
+  rejects, cancel rejects and business rejects. The generated-codec path of
+  `ArtioExecutionReportBuilder` is retained as its reference (and for the event-log
+  catch-up reader, which uses it for its side effects only).
+- **What the gate found.** Artio's generated encoder writes fields in the dictionary's
+  message order, not the order the old builder called its setters in; writes decimals
+  without trailing zeros (`100.5`, `100`, `0`); orders the header 35, 49, 56, 34, 52; and
+  omits an empty optional string. The plugin and framer reproduce all four.
+- **Two behaviours kept on purpose.** A cancel reject is sent only when the request had
+  both a client order id and an original client order id (the generated encoder could
+  not encode one without them, so nothing was sent). A cancel reject still reports
+  `CxlRejResponseTo = 1` for a rejected cancel/replace, as before; correcting that is a
+  wire change and is not part of the strangler.
+- **One difference.** A reject report echoes the request's side only when it is a digit
+  `1`-`9`; any other byte now falls back to Buy, where the old code echoed the byte.
 
 After T-0180, FIX 4.4 order entry runs through the SPI with identical wire output
 — single-dialect, but the seam is real. T-0181 makes it multi-dialect; T-0182 /
@@ -216,8 +273,13 @@ market:
       ACMECLIENT: fix.4.4.acme          # SenderCompID -> formatId (DIA-1)
     plugins:
       fix.4.4.acme:
-        config: { enabled: true }       # default true; per-plugin enablement
+        enabled: true                   # default true; false keeps the plugin out of the registry
+        config: { some-key: some-value } # opaque to the venue, handed to the plugin's start()
 ```
+
+`plugins.<formatId>.config.enabled` (the form `market.md-fix` uses) is also honoured;
+the explicit `enabled` wins when both are set. `market.oe-fix.enabled` defaults to
+`true`: order entry cannot run without the registry.
 
 Plugin-private configuration lives under `market.oe-fix.plugins.<formatId>.config.*`
 and is delivered opaquely to the plugin via `OeStartupContext` at `start()` — the

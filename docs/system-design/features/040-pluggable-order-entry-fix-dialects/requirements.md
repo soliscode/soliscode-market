@@ -43,7 +43,9 @@ Each plugin MUST expose an immutable `OePluginManifest` — `formatId`,
 `schemaVersion`, `beginString`, optional `applVerId` (required iff
 `beginString = FIXT.1.1`), optional `extendsBase`, `maxBodyBytes` — cached at
 boot and never recomputed. `(formatId, schemaVersion)` MUST be unique across
-loaded plugins. (Mirrors FMP-3.)
+loaded plugins. (Mirrors FMP-3.) *As built (T-0180):* `formatId` alone must be unique:
+a session binds to a dialect by format id, so two schema versions of one format cannot
+both be loaded, and the registry fails boot on either.
 
 #### Rule OEP-4 — One order-entry acceptor serves all dialects
 A single Artio order-entry acceptor MUST serve every loaded dialect; dialect

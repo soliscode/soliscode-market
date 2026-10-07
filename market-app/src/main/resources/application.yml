@@ -101,6 +101,13 @@ market:
     depth: 10
     io-threads: 1
 
+  # F-040 / ADR-036: pluggable order-entry FIX dialects. Every order-entry session uses
+  # `default-dialect` until per-session negotiation (T-0181) reads `dialects.<SenderCompID>`.
+  oe-fix:
+    enabled: true
+    default-dialect: fix.4.4.oe.standard
+
+
   # F-038 FIX MD plugin subsystem — enabled by default as of T-0108 sub-scope E
   # (2026-05-20). With no `dialects` mappings or `default-dialect` configured,
   # the subsystem boots but no inbound logon resolves to a plugin; sessions

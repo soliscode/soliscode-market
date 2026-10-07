@@ -29,13 +29,17 @@ import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.features.CatalogValue;
 import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.FeatureSetHolder;
-import com.soliscode.market.session.artiogen.builder.BusinessMessageRejectEncoder;
-import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
-import com.soliscode.market.session.artiogen.builder.OrderCancelRejectEncoder;
+import com.soliscode.market.api.fixoe.spi.OeCodes;
+import com.soliscode.market.api.fixoe.spi.OeExecType;
+import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.session.artiogen.builder.OrderMassCancelReportEncoder;
 import com.soliscode.market.session.artiogen.decoder.OrderMassStatusRequestDecoder;
 import com.soliscode.market.session.artiogen.decoder.SecurityStatusRequestDecoder;
 import com.soliscode.market.session.features.SessionMsgTypeFeatureMap;
+import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
+import com.soliscode.market.session.fixoe.MutableOeExecReportView;
+import com.soliscode.market.session.fixoe.MutableOeRejectView;
+import com.soliscode.market.session.fixoe.OeOutboundSender;
 
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
@@ -106,6 +110,9 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
 
     // FIX MsgType single-char packed forms (Artio passes `messageType`
     // as a long-encoded little-endian char form on `onMessage`).
+    private static final int CXL_REJ_REASON_OTHER = 99;
+    private static final int BUSINESS_REJECT_UNSUPPORTED_MESSAGE_TYPE = 3;
+
     private static final long MSG_TYPE_NEW_ORDER_SINGLE      = 'D';
     private static final long MSG_TYPE_ORDER_CANCEL_REQUEST  = 'F';
     private static final long MSG_TYPE_ORDER_CANCEL_REPLACE  = 'G';
@@ -253,6 +260,13 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     private final InboundOrderContext inboundContext = new InboundOrderContext();
     private final OtfParser inboundContextParser = new OtfParser(inboundContext, new LongDictionary());
 
+    /// F-040: encodes (through the order-entry dialect plugin), frames and sends the
+    /// ExecutionReport / OrderCancelReject / BusinessMessageReject messages this class emits.
+    private final OeOutboundSender oeSender;
+
+    /// Reusable view for the order-status reports of a mass status request (library poll thread).
+    private final MutableOeExecReportView statusReportView = new MutableOeExecReportView();
+
     /// Builds the Artio market acceptor. Constructor preserves the
     /// MarketAcceptor surface where each parameter has an Artio
     /// equivalent; subsystems that don't yet exist (e.g. an Artio
@@ -282,6 +296,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     ///        timeout, in seconds
     /// @param massCancelTimeoutExecutorArg   scheduler for mass-cancel confirmation timeouts (nullable)
     /// @param participantIdAllocatorArg      venue-wide participant-id allocator (nullable)
+    /// @param oeSenderArg                    order-entry dialect sender (F-040)
     public ArtioMarketAcceptor(
             final SessionRegistry sessionRegistryArg,
             final InstrumentService instrumentServiceArg,
@@ -303,7 +318,9 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             final MassCancelTotalAffectedSemantics massCancelSemanticsArg,
             final int massCancelConfirmationTimeoutSecondsArg,
             final @Nullable ScheduledExecutorService massCancelTimeoutExecutorArg,
-            final @Nullable ParticipantIdAllocator participantIdAllocatorArg) {
+            final @Nullable ParticipantIdAllocator participantIdAllocatorArg,
+            final OeOutboundSender oeSenderArg) {
+        this.oeSender = oeSenderArg;
         this.sessionRegistry = sessionRegistryArg;
         this.instrumentService = instrumentServiceArg;
         this.orderContextStore = orderContextStoreArg;
@@ -1103,9 +1120,9 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
             if (symbolFilter != null && !symbolFilter.equals(ctx.symbol())) {
                 return;
             }
-            var encoder = execReportBuilder.buildOrderStatus(ctx, massStatusReqId);
-            // T-0152: all sends serialize through SessionOutboundWriter.
-            final long pos = SessionOutboundWriter.send(session, encoder);
+            execReportBuilder.fillOrderStatus(ctx, massStatusReqId, statusReportView);
+            // T-0152: all sends serialize through SessionOutboundWriter (inside the sender).
+            final long pos = oeSender.sendExecutionReport(session, statusReportView);
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on MassStatus ER rc={} session={}", pos, session.compositeKey());
             }
@@ -1183,42 +1200,35 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     /// Builds + sends `ExecutionReport ExecType=8 (Rejected)` echoing the
     /// inbound order's identifying fields. Allocates a new encoder per call
     /// (reject path is off the hot path; allocation cost is acceptable).
-    private static void sendOrderReject(final Session session, final long orderId,
-                                         final int ordRejReason, final String reason,
-                                         final InboundOrderContext ctx) {
+    private void sendOrderReject(final Session session, final long orderId,
+                                 final int ordRejReason, final String reason,
+                                 final InboundOrderContext ctx) {
         try {
-            ExecutionReportEncoder er = new ExecutionReportEncoder();
-            er.orderID(Long.toString(orderId));
-            er.execID("0");
-            er.execType('8');
-            er.ordStatus('8');
+            // A fresh view per reject: rejects come from more than one thread and are off the
+            // hot path (the pre-plugin code allocated an encoder here).
+            MutableOeExecReportView er = new MutableOeExecReportView();
+            er.orderId(orderId);
+            er.execId("0");
+            er.execType(OeExecType.REJECTED);
+            er.ordStatus(OeOrdStatus.REJECTED);
             if (ctx.clOrdId != null) {
-                er.clOrdID(ctx.clOrdId);
+                er.clOrdId(ctx.clOrdId);
             }
             if (ctx.symbol != null) {
-                er.instrument().symbol(ctx.symbol);
+                er.symbol(ctx.symbol);
             }
-            // Side (54) is required on ExecutionReport; the Artio encoder
-            // throws "Missing Field: Side" otherwise. Echo the inbound's
-            // side when parsed, else default to Buy ('1') so a reject for
-            // a side-less inbound (e.g. a QuoteRequest mis-sent to the OE
-            // port) still encodes and reaches the participant.
-            er.side(ctx.side != 0 ? (char) ctx.side : '1');
-            er.leavesQty(0L, 0);
-            er.cumQty(0L, 0);
-            er.avgPx(0L, 0);
+            // Side is required on an ExecutionReport: echo the request's side when it is a
+            // side digit, else default to Buy so a reject for a side-less inbound (e.g. a
+            // QuoteRequest mis-sent to the order-entry port) still reaches the participant.
+            er.side(ctx.side >= '1' && ctx.side <= '9' ? ctx.side - '0' : OeCodes.SIDE_BUY);
             if (reason != null && !reason.isEmpty()) {
                 er.text(reason);
             }
-            // OrdRejReason (103) is always emitted on a reject ER: a value of
-            // 0 is the FIX "Broker / Exchange option" generic reason, which
-            // is the correct code when the session-side check (e.g. qty
-            // bounds in PreTradeValidator) carries only a Text reason. Tests
-            // assert the tag is present, so the prior `> 0` guard wrongly
-            // omitted it for generic rejects.
+            // OrdRejReason (103) is always emitted on a reject ER: 0 is the FIX "Broker /
+            // Exchange option" generic reason, the correct code when the session-side check
+            // carries only a Text reason.
             er.ordRejReason(ordRejReason);
-            // T-0152: all sends serialize through SessionOutboundWriter.
-            final long pos = SessionOutboundWriter.send(session, er);
+            final long pos = oeSender.sendExecutionReport(session, er);
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on reject ER rc={} session={}",
                         pos, session.compositeKey());
@@ -1232,25 +1242,22 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     /// Builds + sends `OrderCancelReject (35=9)` echoing the inbound cancel's
     /// `OrigClOrdID` / `ClOrdID`. Mirrors the QFJ
     /// `SessionHandler.sendOrderCancelReject`.
-    private static void sendCancelReject(final Session session, final String reason,
-                                          final InboundOrderContext ctx) {
+    private void sendCancelReject(final Session session, final String reason,
+                                  final InboundOrderContext ctx) {
         try {
-            OrderCancelRejectEncoder ocr = new OrderCancelRejectEncoder();
-            ocr.orderID("NONE");
-            ocr.ordStatus('8');
-            ocr.cxlRejResponseTo('1');
-            ocr.cxlRejReason(99);
-            if (ctx.clOrdId != null) {
-                ocr.clOrdID(ctx.clOrdId);
+            if (isAbsent(ctx.clOrdId) || isAbsent(ctx.origClOrdId)) {
+                // Both ids are required on an OrderCancelReject. Before the plugin the generated
+                // encoder refused to encode without them and nothing was sent; keep that.
+                LOG.error("Cannot send cancel reject without ClOrdID and OrigClOrdID session={} reason={}",
+                        session.compositeKey(), reason);
+                return;
             }
-            if (ctx.origClOrdId != null) {
-                ocr.origClOrdID(ctx.origClOrdId);
-            }
-            if (reason != null && !reason.isEmpty()) {
-                ocr.text(reason);
-            }
-            // T-0152: all sends serialize through SessionOutboundWriter.
-            final long pos = SessionOutboundWriter.send(session, ocr);
+            MutableOeCancelRejectView ocr = new MutableOeCancelRejectView();
+            // The order is not resolved at this point: OrderID NONE, status Rejected, reason
+            // 99 (Other), reported as a response to a cancel request (as before the plugin).
+            ocr.set("NONE", ctx.clOrdId, ctx.origClOrdId, OeOrdStatus.REJECTED, true,
+                    CXL_REJ_REASON_OTHER, reason);
+            final long pos = oeSender.sendOrderCancelReject(session, ocr);
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on cancel reject rc={} session={}",
                         pos, session.compositeKey());
@@ -1258,6 +1265,10 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         } catch (RuntimeException e) {
             LOG.error("Failed to send cancel reject session={}", session.compositeKey(), e);
         }
+    }
+
+    private static boolean isAbsent(final @Nullable String value) {
+        return value == null || value.isEmpty();
     }
 
     /// Allocates a new venue-internal intSessionId, skipping any in
@@ -1379,12 +1390,9 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     /// with `BusinessRejectReason (380) = 3 (UnsupportedMessageType)`.
     private void sendBusinessMessageReject(final Session session, final String refMsgType,
                                             final String reason) {
-        BusinessMessageRejectEncoder enc = new BusinessMessageRejectEncoder();
-        enc.refMsgType(refMsgType);
-        enc.businessRejectReason(3);
-        enc.text(reason);
-        // T-0152: all sends serialize through SessionOutboundWriter.
-        final long pos = SessionOutboundWriter.send(session, enc);
+        MutableOeRejectView reject = new MutableOeRejectView();
+        reject.set(refMsgType, BUSINESS_REJECT_UNSUPPORTED_MESSAGE_TYPE, reason);
+        final long pos = oeSender.sendBusinessReject(session, reject);
         if (pos < 0L) {
             LOG.warn("Backpressure sending BusinessMessageReject rc={} session={}",
                     pos, session.compositeKey());

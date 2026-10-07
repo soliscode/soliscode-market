@@ -33,14 +33,18 @@ import com.soliscode.market.api.features.QuoteFeature;
 import com.soliscode.market.api.features.SessionLayerFeature;
 import com.soliscode.market.api.features.SideFeature;
 import com.soliscode.market.api.features.TifFeature;
-import com.soliscode.market.session.ArtioFixDecoders.CancelAcceptor;
-import com.soliscode.market.session.ArtioFixDecoders.CancelReplaceAcceptor;
-import com.soliscode.market.session.ArtioFixDecoders.MassCancelAcceptor;
-import com.soliscode.market.session.ArtioFixDecoders.NewOrderAcceptor;
+import com.soliscode.market.api.fixoe.spi.OeCancelReplaceView;
+import com.soliscode.market.api.fixoe.spi.OeCancelView;
+import com.soliscode.market.api.fixoe.spi.OeCodes;
+import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
+import com.soliscode.market.api.fixoe.spi.OeMassCancelView;
+import com.soliscode.market.api.fixoe.spi.OeNewOrderView;
+import com.soliscode.market.api.fixoe.spi.OeRequestSink;
 import com.soliscode.market.session.ArtioFixDecoders.QuoteAcceptor;
 import com.soliscode.market.session.ArtioFixDecoders.QuoteCancelAcceptor;
 import com.soliscode.market.session.ArtioFixDecoders.QuoteRequestAcceptor;
 import com.soliscode.market.session.ArtioFixDecoders.QuoteResponseAcceptor;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
 
 import uk.co.real_logic.artio.dictionary.LongDictionary;
 import uk.co.real_logic.artio.otf.OtfParser;
@@ -74,26 +78,33 @@ public final class ArtioFixTranslator {
 
     private static final Logger log = LoggerFactory.getLogger(ArtioFixTranslator.class);
 
-    // FIX TimeInForce wire values
-    private static final int FIX_TIF_DAY = 0;
-    private static final int FIX_TIF_GTC = 1;
-    private static final int FIX_TIF_OPG = 2;
-    private static final int FIX_TIF_IOC = 3;
-    private static final int FIX_TIF_FOK = 4;
-    private static final int FIX_TIF_CLO = 5;
-    private static final int FIX_TIF_GTD = 6;
+    // Canonical order-entry codes (OeCodes): the dialect plugin maps its wire values to these.
+    // Time in force
+    private static final int FIX_TIF_DAY = OeCodes.TIF_DAY;
+    private static final int FIX_TIF_GTC = OeCodes.TIF_GTC;
+    private static final int FIX_TIF_OPG = OeCodes.TIF_OPG;
+    private static final int FIX_TIF_IOC = OeCodes.TIF_IOC;
+    private static final int FIX_TIF_FOK = OeCodes.TIF_FOK;
+    private static final int FIX_TIF_CLO = OeCodes.TIF_CLO;
+    private static final int FIX_TIF_GTD = OeCodes.TIF_GTD;
 
-    // FIX OrdType wire values
-    private static final int FIX_ORDTYPE_MARKET    = 1;
-    private static final int FIX_ORDTYPE_LIMIT     = 2;
-    private static final int FIX_ORDTYPE_STOP      = 3;
-    private static final int FIX_ORDTYPE_STOPLIMIT = 4;
-    private static final int FIX_ORDTYPE_MOO_LEGACY = 'M';
-    private static final int FIX_ORDTYPE_MOC_LEGACY = 'C';
+    // Order type
+    private static final int FIX_ORDTYPE_MARKET = OeCodes.ORD_TYPE_MARKET;
+    private static final int FIX_ORDTYPE_LIMIT = OeCodes.ORD_TYPE_LIMIT;
+    private static final int FIX_ORDTYPE_STOP = OeCodes.ORD_TYPE_STOP;
+    private static final int FIX_ORDTYPE_STOPLIMIT = OeCodes.ORD_TYPE_STOP_LIMIT;
+    private static final int FIX_ORDTYPE_MOO_LEGACY = OeCodes.ORD_TYPE_MARKET_ON_OPEN;
+    private static final int FIX_ORDTYPE_MOC_LEGACY = OeCodes.ORD_TYPE_MARKET_ON_CLOSE;
 
-    // FIX Side wire values
-    private static final int FIX_SIDE_BUY  = 1;
-    private static final int FIX_SIDE_SELL = 2;
+    // Side
+    private static final int FIX_SIDE_BUY = OeCodes.SIDE_BUY;
+    private static final int FIX_SIDE_SELL = OeCodes.SIDE_SELL;
+
+    // Artio packed MsgType of the order messages the dialect plugin decodes.
+    private static final long MSG_TYPE_NEW_ORDER_SINGLE = 'D';
+    private static final long MSG_TYPE_ORDER_CANCEL_REQUEST = 'F';
+    private static final long MSG_TYPE_ORDER_CANCEL_REPLACE = 'G';
+    private static final long MSG_TYPE_ORDER_MASS_CANCEL = 'q';
 
     private final InstrumentService instrumentService;
     private final MembershipService membershipService;
@@ -105,26 +116,21 @@ public final class ArtioFixTranslator {
     private final FeatureSetHolder featureSet;
     private final ExecInstCancelReplacePolicy execInstCancelReplacePolicy;
     private final RejectCodeMapper rejectCodeMapper;
+    // F-040: the order-entry dialect that decodes 35=D/F/G/q into the views this class validates.
+    private final OeFixFormatPlugin oePlugin;
+    private final DecodedRequest decoded = new DecodedRequest();
+    private byte[] inboundCopy = new byte[0];
     private final HashMap<String, Long> quoteReqIdToRfqId = new HashMap<>();
     private final HashMap<Long, String> rfqIdToQuoteReqId = new HashMap<>();
     private long rfqIdCounter;
 
     // Reusable per-translate-method snapshots + parser. Each method
     // resets its snapshot, runs the parser once, then reads the tags.
-    private final NewOrderAcceptor newOrderAcceptor = new NewOrderAcceptor();
-    private final CancelAcceptor cancelAcceptor = new CancelAcceptor();
-    private final CancelReplaceAcceptor cancelReplaceAcceptor = new CancelReplaceAcceptor();
-    private final MassCancelAcceptor massCancelAcceptor = new MassCancelAcceptor();
     private final QuoteRequestAcceptor quoteRequestAcceptor = new QuoteRequestAcceptor();
     private final QuoteAcceptor quoteAcceptor = new QuoteAcceptor();
     private final QuoteCancelAcceptor quoteCancelAcceptor = new QuoteCancelAcceptor();
     private final QuoteResponseAcceptor quoteResponseAcceptor = new QuoteResponseAcceptor();
 
-    private final OtfParser newOrderParser = new OtfParser(newOrderAcceptor, new LongDictionary());
-    private final OtfParser cancelParser = new OtfParser(cancelAcceptor, new LongDictionary());
-    private final OtfParser cancelReplaceParser =
-            new OtfParser(cancelReplaceAcceptor, new LongDictionary());
-    private final OtfParser massCancelParser = new OtfParser(massCancelAcceptor, new LongDictionary());
     private final OtfParser quoteRequestParser =
             new OtfParser(quoteRequestAcceptor, new LongDictionary());
     private final OtfParser quoteParser = new OtfParser(quoteAcceptor, new LongDictionary());
@@ -145,6 +151,7 @@ public final class ArtioFixTranslator {
     /// @param featureSetArg the venue feature catalog
     /// @param execInstCancelReplacePolicyArg how to react to ExecInst on 35=G
     /// @param rejectCodeMapperArg resolves `OrdRejReason` from `RejectCause`
+    /// @param oePluginArg the order-entry dialect plugin that decodes inbound order messages
     public ArtioFixTranslator(
             final InstrumentService instrumentServiceArg,
             final MembershipService membershipServiceArg,
@@ -154,7 +161,9 @@ public final class ArtioFixTranslator {
             final MatchingCommandFactory commandFactoryArg,
             final FeatureSetHolder featureSetArg,
             final ExecInstCancelReplacePolicy execInstCancelReplacePolicyArg,
-            final RejectCodeMapper rejectCodeMapperArg) {
+            final RejectCodeMapper rejectCodeMapperArg,
+            final OeFixFormatPlugin oePluginArg) {
+        this.oePlugin = oePluginArg;
         this.instrumentService = instrumentServiceArg;
         this.membershipService = membershipServiceArg;
         this.sessionRegistry = sessionRegistryArg;
@@ -181,7 +190,7 @@ public final class ArtioFixTranslator {
             final RejectCodeMapper rejectCodeMapperArg) {
         this(instrumentServiceArg, membershipServiceArg, sessionRegistryArg, orderContextStoreArg,
                 preTradeValidatorArg, commandFactoryArg, new FeatureSetHolder(featureSetArg),
-                execInstCancelReplacePolicyArg, rejectCodeMapperArg);
+                execInstCancelReplacePolicyArg, rejectCodeMapperArg, new Fix44OeStandardPlugin());
     }
 
     /// Convenience constructor with default [FixSpecRejectCodeMapper].
@@ -277,16 +286,14 @@ public final class ArtioFixTranslator {
             final @Nullable SessionRateLimitContext rateLimitCtx,
             final RejectionCallback rejectCallback) {
         try {
-            newOrderAcceptor.reset();
-            newOrderParser.onMessage(buffer, offset, length);
-            NewOrderAcceptor a = newOrderAcceptor;
+            OeNewOrderView a = decode(MSG_TYPE_NEW_ORDER_SINGLE, buffer, offset, length).newOrder();
 
-            if (!a.symbolSet) {
+            if (!a.hasSymbol()) {
                 rejectWithCause(rejectCallback, orderId,
                         RejectCause.VALIDATION_FAILED, "Symbol required");
                 return null;
             }
-            String symbol = a.symbol();
+            String symbol = a.symbol().toString();
             int instrumentId = instrumentService.resolveInstrumentId(symbol);
             if (instrumentId < 0) {
                 rejectWithCause(rejectCallback, orderId,
@@ -294,16 +301,16 @@ public final class ArtioFixTranslator {
                 return null;
             }
 
-            if (a.handlInstSet && a.handlInst != 1) {
+            if (a.hasHandlInst() && a.handlInst() != 1) {
                 rejectWithCause(rejectCallback, orderId,
                         RejectCause.INVALID_HANDL_INST,
                         "HandlInst must be 1 (automated private)");
                 return null;
             }
 
-            int fixSide = a.side;
-            int fixOrdType = a.ordType;
-            int fixTif = a.tifSet ? a.tif : FIX_TIF_DAY;
+            int fixSide = a.side();
+            int fixOrdType = a.orderType();
+            int fixTif = a.hasTimeInForce() ? a.timeInForce() : FIX_TIF_DAY;
 
             if (!isCoherentAuctionOrdTypeAndTif(fixOrdType, fixTif)) {
                 rejectWithCause(rejectCallback, orderId,
@@ -327,7 +334,7 @@ public final class ArtioFixTranslator {
             }
 
             if (auctionInternalOrderType >= 0) {
-                boolean priceSet = a.priceSet;
+                boolean priceSet = a.hasPrice();
                 if (auctionInternalOrderType == OrderType.MOO.wireValue() && priceSet) {
                     rejectWithCause(rejectCallback, orderId,
                             RejectCause.SPURIOUS_PRICE, "MOO requires no Price");
@@ -375,29 +382,29 @@ public final class ArtioFixTranslator {
                 return null;
             }
 
-            long price = a.priceSet ? a.price : 0L;
-            long stopPrice = a.stopPxSet ? a.stopPx : 0L;
-            long qty = a.orderQty;
-            long displayQty = a.maxFloorSet ? a.maxFloor : 0L;
-            long minQty = a.minQtySet ? a.minQty : 0L;
+            long price = a.hasPrice() ? a.price() : 0L;
+            long stopPrice = a.hasStopPx() ? a.stopPx() : 0L;
+            long qty = a.orderQty();
+            long displayQty = a.hasDisplayQty() ? a.displayQty() : 0L;
+            long minQty = a.hasMinQty() ? a.minQty() : 0L;
 
-            String clOrdId = a.clOrdId();
-            String account = a.accountSet ? a.account() : null;
+            String clOrdId = a.clOrdId().toString();
+            String account = a.hasAccount() ? a.account().toString() : null;
             int accountId = account != null ? membershipService.resolveAccountId(account) : 0;
             int domainSide = domainSide(fixSide);
 
             long gtdExpireAt = 0L;
             String expireDate = null;
-            if (fixTif == FIX_TIF_GTD && a.expireDateSet) {
+            if (fixTif == FIX_TIF_GTD && a.hasExpireDate()) {
                 gtdExpireAt = System.currentTimeMillis() + 86_400_000L;
-                expireDate = a.expireDate();
+                expireDate = a.expireDate().toString();
             }
 
             byte pegType = PegType.NONE.wireValue();
             int pegOffset = 0;
             long pegLimitPrice = 0L;
-            if (a.pegPriceTypeSet) {
-                int rawPegType = a.pegPriceType;
+            if (a.hasPegPriceType()) {
+                int rawPegType = a.pegPriceType();
                 PegTypeFeature pegFeature = mapPegPriceTypeToFeature(rawPegType);
                 if (pegFeature != null && !featureSet.supports(pegFeature)) {
                     rejectWithCause(rejectCallback, orderId,
@@ -407,16 +414,16 @@ public final class ArtioFixTranslator {
                 }
                 pegType = mapPegPriceType(rawPegType, domainSide);
             }
-            if (a.pegOffsetSet) {
-                pegOffset = a.pegOffset;
+            if (a.hasPegOffset()) {
+                pegOffset = a.pegOffset();
             }
-            if (a.pegPriceLimitSet) {
-                pegLimitPrice = a.pegPriceLimit;
+            if (a.hasPegLimitPrice()) {
+                pegLimitPrice = a.pegLimitPrice();
             }
 
             int execInstMask = ExecInstFlags.NONE;
-            if (a.execInstSet) {
-                String raw = a.execInst();
+            if (a.hasExecInst()) {
+                String raw = a.execInst().toString();
                 Integer parsed = ExecInstFlags.parse(raw);
                 if (parsed == null) {
                     rejectWithCause(rejectCallback, orderId,
@@ -510,11 +517,9 @@ public final class ArtioFixTranslator {
             final int sessionId,
             final RejectionCallback rejectCallback) {
         try {
-            cancelAcceptor.reset();
-            cancelParser.onMessage(buffer, offset, length);
-            CancelAcceptor a = cancelAcceptor;
+            OeCancelView a = decode(MSG_TYPE_ORDER_CANCEL_REQUEST, buffer, offset, length).cancel();
 
-            String origClOrdId = a.origClOrdId();
+            String origClOrdId = a.origClOrdId().toString();
             long orderId = orderContextStore.getOrderIdByClOrdId(origClOrdId);
             if (orderId < 0) {
                 rejectCallback.rejectCancel("Unknown OrigClOrdID: " + origClOrdId);
@@ -531,14 +536,14 @@ public final class ArtioFixTranslator {
                 return null;
             }
 
-            String symbol = a.symbol();
+            String symbol = a.symbol().toString();
             if (!symbol.equals(ctx.symbol())) {
                 rejectCallback.rejectCancel("Symbol mismatch");
                 return null;
             }
 
             if (ctx.isSuspended()) {
-                String cancelClOrdId = a.clOrdId();
+                String cancelClOrdId = a.clOrdId().toString();
                 orderContextStore.updateClOrdId(orderId, cancelClOrdId);
                 rejectCallback.onSuspendedCancel(ctx);
                 return null;
@@ -546,7 +551,7 @@ public final class ArtioFixTranslator {
 
             int instrumentId = instrumentService.resolveInstrumentId(symbol);
 
-            String cancelClOrdId = a.clOrdId();
+            String cancelClOrdId = a.clOrdId().toString();
             orderContextStore.updateClOrdId(orderId, cancelClOrdId);
 
             return commandFactory.cancel(sessionId, instrumentId, orderId);
@@ -583,11 +588,9 @@ public final class ArtioFixTranslator {
             final @Nullable SessionRateLimitContext rateLimitCtx,
             final RejectionCallback rejectCallback) {
         try {
-            cancelReplaceAcceptor.reset();
-            cancelReplaceParser.onMessage(buffer, offset, length);
-            CancelReplaceAcceptor a = cancelReplaceAcceptor;
+            OeCancelReplaceView a = decode(MSG_TYPE_ORDER_CANCEL_REPLACE, buffer, offset, length).cancelReplace();
 
-            String origClOrdId = a.origClOrdId();
+            String origClOrdId = a.origClOrdId().toString();
             long orderId = orderContextStore.getOrderIdByClOrdId(origClOrdId);
             if (orderId < 0) {
                 rejectCallback.rejectCancel("Unknown OrigClOrdID: " + origClOrdId);
@@ -608,7 +611,7 @@ public final class ArtioFixTranslator {
                 return null;
             }
 
-            String symbol = a.symbol();
+            String symbol = a.symbol().toString();
             if (!symbol.equals(origCtx.symbol())) {
                 rejectCallback.rejectCancel("Symbol mismatch");
                 return null;
@@ -620,20 +623,20 @@ public final class ArtioFixTranslator {
                 return null;
             }
 
-            int fixSide = a.side;
-            int fixOrdType = a.ordTypeSet
-                    ? a.ordType
+            int fixSide = a.side();
+            int fixOrdType = a.hasOrderType()
+                    ? a.orderType()
                     : origCtx.orderType() == 1 ? FIX_ORDTYPE_MARKET : FIX_ORDTYPE_LIMIT;
-            int fixTif = a.tifSet ? a.tif : origCtx.timeInForce();
+            int fixTif = a.hasTimeInForce() ? a.timeInForce() : origCtx.timeInForce();
 
-            long price = a.priceSet ? a.price : 0L;
-            long qty = a.orderQty;
-            long displayQty = a.maxFloorSet ? a.maxFloor : 0L;
-            long minQty = a.minQtySet ? a.minQty : 0L;
-            long stopPrice = a.stopPxSet ? a.stopPx : 0L;
+            long price = a.hasPrice() ? a.price() : 0L;
+            long qty = a.orderQty();
+            long displayQty = a.hasDisplayQty() ? a.displayQty() : 0L;
+            long minQty = a.hasMinQty() ? a.minQty() : 0L;
+            long stopPrice = a.hasStopPx() ? a.stopPx() : 0L;
 
-            String clOrdId = a.clOrdId();
-            String account = a.accountSet ? a.account() : origCtx.account();
+            String clOrdId = a.clOrdId().toString();
+            String account = a.hasAccount() ? a.account().toString() : origCtx.account();
             int accountId = account != null ? membershipService.resolveAccountId(account) : 0;
             int domainSide = domainSide(fixSide);
 
@@ -660,22 +663,22 @@ public final class ArtioFixTranslator {
             byte pegType = PegType.NONE.wireValue();
             int pegOffset = 0;
             long pegLimitPrice = 0L;
-            if (a.pegPriceTypeSet) {
-                pegType = mapPegPriceType(a.pegPriceType, domainSide);
+            if (a.hasPegPriceType()) {
+                pegType = mapPegPriceType(a.pegPriceType(), domainSide);
             }
-            if (a.pegOffsetSet) {
-                pegOffset = a.pegOffset;
+            if (a.hasPegOffset()) {
+                pegOffset = a.pegOffset();
             }
-            if (a.pegPriceLimitSet) {
-                pegLimitPrice = a.pegPriceLimit;
+            if (a.hasPegLimitPrice()) {
+                pegLimitPrice = a.pegLimitPrice();
             }
-            if (a.pegPriceTypeSet || a.pegOffsetSet || a.pegPriceLimitSet) {
+            if (a.hasPegPriceType() || a.hasPegOffset() || a.hasPegLimitPrice()) {
                 origCtx.updatePegParams(pegType, pegOffset, pegLimitPrice);
             }
 
             int replacementExecInst = origExecInst;
-            if (a.execInstSet) {
-                String raw = a.execInst();
+            if (a.hasExecInst()) {
+                String raw = a.execInst().toString();
                 Integer parsed = ExecInstFlags.parse(raw);
                 if (parsed == null) {
                     rejectCallback.rejectCancel("Unsupported ExecInst flag: " + raw);
@@ -706,7 +709,7 @@ public final class ArtioFixTranslator {
                 }
             }
 
-            String expireDate = a.expireDateSet ? a.expireDate() : origCtx.expireDate();
+            String expireDate = a.hasExpireDate() ? a.expireDate().toString() : origCtx.expireDate();
             OrderContext replacementCtx = new OrderContext(
                     orderId, clOrdId, instrumentId, sessionId,
                     domainSide, deriveOrderType(fixOrdType, fixTif),
@@ -782,21 +785,19 @@ public final class ArtioFixTranslator {
             final DirectBuffer buffer, final int offset, final int length,
             final RejectionCallback rejectCallback) {
         try {
-            massCancelAcceptor.reset();
-            massCancelParser.onMessage(buffer, offset, length);
-            MassCancelAcceptor a = massCancelAcceptor;
+            OeMassCancelView a = decode(MSG_TYPE_ORDER_MASS_CANCEL, buffer, offset, length).massCancel();
 
-            String clOrdId = a.clOrdId();
-            char massCancelRequestType = a.massCancelRequestType;
+            String clOrdId = a.clOrdId().toString();
+            char massCancelRequestType = a.massCancelRequestType();
 
             if (massCancelRequestType == '1') {
-                if (!a.symbolSet) {
+                if (!a.hasSymbol()) {
                     rejectCallback.rejectCancel(
                             "MassCancelRequestType=1 (CancelOrdersForASecurity) "
                                     + "requires Symbol (tag 55)");
                     return null;
                 }
-                String symbol = a.symbol();
+                String symbol = a.symbol().toString();
                 int instrumentId = instrumentService.resolveInstrumentId(symbol);
                 Integer instrumentIdBox = instrumentId < 0 ? null : Integer.valueOf(instrumentId);
                 return new MassCancelRequestDescriptor(
@@ -1121,11 +1122,11 @@ public final class ArtioFixTranslator {
 
     private static byte mapPegPriceType(final int fixValue, final int domainSide) {
         return switch (fixValue) {
-            case 5 -> domainSide == 0
+            case OeCodes.PEG_PRIMARY -> domainSide == 0
                     ? PegType.BID_PEG.wireValue() : PegType.ASK_PEG.wireValue();
-            case 2 -> PegType.MID_PEG.wireValue();
-            case 4 -> PegType.MARKET_PEG.wireValue();
-            case 3 -> PegType.LAST_PEG.wireValue();
+            case OeCodes.PEG_MIDPOINT -> PegType.MID_PEG.wireValue();
+            case OeCodes.PEG_MARKET -> PegType.MARKET_PEG.wireValue();
+            case OeCodes.PEG_LAST -> PegType.LAST_PEG.wireValue();
             default -> PegType.NONE.wireValue();
         };
     }
@@ -1182,7 +1183,7 @@ public final class ArtioFixTranslator {
             case FIX_ORDTYPE_LIMIT     -> OrderTypeFeature.LIMIT;
             case FIX_ORDTYPE_STOP      -> OrderTypeFeature.STOP;
             case FIX_ORDTYPE_STOPLIMIT -> OrderTypeFeature.STOP_LIMIT;
-            case 'P'                    -> OrderTypeFeature.PEGGED;
+            case OeCodes.ORD_TYPE_PEGGED -> OrderTypeFeature.PEGGED;
             default -> null;
         };
     }
@@ -1220,20 +1221,107 @@ public final class ArtioFixTranslator {
         return switch (fixSide) {
             case FIX_SIDE_BUY  -> SideFeature.BUY;
             case FIX_SIDE_SELL -> SideFeature.SELL;
-            case 5             -> SideFeature.SELL_SHORT;
-            case 6             -> SideFeature.SELL_SHORT_EXEMPT;
+            case OeCodes.SIDE_SELL_SHORT -> SideFeature.SELL_SHORT;
+            case OeCodes.SIDE_SELL_SHORT_EXEMPT -> SideFeature.SELL_SHORT_EXEMPT;
             default -> null;
         };
     }
 
     private static @Nullable PegTypeFeature mapPegPriceTypeToFeature(final int rawPegType) {
         return switch (rawPegType) {
-            case 2 -> PegTypeFeature.MIDPOINT;
-            case 3 -> PegTypeFeature.LAST;
-            case 4 -> PegTypeFeature.MARKET;
-            case 5 -> PegTypeFeature.PRIMARY;
+            case OeCodes.PEG_MIDPOINT -> PegTypeFeature.MIDPOINT;
+            case OeCodes.PEG_LAST -> PegTypeFeature.LAST;
+            case OeCodes.PEG_MARKET -> PegTypeFeature.MARKET;
+            case OeCodes.PEG_PRIMARY -> PegTypeFeature.PRIMARY;
             default -> null;
         };
+    }
+
+    // ==================================================================
+    // F-040 dialect decode
+    // ==================================================================
+
+    /// Runs the dialect plugin's decode over the inbound message and returns the view it
+    /// produced. The view is the plugin's reusable instance: valid until the next decode.
+    private DecodedRequest decode(final long msgType, final DirectBuffer buffer,
+                                  final int offset, final int length) {
+        decoded.clear();
+        byte[] array = buffer.byteArray();
+        int start = offset;
+        if (array != null) {
+            start += buffer.wrapAdjustment();
+        } else {
+            // Off-heap inbound buffer: the SPI takes a heap array, so copy into a reusable one.
+            if (inboundCopy.length < length) {
+                inboundCopy = new byte[Math.max(length, 2 * inboundCopy.length)];
+            }
+            buffer.getBytes(offset, inboundCopy, 0, length);
+            array = inboundCopy;
+            start = 0;
+        }
+        if (!oePlugin.decodeApplicationMessage(msgType, array, start, length, decoded)) {
+            throw new IllegalStateException("Order-entry dialect " + oePlugin.manifest().formatId()
+                    + " does not decode MsgType=" + (char) msgType);
+        }
+        return decoded;
+    }
+
+    /// The sink the dialect plugin hands its decoded view to; keeps it for the translate method.
+    private static final class DecodedRequest implements OeRequestSink {
+        private @Nullable OeNewOrderView newOrder;
+        private @Nullable OeCancelView cancel;
+        private @Nullable OeCancelReplaceView cancelReplace;
+        private @Nullable OeMassCancelView massCancel;
+
+        void clear() {
+            newOrder = null;
+            cancel = null;
+            cancelReplace = null;
+            massCancel = null;
+        }
+
+        @Override
+        public void onNewOrder(final OeNewOrderView view) {
+            newOrder = view;
+        }
+
+        @Override
+        public void onCancel(final OeCancelView view) {
+            cancel = view;
+        }
+
+        @Override
+        public void onCancelReplace(final OeCancelReplaceView view) {
+            cancelReplace = view;
+        }
+
+        @Override
+        public void onMassCancel(final OeMassCancelView view) {
+            massCancel = view;
+        }
+
+        OeNewOrderView newOrder() {
+            return require(newOrder);
+        }
+
+        OeCancelView cancel() {
+            return require(cancel);
+        }
+
+        OeCancelReplaceView cancelReplace() {
+            return require(cancelReplace);
+        }
+
+        OeMassCancelView massCancel() {
+            return require(massCancel);
+        }
+
+        private static <T> T require(final @Nullable T view) {
+            if (view == null) {
+                throw new IllegalStateException("Order-entry dialect plugin decoded no view");
+            }
+            return view;
+        }
     }
 
     // ==================================================================
