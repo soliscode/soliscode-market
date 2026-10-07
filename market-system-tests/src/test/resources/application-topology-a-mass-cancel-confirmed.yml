@@ -27,12 +27,18 @@ market:
     self-match-prevention: NONE
     market-order-no-liquidity: CANCEL
     market-order-price-protection: NONE
-    max-price-levels-per-instrument: 500
+    # T-0219: a small level limit so the price-level-limit refusal can be reached over the wire.
+    max-price-levels-per-instrument: 8
     stop-trigger-mode: DEFERRED
     stop-trigger-batch-size: 10
     stop-cascade-depth-limit: 8
     iceberg:
       display-priority-rule: SAME_PRIORITY
+    # T-0219: a cancel-freeze window longer than any auction this context runs, so a cancel sent
+    # while an auction collects is always inside it (the freeze-refusal test). No effect in
+    # continuous trading.
+    auction:
+      cancel-freeze-millis: 600000
   pre-trade:
     max-resting-orders: 512
   market-data:

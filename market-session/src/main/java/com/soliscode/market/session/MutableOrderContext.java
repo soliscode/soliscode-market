@@ -35,6 +35,8 @@ public final class MutableOrderContext {
     public static final char CLOSED_CANCELLED = '4';
     /// [#closedStatus()] value: the order expired.
     public static final char CLOSED_EXPIRED = 'C';
+    /// [#closedStatus()] value: the order was rejected when it was entered.
+    public static final char CLOSED_REJECTED = '8';
 
 
     private final OrderContext immutable;
@@ -101,6 +103,9 @@ public final class MutableOrderContext {
     /// quantities instead. The context stays in the store after the order ends, so this is
     /// what tells a later request that the order is no longer open.
     private volatile char closedStatus;
+    /// T-0219 — the participant's cancel or cancel/replace request that has been forwarded
+    /// and not yet resolved, with what is needed to undo it if it is refused; `null` if none.
+    private volatile @Nullable PendingRequest pendingRequest;
 
     /// Creates a mutable context wrapping the given immutable order
     /// context. Equivalent to calling the senderCompID-aware
@@ -314,6 +319,72 @@ public final class MutableOrderContext {
     /// @param closedStatusArg [#CLOSED_CANCELLED] or [#CLOSED_EXPIRED]
     public void setClosedStatus(final char closedStatusArg) {
         this.closedStatus = closedStatusArg;
+    }
+
+    /// T-0219 — What a forwarded cancel or cancel/replace request changed on this context, so
+    /// a refusal (by the matching engine, or because the request could not be queued) can put
+    /// everything back: the order's `ClOrdID` chain, its peg and `ExecInst` overrides, and the
+    /// exposure the request's pre-trade check added.
+    ///
+    /// @param cancelReplace `true` for a cancel/replace request, `false` for a cancel request
+    /// @param requestClOrdId the request's `ClOrdID` (the order's id while the request is pending)
+    /// @param priorClOrdId the order's `ClOrdID` before the request
+    /// @param priorPrevClOrdId the order's previous `ClOrdID` before the request, or `null`
+    /// @param priorPegOverridden whether peg parameters were overridden before the request
+    /// @param priorPegType the peg type override before the request
+    /// @param priorPegOffset the peg offset override before the request
+    /// @param priorPegLimitPrice the peg limit override before the request
+    /// @param priorExecInstOverridden whether `ExecInst` was overridden before the request
+    /// @param priorExecInst the `ExecInst` override before the request
+    /// @param priorSessionNotional the order's tracked open notional before the request, or -1
+    /// @param addedSessionNotional the notional the request added to the session's exposure
+    /// @param addedFirmNotional the notional the request added to the firm's exposure
+    public record PendingRequest(
+            boolean cancelReplace, String requestClOrdId, String priorClOrdId,
+            @Nullable String priorPrevClOrdId,
+            boolean priorPegOverridden, byte priorPegType, int priorPegOffset, long priorPegLimitPrice,
+            boolean priorExecInstOverridden, int priorExecInst,
+            long priorSessionNotional, long addedSessionNotional, long addedFirmNotional) { }
+
+    /// T-0219 — Returns the forwarded, unresolved cancel or cancel/replace request, or `null`.
+    /// @return the pending request, or `null`
+    public @Nullable PendingRequest pendingRequest() { return pendingRequest; }
+
+    /// T-0219 — Records a cancel or cancel/replace request about to be forwarded, capturing
+    /// the state it is about to change. Call **before** renaming the order or applying the
+    /// request's peg / `ExecInst` changes.
+    /// @param cancelReplace `true` for a cancel/replace request
+    /// @param requestClOrdId the request's `ClOrdID`
+    /// @param priorSessionNotional the order's tracked open notional before the request, or -1
+    /// @param addedSessionNotional notional the request added to the session's exposure
+    /// @param addedFirmNotional notional the request added to the firm's exposure
+    public void beginRequest(final boolean cancelReplace, final String requestClOrdId,
+                             final long priorSessionNotional, final long addedSessionNotional,
+                             final long addedFirmNotional) {
+        this.pendingRequest = new PendingRequest(cancelReplace, requestClOrdId, clOrdId(), prevClOrdId,
+                pegParamsOverridden, overridePegType, overridePegOffset, overridePegLimitPrice,
+                execInstOverridden, overrideExecInst,
+                priorSessionNotional, addedSessionNotional, addedFirmNotional);
+    }
+
+    /// T-0219 — Forgets the pending request once it is resolved (applied, or undone).
+    public void clearPendingRequest() { this.pendingRequest = null; }
+
+    /// T-0219 — Puts back the peg and `ExecInst` overrides and the previous-`ClOrdID` link a
+    /// refused request changed, and clears its flags. The `ClOrdID` itself is restored through
+    /// `OrderContextStore`, which owns the lookup index.
+    /// @param request the refused request
+    void restoreAfterRefusal(final PendingRequest request) {
+        this.pegParamsOverridden = request.priorPegOverridden();
+        this.overridePegType = request.priorPegType();
+        this.overridePegOffset = request.priorPegOffset();
+        this.overridePegLimitPrice = request.priorPegLimitPrice();
+        this.execInstOverridden = request.priorExecInstOverridden();
+        this.overrideExecInst = request.priorExecInst();
+        this.prevClOrdId = request.priorPrevClOrdId();
+        this.pendingReplace = false;
+        this.cancelRequested = false;
+        this.pendingRequest = null;
     }
 
     /// T-0214 — Returns `true` if a participant's cancel request for this order has been

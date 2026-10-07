@@ -52,6 +52,13 @@ public final class ArrayDequePool<E> {
         pool[--freeHead] = deque;
     }
 
+    /// Returns whether a deque can be claimed without exhausting the pool.
+    ///
+    /// @return `true` if at least one deque is free
+    public boolean hasFree() {
+        return freeHead < pool.length;
+    }
+
     /// Returns the total pool capacity.
     ///
     /// @return the total number of deques in this pool

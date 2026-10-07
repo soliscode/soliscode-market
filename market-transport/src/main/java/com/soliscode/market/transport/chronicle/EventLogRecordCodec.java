@@ -25,6 +25,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 /// | executionTimestampNs | long |
 /// | clOrdId | UTF-8 string (stop-bit length + bytes) |
 /// | fillId | long — T-0209; absent in entries written before it (read as 0) |
+/// | refusedCommandType, refusalReason | 2 bytes — T-0219; absent in entries written before it (read as 0) |
 ///
 /// The venue-state events (T-0190) reuse the envelope:
 ///
@@ -87,6 +88,12 @@ public final class EventLogRecordCodec {
     private static void readFillId(final Bytes<?> bytes, final MutableMatchingEvent into) {
         if (bytes.readRemaining() >= Long.BYTES) {
             into.fillId(bytes.readLong());
+        }
+        // T-0219: the refusal marker follows the fill id, when the entry has one.
+        if (bytes.readRemaining() >= 2) {
+            int commandType = bytes.readUnsignedByte();
+            int reason = bytes.readUnsignedByte();
+            into.refusal(commandType, reason);
         }
     }
 

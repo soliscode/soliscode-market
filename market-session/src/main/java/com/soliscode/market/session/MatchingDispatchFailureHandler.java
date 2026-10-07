@@ -40,12 +40,24 @@ public final class MatchingDispatchFailureHandler {
     private static final Logger LOG = LoggerFactory.getLogger(MatchingDispatchFailureHandler.class);
 
     private final OrderContextStore orderContextStore;
+    private final @Nullable ExposureReleaseHandler exposureReleaseHandler;
 
     /// Creates the handler.
     ///
     /// @param orderContextStoreArg session order-context store (rollback target)
     public MatchingDispatchFailureHandler(final OrderContextStore orderContextStoreArg) {
+        this(orderContextStoreArg, null);
+    }
+
+    /// Creates the handler with the exposure tracker hook, so a cancel/replace that cannot be
+    /// queued also gives back the exposure its pre-trade check added (T-0219).
+    ///
+    /// @param orderContextStoreArg the order context store
+    /// @param exposureReleaseHandlerArg releases tracked exposure, or `null` if none is tracked
+    public MatchingDispatchFailureHandler(final OrderContextStore orderContextStoreArg,
+            final @Nullable ExposureReleaseHandler exposureReleaseHandlerArg) {
         this.orderContextStore = orderContextStoreArg;
+        this.exposureReleaseHandler = exposureReleaseHandlerArg;
     }
 
     /// Rolls back session-side state for the failed command and sends the
@@ -66,22 +78,22 @@ public final class MatchingDispatchFailureHandler {
             if (rejectCallback != null) {
                 rejectCallback.rejectOrderWithReason(orderId, 0, VENUE_BUSY_TEXT);
             }
-        } else if (ct == CommandType.CANCEL.wireValue()) {
+        } else if (ct == CommandType.CANCEL.wireValue() || ct == CommandType.CANCEL_REPLACE.wireValue()) {
+            // The request was never forwarded: undo everything accepting it changed (T-0219).
             MutableOrderContext ctx = orderContextStore.get(orderId);
             if (ctx != null) {
-                // T-0214: the cancel request was not forwarded, so no confirmation answers it.
-                ctx.setCancelRequested(false);
+                MutableOrderContext.PendingRequest request = ctx.pendingRequest();
+                if (request != null) {
+                    if (exposureReleaseHandler != null) {
+                        exposureReleaseHandler.undoRequest(ctx, request);
+                    }
+                    orderContextStore.restoreAfterRefusal(orderId, request);
+                } else {
+                    // A derived cancel (mass cancel, cancel-on-disconnect) changed nothing.
+                    ctx.setPendingReplace(false);
+                    ctx.setCancelRequested(false);
+                }
             }
-            restoreClOrdIdChain(orderId);
-            if (rejectCallback != null) {
-                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, VENUE_BUSY_TEXT);
-            }
-        } else if (ct == CommandType.CANCEL_REPLACE.wireValue()) {
-            MutableOrderContext ctx = orderContextStore.get(orderId);
-            if (ctx != null) {
-                ctx.setPendingReplace(false);
-            }
-            restoreClOrdIdChain(orderId);
             if (rejectCallback != null) {
                 rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, VENUE_BUSY_TEXT);
             }
@@ -98,10 +110,4 @@ public final class MatchingDispatchFailureHandler {
     /// forward to it restores the FIX-visible chain (per spec, after an
     /// OrderCancelReject the order continues under the pre-request
     /// ClOrdID).
-    private void restoreClOrdIdChain(final long orderId) {
-        MutableOrderContext ctx = orderContextStore.get(orderId);
-        if (ctx != null && ctx.prevClOrdId() != null) {
-            orderContextStore.updateClOrdId(orderId, ctx.prevClOrdId());
-        }
-    }
 }

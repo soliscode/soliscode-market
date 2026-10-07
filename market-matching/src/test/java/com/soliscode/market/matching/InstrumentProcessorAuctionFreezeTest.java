@@ -17,6 +17,7 @@ import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PostCloseMode;
+import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
@@ -109,6 +110,11 @@ class InstrumentProcessorAuctionFreezeTest {
                 e -> e.execType() == ExecType.REJECTED.wireValue() && e.orderId() == 202L);
         assertThat(f.sessionTransport.events).noneMatch(
                 e -> e.execType() == ExecType.CANCELLED.wireValue() && e.orderId() == 202L);
+        // T-0219: it is a refusal of the cancel (the order is untouched), with the reason.
+        assertThat(f.sessionTransport.events).anyMatch(e -> e.orderId() == 202L
+                && e.refusedCommandType() == CommandType.CANCEL.wireValue()
+                && e.refusalReason() == RefusalReason.AUCTION_FREEZE.wireValue());
+        assertThat(f.orderManager.getState(202L)).as("order still open").isNotNull();
     }
 
     @Test
@@ -131,6 +137,9 @@ class InstrumentProcessorAuctionFreezeTest {
                 e -> e.execType() == ExecType.REJECTED.wireValue() && e.orderId() == 203L);
         assertThat(f.sessionTransport.events).noneMatch(
                 e -> e.execType() == ExecType.CANCELLED.wireValue() && e.orderId() == 203L);
+        assertThat(f.sessionTransport.events).anyMatch(e -> e.orderId() == 203L
+                && e.refusedCommandType() == CommandType.CANCEL.wireValue()
+                && e.refusalReason() == RefusalReason.UNCROSSING.wireValue());
     }
 
     // T-0035 — verify HALTED/SUSPENDED reject NEW_ORDER at the matching
@@ -175,6 +184,114 @@ class InstrumentProcessorAuctionFreezeTest {
                 e -> e.execType() == ExecType.NEW.wireValue() && e.orderId() == 303L);
     }
 
+    // T-0219 — a rejected new order is not a refusal: the marker stays clear.
+    @Test
+    void rejectedNewOrder_carriesNoRefusalMarker() {
+        Fixture f = new Fixture(0L, 0L);
+        f.stateStore.transition(TradingState.HALTED, AuctionSubPhase.NONE);
+        f.sessionTransport.clear();
+
+        f.processor.processCommand(f.nextSeqNo++, limitBuy(401L, 100L, 10));
+
+        assertThat(f.sessionTransport.events).anyMatch(e -> e.orderId() == 401L
+                && e.execType() == ExecType.REJECTED.wireValue() && !e.isRequestRefusal());
+    }
+
+    // T-0219 — cancel/replace state gating (venue-wide setting).
+
+    @Test
+    void gatedReplace_isRefused_whileTheInstrumentIsHalted_andTheOrderIsUnchanged() {
+        Fixture f = new Fixture(0L, 0L, true);
+        f.processor.processCommand(f.nextSeqNo++, limitBuy(501L, 100L, 10));
+        f.stateStore.transition(TradingState.HALTED, AuctionSubPhase.NONE);
+        f.sessionTransport.clear();
+
+        f.processor.processCommand(f.nextSeqNo++, MatchingCommandFixtures.cancelReplace(501L, 101L, 10));
+
+        assertThat(f.sessionTransport.events).singleElement().satisfies(e -> {
+            assertThat(e.orderId()).isEqualTo(501L);
+            assertThat(e.execType()).isEqualTo(ExecType.REJECTED.wireValue());
+            assertThat(e.refusedCommandType()).isEqualTo(CommandType.CANCEL_REPLACE.wireValue());
+            assertThat(e.refusalReason()).isEqualTo(RefusalReason.TRADING_STATE.wireValue());
+        });
+        assertThat(f.orderManager.getState(501L).price()).as("price unchanged").isEqualTo(100L);
+    }
+
+    @Test
+    void gatedReplace_isRefused_whileSuspended() {
+        Fixture f = new Fixture(0L, 0L, true);
+        f.processor.processCommand(f.nextSeqNo++, limitBuy(502L, 100L, 10));
+        f.stateStore.transition(TradingState.SUSPENDED, AuctionSubPhase.NONE);
+        f.sessionTransport.clear();
+
+        f.processor.processCommand(f.nextSeqNo++, MatchingCommandFixtures.cancelReplace(502L, 101L, 10));
+
+        assertThat(f.sessionTransport.events).anyMatch(e -> e.orderId() == 502L
+                && e.refusalReason() == RefusalReason.TRADING_STATE.wireValue());
+    }
+
+    @Test
+    void gatedReplace_isRefused_insideAFreezeWindow_andWhileUncrossing() {
+        Fixture f = new Fixture(FREEZE_WINDOW_NANOS, FREEZE_WINDOW_NANOS, true);
+        f.processor.processCommand(f.nextSeqNo++, limitBuy(503L, 100L, 10));
+        f.stateStore.transition(TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING);
+        f.stateStore.setAuctionUncrossDeadlineNanos(System.nanoTime() + ONE_MILLI_NANOS);
+        f.sessionTransport.clear();
+
+        f.processor.processCommand(f.nextSeqNo++, MatchingCommandFixtures.cancelReplace(503L, 101L, 10));
+        assertThat(f.sessionTransport.events).anyMatch(e -> e.orderId() == 503L
+                && e.refusedCommandType() == CommandType.CANCEL_REPLACE.wireValue()
+                && e.refusalReason() == RefusalReason.AUCTION_FREEZE.wireValue());
+
+        f.stateStore.transition(TradingState.INTRADAY_AUCTION, AuctionSubPhase.UNCROSSING);
+        f.sessionTransport.clear();
+        f.processor.processCommand(f.nextSeqNo++, MatchingCommandFixtures.cancelReplace(503L, 101L, 10));
+        assertThat(f.sessionTransport.events).anyMatch(e -> e.orderId() == 503L
+                && e.refusalReason() == RefusalReason.UNCROSSING.wireValue());
+    }
+
+    @Test
+    void gatedReplace_ofALimitOrder_isAdmitted_whileAnAuctionCollects_outsideTheFreezeWindow() {
+        Fixture f = new Fixture(FREEZE_WINDOW_NANOS, FREEZE_WINDOW_NANOS, true);
+        f.processor.processCommand(f.nextSeqNo++, limitBuy(504L, 100L, 10));
+        f.stateStore.transition(TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING);
+        f.stateStore.setAuctionUncrossDeadlineNanos(System.nanoTime() + FAR_FUTURE_DELTA_NANOS);
+        f.sessionTransport.clear();
+
+        f.processor.processCommand(f.nextSeqNo++, MatchingCommandFixtures.cancelReplace(504L, 101L, 10));
+
+        assertThat(f.sessionTransport.events).anyMatch(
+                e -> e.orderId() == 504L && e.execType() == ExecType.REPLACE.wireValue());
+        assertThat(f.sessionTransport.events).noneMatch(MatchingEvent::isRequestRefusal);
+    }
+
+    @Test
+    void ungatedReplace_isAdmitted_inEveryState() {
+        Fixture f = new Fixture(FREEZE_WINDOW_NANOS, FREEZE_WINDOW_NANOS, false);
+        f.processor.processCommand(f.nextSeqNo++, limitBuy(505L, 100L, 10));
+        f.stateStore.transition(TradingState.HALTED, AuctionSubPhase.NONE);
+        f.sessionTransport.clear();
+
+        f.processor.processCommand(f.nextSeqNo++, MatchingCommandFixtures.cancelReplace(505L, 101L, 10));
+
+        assertThat(f.sessionTransport.events).anyMatch(
+                e -> e.orderId() == 505L && e.execType() == ExecType.REPLACE.wireValue());
+        assertThat(f.sessionTransport.events).noneMatch(MatchingEvent::isRequestRefusal);
+        assertThat(f.stateStore.cancelReplaceRefusal(System.nanoTime())).isEqualTo(RefusalReason.NONE);
+    }
+
+    @Test
+    void replaceInContinuousTrading_isNeverGated() {
+        Fixture f = new Fixture(FREEZE_WINDOW_NANOS, FREEZE_WINDOW_NANOS, true);
+        f.processor.processCommand(f.nextSeqNo++, limitBuy(506L, 100L, 10));
+        f.sessionTransport.clear();
+
+        f.processor.processCommand(f.nextSeqNo++, MatchingCommandFixtures.cancelReplace(506L, 101L, 10));
+
+        assertThat(f.sessionTransport.events).anyMatch(
+                e -> e.orderId() == 506L && e.execType() == ExecType.REPLACE.wireValue());
+    }
+
     /// -------------------------------------------------------------------------
     /// Fixture
     /// -------------------------------------------------------------------------
@@ -189,8 +306,13 @@ class InstrumentProcessorAuctionFreezeTest {
 
         @SuppressWarnings("NullAway")
         Fixture(final long newOrderFreezeNanos, final long cancelFreezeNanos) {
+            this(newOrderFreezeNanos, cancelFreezeNanos, true);
+        }
+
+        @SuppressWarnings("NullAway")
+        Fixture(final long newOrderFreezeNanos, final long cancelFreezeNanos, final boolean cancelReplaceGated) {
             stateStore = new InstrumentStateStore(INSTRUMENT_ID, TradingState.CONTINUOUS,
-                    newOrderFreezeNanos, cancelFreezeNanos);
+                    newOrderFreezeNanos, cancelFreezeNanos, cancelReplaceGated);
 
             OrderStatePool statePool = new OrderStatePool(64);
             StopEntryPool stopEntryPool = new StopEntryPool(16);
@@ -318,7 +440,8 @@ class InstrumentProcessorAuctionFreezeTest {
             .eventSeqNo(src.eventSeqNo())
             .receiptTimestampNs(src.receiptTimestampNs())
             .executionTimestampNs(src.executionTimestampNs())
-            .clOrdId(src.clOrdId());
+            .clOrdId(src.clOrdId())
+            .refusal(src.refusedCommandType(), src.refusalReason());
         return copy;
     }
 

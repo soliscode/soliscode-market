@@ -148,7 +148,8 @@ public final class TradeStatsProjection implements StatefulProjection {
         return new Projection<>() {
             @Override
             public void onRecord(final MatchingEvent event, final long srcSeq, final FeedSink sink) {
-                if (event.eventType() == EventType.EXEC_REPORT.wireValue()) {
+                // T-0219: a refused cancel or cancel/replace reports nothing about the order.
+                if (event.eventType() == EventType.EXEC_REPORT.wireValue() && !event.isRequestRefusal()) {
                     onReport(new Report(event.orderId(), event.execType(), event.fillPrice(), event.fillQuantity(),
                             event.leavesQuantity(), event.fillId(), srcSeq), sink);
                 }

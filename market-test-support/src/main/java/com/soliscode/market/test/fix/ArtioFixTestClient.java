@@ -431,14 +431,22 @@ public final class ArtioFixTestClient implements SessionHandler {
         }
     }
 
-    /// Alias of [#awaitExecReport] preserved for QFJ-side test-call
-    /// compatibility — OrderCancelReject (35=9) lands on the same queue.
+    /// Waits for the next message for the ClOrdID and requires it to be an
+    /// `OrderCancelReject (35=9)`. (It arrives on the same queue as execution reports. Until
+    /// T-0219 this accepted any message, which hid replaces that were confirmed instead of
+    /// rejected.)
     ///
     /// @param clOrdId the ClOrdID to correlate on
     /// @param timeout maximum wait
-    /// @return the captured message
+    /// @return the captured `OrderCancelReject`
+    /// @throws AssertionError if the next message for the ClOrdID is not a 35=9
     public FixView awaitOrderCancelReject(final String clOrdId, final Duration timeout) {
-        return awaitExecReport(clOrdId, timeout);
+        FixView message = awaitExecReport(clOrdId, timeout);
+        if (!"9".equals(message.msgType())) {
+            throw new AssertionError("Expected OrderCancelReject (35=9) for ClOrdID " + clOrdId
+                    + " but received MsgType=" + message.msgType());
+        }
+        return message;
     }
 
     /// Waits for `count` ER / OCR messages for the given ClOrdID and

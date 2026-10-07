@@ -218,7 +218,7 @@ public final class OrderContextStore {
     ///
     /// @param orderId the server-assigned order identifier
     /// @param newClOrdId the replacement client order identifier
-    public void updateClOrdId(final long orderId, final String newClOrdId) {
+    public synchronized void updateClOrdId(final long orderId, final String newClOrdId) {
         MutableOrderContext existing = byOrderId.get(orderId);
         if (existing == null) {
             return;
@@ -236,6 +236,29 @@ public final class OrderContextStore {
         if (logWriter != null) {
             logWriter.appendUpdateClOrdId(orderId, newClOrdId);
         }
+    }
+
+    /// T-0219 — Undoes a refused cancel or cancel/replace request on the order's context: the
+    /// order answers to its previous `ClOrdID` again (the request's id leaves the index), and
+    /// the context's peg, `ExecInst` and previous-id state are as before the request.
+    ///
+    /// Unlike the other mutations this may run on the outbound event thread (a refusal from
+    /// the matching engine arrives there), so it and [#updateClOrdId] are synchronized: a
+    /// request for the same order arriving on the inbound thread sees either the pending
+    /// request or the restored order, never a half-restored one.
+    ///
+    /// @param orderId the order
+    /// @param request the refused request (from [MutableOrderContext#pendingRequest()])
+    public synchronized void restoreAfterRefusal(final long orderId,
+            final MutableOrderContext.PendingRequest request) {
+        MutableOrderContext existing = byOrderId.get(orderId);
+        if (existing == null) {
+            return;
+        }
+        if (request.requestClOrdId().equals(existing.clOrdId())) {
+            updateClOrdId(orderId, request.priorClOrdId());
+        }
+        existing.restoreAfterRefusal(request);
     }
 
     /// Returns the count of non-terminal (active) order entries for the

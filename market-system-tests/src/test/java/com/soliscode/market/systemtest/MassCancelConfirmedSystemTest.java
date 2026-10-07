@@ -171,6 +171,119 @@ class MassCancelConfirmedSystemTest {
                 .build();
     }
 
+    /// T-0219 (findings 5 and 6) — while an auction is inside its cancel-freeze window the
+    /// matching engine refuses cancels. A participant's cancel request is answered with an
+    /// `OrderCancelReject` ("Auction freeze in effect") and the order stays open; a mass
+    /// cancel's per-order cancels are refused silently (no report says the order was rejected
+    /// or cancelled) and the `35=r` summary still arrives without waiting for the
+    /// confirmation timeout.
+    @Test
+    void cancelsRefusedInTheAuctionFreeze_areRejected_andTheMassCancelStillCompletes(
+            final @Autowired com.soliscode.market.app.config.TradingScheduler scheduler) {
+        String orderId = uniqueId();
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(orderId).symbol("AAPL")
+                .side('1').orderType('2').timeInForce('0')
+                .quantity("100").price("50")
+                .build(), orderId);
+        FixView ack = orderEntryClient.awaitExecReport(orderId, TIMEOUT);
+        assertThat(ack).isNew();
+
+        // An auction collecting with its uncross a minute away: inside the 10-minute window.
+        scheduler.transition(1, com.soliscode.market.api.TradingState.INTRADAY_AUCTION,
+                com.soliscode.market.api.AuctionSubPhase.COLLECTING,
+                System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60));
+        java.util.concurrent.locks.LockSupport.parkNanos(
+                java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(300));
+        try {
+            String cancelId = uniqueId();
+            orderEntryClient.send(com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder.create()
+                    .origClOrdId(orderId).clOrdId(cancelId).symbol("AAPL").side('1').build(), cancelId);
+            FixView reject = orderEntryClient.awaitOrderCancelReject(cancelId, TIMEOUT);
+
+            org.assertj.core.api.Assertions.assertThat(reject.getChar(434)).isEqualTo('1');
+            org.assertj.core.api.Assertions.assertThat(reject.getInt(102)).isEqualTo(99);
+            org.assertj.core.api.Assertions.assertThat(reject.getString(58)).isEqualTo("Auction freeze in effect");
+            org.assertj.core.api.Assertions.assertThat(reject.getChar(39)).as("still open").isEqualTo('0');
+            org.assertj.core.api.Assertions.assertThat(reject.getString(37)).isEqualTo(ack.getString(37));
+            org.assertj.core.api.Assertions.assertThat(reject.getString(41)).isEqualTo(orderId);
+
+            // A cancel/replace in the same window is refused by the matching engine as well,
+            // and the session undoes the rename: the reject names the order by its own ClOrdID.
+            String replaceId = uniqueId();
+            orderEntryClient.send(
+                    com.soliscode.market.test.fix.builder.ArtioOrderCancelReplaceRequestBuilder.create()
+                            .origClOrdId(orderId).clOrdId(replaceId).symbol("AAPL").side('1').orderType('2')
+                            .quantity(new java.math.BigDecimal("100")).price(new java.math.BigDecimal("51"))
+                            .build(), replaceId);
+            FixView replaceReject = orderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
+            org.assertj.core.api.Assertions.assertThat(replaceReject.getChar(434)).isEqualTo('2');
+            org.assertj.core.api.Assertions.assertThat(replaceReject.getInt(102)).isEqualTo(99);
+            org.assertj.core.api.Assertions.assertThat(replaceReject.getString(58))
+                    .isEqualTo("Auction freeze in effect");
+            org.assertj.core.api.Assertions.assertThat(replaceReject.getString(41)).isEqualTo(orderId);
+            org.assertj.core.api.Assertions.assertThat(replaceReject.getString(37)).isEqualTo(ack.getString(37));
+
+            // A mass cancel in the same window: its cancel for the order is refused too.
+            orderEntryClient.clearCaptured();
+            String massCancelId = uniqueId();
+            orderEntryClient.send(massCancelPerSecurity(massCancelId, "AAPL"));
+            FixView massCancelReport = orderEntryClient.awaitMessage("r", java.time.Duration.ofSeconds(5));
+            org.assertj.core.api.Assertions.assertThat(massCancelReport.getString(FixTags.CL_ORD_ID))
+                    .isEqualTo(massCancelId);
+            for (FixView message : orderEntryClient.capturedMessages()) {
+                org.assertj.core.api.Assertions.assertThat(message.msgType())
+                        .as("no execution report: the order was neither cancelled nor rejected")
+                        .isNotEqualTo("8");
+            }
+        } finally {
+            scheduler.transition(1, com.soliscode.market.api.TradingState.CONTINUOUS,
+                    com.soliscode.market.api.AuctionSubPhase.NONE);
+        }
+    }
+
+    /// T-0219 (finding 8) — a cancel/replace that would need a price level beyond the book's
+    /// limit is refused by the matching engine before the order leaves the book: the
+    /// participant gets an `OrderCancelReject` and the order is still there, cancellable by
+    /// its own ClOrdID. (This context limits the book to 8 levels.)
+    @Test
+    void replaceBeyondThePriceLevelLimit_isRejected_andTheOrderIsNotLost() {
+        // Two orders share the level at 50; seven more levels below it fill the book's limit.
+        String orderId = uniqueId();
+        for (String[] order : new String[][] {
+            {orderId, "50"}, {uniqueId(), "50"}, {uniqueId(), "49"}, {uniqueId(), "48"}, {uniqueId(), "47"},
+            {uniqueId(), "46"}, {uniqueId(), "45"}, {uniqueId(), "44"}, {uniqueId(), "43"}}) {
+            orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(order[0]).symbol("AAPL")
+                    .side('1').orderType('2').timeInForce('0')
+                    .quantity("10").price(order[1])
+                    .build(), order[0]);
+            assertThat(orderEntryClient.awaitExecReport(order[0], TIMEOUT)).isNew();
+        }
+
+        // Moving the order to 51 needs a ninth level; it shares its own, so none is freed.
+        String replaceId = uniqueId();
+        orderEntryClient.send(
+                com.soliscode.market.test.fix.builder.ArtioOrderCancelReplaceRequestBuilder.create()
+                        .origClOrdId(orderId).clOrdId(replaceId).symbol("AAPL").side('1').orderType('2')
+                        .quantity(new java.math.BigDecimal("10")).price(new java.math.BigDecimal("51"))
+                        .build(), replaceId);
+        FixView reject = orderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
+        org.assertj.core.api.Assertions.assertThat(reject.getChar(434)).isEqualTo('2');
+        org.assertj.core.api.Assertions.assertThat(reject.getInt(102)).isEqualTo(99);
+        org.assertj.core.api.Assertions.assertThat(reject.getString(58)).isEqualTo("Price level limit reached");
+        org.assertj.core.api.Assertions.assertThat(reject.getChar(39)).as("still open").isEqualTo('0');
+        org.assertj.core.api.Assertions.assertThat(reject.getString(41)).isEqualTo(orderId);
+
+        // The order was not lost: it is cancelled by its own ClOrdID.
+        String cancelId = uniqueId();
+        orderEntryClient.send(com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder.create()
+                .origClOrdId(orderId).clOrdId(cancelId).symbol("AAPL").side('1').build(), cancelId);
+        FixView cancelled = orderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+        assertThat(cancelled).isCancelled();
+        org.assertj.core.api.Assertions.assertThat(cancelled.getString(41)).isEqualTo(orderId);
+    }
+
     @Test
     void confirmed_perSecurity_35rEmittedAfterAllEr4Reports() throws Exception {
         // Seed two resting buy orders for AAPL.

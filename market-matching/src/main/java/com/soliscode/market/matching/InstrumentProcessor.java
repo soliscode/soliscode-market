@@ -28,6 +28,7 @@ import com.soliscode.market.api.OrderType;
 import com.soliscode.market.api.PegConfig;
 import com.soliscode.market.api.PollIdle;
 import com.soliscode.market.api.PostCloseMode;
+import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
@@ -954,12 +955,31 @@ public final class InstrumentProcessor implements Runnable {
 
         // F-035 Rule FRZ-2 — cancel freeze gate + queued-cancel short-circuit.
         if (commandType == CommandType.CANCEL.wireValue()) {
-            if (stateStore.isCancelFrozen(System.nanoTime())) {
-                emitRejectedEvent(command);
+            RefusalReason cancelRefusal = stateStore.cancelRefusal(System.nanoTime());
+            if (cancelRefusal != RefusalReason.NONE) {
+                // T-0219: a refusal, not a rejected order: the order stays as it is.
+                emitRefusedEvent(command, cancelRefusal);
                 lastAppliedSeqNo = seqNo;
                 return;
             }
             if (tifSupport.tryCancelFromQueue(command)) {
+                lastAppliedSeqNo = seqNo;
+                return;
+            }
+        }
+
+        // T-0219 — cancel/replace state gate (venue-wide setting): refuse a replace wherever a
+        // new order is refused, before anything in the book changes.
+        if (commandType == CommandType.CANCEL_REPLACE.wireValue()) {
+            RefusalReason replaceRefusal = stateStore.cancelReplaceRefusal(System.nanoTime());
+            if (replaceRefusal == RefusalReason.NONE && stateStore.isCancelReplaceGated()
+                    && !matchingEngine.isMatchingEnabled()
+                    && command.orderType() != OrderType.LIMIT.wireValue()) {
+                // Only limit orders may rest while matching is off (auction collecting, pre-open).
+                replaceRefusal = RefusalReason.TRADING_STATE;
+            }
+            if (replaceRefusal != RefusalReason.NONE) {
+                emitRefusedEvent(command, replaceRefusal);
                 lastAppliedSeqNo = seqNo;
                 return;
             }
@@ -1855,6 +1875,7 @@ public final class InstrumentProcessor implements Runnable {
             .cumulativeQuantity(src.cumulativeQuantity())
             .eventSeqNo(src.eventSeqNo())
             .fillId(src.fillId())
+            .refusal(src.refusedCommandType(), src.refusalReason())
             .receiptTimestampNs(src.receiptTimestampNs())
             .executionTimestampNs(src.executionTimestampNs())
             .clOrdId(src.clOrdId());
@@ -1897,6 +1918,22 @@ public final class InstrumentProcessor implements Runnable {
                             sessionTransports[sessionId];
             sessionTransport.send(copy);
         }
+    }
+
+    /// T-0219 — Reports that a cancel or cancel/replace request was refused. The order the
+    /// request named is untouched; the event carries the request's type and the reason so the
+    /// session answers with a cancel reject instead of treating the order as rejected.
+    private void emitRefusedEvent(final MatchingCommand command, final RefusalReason reason) {
+        syntheticEvent.reset();
+        syntheticEvent.eventType(1)
+                      .orderId(command.orderId())
+                      .execType(ExecType.REJECTED.wireValue())
+                      .fillPrice(0).fillQuantity(0)
+                      .leavesQuantity(0).cumulativeQuantity(0)
+                      .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0)
+                      .clOrdId(command.clOrdId())
+                      .refusal(command.commandType(), reason.wireValue());
+        routeEvent(syntheticEvent);
     }
 
     private void emitRejectedEvent(final MatchingCommand command) {

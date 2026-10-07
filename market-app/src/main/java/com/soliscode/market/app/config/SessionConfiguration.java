@@ -774,6 +774,8 @@ public class SessionConfiguration {
             final PositionFillHandler positionFillHandler,
             final SessionTradingStateCache sessionTradingStateCache,
             final OeOutboundSender oeOutboundSender) {
+        // T-0219: a cancel/replace that cannot be queued gives back its exposure too.
+        acceptor.setExposureReleaseHandler(exposureReleaseHandler);
         return new ArtioOutboundEventPoller(
                 matchingTransport,
                 orderContextStore,

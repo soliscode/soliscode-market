@@ -154,6 +154,8 @@ Session-layer record (keyed on order identity) holding all non-matching fields n
 
 **`pendingReplace` flag:** When the session layer forwards a `CancelReplaceRequest` to the matching queue, it sets `pendingReplace=true` on the `OrderContext`. A subsequent `CancelReplaceRequest` or `CancelRequest` arriving while the flag is set is immediately rejected with `OrderCancelReject` (`CxlRejReason=3, OrderAlreadyInPendingStatus`); the command is **not** forwarded to the matching queue. The flag is cleared when any resolution event arrives from the matching layer: `ExecType=Replace` (replace confirmed), `ExecType=Fill` (order fully filled before replace processed), `ExecType=Cancelled` (cancel processed), or `ExecType=Rejected`. If a fill event (`ExecType=PartialFill`) arrives while `pendingReplace=true`, the fill is processed normally; the flag remains set until the replace result arrives.
 
+**Pending request (T-0219, ADR-038):** alongside the flag, the order context records the one cancel or cancel/replace request that has been forwarded and not yet resolved, with the values it changed (the order's `ClOrdID` chain, peg parameters, `ExecInst`, the exposure its pre-trade check added). The request is resolved by its confirmation (Replace, or Cancelled for a cancel) or by a refusal, on which the context is restored. A second request for the order while one is pending is rejected (`CxlRejReason=3`). The context also records how an order ended without being filled (cancelled, expired, rejected), because the context outlives the order.
+
 ### OrderContext Store
 
 | Field | Type | Description |

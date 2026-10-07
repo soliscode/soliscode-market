@@ -90,6 +90,23 @@ class TradeStatsProjectionTest {
     }
 
     @Test
+    void aRefusedCancelOrReplace_isNotTheEndOfTheOrder_norATradeRecord() {
+        // T-0219: REJECTED with the refusal marker says a request was refused; the order is
+        // still open, so a fill that follows is still joined to it.
+        order(1, Side.BUY);
+        order(2, Side.SELL);
+        int recordsBefore = sink.events(TradeStatsProjection.TRADES).size();
+        long index = ++seq;
+        projection.eventLog().onRecord(new MutableMatchingEvent().eventType(EventType.EXEC_REPORT.wireValue())
+                .orderId(1).execType(ExecType.REJECTED.wireValue()).refusal(CommandType.CANCEL.wireValue(), 2),
+                index, sink);
+        assertThat(sink.events(TradeStatsProjection.TRADES)).as("no trade record for a refusal").hasSize(recordsBefore);
+
+        trade(1, 2, 100, 10, F1, 0);
+        assertThat(row()).containsEntry("tradeCount", 1L).containsEntry("volume", 10L);
+    }
+
+    @Test
     void aBustOfAFillOlderThanTheHistory_isSkipped() {
         TradeStatsProjection small = new TradeStatsProjection(codec, 0L, 2, now::get);
         for (int i = 1; i <= 6; i++) {

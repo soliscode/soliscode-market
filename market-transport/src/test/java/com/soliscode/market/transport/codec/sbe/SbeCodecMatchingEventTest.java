@@ -219,4 +219,30 @@ class SbeCodecMatchingEventTest {
 
         assertThat(codec.decode(buffer, 0).fillId()).isEqualTo(3L << 20 | 2L);
     }
+
+    @Test
+    void refusalMarker_roundTrips_andIsZeroWhenNotSet() {
+        codec.encodeEvent(partialFillEvent(777L).refusal(3, 5), buffer, 0);
+        MatchingEvent refusal = codec.decode(buffer, 0);
+        assertThat(refusal.refusedCommandType()).isEqualTo(3);
+        assertThat(refusal.refusalReason()).isEqualTo(5);
+        assertThat(refusal.isRequestRefusal()).isTrue();
+
+        // A later event encoded into the same buffer must not inherit the marker.
+        codec.encodeEvent(partialFillEvent(778L), buffer, 0);
+        MatchingEvent plain = codec.decode(buffer, 0);
+        assertThat(plain.refusedCommandType()).isZero();
+        assertThat(plain.refusalReason()).isZero();
+        assertThat(plain.isRequestRefusal()).isFalse();
+    }
+
+    @Test
+    void refusalMarker_doesNotDisturbTheNeighbouringFields() {
+        // The marker occupies the two bytes between eventSeqNo and receiptTimestampNs.
+        codec.encodeEvent(partialFillEvent(777L).eventSeqNo(Long.MAX_VALUE).receiptTimestampNs(-1L)
+                .refusal(255, 255), buffer, 0);
+        MatchingEvent decoded = codec.decode(buffer, 0);
+        assertThat(decoded.eventSeqNo()).isEqualTo(Long.MAX_VALUE);
+        assertThat(decoded.receiptTimestampNs()).isEqualTo(-1L);
+    }
 }

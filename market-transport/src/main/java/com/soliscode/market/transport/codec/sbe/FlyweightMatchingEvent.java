@@ -31,6 +31,19 @@ public class FlyweightMatchingEvent implements MatchingEvent {
     @Override public long executionTimestampNs() { return decoder.executionTimestampNs(); }
     @Override public long fillId()               { return decoder.fillId(); }
 
+    // T-0219: a record older than schema version 4 decodes these as the null value (255).
+    @Override
+    public int refusedCommandType() {
+        short v = decoder.refusedCommandType();
+        return v == MatchingEventDecoder.refusedCommandTypeNullValue() ? 0 : v;
+    }
+
+    @Override
+    public int refusalReason() {
+        short v = decoder.refusalReason();
+        return v == MatchingEventDecoder.refusalReasonNullValue() ? 0 : v;
+    }
+
     @Override
     public String clOrdId() {
         StringBuilder sb = new StringBuilder(64);

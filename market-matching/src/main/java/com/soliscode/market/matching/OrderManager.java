@@ -17,6 +17,7 @@ import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.Side;
 import com.soliscode.market.api.features.ExecInstFlags;
 
@@ -410,7 +411,9 @@ public final class OrderManager {
                                final List<MatchingEvent> results) {
         OrderState state = orderStates.get(command.orderId());
         if (state == null) {
-            // Order not found — ignore
+            // T-0219: the order is no longer open here (filled, cancelled, expired or never
+            // accepted). Say so, so the request is answered instead of vanishing.
+            emitRefusedEvent(command, RefusalReason.ORDER_NOT_OPEN, results);
             return;
         }
 
@@ -421,6 +424,15 @@ public final class OrderManager {
                                       final List<MatchingEvent> results) {
         OrderState state = orderStates.get(command.orderId());
         if (state == null) {
+            // T-0219: no longer open here; the replace arrived too late.
+            emitRefusedEvent(command, RefusalReason.ORDER_NOT_OPEN, results);
+            return;
+        }
+
+        // T-0219 — refuse, before anything changes, a replace the order cannot take.
+        RefusalReason refusal = replaceRefusal(command, state, engine);
+        if (refusal != RefusalReason.NONE) {
+            emitRefusedEvent(command, refusal, results);
             return;
         }
 
@@ -763,6 +775,38 @@ public final class OrderManager {
             removeFromIndex(accountOrders, passiveState.accountId(), orderId);
         }
         statePool.release(passiveState);
+    }
+
+    /// T-0219 — Why a cancel/replace cannot be applied to an open order, or
+    /// [RefusalReason#NONE]: it would change the order's type class, leave no quantity above
+    /// what has filled, or need a price level the book cannot create.
+    private static RefusalReason replaceRefusal(final MatchingCommand command, final OrderState state,
+                                                final ClobMatchingEngine engine) {
+        if (OrderType.reportedClass(command.orderType()) != OrderType.reportedClass(state.orderType())) {
+            return RefusalReason.ORDER_TYPE_CHANGE;
+        }
+        if (command.quantity() <= state.cumQty()) {
+            return RefusalReason.QUANTITY_NOT_ABOVE_FILLED;
+        }
+        if (command.price() != state.price()) {
+            OrderBook book = state.side() == Side.BUY.wireValue() ? engine.bids() : engine.asks();
+            if (!book.canMoveLevel(state.price(), command.price())) {
+                return RefusalReason.PRICE_LEVEL_LIMIT;
+            }
+        }
+        return RefusalReason.NONE;
+    }
+
+    /// T-0219 — Reports a refused cancel or cancel/replace: `REJECTED` with the refused
+    /// request's type and the reason. Nothing about the order changed.
+    private void emitRefusedEvent(final MatchingCommand command, final RefusalReason reason,
+                                  final List<MatchingEvent> results) {
+        ClobMatchingEngine.MutableMatchingEventImpl event = claimEvent();
+        event.eventType(1).orderId(command.orderId()).execType(ExecType.REJECTED.wireValue())
+             .fillPrice(0).fillQuantity(0).leavesQuantity(0).cumulativeQuantity(0)
+             .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("")
+             .refusal(command.commandType(), reason.wireValue());
+        results.add(event);
     }
 
     private void emitReplaceEvent(final long orderId, final long leavesQty, final long cumQty,

@@ -136,7 +136,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     private final InstrumentService instrumentService;
     private final OrderContextStore orderContextStore;
     /// T-0150 — rollback + client reject on failed matching dispatch.
-    private final MatchingDispatchFailureHandler dispatchFailureHandler;
+    private volatile MatchingDispatchFailureHandler dispatchFailureHandler;
         private final SessionDispatcher sessionDispatcher;
         private final Transport<RfqCommand, RfqEvent> rfqTransport;
         private final @Nullable DropCopyDispatcher dropCopyDispatcher;
@@ -1286,6 +1286,16 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         } catch (RuntimeException e) {
             LOG.error("Failed to send cancel reject session={}", session.compositeKey(), e);
         }
+    }
+
+    /// T-0219 — Supplies the exposure tracker hook, so a cancel/replace that cannot be queued
+    /// for matching also gives back the exposure its pre-trade check added. Wired after
+    /// construction by the composition root.
+    ///
+    /// @param exposureReleaseHandler the exposure release handler, or `null` if none is tracked
+    public void setExposureReleaseHandler(final @Nullable ExposureReleaseHandler exposureReleaseHandler) {
+        this.dispatchFailureHandler =
+                new MatchingDispatchFailureHandler(this.orderContextStore, exposureReleaseHandler);
     }
 
     /// Allocates a new venue-internal intSessionId, skipping any in

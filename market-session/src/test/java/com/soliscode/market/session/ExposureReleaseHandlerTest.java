@@ -64,6 +64,58 @@ class ExposureReleaseHandlerTest {
     }
 
     @Test
+    void onEvent_keepsTheOrder_whenACancelOrReplaceIsRefused() {
+        // T-0219: execType=4 with a refused command type is a refusal of the request, not
+        // the end of the order, which is still resting.
+        for (int refused : new int[] {2, 3}) {
+            handler.onEvent(new Refusal(1L, refused));
+            assertThat(openOrderTracker.getRestingCount()).isEqualTo(1);
+            assertThat(openOrderTracker.notionalOf(1L)).isEqualTo(100_0000L);
+        }
+    }
+
+    @Test
+    void undoRequest_putsTheOrdersExposureBack_afterARefusedReplace() {
+        MutableOrderContext order = new MutableOrderContext(new OrderContext(
+                1L, "ORD-1", 1, 1, 0, 0, 0, 10_000L, 100L, 0L, 0L, 1, 7, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0),
+                "AAPL", "ACCT1");
+        firmOpenOrderTracker.tryAddOrder(7, 100_0000L);
+        // The replacement's pre-trade check re-added the order at its new notional.
+        openOrderTracker.tryAddOrder(1L, 150_0000L);
+        firmOpenOrderTracker.tryAddOrder(7, 150_0000L);
+        order.beginRequest(true, "RPL-1", 100_0000L, 150_0000L, 150_0000L);
+
+        handler.undoRequest(order, java.util.Objects.requireNonNull(order.pendingRequest()));
+
+        assertThat(openOrderTracker.notionalOf(1L)).isEqualTo(100_0000L);
+        assertThat(openOrderTracker.getExposure()).isEqualTo(100_0000L);
+        assertThat(openOrderTracker.getRestingCount()).isEqualTo(1);
+    }
+
+    @Test
+    void undoRequest_changesNothing_forARequestThatAddedNoExposure() {
+        MutableOrderContext order = new MutableOrderContext(new OrderContext(
+                1L, "ORD-1", 1, 1, 0, 0, 0, 10_000L, 100L, 0L, 0L, 1, 7, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0),
+                "AAPL", "ACCT1");
+        order.beginRequest(false, "CXL-1", -1L, 0L, 0L);
+
+        handler.undoRequest(order, java.util.Objects.requireNonNull(order.pendingRequest()));
+
+        assertThat(openOrderTracker.notionalOf(1L)).isEqualTo(100_0000L);
+        assertThat(openOrderTracker.getExposure()).isEqualTo(100_0000L);
+    }
+
+    @Test
+    void undoReAdd_removesAnOrderThatWasNotTrackedBeforeTheRequest() {
+        openOrderTracker.tryAddOrder(2L, 50_0000L);
+
+        openOrderTracker.undoReAdd(2L, -1L, 50_0000L);
+
+        assertThat(openOrderTracker.notionalOf(2L)).isEqualTo(-1L);
+        assertThat(openOrderTracker.getExposure()).isEqualTo(100_0000L);
+    }
+
+    @Test
     void onEvent_removesOrder_whenExpired() {
         // execType=6 (Expired) — terminal
         handler.onEvent(event(1L, 6, 0L));
@@ -121,5 +173,20 @@ class ExposureReleaseHandlerTest {
             @Override public long executionTimestampNs(){ return 0L; }
             @Override public String clOrdId()           { return ""; }
         };
+    }
+
+    /// A refused cancel (2) or cancel/replace (3): `REJECTED` with the refusal marker.
+    private record Refusal(long orderId, int refusedCommandType) implements MatchingEvent {
+        @Override public int eventType()            { return 1; }
+        @Override public int execType()             { return 4; }
+        @Override public long fillPrice()           { return 0L; }
+        @Override public long fillQuantity()        { return 0L; }
+        @Override public long leavesQuantity()      { return 0L; }
+        @Override public long cumulativeQuantity()  { return 0L; }
+        @Override public long eventSeqNo()          { return 0L; }
+        @Override public long receiptTimestampNs()  { return 0L; }
+        @Override public long executionTimestampNs(){ return 0L; }
+        @Override public String clOrdId()           { return ""; }
+        @Override public int refusalReason()        { return 2; }
     }
 }

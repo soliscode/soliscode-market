@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.TradingState;
 
 /// Per-instrument trading state map (single-threaded matching-layer version).
@@ -52,6 +53,11 @@ public class InstrumentStateStore {
     /// `newOrderFreezeNanos`, applied to CANCEL commands.
     private final long cancelFreezeNanos;
 
+    /// T-0219 — whether a cancel/replace is refused in the states that gate a new order
+    /// (halted, suspended, uncrossing, the auction freeze windows). Venue-wide configuration
+    /// set at construction: one setting for all instruments.
+    private final boolean cancelReplaceGated;
+
     /// Creates a state store for one instrument with freeze gates disabled
     /// (`newOrderFreezeNanos = cancelFreezeNanos = 0`). Test-fixture and
     /// legacy call sites use this constructor.
@@ -72,6 +78,24 @@ public class InstrumentStateStore {
     ///                          (`0` disables the gate)
     public InstrumentStateStore(final int instrumentIdArg, final TradingState initialState,
                                 final long newOrderFreezeNanosArg, final long cancelFreezeNanosArg) {
+        this(instrumentIdArg, initialState, newOrderFreezeNanosArg, cancelFreezeNanosArg, true);
+    }
+
+    /// Creates a state store for one instrument with the given freeze windows and
+    /// cancel/replace gating.
+    ///
+    /// @param instrumentIdArg the instrument ID
+    /// @param initialState the initial trading state
+    /// @param newOrderFreezeNanosArg new-order freeze window in nanoseconds
+    ///                            (`0` disables the gate)
+    /// @param cancelFreezeNanosArg cancel freeze window in nanoseconds
+    ///                          (`0` disables the gate)
+    /// @param cancelReplaceGatedArg whether a cancel/replace is refused in the states that
+    ///                           gate a new order (T-0219)
+    public InstrumentStateStore(final int instrumentIdArg, final TradingState initialState,
+                                final long newOrderFreezeNanosArg, final long cancelFreezeNanosArg,
+                                final boolean cancelReplaceGatedArg) {
+        this.cancelReplaceGated = cancelReplaceGatedArg;
         this.instrumentId = instrumentIdArg;
         this.state = initialState;
         this.subPhase = AuctionSubPhase.NONE;
@@ -254,6 +278,50 @@ public class InstrumentStateStore {
             return false;
         }
         return (auctionUncrossDeadlineNanos - nowNanos) <= cancelFreezeNanos;
+    }
+
+    /// T-0219 — Returns why a cancel request is refused right now, or [RefusalReason#NONE]:
+    /// the book is uncrossing, or the instrument is inside the cancel-freeze window.
+    ///
+    /// @param nowNanos current monotonic-clock reading
+    /// @return the refusal reason, or `NONE` if a cancel is admitted
+    public RefusalReason cancelRefusal(final long nowNanos) {
+        if (!isCancelFrozen(nowNanos)) {
+            return RefusalReason.NONE;
+        }
+        return subPhase == AuctionSubPhase.UNCROSSING ? RefusalReason.UNCROSSING : RefusalReason.AUCTION_FREEZE;
+    }
+
+    /// T-0219 — Returns why a cancel/replace is refused in the current trading state, or
+    /// [RefusalReason#NONE]. With cancel/replace gating off (venue-wide setting) a replace is
+    /// admitted in every state, as before T-0219. With it on, a replace is refused wherever a
+    /// new order is: while the book uncrosses, inside either auction freeze window, and while
+    /// the instrument is halted or suspended.
+    ///
+    /// @param nowNanos current monotonic-clock reading
+    /// @return the refusal reason, or `NONE` if a cancel/replace is admitted
+    public RefusalReason cancelReplaceRefusal(final long nowNanos) {
+        if (!cancelReplaceGated) {
+            return RefusalReason.NONE;
+        }
+        if (subPhase == AuctionSubPhase.UNCROSSING && isAuctionState()) {
+            return RefusalReason.UNCROSSING;
+        }
+        if (isNewOrderFrozen(nowNanos) || isCancelFrozen(nowNanos)) {
+            return subPhase == AuctionSubPhase.UNCROSSING
+                    ? RefusalReason.UNCROSSING : RefusalReason.AUCTION_FREEZE;
+        }
+        if (state == TradingState.HALTED || state == TradingState.SUSPENDED) {
+            return RefusalReason.TRADING_STATE;
+        }
+        return RefusalReason.NONE;
+    }
+
+    /// Returns whether cancel/replace gating is on (T-0219).
+    ///
+    /// @return `true` if a cancel/replace is refused in the states that gate a new order
+    public boolean isCancelReplaceGated() {
+        return cancelReplaceGated;
     }
 
     /// Returns `true` if the book is frozen (no new orders accepted).

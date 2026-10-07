@@ -1,0 +1,359 @@
+package com.soliscode.market.session;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.agrona.DirectBuffer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RefusalReason;
+import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.session.fixoe.OeOutboundSender;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
+
+import uk.co.real_logic.artio.session.CompositeKey;
+import uk.co.real_logic.artio.session.Session;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/// T-0219 — what the session does when the matching engine refuses a cancel or cancel/replace:
+/// the participant's request is answered with an `OrderCancelReject` and everything accepting
+/// it changed is put back; a cancel the venue generated is completed silently; the order is
+/// never reported as rejected and never loses its exposure.
+@Tag("unit")
+class CancelRefusalRoutingTest {
+
+    private static final int SESSION_ID = 3;
+    private static final long ORDER_ID = ((long) SESSION_ID << 48) | 11L;
+    private static final int FIRM_ID = 1;
+
+    private final List<String> sent = new ArrayList<>();
+    private OrderContextStore store;
+    private OpenOrderTracker openOrders;
+    private FirmOpenOrderTracker firmOpenOrders;
+    private PendingCancelAllRegistry cancelAllRegistry;
+    private ArtioMarketAcceptor acceptor;
+    private Map<Integer, Session> sessions;
+    private ArtioOutboundEventPoller poller;
+    private long seqNo = 1;
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void setUp() {
+        store = new OrderContextStore();
+        openOrders = new OpenOrderTracker(0, 0L);
+        firmOpenOrders = new FirmOpenOrderTracker(Map.of(FIRM_ID, 5_000_000_000L));
+        cancelAllRegistry = mock(PendingCancelAllRegistry.class);
+        acceptor = mock(ArtioMarketAcceptor.class);
+        sessions = new HashMap<>();
+        sessions.put(SESSION_ID, session());
+        InMemoryInstrumentService instruments = new InMemoryInstrumentService();
+        instruments.applyInstrumentCreated(
+                new Instrument(1, "AAPL", 1, 0, 0, 1, 0, TradingMode.ORDER,
+                        0, 0, false, null, 0, 0, false, false, "DEFAULT", 0, 0),
+                Principal.SYSTEM);
+        ArtioExecutionReportBuilder builder = new ArtioExecutionReportBuilder(
+                new ExecIdGenerator(0), new DuplicateEventFilter(2), instruments, new LastTradePriceCache(16));
+        poller = new ArtioOutboundEventPoller(
+                (Transport<MatchingCommand, MatchingEvent>) mock(Transport.class),
+                store, builder, sessions, cancelAllRegistry, null,
+                new ExposureReleaseHandler(openOrders, firmOpenOrders, store), null, null,
+                acceptor, participant -> null,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
+    }
+
+    // ---------------------------------------------------------------- a participant's request
+
+    @Test
+    void refusedReplace_isAnsweredWithACancelReject_andTheOrderIsAsBefore() {
+        MutableOrderContext order = order("ORD-1");
+        openOrders.tryAddOrder(ORDER_ID, 1_000_000L);
+        firmOpenOrders.tryAddOrder(FIRM_ID, 1_000_000L);
+        // What accepting the replace does: record the request, apply its changes, rename.
+        openOrders.tryAddOrder(ORDER_ID, 1_500_000L);
+        firmOpenOrders.tryAddOrder(FIRM_ID, 1_500_000L);
+        order.beginRequest(true, "RPL-1", 1_000_000L, 1_500_000L, 1_500_000L);
+        order.updatePegParams((byte) 3, 2, 990_000L);
+        order.updateExecInst(1);
+        order.setPendingReplace(true);
+        store.updateClOrdId(ORDER_ID, "RPL-1");
+
+        poller.route(refusal(CommandType.CANCEL_REPLACE, RefusalReason.ORDER_TYPE_CHANGE));
+
+        assertThat(sent).singleElement().satisfies(message -> assertThat(body(message)).isEqualTo(
+                "35=9|37=" + ORDER_ID + "|11=RPL-1|41=ORD-1|39=0|434=2|102=99|"
+                        + "58=OrdType cannot be changed via cancel/replace|"));
+        assertThat(order.clOrdId()).isEqualTo("ORD-1");
+        assertThat(order.prevClOrdId()).isNull();
+        assertThat(store.getOrderIdByClOrdId("ORD-1")).isEqualTo(ORDER_ID);
+        assertThat(store.getOrderIdByClOrdId("RPL-1")).isNegative();
+        assertThat(order.isPendingReplace()).isFalse();
+        assertThat(order.pendingRequest()).isNull();
+        assertThat(order.pegType()).as("peg change undone").isEqualTo((byte) 0);
+        assertThat(order.pegOffset()).isZero();
+        assertThat(order.execInst()).as("ExecInst change undone").isZero();
+        assertThat(openOrders.notionalOf(ORDER_ID)).as("order's exposure as before").isEqualTo(1_000_000L);
+        assertThat(openOrders.getExposure()).isEqualTo(1_000_000L);
+        // The firm holds 1,000,000 again: there is room for exactly the rest of its limit.
+        assertThat(firmOpenOrders.tryAddOrder(FIRM_ID, 4_999_000_000L)).isTrue();
+        assertThat(firmOpenOrders.tryAddOrder(FIRM_ID, 1L)).isFalse();
+    }
+
+    @Test
+    void cancelRefusedBecauseTheOrderIsNoLongerOpen_isTooLate_withTheOrdersStatus() {
+        MutableOrderContext order = order("ORD-1");
+        acceptCancel(order, "CXL-1");
+        order.addFill(100, 1_000_000L);
+
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.ORDER_NOT_OPEN));
+
+        assertThat(sent).singleElement().satisfies(message -> assertThat(body(message)).isEqualTo(
+                "35=9|37=" + ORDER_ID + "|11=CXL-1|41=ORD-1|39=2|434=1|102=0|58=Order already terminal|"));
+        assertThat(order.clOrdId()).isEqualTo("ORD-1");
+        assertThat(order.isCancelRequested()).isFalse();
+    }
+
+    @Test
+    void cancelRefusedInAnAuctionFreeze_saysSo_andTheOrderCanBeCancelledLater() {
+        MutableOrderContext order = order("ORD-1");
+        acceptCancel(order, "CXL-1");
+
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE));
+
+        assertThat(body(sent.get(0))).isEqualTo(
+                "35=9|37=" + ORDER_ID + "|11=CXL-1|41=ORD-1|39=0|434=1|102=99|58=Auction freeze in effect|");
+        // The order answers to its own ClOrdID again and takes a new cancel request.
+        assertThat(store.getOrderIdByClOrdId("ORD-1")).isEqualTo(ORDER_ID);
+        assertThat(order.pendingRequest()).isNull();
+        acceptCancel(order, "CXL-2");
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.UNCROSSING));
+        assertThat(body(sent.get(1))).isEqualTo(
+                "35=9|37=" + ORDER_ID + "|11=CXL-2|41=ORD-1|39=0|434=1|102=99|58=Book frozen during uncrossing|");
+    }
+
+    @Test
+    void everyRefusalReason_hasAReasonCodeAndAText() {
+        for (RefusalReason reason : RefusalReason.values()) {
+            assertThat(CancelRejects.textFor(reason)).as(reason.name()).isNotBlank();
+            assertThat(CancelRejects.cxlRejReasonFor(reason)).as(reason.name())
+                    .isEqualTo(reason == RefusalReason.ORDER_NOT_OPEN ? 0 : 99);
+        }
+    }
+
+    @Test
+    void refusal_neverReportsTheOrderAsRejected_norReleasesItsExposure() {
+        MutableOrderContext order = order("ORD-1");
+        openOrders.tryAddOrder(ORDER_ID, 1_000_000L);
+        acceptCancel(order, "CXL-1");
+
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE));
+
+        assertThat(sent).noneMatch(message -> message.contains("\u000135=8\u0001"));
+        assertThat(openOrders.notionalOf(ORDER_ID)).isEqualTo(1_000_000L);
+        assertThat(order.closedStatus()).as("the order did not end").isEqualTo((char) 0);
+    }
+
+    @Test
+    void duplicateRefusalEvent_isIgnored() {
+        MutableOrderContext order = order("ORD-1");
+        acceptCancel(order, "CXL-1");
+        MatchingEvent refusal = refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE);
+
+        poller.route(refusal);
+        poller.route(refusal);
+
+        assertThat(sent).hasSize(1);
+    }
+
+    // ---------------------------------------------------------------- a cancel the venue generated
+
+    @Test
+    void refusedVenueGeneratedCancel_sendsNothing_andCompletesTheMassCancelCount() {
+        MutableOrderContext order = order("ORD-1");
+
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.AUCTION_FREEZE));
+
+        assertThat(sent).isEmpty();
+        verify(acceptor).recordMassCancelConfirmation(ORDER_ID);
+        assertThat(order.clOrdId()).isEqualTo("ORD-1");
+    }
+
+    @Test
+    void refusedVenueGeneratedCancel_forAnOfflineParticipant_releasesTheCancelAllGate() {
+        MutableOrderContext order = order("ORD-1");
+        sessions.clear();
+
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.ORDER_NOT_OPEN));
+
+        assertThat(sent).isEmpty();
+        verify(cancelAllRegistry).decrementByParticipant("CLIENT");
+        verify(acceptor, never()).recordMassCancelConfirmation(anyLong());
+        assertThat(order.pendingRequest()).isNull();
+    }
+
+    @Test
+    void refusalForAnOrderWithNoContext_releasesTheCancelAllGateBySession() {
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.ORDER_NOT_OPEN));
+
+        assertThat(sent).isEmpty();
+        verify(cancelAllRegistry).decrementBySessionId(SESSION_ID);
+    }
+
+    @Test
+    void pendingCancel_isNotAnsweredByARefusedReplace() {
+        // The pending request is a cancel; a refusal of a replace is not its answer.
+        MutableOrderContext order = order("ORD-1");
+        acceptCancel(order, "CXL-1");
+
+        poller.route(refusal(CommandType.CANCEL_REPLACE, RefusalReason.ORDER_NOT_OPEN));
+
+        assertThat(sent).isEmpty();
+        assertThat(order.pendingRequest()).isNotNull();
+        assertThat(order.clOrdId()).isEqualTo("CXL-1");
+    }
+
+    // ---------------------------------------------------------------- a rejected new order
+
+    @Test
+    void newOrderRejectedWhileACancelIsPending_isReportedUnderItsOwnClOrdId_thenTheCancelIsTooLate() {
+        MutableOrderContext order = order("ORD-1");
+        acceptCancel(order, "CXL-1");
+
+        poller.route(event(ExecType.REJECTED, 0, 0));
+        poller.route(refusal(CommandType.CANCEL, RefusalReason.ORDER_NOT_OPEN));
+
+        assertThat(sent).hasSize(2);
+        assertThat(body(sent.get(0))).startsWith("35=8|37=" + ORDER_ID + "|11=ORD-1|").contains("|150=8|39=8|");
+        assertThat(body(sent.get(1))).isEqualTo(
+                "35=9|37=" + ORDER_ID + "|11=CXL-1|41=ORD-1|39=8|434=1|102=0|58=Order already terminal|");
+        assertThat(order.closedStatus()).isEqualTo(MutableOrderContext.CLOSED_REJECTED);
+    }
+
+    @Test
+    void replaceConfirmation_resolvesThePendingReplace() {
+        MutableOrderContext order = order("ORD-1");
+        order.beginRequest(true, "RPL-1", -1L, 0L, 0L);
+        order.setPendingReplace(true);
+        store.updateClOrdId(ORDER_ID, "RPL-1");
+
+        poller.route(event(ExecType.REPLACE, 100, 0));
+
+        assertThat(order.pendingRequest()).isNull();
+        assertThat(order.clOrdId()).isEqualTo("RPL-1");
+        assertThat(body(sent.get(0))).contains("|11=RPL-1|41=ORD-1|").contains("|150=5|");
+    }
+
+    @Test
+    void unsolicitedCancelWhileAReplaceIsPending_leavesTheReplaceToBeRefused() {
+        MutableOrderContext order = order("ORD-1");
+        order.beginRequest(true, "RPL-1", -1L, 0L, 0L);
+        order.setPendingReplace(true);
+        store.updateClOrdId(ORDER_ID, "RPL-1");
+
+        poller.route(event(ExecType.CANCELLED, 0, 0));
+        assertThat(order.pendingRequest()).as("the replace is still unanswered").isNotNull();
+
+        poller.route(refusal(CommandType.CANCEL_REPLACE, RefusalReason.ORDER_NOT_OPEN));
+        assertThat(body(sent.get(1))).isEqualTo(
+                "35=9|37=" + ORDER_ID + "|11=RPL-1|41=ORD-1|39=4|434=2|102=0|58=Order already terminal|");
+    }
+
+    // ---------------------------------------------------------------- fixtures
+
+    private MutableOrderContext order(final String clOrdId) {
+        OrderContext immutable = new OrderContext(
+                ORDER_ID, clOrdId, 1, SESSION_ID,
+                0, 0, 0, 1_000_000L, 100L, 0L, 0L, 1, FIRM_ID, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        MutableOrderContext ctx = new MutableOrderContext(immutable, "AAPL", "ACCT1", "CLIENT");
+        store.put(ctx);
+        return ctx;
+    }
+
+    /// What the translator does when it accepts a cancel request.
+    private void acceptCancel(final MutableOrderContext order, final String cancelClOrdId) {
+        order.beginRequest(false, cancelClOrdId, -1L, 0L, 0L);
+        store.updateClOrdId(ORDER_ID, cancelClOrdId);
+        order.setCancelRequested(true);
+    }
+
+    private MatchingEvent refusal(final CommandType refused, final RefusalReason reason) {
+        return event(ExecType.REJECTED, 0, refused.wireValue(), reason.wireValue());
+    }
+
+    private MatchingEvent event(final ExecType execType, final long leaves, final int refused) {
+        return event(execType, leaves, refused, 0);
+    }
+
+    private MatchingEvent event(final ExecType execType, final long leaves, final int refused, final int reason) {
+        final long seq = seqNo++;
+        return new MatchingEvent() {
+            @Override public int eventType() { return 1; }
+            @Override public long orderId() { return ORDER_ID; }
+            @Override public int execType() { return execType.wireValue(); }
+            @Override public long fillPrice() { return 0L; }
+            @Override public long fillQuantity() { return 0L; }
+            @Override public long leavesQuantity() { return leaves; }
+            @Override public long cumulativeQuantity() { return 0L; }
+            @Override public long eventSeqNo() { return seq; }
+            @Override public long receiptTimestampNs() { return 0L; }
+            @Override public long executionTimestampNs() { return 0L; }
+            @Override public String clOrdId() { return ""; }
+            @Override public int refusedCommandType() { return refused; }
+            @Override public int refusalReason() { return reason; }
+        };
+    }
+
+    /// A live session that records every framed message sent on it.
+    private Session session() {
+        Session session = mock(Session.class);
+        CompositeKey key = mock(CompositeKey.class);
+        when(key.localCompId()).thenReturn("MARKET");
+        when(key.remoteCompId()).thenReturn("CLIENT");
+        when(session.compositeKey()).thenReturn(key);
+        when(session.trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong()))
+                .thenAnswer(invocation -> {
+                    DirectBuffer buffer = invocation.getArgument(0);
+                    int offset = invocation.getArgument(1);
+                    int length = invocation.getArgument(2);
+                    byte[] copy = new byte[length];
+                    buffer.getBytes(offset, copy);
+                    sent.add(new String(copy, StandardCharsets.US_ASCII));
+                    return 1L;
+                });
+        return session;
+    }
+
+    /// The application body of a framed message (from `35=` up to the checksum), with `|` for
+    /// the field separator and the session header fields removed.
+    private static String body(final String frame) {
+        String text = frame.replace('\u0001', '|');
+        int start = text.indexOf("|35=") + 1;
+        int end = text.lastIndexOf("10=");
+        String withHeader = text.substring(start, end);
+        // header after 35: 49, 56, 34, 52
+        int afterHeader = withHeader.indexOf("|52=");
+        afterHeader = withHeader.indexOf('|', afterHeader + 1) + 1;
+        return withHeader.substring(0, withHeader.indexOf('|') + 1) + withHeader.substring(afterHeader);
+    }
+}

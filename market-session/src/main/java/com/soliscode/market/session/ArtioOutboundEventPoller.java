@@ -8,13 +8,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PollIdle;
+import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
 import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 import com.soliscode.market.session.fixoe.OeOutboundSender;
 
@@ -79,6 +82,8 @@ public final class ArtioOutboundEventPoller implements Runnable {
     private final OeOutboundSender oeSender;
     /// Reusable report view; owned by the poll thread.
     private final MutableOeExecReportView reportView = new MutableOeExecReportView();
+    /// Reusable cancel-reject view (T-0219); owned by the poll thread.
+    private final MutableOeCancelRejectView cancelRejectView = new MutableOeCancelRejectView();
 
     private volatile boolean running = true;
     private volatile boolean paused;
@@ -202,6 +207,11 @@ public final class ArtioOutboundEventPoller implements Runnable {
         Session session = idToSessionMap.get(sessionId);
 
         MutableOrderContext ctx = orderContextStore.get(event.orderId());
+        if (event.isRequestRefusal()) {
+            // T-0219: a refused cancel or cancel/replace. Nothing happened to the order.
+            routeRefusal(event, ctx, sessionId);
+            return;
+        }
         if (ctx == null) {
             // T-0155: CANCELLED with no context is expected during mass-cancel
             // of disconnected sessions (context already removed) — keep DEBUG.
@@ -275,6 +285,73 @@ public final class ArtioOutboundEventPoller implements Runnable {
         }
 
         fireDownstream(event);
+    }
+
+    /// T-0219 — Handles the matching engine's refusal of a cancel or cancel/replace.
+    ///
+    /// - **A participant's request** (the order has a matching pending request): everything
+    ///   accepting the request changed is put back (the order's `ClOrdID`, its peg and
+    ///   `ExecInst` values, the exposure the replacement's pre-trade check added), and the
+    ///   participant is answered with an `OrderCancelReject`.
+    /// - **A cancel the venue generated** (mass cancel, cancel-on-disconnect, cancel-if-not-
+    ///   best): the participant asked for nothing, so nothing is sent; the mass-cancel and
+    ///   cancel-all bookkeeping is completed as for a confirmed cancel, so neither waits for
+    ///   a confirmation that will not come.
+    ///
+    /// No execution report is sent and the order's exposure is not released: the order is
+    /// exactly as it was.
+    private void routeRefusal(final MatchingEvent event, final @Nullable MutableOrderContext ctx,
+                              final int sessionId) {
+        final long orderId = event.orderId();
+        if (ctx == null) {
+            LOG.debug("No context for orderId={} — dropping refusal event", orderId);
+            pendingCancelAllRegistry.decrementBySessionId(sessionId);
+            return;
+        }
+        if (!execReportBuilder.acceptOnce(event, 0)) {
+            return;
+        }
+        final boolean cancelReplace = event.refusedCommandType() == CommandType.CANCEL_REPLACE.wireValue();
+        final RefusalReason reason = RefusalReason.fromWire(event.refusalReason());
+        Session session = sessionFor(ctx, sessionId);
+        MutableOrderContext.PendingRequest request = ctx.pendingRequest();
+        if (request != null && request.cancelReplace() == cancelReplace) {
+            if (exposureReleaseHandler != null) {
+                exposureReleaseHandler.undoRequest(ctx, request);
+            }
+            orderContextStore.restoreAfterRefusal(orderId, request);
+            LOG.info("Matching refused {} orderId={} reason={}",
+                    cancelReplace ? "cancel/replace" : "cancel", orderId, reason);
+            if (session != null) {
+                CancelRejects.fill(cancelRejectView, cancelReplace, CancelRejects.cxlRejReasonFor(reason), ctx,
+                        request.requestClOrdId(), request.priorClOrdId(), CancelRejects.textFor(reason));
+                long pos = oeSender.sendOrderCancelReject(session, cancelRejectView);
+                if (pos < 0L) {
+                    LOG.warn("Artio backpressure on cancel reject rc={} session={}", pos, session.compositeKey());
+                }
+            }
+            return;
+        }
+        // A cancel the venue generated for this order.
+        if (session != null) {
+            massCancelConfirmationSink.recordMassCancelConfirmation(orderId);
+        } else if (ctx.senderCompID() != null) {
+            pendingCancelAllRegistry.decrementByParticipant(ctx.senderCompID());
+        } else {
+            pendingCancelAllRegistry.decrementBySessionId(sessionId);
+        }
+    }
+
+    /// Resolves the live session for an order: by the session id encoded in the order id, or
+    /// (T-0148 / ADR-020) by the owning participant when that id is stale after a restart.
+    private @Nullable Session sessionFor(final MutableOrderContext ctx, final int sessionId) {
+        Session session = idToSessionMap.get(sessionId);
+        String owner = ctx.senderCompID();
+        if (owner != null
+                && (session == null || !owner.equals(session.compositeKey().remoteCompId()))) {
+            return sessionByParticipant.apply(owner);
+        }
+        return session;
     }
 
     private void fireDownstream(final MatchingEvent event) {

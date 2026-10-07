@@ -55,6 +55,23 @@ public final class OrderBook {
         deque.addLast(entry);
     }
 
+    /// Returns whether an order resting at `fromPrice` can be re-rested at `toPrice` without
+    /// exceeding the book's price-level limit (T-0219): the target level already exists, the
+    /// level pool has a free level, or the order is alone at its current level (which is
+    /// released when the order leaves it). Lets a cancel/replace be refused before the order is
+    /// taken out of the book.
+    ///
+    /// @param fromPrice the order's current price
+    /// @param toPrice the price it would rest at
+    /// @return `false` if resting at `toPrice` would need a level the book cannot create
+    public boolean canMoveLevel(final long fromPrice, final long toPrice) {
+        if (levels.get(toKey(toPrice)) != null || dequePool.hasFree()) {
+            return true;
+        }
+        ArrayDeque<OrderEntry> current = levels.get(toKey(fromPrice));
+        return current != null && current.size() == 1;
+    }
+
     /// Removes a specific order by orderId from the given price level. Returns the deque to
     /// the pool if the level empties.
     ///

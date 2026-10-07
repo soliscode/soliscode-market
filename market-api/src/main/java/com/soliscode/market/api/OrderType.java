@@ -62,4 +62,19 @@ public enum OrderType {
             case LIMIT, IOC, FOK, STOP_LIMIT, LOO, LOC -> true;
         };
     }
+
+    /// Returns the order-type class a participant sees for a domain order type (T-0219):
+    /// market, stop, stop-limit, or limit for everything else (limit, IOC, FOK, the auction
+    /// types). It is the type an execution report shows, and a cancel/replace may not move an
+    /// order from one class to another.
+    ///
+    /// @param wireValue a domain order type wire value
+    /// @return the wire value of [#MARKET], [#STOP], [#STOP_LIMIT] or [#LIMIT]
+    public static int reportedClass(final int wireValue) {
+        if (wireValue == MARKET.wireValue() || wireValue == STOP.wireValue()
+                || wireValue == STOP_LIMIT.wireValue()) {
+            return wireValue;
+        }
+        return LIMIT.wireValue();
+    }
 }
