@@ -461,14 +461,14 @@ The trigger `ExecType=New` is emitted before the converted order's matching swee
 | Field | Known order | Unknown order |
 |-------|-------------|---------------|
 | `OrderID (37)` | the order's id | `NONE` |
-| `OrdStatus (39)` | the order's current status: 0 New, 1 Partially filled, 2 Filled, 9 Suspended | 8 Rejected |
+| `OrdStatus (39)` | the order's current status: 0 New, 1 Partially filled, 2 Filled, 4 Canceled, C Expired, 9 Suspended | 8 Rejected |
 | `ClOrdID (11)` / `OrigClOrdID (41)` | echoed from the request | echoed from the request |
 | `CxlRejResponseTo (434)` | 1 for a rejected cancel request, 2 for a rejected cancel/replace request | same |
 | `CxlRejReason (102)` | see the causes below | 1 |
 
 | Cause (raised by the session layer before the request reaches matching) | `CxlRejReason (102)` |
 |---|---|
-| `OrigClOrdID` names no order the venue can resolve (never existed, or already cancelled or expired) | 1 Unknown order |
+| `OrigClOrdID` names no order the venue can resolve (it never existed on this venue) | 1 Unknown order |
 | The order is fully filled | 0 Too late to cancel |
 | A cancel/replace is already pending for the order | 3 Order already in pending status |
 | The cancel/replace reuses a `ClOrdID` already used | 6 Duplicate ClOrdID |
@@ -476,7 +476,10 @@ The trigger `ExecType=New` is emitted before the converted order's matching swee
 
 A cancel or cancel/replace request that carries no `ClOrdID` or no `OrigClOrdID` cannot be answered with an `OrderCancelReject` (both are required on it). It is answered with a `BusinessMessageReject (35=j)`, `BusinessRejectReason (380) = 5` (conditionally required field missing), `RefMsgType (372)` = the request's type, and a text naming the missing field.
 
-A cancel/replace that passes the session layer and is then refused by the matching engine (for example an order-type change) is currently reported as an `ExecutionReport` with `ExecType=Rejected`, not as an `OrderCancelReject`; see #219.
+**Known gaps (#219).** The session layer does not yet make every check this contract implies, and the matching engine does not refuse what the session lets through:
+- a cancel/replace that changes `OrdType`, or reduces the quantity to or below the filled quantity, is **accepted** and confirmed with `ExecType=Replace` instead of being rejected;
+- a cancel or cancel/replace for an order that has already been cancelled or expired is forwarded and receives **no reply** (the order's context is still resolvable, so it is not rejected as unknown, and the matching engine ignores a request for an order it no longer holds);
+- a cancel refused by the matching engine during an auction's cancel freeze or uncrossing is reported as an `ExecutionReport` with `ExecType=Rejected`, not as an `OrderCancelReject`.
 
 **Stop trigger dual ExecType=New — client integration note:** Clients receive two `ExecType=New` reports for a stop order — one at submission (`OrdType=3 Stop` or `OrdType=4 StopLimit`) and one at trigger (`OrdType` changes to `1 Market` or `2 Limit` respectively). Clients must distinguish these by `OrdType`: the first New has the original stop `OrdType`; the second New has the converted `OrdType`. Both carry the same `OrderID` (tag 37).
 

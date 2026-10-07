@@ -239,6 +239,12 @@ public final class ArtioExecutionReportBuilder {
         if (isResolution) {
             ctx.setPendingReplace(false);
         }
+        // T-0214: remember how the order ended, for the status a later cancel reject reports.
+        if (execType == EXEC_CANCELLED) {
+            ctx.setClosedStatus(MutableOrderContext.CLOSED_CANCELLED);
+        } else if (execType == EXEC_EXPIRED) {
+            ctx.setClosedStatus(MutableOrderContext.CLOSED_EXPIRED);
+        }
         return true;
     }
 

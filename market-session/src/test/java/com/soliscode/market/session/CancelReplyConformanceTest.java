@@ -274,6 +274,16 @@ class CancelReplyConformanceTest {
         open.addFill(60, 10_000L);
         assertThat(CancelRejects.statusOf(open)).isEqualTo(OeOrdStatus.FILLED);
 
+        // A cancelled or expired order stays resolvable; its report recorded how it ended.
+        MutableOrderContext cancelled = newOrder("ORD-C", 100);
+        cancelled.addFill(10, 10_000L);
+        builder.fill(event(ExecType.CANCELLED), cancelled, 0, new MutableOeExecReportView());
+        assertThat(CancelRejects.statusOf(cancelled)).isEqualTo(OeOrdStatus.CANCELLED);
+
+        MutableOrderContext expired = newOrder("ORD-E", 100);
+        builder.fill(event(ExecType.EXPIRED), expired, 0, new MutableOeExecReportView());
+        assertThat(CancelRejects.statusOf(expired)).isEqualTo(OeOrdStatus.EXPIRED);
+
         MutableOrderContext suspended = newOrder("ORD-S", 100);
         suspended.markSuspended();
         assertThat(CancelRejects.statusOf(suspended)).isEqualTo(OeOrdStatus.SUSPENDED);

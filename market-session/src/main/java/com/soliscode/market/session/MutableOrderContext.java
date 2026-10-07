@@ -31,6 +31,12 @@ import com.soliscode.market.api.OrderContext;
 /// Thread safety: session thread (T1) only — no synchronization.
 public final class MutableOrderContext {
 
+    /// [#closedStatus()] value: the order was cancelled.
+    public static final char CLOSED_CANCELLED = '4';
+    /// [#closedStatus()] value: the order expired.
+    public static final char CLOSED_EXPIRED = 'C';
+
+
     private final OrderContext immutable;
 
     // Mutable fill tracking
@@ -90,6 +96,11 @@ public final class MutableOrderContext {
     /// T-0214 — `true` once a participant's `OrderCancelRequest` for this order has been
     /// accepted and forwarded: the cancel confirmation then answers that request.
     private volatile boolean cancelRequested;
+    /// T-0214 — how the order ended without being filled, once the venue has reported it:
+    /// `'4'` cancelled, `'C'` expired, or 0 while it has not. A fill is read from the
+    /// quantities instead. The context stays in the store after the order ends, so this is
+    /// what tells a later request that the order is no longer open.
+    private volatile char closedStatus;
 
     /// Creates a mutable context wrapping the given immutable order
     /// context. Equivalent to calling the senderCompID-aware
@@ -292,6 +303,18 @@ public final class MutableOrderContext {
     /// `ExecutionReportBuilder` once stamped on the outbound 35=8.
     /// @param text the text to attach, or `null` to clear
     public void setCancelText(final @Nullable String text) { this.cancelText = text; }
+
+    /// T-0214 — Returns how the order ended without being filled: [#CLOSED_CANCELLED],
+    /// [#CLOSED_EXPIRED], or 0 if the venue has not reported either.
+    /// @return the closed status, or 0
+    public char closedStatus() { return closedStatus; }
+
+    /// T-0214 — Records that the venue reported the order cancelled or expired. Called on the
+    /// outbound event path when that report is built.
+    /// @param closedStatusArg [#CLOSED_CANCELLED] or [#CLOSED_EXPIRED]
+    public void setClosedStatus(final char closedStatusArg) {
+        this.closedStatus = closedStatusArg;
+    }
 
     /// T-0214 — Returns `true` if a participant's cancel request for this order has been
     /// accepted, so the next cancel confirmation answers it (and carries `OrigClOrdID`). An

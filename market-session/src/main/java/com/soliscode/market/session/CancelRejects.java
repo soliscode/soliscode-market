@@ -10,8 +10,9 @@ import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
 ///
 /// - **Response to**: a cancel request or a cancel/replace request, from the type of the
 ///   message being rejected.
-/// - **Order id and status**: the real id and current status of a known order; `NONE` and
-///   Rejected for an order the venue could not resolve (as FIX specifies for an unknown order).
+/// - **Order id and status**: the real id and current status of an order the venue resolved
+///   (including one that has since been filled, cancelled or expired); `NONE` and Rejected for
+///   an order it could not resolve (as FIX specifies for an unknown order).
 /// - **Reason**: the canonical cancel reject reason the translator raised.
 ///
 /// Thread safety: stateless.
@@ -57,14 +58,21 @@ final class CancelRejects {
     }
 
     /// The current status of the targeted order, from what its context records: suspended;
-    /// open with or without fills; or done. A done order still in the store has been filled
-    /// (a cancelled or expired order is no longer resolvable and is reported as unknown).
+    /// cancelled or expired (once the venue has reported it); open with or without fills; or
+    /// filled. The context of an order stays in the store after the order ends, so a request
+    /// against a cancelled or expired order still resolves it.
     ///
     /// @param order the order's context, or `null` if the order is unknown
     /// @return the status to report
     static OeOrdStatus statusOf(final @Nullable MutableOrderContext order) {
         if (order == null) {
             return OeOrdStatus.REJECTED;
+        }
+        if (order.closedStatus() == MutableOrderContext.CLOSED_CANCELLED) {
+            return OeOrdStatus.CANCELLED;
+        }
+        if (order.closedStatus() == MutableOrderContext.CLOSED_EXPIRED) {
+            return OeOrdStatus.EXPIRED;
         }
         if (order.isSuspended()) {
             return OeOrdStatus.SUSPENDED;
