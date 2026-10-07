@@ -43,6 +43,34 @@ public final class OpenOrderTracker {
         return true;
     }
 
+    /// Returns the notional tracked for an order (T-0219).
+    ///
+    /// @param orderId the order
+    /// @return its tracked notional, or -1 if the order is not tracked
+    public long notionalOf(final long orderId) {
+        Long notional = orderNotionals.get(orderId);
+        return notional != null ? notional : -1L;
+    }
+
+    /// T-0219 — Undoes the exposure a refused cancel/replace added: the order is tracked at
+    /// the notional it had before the request (or not at all), and the added notional leaves
+    /// the total.
+    ///
+    /// @param orderId the order
+    /// @param priorNotional the order's notional before the request, or -1 if it was untracked
+    /// @param addedNotional the notional the request added
+    public void undoReAdd(final long orderId, final long priorNotional, final long addedNotional) {
+        if (addedNotional <= 0) {
+            return;
+        }
+        totalExposure -= addedNotional;
+        if (priorNotional >= 0) {
+            orderNotionals.put(orderId, priorNotional);
+        } else {
+            orderNotionals.remove(orderId);
+        }
+    }
+
     /// Removes an order (on fill, cancel, or expire event).
     ///
     /// @param orderId the order to remove

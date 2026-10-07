@@ -2,6 +2,8 @@ package com.soliscode.market.session;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.RefusalReason;
+import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
 import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
 
@@ -39,6 +41,32 @@ final class CancelRejects {
                 clOrdId, origClOrdId, statusOf(order), !cancelReplaceRequest, cxlRejReason, reason);
     }
 
+    /// T-0219 — The cancel reject reason for a refusal by the matching engine: too late when
+    /// the order is no longer open there, otherwise "other" with the cause in the text.
+    ///
+    /// @param reason why the matching engine refused the request
+    /// @return the canonical cancel reject reason
+    static int cxlRejReasonFor(final RefusalReason reason) {
+        return reason == RefusalReason.ORDER_NOT_OPEN ? OeCodes.CXL_REJ_TOO_LATE : OeCodes.CXL_REJ_OTHER;
+    }
+
+    /// T-0219 — The reject text for a refusal by the matching engine.
+    ///
+    /// @param reason why the matching engine refused the request
+    /// @return the text to send
+    static String textFor(final RefusalReason reason) {
+        return switch (reason) {
+            case ORDER_NOT_OPEN -> "Order already terminal";
+            case AUCTION_FREEZE -> "Auction freeze in effect";
+            case UNCROSSING -> "Book frozen during uncrossing";
+            case ORDER_TYPE_CHANGE -> "OrdType cannot be changed via cancel/replace";
+            case QUANTITY_NOT_ABOVE_FILLED -> "OrderQty must exceed the quantity already filled";
+            case TRADING_STATE -> "Cancel/replace not accepted in the current trading state";
+            case PRICE_LEVEL_LIMIT -> "Price level limit reached";
+            case NONE, OTHER -> "Request refused";
+        };
+    }
+
     /// Returns the name of the id a request must carry for the venue to answer it with an
     /// `OrderCancelReject`, if it is missing: both `ClOrdID` and `OrigClOrdID` are required on
     /// a 35=9. A cancel or cancel/replace request lacking one is answered with a
@@ -73,6 +101,9 @@ final class CancelRejects {
         }
         if (order.closedStatus() == MutableOrderContext.CLOSED_EXPIRED) {
             return OeOrdStatus.EXPIRED;
+        }
+        if (order.closedStatus() == MutableOrderContext.CLOSED_REJECTED) {
+            return OeOrdStatus.REJECTED;
         }
         if (order.isSuspended()) {
             return OeOrdStatus.SUSPENDED;

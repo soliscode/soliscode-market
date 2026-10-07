@@ -63,6 +63,12 @@ public final class PreTradeValidator {
     // Peg order configuration (Feature 025) — set after construction; DISABLED until wired
     private PegConfig pegConfig = PegConfig.DISABLED;
 
+    // T-0219 — what the most recent validate() call added to the exposure trackers, so a
+    // cancel/replace that is later refused can have exactly that removed. Inbound thread only.
+    private long lastPriorSessionNotional = -1L;
+    private long lastAddedSessionNotional;
+    private long lastAddedFirmNotional;
+
     /// Creates a validator with risk stores disabled.
     ///
     /// @param instrumentServiceArg instrument service
@@ -216,6 +222,30 @@ public final class PreTradeValidator {
         this.pegConfig = config;
     }
 
+    /// Returns the order's tracked open notional before the most recent [#validate] call
+    /// touched it, or -1 if it was untracked or the call did not reach the exposure check.
+    ///
+    /// @return the prior session notional, or -1
+    public long lastPriorSessionNotional() {
+        return lastPriorSessionNotional;
+    }
+
+    /// Returns the notional the most recent [#validate] call added to the session's open
+    /// exposure (0 if none).
+    ///
+    /// @return the added session notional
+    public long lastAddedSessionNotional() {
+        return lastAddedSessionNotional;
+    }
+
+    /// Returns the notional the most recent [#validate] call added to the firm's open
+    /// exposure (0 if none).
+    ///
+    /// @return the added firm notional
+    public long lastAddedFirmNotional() {
+        return lastAddedFirmNotional;
+    }
+
     /// Validates an order against all pre-trade rules.
     ///
     /// @param ctx the order context with session-level fields
@@ -238,6 +268,9 @@ public final class PreTradeValidator {
             final int restingOrderCount,
             final long transactTimeMs) {
 
+        lastPriorSessionNotional = -1L;
+        lastAddedSessionNotional = 0L;
+        lastAddedFirmNotional = 0L;
         boolean isCancel = MSG_TYPE_CANCEL.equals(msgType);
 
         // Step 0: Kill switch block
@@ -642,9 +675,11 @@ public final class PreTradeValidator {
                         LimitType.MAX_OPEN_EXPOSURE, accountId, 0, firmId, instrumentId);
                 if (maxExposure > 0) {
                     long orderNotional = price * qty;
+                    lastPriorSessionNotional = openOrderTracker.notionalOf(ctx.orderId());
                     if (!openOrderTracker.tryAddOrder(ctx.orderId(), orderNotional)) {
                         return "Open exposure limit exceeded";
                     }
+                    lastAddedSessionNotional = orderNotional;
                 }
             }
 
@@ -661,6 +696,7 @@ public final class PreTradeValidator {
                         }
                         return "Firm open exposure limit exceeded";
                     }
+                    lastAddedFirmNotional = orderNotional;
                 }
             }
 

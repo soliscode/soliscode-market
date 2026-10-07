@@ -137,6 +137,16 @@ public final class ArtioExecutionReportBuilder {
         this.clock = clockArg;
     }
 
+    /// T-0219 — Runs the duplicate-event filter for an event this builder does not report (a
+    /// refused cancel or cancel/replace, which the caller answers with a cancel reject).
+    ///
+    /// @param event the matching event
+    /// @param shardId the matching shard the event came from
+    /// @return `false` if the event was already seen and must be ignored
+    public boolean acceptOnce(final MatchingEvent event, final int shardId) {
+        return duplicateEventFilter.accept(event, shardId);
+    }
+
     void setSessionRateLimitCtx(final @Nullable SessionRateLimitContext ctx) {
         this.sessionRateLimitCtx = ctx;
     }
@@ -164,7 +174,7 @@ public final class ArtioExecutionReportBuilder {
         encoder.execID(execIdGenerator.next());
         encoder.execType(mapExecType(execType));
         encoder.ordStatus(deriveOrdStatus(execType, leavesQty, ctx.cumQty()));
-        encoder.clOrdID(ctx.clOrdId());
+        encoder.clOrdID(reportedClOrdId(execType, ctx));
         final String origClOrdId = origClOrdIdFor(execType, ctx);
         if (origClOrdId != null) {
             encoder.origClOrdID(origClOrdId);
@@ -244,6 +254,19 @@ public final class ArtioExecutionReportBuilder {
             ctx.setClosedStatus(MutableOrderContext.CLOSED_CANCELLED);
         } else if (execType == EXEC_EXPIRED) {
             ctx.setClosedStatus(MutableOrderContext.CLOSED_EXPIRED);
+        } else if (execType == EXEC_REJECTED) {
+            // T-0219: refusals of a cancel or replace never reach this builder, so this is the
+            // order itself being rejected on entry.
+            ctx.setClosedStatus(MutableOrderContext.CLOSED_REJECTED);
+        }
+        // T-0219: a pending request is resolved by the event that applies it. Anything else
+        // (a fill, an unsolicited cancel) leaves it pending: the matching engine will refuse
+        // it, and that refusal answers the participant.
+        MutableOrderContext.PendingRequest pending = ctx.pendingRequest();
+        if (pending != null
+                && ((execType == EXEC_REPLACE && pending.cancelReplace())
+                    || (execType == EXEC_CANCELLED && !pending.cancelReplace()))) {
+            ctx.clearPendingRequest();
         }
         return true;
     }
@@ -271,7 +294,7 @@ public final class ArtioExecutionReportBuilder {
         view.execId(execIdGenerator.next());
         view.execType(oeExecType(mapExecType(execType)));
         view.ordStatus(oeOrdStatus(deriveOrdStatus(execType, leavesQty, ctx.cumQty())));
-        view.clOrdId(ctx.clOrdId());
+        view.clOrdId(reportedClOrdId(execType, ctx));
         final String origClOrdId = origClOrdIdFor(execType, ctx);
         if (origClOrdId != null) {
             view.origClOrdId(origClOrdId);
@@ -591,6 +614,18 @@ public final class ArtioExecutionReportBuilder {
                                       ? FIX_ORDSTATUS_PARTIAL : FIX_ORDSTATUS_NEW;
             default                -> FIX_ORDSTATUS_NEW;
         };
+    }
+
+    /// Returns the `ClOrdID (11)` a report carries: the order's current id, except (T-0219)
+    /// when the order itself is rejected on entry while a cancel or replace for it is already
+    /// pending. The order was renamed to that request's id when the request was accepted, but
+    /// the rejection answers the new order, so it carries the order's own id.
+    private static String reportedClOrdId(final int execType, final MutableOrderContext ctx) {
+        MutableOrderContext.PendingRequest pending = ctx.pendingRequest();
+        if (execType == EXEC_REJECTED && pending != null) {
+            return pending.priorClOrdId();
+        }
+        return ctx.clOrdId();
     }
 
     /// Returns the `OrigClOrdID (41)` a report carries, or `null` for none. A report that

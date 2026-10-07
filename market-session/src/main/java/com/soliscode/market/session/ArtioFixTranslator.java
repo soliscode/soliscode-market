@@ -532,8 +532,18 @@ public final class ArtioFixTranslator {
                 rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, ctx, "Order already terminal");
                 return null;
             }
+            if (ctx.closedStatus() != 0) {
+                // T-0219: cancelled, expired or rejected; its context is still resolvable.
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, ctx, "Order already terminal");
+                return null;
+            }
             if (ctx.isPendingReplace()) {
                 rejectCallback.rejectCancel(OeCodes.CXL_REJ_ALREADY_PENDING, ctx, "Order is pending replace");
+                return null;
+            }
+            if (ctx.pendingRequest() != null) {
+                // T-0219: an earlier cancel for this order is still outstanding.
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_ALREADY_PENDING, ctx, "Order is pending cancel");
                 return null;
             }
 
@@ -554,6 +564,8 @@ public final class ArtioFixTranslator {
             int instrumentId = instrumentService.resolveInstrumentId(symbol);
 
             String cancelClOrdId = a.clOrdId().toString();
+            // T-0219: remember what this request changes, in case it is refused.
+            ctx.beginRequest(false, cancelClOrdId, -1L, 0L, 0L);
             orderContextStore.updateClOrdId(orderId, cancelClOrdId);
             // T-0214: the confirmation of this cancel answers a request, so it carries OrigClOrdID.
             ctx.setCancelRequested(true);
@@ -611,9 +623,20 @@ public final class ArtioFixTranslator {
                 rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Cannot replace suspended order");
                 return null;
             }
+            if (origCtx.closedStatus() != 0) {
+                // T-0219: cancelled, expired or rejected; its context is still resolvable.
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, origCtx, "Order already terminal");
+                return null;
+            }
             if (origCtx.isPendingReplace()) {
                 rejectCallback.rejectCancel(OeCodes.CXL_REJ_ALREADY_PENDING, origCtx,
                         "Order is pending replace");
+                return null;
+            }
+            if (origCtx.pendingRequest() != null) {
+                // T-0219: a cancel for this order is still outstanding.
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_ALREADY_PENDING, origCtx,
+                        "Order is pending cancel");
                 return null;
             }
 
@@ -645,6 +668,20 @@ public final class ArtioFixTranslator {
             String account = a.hasAccount() ? a.account().toString() : origCtx.account();
             int accountId = account != null ? membershipService.resolveAccountId(account) : 0;
             int domainSide = domainSide(fixSide);
+
+            // T-0219 (F-002 Rule 7): the replacement must keep the order's type class and leave
+            // quantity above what has already filled.
+            int replacementOrderType = deriveOrderType(fixOrdType, fixTif);
+            if (OrderType.reportedClass(replacementOrderType) != OrderType.reportedClass(origCtx.orderType())) {
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
+                        "OrdType cannot be changed via cancel/replace");
+                return null;
+            }
+            if (qty <= origCtx.cumQty()) {
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
+                        "OrderQty must exceed the quantity already filled");
+                return null;
+            }
 
             if (domainSide != origCtx.side()) {
                 rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Side cannot be changed on cancel/replace");
@@ -681,11 +718,11 @@ public final class ArtioFixTranslator {
             if (a.hasPegLimitPrice()) {
                 pegLimitPrice = a.pegLimitPrice();
             }
-            if (a.hasPegPriceType() || a.hasPegOffset() || a.hasPegLimitPrice()) {
-                origCtx.updatePegParams(pegType, pegOffset, pegLimitPrice);
-            }
+            // T-0219: applied to the context only once the request has passed every check (below).
+            final boolean pegChanged = a.hasPegPriceType() || a.hasPegOffset() || a.hasPegLimitPrice();
 
             int replacementExecInst = origExecInst;
+            boolean execInstChanged = false;
             if (a.hasExecInst()) {
                 String raw = a.execInst().toString();
                 Integer parsed = ExecInstFlags.parse(raw);
@@ -710,7 +747,7 @@ public final class ArtioFixTranslator {
                             }
                         }
                         replacementExecInst = parsed;
-                        origCtx.updateExecInst(parsed);
+                        execInstChanged = true;
                     }
                     case PRESERVE_ORIGINAL -> {
                         // silently drop inbound
@@ -722,7 +759,7 @@ public final class ArtioFixTranslator {
             String expireDate = a.hasExpireDate() ? a.expireDate().toString() : origCtx.expireDate();
             OrderContext replacementCtx = new OrderContext(
                     orderId, clOrdId, instrumentId, sessionId,
-                    domainSide, deriveOrderType(fixOrdType, fixTif),
+                    domainSide, replacementOrderType,
                     fixTif, price, qty, displayQty, minQty,
                     accountId, firmId, origCtx.gtdExpireAt(),
                     System.nanoTime(), expireDate, stopPrice,
@@ -738,12 +775,22 @@ public final class ArtioFixTranslator {
                 return null;
             }
 
+            // T-0219: capture what the request is about to change (and the exposure its pre-trade
+            // check added), then apply it. A refusal puts all of it back.
+            origCtx.beginRequest(true, clOrdId, preTradeValidator.lastPriorSessionNotional(),
+                    preTradeValidator.lastAddedSessionNotional(), preTradeValidator.lastAddedFirmNotional());
+            if (pegChanged) {
+                origCtx.updatePegParams(pegType, pegOffset, pegLimitPrice);
+            }
+            if (execInstChanged) {
+                origCtx.updateExecInst(replacementExecInst);
+            }
             origCtx.setPendingReplace(true);
             orderContextStore.updateClOrdId(orderId, clOrdId);
 
             return commandFactory.cancelReplace(
                     sessionId, instrumentId, orderId,
-                    domainSide, deriveOrderType(fixOrdType, fixTif),
+                    domainSide, replacementOrderType,
                     accountId, firmId, price, stopPrice, qty, displayQty, minQty,
                     fixTif, replacementCtx.receiptTimestampNs(), clOrdId,
                     pegType, pegOffset, pegLimitPrice,

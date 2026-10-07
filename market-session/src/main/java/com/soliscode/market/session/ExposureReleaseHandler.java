@@ -54,7 +54,8 @@ public final class ExposureReleaseHandler {
     /// rests and its exposure is unchanged.
     /// @param event the matching event to process
     public void onEvent(final MatchingEvent event) {
-        if (!isTerminal(event)) {
+        // T-0219: a refused cancel or cancel/replace ends nothing; the order keeps its exposure.
+        if (event.isRequestRefusal() || !isTerminal(event)) {
             return;
         }
         long orderId = event.orderId();
@@ -73,7 +74,18 @@ public final class ExposureReleaseHandler {
         }
     }
 
-    private static boolean isTerminal(final MatchingEvent event) {
+    /// T-0219 — Removes the exposure a refused cancel/replace request added when its
+    /// pre-trade check ran, so the order's exposure is what it was before the request.
+    /// @param ctx the order's context
+    /// @param request the refused request
+    public void undoRequest(final MutableOrderContext ctx, final MutableOrderContext.PendingRequest request) {
+        openOrderTracker.undoReAdd(ctx.orderId(), request.priorSessionNotional(), request.addedSessionNotional());
+        if (ctx.firmId() > 0 && request.addedFirmNotional() > 0) {
+            firmOpenOrderTracker.removeOrder(ctx.firmId(), request.addedFirmNotional());
+        }
+    }
+
+        private static boolean isTerminal(final MatchingEvent event) {
         int execType = event.execType();
         // Cancelled(3), Rejected(4), Expired(6)
         if (execType == 3 || execType == 4 || execType == 6) {
