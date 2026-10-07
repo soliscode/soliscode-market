@@ -3,8 +3,8 @@ spring:
     name: market
   autoconfigure:
     exclude:
-      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
-      - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration
   # Per-role profile groups (T-0093 — see role-profile-decomposition.md).
   # Existing topology bundles now resolve to the set of per-role profiles
   # that today's @Configuration classes match. As @Profile annotations land
@@ -151,6 +151,11 @@ market:
       # idle library poll cycle adds the parked duration to inbound 35=V
       # latency.
       library-poll-idle-ms: 0
+      # Aeron library streams of the MD engine + FixLibrary (Artio defaults
+      # 1/2). Every Artio engine on one MediaDriver needs a disjoint pair —
+      # SBE control plane 11/12, session OE 13/14, DC 15/16 (T-0199).
+      inbound-library-stream: 1
+      outbound-library-stream: 2
     # T-0129 slice 4b — session-layer Artio path is the only active OE
     # acceptor. `session.enabled=true` brings up the OE engine + library.
     # Admin / Drop Copy / dedicated RFQ ports are not wired in this slice

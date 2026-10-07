@@ -1,0 +1,140 @@
+package com.soliscode.market.transport.chronicle;
+
+import java.nio.file.Path;
+
+import net.openhft.chronicle.bytes.Bytes;
+import net.openhft.chronicle.queue.ChronicleQueue;
+import net.openhft.chronicle.queue.ExcerptAppender;
+import net.openhft.chronicle.queue.rollcycles.LegacyRollCycles;
+import net.openhft.chronicle.wire.DocumentContext;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/// Edge cases of the read-side event-log and book-changed-log decoders
+/// (T-0188). The writer/reader layout contract itself is covered against the
+/// real writers in `market-event-feed-core`'s `VenueSourcesContractTest`.
+class ChronicleLogCodecsTest {
+
+    @TempDir
+    Path tmp;
+
+    @Test
+    void eventLogCodec_emptyEntry_isNotDecoded() {
+        assertThat(EventLogRecordCodec.decode(Bytes.allocateElasticOnHeap(), new MutableMatchingEvent())).isFalse();
+        assertThat(EventLogRecordCodec.decodeWithClOrdId(Bytes.allocateElasticOnHeap(), new MutableMatchingEvent()))
+                .isFalse();
+    }
+
+    @Test
+    void eventLogCodec_decodeWithClOrdId_readsTheTrailingString() {
+        Bytes<?> bytes = eventLogEntry(5L, "ORD-1");
+        MutableMatchingEvent event = new MutableMatchingEvent();
+
+        assertThat(EventLogRecordCodec.decodeWithClOrdId(bytes, event)).isTrue();
+        assertThat(event.orderId()).isEqualTo(5L);
+        assertThat(event.clOrdId()).isEqualTo("ORD-1");
+    }
+
+    @Test
+    void eventLogCodec_readsTheTrailingFillId_withAndWithoutDecodingClOrdId() {
+        for (String clOrdId : new String[] {"ORD-1", ""}) {
+            MutableMatchingEvent skipped = new MutableMatchingEvent();
+            Bytes<?> first = eventLogEntry(5L, clOrdId);
+            first.writeLong(42L << 20 | 1L);
+            assertThat(EventLogRecordCodec.decode(first, skipped)).isTrue();
+            assertThat(skipped.fillId()).as("decode, clOrdId='%s'", clOrdId).isEqualTo(42L << 20 | 1L);
+            assertThat(first.readRemaining()).isZero();
+
+            MutableMatchingEvent full = new MutableMatchingEvent();
+            Bytes<?> second = eventLogEntry(5L, clOrdId);
+            second.writeLong(7L);
+            assertThat(EventLogRecordCodec.decodeWithClOrdId(second, full)).isTrue();
+            assertThat(full.clOrdId()).isEqualTo(clOrdId);
+            assertThat(full.fillId()).isEqualTo(7L);
+        }
+    }
+
+    @Test
+    void eventLogCodec_entryWrittenBeforeT0209_decodesWithFillIdZero() {
+        MutableMatchingEvent event = new MutableMatchingEvent().fillId(99L);
+
+        assertThat(EventLogRecordCodec.decode(eventLogEntry(5L, "ORD-1"), event)).isTrue();
+        assertThat(event.orderId()).isEqualTo(5L);
+        assertThat(event.fillId()).isZero();
+    }
+
+    @Test
+    void chronicleEventLogTailer_readsEntriesAndTracksPosition() {
+        Path dir = tmp.resolve("events");
+        long index;
+        try (ChronicleQueue queue = ChronicleQueue.singleBuilder(dir).rollCycle(LegacyRollCycles.DAILY).build()) {
+            ExcerptAppender appender = queue.createAppender();
+            try (DocumentContext dc = appender.writingDocument()) {
+                dc.wire().bytes().write(eventLogEntry(9L, ""));
+            }
+            index = appender.lastIndexAppended();
+
+            ChronicleEventLogTailer tailer = new ChronicleEventLogTailer(queue.createTailer());
+            MatchingEvent event = tailer.poll();
+            assertThat(event).isNotNull();
+            assertThat(event.orderId()).isEqualTo(9L);
+            assertThat(tailer.currentPosition()).isEqualTo(index);
+            assertThat(tailer.poll()).isNull();
+        }
+    }
+
+    @Test
+    void bookChangedCodec_emptyEntry_isNotDecoded() {
+        assertThat(BookChangedLogCodec.decode(Bytes.allocateElasticOnHeap(), new BookChangedLogRecord())).isFalse();
+    }
+
+    @Test
+    void bookChangedCodec_growsLevelArrays_andBoundsChecksLevelAccess() {
+        int levels = 40;
+        Bytes<?> bytes = Bytes.allocateElasticOnHeap();
+        bytes.writeInt(3).writeInt(levels).writeInt(0);
+        for (int i = 0; i < levels; i++) {
+            bytes.writeLong(1_000L - i).writeLong(i + 1L);
+        }
+        BookChangedLogRecord record = new BookChangedLogRecord();
+
+        assertThat(BookChangedLogCodec.decode(bytes, record)).isTrue();
+        assertThat(record.instrumentId()).isEqualTo(3);
+        assertThat(record.bidLevelCount()).isEqualTo(levels);
+        assertThat(record.bidPrice(levels - 1)).isEqualTo(1_000L - (levels - 1));
+        assertThat(record.bidQuantity(levels - 1)).isEqualTo(levels);
+        assertThat(record.askLevelCount()).isZero();
+        assertThatThrownBy(() -> record.askPrice(0)).isInstanceOf(IndexOutOfBoundsException.class);
+        assertThatThrownBy(() -> record.bidQuantity(-1)).isInstanceOf(IndexOutOfBoundsException.class);
+    }
+
+    @Test
+    void bookChangedCodec_rejectsImplausibleLevelCounts() {
+        Bytes<?> negative = Bytes.allocateElasticOnHeap();
+        negative.writeInt(1).writeInt(-1).writeInt(0);
+        assertThatThrownBy(() -> BookChangedLogCodec.decode(negative, new BookChangedLogRecord()))
+                .isInstanceOf(IllegalStateException.class);
+
+        Bytes<?> huge = Bytes.allocateElasticOnHeap();
+        huge.writeInt(1).writeInt(0).writeInt(BookChangedLogCodec.MAX_LEVELS_PER_SIDE + 1);
+        assertThatThrownBy(() -> BookChangedLogCodec.decode(huge, new BookChangedLogRecord()))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    /// An entry in the pre-T-0209 layout (no trailing fill id).
+    private static Bytes<?> eventLogEntry(final long orderId, final String clOrdId) {
+        Bytes<?> bytes = Bytes.allocateElasticOnHeap();
+        bytes.writeInt(1).writeLong(orderId).writeInt(2)
+                .writeLong(100L).writeLong(10L).writeLong(0L).writeLong(10L)
+                .writeLong(7L).writeLong(11L).writeLong(12L);
+        bytes.writeUtf8(clOrdId);
+        return bytes;
+    }
+}

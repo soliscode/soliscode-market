@@ -1,0 +1,243 @@
+package com.soliscode.market.eventfeed;
+
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.eventfeed.reference.AdminSnapshotSource;
+import com.soliscode.market.eventfeed.reference.ReferenceDataProjection;
+import com.soliscode.market.eventfeed.reference.ReferenceEntities;
+import com.soliscode.market.eventfeed.reference.SnapshotUnavailableException;
+import com.soliscode.market.eventfeed.sink.InMemoryFeedSink;
+import com.soliscode.market.eventfeed.source.OpenResult;
+import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class ReferenceDataProjectionTest {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private final AtomicLong clock = new AtomicLong(1_000_000L);
+    private final InMemoryFeedSink sink = new InMemoryFeedSink();
+    private final FakeAdmin admin = new FakeAdmin();
+    private final ReferenceDataProjection projection = new ReferenceDataProjection(admin, clock::get);
+
+    @Test
+    void coldStart_rebuildsEveryTableFromTheAdminSnapshot_withKeyColumns() {
+        admin.defaults();
+        projection.onSourceReset(OpenResult.COLD_START, sink);
+
+        assertThat(sink.rows(ReferenceEntities.INSTRUMENTS)).containsOnlyKeys("1");
+        assertThat(sink.row(ReferenceEntities.INSTRUMENTS, "1").orElseThrow().fields())
+                .containsEntry("id", 1L).containsEntry("symbol", "AAPL").containsEntry("halted", false);
+        assertThat(sink.row(ReferenceEntities.INSTRUMENT_GROUPS, "g1").orElseThrow().fields())
+                .containsEntry("groupId", "g1");
+        assertThat(sink.rows(ReferenceEntities.FIRMS)).containsOnlyKeys("10");
+        assertThat(sink.rows(ReferenceEntities.ACCOUNTS)).containsOnlyKeys("100");
+        assertThat(sink.row(ReferenceEntities.SESSIONS, "S1/T1").orElseThrow().fields())
+                .containsEntry("sessionKey", "S1/T1").containsEntry("firmId", 10L);
+        assertThat(sink.row(ReferenceEntities.CONFIG, "market.cap").orElseThrow().fields())
+                .containsEntry("name", "market.cap").containsEntry("type", "Long")
+                .containsEntry("mutability", "LIVE").containsEntry("value", "250");
+        assertThat(projection).extracting("resyncPending").isEqualTo(false);
+    }
+
+    @Test
+    void entityMutations_replaceRows_softDeletesStay_andGroupDeleteRemoves() {
+        admin.defaults();
+        projection.onSourceReset(OpenResult.COLD_START, sink);
+
+        apply(AdminCommandType.HALT_INSTRUMENT_SERVICE, "1", "{\"id\":1,\"symbol\":\"AAPL\",\"halted\":true}", 5L);
+        apply(AdminCommandType.CREATE_INSTRUMENT_GROUP, "g2", "{\"groupId\":\"g2\",\"name\":\"Two\"}", 6L);
+        apply(AdminCommandType.DELETE_INSTRUMENT_GROUP, "g1", "{\"groupId\":\"g1\",\"name\":\"One\"}", 7L);
+        apply(AdminCommandType.SUSPEND_FIRM, "10", "{\"id\":10,\"name\":\"F\",\"suspended\":true}", 8L);
+        apply(AdminCommandType.CLOSE_ACCOUNT, "100", "{\"id\":100,\"firmId\":10,\"closed\":true}", 9L);
+        apply(AdminCommandType.REMOVE_SESSION, "S1:T1",
+                "{\"senderCompId\":\"S1\",\"targetCompId\":\"T1\",\"firmId\":10,\"removed\":true}", 10L);
+
+        assertThat(sink.row(ReferenceEntities.INSTRUMENTS, "1").orElseThrow().fields())
+                .containsEntry("halted", true).containsEntry("srcSeq", 5L).containsEntry("ts", 42L);
+        assertThat(sink.rows(ReferenceEntities.INSTRUMENT_GROUPS)).containsOnlyKeys("g2");
+        assertThat(sink.row(ReferenceEntities.FIRMS, "10").orElseThrow().fields()).containsEntry("suspended", true);
+        assertThat(sink.row(ReferenceEntities.ACCOUNTS, "100").orElseThrow().fields()).containsEntry("closed", true);
+        assertThat(sink.row(ReferenceEntities.SESSIONS, "S1/T1").orElseThrow().fields())
+                .containsEntry("removed", true).containsEntry("sessionKey", "S1/T1");
+    }
+
+    @Test
+    void configSet_keepsSnapshotMetadata_andReset_rereadsTheKey() {
+        admin.defaults();
+        projection.onSourceReset(OpenResult.COLD_START, sink);
+
+        applyConfig(AdminCommandType.UPDATE_CONFIG_TYPED, new AdminBroadcastFrame.Entry("market.cap",
+                AdminBroadcastFrame.TypeTag.LONG, AdminBroadcastFrame.encodeLong(500L)), 11L);
+        assertThat(sink.row(ReferenceEntities.CONFIG, "market.cap").orElseThrow().fields())
+                .containsEntry("value", "500").containsEntry("mutability", "LIVE").containsEntry("type", "Long");
+
+        applyConfig(AdminCommandType.UPDATE_CONFIG_TYPED, new AdminBroadcastFrame.Entry("market.flag",
+                AdminBroadcastFrame.TypeTag.BOOLEAN, AdminBroadcastFrame.encodeBoolean(true)), 12L);
+        assertThat(sink.row(ReferenceEntities.CONFIG, "market.flag").orElseThrow().fields())
+                .containsEntry("value", "true").containsEntry("type", "Boolean");
+
+        admin.put("/admin/config/market.cap", "{\"name\":\"market.cap\",\"type\":\"Long\",\"mutability\":\"LIVE\","
+                + "\"takesEffect\":\"IMMEDIATE\",\"requiredRole\":\"VENUE_OPERATOR\",\"currentValue\":250}");
+        applyConfig(AdminCommandType.RESET_CONFIG_TYPED, new AdminBroadcastFrame.Entry("market.cap",
+                AdminBroadcastFrame.TypeTag.ABSENT, new byte[0]), 13L);
+        assertThat(sink.row(ReferenceEntities.CONFIG, "market.cap").orElseThrow().fields())
+                .containsEntry("value", "250");
+    }
+
+    @Test
+    void aConfigSetAfterRestoringTheState_keepsTheSnapshotMetadata() {
+        admin.defaults();
+        projection.onSourceReset(OpenResult.COLD_START, sink);
+        ReferenceDataProjection restored = new ReferenceDataProjection(admin, clock::get);
+        restored.restoreState(projection.saveState());
+
+        restored.onRecord(frame(AdminCommandType.UPDATE_CONFIG_TYPED, new AdminBroadcastFrame.Entry("market.cap",
+                AdminBroadcastFrame.TypeTag.LONG, AdminBroadcastFrame.encodeLong(500L))), 11L, sink);
+
+        assertThat(sink.row(ReferenceEntities.CONFIG, "market.cap").orElseThrow().fields())
+                .containsEntry("value", "500").containsEntry("mutability", "LIVE").containsEntry("type", "Long");
+        assertThat(restored).extracting("resyncPending").isEqualTo(false);
+    }
+
+    @Test
+    void anUnreachableAdminApi_isRetriedWithBackoff_withoutTouchingTheTables() {
+        admin.unavailable = true;
+        projection.onSourceReset(OpenResult.COLD_START, sink);
+        assertThat(sink.rows(ReferenceEntities.INSTRUMENTS)).isEmpty();
+        assertThat(projection).extracting("resyncPending").isEqualTo(true);
+
+        int calls = admin.calls.get();
+        projection.onTick(clock.get() + 500L, sink);
+        assertThat(admin.calls.get()).as("still backing off").isEqualTo(calls);
+
+        admin.unavailable = false;
+        admin.defaults();
+        projection.onTick(clock.get() + 1_000L, sink);
+        assertThat(sink.rows(ReferenceEntities.INSTRUMENTS)).containsOnlyKeys("1");
+        assertThat(projection).extracting("resyncPending").isEqualTo(false);
+    }
+
+    @Test
+    void aVenueReset_resynchronisesEveryTable() {
+        admin.defaults();
+        projection.onSourceReset(OpenResult.COLD_START, sink);
+        apply(AdminCommandType.CREATE_FIRM, "11", "{\"id\":11,\"name\":\"G\"}", 5L);
+        assertThat(sink.rows(ReferenceEntities.FIRMS)).containsOnlyKeys("10", "11");
+
+        applyConfig(AdminCommandType.RESET_VENUE_STATE, new AdminBroadcastFrame.Entry("reset",
+                AdminBroadcastFrame.TypeTag.ABSENT, new byte[0]), 6L);
+        assertThat(sink.rows(ReferenceEntities.FIRMS)).containsOnlyKeys("10");
+    }
+
+    @Test
+    void snapshotThenReplayingTheRetainedBroadcast_convergesOnTheSnapshotState() {
+        admin.defaults();
+        admin.put("/admin/firms", "{\"firms\":[{\"id\":10,\"name\":\"F-v2\",\"suspended\":false}]}");
+        projection.onSourceReset(OpenResult.COLD_START, sink);
+        Map<String, FeedRow> snapshot = contentOf(ReferenceEntities.FIRMS);
+
+        apply(AdminCommandType.CREATE_FIRM, "10", "{\"id\":10,\"name\":\"F-v1\",\"suspended\":false}", 1L);
+        apply(AdminCommandType.UPDATE_FIRM, "10", "{\"id\":10,\"name\":\"F-v2\",\"suspended\":false}", 2L);
+
+        assertThat(contentOf(ReferenceEntities.FIRMS)).isEqualTo(snapshot);
+    }
+
+    @Test
+    void withoutAnAdminApi_tablesComeFromTheBroadcastAlone() {
+        ReferenceDataProjection broadcastOnly = new ReferenceDataProjection(null, clock::get);
+        broadcastOnly.onSourceReset(OpenResult.COLD_START, sink);
+        broadcastOnly.onRecord(frame(AdminCommandType.CREATE_FIRM,
+                entity("11", "{\"id\":11,\"name\":\"G\"}")), 3L, sink);
+        broadcastOnly.onRecord(frame(AdminCommandType.RESET_CONFIG_TYPED,
+                new AdminBroadcastFrame.Entry("k", AdminBroadcastFrame.TypeTag.ABSENT, new byte[0])), 4L, sink);
+        broadcastOnly.onTick(clock.get() + 60_000L, sink);
+        broadcastOnly.onRecord(frame(AdminCommandType.MARKET_STATE_OPEN,
+                new AdminBroadcastFrame.Entry("m", AdminBroadcastFrame.TypeTag.ABSENT, new byte[0])), 5L, sink);
+
+        assertThat(sink.rows(ReferenceEntities.FIRMS)).containsOnlyKeys("11");
+        assertThat(sink.rows(ReferenceEntities.CONFIG)).isEmpty();
+    }
+
+    private void apply(final AdminCommandType type, final String key, final String json, final long srcSeq) {
+        projection.onRecord(frame(type, entity(key, json)), srcSeq, sink);
+    }
+
+    private void applyConfig(final AdminCommandType type, final AdminBroadcastFrame.Entry entry, final long srcSeq) {
+        projection.onRecord(frame(type, entry), srcSeq, sink);
+    }
+
+    private static AdminBroadcastFrame.Entry entity(final String key, final String json) {
+        return new AdminBroadcastFrame.Entry(key, AdminBroadcastFrame.TypeTag.ENTITY_JSON,
+                AdminBroadcastFrame.encodeEntityJson(json));
+    }
+
+    private static AdminBroadcastFrame.Decoded frame(final AdminCommandType type,
+            final AdminBroadcastFrame.Entry entry) {
+        byte[] buffer = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];
+        int length = AdminBroadcastFrame.encode(buffer, (byte) type.wireValue(), 1L, 42_000_000L, "ops",
+                List.of("VENUE_OPERATOR"), "test", List.of(entry));
+        return AdminBroadcastFrame.decode(buffer, 0, length);
+    }
+
+    private Map<String, FeedRow> contentOf(final String entity) {
+        Map<String, FeedRow> content = new LinkedHashMap<>();
+        sink.rows(entity).forEach((key, row) -> {
+            FeedRow.Builder stripped = FeedRow.builder(1, 0L, 0L);
+            row.fields().forEach((name, value) -> {
+                if (!name.equals("v") && !name.equals("srcSeq") && !name.equals("ts")) {
+                    stripped.string(name, String.valueOf(value));
+                }
+            });
+            content.put(key, stripped.build());
+        });
+        return content;
+    }
+
+    /// An in-memory admin API.
+    private static final class FakeAdmin implements AdminSnapshotSource {
+
+        private final Map<String, JsonNode> responses = new HashMap<>();
+        private final AtomicInteger calls = new AtomicInteger();
+        private volatile boolean unavailable;
+
+        void defaults() {
+            put("/admin/instruments", "{\"instruments\":[{\"id\":1,\"symbol\":\"AAPL\",\"halted\":false}]}");
+            put("/admin/instrument-groups", "{\"groups\":[{\"groupId\":\"g1\",\"name\":\"One\"}]}");
+            put("/admin/firms", "{\"firms\":[{\"id\":10,\"name\":\"F\",\"suspended\":false}]}");
+            put("/admin/accounts", "{\"accounts\":[{\"id\":100,\"firmId\":10,\"closed\":false}]}");
+            put("/admin/sessions", "{\"sessions\":[{\"senderCompId\":\"S1\",\"targetCompId\":\"T1\",\"firmId\":10}]}");
+            put("/admin/config", "{\"keys\":[{\"name\":\"market.cap\",\"type\":\"Long\",\"mutability\":\"LIVE\","
+                    + "\"takesEffect\":\"IMMEDIATE\",\"requiredRole\":\"VENUE_OPERATOR\",\"currentValue\":250}]}");
+        }
+
+        void put(final String path, final String json) {
+            responses.put(path, JSON.readTree(json));
+        }
+
+        @Override
+        public JsonNode get(final String path) {
+            calls.incrementAndGet();
+            if (unavailable) {
+                throw new SnapshotUnavailableException("admin API down");
+            }
+            JsonNode response = responses.get(path);
+            if (response == null) {
+                throw new SnapshotUnavailableException("no response for " + path);
+            }
+            return response;
+        }
+    }
+}

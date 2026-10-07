@@ -1,6 +1,7 @@
 package com.soliscode.market.matching;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.function.Consumer;
@@ -35,11 +36,14 @@ import com.soliscode.market.api.UpdateAction;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 
-/// Single-threaded owner of all mutable state for one or more instruments.
+/// Single-threaded owner of all mutable matching state for **one instrument**: its order book
+/// (`ClobMatchingEngine`), `OrderManager`, `StopList`, trading state, auctions and pegs.
 ///
-/// Central orchestration point on the matching thread. Receives sequenced commands
-/// from `InstrumentRouter`, dispatches through `OrderManager` and
-/// `ClobMatchingEngine`, and routes resulting events to per-session transports.
+/// T-0202: a shard thread (`MatchingShard`) owns several processors and dispatches each
+/// sequenced command to the processor of its instrument through `MatchingInstruments`; fan-out
+/// commands reach every processor. Before T-0202 one processor served a whole shard, so every
+/// instrument on it shared one book and one trading state. Routes resulting events to
+/// per-session transports.
 ///
 /// Thread safety: NOT thread-safe. All access must come from the owning matching thread.
 public final class InstrumentProcessor implements Runnable {
@@ -53,14 +57,21 @@ public final class InstrumentProcessor implements Runnable {
     /// changes rather than on BBO changes.
     static final int PEG_IDX_LAST       = 5;
 
+    /// T-0190 `PRICE_REFERENCE` source: the last trade price, reported with a phase change.
+    static final int PRICE_REFERENCE_PHASE_CHANGE = 1;
+    /// T-0190 `PRICE_REFERENCE` source: an auction's execution (uncross) price.
+    static final int PRICE_REFERENCE_AUCTION_UNCROSS = 2;
+
     private static final Logger log = LoggerFactory.getLogger(InstrumentProcessor.class);
 
     private static final int MAX_DEPTH = 10;
+    /// T-0210: marks the end of an instrument's snapshot section, to catch a misaligned restore.
+    private static final int SNAPSHOT_SECTION_END = 0x5EC7_10E5;
+    /// Stop-trigger cascade depth limit.
+    private static final int MAX_STOP_CASCADE_DEPTH = 8;
 
     private static final int EVENT_COPY_RING_SIZE = 64;
 
-    /// Maximum consecutive snapshot skips before logging a warning.
-    private static final int MAX_CONSECUTIVE_SKIPS = 10;
 
     // Core per-instrument state. Package-private so `PegSupport` (the lifted
     // Feature-025 helper) can access them without indirection.
@@ -127,8 +138,6 @@ public final class InstrumentProcessor implements Runnable {
     // Persistence hooks (Topology B/C; null in Topology A)
     private final @Nullable EventLogWriter eventLogWriter;
     private final @Nullable BookChangedLogWriter bookChangedLogWriter;
-    private final @Nullable SnapshotWriter snapshotWriter;
-    private final @Nullable WatermarkStore watermarkStore;
     private @Nullable MatchingCommandLogger commandLogger;
 
     // Pre-allocated event instances (reused per command — no allocation per order)
@@ -164,14 +173,8 @@ public final class InstrumentProcessor implements Runnable {
     private final long[] previousAskPrices = new long[MAX_DEPTH];
     private final long[] previousAskQtys   = new long[MAX_DEPTH];
 
-    // for BookChanged event
-    private int lastCommandInstrumentId;
-
     // Deferred state transition during book-frozen phases
     private @Nullable TradingState pendingStateTransition;
-
-    // Snapshot trigger (written by SnapshotScheduler; read and cleared by matching thread)
-    private volatile boolean snapshotRequested;
 
     // Set true during recovery replay so routeEvent() skips event-log writes and
     // session delivery. Commands replayed on the main thread must not stamp the
@@ -207,6 +210,18 @@ public final class InstrumentProcessor implements Runnable {
     /// transition so PHASE_CHANGE emission is allocation-free.
     private final ClobMatchingEngine.MutableMatchingEventImpl phaseChangeEvent;
 
+    /// T-0190: reusable envelope for event-log-only venue events (`PRICE_REFERENCE`,
+    /// `KILL_SWITCH_ACK`), so their emission is allocation-free.
+    private final ClobMatchingEngine.MutableMatchingEventImpl venueEvent =
+            new ClobMatchingEngine.MutableMatchingEventImpl();
+
+    /// T-0190: the admin transition token of the `STATE_TRANSITION` being applied (0 if none),
+    /// echoed in `leavesQuantity` of the `PHASE_CHANGE`s it emits.
+    private long transitionToken;
+
+    /// T-0206: whether this processor has announced its current state (see [#announceState]).
+    private boolean stateAnnounced;
+
     // Inbound command queue (in Topology A: InProcessTransport's internal queue drain)
     private final Transport<MatchingCommand, MatchingEvent> inboundTransport;
 
@@ -226,6 +241,15 @@ public final class InstrumentProcessor implements Runnable {
             new ClobMatchingEngine.MutableMatchingEventImpl[
                     EVENT_COPY_RING_SIZE];
     private int eventCopyIndex;
+
+    /// T-0210: one reusable batch per stop-cascade depth (see `processTriggers`).
+    @SuppressWarnings("unchecked")
+    private final List<StopEntry>[] triggerBatches = new List[MAX_STOP_CASCADE_DEPTH];
+    {
+        for (int i = 0; i < MAX_STOP_CASCADE_DEPTH; i++) {
+            triggerBatches[i] = new ArrayList<>(16);
+        }
+    }
 
     {
         for (int i = 0; i < EVENT_COPY_RING_SIZE; i++) {
@@ -255,8 +279,6 @@ public final class InstrumentProcessor implements Runnable {
     /// @param eventLogWriterArg event log writer (null in Topology A)
     /// @param bookChangedLogWriterArg book-changed log writer
     ///     (null in Topology A)
-    /// @param snapshotWriterArg snapshot writer (null in Topology A)
-    /// @param watermarkStoreArg watermark store (null in Topology A)
     public InstrumentProcessor(
             final int instrumentIdArg,
             final OrderManager orderManagerArg,
@@ -275,14 +297,12 @@ public final class InstrumentProcessor implements Runnable {
             final LeaseManager leaseManagerArg,
             final SyntheticMatchingCommand syntheticCommandArg,
             final @Nullable EventLogWriter eventLogWriterArg,
-            final @Nullable BookChangedLogWriter bookChangedLogWriterArg,
-            final @Nullable SnapshotWriter snapshotWriterArg,
-            final @Nullable WatermarkStore watermarkStoreArg) {
+            final @Nullable BookChangedLogWriter bookChangedLogWriterArg) {
         this(instrumentIdArg, orderManagerArg, matchingEngineArg, stopListArg, bookChangedPoolArg,
              stateStoreArg, auctionManagerArg, cbMonitorArg, postCloseManagerArg, closingPriceStoreArg,
              postCloseModeArg, inboundTransportArg, sessionTransportsArg, marketDataTransportArg,
              leaseManagerArg, syntheticCommandArg, eventLogWriterArg, bookChangedLogWriterArg,
-             snapshotWriterArg, watermarkStoreArg, null, EntryPolicy.STRICT, 4096);
+             null, EntryPolicy.STRICT, 4096);
     }
 
     /// Feature 026 constructor variant accepting a `BookDeltaEmission` configuration.
@@ -307,8 +327,6 @@ public final class InstrumentProcessor implements Runnable {
     /// @param syntheticCommandArg pre-allocated synthetic command
     /// @param eventLogWriterArg event log writer (null in Topology A)
     /// @param bookChangedLogWriterArg book-changed log writer
-    /// @param snapshotWriterArg snapshot writer (null in Topology A)
-    /// @param watermarkStoreArg watermark store (null in Topology A)
     /// @param deltaEmissionArg delta emission config (null to disable deltas)
     public InstrumentProcessor(
             final int instrumentIdArg,
@@ -329,14 +347,12 @@ public final class InstrumentProcessor implements Runnable {
             final SyntheticMatchingCommand syntheticCommandArg,
             final @Nullable EventLogWriter eventLogWriterArg,
             final @Nullable BookChangedLogWriter bookChangedLogWriterArg,
-            final @Nullable SnapshotWriter snapshotWriterArg,
-            final @Nullable WatermarkStore watermarkStoreArg,
             final @Nullable BookDeltaEmission deltaEmissionArg) {
         this(instrumentIdArg, orderManagerArg, matchingEngineArg, stopListArg, bookChangedPoolArg,
              stateStoreArg, auctionManagerArg, cbMonitorArg, postCloseManagerArg, closingPriceStoreArg,
              postCloseModeArg, inboundTransportArg, sessionTransportsArg, marketDataTransportArg,
              leaseManagerArg, syntheticCommandArg, eventLogWriterArg, bookChangedLogWriterArg,
-             snapshotWriterArg, watermarkStoreArg, deltaEmissionArg, EntryPolicy.STRICT, 4096);
+             deltaEmissionArg, EntryPolicy.STRICT, 4096);
     }
 
     /// F-035 constructor variant adding `entryPolicy` and `pendingQueueCapacity`.
@@ -361,8 +377,6 @@ public final class InstrumentProcessor implements Runnable {
     /// @param syntheticCommandArg pre-allocated synthetic command
     /// @param eventLogWriterArg event log writer (null in Topology A)
     /// @param bookChangedLogWriterArg book-changed log writer
-    /// @param snapshotWriterArg snapshot writer (null in Topology A)
-    /// @param watermarkStoreArg watermark store (null in Topology A)
     /// @param deltaEmissionArg delta emission config (null to disable deltas)
     /// @param entryPolicyArg policy governing acceptance of auction-only orders
     /// @param pendingQueueCapacity capacity of the auction pending-order queue
@@ -385,8 +399,6 @@ public final class InstrumentProcessor implements Runnable {
             final SyntheticMatchingCommand syntheticCommandArg,
             final @Nullable EventLogWriter eventLogWriterArg,
             final @Nullable BookChangedLogWriter bookChangedLogWriterArg,
-            final @Nullable SnapshotWriter snapshotWriterArg,
-            final @Nullable WatermarkStore watermarkStoreArg,
             final @Nullable BookDeltaEmission deltaEmissionArg,
             final EntryPolicy entryPolicyArg,
             final int pendingQueueCapacity) {
@@ -410,8 +422,6 @@ public final class InstrumentProcessor implements Runnable {
         this.syntheticCommand = syntheticCommandArg;
         this.eventLogWriter = eventLogWriterArg;
         this.bookChangedLogWriter = bookChangedLogWriterArg;
-        this.snapshotWriter = snapshotWriterArg;
-        this.watermarkStore = watermarkStoreArg;
         this.deltaEmission = deltaEmissionArg;
 
         // Wire circular dependency: engine needs OrderManager for iceberg refill
@@ -434,6 +444,146 @@ public final class InstrumentProcessor implements Runnable {
         this.expireStagedOrderSink     = tifSupport::expireStagedOrder;
         this.phaseChangeEvent          = new ClobMatchingEngine.MutableMatchingEventImpl();
     }
+    /// T-0202: the per-instrument trading state this processor owns.
+    ///
+    /// @return the state store
+    InstrumentStateStore stateStore() {
+        return stateStore;
+    }
+
+    /// T-0210: writes this instrument's complete matching state to a venue snapshot: the last
+    /// applied sequence number, trading state, market-data sequence and delta caches, the book, the
+    /// live order states and their indexes, stops, peg slots, dormant pegs (with their book entries),
+    /// staged auction orders, the closing price and circuit-breaker state. Restoring it
+    /// ([#restoreSnapshot]) into a fresh processor gives the state a full command-log replay to the
+    /// same sequence number would.
+    ///
+    /// Matching thread only, between commands.
+    ///
+    /// @param out the snapshot
+    void writeSnapshot(final SnapshotBuffer out) {
+        out.putLong(lastAppliedSeqNo);
+        stateStore.writeSnapshot(out);
+        out.putInt(pendingStateTransition == null ? -1 : pendingStateTransition.wireValue());
+        out.putLong(bookSeqNo)
+                .putLong(previousBestBid).putLong(previousBestAsk)
+                .putInt(previousBidDepth).putInt(previousAskDepth)
+                .putLong(previousBidDepthHash).putLong(previousAskDepthHash);
+        for (int i = 0; i < MAX_DEPTH; i++) {
+            out.putLong(previousBidPrices[i]).putLong(previousBidQtys[i])
+                    .putLong(previousAskPrices[i]).putLong(previousAskQtys[i]);
+        }
+        matchingEngine.writeSnapshot(out);
+        orderManager.writeSnapshot(out);
+        stopList.writeSnapshot(out);
+        for (int sub = 0; sub < PegSupport.PEG_INDEX_COUNT; sub++) {
+            out.putInt(pegIndexSizes[sub]);
+            for (int slot = 0; slot < pegIndexSizes[sub]; slot++) {
+                out.putLong(pegIndex[sub][slot]);
+            }
+        }
+        dormantPegList.writeSnapshot(out);
+        long[] dormantIds = new long[dormantEntries.size()];
+        int n = 0;
+        for (Long2ObjectHashMap<OrderEntry>.KeyIterator it = dormantEntries.keySet().iterator(); it.hasNext();) {
+            dormantIds[n++] = it.nextLong();
+        }
+        Arrays.sort(dormantIds, 0, n);
+        out.putInt(n);
+        for (int i = 0; i < n; i++) {
+            SnapshotSections.writeEntry(out, dormantEntries.get(dormantIds[i]));
+        }
+        auctionPendingQueue.writeSnapshot(out);
+        out.putLong(closingPriceStore.get(instrumentId));
+        out.putBoolean(cbMonitor != null);
+        if (cbMonitor != null) {
+            cbMonitor.writeSnapshot(out);
+        }
+        out.putInt(SNAPSHOT_SECTION_END);
+    }
+
+    /// T-0210: restores the section written by [#writeSnapshot] into this fresh (empty) processor.
+    /// Replaying the command log from the snapshot's sequence number onwards then continues exactly
+    /// where the snapshotted venue left off; commands at or below it are skipped by the idempotency
+    /// guard.
+    ///
+    /// @param in the snapshot
+    void restoreSnapshot(final SnapshotBuffer in) {
+        if (orderManager.liveOrderCount() != 0 || !matchingEngine.bids().isEmpty()
+                || !matchingEngine.asks().isEmpty()) {
+            throw new IllegalStateException("Snapshot restore into a non-empty processor, instrument "
+                    + instrumentId);
+        }
+        lastAppliedSeqNo = in.getLong();
+        stateStore.restoreSnapshot(in);
+        int pending = in.getInt();
+        pendingStateTransition = pending < 0 ? null : TradingState.fromWireValue(pending);
+        bookSeqNo = in.getLong();
+        previousBestBid = in.getLong();
+        previousBestAsk = in.getLong();
+        previousBidDepth = in.getInt();
+        previousAskDepth = in.getInt();
+        previousBidDepthHash = in.getLong();
+        previousAskDepthHash = in.getLong();
+        for (int i = 0; i < MAX_DEPTH; i++) {
+            previousBidPrices[i] = in.getLong();
+            previousBidQtys[i] = in.getLong();
+            previousAskPrices[i] = in.getLong();
+            previousAskQtys[i] = in.getLong();
+        }
+        matchingEngine.restoreSnapshot(in);
+        orderManager.restoreSnapshot(in, matchingEngine.orderEntryPool());
+        stopList.restoreSnapshot(in);
+        for (int sub = 0; sub < PegSupport.PEG_INDEX_COUNT; sub++) {
+            int size = in.getInt();
+            if (size > pegIndex[sub].length) {
+                pegIndex[sub] = Arrays.copyOf(pegIndex[sub], size);
+            }
+            for (int slot = 0; slot < size; slot++) {
+                pegIndex[sub][slot] = in.getLong();
+            }
+            pegIndexSizes[sub] = size;
+        }
+        dormantPegList.restoreSnapshot(in);
+        int dormant = in.getInt();
+        for (int i = 0; i < dormant; i++) {
+            OrderEntry entry = SnapshotSections.readEntry(in, matchingEngine.orderEntryPool());
+            dormantEntries.put(entry.orderId(), entry);
+        }
+        auctionPendingQueue.restoreSnapshot(in, matchingEngine.orderEntryPool());
+        closingPriceStore.set(instrumentId, in.getLong());
+        boolean hasBreaker = in.getBoolean();
+        if (hasBreaker) {
+            if (cbMonitor == null) {
+                throw new IllegalStateException("Snapshot has circuit-breaker state but instrument "
+                        + instrumentId + " has no circuit breaker");
+            }
+            cbMonitor.restoreSnapshot(in);
+        }
+        int end = in.getInt();
+        if (end != SNAPSHOT_SECTION_END) {
+            throw new IllegalStateException("Snapshot section for instrument " + instrumentId
+                    + " is misaligned (end marker " + Integer.toHexString(end) + ")");
+        }
+        updateMatchingGate(stateStore.getState());
+    }
+
+    /// T-0209: sets the fill-id allocator shared by the registry's instruments.
+    ///
+    /// @param allocator the allocator
+    void setFillIdAllocator(final FillIdAllocator allocator) {
+        matchingEngine.setFillIdAllocator(allocator);
+    }
+
+    /// T-0202: applies a pending lease promotion. Called by the owning `MatchingShard` loop, which
+    /// replaces this processor's own `run()` loop in production.
+    void pollPromotion() {
+        if (promotionPending) {
+            onLeaseAcquired();
+            promotionPending = false;
+        }
+    }
+
     /// Returns the last applied sequence number (volatile read).
     ///
     /// @return the last applied sequence number
@@ -441,9 +591,6 @@ public final class InstrumentProcessor implements Runnable {
 
     /// Sets the last applied sequence number (package-private for test support).
     void lastAppliedSeqNo(final long v) { this.lastAppliedSeqNo = v; }
-
-    /// Sets the snapshot-requested flag (called by SnapshotScheduler from a different thread).
-    public void requestSnapshot() { this.snapshotRequested = true; }
 
     /// Wires the fill-pair listener so that each continuous-trading fill is recorded
     /// in the admin command processor's fill index (Feature 022). Called from
@@ -599,7 +746,7 @@ public final class InstrumentProcessor implements Runnable {
             try {
                 onCommand((MatchingCommand) cmd);
             } catch (Exception e) {
-                log.error("Error processing command on shard {}", instrumentId, e);
+                log.error("Error processing command for instrument {}", instrumentId, e);
             }
         };
         final PollIdle.Idler idler = PollIdle.newIdler();
@@ -665,13 +812,6 @@ public final class InstrumentProcessor implements Runnable {
             promotionPending = false;
         }
 
-        // Only track real per-instrument commands. Broadcast commands (CancelAll,
-        // KillSwitch*) carry instrumentId=0 and should not overwrite the last
-        // known instrumentId used for BookChanged emission.
-        if (command.instrumentId() > 0) {
-            lastCommandInstrumentId = command.instrumentId();
-        }
-
         int commandType = command.commandType();
 
         // 2. State transition
@@ -698,7 +838,13 @@ public final class InstrumentProcessor implements Runnable {
                 subPhase = AuctionSubPhase.NONE;
             }
             long deadlineNanos = command.price();
-            handleStateTransition(target, subPhase, deadlineNanos);
+            // T-0190: an admin transition carries a token in stopPrice, echoed on its PHASE_CHANGEs.
+            transitionToken = Math.max(0L, command.stopPrice());
+            try {
+                handleStateTransition(target, subPhase, deadlineNanos);
+            } finally {
+                transitionToken = 0L;
+            }
             lastAppliedSeqNo = seqNo;
             return;
         }
@@ -718,7 +864,7 @@ public final class InstrumentProcessor implements Runnable {
             previousAskDepth = -1;
             previousBidDepthHash = 0L;
             previousAskDepthHash = 0L;
-            log.info("Matching engine reset for shard {}", instrumentId);
+            log.info("Matching engine reset for instrument {}", instrumentId);
             return;
         }
 
@@ -739,7 +885,29 @@ public final class InstrumentProcessor implements Runnable {
             return;
         }
 
-        // 3c. Kill-switch commands — handled by InstrumentRouter fan-out, not here
+        // 3c. T-0190: sequenced kill switch — cancel this instrument's orders for the target.
+        //     MatchingInstruments fans the command out to every instrument and emits the single
+        //     KILL_SWITCH_ACK. A release has no order effect here (the block lives in the
+        //     session layer); it is sequenced so it reaches the command and event logs.
+        if (commandType == CommandType.KILL_SWITCH_SESSION.wireValue()) {
+            onKillSwitchSession(command.sessionId());
+            lastAppliedSeqNo = seqNo;
+            return;
+        }
+        if (commandType == CommandType.KILL_SWITCH_FIRM.wireValue()) {
+            onKillSwitchFirm(command.firmId());
+            lastAppliedSeqNo = seqNo;
+            return;
+        }
+        if (commandType == CommandType.KILL_SWITCH_ACCOUNT.wireValue()) {
+            onKillSwitchAccount(command.accountId());
+            lastAppliedSeqNo = seqNo;
+            return;
+        }
+        if (commandType == CommandType.KILL_SWITCH_RELEASE.wireValue()) {
+            lastAppliedSeqNo = seqNo;
+            return;
+        }
 
         // 4. Pre-order state guard
         if (commandType == CommandType.NEW_ORDER.wireValue()) {
@@ -954,16 +1122,9 @@ public final class InstrumentProcessor implements Runnable {
         // 9. Emit BookChanged if book changed
         emitBookChangedIfNeeded();
 
-        // 10. Snapshot poll
-        pollSnapshotRequest();
-
-        // 11. Update sequence
+        // 10. Update sequence (T-0210: venue snapshots are taken between commands by the
+        // registry; recovery no longer uses a watermark)
         lastAppliedSeqNo = seqNo;
-
-        // 12. Periodic watermark flush (every 100 commands)
-        if (watermarkStore != null && (seqNo & 0x3F) == 0) {
-            watermarkStore.write(seqNo);
-        }
     }
 
     private void onCommand(final MatchingCommand command) {
@@ -1038,6 +1199,28 @@ public final class InstrumentProcessor implements Runnable {
 
         log.info("Promotion complete: {} triggered-pending "
                 + "stops submitted", pending.size());
+
+        // T-0206: a promoted standby has announced nothing yet (it discards events while it
+        // does not hold the lease).
+        announceState();
+    }
+
+    /// T-0206: publishes this instrument's current state — `PHASE_CHANGE(state, sub-phase, uncross
+    /// deadline)` and, once it has traded, `PRICE_REFERENCE(last trade)` — so the event log and the
+    /// session layer describe every instrument from the start, not from its first transition.
+    ///
+    /// Called on the matching thread once recovery has finished: by `MatchingInstruments` when the
+    /// matching thread starts or creates the processor later, and on lease promotion. Emits once;
+    /// does nothing in recovery mode or while this process does not hold the lease (a standby
+    /// announces when promoted).
+    void announceState() {
+        if (stateAnnounced || recoveryMode || (leaseManager != null && !leaseManager.isHeld())) {
+            return;
+        }
+        stateAnnounced = true;
+        emitPhaseChange(stateStore.getState(), stateStore.getSubPhase(),
+                stateStore.getAuctionUncrossDeadlineNanos());
+        emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
     }
 
     private void handleStateTransition(final TradingState target, final AuctionSubPhase subPhase) {
@@ -1122,8 +1305,13 @@ public final class InstrumentProcessor implements Runnable {
                     matchingEngine.lastTradePx(),
                     target == TradingState.CLOSING_AUCTION);
 
+            // T-0190: the auction/UNCROSSING transition happened first, so it is reported first.
+            // Emitted after it, the auto-transition below is the state a consumer applying
+            // PHASE_CHANGE events in order ends in (previously the order was reversed).
+            emitPhaseChange(target, subPhase, 0L);
             if (result.hasCrossing()) {
                 applyAuctionFills(result);
+                emitPriceReference(result.executionPrice(), PRICE_REFERENCE_AUCTION_UNCROSS);
                 // Feature 026 Rule IMD-10 (auction uncross clause): emit
                 // one BookDelta reflecting all affected level changes
                 // after the uncross completes. The STATE_TRANSITION path
@@ -1168,6 +1356,8 @@ public final class InstrumentProcessor implements Runnable {
             // auto-transition so the session-side cache observes the
             // exit from UNCROSSING.
             emitPhaseChange(autoNext, AuctionSubPhase.NONE, 0L);
+            emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
+            return;
         }
 
         // F-035 / TD-20: emit PHASE_CHANGE for the primary transition.
@@ -1176,6 +1366,72 @@ public final class InstrumentProcessor implements Runnable {
         // matching layer's authoritative state.
         emitPhaseChange(target, subPhase,
                 subPhase == AuctionSubPhase.COLLECTING ? auctionUncrossDeadlineNanos : 0L);
+        emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
+    }
+
+    /// T-0190: emits a [EventType#PRICE_REFERENCE] event to the event log only (no session
+    /// delivery). Encoded in the `MatchingEvent` envelope:
+    ///
+    ///   - `orderId` = `instrumentId`
+    ///   - `execType` = the source: [#PRICE_REFERENCE_PHASE_CHANGE] (the instrument's last trade
+    ///     price, reported with every phase change) or [#PRICE_REFERENCE_AUCTION_UNCROSS] (the
+    ///     auction's execution price)
+    ///   - `fillPrice` = the reference price (fixed-point); skipped when no price exists yet (0)
+    ///
+    /// @param price the reference price
+    /// @param source the source code
+    private void emitPriceReference(final long price, final int source) {
+        if (price <= 0L) {
+            return;
+        }
+        venueEvent.reset();
+        venueEvent.eventType(EventType.PRICE_REFERENCE.wireValue())
+                .orderId(instrumentId & 0xFFFF_FFFFL)
+                .execType(source)
+                .fillPrice(price)
+                .executionTimestampNs(System.nanoTime())
+                .clOrdId("");
+        appendToEventLogOnly(venueEvent);
+    }
+
+    /// T-0190: emits a [EventType#KILL_SWITCH_ACK] event to the event log only, confirming that a
+    /// sequenced kill switch or release has been applied by the matching layer. Called once per
+    /// command by `MatchingInstruments`, after the fan-out. Encoded in the envelope:
+    ///
+    ///   - `orderId` = the target id (session, firm or account)
+    ///   - `execType` = the `KillSwitchScope` wire value
+    ///   - `fillPrice` = 1 for a block (kill switch), 0 for a release
+    ///   - `leavesQuantity` = the command's sequence number
+    ///
+    /// @param scopeWire the `KillSwitchScope` wire value
+    /// @param targetId the session, firm or account id
+    /// @param blocked `true` for a kill switch, `false` for a release
+    /// @param seqNo the command's sequence number
+    void emitKillSwitchAck(final int scopeWire, final int targetId, final boolean blocked, final long seqNo) {
+        venueEvent.reset();
+        venueEvent.eventType(EventType.KILL_SWITCH_ACK.wireValue())
+                .orderId(targetId & 0xFFFF_FFFFL)
+                .execType(scopeWire)
+                .fillPrice(blocked ? 1L : 0L)
+                .leavesQuantity(seqNo)
+                .executionTimestampNs(System.nanoTime())
+                .clOrdId("");
+        appendToEventLogOnly(venueEvent);
+    }
+
+    /// Writes a venue-state event to the event log without delivering it to any session: these
+    /// events carry no order, and the session outbound path would treat them as execution reports.
+    /// Skipped on a standby and during recovery replay, like [#routeEvent].
+    private void appendToEventLogOnly(final MatchingEvent event) {
+        if (leaseManager != null && !leaseManager.isHeld()) {
+            return;
+        }
+        if (recoveryMode) {
+            return;
+        }
+        if (eventLogWriter != null) {
+            eventLogWriter.append(event);
+        }
     }
 
     /// Emits a [EventType#PHASE_CHANGE] event via the existing per-session
@@ -1199,7 +1455,7 @@ public final class InstrumentProcessor implements Runnable {
                 .execType(state.wireValue())
                 .fillPrice(subPhase.wireValue())
                 .fillQuantity(auctionUncrossDeadlineNanos)
-                .leavesQuantity(0)
+                .leavesQuantity(transitionToken)
                 .cumulativeQuantity(0)
                 .eventSeqNo(0)
                 .receiptTimestampNs(0)
@@ -1257,7 +1513,7 @@ public final class InstrumentProcessor implements Runnable {
     }
 
     private void processTriggers(final long highPx, final long lowPx, final int depth) {
-        if (depth >= 8) {
+        if (depth >= MAX_STOP_CASCADE_DEPTH) {
             // cascade depth limit
             return;
         }
@@ -1270,7 +1526,15 @@ public final class InstrumentProcessor implements Runnable {
 
         stopList.removeTriggered(triggered);
 
-        for (StopEntry stop : triggered) {
+        // T-0210: `checkTriggers` returns one shared list, which a cascade (the recursive call below)
+        // clears and refills; iterate this depth's own copy (pre-allocated, no per-order allocation).
+        List<StopEntry> batch = triggerBatches[depth];
+        batch.clear();
+        for (int i = 0; i < triggered.size(); i++) {
+            batch.add(triggered.get(i));
+        }
+        for (int b = 0; b < batch.size(); b++) {
+            StopEntry stop = batch.get(b);
             // Build synthetic command from stop entry
             syntheticCommand.reset();
             syntheticCommand
@@ -1414,11 +1678,11 @@ public final class InstrumentProcessor implements Runnable {
             // pool exhausted — skip this update
             return;
         }
-        buf.populate(lastCommandInstrumentId,
+        buf.populate(instrumentId,
                 bidPrices, bidQtys, bidCount,
                 askPrices, askQtys, askCount);
         buf.sequenceNumber(++bookSeqNo);
-        LatencyTaps.recordBookChanged(lastCommandInstrumentId, bookSeqNo);
+        LatencyTaps.recordBookChanged(instrumentId, bookSeqNo);
 
         if (bookChangedLogWriter != null) {
             bookChangedLogWriter.append(buf);
@@ -1473,9 +1737,9 @@ public final class InstrumentProcessor implements Runnable {
             return false;
         }
 
-        delta.setInstrumentId(lastCommandInstrumentId);
+        delta.setInstrumentId(instrumentId);
         delta.setSequenceNumber(++bookSeqNo);
-        LatencyTaps.recordBookChanged(lastCommandInstrumentId, bookSeqNo);
+        LatencyTaps.recordBookChanged(instrumentId, bookSeqNo);
 
         appendDeltaEntries(delta, /*side=*/0,
                 previousBidPrices, previousBidQtys, previousBidDepth < 0 ? 0 : previousBidDepth,
@@ -1651,23 +1915,6 @@ public final class InstrumentProcessor implements Runnable {
     /// Called by `AdminCommandProcessor` after processing a bust or correction command.
     void routeBustCorrectionEvent(final MatchingEvent event) {
         routeEvent(event);
-    }
-
-    void pollSnapshotRequest() {
-        if (snapshotRequested) {
-            snapshotRequested = false;
-            if (snapshotWriter != null) {
-                snapshotWriter.serialize(
-                        instrumentId,
-                        lastAppliedSeqNo,
-                        matchingEngine.bids(),
-                        matchingEngine.asks(),
-                        stopList,
-                        stateStore.getState(),
-                        matchingEngine.lastTradePx(),
-                        MAX_CONSECUTIVE_SKIPS);
-            }
-        }
     }
 
     /// Test-facing delegate for `PegSupport.computeEffectivePrice`. Kept on

@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Tag;
@@ -12,17 +13,24 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// T-0152 — enforces the single-outbound-writer invariant by construction:
-/// no production source outside [SessionOutboundWriter] may call
-/// `Session.trySend`. Scans market-session and market-app main sources.
+/// T-0152 / T-0204 — enforces the single-outbound-writer invariant by
+/// construction: no source outside [SessionOutboundWriter] may call
+/// `Session.trySend`, or poll a `FixLibrary` directly (Artio's own sends run
+/// inside the poll and must take the same publication lock). Scans the main
+/// sources of every module that talks to Artio, including the test clients.
 @Tag("unit")
 class SessionOutboundWriterGuardTest {
+
+    /// A `FixLibrary` poll: `library.poll(`, `lib.poll(`, `fixLibrary.poll(`, ...
+    private static final Pattern LIBRARY_POLL = Pattern.compile("\\b\\w*(?i:lib|library)\\.poll\\(");
 
     @Test
     void noRawTrySendOutsideTheWriter() throws IOException {
         List<Path> roots = List.of(
                 Path.of("src/main/java"),
-                Path.of("../market-app/src/main/java"));
+                Path.of("../market-app/src/main/java"),
+                Path.of("../market-admin/src/main/java"),
+                Path.of("../market-test-support/src/main/java"));
         List<String> offenders = new ArrayList<>();
         for (Path root : roots) {
             if (!Files.isDirectory(root)) {
@@ -42,6 +50,9 @@ class SessionOutboundWriterGuardTest {
                                     if (t.contains(".trySend(") && !t.contains("SessionOutboundWriter")) {
                                         offenders.add(p + ": " + t);
                                     }
+                                    if (LIBRARY_POLL.matcher(t).find() && !t.contains("SessionOutboundWriter")) {
+                                        offenders.add(p + ": " + t);
+                                    }
                                 }
                             } catch (IOException e) {
                                 throw new RuntimeException(e);
@@ -50,7 +61,7 @@ class SessionOutboundWriterGuardTest {
             }
         }
         assertThat(offenders)
-                .as("raw Session.trySend outside SessionOutboundWriter (T-0152 invariant)")
+                .as("raw Session.trySend / FixLibrary.poll outside SessionOutboundWriter (T-0152/T-0204)")
                 .isEmpty();
     }
 }

@@ -1,13 +1,21 @@
 package com.soliscode.market.admin;
 
+import java.util.Set;
+
+import jakarta.servlet.http.HttpServletRequest;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import com.soliscode.market.admin.response.AdminResponseConverter;
 import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.KillSwitchScope;
+import com.soliscode.market.api.Principal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -15,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AdminRestControllerTest {
 
     private static final ResponseEntity<?> OK_ENTITY = ResponseEntity.ok("ok");
+    private static final int CLIENT1_SESSION_ID = 7;
     private static final ResponseEntity<?> NOT_FOUND_ENTITY =
             ResponseEntity.status(404).body("not found");
 
@@ -35,7 +44,8 @@ class AdminRestControllerTest {
         instrumentResolver = Mockito.mock(AdminInstrumentResolver.class);
         converter = Mockito.mock(AdminResponseConverter.class);
         correlationIdGenerator = Mockito.mock(AdminCorrelationIdGenerator.class);
-        controller = new AdminRestController(router, instrumentResolver, converter, correlationIdGenerator);
+        controller = new AdminRestController(router, instrumentResolver, converter, correlationIdGenerator,
+                compId -> "CLIENT1".equals(compId) ? CLIENT1_SESSION_ID : -1);
 
         Mockito.when(correlationIdGenerator.next()).thenReturn(1L);
         Mockito.when(router.route(Mockito.any(), Mockito.anyString()))
@@ -47,6 +57,38 @@ class AdminRestControllerTest {
     // ------------------------------------------------------------------
     // Instrument endpoints
     // ------------------------------------------------------------------
+
+    @Test
+    void aRoutedCommand_carriesTheRequestPrincipal_andReasonParameter() {
+        HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
+        Principal alice = new Principal("alice", Set.of("VENUE_OPERATOR"), "rest:10.0.0.1");
+        Mockito.when(request.getAttribute(AdminApiKeyFilter.REQUEST_ATTRIBUTE)).thenReturn(alice);
+        Mockito.when(request.getParameter("reason")).thenReturn("news pending");
+        Mockito.when(instrumentResolver.resolveSymbol("AAPL")).thenReturn(1);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        try {
+            controller.haltInstrument("AAPL");
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+
+        Mockito.verify(router).route(Mockito.argThat(cmd -> alice.equals(cmd.principal())
+                && "news pending".equals(cmd.reason())), Mockito.anyString());
+    }
+
+    @Test
+    void aRequestWithoutAKey_isAuditedAsAnonymous_withAnEmptyReason() {
+        HttpServletRequest request = Mockito.mock(HttpServletRequest.class);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        try {
+            controller.killSwitchFirm(3);
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+
+        Mockito.verify(router).route(Mockito.argThat(cmd -> cmd.principal() != null
+                && "anonymous".equals(cmd.principal().name()) && cmd.reason().isEmpty()), Mockito.anyString());
+    }
 
     @Test
     void haltInstrument_knownSymbol_routes() {
@@ -137,7 +179,8 @@ class AdminRestControllerTest {
         controller.killSwitchSession("CLIENT1");
 
         Mockito.verify(router).route(
-                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.KILL_SWITCH_SESSION.wireValue()),
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.KILL_SWITCH_SESSION.wireValue()
+                        && cmd.sessionId() == CLIENT1_SESSION_ID),
                 Mockito.anyString());
     }
 
@@ -146,7 +189,8 @@ class AdminRestControllerTest {
         controller.killSwitchFirm(1);
 
         Mockito.verify(router).route(
-                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.KILL_SWITCH_FIRM.wireValue()),
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.KILL_SWITCH_FIRM.wireValue()
+                        && cmd.firmId() == 1),
                 Mockito.anyString());
     }
 
@@ -155,7 +199,8 @@ class AdminRestControllerTest {
         controller.killSwitchAccount(1);
 
         Mockito.verify(router).route(
-                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.KILL_SWITCH_ACCOUNT.wireValue()),
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.KILL_SWITCH_ACCOUNT.wireValue()
+                        && cmd.accountId() == 1),
                 Mockito.anyString());
     }
 
@@ -164,26 +209,44 @@ class AdminRestControllerTest {
         controller.unblockSession("CLIENT1");
 
         Mockito.verify(router).route(
-                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UNBLOCK_TARGET.wireValue()),
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UNBLOCK_TARGET.wireValue()
+                        && cmd.parameter() == KillSwitchScope.SESSION.wireValue()
+                        && cmd.sessionId() == CLIENT1_SESSION_ID),
                 Mockito.anyString());
     }
 
     @Test
     void unblockFirm_routes() {
-        controller.unblockFirm(1);
+        controller.unblockFirm(42);
 
         Mockito.verify(router).route(
-                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UNBLOCK_TARGET.wireValue()),
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UNBLOCK_TARGET.wireValue()
+                        && cmd.parameter() == KillSwitchScope.FIRM.wireValue() && cmd.firmId() == 42),
                 Mockito.anyString());
     }
 
     @Test
     void unblockAccount_routes() {
-        controller.unblockAccount(1);
+        controller.unblockAccount(43);
 
         Mockito.verify(router).route(
-                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UNBLOCK_TARGET.wireValue()),
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UNBLOCK_TARGET.wireValue()
+                        && cmd.parameter() == KillSwitchScope.ACCOUNT.wireValue() && cmd.accountId() == 43),
                 Mockito.anyString());
+    }
+
+    @Test
+    void compIdEndpoints_unknownCompId_return404_withoutRouting() {
+        Mockito.doReturn(NOT_FOUND_ENTITY).when(converter)
+               .toResponseEntity(Mockito.argThat(r -> r.status() != 0), Mockito.anyString(), Mockito.any());
+
+        assertThat(controller.killSwitchSession("NOBODY")).isEqualTo(NOT_FOUND_ENTITY);
+        assertThat(controller.unblockSession("NOBODY")).isEqualTo(NOT_FOUND_ENTITY);
+        assertThat(controller.suspendParticipant("NOBODY")).isEqualTo(NOT_FOUND_ENTITY);
+        assertThat(controller.unsuspendParticipant("NOBODY")).isEqualTo(NOT_FOUND_ENTITY);
+        assertThat(controller.querySessionDetail("NOBODY")).isEqualTo(NOT_FOUND_ENTITY);
+        assertThat(controller.queryParticipant("NOBODY")).isEqualTo(NOT_FOUND_ENTITY);
+        Mockito.verify(router, Mockito.never()).route(Mockito.any(), Mockito.anyString());
     }
 
     @Test
@@ -204,7 +267,8 @@ class AdminRestControllerTest {
         controller.suspendParticipant("CLIENT1");
 
         Mockito.verify(router).route(
-                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.SUSPEND_PARTICIPANT.wireValue()),
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.SUSPEND_PARTICIPANT.wireValue()
+                        && cmd.sessionId() == CLIENT1_SESSION_ID),
                 Mockito.anyString());
     }
 
@@ -213,7 +277,8 @@ class AdminRestControllerTest {
         controller.unsuspendParticipant("CLIENT1");
 
         Mockito.verify(router).route(
-                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UNSUSPEND_PARTICIPANT.wireValue()),
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.UNSUSPEND_PARTICIPANT.wireValue()
+                        && cmd.sessionId() == CLIENT1_SESSION_ID),
                 Mockito.anyString());
     }
 
@@ -266,7 +331,8 @@ class AdminRestControllerTest {
         controller.querySessionDetail("CLIENT1");
 
         Mockito.verify(router).route(
-                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.QUERY_SESSION_DETAIL.wireValue()),
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.QUERY_SESSION_DETAIL.wireValue()
+                        && cmd.sessionId() == CLIENT1_SESSION_ID),
                 Mockito.anyString());
     }
 
@@ -275,7 +341,8 @@ class AdminRestControllerTest {
         controller.queryParticipant("CLIENT1");
 
         Mockito.verify(router).route(
-                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.QUERY_PARTICIPANT.wireValue()),
+                Mockito.argThat(cmd -> cmd.commandType() == AdminCommandType.QUERY_PARTICIPANT.wireValue()
+                        && cmd.sessionId() == CLIENT1_SESSION_ID),
                 Mockito.anyString());
     }
 

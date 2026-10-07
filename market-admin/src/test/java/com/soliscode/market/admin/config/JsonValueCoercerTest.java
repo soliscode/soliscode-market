@@ -3,15 +3,16 @@ package com.soliscode.market.admin.config;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.BooleanNode;
-import com.fasterxml.jackson.databind.node.DoubleNode;
-import com.fasterxml.jackson.databind.node.IntNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
-import com.fasterxml.jackson.databind.node.LongNode;
-import com.fasterxml.jackson.databind.node.NullNode;
-import com.fasterxml.jackson.databind.node.TextNode;
 import com.soliscode.market.api.TradingMode;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.BooleanNode;
+import tools.jackson.databind.node.DoubleNode;
+import tools.jackson.databind.node.IntNode;
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.LongNode;
+import tools.jackson.databind.node.NullNode;
+import tools.jackson.databind.node.StringNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -21,8 +22,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Tag("unit")
 class JsonValueCoercerTest {
 
-    private static TextNode text(final String value) {
-        return TextNode.valueOf(value);
+    private static StringNode text(final String value) {
+        return StringNode.valueOf(value);
     }
 
     // ------------------------------------------------------------------
@@ -272,7 +273,7 @@ class JsonValueCoercerTest {
 
     @Test
     void coerceFromString_usesJsonNodeFactoryTextNode() {
-        // Sanity: a TextNode built by the factory behaves identically to coerceFromString.
+        // Sanity: a StringNode built by the factory behaves identically to coerceFromString.
         final JsonNode node = JsonNodeFactory.instance.textNode("99");
         assertThat(JsonValueCoercer.coerce(Long.class, node)).isEqualTo(99L);
     }

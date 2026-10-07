@@ -17,6 +17,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.test.ArtioVenueSessions;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
@@ -74,7 +75,7 @@ class TopologyCOrderIdUniquenessSystemTest {
             ArtioFixTestClient client1 = null;
             try {
                 ctx1.getBean(MarketStateManager.class).open();
-                client1 = startClient(oePort1, aeronDir);
+                client1 = startClient(ctx1, oePort1, aeronDir);
                 for (int i = 0; i < n; i++) {
                     String clOrdId = "C1-" + UUID.randomUUID().toString().substring(0, 8);
                     client1.send(ArtioNewOrderSingleBuilder.create()
@@ -108,7 +109,7 @@ class TopologyCOrderIdUniquenessSystemTest {
             ArtioFixTestClient client2 = null;
             try {
                 ctx2.getBean(MarketStateManager.class).open();
-                client2 = startClient(oePort2, aeronDir);
+                client2 = startClient(ctx2, oePort2, aeronDir);
                 for (int i = 0; i < m; i++) {
                     String clOrdId = "C2-" + UUID.randomUUID().toString().substring(0, 8);
                     client2.send(ArtioNewOrderSingleBuilder.create()
@@ -176,13 +177,16 @@ class TopologyCOrderIdUniquenessSystemTest {
                         "--market.artio.aeron-directory=" + aeronDir);
     }
 
-    private static ArtioFixTestClient startClient(final int port, final String aeronDir) {
+    private static ArtioFixTestClient startClient(final ConfigurableApplicationContext venue,
+                                                  final int port, final String aeronDir) {
         ArtioFixTestClient client = new ArtioFixTestClient(
                 "localhost", port, CLIENT_COMP_ID, ACCEPTOR_COMP_ID,
                 ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
                 aeronDir);
         client.libraryStreamIds(13, 14);
         client.start();
+        // T-0199: the first business message must not race the venue's session acquisition.
+        ArtioVenueSessions.awaitAcquired(venue, ACCEPTOR_COMP_ID, CLIENT_COMP_ID, Duration.ofSeconds(10));
         return client;
     }
 

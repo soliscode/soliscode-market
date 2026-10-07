@@ -12,6 +12,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,6 +52,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///        -Dit.test='MarketDataLatencyTopologyBIT' -Djacoco.check.skip=true
 ///        -Dmarket.perf.latency-taps=true`
 @TestMethodOrder(MethodOrderer.MethodName.class)
+@ExtendWith(EventFeedLoadExtension.class) // T-0194: the I-7 with-feed run
 class MarketDataLatencyTopologyBIT extends IncrementalTopologyBSystemTest {
 
     private static final Logger log = LoggerFactory.getLogger(MarketDataLatencyTopologyBIT.class);

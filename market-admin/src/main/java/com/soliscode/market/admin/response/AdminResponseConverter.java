@@ -2,6 +2,7 @@ package com.soliscode.market.admin.response;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
 import com.soliscode.market.api.AdminResponse;
@@ -62,6 +63,20 @@ public class AdminResponseConverter {
             response.payload().isBlank() ? statusName : response.payload()
         );
         return ResponseEntity.status(httpStatus).body(body);
+    }
+
+    /// T-0190: converts a query response, returning the handler's JSON payload as the body on
+    /// success (the command body of [#toResponseEntity] drops it). Errors are converted as by
+    /// [#toResponseEntity].
+    ///
+    /// @param response the query response
+    /// @param commandName the command name, for error bodies
+    /// @return the JSON payload on success, else the error entity
+    public ResponseEntity<?> toQueryResponseEntity(final AdminResponse response, final String commandName) {
+        if (response.status() == AdminResponseStatus.OK.wireValue() && !response.payload().isBlank()) {
+            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(response.payload());
+        }
+        return toResponseEntity(response, commandName, null);
     }
 
     private HttpStatus mapToHttpStatus(final int status) {

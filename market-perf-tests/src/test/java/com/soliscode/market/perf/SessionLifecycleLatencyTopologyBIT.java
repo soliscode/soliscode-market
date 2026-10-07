@@ -10,6 +10,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   numbers, not feasible with the shared client. Captured in §9 as
 ///   unmeasured-in-T-0072 with a follow-up note.
 @TestMethodOrder(MethodOrderer.MethodName.class)
+@ExtendWith(EventFeedLoadExtension.class) // T-0194: the I-7 with-feed run
 class SessionLifecycleLatencyTopologyBIT extends com.soliscode.market.test.IncrementalTopologyBSystemTest {
 
     private static final int ITERATIONS_LOGON = Integer.getInteger(

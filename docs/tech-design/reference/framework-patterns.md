@@ -69,7 +69,7 @@ public record MarketProperties(
 
 #### Nested Records and `@ConstructorBinding` (mandatory)
 
-Spring Boot 3.x binds nested records via their canonical constructor. **Any nested record under `MarketProperties` that has more than one constructor — including a record that defines a compact canonical constructor with normalisation logic and is then enriched with a convenience constructor — must be annotated with `@ConstructorBinding`** on the constructor used for binding. Without it the binder picks the wrong constructor and silently binds every field to `null`, especially under mixed CLI + YAML property sources.
+Spring Boot (3.x and 4.x) binds nested records via their canonical constructor. **Any nested record under `MarketProperties` that has more than one constructor — including a record that defines a compact canonical constructor with normalisation logic and is then enriched with a convenience constructor — must be annotated with `@ConstructorBinding`** on the constructor used for binding. Without it the binder picks the wrong constructor and silently binds every field to `null`, especially under mixed CLI + YAML property sources.
 
 This rule applies to every record under `MarketProperties` going forward, not just the new `FeaturesConfig`. Past incidents around this landmine are recorded in the user's auto-memory under `feedback_record_constructor_binding.md` and `feedback_spring_nested_record_binding.md`.
 
@@ -129,10 +129,10 @@ public final class LegacyFeatureAliasResolver implements EnvironmentPostProcesso
 }
 ```
 
-Register via `META-INF/spring.factories`:
+Register via `META-INF/spring.factories` (Spring Boot 4 key; Boot does **not** read `EnvironmentPostProcessor`s from `META-INF/spring/*.imports` files):
 
 ```
-org.springframework.boot.env.EnvironmentPostProcessor=\
+org.springframework.boot.EnvironmentPostProcessor=\
     com.soliscode.market.app.config.LegacyFeatureAliasResolver
 ```
 
@@ -182,10 +182,13 @@ public class RecoveryHealthIndicator implements HealthIndicator {
 
 ### Transport Reconnection
 
+`spring-retry` was removed in T-0184 (it was enabled but had no `@Retryable` users). If declarative retry is needed, use Spring Framework 7's built-in resilience support rather than re-adding `spring-retry`:
+
 ```java
-@Retryable(maxAttempts = 10, backoff = @Backoff(delay = 1000, multiplier = 2))
+@EnableResilientMethods          // on a @Configuration class
+...
+@Retryable(maxRetries = 10, delay = 1000, multiplier = 2)   // org.springframework.resilience.annotation
 public void connect() { ... }
-// Eliminates hand-rolled retry loops; configured via Spring Retry
 ```
 
 ---

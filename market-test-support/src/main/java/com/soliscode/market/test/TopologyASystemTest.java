@@ -84,6 +84,9 @@ public abstract class TopologyASystemTest {
     @Autowired(required = false)
     private @Nullable MediaDriver autowiredMediaDriver;
 
+    /// T-0208: the venue's context, for [ArtioVenueSessions] waits on freshly started clients.
+    private org.springframework.context.@Nullable ConfigurableApplicationContext venueContext;
+
     /// Per-method registry of Artio clients spawned by
     /// [#additionalArtioOrderEntryClient]; stopped on `@AfterEach` to
     /// keep the FIX session free for the next test.
@@ -215,7 +218,7 @@ public abstract class TopologyASystemTest {
 
             artioMarketDataClient = PooledArtioClientSupport.startMdClient(
                     "localhost", mdPort, "ARTIOAPOOLMD", "MARKET",
-                    mediaDriver.aeronDirectoryName());
+                    mediaDriver.aeronDirectoryName(), ctx);
 
             boundEnv = env;
             initialized = true;
@@ -245,6 +248,7 @@ public abstract class TopologyASystemTest {
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
         SharedClients.ensureStarted(env, marketStateManager, mediaDriver, ctx);
+        this.venueContext = ctx;
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
         this.artioOrderEntryClient = Objects.requireNonNull(SharedClients.artioOrderEntryClient);
@@ -349,6 +353,9 @@ public abstract class TopologyASystemTest {
         client.enableFixt11(defaultApplVerId);
         client.start();
         additionalMdClients.add(client);
+        // T-0208: a 35=V sent before the venue's MD library acquires the session is dropped.
+        ArtioVenueSessions.awaitMdAcquired(Objects.requireNonNull(venueContext, "venue context"),
+                "MARKET", senderCompId, Duration.ofSeconds(10));
         return client;
     }
 

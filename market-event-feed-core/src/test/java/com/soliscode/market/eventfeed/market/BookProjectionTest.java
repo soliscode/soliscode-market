@@ -1,0 +1,143 @@
+package com.soliscode.market.eventfeed.market;
+
+import java.lang.management.ManagementFactory;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+import net.openhft.chronicle.bytes.Bytes;
+
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.eventfeed.sink.InMemoryFeedSink;
+import com.soliscode.market.eventfeed.source.OpenResult;
+import com.soliscode.market.transport.chronicle.BookChangedLogCodec;
+import com.soliscode.market.transport.chronicle.BookChangedLogRecord;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0191 — the conflated `book` table.
+class BookProjectionTest {
+
+    private final AtomicLong now = new AtomicLong(1_000L);
+    private final InMemoryFeedSink sink = new InMemoryFeedSink();
+    private final BookProjection projection = new BookProjection(3, 250L, now::get);
+
+    @Test
+    void theRow_flattensTheTopLevels_best_first_withZerosBeyondTheBook() {
+        projection.onRecord(book(7, new long[][] {{100, 5}, {99, 7}}, new long[][] {{101, 2}}), 11L, sink);
+        projection.onTick(now.get(), sink);
+
+        assertThat(row(7)).containsEntry("instrumentId", 7L).containsEntry("bidLevels", 2L)
+                .containsEntry("askLevels", 1L)
+                .containsEntry("bid1Px", 100L).containsEntry("bid1Qty", 5L)
+                .containsEntry("bid2Px", 99L).containsEntry("bid2Qty", 7L)
+                .containsEntry("bid3Px", 0L).containsEntry("bid3Qty", 0L)
+                .containsEntry("ask1Px", 101L).containsEntry("ask1Qty", 2L)
+                .containsEntry("ask2Px", 0L).containsEntry("srcSeq", 11L);
+    }
+
+    @Test
+    void levelsBeyondTheConfiguredDepth_areDropped() {
+        projection.onRecord(book(7, new long[][] {{100, 1}, {99, 1}, {98, 1}, {97, 1}}, new long[0][]), 1L, sink);
+        projection.onTick(now.get(), sink);
+
+        assertThat(row(7)).containsEntry("bidLevels", 3L).containsEntry("bid3Px", 98L).doesNotContainKey("bid4Px");
+    }
+
+    @Test
+    void updatesWithinAnInterval_areConflatedToTheLatest_andEmittedOncePerInterval() {
+        projection.onRecord(book(7, new long[][] {{100, 1}}, new long[0][]), 1L, sink);
+        projection.onTick(now.get(), sink);
+        long rowsAfterFirst = sink.operations();
+
+        now.addAndGet(100);
+        projection.onRecord(book(7, new long[][] {{100, 2}}, new long[0][]), 2L, sink);
+        projection.onRecord(book(7, new long[][] {{100, 3}}, new long[0][]), 3L, sink);
+        projection.onTick(now.get(), sink);
+        assertThat(sink.operations()).as("still within the interval").isEqualTo(rowsAfterFirst);
+
+        now.addAndGet(150);
+        projection.onTick(now.get(), sink);
+        assertThat(sink.operations()).isEqualTo(rowsAfterFirst + 1);
+        assertThat(row(7)).containsEntry("bid1Qty", 3L).containsEntry("srcSeq", 3L);
+
+        now.addAndGet(1_000);
+        projection.onTick(now.get(), sink);
+        assertThat(sink.operations()).as("nothing changed: no row").isEqualTo(rowsAfterFirst + 1);
+    }
+
+    @Test
+    void underASustainedRate_emitsPerInstrumentNeverExceedOnePerInterval_andHeapStaysFlat() {
+        int instruments = 20;
+        long ticks = 10_000;
+        long retainedAtWarmUp = 0;
+        for (long t = 0; t < ticks; t++) {
+            now.addAndGet(1); // 1 ms per tick: every instrument updates every millisecond
+            for (int i = 0; i < instruments; i++) {
+                projection.onRecord(book(i, new long[][] {{100 + t % 7, t}}, new long[0][]), t, sink);
+            }
+            projection.onTick(now.get(), sink);
+            if (t == 1_000) {
+                retainedAtWarmUp = retainedHeap();
+            }
+        }
+        // 10 s at 250 ms per row: at most one row per instrument per interval (plus the first).
+        assertThat(sink.operations()).isLessThanOrEqualTo((long) instruments * (ticks / 250 + 1));
+        assertThat(sink.rows(BookProjection.ENTITY)).hasSize(instruments);
+        assertThat(retainedHeap() - retainedAtWarmUp).as("retained heap growth, bytes")
+                .isLessThan(8L * 1024 * 1024);
+    }
+
+    private static long retainedHeap() {
+        for (int i = 0; i < 3; i++) {
+            System.gc();
+        }
+        return ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
+    }
+
+    @Test
+    void aSourceReset_clearsTheTable_andTheNextEntryRestoresTheRow() {
+        projection.onRecord(book(7, new long[][] {{100, 5}}, new long[0][]), 1L, sink);
+        projection.onTick(now.get(), sink);
+
+        projection.onSourceReset(OpenResult.COLD_START, sink);
+        assertThat(sink.rows(BookProjection.ENTITY)).isEmpty();
+
+        projection.onRecord(book(7, new long[][] {{90, 1}}, new long[0][]), 9L, sink);
+        projection.onTick(now.get(), sink);
+        assertThat(row(7)).containsEntry("bid1Px", 90L);
+    }
+
+    @Test
+    void aChangeNotYetEmitted_survivesSavingAndRestoringTheState() {
+        projection.onRecord(book(7, new long[][] {{100, 5}}, new long[0][]), 1L, sink);
+        projection.onTick(now.get(), sink);
+        now.addAndGet(10);
+        projection.onRecord(book(7, new long[][] {{101, 6}}, new long[0][]), 2L, sink); // conflated, pending
+
+        BookProjection restored = new BookProjection(3, 250L, now::get);
+        restored.restoreState(projection.saveState());
+        now.addAndGet(250);
+        restored.onTick(now.get(), sink);
+
+        assertThat(row(7)).containsEntry("bid1Px", 101L).containsEntry("bid1Qty", 6L).containsEntry("srcSeq", 2L);
+    }
+
+    private Map<String, Object> row(final int instrumentId) {
+        return sink.row(BookProjection.ENTITY, Integer.toString(instrumentId)).orElseThrow().fields();
+    }
+
+    private static BookChangedLogRecord book(final int instrumentId, final long[][] bids, final long[][] asks) {
+        Bytes<?> bytes = Bytes.allocateElasticOnHeap();
+        bytes.writeInt(instrumentId).writeInt(bids.length).writeInt(asks.length);
+        for (long[] level : bids) {
+            bytes.writeLong(level[0]).writeLong(level[1]);
+        }
+        for (long[] level : asks) {
+            bytes.writeLong(level[0]).writeLong(level[1]);
+        }
+        BookChangedLogRecord record = new BookChangedLogRecord();
+        BookChangedLogCodec.decode(bytes, record);
+        return record;
+    }
+}

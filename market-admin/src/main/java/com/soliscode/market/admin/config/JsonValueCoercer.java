@@ -1,7 +1,7 @@
 package com.soliscode.market.admin.config;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.TextNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.StringNode;
 
 /// Coerces a Jackson `JsonNode` into the runtime value type declared by
 /// a `ConfigKey<?>`. Feature 031 Phase 2.
@@ -34,12 +34,12 @@ public final class JsonValueCoercer {
             if (node.canConvertToLong()) {
                 return node.asLong();
             }
-            if (node.isTextual()) {
+            if (node.isString()) {
                 try {
-                    return Long.parseLong(node.asText());
+                    return Long.parseLong(node.asString());
                 } catch (NumberFormatException e) {
                     throw new IllegalArgumentException(
-                            "expected long, got text '" + node.asText() + "'");
+                            "expected long, got text '" + node.asString() + "'");
                 }
             }
             throw new IllegalArgumentException(
@@ -49,12 +49,12 @@ public final class JsonValueCoercer {
             if (node.canConvertToInt()) {
                 return node.asInt();
             }
-            if (node.isTextual()) {
+            if (node.isString()) {
                 try {
-                    return Integer.parseInt(node.asText());
+                    return Integer.parseInt(node.asString());
                 } catch (NumberFormatException e) {
                     throw new IllegalArgumentException(
-                            "expected int, got text '" + node.asText() + "'");
+                            "expected int, got text '" + node.asString() + "'");
                 }
             }
             throw new IllegalArgumentException(
@@ -64,8 +64,8 @@ public final class JsonValueCoercer {
             if (node.isBoolean()) {
                 return node.asBoolean();
             }
-            if (node.isTextual()) {
-                String text = node.asText();
+            if (node.isString()) {
+                String text = node.asString();
                 if ("true".equalsIgnoreCase(text) || "1".equals(text)) {
                     return true;
                 }
@@ -79,24 +79,24 @@ public final class JsonValueCoercer {
                     "expected boolean, got JSON node of type " + node.getNodeType());
         }
         if (type == String.class) {
-            if (node.isTextual()) {
-                return node.asText();
+            if (node.isString()) {
+                return node.asString();
             }
             throw new IllegalArgumentException(
                     "expected string, got JSON node of type " + node.getNodeType());
         }
         if (Enum.class.isAssignableFrom(type)) {
-            if (!node.isTextual()) {
+            if (!node.isString()) {
                 throw new IllegalArgumentException(
                         "expected enum-string, got JSON node of type "
                                 + node.getNodeType());
             }
             try {
                 return Enum.valueOf((Class<Enum>) type.asSubclass(Enum.class),
-                        node.asText());
+                        node.asString());
             } catch (IllegalArgumentException e) {
                 throw new IllegalArgumentException(
-                        "unknown enum constant '" + node.asText()
+                        "unknown enum constant '" + node.asString()
                                 + "' for type " + type.getSimpleName());
             }
         }
@@ -111,7 +111,7 @@ public final class JsonValueCoercer {
     /// @param value the string to parse (non-null)
     /// @return the coerced value
     public static Object coerceFromString(final Class<?> type, final String value) {
-        TextNode node = TextNode.valueOf(value);
+        StringNode node = StringNode.valueOf(value);
         return coerce(type, node);
     }
 }

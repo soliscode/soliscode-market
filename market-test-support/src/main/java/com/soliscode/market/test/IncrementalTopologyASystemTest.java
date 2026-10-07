@@ -64,6 +64,9 @@ public abstract class IncrementalTopologyASystemTest {
     @Autowired(required = false)
     private @Nullable MediaDriver autowiredMediaDriver;
 
+    /// T-0208: the venue's context, for [ArtioVenueSessions] waits on freshly started clients.
+    private org.springframework.context.@Nullable ConfigurableApplicationContext venueContext;
+
     private final CopyOnWriteArrayList<ArtioFixTestClient> additionalArtioClients =
             new CopyOnWriteArrayList<>();
 
@@ -180,7 +183,7 @@ public abstract class IncrementalTopologyASystemTest {
 
             artioMarketDataClient = PooledArtioClientSupport.startMdClient(
                     "localhost", mdPort, "ARTIOIPOOLMD", "IMARKET",
-                    mediaDriver.aeronDirectoryName());
+                    mediaDriver.aeronDirectoryName(), ctx);
 
             boundEnv = env;
             initialized = true;
@@ -205,6 +208,7 @@ public abstract class IncrementalTopologyASystemTest {
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
         SharedClients.ensureStarted(env, mediaDriver, ctx);
+        this.venueContext = ctx;
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
         this.artioOrderEntryClient = Objects.requireNonNull(SharedClients.artioOrderEntryClient);
@@ -246,7 +250,14 @@ public abstract class IncrementalTopologyASystemTest {
                 ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
                 driver.aeronDirectoryName());
         client.start();
+        awaitMdAcquired(senderCompId);
         return client;
+    }
+
+    /// T-0208: a `35=V` sent before the venue's MD library acquires the session is dropped.
+    private void awaitMdAcquired(final String senderCompId) {
+        ArtioVenueSessions.awaitMdAcquired(Objects.requireNonNull(venueContext, "venue context"),
+                "IMARKET", senderCompId, Duration.ofSeconds(10));
     }
 
     /// T-0131 — Artio sibling OE helper.
@@ -287,6 +298,7 @@ public abstract class IncrementalTopologyASystemTest {
         client.enableFixt11(defaultApplVerId);
         client.start();
         additionalMdClients.add(client);
+        awaitMdAcquired(senderCompId);
         return client;
     }
 

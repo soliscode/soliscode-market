@@ -91,6 +91,12 @@ public abstract class IncrementalTopologyBSystemTest {
     }
 
     private static final class SharedPaths {
+        static final String ADMIN_BROADCAST =
+                System.getProperty("java.io.tmpdir")
+                + File.separator
+                + "market-test-ib-admin-broadcast-"
+                + ProcessHandle.current().pid()
+                + "-" + System.nanoTime();
         static final String COMMAND_LOG =
                 System.getProperty("java.io.tmpdir")
                 + File.separator
@@ -171,6 +177,7 @@ public abstract class IncrementalTopologyBSystemTest {
         registry.add("market.transport.bind-port", SharedPorts::transportPort);
         registry.add("market.persistence.command-log-path", () -> SharedPaths.COMMAND_LOG);
         registry.add("market.persistence.event-log-path", () -> SharedPaths.EVENT_LOG);
+        registry.add("market.admin.broadcast.log-path", () -> SharedPaths.ADMIN_BROADCAST);
         registry.add("market.persistence.snapshot-path", () -> SharedPaths.SNAPSHOT);
         registry.add("market.metrics.enabled", () -> "false");
     }

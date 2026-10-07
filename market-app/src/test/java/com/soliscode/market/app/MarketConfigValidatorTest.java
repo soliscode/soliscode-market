@@ -225,6 +225,15 @@ class MarketConfigValidatorTest {
     }
 
     @Test
+    void should_fail_when_matchingThreadCountAboveOne() {
+        // T-0202: every shard would consume the same inbound command queue (T-0203).
+        Cfg cfg = new Cfg();
+        cfg.matching = matching(2, 1000, 100, 10, null,
+                MatchingProperties.MarketOrderPriceProtection.NONE);
+        assertFails(cfg, "matching.thread-count must be 1");
+    }
+
+    @Test
     void should_fail_when_leaseTtlTooShort() {
         // heartbeat=5, ttl=9 => heartbeat >= ttl/2 (5 >= 4.5) => fail
         Cfg cfg = new Cfg();

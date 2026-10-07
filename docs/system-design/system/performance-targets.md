@@ -476,6 +476,49 @@ Caveats that the §9 dev-B' numbers ship with:
 4. **Cancel-path observation cap.** `SustainedThroughputMultiJvmIT` defaults `P99_THRESHOLD_MS=30` (vs the single-JVM IT's 5 ms) to absorb the first-cancel JIT-deoptim tail spike documented above. This is an observation cap, not the dev-B' SLO target; the dev-B' SLO is still anchored at the §4.3 < 5 ms budget against `newOrder → ack` (which it meets at 1.15 ms p99).
 5. **§4.8 admin-event latency deferred.** See §4.8 note above — needs an admin-FIX/REST harness to inject commands across JVMs.
 
+### Market event feed (ADR-037 rule I-7) — T-0194 measurements
+
+ADR-037 rule I-7 requires that the market event feed's production output (`market-event-feed`, the Kafka process, running every projection) causes no regression in the venue's perf gates. T-0194 measured it on the dev host above as **one unattended batch** on 2026-10-01 (`market-perf-tests/scripts/feed-sla-gate.sh`, parsed by `parse-feed-sla.py`; raw logs under `market-perf-tests/target/feed-sla/20261001-130322/`, full report on #194).
+
+**Method.**
+- **Modes.** Each single-JVM Topology B gate (`*TopologyBIT`, the dev-B column) ran **5× baseline and 5× with the feed**, interleaved. "With the feed" means the real `market-event-feed` boot jar in its own JVM, tailing the gate's command log, event log, book-changed log and admin broadcast, started by `EventFeedLoadExtension` and publishing to a broker.
+- **Rule (agreed on #194 before running).** The with-feed median p99 must be ≤ max(baseline median × 1.10, baseline median + 0.25 ms). Throughput must stay within 10%, and allocation must be unchanged. The gates' absolute thresholds were **not** applied: on this loaded host (load average 7–10) the baseline already misses them, so only the relative rule applies (user decision).
+- **Broker outage.** One extra with-feed run of `SustainedThroughputTopologyBIT` at 1000/s with the broker JVM frozen (`SIGSTOP`) for 20 s mid-run.
+- **Allocation.** `HotPathAllocationProfilingIT` ran once per mode, with the feed replaying the throughput run's logs alongside it.
+
+**Isolation settings used (dev host, macOS — deviations from ADR-037).**
+
+| Rule | Production setting (ADR-037 §2) | This run |
+|------|---------------------------------|----------|
+| I-4 CPU / memory | Own JVM, pinned off the venue's `isolcpus` cores | Own JVM, `nice -n 10`, `-XX:ActiveProcessorCount=2`, `-Xms512m -Xmx512m`. macOS has no `taskset`/cgroups, so the feed still shares the venue's cores. |
+| I-6 broker placement | Brokers off the venue host | Embedded KRaft broker in its own JVM **on the same host** (agreed deviation) |
+
+**Results (median p99 ms unless stated; baseline → with feed).**
+
+| Area | Metric | Baseline | With feed | Limit | Result |
+|------|--------|----------|-----------|-------|--------|
+| §4.3 order entry @1000/s | cancelReplace → ack | 0.66 | 2.29 | ≤ 0.91 | **FAIL** |
+| §4.3 order entry @1000/s | cancel → ack | 2.69 | 1.82 | ≤ 2.96 | pass |
+| §4.3 order entry @1000/s | sustained flow (throughput@1000) | 1.45 | 2.59 | ≤ 1.70 | **FAIL** |
+| §4.4 mass operations | mass-cancel last ER=4 RTT | 15.32 | 15.72 | ≤ 16.85 | pass |
+| §4.5.1 FIX MD | snapshot RTT | 11.75 | 14.53 | ≤ 12.92 | **FAIL** |
+| §4.5.1 FIX MD | subscribe → first | 8.40 | 7.93 | ≤ 9.24 | pass |
+| §4.5.1 FIX MD throughput, 1 subscriber | client loss % at 1000 / 2000 / 4000 / 8000 / 12000 per s | 0.02 / 0.35 / 0.63 / 3.41 / 5.26 | 2.96 / 0.75 / 8.11 / 70.64 / 100 | +0.5 pt | **FAIL** (2000/s passes) |
+| §4.8 admin events | HALT_INSTRUMENT propagation | 51.80 | 63.33 | ≤ 56.99 | **FAIL** |
+| §4.8 admin events | KILL_SWITCH_FIRM block decision | 2.32 | 8.97 | ≤ 2.57 | **FAIL** |
+| §4.8 admin events | SUSPEND_INSTRUMENT propagation | 1.78 | 2.62 | ≤ 2.03 | **FAIL** |
+| §4.8 admin events | phase change (close) | 2.62 | 2.39 | ≤ 2.88 | pass |
+| Allocation | hot-path bytes/op (max) | 0.01 | 0.01 | unchanged | pass |
+| Broker outage (I-5) | cancelReplace / cancel / throughput@1000 → ack | 0.66 / 2.69 / 1.45 | 3.19 / 3.11 / 4.31 | as above | **FAIL** |
+
+- **Feed lag.** The feed's `market.event.feed.source.lag` (event log) peaked at 3168 records under the 1000/s order-entry load. During the broker outage it stayed ≤ 18: the 10 000-operation pending-send buffer (`market.event-feed.max-pending`) absorbed the 20 s outage without pausing the sources. The venue kept accepting orders throughout; it never blocked on the feed.
+- **Not measured.**
+  - Order entry crossing → fill at 1000/s: an unpaced setup burst overflows the inbound queue in the baseline (#212).
+  - `SessionLifecycleLatencyTopologyBIT`: its logon-RTT test fails in baseline runs before printing metrics.
+  - MD throughput with 2 and 4 subscribers: fewer than 3 runs per mode completed.
+
+**Verdict on this host: FAIL (15 metrics).** With the feed sharing the venue's cores and the broker sharing the host, the feed regresses the order-entry, admin-event and MD tails. The worst case is MD fan-out, where the FIX MD test client also shares the venue JVM. The run does **not** establish the production verdict: I-4 pinning and I-6 broker placement were not in effect. The production-setting run (Linux, the venue on `isolcpus`, the feed pinned per ADR-037 §2 "Reference deployment", broker off-host) belongs with the prod-hardware work (T-0078).
+
 ### Remaining SLO areas (T-0073..T-0077)
 
 T-0071 covered §4.3 and §4.4; T-0072 covered §4.1, §4.2, §4.8; T-0079 ported all five to dev-B; T-0096 ported §4.1/§4.2/§4.3/§4.4 to dev-B' (§4.8 deferred). The remaining areas are owned by separate tasks; the prod column for all SLI areas awaits T-0078.
@@ -494,6 +537,7 @@ T-0071 covered §4.3 and §4.4; T-0072 covered §4.1, §4.2, §4.8; T-0079 porte
 | §4.9 Failover / recovery RTO | unmeasured | T-0076 |
 | §5 Throughput | unmeasured | T-0077 |
 | §6 Availability | n/a in dev | needs production deployment |
+| ADR-037 I-7 event-feed isolation | measured on dev host — T-0194 | FAIL on the loaded macOS dev host without I-4 pinning or I-6 broker placement (see "Market event feed" above); production-setting run awaits T-0078 hardware. |
 
 ### Production-hardware SLOs (deferred)
 
@@ -522,4 +566,5 @@ When a number does change, update the in-line citation back to the ADR / Feature
 - Feature 012 / 013 / 014 / 015 requirements — RTO / RPO sources for §4.9.
 - ADR 024 — Artio migration deferral, with HA-topology trigger. Closing the 99.95% → 99.99% availability gap is bounded by ADR 024 trigger #3.
 - ADR 025 — single-process session-layer cardinality. Closing the session-count ceiling above 1 000 is bounded by ADR 025's scale-out trigger.
+- ADR 037 — market event feed; rule I-7 is measured in §9 "Market event feed" (T-0194).
 - T-0037 (Done 2026-05-11) — latency profiling that produced the current dev measurements.

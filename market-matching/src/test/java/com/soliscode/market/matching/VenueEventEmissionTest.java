@@ -1,0 +1,442 @@
+package com.soliscode.market.matching;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Consumer;
+
+import net.openhft.chronicle.queue.ExcerptTailer;
+import net.openhft.chronicle.wire.DocumentContext;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.soliscode.market.api.AdminCommand;
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.EventType;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.KillSwitchScope;
+import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.PostCloseMode;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.transport.chronicle.EventLogRecordCodec;
+import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
+import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+
+/// T-0190 — the venue-state events the matching layer writes to the event log: one
+/// `KILL_SWITCH_ACK` per kill switch / release, `PRICE_REFERENCE` with phase changes and at an
+/// auction uncross, and `PHASE_CHANGE`s in the order the transitions happen.
+@Tag("unit")
+class VenueEventEmissionTest {
+
+    private static final int AAPL = 1;
+    private static final int MSFT = 2;
+    private static final long PRICE = 100_0000L;
+
+    private final RecordingTransport session = new RecordingTransport();
+    private EventLogWriter eventLog;
+    private MatchingInstruments instruments;
+    private long seq;
+    private @Nullable FakeLease lease;
+
+    @BeforeEach
+    void setUp(final @TempDir Path dir) {
+        eventLog = new EventLogWriter(dir.resolve("events").toString());
+        instruments = new MatchingInstruments(this::processor);
+        instruments.getOrCreate(AAPL);
+        instruments.getOrCreate(MSFT);
+    }
+
+    @AfterEach
+    void tearDown() {
+        eventLog.close();
+    }
+
+    @Test
+    void killSwitch_cancelsTheTargetOnEveryInstrument_andIsAcknowledgedOnce() {
+        dispatch(buy(101, AAPL, PRICE));
+        dispatch(buy(102, MSFT, PRICE));
+
+        long killSeq = dispatch(new MutableMatchingCommand()
+                .commandType(CommandType.KILL_SWITCH_FIRM.wireValue()).instrumentId(-1).firmId(1));
+
+        assertThat(session.execTypes(101)).contains(ExecType.CANCELLED.wireValue());
+        assertThat(session.execTypes(102)).contains(ExecType.CANCELLED.wireValue());
+        List<MatchingEvent> acks = logged(EventType.KILL_SWITCH_ACK);
+        assertThat(acks).hasSize(1);
+        MatchingEvent ack = acks.get(0);
+        assertThat(ack.execType()).isEqualTo(KillSwitchScope.FIRM.wireValue());
+        assertThat(ack.orderId()).isEqualTo(1L);
+        assertThat(ack.fillPrice()).as("blocked").isEqualTo(1L);
+        assertThat(ack.leavesQuantity()).as("command seqNo").isEqualTo(killSeq);
+        assertThat(session.count(EventType.KILL_SWITCH_ACK)).as("not delivered to sessions").isZero();
+    }
+
+    @Test
+    void release_isAcknowledgedWithItsScopeAndTarget() {
+        dispatch(new MutableMatchingCommand()
+                .commandType(CommandType.KILL_SWITCH_RELEASE.wireValue()).instrumentId(-1)
+                .quantity(KillSwitchScope.ACCOUNT.wireValue()).accountId(9));
+
+        List<MatchingEvent> acks = logged(EventType.KILL_SWITCH_ACK);
+        assertThat(acks).hasSize(1);
+        assertThat(acks.get(0).execType()).isEqualTo(KillSwitchScope.ACCOUNT.wireValue());
+        assertThat(acks.get(0).orderId()).isEqualTo(9L);
+        assertThat(acks.get(0).fillPrice()).as("released").isZero();
+    }
+
+    @Test
+    void phaseChange_carriesTheLastTradePriceAsReference_forItsInstrumentOnly() {
+        dispatch(buy(101, MSFT, PRICE));
+        dispatch(sell(102, MSFT, PRICE));
+
+        dispatch(transition(MSFT, TradingState.HALTED, AuctionSubPhase.NONE));
+
+        List<MatchingEvent> references = logged(EventType.PRICE_REFERENCE);
+        assertThat(references).hasSize(1);
+        assertThat(references.get(0).orderId()).isEqualTo((long) MSFT);
+        assertThat(references.get(0).execType()).isEqualTo(InstrumentProcessor.PRICE_REFERENCE_PHASE_CHANGE);
+        assertThat(references.get(0).fillPrice()).isEqualTo(PRICE);
+    }
+
+    @Test
+    void noReference_isEmittedBeforeTheFirstTrade() {
+        dispatch(transition(AAPL, TradingState.HALTED, AuctionSubPhase.NONE));
+        assertThat(logged(EventType.PRICE_REFERENCE)).isEmpty();
+        assertThat(logged(EventType.PHASE_CHANGE)).hasSize(1);
+    }
+
+    @Test
+    void auctionUncross_reportsUncrossingBeforeTheAutoTransition_andItsPrice() {
+        dispatch(transition(AAPL, TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING));
+        dispatch(buy(101, AAPL, PRICE));
+        dispatch(sell(102, AAPL, PRICE));
+
+        dispatch(transition(AAPL, TradingState.INTRADAY_AUCTION, AuctionSubPhase.UNCROSSING));
+
+        List<MatchingEvent> phases = logged(EventType.PHASE_CHANGE);
+        MatchingEvent uncrossing = phases.get(phases.size() - 2);
+        MatchingEvent after = phases.get(phases.size() - 1);
+        assertThat(uncrossing.execType()).isEqualTo(TradingState.INTRADAY_AUCTION.wireValue());
+        assertThat(uncrossing.fillPrice()).isEqualTo(AuctionSubPhase.UNCROSSING.wireValue());
+        assertThat(after.execType()).as("the last PHASE_CHANGE is the state the instrument is in")
+                .isEqualTo(TradingState.CONTINUOUS.wireValue());
+        assertThat(logged(EventType.PRICE_REFERENCE))
+                .anyMatch(e -> e.execType() == InstrumentProcessor.PRICE_REFERENCE_AUCTION_UNCROSS
+                        && e.fillPrice() == PRICE);
+    }
+
+    @Test
+    void adminTransitionToken_isEchoedOnItsPhaseChange_andUntaggedTransitionsCarryNone() {
+        dispatch(transition(AAPL, TradingState.HALTED, AuctionSubPhase.NONE).stopPrice(77L));
+        dispatch(transition(AAPL, TradingState.CONTINUOUS, AuctionSubPhase.NONE));
+
+        List<MatchingEvent> phases = logged(EventType.PHASE_CHANGE);
+        assertThat(phases).extracting(MatchingEvent::leavesQuantity).containsExactly(77L, 0L);
+    }
+
+    @Test
+    void start_announcesEveryInstrumentsState_once_withAReferenceOnlyForTradedInstruments() {
+        dispatch(buy(101, MSFT, PRICE));
+        dispatch(sell(102, MSFT, PRICE));
+        dispatch(transition(AAPL, TradingState.HALTED, AuctionSubPhase.NONE));
+        int phasesBefore = logged(EventType.PHASE_CHANGE).size();
+        int referencesBefore = logged(EventType.PRICE_REFERENCE).size();
+
+        instruments.start();
+        instruments.start();
+
+        List<MatchingEvent> phases = logged(EventType.PHASE_CHANGE);
+        List<MatchingEvent> announced = phases.subList(phasesBefore, phases.size());
+        assertThat(announced).extracting(MatchingEvent::orderId, MatchingEvent::execType, MatchingEvent::leavesQuantity)
+                .containsExactly(
+                        tuple((long) AAPL, TradingState.HALTED.wireValue(), 0L),
+                        tuple((long) MSFT, TradingState.CONTINUOUS.wireValue(), 0L));
+        List<MatchingEvent> references = logged(EventType.PRICE_REFERENCE);
+        assertThat(references.subList(referencesBefore, references.size()))
+                .extracting(MatchingEvent::orderId, MatchingEvent::fillPrice)
+                .containsExactly(tuple((long) MSFT, PRICE));
+    }
+
+    @Test
+    void instrumentFirstSeenAfterStart_isAnnouncedBeforeItsFirstCommandIsApplied() {
+        instruments.start();
+        int before = logged(EventType.PHASE_CHANGE).size();
+
+        dispatch(transition(3, TradingState.HALTED, AuctionSubPhase.NONE));
+
+        List<MatchingEvent> phases = logged(EventType.PHASE_CHANGE);
+        assertThat(phases.subList(before, phases.size()))
+                .extracting(MatchingEvent::orderId, MatchingEvent::execType)
+                .containsExactly(
+                        tuple(3L, TradingState.CONTINUOUS.wireValue()),
+                        tuple(3L, TradingState.HALTED.wireValue()));
+    }
+
+    @Test
+    void nothingIsAnnounced_inRecoveryMode() {
+        instruments.setRecoveryMode(true);
+        instruments.start();
+        assertThat(logged(EventType.PHASE_CHANGE)).isEmpty();
+    }
+
+    @Test
+    void standby_announcesNothing_untilPromoted_thenOnce() {
+        lease = new FakeLease();
+        instruments = new MatchingInstruments(this::processor);
+        instruments.getOrCreate(AAPL);
+        instruments.getOrCreate(MSFT);
+
+        instruments.start();
+        assertThat(logged(EventType.PHASE_CHANGE)).as("standby").isEmpty();
+
+        lease.held = true;
+        for (InstrumentProcessor processor : instruments.all()) {
+            processor.setPromotionPending();
+            processor.pollPromotion();
+        }
+        instruments.start();
+
+        assertThat(logged(EventType.PHASE_CHANGE)).extracting(MatchingEvent::orderId)
+                .containsExactly((long) AAPL, (long) MSFT);
+    }
+
+    @Test
+    void fillsOfDifferentInstruments_getDistinctIds_carriedInTheEventLog() {
+        dispatch(buy(101, AAPL, PRICE));
+        long aaplTrade = dispatch(sell(102, AAPL, PRICE));
+        dispatch(buy(103, MSFT, PRICE));
+        long msftTrade = dispatch(sell(104, MSFT, PRICE));
+
+        List<MatchingEvent> fills = fills();
+        assertThat(fills).extracting(MatchingEvent::orderId, MatchingEvent::fillId).containsExactlyInAnyOrder(
+                tuple(101L, fillId(aaplTrade)), tuple(102L, fillId(aaplTrade)),
+                tuple(103L, fillId(msftTrade)), tuple(104L, fillId(msftTrade)));
+        assertThat(fillId(aaplTrade)).isNotEqualTo(fillId(msftTrade));
+    }
+
+    @Test
+    void bustingAFillOfOneInstrument_leavesAnotherInstrumentsFill_evenWithEqualPerInstrumentCounts() {
+        AdminCommandProcessor admin = new AdminCommandProcessor(instruments, new FillEntryPool(16), 64, null);
+        instruments.setInitializer(processor -> processor.setAdminCommandProcessor(admin));
+        dispatch(buy(101, AAPL, PRICE));
+        long aaplTrade = dispatch(sell(102, AAPL, PRICE));
+        dispatch(buy(103, MSFT, PRICE));
+        long msftTrade = dispatch(sell(104, MSFT, PRICE));
+        // Before T-0209 both instruments' first fill was fill 1, and the second overwrote the first.
+        assertThat(admin.fillIndex().keySet()).containsExactlyInAnyOrder(fillId(aaplTrade), fillId(msftTrade));
+
+        admin.onCommand(++seq, new BustCommand(AdminCommandType.BUST_TRADE.wireValue(), fillId(msftTrade)));
+
+        assertThat(admin.fillIndex().keySet()).containsExactly(fillId(aaplTrade));
+        assertThat(logged(EventType.EXEC_REPORT)).filteredOn(e -> e.execType() == ExecType.BUST_CANCEL.wireValue())
+                .extracting(MatchingEvent::orderId, MatchingEvent::fillId)
+                .containsExactlyInAnyOrder(tuple(103L, fillId(msftTrade)), tuple(104L, fillId(msftTrade)));
+    }
+
+    @Test
+    void replayingTheCommandLog_regeneratesTheSameFillIds_andNewCommandsContinuePastThem() {
+        AdminCommandProcessor admin = new AdminCommandProcessor(instruments, new FillEntryPool(16), 64, null);
+        instruments.setInitializer(processor -> processor.setAdminCommandProcessor(admin));
+        List<MatchingCommand> commands = List.of(buy(101, AAPL, PRICE), sell(102, AAPL, PRICE),
+                buy(103, MSFT, PRICE), sell(104, MSFT, PRICE));
+        commands.forEach(this::dispatch);
+        java.util.Set<Long> before = new java.util.TreeSet<>(admin.fillIndex().keySet());
+
+        // A restarted venue: fresh processors, the same commands replayed under the same seqNos.
+        MatchingInstruments restarted = new MatchingInstruments(this::processor);
+        AdminCommandProcessor restartedAdmin = new AdminCommandProcessor(restarted, new FillEntryPool(16), 64, null);
+        restarted.setInitializer(processor -> processor.setAdminCommandProcessor(restartedAdmin));
+        restarted.setRecoveryMode(true);
+        for (int i = 0; i < commands.size(); i++) {
+            restarted.dispatch(i + 1L, commands.get(i));
+        }
+        restarted.setRecoveryMode(false);
+        assertThat(restartedAdmin.fillIndex().keySet()).containsExactlyInAnyOrderElementsOf(before);
+
+        restarted.dispatch(5L, buy(105, AAPL, PRICE));
+        restarted.dispatch(6L, sell(106, AAPL, PRICE));
+        assertThat(restartedAdmin.fillIndex().keySet()).contains(fillId(6L))
+                .allSatisfy(id -> assertThat(id).isLessThanOrEqualTo(fillId(6L)));
+        assertThat(fillId(6L)).isGreaterThan(before.stream().max(Long::compare).orElseThrow());
+    }
+
+    @Test
+    void aStopWhoseFillTriggersAnotherStop_cascades_withoutFailingTheCommand() {
+        // T-0210: the cascade re-entered StopList.checkTriggers, which reuses one list — the outer
+        // loop over it then threw ConcurrentModificationException and aborted the command.
+        dispatch(sell(201, AAPL, 101));
+        dispatch(sell(202, AAPL, 102));
+        dispatch(sell(203, AAPL, 103));
+        dispatch(MatchingCommandFixtures.stopBuy(301, 101, 10).instrumentId(AAPL));
+        dispatch(MatchingCommandFixtures.stopBuy(302, 102, 10).instrumentId(AAPL));
+
+        dispatch(buy(101, AAPL, 101)); // trades at 101: triggers 301, whose fill at 102 triggers 302
+
+        assertThat(session.execTypes(301)).contains(ExecType.FILL.wireValue());
+        assertThat(session.execTypes(302)).contains(ExecType.FILL.wireValue());
+    }
+
+    // ------------------------------------------------------------------
+
+    /// The fill id of the first fill of the command with sequence number `seqNo`.
+    private static long fillId(final long seqNo) {
+        return (seqNo << FillIdAllocator.FILL_BITS) | 1L;
+    }
+
+    private List<MatchingEvent> fills() {
+        return logged(EventType.EXEC_REPORT).stream()
+                .filter(e -> e.execType() == ExecType.FILL.wireValue()
+                        || e.execType() == ExecType.PARTIAL_FILL.wireValue())
+                .toList();
+    }
+
+    /// A bust / correct admin command for one fill.
+    private record BustCommand(int commandType, long fillId) implements AdminCommand {
+        @Override public int sessionId() { return 0; }
+        @Override public int instrumentId() { return 0; }
+        @Override public int firmId() { return 0; }
+        @Override public int accountId() { return 0; }
+        @Override public long parameter() { return 0L; }
+        @Override public long correlationId() { return 0L; }
+    }
+
+    private long dispatch(final MatchingCommand command) {
+        instruments.dispatch(++seq, command);
+        return seq;
+    }
+
+    private List<MatchingEvent> logged(final EventType type) {
+        List<MatchingEvent> events = new ArrayList<>();
+        ExcerptTailer tailer = eventLog.queue().createTailer();
+        while (true) {
+            try (DocumentContext dc = tailer.readingDocument()) {
+                if (!dc.isPresent()) {
+                    break;
+                }
+                MutableMatchingEvent event = new MutableMatchingEvent();
+                if (EventLogRecordCodec.decode(dc.wire().bytes(), event) && event.eventType() == type.wireValue()) {
+                    events.add(event);
+                }
+            }
+        }
+        return events;
+    }
+
+    private static MutableMatchingCommand buy(final long orderId, final int instrumentId, final long price) {
+        return MatchingCommandFixtures.limitBuy(orderId, price, 10).instrumentId(instrumentId);
+    }
+
+    private static MutableMatchingCommand sell(final long orderId, final int instrumentId, final long price) {
+        return MatchingCommandFixtures.limitSell(orderId, price, 10).instrumentId(instrumentId);
+    }
+
+    private static MutableMatchingCommand transition(final int instrumentId, final TradingState state,
+            final AuctionSubPhase subPhase) {
+        return new MutableMatchingCommand()
+                .commandType(CommandType.STATE_TRANSITION.wireValue())
+                .instrumentId(instrumentId)
+                .quantity(state.wireValue())
+                .displayQuantity(subPhase.wireValue() + 1L);
+    }
+
+    @SuppressWarnings("unchecked")
+    private InstrumentProcessor processor(final int instrumentId) {
+        StopList stopList = new StopList(8, 16, new StopEntryPool(16), new ArrayDequePool<>(16, 4), 4);
+        OrderManager orderManager = new OrderManager(64, new OrderStatePool(64), stopList);
+        ClosingPriceStore closingPriceStore = new ClosingPriceStore(4);
+        Transport<MatchingCommand, MatchingEvent>[] sessionTransports = new Transport[4];
+        Arrays.fill((Object[]) sessionTransports, session);
+        return new InstrumentProcessor(
+                instrumentId, orderManager, EngineFixtures.defaultEngine(), stopList,
+                new BookChangedBufferPool(8, 5),
+                new InstrumentStateStore(instrumentId, TradingState.CONTINUOUS),
+                new AuctionManager(MaxVolumeAuctionStrategy.INSTANCE, closingPriceStore, instrumentId),
+                null, new PostCloseManager(PostCloseMode.NO_ENTRY, closingPriceStore), closingPriceStore,
+                PostCloseMode.NO_ENTRY,
+                (Transport<MatchingCommand, MatchingEvent>) (Transport<?, ?>) new RecordingTransport(),
+                sessionTransports, null, lease,
+                new TestSyntheticCommand(), eventLog, null);
+    }
+
+    /// A lease this process holds or not.
+    private static final class FakeLease implements LeaseManager {
+        private boolean held;
+
+        @Override
+        public long tryAcquire() {
+            return held ? 1L : -1L;
+        }
+
+        @Override
+        public void heartbeat(final long fencingToken) {
+        }
+
+        @Override
+        public void release(final long fencingToken) {
+        }
+
+        @Override
+        public boolean isHeld() {
+            return held;
+        }
+
+        @Override
+        public long currentFencingToken() {
+            return 1L;
+        }
+    }
+
+    /// Records outbound (session) events: eventType, orderId, execType.
+    private static final class RecordingTransport implements Transport<Object, Object> {
+        private final List<long[]> events = new ArrayList<>();
+
+        @Override
+        public boolean send(final Object command) {
+            MatchingEvent event = (MatchingEvent) command;
+            events.add(new long[] {event.eventType(), event.orderId(), event.execType()});
+            return true;
+        }
+
+        List<Integer> execTypes(final long orderId) {
+            List<Integer> types = new ArrayList<>();
+            for (long[] e : events) {
+                if (e[0] == EventType.EXEC_REPORT.wireValue() && e[1] == orderId) {
+                    types.add((int) e[2]);
+                }
+            }
+            return types;
+        }
+
+        long count(final EventType type) {
+            return events.stream().filter(e -> e[0] == type.wireValue()).count();
+        }
+
+        @Override
+        public @Nullable Object poll() {
+            return null;
+        }
+
+        @Override
+        public int drain(final Consumer<Object> handler, final int limit) {
+            return 0;
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+}

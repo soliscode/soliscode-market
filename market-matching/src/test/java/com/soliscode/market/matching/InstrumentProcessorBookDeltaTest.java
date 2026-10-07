@@ -94,7 +94,7 @@ class InstrumentProcessorBookDeltaTest {
                 inboundStub, sessionTransports, mdTransport,
                 null,
                 new StubSyntheticMatchingCommand(),
-                null, null, null, null,
+                null, null,
                 emission);
 
         nextSeqNo = 1;
@@ -225,7 +225,7 @@ class InstrumentProcessorBookDeltaTest {
                 postCloseManager, closingPriceStore, PostCloseMode.NO_ENTRY,
                 inboundStub, sessionTransports, mdTransport,
                 null, new StubSyntheticMatchingCommand(),
-                null, null, null, null, emission);
+                null, null, emission);
     }
 
     private void drainQueues() {

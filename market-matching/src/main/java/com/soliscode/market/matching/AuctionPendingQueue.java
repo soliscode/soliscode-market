@@ -185,6 +185,43 @@ final class AuctionPendingQueue {
         return null;
     }
 
+    /// T-0210: writes the staged entries to a venue snapshot — each partition's live entries in
+    /// staging order (tombstones dropped).
+    ///
+    /// @param out the snapshot
+    void writeSnapshot(final SnapshotBuffer out) {
+        writePartition(out, openingOrder, openingBound);
+        writePartition(out, closingOrder, closingBound);
+    }
+
+    /// T-0210: restores the section written by [#writeSnapshot] into this (empty) queue.
+    ///
+    /// @param in the snapshot
+    /// @param entryPool the engine's book-entry pool
+    void restoreSnapshot(final SnapshotBuffer in, final OrderEntryPool entryPool) {
+        int opening = in.getInt();
+        for (int i = 0; i < opening; i++) {
+            OrderEntry entry = SnapshotSections.readEntry(in, entryPool);
+            addOpening(entry.orderId(), entry);
+        }
+        int closing = in.getInt();
+        for (int i = 0; i < closing; i++) {
+            OrderEntry entry = SnapshotSections.readEntry(in, entryPool);
+            addClosing(entry.orderId(), entry);
+        }
+    }
+
+    private static void writePartition(final SnapshotBuffer out, final LongArrayList order,
+            final Long2ObjectHashMap<OrderEntry> live) {
+        out.putInt(live.size());
+        for (int i = 0; i < order.size(); i++) {
+            OrderEntry entry = live.get(order.getLong(i));
+            if (entry != null) {
+                SnapshotSections.writeEntry(out, entry);
+            }
+        }
+    }
+
     /// Returns `true` if `orderId` is present in either partition.
     ///
     /// @param orderId the order identifier to test

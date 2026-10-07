@@ -1,6 +1,7 @@
 package com.soliscode.market.matching;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -780,6 +781,59 @@ public final class OrderManager {
              .fillPrice(0).fillQuantity(0).leavesQuantity(leavesQty).cumulativeQuantity(cumQty)
              .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
         results.add(event);
+    }
+
+    /// T-0210: writes this instrument's live orders to a venue snapshot — every order state
+    /// (ascending orderId), the per-participant / firm / account order lists in their current order,
+    /// and the All-Or-None facility in time priority. The book entries themselves are written by
+    /// `ClobMatchingEngine`, stops by `StopList`.
+    ///
+    /// @param out the snapshot
+    void writeSnapshot(final SnapshotBuffer out) {
+        long[] ids = new long[orderStates.size()];
+        int n = 0;
+        for (Long2ObjectHashMap<OrderState>.KeyIterator it = orderStates.keySet().iterator(); it.hasNext();) {
+            ids[n++] = it.nextLong();
+        }
+        Arrays.sort(ids, 0, n);
+        out.putInt(n);
+        for (int i = 0; i < n; i++) {
+            SnapshotSections.writeState(out, orderStates.get(ids[i]));
+        }
+        SnapshotSections.writeIndex(out, sessionOrders);
+        SnapshotSections.writeIndex(out, firmOrders);
+        SnapshotSections.writeIndex(out, accountOrders);
+        out.putInt(aonFifo.size());
+        for (int i = 0; i < aonFifo.size(); i++) {
+            out.putLong(aonFifo.getLong(i));
+        }
+    }
+
+    /// T-0210: restores the section written by [#writeSnapshot] into this (empty) order manager.
+    ///
+    /// @param in the snapshot
+    /// @param entryPool the engine's book-entry pool, for pending iceberg refill entries
+    void restoreSnapshot(final SnapshotBuffer in, final OrderEntryPool entryPool) {
+        int n = in.getInt();
+        for (int i = 0; i < n; i++) {
+            OrderState state = statePool.claim();
+            if (state == null) {
+                throw new IllegalStateException("Order-state pool exhausted restoring a snapshot");
+            }
+            state.reset();
+            SnapshotSections.readState(in, state, entryPool);
+            orderStates.put(state.orderId(), state);
+            if (state.aonResting()) {
+                restingAonByOrderId.put(state.orderId(), state);
+            }
+        }
+        SnapshotSections.readIndex(in, sessionOrders);
+        SnapshotSections.readIndex(in, firmOrders);
+        SnapshotSections.readIndex(in, accountOrders);
+        int aon = in.getInt();
+        for (int i = 0; i < aon; i++) {
+            aonFifo.addLong(in.getLong());
+        }
     }
 
     /// Resets all order state. Test-only.

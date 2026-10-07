@@ -124,10 +124,25 @@ public record ArtioProperties(
     ///                           the legacy `market.market-data.port`)
     /// @param libraryPollIdleMs  idle-strategy park duration on the library
     ///                           poll thread; 1 ms is reasonable for dev
+    /// @param inboundLibraryStream  Aeron stream ID the MD engine and its
+    ///                           `FixLibrary` use for library → engine traffic
+    ///                           (Artio default 1)
+    /// @param outboundLibraryStream Aeron stream ID for engine → library
+    ///                           traffic (Artio default 2)
+    ///
+    /// T-0199: every Artio engine sharing one MediaDriver must use disjoint
+    /// library streams — an engine hears every library on its streams, so two
+    /// MD engines on 1/2 (the Topology C primary and relay in one test JVM)
+    /// both execute a library's `initiate` and log the same CompID on twice.
     public record MarketData(
             boolean enabled,
             int port,
-            int libraryPollIdleMs) {
+            int libraryPollIdleMs,
+            int inboundLibraryStream,
+            int outboundLibraryStream) {
+
+        private static final int DEFAULT_INBOUND_LIBRARY_STREAM = 1;
+        private static final int DEFAULT_OUTBOUND_LIBRARY_STREAM = 2;
 
         /// Canonical constructor — applies market-data defaults for unset values.
         @ConstructorBinding
@@ -138,6 +153,12 @@ public record ArtioProperties(
             if (libraryPollIdleMs < 0) {
                 libraryPollIdleMs = 0;
             }
+            if (inboundLibraryStream <= 0) {
+                inboundLibraryStream = DEFAULT_INBOUND_LIBRARY_STREAM;
+            }
+            if (outboundLibraryStream <= 0) {
+                outboundLibraryStream = DEFAULT_OUTBOUND_LIBRARY_STREAM;
+            }
             // libraryPollIdleMs == 0 selects busy-spin (no parkNanos between
             // polls) — the low-latency default. Operators can set a positive
             // value to trade latency for CPU under low-volume conditions.
@@ -147,7 +168,8 @@ public record ArtioProperties(
         ///
         /// @return a new `MarketData` with default values
         public static MarketData defaults() {
-            return new MarketData(false, 9877, 0);
+            return new MarketData(false, 9877, 0, DEFAULT_INBOUND_LIBRARY_STREAM,
+                    DEFAULT_OUTBOUND_LIBRARY_STREAM);
         }
     }
 

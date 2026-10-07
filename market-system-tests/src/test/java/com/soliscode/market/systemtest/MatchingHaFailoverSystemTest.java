@@ -17,6 +17,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 
 import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.matching.InstrumentProcessor;
+import com.soliscode.market.matching.MatchingInstruments;
 import com.soliscode.market.matching.StandbyLagMonitor;
 import com.soliscode.market.test.TopologyBSystemTest;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
@@ -48,7 +49,7 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
     private LeaseManager leaseManager;
 
     @Autowired
-    private List<InstrumentProcessor> instrumentProcessors;
+    private MatchingInstruments matchingInstruments;
 
     @BeforeEach
     void resetState() {
@@ -81,7 +82,7 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
                 .isGreaterThanOrEqualTo(0);
 
         // Signal promotion to all processors
-        for (InstrumentProcessor proc : instrumentProcessors) {
+        for (InstrumentProcessor proc : instrumentProcessors()) {
             proc.setPromotionPending();
         }
 
@@ -121,7 +122,7 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
         leaseManager.release(token);
         leaseManager.tryAcquire();
         for (InstrumentProcessor proc
-                : instrumentProcessors) {
+                : instrumentProcessors()) {
             proc.setPromotionPending();
         }
         waitForPromotionProcessed();
@@ -150,7 +151,7 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
         long token = leaseManager.currentFencingToken();
         leaseManager.release(token);
         leaseManager.tryAcquire();
-        for (InstrumentProcessor proc : instrumentProcessors) {
+        for (InstrumentProcessor proc : instrumentProcessors()) {
             proc.setPromotionPending();
         }
         waitForPromotionProcessed();
@@ -185,7 +186,7 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
 
         // Tail far ahead → lag >> threshold for every live processor
         InstrumentProcessor[] procs =
-                instrumentProcessors.toArray(new InstrumentProcessor[0]);
+                instrumentProcessors().toArray(new InstrumentProcessor[0]);
         StandbyLagMonitor monitor = new StandbyLagMonitor(
                 () -> Long.MAX_VALUE / 2,
                 procs,
@@ -224,7 +225,7 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
             // flag is cleared.
             boolean allProcessed = true;
             for (InstrumentProcessor proc
-                    : instrumentProcessors) {
+                    : instrumentProcessors()) {
                 if (proc.isPromotionPending()) {
                     allProcessed = false;
                     break;
@@ -235,5 +236,10 @@ class MatchingHaFailoverSystemTest extends TopologyBSystemTest {
             }
             Thread.onSpinWait();
         }
+    }
+
+    /// T-0202: the matching layer has one processor per instrument, held by `MatchingInstruments`.
+    private List<InstrumentProcessor> instrumentProcessors() {
+        return List.of(matchingInstruments.all());
     }
 }

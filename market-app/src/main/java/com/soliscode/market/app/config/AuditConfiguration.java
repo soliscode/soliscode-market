@@ -58,8 +58,9 @@ public class AuditConfiguration {
             havingValue = "true")
     public JdbcTradeRecordWriter jdbcTradeRecordWriter(
             final ObjectProvider<DataSource> dsProvider) {
-        DataSource ds = dsProvider.getIfAvailable();
-        return new JdbcTradeRecordWriter(ds);
+        // A DataSource may be absent (e.g. Topology C system profiles); the
+        // writer's transactional path uses the caller's connection.
+        return new JdbcTradeRecordWriter(dsProvider.getIfAvailable());
     }
 
     /// Topology A audit event consumer using file-based writer.

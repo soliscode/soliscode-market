@@ -4,7 +4,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 
 import net.openhft.chronicle.queue.ExcerptTailer;
 import net.openhft.chronicle.wire.DocumentContext;
@@ -18,7 +17,6 @@ import org.mockito.Mockito;
 
 import com.soliscode.market.api.CommandLogReplayer;
 import com.soliscode.market.api.MatchingCommand;
-import com.soliscode.market.api.TradingState;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -28,27 +26,23 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/// Unit tests for [MatchingRecoveryCoordinator].
-///
-/// Uses Mockito mocks for all dependencies to verify coordination
-/// logic: snapshot loading, watermark reading, replay start
-/// calculation, RECOVERY_FENCE writing, and recovered-flag setting.
+/// Unit tests for [MatchingRecoveryCoordinator] (T-0210): replay start, venue-snapshot restore,
+/// RECOVERY_FENCE writing, and the recovered flag. The router is a mock; the snapshot store is real.
 @Tag("unit")
 class MatchingRecoveryCoordinatorTest {
 
     private EventLogWriter eventLogWriter;
-    private SnapshotLoader snapshotLoader;
-    private WatermarkStore watermarkStore;
+    private VenueSnapshotStore snapshots;
+    private Path snapshotDir;
     private InstrumentRouter router;
 
     @BeforeEach
     void setUp(final @TempDir Path tempDir) {
         eventLogWriter = new EventLogWriter(
                 tempDir.resolve("events").toString());
-        snapshotLoader = mock(SnapshotLoader.class);
+        snapshotDir = tempDir.resolve("snapshots");
+        snapshots = new VenueSnapshotStore(snapshotDir, 2);
         router = mock(InstrumentRouter.class);
-        watermarkStore = new WatermarkStore(
-                tempDir.resolve("watermark.dat"));
     }
 
     @AfterEach
@@ -59,73 +53,59 @@ class MatchingRecoveryCoordinatorTest {
     }
 
     @Test
-    void should_replayFromStart_when_noSnapshotsZeroWatermark() {
-        when(snapshotLoader.loadAll())
-                .thenReturn(Collections.emptyMap());
-
+    void withoutASnapshot_theWholeLogIsReplayed() {
         StubLogReplayer replayer = new StubLogReplayer();
-        MatchingRecoveryCoordinator coordinator =
-                new MatchingRecoveryCoordinator(
-                        snapshotLoader, watermarkStore,
-                        replayer, eventLogWriter, router);
 
-        coordinator.recover();
+        new MatchingRecoveryCoordinator(snapshots, replayer, eventLogWriter, router).recover();
 
-        // max(0, 0) + 1 = 1
+        assertThat(replayer.startSeqNo).isEqualTo(1L);
+        verify(router, Mockito.never()).restoreSnapshot(any());
+    }
+
+    @Test
+    void withoutASnapshotStore_theWholeLogIsReplayed() {
+        StubLogReplayer replayer = new StubLogReplayer();
+
+        new MatchingRecoveryCoordinator(null, replayer, eventLogWriter, router).recover();
+
         assertThat(replayer.startSeqNo).isEqualTo(1L);
     }
 
     @Test
-    void should_replayFromSnapshot_when_snapshotPresent() {
-        when(snapshotLoader.loadAll()).thenReturn(Map.of(42,
-                new SnapshotLoader.InstrumentSnapshot(
-                        42, 500L, TradingState.CONTINUOUS, 0L,
-                        Collections.emptyList(),
-                        Collections.emptyList())));
-
+    void withASnapshot_itIsRestored_andReplayContinuesAfterIt() {
+        byte[] snapshot = {1, 2, 3};
+        snapshots.write(400L, snapshot);
+        when(router.restoreSnapshot(any())).thenReturn(400L);
         StubLogReplayer replayer = new StubLogReplayer();
-        MatchingRecoveryCoordinator coordinator =
-                new MatchingRecoveryCoordinator(
-                        snapshotLoader, watermarkStore,
-                        replayer, eventLogWriter, router);
 
-        coordinator.recover();
+        new MatchingRecoveryCoordinator(snapshots, replayer, eventLogWriter, router).recover();
 
-        // max(500, 0) + 1 = 501
-        assertThat(replayer.startSeqNo).isEqualTo(501L);
-    }
-
-    @Test
-    void should_replayFromWatermark_when_watermarkHigher() {
-        when(snapshotLoader.loadAll()).thenReturn(Map.of(42,
-                new SnapshotLoader.InstrumentSnapshot(
-                        42, 300L, TradingState.CONTINUOUS, 0L,
-                        Collections.emptyList(),
-                        Collections.emptyList())));
-        watermarkStore.write(400L);
-
-        StubLogReplayer replayer = new StubLogReplayer();
-        MatchingRecoveryCoordinator coordinator =
-                new MatchingRecoveryCoordinator(
-                        snapshotLoader, watermarkStore,
-                        replayer, eventLogWriter, router);
-
-        coordinator.recover();
-
-        // max(300, 400) + 1 = 401
+        verify(router).restoreSnapshot(snapshot);
         assertThat(replayer.startSeqNo).isEqualTo(401L);
     }
 
     @Test
-    void should_writeFenceToEventLog_when_recoveryCalled() {
-        when(snapshotLoader.loadAll())
-                .thenReturn(Collections.emptyMap());
+    void aCorruptNewestSnapshot_fallsBackToTheOlderOne() throws Exception {
+        snapshots.write(100L, new byte[] {1});
+        snapshots.write(200L, new byte[] {2});
+        try (var files = java.nio.file.Files.list(snapshotDir)) {
+            Path newest = files.filter(f -> f.getFileName().toString().contains("200")).findFirst().orElseThrow();
+            java.nio.file.Files.write(newest, new byte[] {9, 9, 9, 9, 9, 9});
+        }
+        when(router.restoreSnapshot(any())).thenAnswer(inv -> ((byte[]) inv.getArgument(0))[0] == 1 ? 100L : -1L);
+        StubLogReplayer replayer = new StubLogReplayer();
 
+        new MatchingRecoveryCoordinator(snapshots, replayer, eventLogWriter, router).recover();
+
+        assertThat(replayer.startSeqNo).isEqualTo(101L);
+    }
+
+    @Test
+    void should_writeFenceToEventLog_when_recoveryCalled() {
         StubLogReplayer replayer = new StubLogReplayer();
         MatchingRecoveryCoordinator coordinator =
                 new MatchingRecoveryCoordinator(
-                        snapshotLoader, watermarkStore,
-                        replayer, eventLogWriter, router);
+                        snapshots, replayer, eventLogWriter, router);
 
         coordinator.recover();
 
@@ -150,14 +130,10 @@ class MatchingRecoveryCoordinatorTest {
 
     @Test
     void should_setRecoveredFlag_when_recoverCompletes() {
-        when(snapshotLoader.loadAll())
-                .thenReturn(Collections.emptyMap());
-
         StubLogReplayer replayer = new StubLogReplayer();
         MatchingRecoveryCoordinator coordinator =
                 new MatchingRecoveryCoordinator(
-                        snapshotLoader, watermarkStore,
-                        replayer, eventLogWriter, router);
+                        snapshots, replayer, eventLogWriter, router);
 
         assertThat(coordinator.isRecovered()).isFalse();
         coordinator.recover();
@@ -166,9 +142,6 @@ class MatchingRecoveryCoordinatorTest {
 
     @Test
     void should_routeCommandsViaRouter_when_replayed() {
-        when(snapshotLoader.loadAll())
-                .thenReturn(Collections.emptyMap());
-
         List<Long> routedSeqNos = new ArrayList<>();
         doAnswer(invocation -> {
             routedSeqNos.add(invocation.getArgument(0, Long.class));
@@ -181,8 +154,7 @@ class MatchingRecoveryCoordinatorTest {
 
         MatchingRecoveryCoordinator coordinator =
                 new MatchingRecoveryCoordinator(
-                        snapshotLoader, watermarkStore,
-                        replayer, eventLogWriter, router);
+                        snapshots, replayer, eventLogWriter, router);
 
         coordinator.recover();
 

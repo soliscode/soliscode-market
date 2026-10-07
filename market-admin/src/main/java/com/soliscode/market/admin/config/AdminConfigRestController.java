@@ -26,7 +26,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.market.admin.AdminApiKeyFilter;
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.ConfigValidationException;
@@ -35,6 +34,7 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.SystemConfigService;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import tools.jackson.databind.JsonNode;
 
 /// Typed-key admin REST controller for Feature 031 Phase 2.
 ///
@@ -149,7 +149,7 @@ public class AdminConfigRestController {
         entry.put("mutability", key.mutability().name());
         entry.put("takesEffect", key.takesEffect().name());
         entry.put("requiredRole", key.requiredRole().toString());
-        entry.put("currentValue", systemConfigService.get(key));
+        entry.put("currentValue", systemConfigService.readCommitted(key)); // T-0195: never ahead of a broadcast
         return entry;
     }
 
@@ -181,7 +181,7 @@ public class AdminConfigRestController {
                     "reason", "key " + cfgKey.name() + " is IMMUTABLE — restart required"));
         }
         String reason = body != null && body.hasNonNull("reason")
-                ? body.get("reason").asText() : null;
+                ? body.get("reason").asString() : null;
         if (reason == null || reason.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of(
                     "code", "MISSING_REASON",
@@ -232,7 +232,7 @@ public class AdminConfigRestController {
                     "reason", "key " + cfgKey.name() + " is IMMUTABLE — restart required"));
         }
         String reason = body != null && body.hasNonNull("reason")
-                ? body.get("reason").asText() : null;
+                ? body.get("reason").asString() : null;
         if (reason == null || reason.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of(
                     "code", "MISSING_REASON",

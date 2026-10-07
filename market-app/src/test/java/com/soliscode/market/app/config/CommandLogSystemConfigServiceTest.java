@@ -5,7 +5,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -95,6 +99,37 @@ class CommandLogSystemConfigServiceTest {
                     ? ValidationResult.OK
                     : ValidationResult.reject("INVARIANT",
                             "DEPENDENT_B requires DEPENDENT_A=true"));
+
+    /// T-0195: a reset publishes its frame before applying it, so a reader acting on the frame — the
+    /// market event feed re-reading the reset key from the admin API — must not see the value from
+    /// before it. `readCommitted` waits for the in-flight write; `get` stays lock-free.
+    @Test
+    void readCommitted_waitsForAnInFlightReset_soItIsNeverAheadOfTheBroadcast(final @TempDir Path dir)
+            throws Exception {
+        try (AdminBroadcastChannel channel = new AdminBroadcastChannel(dir.toString(), true)) {
+            InMemorySystemConfigService local = new InMemorySystemConfigService(null, catalog(RISK_KEY));
+            CommandLogSystemConfigService svc = new CommandLogSystemConfigService(local, channel);
+            svc.set(RISK_KEY, 5_000_000L, riskAdmin(), "override").get();
+            CountDownLatch applying = new CountDownLatch(1);
+            AtomicLong appliedAt = new AtomicLong();
+            // Listeners fire inside the write; hold the writer there for a while.
+            svc.onChange(RISK_KEY, (key, oldValue, newValue, source) -> {
+                applying.countDown();
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(300));
+                appliedAt.set(System.nanoTime());
+            });
+            Thread writer = new Thread(() -> svc.reset(RISK_KEY, riskAdmin(), "back to baseline"));
+            writer.start();
+            assertThat(applying.await(5, TimeUnit.SECONDS)).isTrue();
+
+            long value = svc.readCommitted(RISK_KEY);
+            long readAt = System.nanoTime();
+            writer.join();
+
+            assertThat(value).isEqualTo(RISK_KEY.defaultValue());
+            assertThat(readAt).as("the read waited for the reset to finish").isGreaterThanOrEqualTo(appliedAt.get());
+        }
+    }
 
     @Test
     void set_appliesLocally_andBroadcasts(final @TempDir Path dir) throws Exception {

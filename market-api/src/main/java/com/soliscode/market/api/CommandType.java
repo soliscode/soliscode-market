@@ -26,7 +26,12 @@ public enum CommandType {
     /// Test-only: reset all state to initial, gated by config.
     RESET(10),
     /// Cancel all DAY orders across all sessions (Feature 029).
-    CANCEL_ALL_DAY(11);
+    CANCEL_ALL_DAY(11),
+    /// Kill-switch release (T-0190): the unblock of a session / firm / account kill switch,
+    /// sequenced so the release is in the command log and acknowledged on the event log.
+    /// `quantity` carries the `KillSwitchScope` wire value; the target id is in the field
+    /// matching the scope (`sessionId`, `firmId` or `accountId`).
+    KILL_SWITCH_RELEASE(12);
 
     private final int wireValue;
 

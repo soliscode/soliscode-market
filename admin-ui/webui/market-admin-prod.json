@@ -1,0 +1,2241 @@
+{
+  "metadataVersion": "1.18",
+  "app": {
+    "id": "market-admin",
+    "version": "1.0.0",
+    "title": "SolisCode Market Admin"
+  },
+  "dataSources": [
+    {
+      "id": "venue",
+      "plugin": "soliscode.kafka-consumer",
+      "adapterGroup": "monolith",
+      "config": {
+        "bootstrapServers": "${KAFKA_BOOTSTRAP_SERVERS}",
+        "groupId": "market-admin-ui",
+        "autoOffsetReset": "earliest"
+      }
+    },
+    {
+      "id": "market-admin",
+      "plugin": "soliscode.market-admin",
+      "adapterGroup": "monolith",
+      "config": {
+        "adminRestBaseUrl": "${MARKET_ADMIN_URL}",
+        "adminApiKey": "${MARKET_ADMIN_KEY}"
+      }
+    }
+  ],
+  "tables": [
+    {
+      "id": "feed-status",
+      "type": "source",
+      "source": "venue",
+      "key": [
+        "feed"
+      ],
+      "columns": [
+        {
+          "id": "feed",
+          "type": "string"
+        },
+        {
+          "id": "sinkAccepting",
+          "type": "bool"
+        },
+        {
+          "id": "lastCommitTs",
+          "type": "int64"
+        },
+        {
+          "id": "projectionErrors",
+          "type": "int64"
+        },
+        {
+          "id": "commandLogOpen",
+          "type": "bool"
+        },
+        {
+          "id": "commandLogPos",
+          "type": "int64"
+        },
+        {
+          "id": "commandLogLag",
+          "type": "int64"
+        },
+        {
+          "id": "commandLogGap",
+          "type": "bool"
+        },
+        {
+          "id": "adminBroadcastOpen",
+          "type": "bool"
+        },
+        {
+          "id": "adminBroadcastPos",
+          "type": "int64"
+        },
+        {
+          "id": "adminBroadcastLag",
+          "type": "int64"
+        },
+        {
+          "id": "adminBroadcastGap",
+          "type": "bool"
+        },
+        {
+          "id": "eventLogOpen",
+          "type": "bool"
+        },
+        {
+          "id": "eventLogPos",
+          "type": "int64"
+        },
+        {
+          "id": "eventLogLag",
+          "type": "int64"
+        },
+        {
+          "id": "eventLogGap",
+          "type": "bool"
+        },
+        {
+          "id": "bookChangedOpen",
+          "type": "bool"
+        },
+        {
+          "id": "bookChangedPos",
+          "type": "int64"
+        },
+        {
+          "id": "bookChangedLag",
+          "type": "int64"
+        },
+        {
+          "id": "bookChangedGap",
+          "type": "bool"
+        },
+        {
+          "id": "v",
+          "type": "int64"
+        },
+        {
+          "id": "srcSeq",
+          "type": "int64"
+        },
+        {
+          "id": "ts",
+          "type": "int64"
+        }
+      ],
+      "sourceOptions": {
+        "topic": "market.${VENUE_ID}.state.feed-status"
+      }
+    },
+    {
+      "id": "instruments",
+      "type": "source",
+      "source": "venue",
+      "key": [
+        "id"
+      ],
+      "columns": [
+        {
+          "id": "id",
+          "type": "int64"
+        },
+        {
+          "id": "symbol",
+          "type": "string"
+        },
+        {
+          "id": "groupId",
+          "type": "string"
+        },
+        {
+          "id": "tradingMode",
+          "type": "string"
+        },
+        {
+          "id": "tickSize",
+          "type": "int64"
+        },
+        {
+          "id": "lotSize",
+          "type": "int64"
+        },
+        {
+          "id": "minPrice",
+          "type": "int64"
+        },
+        {
+          "id": "maxPrice",
+          "type": "int64"
+        },
+        {
+          "id": "minQty",
+          "type": "int64"
+        },
+        {
+          "id": "maxQty",
+          "type": "int64"
+        },
+        {
+          "id": "maxOrderSize",
+          "type": "int64"
+        },
+        {
+          "id": "priceBandEnabled",
+          "type": "bool"
+        },
+        {
+          "id": "priceBandWidthBps",
+          "type": "int64"
+        },
+        {
+          "id": "halted",
+          "type": "bool"
+        },
+        {
+          "id": "suspended",
+          "type": "bool"
+        },
+        {
+          "id": "v",
+          "type": "int64"
+        },
+        {
+          "id": "srcSeq",
+          "type": "int64"
+        },
+        {
+          "id": "ts",
+          "type": "int64"
+        }
+      ],
+      "sourceOptions": {
+        "topic": "market.${VENUE_ID}.state.instruments"
+      }
+    },
+    {
+      "id": "instrument-status",
+      "type": "source",
+      "source": "venue",
+      "key": [
+        "instrumentId"
+      ],
+      "columns": [
+        {
+          "id": "instrumentId",
+          "type": "int64"
+        },
+        {
+          "id": "tradingState",
+          "type": "string"
+        },
+        {
+          "id": "subPhase",
+          "type": "string"
+        },
+        {
+          "id": "halted",
+          "type": "bool"
+        },
+        {
+          "id": "suspended",
+          "type": "bool"
+        },
+        {
+          "id": "auction",
+          "type": "bool"
+        },
+        {
+          "id": "referencePrice",
+          "type": "int64"
+        },
+        {
+          "id": "referencePriceSource",
+          "type": "string"
+        },
+        {
+          "id": "v",
+          "type": "int64"
+        },
+        {
+          "id": "srcSeq",
+          "type": "int64"
+        },
+        {
+          "id": "ts",
+          "type": "int64"
+        }
+      ],
+      "sourceOptions": {
+        "topic": "market.${VENUE_ID}.state.instrument-status"
+      }
+    },
+    {
+      "id": "instrument-groups",
+      "type": "source",
+      "source": "venue",
+      "key": [
+        "groupId"
+      ],
+      "columns": [
+        {
+          "id": "groupId",
+          "type": "string"
+        },
+        {
+          "id": "name",
+          "type": "string"
+        },
+        {
+          "id": "rfqMinDealers",
+          "type": "int64"
+        },
+        {
+          "id": "sessionTypeEligibility",
+          "type": "string"
+        },
+        {
+          "id": "v",
+          "type": "int64"
+        },
+        {
+          "id": "srcSeq",
+          "type": "int64"
+        },
+        {
+          "id": "ts",
+          "type": "int64"
+        }
+      ],
+      "sourceOptions": {
+        "topic": "market.${VENUE_ID}.state.instrument-groups"
+      }
+    },
+    {
+      "id": "firms",
+      "type": "source",
+      "source": "venue",
+      "key": [
+        "id"
+      ],
+      "columns": [
+        {
+          "id": "id",
+          "type": "int64"
+        },
+        {
+          "id": "name",
+          "type": "string"
+        },
+        {
+          "id": "smpEnabled",
+          "type": "bool"
+        },
+        {
+          "id": "suspended",
+          "type": "bool"
+        },
+        {
+          "id": "v",
+          "type": "int64"
+        },
+        {
+          "id": "srcSeq",
+          "type": "int64"
+        },
+        {
+          "id": "ts",
+          "type": "int64"
+        }
+      ],
+      "sourceOptions": {
+        "topic": "market.${VENUE_ID}.state.firms"
+      }
+    },
+    {
+      "id": "accounts",
+      "type": "source",
+      "source": "venue",
+      "key": [
+        "id"
+      ],
+      "columns": [
+        {
+          "id": "id",
+          "type": "int64"
+        },
+        {
+          "id": "firmId",
+          "type": "int64"
+        },
+        {
+          "id": "name",
+          "type": "string"
+        },
+        {
+          "id": "closed",
+          "type": "bool"
+        },
+        {
+          "id": "maxOrderNotional",
+          "type": "int64"
+        },
+        {
+          "id": "maxOpenExposure",
+          "type": "int64"
+        },
+        {
+          "id": "maxDailyQty",
+          "type": "int64"
+        },
+        {
+          "id": "maxDailyNotional",
+          "type": "int64"
+        },
+        {
+          "id": "v",
+          "type": "int64"
+        },
+        {
+          "id": "srcSeq",
+          "type": "int64"
+        },
+        {
+          "id": "ts",
+          "type": "int64"
+        }
+      ],
+      "sourceOptions": {
+        "topic": "market.${VENUE_ID}.state.accounts"
+      }
+    },
+    {
+      "id": "sessions",
+      "type": "source",
+      "source": "venue",
+      "key": [
+        "sessionKey"
+      ],
+      "columns": [
+        {
+          "id": "sessionKey",
+          "type": "string"
+        },
+        {
+          "id": "senderCompId",
+          "type": "string"
+        },
+        {
+          "id": "targetCompId",
+          "type": "string"
+        },
+        {
+          "id": "firmId",
+          "type": "int64"
+        },
+        {
+          "id": "sessionType",
+          "type": "string"
+        },
+        {
+          "id": "cancelOnDisconnect",
+          "type": "bool"
+        },
+        {
+          "id": "removed",
+          "type": "bool"
+        },
+        {
+          "id": "v",
+          "type": "int64"
+        },
+        {
+          "id": "srcSeq",
+          "type": "int64"
+        },
+        {
+          "id": "ts",
+          "type": "int64"
+        }
+      ],
+      "sourceOptions": {
+        "topic": "market.${VENUE_ID}.state.sessions"
+      }
+    },
+    {
+      "id": "config",
+      "type": "source",
+      "source": "venue",
+      "key": [
+        "name"
+      ],
+      "columns": [
+        {
+          "id": "name",
+          "type": "string"
+        },
+        {
+          "id": "value",
+          "type": "string"
+        },
+        {
+          "id": "type",
+          "type": "string"
+        },
+        {
+          "id": "mutability",
+          "type": "string"
+        },
+        {
+          "id": "takesEffect",
+          "type": "string"
+        },
+        {
+          "id": "requiredRole",
+          "type": "string"
+        },
+        {
+          "id": "v",
+          "type": "int64"
+        },
+        {
+          "id": "srcSeq",
+          "type": "int64"
+        },
+        {
+          "id": "ts",
+          "type": "int64"
+        }
+      ],
+      "sourceOptions": {
+        "topic": "market.${VENUE_ID}.state.config"
+      }
+    },
+    {
+      "id": "kill-switch",
+      "type": "source",
+      "source": "venue",
+      "key": [
+        "blockKey"
+      ],
+      "columns": [
+        {
+          "id": "blockKey",
+          "type": "string"
+        },
+        {
+          "id": "scope",
+          "type": "string"
+        },
+        {
+          "id": "targetId",
+          "type": "int64"
+        },
+        {
+          "id": "confirmed",
+          "type": "bool"
+        },
+        {
+          "id": "commandSeq",
+          "type": "int64"
+        },
+        {
+          "id": "v",
+          "type": "int64"
+        },
+        {
+          "id": "srcSeq",
+          "type": "int64"
+        },
+        {
+          "id": "ts",
+          "type": "int64"
+        }
+      ],
+      "sourceOptions": {
+        "topic": "market.${VENUE_ID}.state.kill-switch"
+      }
+    },
+    {
+      "id": "book",
+      "type": "source",
+      "source": "venue",
+      "key": [
+        "instrumentId"
+      ],
+      "columns": [
+        {
+          "id": "instrumentId",
+          "type": "int64"
+        },
+        {
+          "id": "bidLevels",
+          "type": "int64"
+        },
+        {
+          "id": "askLevels",
+          "type": "int64"
+        },
+        {
+          "id": "bid1Px",
+          "type": "int64"
+        },
+        {
+          "id": "bid1Qty",
+          "type": "int64"
+        },
+        {
+          "id": "bid2Px",
+          "type": "int64"
+        },
+        {
+          "id": "bid2Qty",
+          "type": "int64"
+        },
+        {
+          "id": "bid3Px",
+          "type": "int64"
+        },
+        {
+          "id": "bid3Qty",
+          "type": "int64"
+        },
+        {
+          "id": "bid4Px",
+          "type": "int64"
+        },
+        {
+          "id": "bid4Qty",
+          "type": "int64"
+        },
+        {
+          "id": "bid5Px",
+          "type": "int64"
+        },
+        {
+          "id": "bid5Qty",
+          "type": "int64"
+        },
+        {
+          "id": "bid6Px",
+          "type": "int64"
+        },
+        {
+          "id": "bid6Qty",
+          "type": "int64"
+        },
+        {
+          "id": "bid7Px",
+          "type": "int64"
+        },
+        {
+          "id": "bid7Qty",
+          "type": "int64"
+        },
+        {
+          "id": "bid8Px",
+          "type": "int64"
+        },
+        {
+          "id": "bid8Qty",
+          "type": "int64"
+        },
+        {
+          "id": "bid9Px",
+          "type": "int64"
+        },
+        {
+          "id": "bid9Qty",
+          "type": "int64"
+        },
+        {
+          "id": "bid10Px",
+          "type": "int64"
+        },
+        {
+          "id": "bid10Qty",
+          "type": "int64"
+        },
+        {
+          "id": "ask1Px",
+          "type": "int64"
+        },
+        {
+          "id": "ask1Qty",
+          "type": "int64"
+        },
+        {
+          "id": "ask2Px",
+          "type": "int64"
+        },
+        {
+          "id": "ask2Qty",
+          "type": "int64"
+        },
+        {
+          "id": "ask3Px",
+          "type": "int64"
+        },
+        {
+          "id": "ask3Qty",
+          "type": "int64"
+        },
+        {
+          "id": "ask4Px",
+          "type": "int64"
+        },
+        {
+          "id": "ask4Qty",
+          "type": "int64"
+        },
+        {
+          "id": "ask5Px",
+          "type": "int64"
+        },
+        {
+          "id": "ask5Qty",
+          "type": "int64"
+        },
+        {
+          "id": "ask6Px",
+          "type": "int64"
+        },
+        {
+          "id": "ask6Qty",
+          "type": "int64"
+        },
+        {
+          "id": "ask7Px",
+          "type": "int64"
+        },
+        {
+          "id": "ask7Qty",
+          "type": "int64"
+        },
+        {
+          "id": "ask8Px",
+          "type": "int64"
+        },
+        {
+          "id": "ask8Qty",
+          "type": "int64"
+        },
+        {
+          "id": "ask9Px",
+          "type": "int64"
+        },
+        {
+          "id": "ask9Qty",
+          "type": "int64"
+        },
+        {
+          "id": "ask10Px",
+          "type": "int64"
+        },
+        {
+          "id": "ask10Qty",
+          "type": "int64"
+        },
+        {
+          "id": "v",
+          "type": "int64"
+        },
+        {
+          "id": "srcSeq",
+          "type": "int64"
+        },
+        {
+          "id": "ts",
+          "type": "int64"
+        }
+      ],
+      "sourceOptions": {
+        "topic": "market.${VENUE_ID}.state.book"
+      }
+    },
+    {
+      "id": "trade-stats",
+      "type": "source",
+      "source": "venue",
+      "key": [
+        "instrumentId"
+      ],
+      "columns": [
+        {
+          "id": "instrumentId",
+          "type": "int64"
+        },
+        {
+          "id": "tradeCount",
+          "type": "int64"
+        },
+        {
+          "id": "volume",
+          "type": "int64"
+        },
+        {
+          "id": "vwap",
+          "type": "float64"
+        },
+        {
+          "id": "lastPx",
+          "type": "int64"
+        },
+        {
+          "id": "lastQty",
+          "type": "int64"
+        },
+        {
+          "id": "v",
+          "type": "int64"
+        },
+        {
+          "id": "srcSeq",
+          "type": "int64"
+        },
+        {
+          "id": "ts",
+          "type": "int64"
+        }
+      ],
+      "sourceOptions": {
+        "topic": "market.${VENUE_ID}.state.trade-stats"
+      }
+    }
+  ],
+  "panels": [
+    {
+      "id": "panel.market-overview",
+      "title": "Market Overview",
+      "description": "Feed health and each instrument's trading state, with halt, resume, suspend and auction commands on the matching engine.",
+      "layout": {
+        "direction": "column",
+        "children": [
+          {
+            "size": 1,
+            "view": {
+              "id": "feed",
+              "type": "table",
+              "table": "feed-status",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sinkAccepting"
+                  },
+                  {
+                    "ref": "commandLogLag"
+                  },
+                  {
+                    "ref": "adminBroadcastLag"
+                  },
+                  {
+                    "ref": "eventLogLag"
+                  },
+                  {
+                    "ref": "bookChangedLag"
+                  },
+                  {
+                    "ref": "commandLogGap"
+                  },
+                  {
+                    "ref": "adminBroadcastGap"
+                  },
+                  {
+                    "ref": "eventLogGap"
+                  },
+                  {
+                    "ref": "bookChangedGap"
+                  },
+                  {
+                    "ref": "projectionErrors"
+                  },
+                  {
+                    "ref": "lastCommitTs"
+                  }
+                ],
+                "defaultSort": [
+                  {
+                    "column": "feed",
+                    "dir": "asc"
+                  }
+                ],
+                "userFilter": true,
+                "search": true
+              },
+              "title": "Feed health (lag, gap)"
+            }
+          },
+          {
+            "size": 4,
+            "view": {
+              "id": "status",
+              "type": "table",
+              "table": "instrument-status",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "instrumentId"
+                  },
+                  {
+                    "ref": "tradingState",
+                    "flashOnChange": true
+                  },
+                  {
+                    "ref": "subPhase"
+                  },
+                  {
+                    "ref": "halted"
+                  },
+                  {
+                    "ref": "suspended"
+                  },
+                  {
+                    "ref": "auction"
+                  },
+                  {
+                    "ref": "referencePrice"
+                  },
+                  {
+                    "ref": "referencePriceSource"
+                  }
+                ],
+                "defaultSort": [
+                  {
+                    "column": "instrumentId",
+                    "dir": "asc"
+                  }
+                ],
+                "userFilter": true,
+                "search": true,
+                "rowActions": [
+                  {
+                    "name": "halt",
+                    "label": "Halt",
+                    "placement": "context",
+                    "target": {
+                      "command": "market.trading.halt",
+                      "bind": {
+                        "instrumentId": "row.instrumentId"
+                      },
+                      "mode": "form"
+                    },
+                    "menuLocation": "Halt",
+                    "menuGroup": "1_row",
+                    "menuOrder": 10
+                  },
+                  {
+                    "name": "resume",
+                    "label": "Resume",
+                    "placement": "context",
+                    "target": {
+                      "command": "market.trading.resume",
+                      "bind": {
+                        "instrumentId": "row.instrumentId"
+                      },
+                      "mode": "form"
+                    },
+                    "menuLocation": "Resume",
+                    "menuGroup": "1_row",
+                    "menuOrder": 20
+                  },
+                  {
+                    "name": "resume-auction",
+                    "label": "Resume via Auction",
+                    "placement": "context",
+                    "target": {
+                      "command": "market.trading.resume-auction",
+                      "bind": {
+                        "instrumentId": "row.instrumentId"
+                      },
+                      "mode": "form"
+                    },
+                    "menuLocation": "Resume via Auction",
+                    "menuGroup": "1_row",
+                    "menuOrder": 30
+                  },
+                  {
+                    "name": "suspend",
+                    "label": "Suspend",
+                    "placement": "context",
+                    "target": {
+                      "command": "market.trading.suspend",
+                      "bind": {
+                        "instrumentId": "row.instrumentId"
+                      },
+                      "mode": "form"
+                    },
+                    "menuLocation": "Suspend",
+                    "menuGroup": "1_row",
+                    "menuOrder": 40
+                  },
+                  {
+                    "name": "unsuspend",
+                    "label": "Unsuspend",
+                    "placement": "context",
+                    "target": {
+                      "command": "market.trading.unsuspend",
+                      "bind": {
+                        "instrumentId": "row.instrumentId"
+                      },
+                      "mode": "form"
+                    },
+                    "menuLocation": "Unsuspend",
+                    "menuGroup": "1_row",
+                    "menuOrder": 50
+                  },
+                  {
+                    "name": "trigger-auction",
+                    "label": "Trigger Auction",
+                    "placement": "context",
+                    "target": {
+                      "command": "market.trading.trigger-auction",
+                      "bind": {
+                        "instrumentId": "row.instrumentId"
+                      },
+                      "mode": "form"
+                    },
+                    "menuLocation": "Trigger Auction",
+                    "menuGroup": "1_row",
+                    "menuOrder": 60
+                  }
+                ]
+              },
+              "title": "Instrument trading status"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "panel.instruments",
+      "title": "Instruments",
+      "description": "Instrument reference data. Halt / suspend here set the pre-trade flags that reject new orders; the matching trading state is on Market Overview.",
+      "view": {
+        "id": "instruments",
+        "type": "table",
+        "table": "instruments",
+        "config": {
+          "columns": [
+            {
+              "ref": "id"
+            },
+            {
+              "ref": "symbol"
+            },
+            {
+              "ref": "groupId"
+            },
+            {
+              "ref": "tradingMode"
+            },
+            {
+              "ref": "tickSize"
+            },
+            {
+              "ref": "lotSize"
+            },
+            {
+              "ref": "minPrice"
+            },
+            {
+              "ref": "maxPrice"
+            },
+            {
+              "ref": "minQty"
+            },
+            {
+              "ref": "maxQty"
+            },
+            {
+              "ref": "maxOrderSize"
+            },
+            {
+              "ref": "priceBandEnabled"
+            },
+            {
+              "ref": "priceBandWidthBps"
+            },
+            {
+              "ref": "halted"
+            },
+            {
+              "ref": "suspended"
+            }
+          ],
+          "defaultSort": [
+            {
+              "column": "id",
+              "dir": "asc"
+            }
+          ],
+          "userFilter": true,
+          "search": true,
+          "rowActions": [
+            {
+              "name": "halt",
+              "label": "Halt Order Entry",
+              "placement": "context",
+              "target": {
+                "command": "market.instrument.halt",
+                "bind": {
+                  "instrumentId": "row.id"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Halt Order Entry",
+              "menuGroup": "1_row",
+              "menuOrder": 10
+            },
+            {
+              "name": "resume",
+              "label": "Resume Order Entry",
+              "placement": "context",
+              "target": {
+                "command": "market.instrument.resume",
+                "bind": {
+                  "instrumentId": "row.id"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Resume Order Entry",
+              "menuGroup": "1_row",
+              "menuOrder": 20
+            },
+            {
+              "name": "suspend",
+              "label": "Suspend (pre-trade)",
+              "placement": "context",
+              "target": {
+                "command": "market.instrument.suspend",
+                "bind": {
+                  "instrumentId": "row.id"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Suspend (pre-trade)",
+              "menuGroup": "1_row",
+              "menuOrder": 30
+            },
+            {
+              "name": "unsuspend",
+              "label": "Unsuspend (pre-trade)",
+              "placement": "context",
+              "target": {
+                "command": "market.instrument.unsuspend",
+                "bind": {
+                  "instrumentId": "row.id"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Unsuspend (pre-trade)",
+              "menuGroup": "1_row",
+              "menuOrder": 40
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.instrument-groups",
+      "title": "Instrument Groups",
+      "description": "Instrument groups.",
+      "view": {
+        "id": "groups",
+        "type": "table",
+        "table": "instrument-groups",
+        "config": {
+          "columns": [
+            {
+              "ref": "groupId"
+            },
+            {
+              "ref": "name"
+            },
+            {
+              "ref": "rfqMinDealers"
+            },
+            {
+              "ref": "sessionTypeEligibility"
+            }
+          ],
+          "defaultSort": [
+            {
+              "column": "groupId",
+              "dir": "asc"
+            }
+          ],
+          "userFilter": true,
+          "search": true
+        }
+      }
+    },
+    {
+      "id": "panel.firms",
+      "title": "Firms",
+      "description": "Member firms, with suspend/resume and the firm kill switch.",
+      "view": {
+        "id": "firms",
+        "type": "table",
+        "table": "firms",
+        "config": {
+          "columns": [
+            {
+              "ref": "id"
+            },
+            {
+              "ref": "name"
+            },
+            {
+              "ref": "smpEnabled"
+            },
+            {
+              "ref": "suspended"
+            }
+          ],
+          "defaultSort": [
+            {
+              "column": "id",
+              "dir": "asc"
+            }
+          ],
+          "userFilter": true,
+          "search": true,
+          "rowActions": [
+            {
+              "name": "suspend",
+              "label": "Suspend",
+              "placement": "context",
+              "target": {
+                "command": "market.firm.suspend",
+                "bind": {
+                  "firmId": "row.id"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Suspend",
+              "menuGroup": "1_row",
+              "menuOrder": 10
+            },
+            {
+              "name": "resume",
+              "label": "Resume",
+              "placement": "context",
+              "target": {
+                "command": "market.firm.resume",
+                "bind": {
+                  "firmId": "row.id"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Resume",
+              "menuGroup": "1_row",
+              "menuOrder": 20
+            },
+            {
+              "name": "kill",
+              "label": "Kill Switch",
+              "placement": "context",
+              "target": {
+                "command": "market.kill-switch.firm",
+                "bind": {
+                  "firmId": "row.id"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Kill Switch",
+              "menuGroup": "1_row",
+              "menuOrder": 30
+            },
+            {
+              "name": "unblock",
+              "label": "Unblock",
+              "placement": "context",
+              "target": {
+                "command": "market.kill-switch.firm.unblock",
+                "bind": {
+                  "firmId": "row.id"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Unblock",
+              "menuGroup": "1_row",
+              "menuOrder": 40
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.accounts",
+      "title": "Accounts",
+      "description": "Accounts, with close and the account kill switch.",
+      "view": {
+        "id": "accounts",
+        "type": "table",
+        "table": "accounts",
+        "config": {
+          "columns": [
+            {
+              "ref": "id"
+            },
+            {
+              "ref": "firmId"
+            },
+            {
+              "ref": "name"
+            },
+            {
+              "ref": "closed"
+            },
+            {
+              "ref": "maxOrderNotional"
+            },
+            {
+              "ref": "maxOpenExposure"
+            },
+            {
+              "ref": "maxDailyQty"
+            },
+            {
+              "ref": "maxDailyNotional"
+            }
+          ],
+          "defaultSort": [
+            {
+              "column": "id",
+              "dir": "asc"
+            }
+          ],
+          "userFilter": true,
+          "search": true,
+          "rowActions": [
+            {
+              "name": "close",
+              "label": "Close",
+              "placement": "context",
+              "target": {
+                "command": "market.account.close",
+                "bind": {
+                  "accountId": "row.id"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Close",
+              "menuGroup": "1_row",
+              "menuOrder": 10
+            },
+            {
+              "name": "kill",
+              "label": "Kill Switch",
+              "placement": "context",
+              "target": {
+                "command": "market.kill-switch.account",
+                "bind": {
+                  "accountId": "row.id"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Kill Switch",
+              "menuGroup": "1_row",
+              "menuOrder": 20
+            },
+            {
+              "name": "unblock",
+              "label": "Unblock",
+              "placement": "context",
+              "target": {
+                "command": "market.kill-switch.account.unblock",
+                "bind": {
+                  "accountId": "row.id"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Unblock",
+              "menuGroup": "1_row",
+              "menuOrder": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.sessions",
+      "title": "Sessions",
+      "description": "FIX sessions, with remove and the session kill switch.",
+      "view": {
+        "id": "sessions",
+        "type": "table",
+        "table": "sessions",
+        "config": {
+          "columns": [
+            {
+              "ref": "sessionKey"
+            },
+            {
+              "ref": "senderCompId"
+            },
+            {
+              "ref": "targetCompId"
+            },
+            {
+              "ref": "firmId"
+            },
+            {
+              "ref": "sessionType"
+            },
+            {
+              "ref": "cancelOnDisconnect"
+            },
+            {
+              "ref": "removed"
+            }
+          ],
+          "defaultSort": [
+            {
+              "column": "sessionKey",
+              "dir": "asc"
+            }
+          ],
+          "userFilter": true,
+          "search": true,
+          "rowActions": [
+            {
+              "name": "remove",
+              "label": "Remove",
+              "placement": "context",
+              "target": {
+                "command": "market.session.remove",
+                "bind": {
+                  "senderCompId": "row.senderCompId",
+                  "targetCompId": "row.targetCompId"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Remove",
+              "menuGroup": "1_row",
+              "menuOrder": 10
+            },
+            {
+              "name": "kill",
+              "label": "Kill Switch",
+              "placement": "context",
+              "target": {
+                "command": "market.kill-switch.session",
+                "bind": {
+                  "compId": "row.senderCompId"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Kill Switch",
+              "menuGroup": "1_row",
+              "menuOrder": 20
+            },
+            {
+              "name": "unblock",
+              "label": "Unblock",
+              "placement": "context",
+              "target": {
+                "command": "market.kill-switch.session.unblock",
+                "bind": {
+                  "compId": "row.senderCompId"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Unblock",
+              "menuGroup": "1_row",
+              "menuOrder": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.config",
+      "title": "Runtime Config",
+      "description": "Runtime configuration, with set and reset.",
+      "view": {
+        "id": "config",
+        "type": "table",
+        "table": "config",
+        "config": {
+          "columns": [
+            {
+              "ref": "name"
+            },
+            {
+              "ref": "value",
+              "flashOnChange": true
+            },
+            {
+              "ref": "type"
+            },
+            {
+              "ref": "mutability"
+            },
+            {
+              "ref": "takesEffect"
+            },
+            {
+              "ref": "requiredRole"
+            }
+          ],
+          "defaultSort": [
+            {
+              "column": "name",
+              "dir": "asc"
+            }
+          ],
+          "userFilter": true,
+          "search": true,
+          "rowActions": [
+            {
+              "name": "set",
+              "label": "Set",
+              "placement": "context",
+              "target": {
+                "command": "market.config.set",
+                "bind": {
+                  "key": "row.name",
+                  "value": "row.value"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Set",
+              "menuGroup": "1_row",
+              "menuOrder": 10
+            },
+            {
+              "name": "reset",
+              "label": "Reset",
+              "placement": "context",
+              "target": {
+                "command": "market.config.reset",
+                "bind": {
+                  "key": "row.name"
+                },
+                "mode": "form"
+              },
+              "menuLocation": "Reset",
+              "menuGroup": "1_row",
+              "menuOrder": 20
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.kill-switch",
+      "title": "Kill Switches",
+      "description": "Active kill-switch blocks. Unblock a session from the Sessions panel (the block names the session id, the command its SenderCompID).",
+      "view": {
+        "id": "blocks",
+        "type": "table",
+        "table": "kill-switch",
+        "config": {
+          "columns": [
+            {
+              "ref": "blockKey"
+            },
+            {
+              "ref": "scope"
+            },
+            {
+              "ref": "targetId"
+            },
+            {
+              "ref": "confirmed"
+            },
+            {
+              "ref": "commandSeq"
+            }
+          ],
+          "defaultSort": [
+            {
+              "column": "blockKey",
+              "dir": "asc"
+            }
+          ],
+          "userFilter": true,
+          "search": true
+        }
+      }
+    },
+    {
+      "id": "panel.book",
+      "title": "Order Book",
+      "description": "Top of book per instrument, conflated.",
+      "view": {
+        "id": "book",
+        "type": "table",
+        "table": "book",
+        "config": {
+          "columns": [
+            {
+              "ref": "instrumentId"
+            },
+            {
+              "ref": "bidLevels"
+            },
+            {
+              "ref": "askLevels"
+            },
+            {
+              "ref": "bid1Px",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "bid1Qty",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "ask1Px",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "ask1Qty",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "bid2Px",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "bid2Qty",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "ask2Px",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "ask2Qty",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "bid3Px",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "bid3Qty",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "ask3Px",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "ask3Qty",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "bid4Px",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "bid4Qty",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "ask4Px",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "ask4Qty",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "bid5Px",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "bid5Qty",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "ask5Px",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            },
+            {
+              "ref": "ask5Qty",
+              "flashOnChange": true,
+              "align": "right",
+              "format": "#,##0"
+            }
+          ],
+          "defaultSort": [
+            {
+              "column": "instrumentId",
+              "dir": "asc"
+            }
+          ],
+          "userFilter": true,
+          "search": true
+        }
+      }
+    },
+    {
+      "id": "panel.trade-stats",
+      "title": "Trade Stats",
+      "description": "Per-instrument trade statistics, conflated.",
+      "view": {
+        "id": "stats",
+        "type": "table",
+        "table": "trade-stats",
+        "config": {
+          "columns": [
+            {
+              "ref": "instrumentId"
+            },
+            {
+              "ref": "tradeCount",
+              "flashOnChange": true,
+              "align": "right"
+            },
+            {
+              "ref": "volume",
+              "format": "#,##0",
+              "align": "right"
+            },
+            {
+              "ref": "vwap",
+              "format": "#,##0.00",
+              "align": "right"
+            },
+            {
+              "ref": "lastPx"
+            },
+            {
+              "ref": "lastQty"
+            }
+          ],
+          "defaultSort": [
+            {
+              "column": "instrumentId",
+              "dir": "asc"
+            }
+          ],
+          "userFilter": true,
+          "search": true
+        }
+      }
+    }
+  ],
+  "commands": [
+    {
+      "id": "market.trading.halt",
+      "title": "Halt Trading",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.trading.resume",
+      "title": "Resume Trading",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.trading.resume-auction",
+      "title": "Resume via Auction",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.trading.suspend",
+      "title": "Suspend Trading",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.trading.unsuspend",
+      "title": "Unsuspend Trading",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.trading.trigger-auction",
+      "title": "Trigger Intraday Auction",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.instrument.halt",
+      "title": "Halt Order Entry (pre-trade)",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.instrument.resume",
+      "title": "Resume Order Entry (pre-trade)",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.instrument.suspend",
+      "title": "Suspend Instrument (pre-trade)",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.instrument.unsuspend",
+      "title": "Unsuspend Instrument (pre-trade)",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "instrumentId",
+          "type": "int64",
+          "required": true,
+          "title": "Instrument id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.firm.suspend",
+      "title": "Suspend Firm",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "firmId",
+          "type": "int64",
+          "required": true,
+          "title": "Firm id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.firm.resume",
+      "title": "Resume Firm",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "firmId",
+          "type": "int64",
+          "required": true,
+          "title": "Firm id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.account.close",
+      "title": "Close Account",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "accountId",
+          "type": "int64",
+          "required": true,
+          "title": "Account id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.session.remove",
+      "title": "Remove Session",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "senderCompId",
+          "type": "string",
+          "required": true,
+          "title": "SenderCompID"
+        },
+        {
+          "id": "targetCompId",
+          "type": "string",
+          "required": true,
+          "title": "TargetCompID"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.config.set",
+      "title": "Set Config",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "key",
+          "type": "string",
+          "required": true,
+          "title": "Key"
+        },
+        {
+          "id": "value",
+          "type": "string",
+          "required": true,
+          "title": "Value"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.config.reset",
+      "title": "Reset Config",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check the panel before retrying \u2014 the change may already have been applied.",
+      "params": [
+        {
+          "id": "key",
+          "type": "string",
+          "required": true,
+          "title": "Key"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.kill-switch.session",
+      "title": "Kill Switch: Session",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check Kill Switches before retrying \u2014 the block may already be in place.",
+      "params": [
+        {
+          "id": "compId",
+          "type": "string",
+          "required": true,
+          "title": "Participant SenderCompID"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.kill-switch.firm",
+      "title": "Kill Switch: Firm",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check Kill Switches before retrying \u2014 the block may already be in place.",
+      "params": [
+        {
+          "id": "firmId",
+          "type": "int64",
+          "required": true,
+          "title": "Firm id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.kill-switch.account",
+      "title": "Kill Switch: Account",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check Kill Switches before retrying \u2014 the block may already be in place.",
+      "params": [
+        {
+          "id": "accountId",
+          "type": "int64",
+          "required": true,
+          "title": "Account id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.kill-switch.session.unblock",
+      "title": "Unblock Session",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check Kill Switches before retrying \u2014 the block may already be lifted.",
+      "params": [
+        {
+          "id": "compId",
+          "type": "string",
+          "required": true,
+          "title": "Participant SenderCompID"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.kill-switch.firm.unblock",
+      "title": "Unblock Firm",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check Kill Switches before retrying \u2014 the block may already be lifted.",
+      "params": [
+        {
+          "id": "firmId",
+          "type": "int64",
+          "required": true,
+          "title": "Firm id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    },
+    {
+      "id": "market.kill-switch.account.unblock",
+      "title": "Unblock Account",
+      "source": "market-admin",
+      "timeoutMs": 10000,
+      "unknownOutcomeGuidance": "Check Kill Switches before retrying \u2014 the block may already be lifted.",
+      "params": [
+        {
+          "id": "accountId",
+          "type": "int64",
+          "required": true,
+          "title": "Account id"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "required": true,
+          "title": "Reason"
+        }
+      ]
+    }
+  ]
+}

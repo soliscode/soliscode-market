@@ -81,6 +81,7 @@ public final class EventLogWriter implements AutoCloseable {
                 clOrdId = "";
             }
             bytes.writeUtf8(clOrdId);
+            bytes.writeLong(event.fillId()); // T-0209
             return appender.lastIndexAppended();
         } catch (Exception e) {
             log.error("FATAL: Event log append failed", e);

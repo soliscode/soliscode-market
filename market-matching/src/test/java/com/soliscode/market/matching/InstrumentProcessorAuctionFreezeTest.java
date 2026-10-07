@@ -233,7 +233,7 @@ class InstrumentProcessorAuctionFreezeTest {
                     marketDataStub,
                     null,
                     new TestSyntheticMatchingCommand(),
-                    null, null, null, null,
+                    null, null,
                     null,
                     EntryPolicy.STRICT,
                     256);

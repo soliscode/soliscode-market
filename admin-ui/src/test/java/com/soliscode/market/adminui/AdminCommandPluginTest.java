@@ -1,0 +1,238 @@
+package com.soliscode.market.adminui;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.datasource.spi.CommandCallback;
+import com.soliscode.webui.datasource.spi.CommandRequest;
+import com.soliscode.webui.datasource.spi.FieldError;
+import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
+import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
+import com.sun.net.httpserver.HttpServer;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0195 — the admin UI's command plugin against a fake venue admin API: routes, the `X-Admin-Key`
+/// header, the mandatory reason, and the API's structured error codes handed back to the form.
+class AdminCommandPluginTest {
+
+    private final List<Exchange> exchanges = new CopyOnWriteArrayList<>();
+    private HttpServer server;
+    private AdminCommandPlugin plugin;
+    private VirtualThreadScheduler scheduler;
+    private int status = 200;
+    private String responseBody = "{\"code\":\"OK\",\"message\":\"done\"}";
+
+    @BeforeEach
+    void start() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            byte[] body = exchange.getRequestBody().readAllBytes();
+            exchanges.add(new Exchange(exchange.getRequestMethod(), exchange.getRequestURI().getRawPath(),
+                    exchange.getRequestURI().getRawQuery(), exchange.getRequestHeaders().getFirst("X-Admin-Key"),
+                    new String(body, StandardCharsets.UTF_8)));
+            boolean lookup = "GET".equals(exchange.getRequestMethod());
+            String answer = !lookup ? responseBody : exchange.getRequestURI().getPath().endsWith("/7")
+                    ? "{\"instrument\":{\"id\":7,\"symbol\":\"AAPL\"}}"
+                    : "{\"code\":\"NOT_FOUND\",\"reason\":\"unknown instrument 9\"}";
+            byte[] out = answer.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(lookup && answer.contains("NOT_FOUND") ? 404 : lookup ? 200 : status,
+                    out.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(out);
+            }
+        });
+        server.start();
+        plugin = startPlugin("http://127.0.0.1:" + server.getAddress().getPort() + "/");
+    }
+
+    @AfterEach
+    void stop() throws Exception {
+        plugin.stop();
+        scheduler.close();
+        server.stop(0);
+    }
+
+    @Test
+    void anInstrumentHalt_isPostedToTheTypedEndpoint_withTheKeyAndReason() {
+        Outcome outcome = run("market.instrument.halt", Map.of("instrumentId", 7L, "reason", "news pending"));
+
+        assertThat(outcome.acked).isTrue();
+        assertThat(outcome.result).isNotNull();
+        assertThat(outcome.result.getString("code")).isEqualTo("OK");
+        Exchange sent = only();
+        assertThat(sent.method()).isEqualTo("POST");
+        assertThat(sent.path()).isEqualTo("/admin/instruments/7/halt");
+        assertThat(sent.apiKey()).isEqualTo("secret-key");
+        assertThat(sent.body()).isEqualTo("{\"reason\":\"news pending\"}");
+    }
+
+    @Test
+    void aConfigSet_sendsTheValue_andPathSegmentsAreEncoded() {
+        run("market.config.set", Map.of("key", "risk.max order", "value", "250", "reason", "open"));
+        run("market.session.remove", Map.of("senderCompId", "VENUE", "targetCompId", "CLIENT/1", "reason", "gone"));
+
+        assertThat(exchanges.get(0).method()).isEqualTo("PUT");
+        assertThat(exchanges.get(0).path()).isEqualTo("/admin/config/risk.max%20order");
+        assertThat(exchanges.get(0).body()).isEqualTo("{\"value\":\"250\",\"reason\":\"open\"}");
+        assertThat(exchanges.get(1).method()).isEqualTo("DELETE");
+        assertThat(exchanges.get(1).path()).isEqualTo("/admin/sessions/VENUE/CLIENT%2F1");
+    }
+
+    @Test
+    void aKillSwitch_carriesItsReasonInTheQuery() {
+        run("market.kill-switch.firm", Map.of("firmId", 3L, "reason", "runaway algo"));
+        run("market.kill-switch.firm.unblock", Map.of("firmId", 3L, "reason", "fixed"));
+
+        assertThat(exchanges.get(0).path()).isEqualTo("/admin/kill-switch/firm/3");
+        assertThat(exchanges.get(0).query()).isEqualTo("reason=runaway+algo");
+        assertThat(exchanges.get(0).body()).isEmpty();
+        assertThat(exchanges.get(1).path()).isEqualTo("/admin/kill-switch/firm/3/unblock");
+    }
+
+    @Test
+    void aTradingStateHalt_looksUpTheSymbol_andUsesTheSequencedRoute() {
+        Outcome outcome = run("market.trading.halt", Map.of("instrumentId", 7L, "reason", "news pending"));
+
+        assertThat(outcome.result).isNotNull();
+        assertThat(exchanges).hasSize(2);
+        assertThat(exchanges.get(0).method()).isEqualTo("GET");
+        assertThat(exchanges.get(0).path()).isEqualTo("/admin/instruments/7");
+        assertThat(exchanges.get(0).apiKey()).isEqualTo("secret-key");
+        assertThat(exchanges.get(1).method()).isEqualTo("POST");
+        assertThat(exchanges.get(1).path()).isEqualTo("/admin/instruments/AAPL/halt");
+        assertThat(exchanges.get(1).query()).isEqualTo("reason=news+pending");
+        assertThat(exchanges.get(1).body()).as("no JSON body: the sequenced, symbol-keyed route").isEmpty();
+    }
+
+    @Test
+    void aTradingStateCommand_forAnUnknownInstrument_isRejectedWithTheApisCode() {
+        Outcome outcome = run("market.trading.halt", Map.of("instrumentId", 9L, "reason", "r"));
+
+        assertThat(outcome.code).isEqualTo("NOT_FOUND");
+        assertThat(outcome.message).isEqualTo("NOT_FOUND: unknown instrument 9");
+        assertThat(exchanges).hasSize(1);
+    }
+
+    @Test
+    void aCommandWithoutAReason_isRejectedOnTheField_andNeverSent() {
+        Outcome outcome = run("market.instrument.halt", Map.of("instrumentId", 7L, "reason", " "));
+
+        assertThat(outcome.code).isEqualTo("MISSING_REASON");
+        assertThat(outcome.fieldErrors).extracting(FieldError::field).containsExactly("reason");
+        assertThat(outcome.acked).isFalse();
+        assertThat(exchanges).isEmpty();
+    }
+
+    @Test
+    void theApisStructuredErrorCode_reachesTheForm() {
+        status = 400;
+        responseBody = "{\"code\":\"TYPE_MISMATCH\",\"reason\":\"expected a long\"}";
+        Outcome typed = run("market.config.set", Map.of("key", "k", "value", "x", "reason", "r"));
+        status = 404;
+        responseBody = "{\"status\":\"NOT_FOUND\",\"code\":\"3\",\"message\":\"No live session for CompID X\"}";
+        Outcome legacy = run("market.kill-switch.session", Map.of("compId", "X", "reason", "r"));
+
+        assertThat(typed.code).isEqualTo("TYPE_MISMATCH");
+        assertThat(typed.message).isEqualTo("TYPE_MISMATCH: expected a long");
+        assertThat(typed.fieldErrors).extracting(FieldError::field).containsExactly("value");
+        assertThat(legacy.code).isEqualTo("NOT_FOUND");
+        assertThat(legacy.message).isEqualTo("NOT_FOUND: No live session for CompID X");
+    }
+
+    @Test
+    void anUnknownCommand_aMissingPathParam_andAnUnreachableApi_areRejected() throws Exception {
+        assertThat(run("market.nope", Map.of("reason", "r")).code).isEqualTo("NO_SUCH_COMMAND");
+        Outcome missing = run("market.instrument.halt", Map.of("reason", "r"));
+        assertThat(missing.code).isEqualTo("MISSING_PARAM");
+        assertThat(missing.fieldErrors).extracting(FieldError::field).containsExactly("instrumentId");
+
+        server.stop(0);
+        assertThat(run("market.instrument.halt", Map.of("instrumentId", 1L, "reason", "r")).code)
+                .isEqualTo("UNAVAILABLE");
+    }
+
+    @Test
+    void theDescriptor_isAnActionOnlyPlugin() {
+        assertThat(plugin.descriptor().pluginId()).isEqualTo(AdminCommandPlugin.PLUGIN_ID);
+        assertThat(plugin.descriptor().servesActions()).isTrue();
+        assertThat(plugin.descriptor().servesData()).isFalse();
+    }
+
+    // ------------------------------------------------------------------
+
+    private AdminCommandPlugin startPlugin(final String baseUrl) {
+        scheduler = new VirtualThreadScheduler();
+        AdminCommandPlugin started = new AdminCommandPlugin();
+        started.init(new SimplePluginContext("admin", Map.of(AdminCommandPlugin.ADMIN_REST_BASE_URL, baseUrl,
+                AdminCommandPlugin.ADMIN_API_KEY, "secret-key"), scheduler));
+        started.start();
+        return started;
+    }
+
+    private Outcome run(final String commandId, final Map<String, Object> params) {
+        FieldMap.Builder fields = FieldMap.builder();
+        params.forEach((name, value) -> {
+            if (value instanceof Long number) {
+                fields.int64(name, number);
+            } else {
+                fields.string(name, value.toString());
+            }
+        });
+        Outcome outcome = new Outcome();
+        plugin.execute(new CommandRequest(commandId, UUID.randomUUID(), fields.build(), Map.of(),
+                Duration.ofSeconds(5)), outcome);
+        return outcome;
+    }
+
+    private Exchange only() {
+        assertThat(exchanges).hasSize(1);
+        return exchanges.get(0);
+    }
+
+    private record Exchange(String method, String path, @Nullable String query, @Nullable String apiKey,
+            String body) {
+    }
+
+    /// Records the callback.
+    private static final class Outcome implements CommandCallback {
+
+        private boolean acked;
+        private @Nullable FieldMap result;
+        private @Nullable String code;
+        private @Nullable String message;
+        private final List<FieldError> fieldErrors = new ArrayList<>();
+
+        @Override
+        public void ack() {
+            acked = true;
+        }
+
+        @Override
+        public void result(final FieldMap payload) {
+            result = payload;
+        }
+
+        @Override
+        public void reject(final String codeArg, final String messageArg, final List<FieldError> errors) {
+            code = codeArg;
+            message = messageArg;
+            fieldErrors.addAll(errors);
+        }
+    }
+}

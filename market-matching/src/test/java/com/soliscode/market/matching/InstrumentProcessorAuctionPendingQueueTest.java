@@ -191,7 +191,7 @@ class InstrumentProcessorAuctionPendingQueueTest {
                     marketDataStub,
                     null,
                     new TestSyntheticMatchingCommand(),
-                    null, null, null, null,
+                    null, null,
                     null,        // BookDeltaEmission
                     policy,      // EntryPolicy under test
                     256);        // pendingQueueCapacity

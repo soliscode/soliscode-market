@@ -258,6 +258,8 @@ The project is a multi-module Maven build (see [`docs/tech-design/reference/buil
 | `market-marketdata` | Depth-of-book broadcast (FIX/SBE feeds), MD event pump, HA relay |
 | `market-audit` | Off-critical-path async logging and trade records |
 | `market-eod` | End-of-day processing — settlement positions, file generation, daily volume reset |
+| `market-event-feed-core` | Market event feed core (ADR-037) — read-only Chronicle tailers over the venue logs, projections, checkpointing, `FeedSink` output; embedded by the Kafka output and the WebUI venue plugin. No Kafka/WebUI/Spring; `ban-kafka-clients` enforcer rule keeps Kafka out of every venue module |
+| `market-event-feed` | Market event feed's Kafka output (ADR-037, T-0197) — standalone Spring Boot process (orchestrator role `event-feed`) that runs `market-event-feed-core` over a venue's logs and publishes compacted state topics and retained event topics; the only module allowed `kafka-clients` (`kafka.ban.skip`) |
 | `market-admin` | Admin interface (FIX 4.4 admin sessions + REST API + JMX) — kill switch, halt, participant management, runtime config reload |
 | `market-app` | Spring Boot entry point; DI wiring; selects Transport + Codec by topology |
 | `market-orchestrator` | Production orchestration — coordinator, agent, venue state machine (ADR 026); standalone Spring Boot app |
@@ -269,7 +271,7 @@ The project is a multi-module Maven build (see [`docs/tech-design/reference/buil
 
 `market-session`, `market-matching`, `market-rfq`, and `market-marketdata` depend only on `market-api` at compile scope — never on Transport, Codec, or reference-data implementations. All injection happens in `market-app`. `market-sequencer` is the sole exception: it depends on both `market-api` and `market-transport` because it wraps Chronicle Queue directly (see [ADR 010](docs/system-design/system/decisions/010-sequencer.md)).
 
-**Spring annotation confinement**: Spring annotations live only in the application/composition modules — `market-app` (all DI wiring), `market-admin` (operator-facing `@RestController`/JMX `@Managed*` surface only; its beans are wired by `market-app`), and `market-orchestrator` (standalone Spring Boot app). All other modules contain zero Spring imports.
+**Spring annotation confinement**: Spring annotations live only in the application/composition modules — `market-app` (all DI wiring), `market-admin` (operator-facing `@RestController`/JMX `@Managed*` surface only; its beans are wired by `market-app`), `market-orchestrator` (standalone Spring Boot app), and `market-event-feed` (standalone Spring Boot app, the event feed's Kafka output). All other modules — including `market-event-feed-core` — contain zero Spring imports.
 
 ## Documentation Conventions
 
@@ -280,7 +282,7 @@ The project is a multi-module Maven build (see [`docs/tech-design/reference/buil
 - **Allocation-free hot path**: execution path (inbound queue → matching → outbound queue) must not allocate heap objects per order.
 - **Minimal matching payload**: `MatchingCommand` carries only matching-critical fields (~144 bytes SBE (~72 bytes matching-critical fields + ~72 bytes audit enrichment)); session context stays in `OrderContextStore`.
 - **Single-threaded per instrument**: each instrument's `OrderBook` and `StopList` are owned by one `InstrumentProcessor`; no locking needed.
-- **Layer isolation**: business-logic modules (`market-session`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`, `market-eod`, `market-transport`, `market-refdata`, `market-api`) must remain Spring-free. Spring annotations are confined to `market-app` (DI wiring), `market-admin`'s operator-facing REST/JMX surface, and the standalone `market-orchestrator` app.
+- **Layer isolation**: business-logic modules (`market-session`, `market-matching`, `market-rfq`, `market-marketdata`, `market-audit`, `market-eod`, `market-transport`, `market-refdata`, `market-api`) must remain Spring-free. Spring annotations are confined to `market-app` (DI wiring), `market-admin`'s operator-facing REST/JMX surface, and the standalone `market-orchestrator` and `market-event-feed` apps.
 
 ## Java Coding Standards
 

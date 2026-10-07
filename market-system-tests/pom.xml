@@ -22,6 +22,10 @@
         <!-- T-0154: surefire fork JVMs for the suite; override with
              -Dsystem.tests.fork.count=N on weaker machines or in CI. -->
         <system.tests.fork.count>4</system.tests.fork.count>
+        <!-- T-0197: the Kafka feed system tests run the market-event-feed output and an embedded
+             broker next to an in-JVM venue. This test module is not a venue process and ships
+             nothing, so rule I-1's Kafka ban does not apply to it (market-app stays banned). -->
+        <kafka.ban.skip>true</kafka.ban.skip>
     </properties>
 
     <dependencies>
@@ -37,6 +41,63 @@
         <dependency>
             <groupId>com.soliscode</groupId>
             <artifactId>market-app</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- T-0197: the event feed's Kafka output, its embedded KRaft test broker (test-jar) and the
+             broker's server jars, and the orchestrator's manifest / launch classes for the
+             event-feed role test. -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-event-feed</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-event-feed</artifactId>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka_2.13</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-server</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-metadata</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-raft</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-storage</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-server-common</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-orchestrator</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- T-0195: the stock WebUI Kafka consumer plugin, the production admin UI's source, for the
+             dual-output equivalence test (Kafka group only). -->
+        <dependency>
+            <groupId>com.soliscode.webui</groupId>
+            <artifactId>webui-plugin-kafka</artifactId>
+            <version>${webui.version}</version>
             <scope>test</scope>
         </dependency>
         <!-- T-0131: market-admin is pulled in transitively via market-app
@@ -58,9 +119,29 @@
             <artifactId>market-test-support</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- T-0198: the admin-ui venue data-source plugin (ADR-037 dev mode) run against a real
+             Topology B venue, plus the WebUI SPI it implements (provided in admin-ui, so not
+             transitive). Test scope only; no Kafka anywhere (ban-kafka-clients). -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>admin-ui</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode.webui</groupId>
+            <artifactId>webui-datasource-spi</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode.webui</groupId>
+            <artifactId>webui-common</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.assertj</groupId>
@@ -121,7 +202,10 @@
                          (inside group 4) fails if any *SystemTest class is
                          missing from the partition. -->
                     <includes>
-                        <include>**/ForkGroup*Suite.java</include>
+                        <include>**/ForkGroup1Suite.java</include>
+                        <include>**/ForkGroup2Suite.java</include>
+                        <include>**/ForkGroup3Suite.java</include>
+                        <include>**/ForkGroup4Suite.java</include>
                     </includes>
                     <forkCount>${system.tests.fork.count}</forkCount>
                     <reuseForks>true</reuseForks>
@@ -159,6 +243,37 @@
                     <rerunFailingTestsCount>2</rerunFailingTestsCount>
 
                 </configuration>
+                <executions>
+                    <!-- T-0197: the four fork groups run WITHOUT Kafka on the runtime classpath, as
+                         every venue process and the dev-mode WebUI plugin do (ADR-037 rule I-1;
+                         TopologyBVenuePluginDevModeSystemTest asserts it). The Kafka jars here serve
+                         only the Kafka feed tests, which run in their own execution below. -->
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <classpathDependencyExcludes>
+                                <classpathDependencyExclude>org.apache.kafka:*</classpathDependencyExclude>
+                                <classpathDependencyExclude>com.soliscode:market-event-feed</classpathDependencyExclude>
+                                <classpathDependencyExclude>com.soliscode.webui:webui-plugin-kafka</classpathDependencyExclude>
+                            </classpathDependencyExcludes>
+                        </configuration>
+                    </execution>
+                    <!-- T-0197: fork group 5, the Kafka feed tests (market-event-feed + embedded
+                         broker), in one fork with Kafka on the classpath. -->
+                    <execution>
+                        <id>kafka-feed-system-tests</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <includes combine.self="override">
+                                <include>**/ForkGroup5KafkaSuite.java</include>
+                            </includes>
+                            <forkCount>1</forkCount>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

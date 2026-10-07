@@ -19,6 +19,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.session.SessionOutboundWriter;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.Reply;
@@ -316,10 +317,10 @@ public final class ArtioFixTestClient implements SessionHandler {
 
     private void sendEncoderInternal(final uk.co.real_logic.artio.builder.Encoder encoder) {
         final Session s = sessionOrThrow();
-        final long sendResult = s.trySend(encoder);
+        final long sendResult = SessionOutboundWriter.send(s, encoder);
         if (sendResult < 0) {
             throw new IllegalStateException(
-                    "Session.trySend(encoder) returned " + sendResult);
+                    "send(encoder) returned " + sendResult);
         }
     }
 
@@ -770,7 +771,7 @@ public final class ArtioFixTestClient implements SessionHandler {
         running = true;
         Thread t = new Thread(() -> {
             while (running && !lib.isClosed()) {
-                int work = lib.poll(POLL_FRAGMENT_LIMIT);
+                int work = SessionOutboundWriter.poll(lib, POLL_FRAGMENT_LIMIT);
                 if (work == 0) {
                     LockSupport.parkNanos(1_000_000L);
                 }

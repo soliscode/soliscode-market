@@ -136,6 +136,12 @@
             <groupId>com.soliscode</groupId>
             <artifactId>market-transport</artifactId>
         </dependency>
+        <!-- T-0204: SessionOutboundWriter — the only legal Artio send path
+             (per-publication lock). -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-session</artifactId>
+        </dependency>
         <!-- JSpecify @Nullable / @NonNull annotations interpreted by NullAway -->
         <dependency>
             <groupId>org.jspecify</groupId>
@@ -155,7 +161,7 @@
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
         <dependency>
             <groupId>org.slf4j</groupId>
@@ -164,6 +170,7 @@
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.assertj</groupId>
@@ -172,6 +179,7 @@
         <dependency>
             <groupId>org.mockito</groupId>
             <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>io.micrometer</groupId>

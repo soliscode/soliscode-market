@@ -2,6 +2,8 @@ package com.soliscode.market.orchestrator.manifest;
 
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+
 /// The orchestrator's authoritative description of a deployment: which
 /// hosts exist, which roles run on each, which artefact + config to
 /// deploy, where to find secrets, where to send observability data.
@@ -19,6 +21,8 @@ import java.util.List;
 /// @param hosts host inventory and per-host role assignments
 /// @param secrets where to find runtime secrets
 /// @param observability observability endpoints
+/// @param eventFeed the `event-feed` role's artefact and Kafka settings (T-0197); required when a
+///   host declares [RoleSpec#EVENT_FEED], otherwise `null`
 public record DeploymentManifest(
     int version,
     TopologyKind topology,
@@ -26,7 +30,8 @@ public record DeploymentManifest(
     ArtifactSpec artifact,
     List<HostSpec> hosts,
     SecretsSpec secrets,
-    ObservabilitySpec observability
+    ObservabilitySpec observability,
+    @Nullable EventFeedSpec eventFeed
 ) {
     /// Validates the manifest's required fields and value constraints.
     public DeploymentManifest {
@@ -52,5 +57,20 @@ public record DeploymentManifest(
             throw new IllegalArgumentException("Manifest.observability is required");
         }
         hosts = List.copyOf(hosts);
+    }
+
+    /// A manifest without an `event-feed` role.
+    ///
+    /// @param versionArg monotonic version of the manifest schema
+    /// @param topologyArg canonical topology kind
+    /// @param regionArg region identifier
+    /// @param artifactArg deployable artefact + config overlay
+    /// @param hostsArg host inventory and per-host role assignments
+    /// @param secretsArg where to find runtime secrets
+    /// @param observabilityArg observability endpoints
+    public DeploymentManifest(final int versionArg, final TopologyKind topologyArg, final String regionArg,
+                              final ArtifactSpec artifactArg, final List<HostSpec> hostsArg,
+                              final SecretsSpec secretsArg, final ObservabilitySpec observabilityArg) {
+        this(versionArg, topologyArg, regionArg, artifactArg, hostsArg, secretsArg, observabilityArg, null);
     }
 }

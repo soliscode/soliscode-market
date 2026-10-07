@@ -1,40 +1,30 @@
 package com.soliscode.market.matching;
 
 import com.soliscode.market.api.AdminCommand;
-import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.MatchingCommand;
 
-/// Routes sequenced commands to the owning `InstrumentProcessor` or
-/// `AdminCommandProcessor`.
+/// Routes sequenced commands to the owning `InstrumentProcessor` or `AdminCommandProcessor`.
 ///
-/// Strips the sequence header from a sequenced command frame and routes the payload
-/// to the appropriate handler based on frame type and commandType field.
+/// Used by recovery replay. Matching commands go through [MatchingInstruments#dispatch] — the same
+/// routing the live `MatchingShard` loop applies (T-0202): fan-out commands (CANCEL_ALL,
+/// CANCEL_ALL_DAY, KILL_SWITCH_*, RESET, and STATE_TRANSITION for instrument −1) reach every
+/// instrument's processor, every other command reaches the processor of its `instrumentId`.
+/// Admin commands go to the `AdminCommandProcessor`.
 ///
-/// Dispatch rules (in order):
-///
-///   - AdminCommand frames (templateId=7) -> `AdminCommandProcessor` (singleton)
-///   - CANCEL_ALL (4), KILL_SWITCH_* (6,7,8) -> fan out to all `InstrumentProcessor`s
-///   - StateTransition (5) -> specific processor or all when instrumentId == -1
-///   - Otherwise -> `processors[instrumentId % poolSize]`
-///
-///
-///
-/// Thread safety: NOT thread-safe. Called from one matching thread per shard.
+/// Thread safety: NOT thread-safe. Called from one thread at a time (recovery, then matching).
 public final class InstrumentRouter {
 
-    private final InstrumentProcessor[] processors;
+    private final MatchingInstruments instruments;
     private final AdminCommandProcessor adminCommandProcessor;
-    private final int poolSize;
 
-    /// Creates a router for dispatching commands to processors.
+    /// Creates a router.
     ///
-    /// @param processorsArg the instrument processors (indexed by shard)
+    /// @param instrumentsArg the per-instrument processors
     /// @param adminCommandProcessorArg the admin command handler
-    public InstrumentRouter(final InstrumentProcessor[] processorsArg,
+    public InstrumentRouter(final MatchingInstruments instrumentsArg,
                             final AdminCommandProcessor adminCommandProcessorArg) {
-        this.processors = processorsArg;
+        this.instruments = instrumentsArg;
         this.adminCommandProcessor = adminCommandProcessorArg;
-        this.poolSize = processorsArg.length;
     }
 
     /// Routes a sequenced matching command.
@@ -42,47 +32,7 @@ public final class InstrumentRouter {
     /// @param seqNo the assigned sequence number
     /// @param command the decoded command
     public void route(final long seqNo, final MatchingCommand command) {
-        int commandType = command.commandType();
-
-        // Fan-out commands
-        if (commandType == CommandType.CANCEL_ALL.wireValue()
-                || commandType == CommandType.CANCEL_ALL_DAY.wireValue()
-                || commandType == CommandType.KILL_SWITCH_SESSION.wireValue()
-                || commandType == CommandType.KILL_SWITCH_FIRM.wireValue()
-                || commandType == CommandType.KILL_SWITCH_ACCOUNT.wireValue()
-                || commandType == CommandType.RESET.wireValue()) {
-            for (InstrumentProcessor processor : processors) {
-                if (processor != null) {
-                    processor.processCommand(seqNo, command);
-                }
-            }
-            return;
-        }
-
-        // StateTransition — specific or all
-        if (commandType == CommandType.STATE_TRANSITION.wireValue()) {
-            int instrumentId = command.instrumentId();
-            if (instrumentId == -1) {
-                for (InstrumentProcessor processor : processors) {
-                    if (processor != null) {
-                        processor.processCommand(seqNo, command);
-                    }
-                }
-            } else {
-                int idx = instrumentId % poolSize;
-                if (processors[idx] != null) {
-                    processors[idx].processCommand(seqNo, command);
-                }
-            }
-            return;
-        }
-
-        // Normal per-instrument routing
-        int instrumentId = command.instrumentId();
-        int idx = Math.abs(instrumentId % poolSize);
-        if (processors[idx] != null) {
-            processors[idx].processCommand(seqNo, command);
-        }
+        instruments.dispatch(seqNo, command);
     }
 
     /// Routes a sequenced admin command.
@@ -93,6 +43,14 @@ public final class InstrumentRouter {
         adminCommandProcessor.onCommand(seqNo, command);
     }
 
+    /// T-0210: restores a venue snapshot into the (fresh) processors and the fill index.
+    ///
+    /// @param snapshot the snapshot bytes
+    /// @return the snapshot's sequence number
+    public long restoreSnapshot(final byte[] snapshot) {
+        return VenueSnapshots.restore(snapshot, instruments, adminCommandProcessor);
+    }
+
     /// Enables or disables recovery mode on all processors.
     /// Called by `MatchingRecoveryCoordinator` around log replay so that
     /// event-log writes (which must run on the matching thread) are skipped
@@ -100,10 +58,6 @@ public final class InstrumentRouter {
     ///
     /// @param enabled `true` before replay; `false` after replay completes
     public void setRecoveryMode(final boolean enabled) {
-        for (InstrumentProcessor processor : processors) {
-            if (processor != null) {
-                processor.setRecoveryMode(enabled);
-            }
-        }
+        instruments.setRecoveryMode(enabled);
     }
 }

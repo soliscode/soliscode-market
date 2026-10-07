@@ -144,6 +144,9 @@ class AeronArchiveLateJoinerSystemTest {
                 ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
                 relayArtioDriver.aeronDirectoryName());
         marketDataClient.start();
+        // T-0208: a 35=V sent before the venue's MD library acquires the session is dropped.
+        com.soliscode.market.test.ArtioVenueSessions.awaitMdAcquired(relayContext, "CMARKET", "ARTIOCMDCLIENT1",
+                java.time.Duration.ofSeconds(10));
     }
 
     @AfterAll

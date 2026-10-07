@@ -2,11 +2,16 @@ package com.soliscode.market.app.config;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 
+
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -14,9 +19,11 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.EnableMBeanExport;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 import org.springframework.jmx.support.RegistrationPolicy;
 
 import com.soliscode.market.admin.AdminApiKeyFilter;
+import com.soliscode.market.admin.AdminAuditSink;
 import com.soliscode.market.admin.AdminCommandLogger;
 import com.soliscode.market.admin.AdminCommandRateLimiter;
 import com.soliscode.market.admin.AdminCommandRouter;
@@ -29,22 +36,30 @@ import com.soliscode.market.admin.AdminStartupChecker;
 import com.soliscode.market.admin.SimpleAdminResponse;
 import com.soliscode.market.admin.auth.AdminCredentialsStore;
 import com.soliscode.market.admin.config.AdminConfigRestController;
+import com.soliscode.market.admin.instrument.AdminInstrumentGroupRestController;
 import com.soliscode.market.admin.instrument.AdminInstrumentRestController;
 import com.soliscode.market.admin.jmx.InstrumentMBean;
 import com.soliscode.market.admin.jmx.MembershipMBean;
 import com.soliscode.market.admin.jmx.SystemConfigMBean;
 import com.soliscode.market.admin.membership.AdminMembershipRestController;
 import com.soliscode.market.admin.response.AdminResponseConverter;
+import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.InstrumentService;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.Transport;
 import com.soliscode.market.matching.AdminCommandProcessor;
 import com.soliscode.market.session.AdminCommandHandler;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.SessionAdminCommandHandler;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.SessionTradingStateCache;
+import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminTransport;
 import com.soliscode.market.transport.admin.InProcessAdminTransport;
 
@@ -119,11 +134,11 @@ public class AdminConfiguration {
     @Bean
     public AdminInstrumentResolver adminInstrumentResolver(
             final InstrumentService instrumentService) {
-        List<AdminInstrumentResolver.InstrumentEntry> entries = instrumentService.allInstruments()
+        // Live: the instrument boot seed is not ordered before this bean (T-0190).
+        return new AdminInstrumentResolver(() -> instrumentService.allInstruments()
                 .stream()
                 .map(i -> new AdminInstrumentResolver.InstrumentEntry(i.symbol(), i.id()))
-                .collect(Collectors.toList());
-        return new AdminInstrumentResolver(entries);
+                .collect(Collectors.toList()));
     }
 
     /// Session-layer admin command handler -- handles BLOCK_TARGET, kill-switch, etc.
@@ -152,83 +167,60 @@ public class AdminConfiguration {
         return new InProcessAdminTransport("session", sessionLayerAdminCommandHandler);
     }
 
-    /// Topology A: sequencer admin transport — forwards instrument state-transition
-    /// commands (HALT, RESUME, SUSPEND, etc.) to the matching-layer
-    /// [com.soliscode.market.matching.AdminCommandProcessor] and mirrors
-    /// the state change to the session-layer
-    /// [com.soliscode.market.session.SessionTradingStateCache].
-    ///
-    /// In Topology B/C this would be a SocketAdminTransport that writes to the
-    /// sequencer command log. In Topology A the sequencer is embedded and the
-    /// command is applied directly.
-    ///
-    /// Phase C.1 of `docs/implementation-gap-plan.md` replaced the
-    /// previous no-op lambda that discarded every command.
+    /// Sequencer admin transport: turns the admin commands that change matching state (instrument
+    /// transitions, kill switches, unblocks) into sequenced matching commands (T-0190, see
+    /// [SequencerAdminCommandHandler]); other sequencer commands (bust / correct / config) go to
+    /// the matching-layer [com.soliscode.market.matching.AdminCommandProcessor].
     ///
     /// @param adminCommandProcessor matching-layer admin command processor
     /// @param sessionTradingStateCache session trading state cache
     /// @param instrumentsProps instrument catalog properties
+    /// @param matchingTransport the session-side matching transport
     /// @return sequencer admin transport
     @Bean
     public static AdminTransport sequencerAdminTransport(
             final AdminCommandProcessor adminCommandProcessor,
             final SessionTradingStateCache sessionTradingStateCache,
-            final InstrumentsProperties instrumentsProps) {
-        return new InProcessAdminTransport("sequencer", command -> {
-            // Dispatch to the matching-layer admin processor.
-            adminCommandProcessor.onCommand(0L, command);
-
-            /// Mirror the state change to the session-layer cache so
-            /// PreTradeValidator sees it on the next order.
-            int instrumentId = command.instrumentId();
-            TradingState targetState =
-                    resolveAdminTargetState(command.commandType());
-            if (targetState != null) {
-                if (instrumentId == -1) {
-                    if (instrumentsProps.instruments() != null) {
-                        instrumentsProps.instruments().forEach(cfg ->
-                                sessionTradingStateCache.setState(cfg.id(), targetState));
-                    }
-                } else {
-                    sessionTradingStateCache.setState(instrumentId, targetState);
-                }
-            }
-
-            return SimpleAdminResponse.ok(
-                    command.correlationId(), 0L);
-        });
+            final InstrumentsProperties instrumentsProps,
+            final Transport<MatchingCommand, MatchingEvent> matchingTransport) {
+        List<Integer> instrumentIds = instrumentsProps.instruments() == null
+                ? List.of()
+                : instrumentsProps.instruments().stream().map(InstrumentsProperties.InstrumentConfig::id).toList();
+        return new InProcessAdminTransport("sequencer", new SequencerAdminCommandHandler(
+                adminCommandProcessor, sessionTradingStateCache, instrumentIds, matchingTransport));
     }
 
-    /// Topology A: matching admin transport — handles read-only matching queries
-    /// (commandTypes 20–22: QUERY_INSTRUMENT_STATE, QUERY_INSTRUMENT_BOOK,
-    /// QUERY_ALL_INSTRUMENTS). State-mutation commands (HALT, RESUME, etc.)
-    /// route through the sequencer transport above, not this one.
+    /// Matching admin transport — read-only queries (commandTypes 20–22). State mutations go
+    /// through the sequencer transport above.
     ///
-    /// Still a no-op for queries -- returning empty STATUS_OK payloads.
-    /// Wiring real query responses is deferred until the matching-layer admin
-    /// query handler is implemented.
+    /// T-0190: `QUERY_INSTRUMENT_STATE` answers from the session-layer trading-state cache, which
+    /// follows the matching layer's `PHASE_CHANGE` events (and is updated synchronously by admin
+    /// transitions): `{"instrumentId":..,"tradingState":..,"subPhase":..,"halted":..,
+    /// "suspended":..,"auction":..}`. The book and all-instruments queries still return an empty
+    /// OK payload.
     ///
+    /// @param sessionTradingStateCache session trading state cache
     /// @return matching admin transport
     @Bean
-    public AdminTransport matchingAdminTransport() {
+    public AdminTransport matchingAdminTransport(final SessionTradingStateCache sessionTradingStateCache) {
         return new InProcessAdminTransport("matching", command -> {
-            return SimpleAdminResponse.ok(
-                    command.correlationId(), 0L);
+            if (command.commandType() == AdminCommandType.QUERY_INSTRUMENT_STATE.wireValue()) {
+                int instrumentId = command.instrumentId();
+                TradingState state = sessionTradingStateCache.getState(instrumentId);
+                AuctionSubPhase subPhase = sessionTradingStateCache.getSubPhase(instrumentId);
+                boolean auction = state == TradingState.OPENING_AUCTION
+                        || state == TradingState.INTRADAY_AUCTION
+                        || state == TradingState.CLOSING_AUCTION;
+                return new SimpleAdminResponse(0, command.correlationId(), 0L,
+                        "{\"instrumentId\":" + instrumentId
+                        + ",\"tradingState\":\"" + state + "\""
+                        + ",\"subPhase\":\"" + subPhase + "\""
+                        + ",\"halted\":" + (state == TradingState.HALTED)
+                        + ",\"suspended\":" + (state == TradingState.SUSPENDED)
+                        + ",\"auction\":" + auction + "}");
+            }
+            return SimpleAdminResponse.ok(command.correlationId(), 0L);
         });
-    }
-
-    private static @Nullable TradingState resolveAdminTargetState(final int wireValue) {
-        // Mirror of AdminCommandProcessor.resolveTargetState — maps wire values
-        // to TradingState for the six instrument state-mutation command types.
-        return switch (wireValue) {
-            case 1  -> TradingState.HALTED;          // HALT_INSTRUMENT
-            case 2  -> TradingState.CONTINUOUS;      // RESUME_INSTRUMENT
-            case 3  -> TradingState.OPENING_AUCTION; // RESUME_INSTRUMENT_AUCTION
-            case 4  -> TradingState.SUSPENDED;       // SUSPEND_INSTRUMENT
-            case 5  -> TradingState.CONTINUOUS;      // UNSUSPEND_INSTRUMENT
-            case 6  -> TradingState.INTRADAY_AUCTION; // TRIGGER_INTRADAY_AUCTION
-            default -> null; // kill-switch, bust/correction, query — no state change
-        };
     }
 
     /// Topology A: market-data admin transport -- no-op.
@@ -276,6 +268,9 @@ public class AdminConfiguration {
     /// @param adminCommandLogger command logger
     /// @param adminHealthAggregator health aggregator
     /// @param adminCorrelationIdGenerator correlation ID generator
+    /// @param broadcastChannel the admin broadcast, when this process has one
+    /// @param broadcastMode `market.admin.broadcast.mode` (PRIMARY writes the broadcast)
+    /// @param environment the active profiles (`admin-active` writes the role-driven broadcast)
     /// @return command router
     @Bean
     public AdminCommandRouter adminCommandRouter(
@@ -285,7 +280,10 @@ public class AdminConfiguration {
             final @Qualifier("marketDataAdminTransport") AdminTransport marketDataAdminTransport,
             final AdminCommandLogger adminCommandLogger,
             final AdminHealthAggregator adminHealthAggregator,
-            final AdminCorrelationIdGenerator adminCorrelationIdGenerator) {
+            final AdminCorrelationIdGenerator adminCorrelationIdGenerator,
+            final ObjectProvider<AdminBroadcastChannel> broadcastChannel,
+            final @Value("${market.admin.broadcast.mode:}") String broadcastMode,
+            final Environment environment) {
         return new AdminCommandRouter(
                 sequencerAdminTransport,
                 sessionAdminTransport,
@@ -293,7 +291,19 @@ public class AdminConfiguration {
                 marketDataAdminTransport,
                 adminCommandLogger,
                 adminHealthAggregator,
-                adminCorrelationIdGenerator);
+                adminCorrelationIdGenerator,
+                adminAuditSink(broadcastChannel.getIfAvailable(), broadcastMode, environment));
+    }
+
+    /// T-0192: the router records every admin mutation on the admin broadcast (`ADMIN_AUDIT`) when
+    /// this process writes it — `broadcast.mode=PRIMARY`, or the role-driven `admin-active` — and
+    /// records nothing otherwise (no broadcast, or a tailing reader such as `admin-standby`).
+    static AdminAuditSink adminAuditSink(final @Nullable AdminBroadcastChannel channel, final String broadcastMode,
+            final Environment environment) {
+        boolean writer = "PRIMARY".equals(broadcastMode)
+                || Arrays.asList(environment.getActiveProfiles()).contains("admin-active");
+        return channel != null && writer ? new BroadcastAdminAuditSink(channel, Clock.systemUTC())
+                : AdminAuditSink.NONE;
     }
 
     /// Creates the REST controller for admin endpoints.
@@ -302,18 +312,22 @@ public class AdminConfiguration {
     /// @param adminInstrumentResolver instrument resolver
     /// @param adminResponseConverter response converter
     /// @param adminCorrelationIdGenerator correlation ID generator
+    /// @param sessionRegistry the session registry the session-layer admin handler acts on; resolves
+    ///        a participant CompID in the path to its live session id (T-0193)
     /// @return REST controller
     @Bean
     public AdminRestController adminRestController(
             final AdminCommandRouter adminCommandRouter,
             final AdminInstrumentResolver adminInstrumentResolver,
             final AdminResponseConverter adminResponseConverter,
-            final AdminCorrelationIdGenerator adminCorrelationIdGenerator) {
+            final AdminCorrelationIdGenerator adminCorrelationIdGenerator,
+            final SessionRegistry sessionRegistry) {
         return new AdminRestController(
                 adminCommandRouter,
                 adminInstrumentResolver,
                 adminResponseConverter,
-                adminCorrelationIdGenerator);
+                adminCorrelationIdGenerator,
+                sessionRegistry::sessionIdForCompId);
     }
 
     /// Typed-key admin REST controller (Feature 031 Phase 2). Wires
@@ -356,6 +370,18 @@ public class AdminConfiguration {
     public AdminInstrumentRestController adminInstrumentRestController(
             final InstrumentService instrumentService) {
         return new AdminInstrumentRestController(instrumentService);
+    }
+
+    /// Read-only admin REST controller for instrument groups (T-0189): `GET /admin/instrument-groups`
+    /// and `GET /admin/instrument-groups/{groupId}`, used by the market event feed's cold-start
+    /// snapshot (ADR-037 §4).
+    ///
+    /// @param instrumentGroupService the instrument-group service
+    /// @return Spring-registered REST controller
+    @Bean
+    public AdminInstrumentGroupRestController adminInstrumentGroupRestController(
+            final InstrumentGroupService instrumentGroupService) {
+        return new AdminInstrumentGroupRestController(instrumentGroupService);
     }
 
     /// Creates the startup checker that verifies admin transport connectivity.

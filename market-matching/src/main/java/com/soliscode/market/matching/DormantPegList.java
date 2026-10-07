@@ -1,5 +1,7 @@
 package com.soliscode.market.matching;
 
+import java.util.Arrays;
+
 import org.agrona.collections.Long2ObjectHashMap;
 import org.jspecify.annotations.Nullable;
 
@@ -61,6 +63,10 @@ public final class DormantPegList {
         }
         int subIdx = resolveSubIndex(pegType, side);
         int slot = sizes[subIdx];
+        if (slot == dormantIds[subIdx].length) {
+            // T-0202: pre-sized per instrument; grow rather than fail (allocates — rare).
+            dormantIds[subIdx] = Arrays.copyOf(dormantIds[subIdx], Math.max(16, dormantIds[subIdx].length * 2));
+        }
         dormantIds[subIdx][slot] = orderId;
         sizes[subIdx] = slot + 1;
 
@@ -99,6 +105,39 @@ public final class DormantPegList {
         }
         sizes[subIdx] = lastSlot;
         return entry;
+    }
+
+    /// T-0210: writes the dormant peg orders to a venue snapshot, each sub-array in slot order.
+    ///
+    /// @param out the snapshot
+    void writeSnapshot(final SnapshotBuffer out) {
+        for (int sub = 0; sub < SUB_ARRAY_COUNT; sub++) {
+            out.putInt(sizes[sub]);
+            for (int slot = 0; slot < sizes[sub]; slot++) {
+                DormantEntry entry = index.get(dormantIds[sub][slot]);
+                out.putLong(entry.orderId()).putInt(entry.pegType()).putInt(entry.side())
+                        .putInt(entry.dormancyReason());
+            }
+        }
+    }
+
+    /// T-0210: restores the section written by [#writeSnapshot] into this (empty) list; appending
+    /// in slot order reproduces every slot.
+    ///
+    /// @param in the snapshot
+    void restoreSnapshot(final SnapshotBuffer in) {
+        for (int sub = 0; sub < SUB_ARRAY_COUNT; sub++) {
+            int size = in.getInt();
+            for (int slot = 0; slot < size; slot++) {
+                long orderId = in.getLong();
+                byte pegType = (byte) in.getInt();
+                byte side = (byte) in.getInt();
+                byte reason = (byte) in.getInt();
+                if (!addDormant(orderId, pegType, side, reason)) {
+                    throw new IllegalStateException("Dormant-entry pool exhausted restoring a snapshot");
+                }
+            }
+        }
     }
 
     /// Releases a previously removed entry back to the pool.

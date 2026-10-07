@@ -1,8 +1,15 @@
 package com.soliscode.market.session;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+
 import org.agrona.DirectBuffer;
 
 import uk.co.real_logic.artio.builder.Encoder;
+import uk.co.real_logic.artio.library.FixLibrary;
+import uk.co.real_logic.artio.protocol.GatewayPublication;
 import uk.co.real_logic.artio.session.Session;
 
 /// T-0152 — the single legal gateway for outbound `Session.trySend`.
@@ -23,12 +30,25 @@ import uk.co.real_logic.artio.session.Session;
 ///
 /// ## The model
 ///
-/// All production sends go through this class, which serializes per
-/// session on the `Session` object's monitor — the same monitor the
-/// T-0135 fix used, so behaviour is preserved while the invariant moves
-/// from convention (remember to synchronize) to construction (no other
-/// `trySend` call sites exist; `SessionOutboundWriterGuardTest` fails the
-/// build if one appears).
+/// All production sends go through this class, which serializes them on a
+/// fair lock per **outbound publication**. T-0204: Artio's
+/// `LibraryPoller` owns ONE `GatewayPublication` — one `FixMessageEncoder` over
+/// one single-thread-only `ExclusivePublication` — shared by EVERY session of
+/// the library. T-0152 locked per `Session`, which left two races: sends to
+/// *different* sessions of one library from different threads, and Artio's own
+/// sends (heartbeats, test requests, logon/logout, resends) made inside
+/// `library.poll()` on the poller thread. Both corrupt the shared encoder
+/// (`IndexOutOfBoundsException` in `FixMessageEncoder.putBody`) and wedge the
+/// session. So the lock is the publication, and every library poll loop runs
+/// `library.poll()` through [#poll], under the same lock. The poll invokes our
+/// inbound handlers, which may send inline replies: the lock is reentrant.
+///
+/// The publication is private Artio state, reached through `VarHandle`s
+/// (`Session.outboundPublication`, `FixLibrary.poller`,
+/// `LibraryPoller.outboundPublication`); `SessionOutboundWriterTest` fails the
+/// build if an Artio upgrade moves them. No other `trySend` or `library.poll()`
+/// call sites exist; `SessionOutboundWriterGuardTest` fails the build if one
+/// appears.
 ///
 /// **Why a lock and not a single writer thread:** Artio assigns FIX
 /// sequence numbers inside the `Session` during `trySend(Encoder)`; the
@@ -36,16 +56,16 @@ import uk.co.real_logic.artio.session.Session;
 /// caller to manage sequence numbers, so handing pre-encoded bytes to a
 /// dedicated writer thread would mean reimplementing session sequencing
 /// (and encoders themselves are single-threaded and cannot cross
-/// threads). Encode-at-call-site + monitor-serialized send is the
+/// threads). Encode-at-call-site + lock-serialized send is the
 /// Artio-idiomatic equivalent: per-session sends are atomic and FIFO in
-/// monitor-acquisition order.
+/// lock-acquisition (FIFO) order.
 ///
 /// ## Ordering guarantees (documented per T-0152 acceptance)
 ///
 ///   - **Per session**: sends are serialized; messages from one producer
 ///     thread keep that producer's order. Cross-producer order (e.g. an
 ///     inline reject from the library poller vs an ER from the outbound
-///     poller) is monitor-acquisition order — there is no cross-thread
+///     poller) is lock-acquisition (FIFO) order — there is no cross-thread
 ///     ordering contract between independent message streams, matching
 ///     FIX semantics (rejects and ERs for *different* requests are
 ///     unordered relative to each other).
@@ -55,18 +75,93 @@ import uk.co.real_logic.artio.session.Session;
 ///     fire-and-forget streams).
 public final class SessionOutboundWriter {
 
+    private static final VarHandle SESSION_PUBLICATION;
+    private static final VarHandle LIBRARY_POLLER;
+    private static final VarHandle POLLER_PUBLICATION;
+
+    /// One FAIR lock per outbound publication. A plain monitor starved senders:
+    /// a busy-spinning poller releases and re-acquires it back-to-back, so a
+    /// waiting ER sender could lose the race repeatedly (measured: cancel-replace
+    /// p99 7.5 ms -> 17-330 ms). The fair lock hands off FIFO, so a sender waits
+    /// for at most the poll in progress. Keyed by identity; lookups of an
+    /// existing entry do not allocate.
+    private static final ConcurrentHashMap<Object, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
+
+    static {
+        try {
+            MethodHandles.Lookup self = MethodHandles.lookup();
+            SESSION_PUBLICATION = MethodHandles.privateLookupIn(Session.class, self)
+                    .findVarHandle(Session.class, "outboundPublication", GatewayPublication.class);
+            Class<?> pollerClass = Class.forName("uk.co.real_logic.artio.library.LibraryPoller");
+            LIBRARY_POLLER = MethodHandles.privateLookupIn(FixLibrary.class, self)
+                    .findVarHandle(FixLibrary.class, "poller", pollerClass);
+            POLLER_PUBLICATION = MethodHandles.privateLookupIn(pollerClass, self)
+                    .findVarHandle(pollerClass, "outboundPublication", GatewayPublication.class);
+        } catch (ReflectiveOperationException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
     private SessionOutboundWriter() {
         // static utility
     }
 
-    /// Serialized `Session.trySend(Encoder)`.
+    /// Returns the object identifying `session`'s outbound
+    /// publication — shared by all sessions of its library.
+    ///
+    /// @param session the Artio session
+    /// @return the publication (the key of its send lock)
+    public static Object publicationLock(final Session session) {
+        Object publication = SESSION_PUBLICATION.get(session);
+        return publication != null ? publication : session;
+    }
+
+    /// Returns the object identifying `library`'s current
+    /// outbound publication — the same object as [#publicationLock(Session)]
+    /// for the library's sessions.
+    ///
+    /// @param library the Artio library
+    /// @return the publication (the key of its send lock)
+    public static Object publicationLock(final FixLibrary library) {
+        Object poller = LIBRARY_POLLER.get(library);
+        Object publication = poller != null ? POLLER_PUBLICATION.get(poller) : null;
+        return publication != null ? publication : library;
+    }
+
+    /// Serialized `FixLibrary.poll`: Artio's own outbound sends inside the poll
+    /// (heartbeats, test requests, logon/logout, resends) take the same lock as
+    /// every [#send]. The only legal way to poll a library.
+    ///
+    /// @param library the Artio library
+    /// @param fragmentLimit the poll fragment limit
+    /// @return the work count from `FixLibrary.poll`
+    public static int poll(final FixLibrary library, final int fragmentLimit) {
+        ReentrantLock lock = lockFor(publicationLock(library));
+        lock.lock();
+        try {
+            return library.poll(fragmentLimit);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private static ReentrantLock lockFor(final Object publication) {
+        ReentrantLock lock = LOCKS.get(publication);
+        return lock != null ? lock : LOCKS.computeIfAbsent(publication, key -> new ReentrantLock(true));
+    }
+
+    /// Serialized `Session.trySend(Encoder)` (on the library's publication).
     ///
     /// @param session the Artio session
     /// @param encoder the populated encoder (owned by the calling thread)
     /// @return the Aeron position; negative on backpressure/failure
     public static long send(final Session session, final Encoder encoder) {
-        synchronized (session) {
+        ReentrantLock lock = lockFor(publicationLock(session));
+        lock.lock();
+        try {
             return session.trySend(encoder);
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -82,8 +177,12 @@ public final class SessionOutboundWriter {
     /// @return the Aeron position; negative on backpressure/failure
     public static long send(final Session session, final DirectBuffer buffer,
             final int offset, final int length, final int seqNum, final long messageType) {
-        synchronized (session) {
+        ReentrantLock lock = lockFor(publicationLock(session));
+        lock.lock();
+        try {
             return session.trySend(buffer, offset, length, seqNum, messageType);
+        } finally {
+            lock.unlock();
         }
     }
 }

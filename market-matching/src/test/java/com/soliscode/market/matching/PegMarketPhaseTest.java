@@ -97,8 +97,6 @@ class PegMarketPhaseTest {
                 null,    // LeaseManager null = always held
                 new TestSyntheticMatchingCommand(),
                 null,
-                null,
-                null,
                 null);
 
         // All peg types enabled; HOLD_DORMANT on non-continuous phase

@@ -1,6 +1,8 @@
 package com.soliscode.market.orchestrator.agent;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
@@ -28,6 +30,10 @@ import org.slf4j.LoggerFactory;
 ///     prior explicit-stop, increment the circuit breaker; auto-restart
 ///     if the breaker is still closed; emit `CIRCUIT_OPEN` if the
 ///     breaker opens as a result.
+///   - **Output** (T-0197): a child's stdout and stderr go to
+///     `<logDir>/<role>.log` (appended) when a log directory is set, and
+///     to the agent's own stdout otherwise. They are never left on an
+///     unread pipe, which would block the child once the pipe filled.
 ///   - **Re-attach** (Rule AGT-7): on agent self-respawn, the caller
 ///     invokes [#reattach(String, long, List)] to attach to an
 ///     existing PID rather than start a new process.
@@ -44,8 +50,9 @@ public final class ProcessSupervisor {
     private final ConcurrentHashMap<String, CircuitBreaker> breakers = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Boolean> stopRequested = new ConcurrentHashMap<>();
     private final BiConsumer<String, AgentEvent> auditSink;
+    private final @Nullable Path logDir;
 
-    /// Creates a supervisor with a shutdown grace period, breaker factory, and audit sink.
+    /// Creates a supervisor whose children write to the agent's own stdout.
     ///
     /// @param gracefulShutdownTimeoutArg grace period granted on SIGTERM before SIGKILL
     /// @param breakerFactoryArg factory producing a circuit breaker per role
@@ -53,9 +60,23 @@ public final class ProcessSupervisor {
     public ProcessSupervisor(final Duration gracefulShutdownTimeoutArg,
                                final CircuitBreakerFactory breakerFactoryArg,
                                final BiConsumer<String, AgentEvent> auditSinkArg) {
+        this(gracefulShutdownTimeoutArg, breakerFactoryArg, auditSinkArg, null);
+    }
+
+    /// Creates a supervisor with a shutdown grace period, breaker factory, audit sink and log directory.
+    ///
+    /// @param gracefulShutdownTimeoutArg grace period granted on SIGTERM before SIGKILL
+    /// @param breakerFactoryArg factory producing a circuit breaker per role
+    /// @param auditSinkArg sink invoked with `(role, event)` for agent events
+    /// @param logDirArg directory for the per-role `<role>.log` files, or `null` for the agent's stdout
+    public ProcessSupervisor(final Duration gracefulShutdownTimeoutArg,
+                               final CircuitBreakerFactory breakerFactoryArg,
+                               final BiConsumer<String, AgentEvent> auditSinkArg,
+                               final @Nullable Path logDirArg) {
         this.gracefulShutdownTimeout = gracefulShutdownTimeoutArg;
         this.breakerFactory = breakerFactoryArg;
         this.auditSink = auditSinkArg;
+        this.logDir = logDirArg;
     }
 
     /// Starts a process under the given role. If a process for the role
@@ -113,6 +134,12 @@ public final class ProcessSupervisor {
         pb.redirectErrorStream(true);
         Process process;
         try {
+            if (logDir != null) {
+                Files.createDirectories(logDir);
+                pb.redirectOutput(ProcessBuilder.Redirect.appendTo(logDir.resolve(role + ".log").toFile()));
+            } else {
+                pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+            }
             process = pb.start();
         } catch (IOException e) {
             auditSink.accept(role, AgentEvent.START_FAILED);

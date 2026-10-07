@@ -11,8 +11,6 @@ import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.orchestrator.host.HostStateReport;
 
 import io.etcd.jetcd.ByteSequence;
@@ -22,6 +20,8 @@ import io.etcd.jetcd.kv.GetResponse;
 import io.etcd.jetcd.lease.LeaseGrantResponse;
 import io.etcd.jetcd.options.GetOption;
 import io.etcd.jetcd.options.PutOption;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 /// Etcd-backed store for per-host agent reports.
 ///
@@ -79,7 +79,7 @@ public final class EtcdHostStateStore implements com.soliscode.market.orchestrat
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted publishing host report", e);
-        } catch (ExecutionException | TimeoutException | JsonProcessingException e) {
+        } catch (ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed publishing host report", e);
         }
     }
@@ -100,7 +100,7 @@ public final class EtcdHostStateStore implements com.soliscode.market.orchestrat
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading host report", e);
-        } catch (ExecutionException | TimeoutException | java.io.IOException e) {
+        } catch (ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading host report", e);
         }
     }
@@ -122,7 +122,7 @@ public final class EtcdHostStateStore implements com.soliscode.market.orchestrat
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted reading host reports", e);
-        } catch (ExecutionException | TimeoutException | java.io.IOException e) {
+        } catch (ExecutionException | TimeoutException | JacksonException e) {
             throw new RuntimeException("failed reading host reports", e);
         }
     }

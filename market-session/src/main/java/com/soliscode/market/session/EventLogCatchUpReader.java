@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.EventLogTailerSupplier;
+import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.MatchingEvent;
 
 /// On startup (Topology B/C): reads the matching-layer event log from the last watermark position
@@ -84,6 +85,12 @@ public final class EventLogCatchUpReader {
             EventLogTailer tailer = tailerSupplier.openAt(startPosition);
             MatchingEvent event;
             while ((event = tailer.poll()) != null) {
+                // T-0190: skip venue-state events (PHASE_CHANGE, KILL_SWITCH_ACK, PRICE_REFERENCE,
+                // the recovery fence) — their orderId field is an instrument or target id, which
+                // could collide with a real order id.
+                if (!EventType.isExecutionReport(event.eventType())) {
+                    continue;
+                }
                 long orderId = event.orderId();
                 MutableOrderContext ctx = orderContextStore.get(orderId);
                 if (ctx != null) {

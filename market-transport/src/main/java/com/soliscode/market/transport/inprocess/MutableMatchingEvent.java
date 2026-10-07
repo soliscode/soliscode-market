@@ -21,6 +21,7 @@ public class MutableMatchingEvent implements MatchingEvent {
     private long receiptTimestampNs;
     private long executionTimestampNs;
     private String clOrdId = "";
+    private long fillId;
 
     /// Creates a new mutable matching event with all fields zeroed.
     public MutableMatchingEvent() {}
@@ -38,6 +39,7 @@ public class MutableMatchingEvent implements MatchingEvent {
     @Override public long receiptTimestampNs()    { return receiptTimestampNs; }
     @Override public long executionTimestampNs()  { return executionTimestampNs; }
     @Override public String clOrdId()             { return clOrdId; }
+    @Override public long fillId()                { return fillId; }
 
     // --- Fluent mutators ---
 
@@ -85,6 +87,10 @@ public class MutableMatchingEvent implements MatchingEvent {
     /// @param v the client order ID (null treated as empty)
     /// @return this instance for chaining
     public MutableMatchingEvent clOrdId(final String v)            { this.clOrdId = v != null ? v : ""; return this; }
+    /// Sets the fill identity (T-0209; 0 for non-fill events).
+    /// @param v the fill ID
+    /// @return this instance for chaining
+    public MutableMatchingEvent fillId(final long v)               { this.fillId = v;                return this; }
 
     /// Resets all fields to zero / empty for object reuse.
     public void reset() {
@@ -99,6 +105,7 @@ public class MutableMatchingEvent implements MatchingEvent {
         receiptTimestampNs = 0;
         executionTimestampNs = 0;
         clOrdId = "";
+        fillId = 0;
     }
 
     @Override

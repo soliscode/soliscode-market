@@ -101,8 +101,6 @@ class PegOrderBookInvariantTest {
                 null,
                 new StubSyntheticCommand(),
                 null,
-                null,
-                null,
                 null);
 
         PegConfig cfg = new PegConfig(

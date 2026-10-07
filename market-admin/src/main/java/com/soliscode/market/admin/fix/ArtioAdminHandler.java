@@ -35,6 +35,7 @@ import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.features.CatalogValue;
 import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.MarketFeatureSet;
+import com.soliscode.market.session.SessionOutboundWriter;
 
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.ValidationError;
@@ -255,7 +256,8 @@ public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHa
         int commandType = translator.fromSecurityTradingStatus(
                 a.securityTradingStatus, a.subscriptionRequestType);
         long correlationId = correlationIdGenerator.next();
-        SimpleAdminCommand command = new SimpleAdminCommand(commandType, instrumentId, correlationId);
+        SimpleAdminCommand command = new SimpleAdminCommand(commandType, instrumentId, correlationId)
+                .withPrincipal(fixPrincipal(operatorId));
         AdminResponse response = router.route(command, operatorId);
         sendSecurityStatusResponse(session, a.symbol, a.securityTradingStatus, response);
     }
@@ -274,7 +276,9 @@ public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHa
         }
 
         long correlationId = correlationIdGenerator.next();
-        SimpleAdminCommand command = new SimpleAdminCommand(commandType, -1, correlationId);
+        SimpleAdminCommand command = new SimpleAdminCommand(commandType, -1, correlationId)
+                .withPrincipal(fixPrincipal(operatorId))
+                .withReason(a.text); // Text(58)
         AdminResponse response = router.route(command, operatorId);
         sendUserResponse(session, a.userRequestId, a.username,
                 response.status() == 0 ? USER_STATUS_LOGGED_IN : USER_STATUS_OTHER);
@@ -304,8 +308,7 @@ public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHa
             return;
         }
         ConfigKey<?> cfgKey = maybeKey.get();
-        Principal principal = new Principal(operatorId, Set.of("VENUE_OPERATOR"),
-                "fix:" + operatorId);
+        Principal principal = fixPrincipal(operatorId);
         try {
             if (commandType == AdminCommandType.UPDATE_CONFIG_TYPED.wireValue()) {
                 String valueStr = a.password;
@@ -382,7 +385,8 @@ public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHa
             return;
         }
         long correlationId = correlationIdGenerator.next();
-        SimpleAdminCommand command = new SimpleAdminCommand(commandType, -1, correlationId);
+        SimpleAdminCommand command = new SimpleAdminCommand(commandType, -1, correlationId)
+                .withPrincipal(fixPrincipal(operatorId));
         AdminResponse response = router.route(command, operatorId);
         if (response.status() != 0) {
             sendMassActionReport(session, a.clOrdId, (char) a.massActionType, a.massActionScope,
@@ -469,7 +473,7 @@ public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHa
 
     private static void trySend(final Session session, final Encoder enc, final String label) {
         try {
-            long pos = session.trySend(enc);
+            long pos = SessionOutboundWriter.send(session, enc);
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on {} rc={} session={}",
                         label, pos, session.compositeKey());
@@ -649,5 +653,10 @@ public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHa
             }
             return buf.getByte(offset);
         }
+    }
+
+    /// T-0192: the actor of a FIX admin command — the admin session's CompIDs — for the audit record.
+    private static Principal fixPrincipal(final String operatorId) {
+        return new Principal(operatorId, Set.of("VENUE_OPERATOR"), "fix:" + operatorId);
     }
 }

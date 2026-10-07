@@ -13,7 +13,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.api.ChangeSource;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentGroup;
@@ -30,6 +29,8 @@ import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+import tools.jackson.databind.ObjectMapper;
 
 /// Wires Feature 033 instrument-group beans for Topology A.
 ///

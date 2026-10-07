@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import com.soliscode.market.matching.InstrumentProcessor;
+import com.soliscode.market.matching.MatchingInstruments;
 import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.test.TopologyASystemTest;
@@ -52,7 +53,7 @@ class KillSwitchSystemTest extends TopologyASystemTest {
     private KillSwitchRegistry killSwitchRegistry;
 
     @Autowired
-    private List<InstrumentProcessor> instrumentProcessors;
+    private MatchingInstruments matchingInstruments;
 
     @Autowired
     private SessionRegistry sessionRegistry;
@@ -127,7 +128,7 @@ class KillSwitchSystemTest extends TopologyASystemTest {
 
         /// Fire the matching-layer cancel cascade for ARTIOCLIENT1's firm.
         int firmId = firmIdFor("ARTIOCLIENT1");
-        for (InstrumentProcessor proc : instrumentProcessors) {
+        for (InstrumentProcessor proc : instrumentProcessors()) {
             proc.onKillSwitchFirm(firmId);
         }
 
@@ -215,5 +216,10 @@ class KillSwitchSystemTest extends TopologyASystemTest {
 
     private static String uniqueId() {
         return UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    /// T-0202: the matching layer has one processor per instrument, held by `MatchingInstruments`.
+    private List<InstrumentProcessor> instrumentProcessors() {
+        return List.of(matchingInstruments.all());
     }
 }

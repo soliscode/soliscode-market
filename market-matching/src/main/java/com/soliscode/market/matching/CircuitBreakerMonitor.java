@@ -91,6 +91,22 @@ public final class CircuitBreakerMonitor {
         cooldownUntilNanos = 0;
     }
 
+    /// T-0210: writes the breaker's state to a venue snapshot.
+    ///
+    /// @param out the snapshot
+    void writeSnapshot(final SnapshotBuffer out) {
+        out.putBoolean(triggered).putTime(cooldownUntilNanos).putInt(dailyTriggerCount);
+    }
+
+    /// T-0210: restores the section written by [#writeSnapshot].
+    ///
+    /// @param in the snapshot
+    void restoreSnapshot(final SnapshotBuffer in) {
+        triggered = in.getBoolean();
+        cooldownUntilNanos = in.getLong();
+        dailyTriggerCount = in.getInt();
+    }
+
     /// Resets the daily trigger count; called at day start.
     public void resetDailyCount() {
         dailyTriggerCount = 0;

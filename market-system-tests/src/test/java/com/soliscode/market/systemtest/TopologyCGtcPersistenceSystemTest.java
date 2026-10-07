@@ -15,6 +15,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.test.ArtioVenueSessions;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
@@ -71,7 +72,7 @@ class TopologyCGtcPersistenceSystemTest {
         ArtioFixTestClient client1 = null;
         try {
             ctx1.getBean(MarketStateManager.class).open();
-            client1 = startClient(oePort1, ctx1.getBean(MediaDriver.class));
+            client1 = startClient(ctx1, oePort1, ctx1.getBean(MediaDriver.class));
 
             // GTC limit buy at 1 — rests (no counter-party).
             client1.send(ArtioNewOrderSingleBuilder.create()
@@ -102,7 +103,7 @@ class TopologyCGtcPersistenceSystemTest {
         ArtioFixTestClient client2 = null;
         try {
             ctx2.getBean(MarketStateManager.class).open();
-            client2 = startClient(oePort2, ctx2.getBean(MediaDriver.class));
+            client2 = startClient(ctx2, oePort2, ctx2.getBean(MediaDriver.class));
 
             String cancelClOrdId = UUID.randomUUID().toString().substring(0, 8);
             client2.send(ArtioOrderCancelRequestBuilder.create()
@@ -145,7 +146,7 @@ class TopologyCGtcPersistenceSystemTest {
         ArtioFixTestClient client1 = null;
         try {
             ctx1.getBean(MarketStateManager.class).open();
-            client1 = startClient(oePort1, ctx1.getBean(MediaDriver.class));
+            client1 = startClient(ctx1, oePort1, ctx1.getBean(MediaDriver.class));
             client1.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(gtcClOrdId).symbol("AAPL").side('1')
                     .orderType('2').quantity("10").price("1")
@@ -178,8 +179,9 @@ class TopologyCGtcPersistenceSystemTest {
                     driver.aeronDirectoryName());
             decoy.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
             decoy.start();
+            ArtioVenueSessions.awaitAcquired(ctx2, ACCEPTOR_COMP_ID, "ARTIORCCLIENT2", Duration.ofSeconds(10));
 
-            owner = startClient(oePort2, driver);
+            owner = startClient(ctx2, oePort2, driver);
             String cancelClOrdId = UUID.randomUUID().toString().substring(0, 8);
             owner.send(ArtioOrderCancelRequestBuilder.create()
                     .origClOrdId(gtcClOrdId).clOrdId(cancelClOrdId)
@@ -223,7 +225,7 @@ class TopologyCGtcPersistenceSystemTest {
         ArtioFixTestClient client1 = null;
         try {
             ctx1.getBean(MarketStateManager.class).open();
-            client1 = startClient(oePort1, ctx1.getBean(MediaDriver.class));
+            client1 = startClient(ctx1, oePort1, ctx1.getBean(MediaDriver.class));
 
             client1.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(gtcClOrdId).symbol("AAPL").side('1')
@@ -248,7 +250,7 @@ class TopologyCGtcPersistenceSystemTest {
         ArtioFixTestClient client2 = null;
         try {
             ctx2.getBean(MarketStateManager.class).open();
-            client2 = startClient(oePort2, ctx2.getBean(MediaDriver.class));
+            client2 = startClient(ctx2, oePort2, ctx2.getBean(MediaDriver.class));
 
             // Crossing sell at price 1 — should hit the recovered GTC
             // and produce a fill on the sell side.
@@ -289,13 +291,16 @@ class TopologyCGtcPersistenceSystemTest {
                         "--market.persistence.enabled=true");
     }
 
-    private static ArtioFixTestClient startClient(final int port, final MediaDriver mediaDriver) {
+    private static ArtioFixTestClient startClient(final ConfigurableApplicationContext venue,
+                                                  final int port, final MediaDriver mediaDriver) {
         ArtioFixTestClient client = new ArtioFixTestClient(
                 "localhost", port, CLIENT_COMP_ID, ACCEPTOR_COMP_ID,
                 ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
                 mediaDriver.aeronDirectoryName());
         client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
         client.start();
+        // T-0199: the first business message must not race the venue's session acquisition.
+        ArtioVenueSessions.awaitAcquired(venue, ACCEPTOR_COMP_ID, CLIENT_COMP_ID, Duration.ofSeconds(10));
         return client;
     }
 

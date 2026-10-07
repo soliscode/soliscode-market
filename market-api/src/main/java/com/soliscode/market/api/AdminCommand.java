@@ -1,5 +1,7 @@
 package com.soliscode.market.api;
 
+import org.jspecify.annotations.Nullable;
+
 /// An admin command sent from the admin layer to a target market process.
 ///
 /// State-changing commands (types 1–9) are routed through the sequencer for
@@ -66,6 +68,22 @@ public interface AdminCommand {
     ///
     /// @return the configuration key, or empty string
     default String configKey() {
+        return "";
+    }
+
+    /// T-0192: the authenticated actor who issued the command (REST `X-Admin-Key` principal, FIX
+    /// admin CompID, …), recorded on the `ADMIN_AUDIT` broadcast frame. `null` when unknown.
+    ///
+    /// @return the principal, or `null`
+    default @Nullable Principal principal() {
+        return null;
+    }
+
+    /// T-0192: the operator's reason for the command, recorded on the `ADMIN_AUDIT` broadcast frame;
+    /// empty when none was given.
+    ///
+    /// @return the reason, never `null`
+    default String reason() {
         return "";
     }
 }

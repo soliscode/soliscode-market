@@ -60,6 +60,17 @@ market:
       aeron:
         channel: aeron:ipc
         stream-id: 1001
+  # T-0199: the harness runs this primary and the relay in one JVM on one
+  # shared MediaDriver, and both launch an MD Artio engine. Engines on the
+  # same library streams hear every library, so on the Artio defaults (1/2)
+  # both engines executed the pooled MD test client's `initiate` — two logons
+  # for one CompID, the duplicate REMOTE_DISCONNECTed the client's session and
+  # every later MD test in that fork got no snapshot. The relay keeps 1/2
+  # (test clients use the defaults); the primary's MD engine moves to 17/18.
+  artio:
+    market-data:
+      inbound-library-stream: 17
+      outbound-library-stream: 18
   order-entry:
     port: 0
   lease:
@@ -488,8 +499,8 @@ market:
 spring:
   autoconfigure:
     exclude:
-      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
-      - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration
   main:
     allow-bean-definition-overriding: false
   config:

@@ -11,10 +11,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import com.fasterxml.jackson.module.paramnames.ParameterNamesModule;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.NewInstrumentRequest;
@@ -23,6 +19,10 @@ import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -44,14 +44,13 @@ class CommandLogInstrumentServiceTest {
     }
 
     private static ObjectMapper mapper() {
-        // Mirror Spring Boot's auto-configured mapper: parameter-names module
-        // for record deserialization and unknown-property tolerance (the
+        // Mirror Spring Boot's auto-configured mapper: record deserialization
+        // (parameter names are built into Jackson 3) and unknown-property tolerance (the
         // serialized `InstrumentConfigOverrides` carries a derived `empty`
         // getter with no matching constructor field).
-        return new ObjectMapper()
-                .registerModule(new JavaTimeModule())
-                .registerModule(new ParameterNamesModule())
-                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        return JsonMapper.builder()
+                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .build();
     }
 
     private static int drainInto(final AdminBroadcastChannel reader,

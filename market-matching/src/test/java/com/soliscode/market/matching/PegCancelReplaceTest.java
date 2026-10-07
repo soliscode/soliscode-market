@@ -91,8 +91,6 @@ class PegCancelReplaceTest {
                 null,
                 new TestSyntheticMatchingCommand(),
                 null,
-                null,
-                null,
                 null);
 
         PegConfig cfg = new PegConfig(

@@ -231,4 +231,13 @@ class TextCodecMatchingEventTest {
         assertThat(decoded.orderId()).isEqualTo(0L);
         assertThat(decoded.fillPrice()).isEqualTo(0L);
     }
+
+    @Test
+    void fillId_roundTrips() {
+        int length = codec.encodeEvent(new MutableMatchingEvent().eventType(1).orderId(5L).fillId(3L << 20 | 2L),
+                buffer, 0);
+        buffer.limit(length);
+
+        assertThat(codec.decode(buffer, 0).fillId()).isEqualTo(3L << 20 | 2L);
+    }
 }

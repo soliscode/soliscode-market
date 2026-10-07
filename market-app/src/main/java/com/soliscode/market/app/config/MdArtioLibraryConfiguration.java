@@ -22,6 +22,7 @@ import com.soliscode.market.marketdata.MdEventPump;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixWriterPool;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 import com.soliscode.market.marketdata.fixmd.metrics.MdFixMetrics;
+import com.soliscode.market.session.SessionOutboundWriter;
 
 import uk.co.real_logic.artio.engine.FixEngine;
 import uk.co.real_logic.artio.library.FixLibrary;
@@ -168,17 +169,28 @@ public class MdArtioLibraryConfiguration {
     /// @param applVerIdValidatorProvider T-0034 per-message `ApplVerID (1128)`
     ///        validator (DIC-4), present only when the F-038 plugin subsystem is
     ///        enabled; each acquired session's handler runs it before dispatch
+    /// @param mdArtioSessions records each acquired session (T-0208)
     /// @return the session-acquire handler
     @Bean
     public SessionAcquireHandler mdArtioSessionAcquireHandler(
             final MdRequestReceiver receiver,
-            final ObjectProvider<MdApplVerIdValidator> applVerIdValidatorProvider) {
+            final ObjectProvider<MdApplVerIdValidator> applVerIdValidatorProvider,
+            final MdArtioSessions mdArtioSessions) {
         final MdApplVerIdValidator applVerIdValidator = applVerIdValidatorProvider.getIfAvailable();
         return (session, acquiredInfo) -> {
             LOG.info("MD Artio session acquired: id={} compId={}/{}",
                     session.id(), session.compositeKey().localCompId(), session.compositeKey().remoteCompId());
+            mdArtioSessions.onAcquired(session);
             return new MdArtioSessionHandler(receiver, applVerIdValidator);
         };
+    }
+
+    /// T-0208: the MD sessions this library has acquired (see [MdArtioSessions]).
+    ///
+    /// @return the registry
+    @Bean
+    public MdArtioSessions mdArtioSessions() {
+        return new MdArtioSessions();
     }
 
     /// `FixLibrary` connected to the venue's `FixEngine` over `aeron:ipc`.
@@ -232,6 +244,9 @@ public class MdArtioLibraryConfiguration {
                     }
                 });
         cfg.aeronContext().aeronDirectoryName(engine.configuration().aeronContext().aeronDirectoryName());
+        // T-0199: talk to this engine on its own library streams, never the Artio defaults.
+        cfg.inboundLibraryStream(engine.configuration().inboundLibraryStream());
+        cfg.outboundLibraryStream(engine.configuration().outboundLibraryStream());
 
         FixLibrary library = FixLibrary.connect(cfg);
         libRef[0] = library;
@@ -299,7 +314,7 @@ public class MdArtioLibraryConfiguration {
 
         private void pollLoop() {
             while (running.get() && !library.isClosed()) {
-                int work = library.poll(POLL_FRAGMENT_LIMIT);
+                int work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
                 if (work == 0 && idleParkNanos > 0L) {
                     LockSupport.parkNanos(idleParkNanos);
                 }

@@ -1,6 +1,6 @@
 package com.soliscode.market.matching;
 
-import java.util.List;
+import java.util.function.Supplier;
 
 import com.soliscode.market.api.SystemConfigService;
 
@@ -22,19 +22,23 @@ public final class CollarConfigReloader {
 
     private final SystemConfigService systemConfigService;
     private final CollarKeys keys;
-    private final List<ClobMatchingEngine> engines;
+    private final Supplier<InstrumentProcessor[]> processors;
 
-    /// Creates a reloader binding the collar keys to the given engines.
+    /// Creates a reloader binding the collar keys to every instrument's engine.
+    ///
+    /// T-0202: engines are per instrument and can be created after startup, so the reloader reads
+    /// the current processors on every change, and [#apply] seeds a new engine with the current
+    /// values.
     ///
     /// @param systemConfigServiceArg the typed-config service
     /// @param keysArg the collar keys to watch
-    /// @param enginesArg the matching engines to update (one per shard)
+    /// @param instrumentsArg the per-instrument processors whose engines to update
     public CollarConfigReloader(final SystemConfigService systemConfigServiceArg,
                                 final CollarKeys keysArg,
-                                final List<ClobMatchingEngine> enginesArg) {
+                                final MatchingInstruments instrumentsArg) {
         this.systemConfigService = systemConfigServiceArg;
         this.keys = keysArg;
-        this.engines = List.copyOf(enginesArg);
+        this.processors = instrumentsArg::all;
     }
 
     /// Subscribes change listeners for all three collar keys. Idempotent
@@ -45,12 +49,21 @@ public final class CollarConfigReloader {
         systemConfigService.onChange(keys.reference(), (k, o, n, s) -> applyCurrent());
     }
 
+    /// Applies the current collar values to one engine — e.g. an instrument's new engine.
+    ///
+    /// @param engine the engine
+    public void apply(final ClobMatchingEngine engine) {
+        engine.updateCollar(systemConfigService.get(keys.priceProtection()),
+                systemConfigService.get(keys.widthBps()),
+                systemConfigService.get(keys.reference()));
+    }
+
     private void applyCurrent() {
         MarketOrderPriceProtection protection = systemConfigService.get(keys.priceProtection());
         int width = systemConfigService.get(keys.widthBps());
         CollarReference ref = systemConfigService.get(keys.reference());
-        for (ClobMatchingEngine engine : engines) {
-            engine.updateCollar(protection, width, ref);
+        for (InstrumentProcessor processor : processors.get()) {
+            processor.matchingEngine.updateCollar(protection, width, ref);
         }
     }
 }

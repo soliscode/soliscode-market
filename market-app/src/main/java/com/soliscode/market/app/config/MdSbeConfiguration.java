@@ -37,6 +37,7 @@ import com.soliscode.market.marketdata.spi.MdSbeFormatPlugin;
 import com.soliscode.market.marketdata.spi.MdSbePluginRegistry;
 import com.soliscode.market.marketdata.spi.MdSbeSnapshotProvider;
 import com.soliscode.market.marketdata.spi.MdSbeTransportKind;
+import com.soliscode.market.session.SessionOutboundWriter;
 
 import io.aeron.Aeron;
 import io.aeron.ExclusivePublication;
@@ -639,7 +640,7 @@ public class MdSbeConfiguration {
 
         private void pollLoop() {
             while (running.get() && !library.isClosed()) {
-                final int work = library.poll(POLL_FRAGMENT_LIMIT);
+                final int work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
                 if (work == 0) {
                     LockSupport.parkNanos(IDLE_PARK_NANOS);
                 }

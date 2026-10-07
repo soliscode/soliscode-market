@@ -89,8 +89,6 @@ class PegIcebergTest {
                 null,   // LeaseManager null = always held
                 new TestSyntheticMatchingCommand(),
                 null,
-                null,
-                null,
                 null);
 
         // Peg support: all four types enabled, ACCEPT_AND_HOLD on missing ref

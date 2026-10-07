@@ -65,10 +65,11 @@
     </module>
 
     <!-- Suppress NoSpringAnnotationsOutsideApp for market-app, AdminRestController, market-orchestrator
-         (a separate Spring Boot subapp), and test modules. -->
+         and market-event-feed (separate Spring Boot apps; T-0197 added the event feed's Kafka output),
+         and test modules. The trailing separator keeps market-event-feed-core (Spring-free) covered. -->
     <module name="SuppressionSingleFilter">
         <property name="id" value="NoSpringAnnotationsOutsideApp"/>
-        <property name="files" value="[\\/]market-app[\\/]|AdminRestController\.java|[\\/]market-orchestrator[\\/]|[\\/]market-test-support[\\/]|[\\/]market-system-tests[\\/]|[\\/]market-perf-tests[\\/]"/>
+        <property name="files" value="[\\/]market-app[\\/]|AdminRestController\.java|[\\/]market-orchestrator[\\/]|[\\/]market-event-feed[\\/]|[\\/]market-test-support[\\/]|[\\/]market-system-tests[\\/]|[\\/]market-perf-tests[\\/]"/>
     </module>
 
     <!-- Suppress MethodName check for test source files (BDD-style should_X_when_Y names allowed) -->

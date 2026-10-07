@@ -3,6 +3,7 @@ package com.soliscode.market.systemtest;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
@@ -15,8 +16,10 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
+import com.soliscode.market.app.config.SessionContextRecoveryHook;
 import com.soliscode.market.session.EventLogCatchUpReader;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.test.ArtioVenueSessions;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
@@ -70,7 +73,7 @@ class SessionRecoverySystemTest {
         try {
             ctx1.getBean(MarketStateManager.class).open();
             MediaDriver mediaDriver1 = ctx1.getBean(MediaDriver.class);
-            client1 = startClient(oePort1, CLIENT_COMP_ID, mediaDriver1);
+            client1 = startClient(ctx1, oePort1, CLIENT_COMP_ID, mediaDriver1);
 
             // Resting buy — stays in book (no counter-party yet)
             client1.send(ArtioNewOrderSingleBuilder.create()
@@ -82,7 +85,7 @@ class SessionRecoverySystemTest {
             // Crossing sell — matches against the resting buy, producing FILL
             // events in the Chronicle Queue event log before the exec report
             // is returned to the session layer.
-            client2 = startClient(oePort1, CLIENT2_COMP_ID, mediaDriver1);
+            client2 = startClient(ctx1, oePort1, CLIENT2_COMP_ID, mediaDriver1);
             client2.send(ArtioNewOrderSingleBuilder.create()
                     .clOrdId(sellClOrdId).symbol("AAPL").side('2')
                     .orderType('2').quantity("10").price("100")
@@ -107,9 +110,12 @@ class SessionRecoverySystemTest {
         ConfigurableApplicationContext ctx2 = startContext(
                 oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
         try {
-            EventLogCatchUpReader catchUpReader =
-                    ctx2.getBean(EventLogCatchUpReader.class);
-            EventLogCatchUpReader.CatchUpResult result = catchUpReader.catchUp();
+            // The startup catch-up (SessionContextRecoveryHook) is the replay that rebuilds session
+            // state; a second catchUp() here would start from its watermark. (Before T-0190 that second
+            // call passed only by counting venue-state events written after boot — the recovery fence,
+            // scheduler PHASE_CHANGEs — which catch-up now skips.)
+            EventLogCatchUpReader.CatchUpResult result = Objects.requireNonNull(
+                    ctx2.getBean(SessionContextRecoveryHook.class).catchUpResult());
 
             Assertions.assertThat(result.eventCount())
                     .as("event log must contain entries after a fill — "
@@ -140,7 +146,8 @@ class SessionRecoverySystemTest {
                         "--market.persistence.enabled=true");
     }
 
-    private static ArtioFixTestClient startClient(final int port, final String senderCompId,
+    private static ArtioFixTestClient startClient(final ConfigurableApplicationContext venue,
+                                                  final int port, final String senderCompId,
                                                    final MediaDriver mediaDriver) {
         ArtioFixTestClient client = new ArtioFixTestClient(
                 "localhost", port, senderCompId, ACCEPTOR_COMP_ID,
@@ -148,6 +155,8 @@ class SessionRecoverySystemTest {
                 mediaDriver.aeronDirectoryName());
         client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
         client.start();
+        // T-0199: the first business message must not race the venue's session acquisition.
+        ArtioVenueSessions.awaitAcquired(venue, ACCEPTOR_COMP_ID, senderCompId, Duration.ofSeconds(10));
         return client;
     }
 

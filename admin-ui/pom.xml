@@ -1,0 +1,300 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.soliscode</groupId>
+        <artifactId>market</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>admin-ui</artifactId>
+    <packaging>jar</packaging>
+    <name>admin-ui</name>
+    <description>
+        SolisCode WebUI plugins for the venue admin interface (T-0186), packaged as a shaded
+        `-plugin` jar that the WebUI monolith server discovers from its plugin directory and loads
+        in an isolated child-first classloader. The WebUI SPI (webui-datasource-spi, webui-common)
+        is `provided` and excluded from the shade: a plugin links the HOST's copy.
+
+        What lives here (ADR-037, amended by T-0196): the venue data-source plugin (T-0198), which
+        embeds market-event-feed-core to serve live admin tables in the Kafka-free DEV mode. In
+        production the admin UI reads the market-event-feed Kafka state topics through the stock
+        `soliscode.kafka-consumer` plugin instead, and commands go to the typed admin REST API
+        (T-0195). The originally planned REST-backed config plugin and FIX-session market-data
+        plugin were superseded by ADR-037.
+
+        THE UI SERVER IS NOT BUILT HERE. It is the `webui-monolith-app` fat jar, run as its own
+        process (see the `webui-run` profile and admin-ui/README.md). This used to be forced by a
+        Spring Boot version split (3.5 here, 4.1 in the framework); since T-0184 both are on 4.1,
+        but the separation stays by design: the UI server must never share a JVM with a venue
+        process (constitution N-04, ADR-037 rule I-4), and the plugin model is exactly "a jar the
+        server loads", not a library the venue embeds.
+    </description>
+
+    <properties>
+        <!-- The UI framework's SPI version this module is built against.
+
+             TWO SEPARATE CHECKS, and they are not the same rule:
+
+             1. This value is written into the jar manifest as SolisCode-SPI-Version, and the host's
+                PluginDiscovery requires it to EQUAL what your PluginDescriptor returns — it does
+                `!declared.equals(manifest)`, an equality test, not a compatibility one. So this
+                property and the Version.of(...) in each plugin class must agree exactly. They live
+                in different files and nothing in this build relates them; the packaging IT is what
+                would catch a mismatch.
+
+             2. Separately, the plugin must be LOADABLE on the host: same major, host minor >=
+                plugin minor. So you may build against an older SPI than the host runs, never newer.
+
+             Host SPI is 0.5.0 (webui HostSpi.VERSION as of 2026-09-25). -->
+        <solis.spi.version>0.5.0</solis.spi.version>
+        <!-- T-0195: the ACTION SPI version (a separate interface, versioned separately), written into
+             the manifest as SolisCode-Action-SPI-Version and required to EQUAL the version
+             AdminCommandPlugin's descriptor declares. Host action SPI is 0.1.0 (HostSpi.ACTION_VERSION). -->
+        <solis.action.spi.version>0.1.0</solis.action.spi.version>
+
+        <!-- Coverage gate re-enabled in T-0198 with the first plugin (the venue data-source plugin). -->
+        <jacoco.minimum.coverage>0.70</jacoco.minimum.coverage>
+    </properties>
+
+    <dependencies>
+        <!-- The plugin SPI you implement.
+
+             PROVIDED, never compile: the UI server supplies these at runtime, and a plugin links the
+             HOST's copy of the classes. A jar that bundles its own is shadowed by the host's
+             child-first loader, which pins com.soliscode.webui.datasource.spi / plugin.spi / common
+             to the parent — so a bundled copy is dead weight that looks like it works until the
+             host's SPI moves and yours does not.
+
+             (History, since it explains why there is no junit-jupiter declaration below: the SPI used
+             to declare JUnit at COMPILE scope so the reusable TCK's consumers would inherit it, which
+             put JUnit on the compile classpath of every plugin whether or not it ran the kit. Fixed
+             upstream in webui #213, then #214/ADR-0037 gave the kit its own jar which carries JUnit at
+             compile scope — so adding webui-datasource-tck at TEST scope is all that is needed, and
+             the engine comes with it. Keep the test scope explicit: it is a plain jar, so the default
+             is compile, and that would put JUnit back on this module's production classpath.) -->
+        <dependency>
+            <groupId>com.soliscode.webui</groupId>
+            <artifactId>webui-datasource-spi</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode.webui</groupId>
+            <artifactId>webui-common</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- What these plugins expose. COMPILE scope on purpose: an isolated plugin jar is not on the
+             UI server's classpath, so everything a plugin needs must travel inside it. Add the other
+             market modules you read from here and they are shaded in automatically. -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-admin</artifactId>
+        </dependency>
+        <!-- The venue data-source plugin (T-0198, ADR-037 dev mode) embeds the feed core; it and its
+             transitive market-transport / Chronicle / Agrona are shaded into the plugin jar. -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-event-feed-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+        </dependency>
+
+        <!-- The plugin conformance kit. Subclass AbstractDataSourcePluginTck once per plugin: it pins
+             what the host relies on and cannot check per call — lifecycle idempotence, per-key
+             listener ordering, error containment, and that delivery ceases and does not resume after
+             stop().
+
+             Read the SKIP COUNT, not the colour. Most cases are gated on the SUBSCRIBE capability, so
+             a pull-only source runs 3 of 15 and skips 12; a pull source must also override
+             providesSnapshot() to true. Scope your tables with scopeParams(), and make the param
+             REQUIRED in the plugin — with a fallback the suite passes identically whether the scope
+             is carried or dropped, and the override tests nothing. -->
+        <dependency>
+            <groupId>com.soliscode.webui</groupId>
+            <artifactId>webui-datasource-tck</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- T-0195: WebUI's own metadata validator, so the market's app definitions (admin-ui/webui/)
+             are checked by the rules the monolith applies when it activates them.
+             NOT in webui-bom (it manages 13 of the 27 modules), so it carries an explicit version. -->
+        <dependency>
+            <groupId>com.soliscode.webui</groupId>
+            <artifactId>webui-metadata</artifactId>
+            <version>${webui.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Test scope only: the real venue event-log writer, so plugin tests read exactly what a
+             venue writes. Never compile scope (the plugin must not bundle venue business modules). -->
+        <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>market-matching</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- The host's real discovery code, so a packaging IT can load the built jar exactly as the
+             server does rather than reimplementing its checks. One PluginDiscovery.discover() call
+             covers the manifest-equals-descriptor rule, host loadability, the META-INF/services
+             entry, the public no-arg constructor AND the classloader isolation.
+
+             NOT in webui-bom (it manages 13 of the 27 modules), so it carries an explicit version. -->
+        <dependency>
+            <groupId>com.soliscode.webui</groupId>
+            <artifactId>webui-plugin-host</artifactId>
+            <version>${webui.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- The deliverable: an ATTACHED `-plugin`-classified shaded jar the UI server discovers.
+                 The main jar stays an ordinary library (what the TCK runs against). -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.6.0</version>
+                <executions>
+                    <execution>
+                        <id>plugin-bundle</id>
+                        <phase>package</phase>
+                        <goals><goal>shade</goal></goals>
+                        <configuration>
+                            <shadedArtifactAttached>true</shadedArtifactAttached>
+                            <shadedClassifierName>plugin</shadedClassifierName>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <artifactSet>
+                                <excludes>
+                                    <!-- Belt and braces. `provided` above already keeps these out
+                                         (maven-shade resolves at runtime scope), but if a dependency
+                                         ever moves to compile scope these are what still stops the
+                                         SPI shipping inside the jar. -->
+                                    <exclude>com.soliscode.webui:webui-datasource-spi</exclude>
+                                    <exclude>com.soliscode.webui:webui-common</exclude>
+                                    <!-- Not shaded on purpose: with no copy in the jar the child-first
+                                         loader falls through to the HOST's SLF4J, so the embedded feed
+                                         core logs into the server's logging instead of a bundled
+                                         binding-less (NOP) SLF4J. -->
+                                    <exclude>org.slf4j:slf4j-api</exclude>
+                                </excludes>
+                            </artifactSet>
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                        <exclude>module-info.class</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
+                            <transformers>
+                                <!-- Merges META-INF/services entries from every shaded dependency.
+                                     Without it, discovery finds nothing and the jar registers
+                                     nothing — with no error anywhere. -->
+                                <transformer
+                                    implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                                <transformer
+                                    implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <manifestEntries>
+                                        <SolisCode-SPI-Version>${solis.spi.version}</SolisCode-SPI-Version>
+                                        <SolisCode-Action-SPI-Version>${solis.action.spi.version}</SolisCode-Action-SPI-Version>
+                                    </manifestEntries>
+                                </transformer>
+                            </transformers>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- The venue plugin embeds Chronicle Queue / Agrona, which need JDK-internal access: the
+                 same flags the venue and the monolith (admin-ui/README.md) run with. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
+                </configuration>
+            </plugin>
+
+            <!-- Integration tests run at `verify`, after `package`, so a packaging IT can open the
+                 jar that was actually built. A unit test would run before the jar exists. The root
+                 POM only pins failsafe's version, so the goals must be bound here or no IT runs. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <argLine>--enable-preview --sun-misc-unsafe-memory-access=allow -XX:+EnableDynamicAgentLoading -Xshare:off --add-exports java.base/jdk.internal.ref=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED @{jacoco.surefireArgLine}</argLine>
+                    <systemPropertyVariables>
+                        <admin-ui.plugin.jar>${project.build.directory}/${project.build.finalName}-plugin.jar</admin-ui.plugin.jar>
+                        <solis.spi.version>${solis.spi.version}</solis.spi.version>
+                        <solis.action.spi.version>${solis.action.spi.version}</solis.action.spi.version>
+                    </systemPropertyVariables>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>default-integration-test</id>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <!-- Pulls the UI server from the local repository so it can be run beside this build:
+                 mvn -pl admin-ui -P webui-run process-resources
+                 java -jar admin-ui/target/webui/webui-monolith-app.jar
+             It is fetched as an ARTIFACT rather than declared as a dependency on purpose: the
+             installed jar is a repackaged Spring Boot fat jar (~44 MB, classes under BOOT-INF/), so
+             it is something you RUN, never something you compile against. -->
+        <profile>
+            <id>webui-run</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-dependency-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>fetch-webui-monolith</id>
+                                <phase>process-resources</phase>
+                                <goals><goal>copy</goal></goals>
+                                <configuration>
+                                    <artifactItems>
+                                        <artifactItem>
+                                            <groupId>com.soliscode.webui</groupId>
+                                            <artifactId>webui-monolith-app</artifactId>
+                                            <version>${webui.version}</version>
+                                            <type>jar</type>
+                                            <destFileName>webui-monolith-app.jar</destFileName>
+                                        </artifactItem>
+                                    </artifactItems>
+                                    <outputDirectory>${project.build.directory}/webui</outputDirectory>
+                                    <overWriteSnapshots>true</overWriteSnapshots>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+</project>

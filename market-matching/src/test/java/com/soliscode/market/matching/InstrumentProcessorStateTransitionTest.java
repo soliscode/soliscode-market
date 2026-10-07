@@ -91,8 +91,6 @@ class InstrumentProcessorStateTransitionTest {
                 null,            // LeaseManager null = always considered held
                 new TestSyntheticMatchingCommand(),
                 null,            // EventLogWriter (Topology A)
-                null,            // BookChangedLogWriter (Topology A)
-                null,            // SnapshotWriter (Topology A)
                 null);           // WatermarkStore (Topology A)
 
         nextSeqNo = 1;

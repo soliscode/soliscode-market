@@ -10,8 +10,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
@@ -21,6 +19,9 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 /// Topology B/C primary-side `InstrumentService`. Wraps an
 /// `InMemoryInstrumentService` for reads + apply + listeners, and layers on
@@ -222,7 +223,7 @@ public final class CommandLogInstrumentService implements InstrumentService {
         String json;
         try {
             json = mapper.writeValueAsString(entity);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("failed to serialize entity for broadcast", ex);
         }
         AdminBroadcastFrame.Entry entry = new AdminBroadcastFrame.Entry(

@@ -1,5 +1,6 @@
 package com.soliscode.market.matching;
 
+import java.util.Arrays;
 import java.util.List;
 
 import org.slf4j.Logger;
@@ -537,6 +538,15 @@ final class PegSupport {
     static void pegIndexAppend(final InstrumentProcessor proc,
                                 final int subIdx, final long orderId, final OrderState state) {
         int slot = proc.pegIndexSizes[subIdx];
+        if (slot == proc.pegIndex[subIdx].length) {
+            // T-0202: the index is pre-sized per instrument (a share of the venue-wide order pool),
+            // so one instrument can outgrow it. Grow rather than fail; this allocates on the
+            // matching thread, so it is logged — raise order-state-pool-size if it recurs.
+            proc.pegIndex[subIdx] = Arrays.copyOf(proc.pegIndex[subIdx],
+                    Math.max(16, proc.pegIndex[subIdx].length * 2));
+            log.warn("Peg index for instrument {} grew to {} entries (sub-array {})",
+                    proc.instrumentId, proc.pegIndex[subIdx].length, subIdx);
+        }
         proc.pegIndex[subIdx][slot] = orderId;
         proc.pegIndexSizes[subIdx] = slot + 1;
         state.pegIndexSlot(slot);

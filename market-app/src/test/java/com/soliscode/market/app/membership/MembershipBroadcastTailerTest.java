@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.api.Account;
 import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.NewAccountRequest;
@@ -20,6 +19,8 @@ import com.soliscode.market.api.SessionType;
 import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

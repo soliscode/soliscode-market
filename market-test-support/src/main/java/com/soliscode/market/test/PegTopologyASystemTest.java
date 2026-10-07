@@ -111,7 +111,8 @@ public abstract class PegTopologyASystemTest {
 
         static synchronized void ensureStarted(final Environment env,
                 final com.soliscode.market.session.MarketStateManager marketStateManager,
-                final MediaDriver mediaDriver) {
+                final MediaDriver mediaDriver,
+                final org.springframework.context.ConfigurableApplicationContext ctx) {
             if (initialized && boundEnv == env) {
                 // T-0157 interim mitigation: the shared session can die
                 // mid-fork with heartbeats still flowing (the moving-wedge
@@ -185,6 +186,9 @@ public abstract class PegTopologyASystemTest {
                     ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
                     mediaDriver.aeronDirectoryName());
             artioMd.start();
+            // T-0208: a 35=V sent before the venue's MD library acquires the session is dropped.
+            com.soliscode.market.test.ArtioVenueSessions.awaitMdAcquired(ctx, "PEGMARKET", "ARTIOMDPEGCLIENT1",
+                    java.time.Duration.ofSeconds(10));
             artioMarketDataClient = artioMd;
 
             boundEnv = env;
@@ -203,9 +207,10 @@ public abstract class PegTopologyASystemTest {
             final @Autowired Environment env,
             final @Autowired com.soliscode.market.session.MarketStateManager marketStateManager,
             final @Autowired MediaDriver mediaDriver,
+            final @Autowired org.springframework.context.ConfigurableApplicationContext ctx,
             final @Autowired(required = false)
             com.soliscode.market.app.config.TestResetService testResetService) {
-        SharedClients.ensureStarted(env, marketStateManager, mediaDriver);
+        SharedClients.ensureStarted(env, marketStateManager, mediaDriver, ctx);
         this.orderEntryClient = Objects.requireNonNull(SharedClients.orderEntryClient);
         this.marketDataClient = Objects.requireNonNull(SharedClients.marketDataClient);
         this.artioOrderEntryClient = Objects.requireNonNull(SharedClients.artioOrderEntryClient);

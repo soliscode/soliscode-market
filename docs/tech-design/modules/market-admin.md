@@ -241,6 +241,7 @@ private final java.util.concurrent.atomic.AtomicLong correlationIdCounter = new 
 **Thread safety:** Shared-read — stateless; all mutable state is in `AdminCommandRouter` and its transports.
 **Dependencies:** `AdminCommandRouter router`, `AdminInstrumentResolver instrumentResolver`, `AdminResponseConverter converter`
 **Lifecycle:** Spring-managed; active when `market.admin.enabled=true`.
+**Audit (T-0192):** every routed command carries the request's actor — the `X-Admin-Key` principal set by `AdminApiKeyFilter` (`anonymous` when no key is configured) — and the operator's reason from the optional `reason` request parameter (`?reason=...`). `AdminCommandRouter` hands each state-changing command and its outcome to an `AdminAuditSink`; in the process that writes the admin broadcast (`broadcast.mode=PRIMARY` or `admin-active`) that is `BroadcastAdminAuditSink` (market-app), which publishes an `ADMIN_AUDIT` frame (`AdminCommandType` 70) with principal, roles and reason in the header and the command's type, targets and status as entries. The market event feed turns these into the `admin-audit` topic (ADR-037). FIX admin commands carry the admin session's CompIDs as principal and, for `35=BE`, Text(58) as reason.
 
 #### Key Methods
 

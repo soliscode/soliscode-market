@@ -13,7 +13,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.Principal;
@@ -26,6 +25,8 @@ import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+import tools.jackson.databind.ObjectMapper;
 
 /// Wires the `MembershipService` beans for Feature 031 Phase 3b.
 ///

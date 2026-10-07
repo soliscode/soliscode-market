@@ -22,7 +22,7 @@ import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 /// Re-runs the fundamental order operations (new, cancel, match,
 /// cancel/replace) with Chronicle Queue persistence active. This
 /// validates that `EventLogWriter`, `BookChangedLogWriter`,
-/// `WatermarkStore`, and the event copy ring buffer do not
+/// the venue snapshotter, and the event copy ring buffer do not
 /// interfere with normal matching behavior.
 ///
 /// Each test mirrors an equivalent Topology A system test but runs

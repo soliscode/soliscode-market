@@ -15,6 +15,7 @@ import com.soliscode.market.api.MatchingEngine;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderType;
 import com.soliscode.market.api.Side;
+import com.soliscode.market.api.SortedLongKeyMap;
 
 /// CLOB (Central Limit Order Book) matching engine implementation. Price-time priority.
 ///
@@ -79,7 +80,8 @@ public final class ClobMatchingEngine implements MatchingEngine {
 
     // Feature 022: fill ID counter — monotonically increasing per-engine fill identity.
     // currentFillId is valid across the two emitFillEvent calls that form one fill pair.
-    private long fillIdCounter = 0;
+    /// T-0209: venue-unique fill ids; shared by the registry's engines (see [FillIdAllocator]).
+    private FillIdAllocator fillIds = new FillIdAllocator();
     private long currentFillId = 0;
 
     // Feature 016: matching gate — false during auction collection and non-matching phases.
@@ -356,6 +358,14 @@ public final class ClobMatchingEngine implements MatchingEngine {
     ///
     /// @param px the last trade price (fixed-point x 10,000)
     public void setLastTradePx(final long px) { this.lastTradePx = px; }
+
+    /// T-0209: sets the allocator this engine takes fill ids from — the one shared by every
+    /// instrument of its registry. Defaults to a private allocator numbering 1, 2, 3, …
+    ///
+    /// @param allocator the allocator
+    public void setFillIdAllocator(final FillIdAllocator allocator) {
+        this.fillIds = allocator;
+    }
 
     /// Returns the total quantity available on the opposite side at prices
     /// that would match the given order, up to `maxQty`.
@@ -699,7 +709,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
                 long newRestingQty = restingQty - fillQty;
 
                 // Emit fill events
-                currentFillId = ++fillIdCounter;
+                currentFillId = fillIds.next();
                 final boolean commandIsBuy = command.side() == Side.BUY.wireValue();
                 if (fillPairListener != null) {
                     long buyOrderId  = commandIsBuy ? command.orderId() : resting.orderId();
@@ -1033,6 +1043,43 @@ public final class ClobMatchingEngine implements MatchingEngine {
     // -------------------------------------------------------------------------
     // Test reset
     // -------------------------------------------------------------------------
+
+    /// T-0210: writes the book to a venue snapshot — `lastTradePx`, then each side's entries in
+    /// price priority and, within a level, time priority.
+    ///
+    /// @param out the snapshot
+    void writeSnapshot(final SnapshotBuffer out) {
+        out.putLong(lastTradePx);
+        writeSide(out, bids);
+        writeSide(out, asks);
+    }
+
+    /// T-0210: restores the section written by [#writeSnapshot] into this (empty) engine.
+    /// Re-inserting each side's entries in order rebuilds the levels and their time priority.
+    ///
+    /// @param in the snapshot
+    void restoreSnapshot(final SnapshotBuffer in) {
+        lastTradePx = in.getLong();
+        restoreSide(in, bids);
+        restoreSide(in, asks);
+    }
+
+    private static void writeSide(final SnapshotBuffer out, final OrderBook side) {
+        out.putInt(side.orderCount());
+        SortedLongKeyMap<ArrayDeque<OrderEntry>> levels = side.levels();
+        for (int i = 0; i < levels.size(); i++) {
+            for (OrderEntry entry : levels.valueAt(i)) {
+                SnapshotSections.writeEntry(out, entry);
+            }
+        }
+    }
+
+    private void restoreSide(final SnapshotBuffer in, final OrderBook side) {
+        int count = in.getInt();
+        for (int i = 0; i < count; i++) {
+            side.insert(SnapshotSections.readEntry(in, orderEntryPool));
+        }
+    }
 
     /// Resets all mutable engine state: releases all order entries back
     /// to the pool, clears both order book sides, zeroes sweep/trade

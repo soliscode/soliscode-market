@@ -6,14 +6,15 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.ChangeSource;
 import com.soliscode.market.api.InstrumentGroup;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 /// Per-record handler that decodes instrument-group `ENTITY_JSON` broadcast
 /// records (commandTypes 66/67/68 — Feature 033) and applies them to a local
@@ -102,7 +103,7 @@ public final class InstrumentGroupBroadcastTailer
     }
 
     private void applyRecord(final byte commandType, final String json, final Principal by)
-            throws JsonProcessingException {
+            throws JacksonException {
         int wire = commandType & 0xFF;
         if (wire == AdminCommandType.CREATE_INSTRUMENT_GROUP.wireValue()) {
             InstrumentGroup group = mapper.readValue(json, InstrumentGroup.class);

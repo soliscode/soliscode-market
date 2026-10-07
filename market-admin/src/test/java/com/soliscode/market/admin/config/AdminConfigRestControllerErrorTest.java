@@ -15,8 +15,6 @@ import org.mockito.Mockito;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.soliscode.market.admin.AdminApiKeyFilter;
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.ConfigKeyCatalog;
@@ -29,6 +27,9 @@ import com.soliscode.market.api.TakesEffect;
 import com.soliscode.market.api.ValidationResult;
 import com.soliscode.market.api.Validator;
 import com.soliscode.market.refdata.InMemorySystemConfigService;
+
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ObjectNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

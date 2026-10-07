@@ -1,7 +1,10 @@
 package com.soliscode.market.session;
 
+import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.TradingState;
@@ -28,9 +31,13 @@ public final class SessionTradingStateCache {
 
     private final ConcurrentHashMap<Integer, PhaseSnapshot> stateMap = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, Boolean> circuitBreakers = new ConcurrentHashMap<>();
+    /// T-0190: per instrument, the highest admin transition token whose `PHASE_CHANGE` has been
+    /// applied (see [#awaitTransitionToken]).
+    private final ConcurrentHashMap<Integer, Long> transitionTokens = new ConcurrentHashMap<>();
+    private volatile boolean phaseChangeFeed;
 
     /// T-0035 transition listener registry. Fired from `setState` and
-    /// `updateFromPhaseChange` after the cache write completes. Used by
+    /// `updateFromPhaseChange` (when the state or sub-phase changes) after the cache write completes. Used by
     /// `SecurityStatusBroadcaster` to fan-out `35=f` to logged-in FIX
     /// sessions on every state transition.
     private final CopyOnWriteArrayList<TransitionListener> listeners = new CopyOnWriteArrayList<>();
@@ -126,9 +133,55 @@ public final class SessionTradingStateCache {
                                        final AuctionSubPhase subPhase,
                                        final long auctionUncrossDeadlineNanos,
                                        final long transitionNanos) {
-        stateMap.put(instrumentId, new PhaseSnapshot(state, subPhase,
+        PhaseSnapshot previous = stateMap.put(instrumentId, new PhaseSnapshot(state, subPhase,
                 auctionUncrossDeadlineNanos, transitionNanos));
+        // T-0206: the matching layer re-announces every instrument's state when it starts; a
+        // PHASE_CHANGE that changes nothing is not a transition (no 35=f fan-out).
+        if (previous != null && previous.state() == state && previous.subPhase() == subPhase) {
+            return;
+        }
         fireTransition(instrumentId, state, 0, transitionNanos);
+    }
+
+    /// T-0190: marks this cache as fed by the matching layer's `PHASE_CHANGE` stream (the session
+    /// outbound-event poller). Only then can [#awaitTransitionToken] succeed.
+    public void attachPhaseChangeFeed() {
+        phaseChangeFeed = true;
+    }
+
+    /// Whether a `PHASE_CHANGE` feed updates this cache.
+    ///
+    /// @return `true` once [#attachPhaseChangeFeed] has been called
+    public boolean hasPhaseChangeFeed() {
+        return phaseChangeFeed;
+    }
+
+    /// T-0190: records that the `PHASE_CHANGE` for the admin transition tagged `token` has been
+    /// applied for `instrumentId`. Called by the feed after [#updateFromPhaseChange].
+    ///
+    /// @param instrumentId the instrument
+    /// @param token the transition token (positive, increasing)
+    public void recordTransitionToken(final int instrumentId, final long token) {
+        transitionTokens.merge(instrumentId, token, Math::max);
+    }
+
+    /// T-0190: waits until the `PHASE_CHANGE` for the admin transition tagged `token` has been
+    /// applied for `instrumentId`. `PHASE_CHANGE`s arrive in matching order, so once it has been,
+    /// every earlier one has too, and none can later overwrite the state the transition set.
+    ///
+    /// @param instrumentId the instrument
+    /// @param token the transition token
+    /// @param timeout how long to wait
+    /// @return `true` if applied within `timeout`
+    public boolean awaitTransitionToken(final int instrumentId, final long token, final Duration timeout) {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (transitionTokens.getOrDefault(instrumentId, 0L) < token) {
+            if (System.nanoTime() - deadline >= 0) {
+                return false;
+            }
+            LockSupport.parkNanos(TimeUnit.MICROSECONDS.toNanos(100));
+        }
+        return true;
     }
 
     private void fireTransition(final int instrumentId, final TradingState state,

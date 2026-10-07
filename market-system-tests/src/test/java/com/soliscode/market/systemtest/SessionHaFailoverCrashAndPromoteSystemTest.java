@@ -16,6 +16,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.test.ArtioVenueSessions;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixView;
@@ -74,8 +75,7 @@ class SessionHaFailoverCrashAndPromoteSystemTest {
         try {
             ctx1.getBean(MarketStateManager.class).open();
 
-            ArtioFixTestClient client1 = startClient(
-                    oePort1, CLIENT1_COMP_ID, ctx1.getBean(MediaDriver.class));
+            ArtioFixTestClient client1 = startClient(ctx1, oePort1, CLIENT1_COMP_ID);
             try {
                 // Place a resting buy at price 100, qty 10
                 client1.send(ArtioNewOrderSingleBuilder.create()
@@ -107,8 +107,7 @@ class SessionHaFailoverCrashAndPromoteSystemTest {
 
             // Step 5: new client submits a crossing sell against the resting buy
             String sellClOrdId = UUID.randomUUID().toString().substring(0, 8);
-            ArtioFixTestClient client2 = startClient(
-                    oePort2, CLIENT2_COMP_ID, ctx2.getBean(MediaDriver.class));
+            ArtioFixTestClient client2 = startClient(ctx2, oePort2, CLIENT2_COMP_ID);
             try {
                 client2.send(ArtioNewOrderSingleBuilder.create()
                         .clOrdId(sellClOrdId).symbol("AAPL").side('2')
@@ -149,14 +148,18 @@ class SessionHaFailoverCrashAndPromoteSystemTest {
                         "--market.persistence.enabled=true");
     }
 
-    private static ArtioFixTestClient startClient(final int port, final String clientCompId,
-            final MediaDriver mediaDriver) {
+    private static ArtioFixTestClient startClient(final ConfigurableApplicationContext venue,
+            final int port, final String clientCompId) {
         ArtioFixTestClient client = new ArtioFixTestClient(
                 "localhost", port, clientCompId, ACCEPTOR_COMP_ID,
                 ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
-                mediaDriver.aeronDirectoryName());
+                venue.getBean(MediaDriver.class).aeronDirectoryName());
         client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
         client.start();
+        // T-0200: the engine answers the Logon before the venue's library acquires the session, and
+        // a message sent in that window is dropped (NO_MESSAGE_REPLAY, #155) — so the resting buy
+        // (ctx1) or the crossing sell (ctx2) intermittently vanished and its report never came.
+        ArtioVenueSessions.awaitAcquired(venue, ACCEPTOR_COMP_ID, clientCompId, Duration.ofSeconds(10));
         return client;
     }
 

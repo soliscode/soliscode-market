@@ -7,10 +7,13 @@
 #   - at least 1 each of sequencer-standby, matching-standby, market-data-standby
 #   - 0 session-cold-spare, 0 orchestrator-coordinator-standby
 #
-# Two template tokens are substituted by the test harness at load time:
-#   ${marketAppJar}   — absolute path to market-app-*-boot.jar
-#   ${configOverlay}  — absolute path to test-generated overlay YAML
-#                       (contains port allocations, persistence paths)
+# Template tokens substituted by the test harness at load time:
+#   ${marketAppJar}          — absolute path to market-app-*-boot.jar
+#   ${configOverlay}         — absolute path to test-generated overlay YAML
+#                              (contains port allocations, persistence paths)
+#   ${eventFeedJar}          — absolute path to market-event-feed-*-boot.jar (T-0197)
+#   ${kafkaBootstrapServers} — the Kafka cluster the event feed publishes to
+#   ${eventFeedPort}         — the event feed's Actuator port
 #
 # Region "us-east-test" mirrors the topology-b Spring profile used by
 # the existing in-JVM Topology B integration tests.
@@ -35,9 +38,17 @@ hosts:
       - MARKET_DATA_PRIMARY
       - MARKET_DATA_STANDBY
       - AUDIT
+      - EVENT_FEED
       - ORCHESTRATOR_AGENT
       - ORCHESTRATOR_COORDINATOR_ACTIVE
       - ETCD
+
+# T-0197: the event-feed role (ADR-037) runs its own artefact on the venue host.
+eventFeed:
+  jar: "${eventFeedJar}"
+  bootstrapServers: "${kafkaBootstrapServers}"
+  venueId: us-east-test
+  httpPort: ${eventFeedPort}
 
 secrets:
   source: FILE

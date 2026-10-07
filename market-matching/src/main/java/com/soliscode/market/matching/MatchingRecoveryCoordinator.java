@@ -1,34 +1,28 @@
 package com.soliscode.market.matching;
 
-import java.util.Map;
-
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.CommandLogReplayer;
 
-/// Orchestrates matching-layer startup recovery.
+/// Orchestrates matching-layer startup recovery (T-0210).
 ///
-/// Coordinates the full recovery sequence:
+///   1. If the [VenueSnapshotStore] holds a valid venue snapshot, restore it into the fresh
+///      instrument processors (and the bustable-fill index): every instrument's state as of the
+///      snapshot's sequence number `S`.
+///   2. Replay the command log from `S + 1` — or from the start when there is no snapshot. Each
+///      processor skips commands at or below its own last applied sequence number.
+///   3. Write the RECOVERY_FENCE sentinel to the event log.
 ///
-///   1. Load latest valid snapshots per instrument via
-///      [SnapshotLoader]
-///   2. Read last applied sequence number from [WatermarkStore]
-///   3. Determine replay start position:
-///      `max(snapshotSeqNo, watermarkSeqNo) + 1`
-///   4. Replay commands from the sequencer log via
-///      [CommandLogReplayer]
-///   5. Write RECOVERY_FENCE sentinel to event log via
-///      [EventLogWriter]
-///   6. Signal recovery complete
+/// The command log is never truncated, so a full replay always rebuilds the exact pre-crash state;
+/// a snapshot only shortens it. (Before T-0210 recovery skipped every command up to a periodically
+/// written "watermark" without restoring any state, losing resting orders on restart.)
 ///
-/// The coordinator is called once at startup before the matching
-/// thread begins accepting live commands. After `recover()` returns,
-/// the matching engine is in a consistent state and ready for live
-/// traffic.
+/// The coordinator is called once at startup before the matching thread begins accepting live
+/// commands.
 ///
-/// Thread safety: single-threaded. Called on the matching thread
-/// during startup. No concurrent access.
+/// Thread safety: single-threaded. Called during startup; no concurrent access.
 public final class MatchingRecoveryCoordinator {
 
     /// RECOVERY_FENCE clOrdId marker text.
@@ -44,86 +38,51 @@ public final class MatchingRecoveryCoordinator {
             LoggerFactory.getLogger(
                     MatchingRecoveryCoordinator.class);
 
-    private final SnapshotLoader snapshotLoader;
-    private final WatermarkStore watermarkStore;
+    private final @Nullable VenueSnapshotStore snapshotStore;
     private final CommandLogReplayer logReplayer;
     private final EventLogWriter eventLogWriter;
     private final InstrumentRouter router;
 
     private volatile boolean recovered;
+    private volatile long restoredSnapshotSeqNo;
 
-    /// Creates a recovery coordinator with all required dependencies.
+    /// Creates a recovery coordinator.
     ///
-    /// @param snapshotLoaderArg loads snapshots from disk
-    /// @param watermarkStoreArg reads the last applied sequence number
-    /// @param logReplayerArg replays decoded commands from the
-    ///     sequencer log
+    /// @param snapshotStoreArg venue snapshots, or `null` to always replay the full log
+    /// @param logReplayerArg replays decoded commands from the command log
     /// @param eventLogWriterArg writes the RECOVERY_FENCE sentinel
-    /// @param routerArg dispatches decoded commands to instrument
-    ///     processors
+    /// @param routerArg dispatches decoded commands to instrument processors and restores snapshots
     public MatchingRecoveryCoordinator(
-            final SnapshotLoader snapshotLoaderArg,
-            final WatermarkStore watermarkStoreArg,
+            final @Nullable VenueSnapshotStore snapshotStoreArg,
             final CommandLogReplayer logReplayerArg,
             final EventLogWriter eventLogWriterArg,
             final InstrumentRouter routerArg) {
-        this.snapshotLoader = snapshotLoaderArg;
-        this.watermarkStore = watermarkStoreArg;
+        this.snapshotStore = snapshotStoreArg;
         this.logReplayer = logReplayerArg;
         this.eventLogWriter = eventLogWriterArg;
         this.router = routerArg;
     }
 
-    /// Executes the full recovery sequence.
-    ///
-    /// This method blocks until recovery is complete. After it
-    /// returns, the matching engine is in a consistent state with
-    /// all snapshots loaded, all commands replayed from the
-    /// sequencer log, and a RECOVERY_FENCE written to the event
-    /// log.
-    ///
-    /// If no snapshots exist and the watermark is zero, replay
-    /// starts from the beginning of the command log.
+    /// Executes the full recovery sequence. Blocks until the processors hold the pre-crash state.
     public void recover() {
         long startTimeMs = System.currentTimeMillis();
         log.info("Recovery started");
 
-        // Step 1: Load snapshots
-        Map<Integer, SnapshotLoader.InstrumentSnapshot> snapshots =
-                snapshotLoader.loadAll();
-        long maxSnapshotSeqNo = 0L;
-
-        if (snapshots.isEmpty()) {
-            log.info("No snapshots found -- full replay required");
+        // Step 1: restore the newest valid venue snapshot, if any.
+        long snapshotSeqNo = 0L;
+        byte[] snapshot = snapshotStore == null ? null : snapshotStore.latest();
+        if (snapshot == null) {
+            log.info("No venue snapshot -- full command-log replay");
         } else {
-            log.info("Loaded {} instrument snapshots",
-                    snapshots.size());
-            for (var snap : snapshots.values()) {
-                log.info("  instrument={} snapshotSeqNo={}"
-                        + " orders={} stops={} tradingState={}",
-                        snap.instrumentId(),
-                        snap.snapshotSeqNo(),
-                        snap.orders().size(),
-                        snap.stops().size(),
-                        snap.tradingState());
-                if (snap.snapshotSeqNo() > maxSnapshotSeqNo) {
-                    maxSnapshotSeqNo = snap.snapshotSeqNo();
-                }
-            }
+            snapshotSeqNo = router.restoreSnapshot(snapshot);
+            restoredSnapshotSeqNo = snapshotSeqNo;
+            log.info("Venue snapshot restored: seqNo={} ({} bytes)", snapshotSeqNo, snapshot.length);
         }
 
-        // Step 2: Read watermark
-        long watermarkSeqNo = watermarkStore.read();
-        log.info("Watermark: lastAppliedSeqNo={}", watermarkSeqNo);
-
-        // Step 3: Determine replay start
-        long replayStart =
-                Math.max(maxSnapshotSeqNo, watermarkSeqNo) + 1;
-        log.info("Replay start position: {}", replayStart);
-
-        // Step 4: Replay commands (suppress event-log writes during replay —
+        // Step 2: replay the rest of the log (suppress event-log writes during replay —
         // replay runs on the Spring init thread, not the matching thread, so the
-        // Chronicle Queue StoreAppender must not be stamped to the wrong thread)
+        // Chronicle Queue StoreAppender must not be stamped to the wrong thread).
+        long replayStart = snapshotSeqNo + 1;
         router.setRecoveryMode(true);
         long replayed;
         try {
@@ -132,17 +91,20 @@ public final class MatchingRecoveryCoordinator {
             router.setRecoveryMode(false);
         }
 
-        // Step 5: Write RECOVERY_FENCE to event log
+        // Step 3: write RECOVERY_FENCE to the event log.
         writeFence();
 
-        // Step 6: Signal recovery complete
         recovered = true;
         long elapsedMs = System.currentTimeMillis() - startTimeMs;
-        log.info("Recovery complete: replayed {} commands in {} ms"
-                + " (snapshotSeqNo={} watermarkSeqNo={}"
-                + " replayStart={})",
-                replayed, elapsedMs,
-                maxSnapshotSeqNo, watermarkSeqNo, replayStart);
+        log.info("Recovery complete: replayed {} commands from seqNo {} in {} ms (snapshotSeqNo={})",
+                replayed, replayStart, elapsedMs, snapshotSeqNo);
+    }
+
+    /// The sequence number of the venue snapshot recovery restored, or 0 for a full replay.
+    ///
+    /// @return the snapshot's sequence number, or 0
+    public long restoredSnapshotSeqNo() {
+        return restoredSnapshotSeqNo;
     }
 
     /// Returns true if recovery has completed successfully.

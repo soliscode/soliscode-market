@@ -1,0 +1,114 @@
+package com.soliscode.market.matching;
+
+import java.util.Arrays;
+
+import org.jspecify.annotations.Nullable;
+
+/// T-0210: the venue snapshot format — the complete matching state of every instrument of a
+/// [MatchingInstruments] registry at one command sequence number, plus the bustable-fill index.
+///
+/// Layout (all integers big-endian as written by [SnapshotBuffer]):
+///
+/// | Field | |
+/// |-------|-|
+/// | magic `VSNP`, format version | int, int |
+/// | sequence number | long — every instrument's state is as of this command |
+/// | instrument count, then per instrument (ascending id): id, section | [InstrumentProcessor#writeSnapshot] |
+/// | fill index present, fill index | [AdminCommandProcessor#writeFillIndex] |
+/// | end marker | int |
+///
+/// The snapshot is taken on the matching thread between two commands, so it is consistent across
+/// instruments; recovery restores it and replays the command log from `seqNo + 1`.
+///
+/// Thread safety: stateless; the registry must only be touched by its matching thread.
+public final class VenueSnapshots {
+
+    /// `VSNP`.
+    static final int MAGIC = 0x5653_4E50;
+    /// Format version.
+    static final int VERSION = 1;
+    private static final int END = 0x0E4D_E4D0;
+
+    private VenueSnapshots() {
+    }
+
+    /// Writes the venue snapshot of `instruments` (and `admin`'s fill index) into `out`.
+    ///
+    /// @param out the buffer (reset by the caller)
+    /// @param seqNo the sequence number of the last command applied
+    /// @param instruments the registry
+    /// @param admin the admin processor holding the fill index, or `null`
+    public static void write(final SnapshotBuffer out, final long seqNo, final MatchingInstruments instruments,
+            final @Nullable AdminCommandProcessor admin) {
+        out.putInt(MAGIC).putInt(VERSION).putLong(seqNo);
+        InstrumentProcessor[] processors = instruments.all().clone();
+        Arrays.sort(processors, (a, b) -> Integer.compare(a.instrumentId, b.instrumentId));
+        out.putInt(processors.length);
+        for (InstrumentProcessor processor : processors) {
+            out.putInt(processor.instrumentId);
+            processor.writeSnapshot(out);
+        }
+        out.putBoolean(admin != null);
+        if (admin != null) {
+            admin.writeFillIndex(out);
+        }
+        out.putInt(END);
+    }
+
+    /// Returns the sequence number a snapshot was taken at, without restoring it.
+    ///
+    /// @param bytes the snapshot
+    /// @return its sequence number
+    public static long seqNo(final byte[] bytes) {
+        SnapshotBuffer in = SnapshotBuffer.forReading(bytes, 0, bytes.length);
+        readHeader(in);
+        return in.getLong();
+    }
+
+    /// Restores a venue snapshot into a registry whose processors are all fresh.
+    ///
+    /// @param bytes the snapshot
+    /// @param instruments the registry to restore into
+    /// @param admin the admin processor to restore the fill index into, or `null`
+    /// @return the snapshot's sequence number; replay the command log from the next one
+    public static long restore(final byte[] bytes, final MatchingInstruments instruments,
+            final @Nullable AdminCommandProcessor admin) {
+        SnapshotBuffer in = SnapshotBuffer.forReading(bytes, 0, bytes.length);
+        readHeader(in);
+        long seqNo = in.getLong();
+        int count = in.getInt();
+        for (int i = 0; i < count; i++) {
+            int instrumentId = in.getInt();
+            InstrumentProcessor processor = instruments.getOrCreate(instrumentId);
+            if (processor == null) {
+                throw new IllegalStateException("Snapshot has instrument " + instrumentId
+                        + ", which this venue cannot create");
+            }
+            processor.restoreSnapshot(in);
+        }
+        boolean hasFills = in.getBoolean();
+        if (hasFills) {
+            if (admin != null) {
+                admin.restoreFillIndex(in);
+            } else {
+                new AdminCommandProcessor(MatchingInstruments.of(), null, 0, null).restoreFillIndex(in);
+            }
+        }
+        if (in.getInt() != END) {
+            throw new IllegalStateException("Venue snapshot is misaligned at its end");
+        }
+        instruments.restoredTo(seqNo);
+        return seqNo;
+    }
+
+    private static void readHeader(final SnapshotBuffer in) {
+        int magic = in.getInt();
+        int version = in.getInt();
+        if (magic != MAGIC) {
+            throw new IllegalStateException("Not a venue snapshot (magic " + Integer.toHexString(magic) + ")");
+        }
+        if (version != VERSION) {
+            throw new IllegalStateException("Unsupported venue snapshot version " + version);
+        }
+    }
+}

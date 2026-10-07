@@ -6,8 +6,6 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.market.api.Account;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.Firm;
@@ -15,6 +13,9 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
+
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 /// Per-record handler that decodes membership `ENTITY_JSON` broadcast
 /// records (commandTypes 50–56) and applies them to a local
@@ -110,7 +111,7 @@ public final class MembershipBroadcastTailer
     }
 
     private void applyRecord(final byte commandType, final String json, final Principal by, final String reason)
-            throws JsonProcessingException {
+            throws JacksonException {
         int wire = commandType & 0xFF;
         if (wire == AdminCommandType.CREATE_FIRM.wireValue()) {
             Firm firm = mapper.readValue(json, Firm.class);
