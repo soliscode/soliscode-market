@@ -522,29 +522,31 @@ public final class ArtioFixTranslator {
             String origClOrdId = a.origClOrdId().toString();
             long orderId = orderContextStore.getOrderIdByClOrdId(origClOrdId);
             if (orderId < 0) {
-                rejectCallback.rejectCancel("Unknown OrigClOrdID: " + origClOrdId);
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_UNKNOWN_ORDER, null,
+                        "Unknown OrigClOrdID: " + origClOrdId);
                 return null;
             }
 
             MutableOrderContext ctx = orderContextStore.get(orderId);
             if (ctx == null || ctx.leavesQty() == 0) {
-                rejectCallback.rejectCancel("Order already terminal");
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, ctx, "Order already terminal");
                 return null;
             }
             if (ctx.isPendingReplace()) {
-                rejectCallback.rejectCancel("Order is pending replace");
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_ALREADY_PENDING, ctx, "Order is pending replace");
                 return null;
             }
 
             String symbol = a.symbol().toString();
             if (!symbol.equals(ctx.symbol())) {
-                rejectCallback.rejectCancel("Symbol mismatch");
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, "Symbol mismatch");
                 return null;
             }
 
             if (ctx.isSuspended()) {
                 String cancelClOrdId = a.clOrdId().toString();
                 orderContextStore.updateClOrdId(orderId, cancelClOrdId);
+                ctx.setCancelRequested(true);
                 rejectCallback.onSuspendedCancel(ctx);
                 return null;
             }
@@ -553,12 +555,14 @@ public final class ArtioFixTranslator {
 
             String cancelClOrdId = a.clOrdId().toString();
             orderContextStore.updateClOrdId(orderId, cancelClOrdId);
+            // T-0214: the confirmation of this cancel answers a request, so it carries OrigClOrdID.
+            ctx.setCancelRequested(true);
 
             return commandFactory.cancel(sessionId, instrumentId, orderId);
 
         } catch (Exception e) {
             log.error("Failed to translate OrderCancelRequest", e);
-            rejectCallback.rejectCancel("Internal error");
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, null, "Internal error");
             return null;
         }
     }
@@ -593,33 +597,35 @@ public final class ArtioFixTranslator {
             String origClOrdId = a.origClOrdId().toString();
             long orderId = orderContextStore.getOrderIdByClOrdId(origClOrdId);
             if (orderId < 0) {
-                rejectCallback.rejectCancel("Unknown OrigClOrdID: " + origClOrdId);
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_UNKNOWN_ORDER, null,
+                        "Unknown OrigClOrdID: " + origClOrdId);
                 return null;
             }
 
             MutableOrderContext origCtx = orderContextStore.get(orderId);
             if (origCtx == null || origCtx.leavesQty() == 0) {
-                rejectCallback.rejectCancel("Order already terminal");
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_TOO_LATE, origCtx, "Order already terminal");
                 return null;
             }
             if (origCtx.isSuspended()) {
-                rejectCallback.rejectCancel("Cannot replace suspended order");
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Cannot replace suspended order");
                 return null;
             }
             if (origCtx.isPendingReplace()) {
-                rejectCallback.rejectCancel("Order is pending replace");
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_ALREADY_PENDING, origCtx,
+                        "Order is pending replace");
                 return null;
             }
 
             String symbol = a.symbol().toString();
             if (!symbol.equals(origCtx.symbol())) {
-                rejectCallback.rejectCancel("Symbol mismatch");
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Symbol mismatch");
                 return null;
             }
 
             int instrumentId = instrumentService.resolveInstrumentId(symbol);
             if (instrumentId < 0) {
-                rejectCallback.rejectCancel("Unknown symbol: " + symbol);
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Unknown symbol: " + symbol);
                 return null;
             }
 
@@ -641,22 +647,25 @@ public final class ArtioFixTranslator {
             int domainSide = domainSide(fixSide);
 
             if (domainSide != origCtx.side()) {
-                rejectCallback.rejectCancel("Side cannot be changed on cancel/replace");
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Side cannot be changed on cancel/replace");
                 return null;
             }
 
             int origExecInst = origCtx.execInst();
             if ((origExecInst & ExecInstFlags.DNI) != 0 && qty > origCtx.quantity()) {
-                rejectCallback.rejectCancel("DNI: quantity may not increase on cancel/replace");
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
+                        "DNI: quantity may not increase on cancel/replace");
                 return null;
             }
             if ((origExecInst & ExecInstFlags.DNR) != 0 && qty < origCtx.quantity()) {
-                rejectCallback.rejectCancel("DNR: quantity may not reduce on cancel/replace");
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
+                        "DNR: quantity may not reduce on cancel/replace");
                 return null;
             }
 
             if (orderContextStore.isClOrdIdUsed(clOrdId)) {
-                rejectCallback.rejectCancel("Duplicate ClOrdID: " + clOrdId);
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_DUPLICATE_CL_ORD_ID, origCtx,
+                        "Duplicate ClOrdID: " + clOrdId);
                 return null;
             }
 
@@ -681,13 +690,13 @@ public final class ArtioFixTranslator {
                 String raw = a.execInst().toString();
                 Integer parsed = ExecInstFlags.parse(raw);
                 if (parsed == null) {
-                    rejectCallback.rejectCancel("Unsupported ExecInst flag: " + raw);
+                    rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, "Unsupported ExecInst flag: " + raw);
                     return null;
                 }
                 switch (execInstCancelReplacePolicy) {
                     case REJECT_ON_CHANGE -> {
                         if (parsed.intValue() != origExecInst) {
-                            rejectCallback.rejectCancel(
+                            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
                                     "ExecInst may not be changed on cancel/replace");
                             return null;
                         }
@@ -695,7 +704,8 @@ public final class ArtioFixTranslator {
                     case ALLOW_CHANGE -> {
                         for (ExecInstFeature flag : ExecInstFeature.values()) {
                             if (ExecInstFlags.has(parsed, flag) && !featureSet.supports(flag)) {
-                                rejectCallback.rejectCancel(FeatureRejectText.forValue(flag));
+                                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx,
+                                        FeatureRejectText.forValue(flag));
                                 return null;
                             }
                         }
@@ -724,7 +734,7 @@ public final class ArtioFixTranslator {
                     replacementCtx, instrumentId, rateLimitCtx, "G",
                     firmId, senderCompId, restingOrderCount, transactTimeMs);
             if (rejection != null) {
-                rejectCallback.rejectCancel(rejection);
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, origCtx, rejection);
                 return null;
             }
 
@@ -741,7 +751,7 @@ public final class ArtioFixTranslator {
 
         } catch (Exception e) {
             log.error("Failed to translate OrderCancelReplaceRequest", e);
-            rejectCallback.rejectCancel("Internal error");
+            rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, null, "Internal error");
             return null;
         }
     }
@@ -1418,9 +1428,26 @@ public final class ArtioFixTranslator {
             rejectOrder(orderId, reason);
         }
 
-        /// Sends a rejection for a cancel or cancel/replace message.
+        /// Sends a rejection for a cancel or cancel/replace message whose cause carries no
+        /// specific reason code and whose order is not known (also used by the mass-cancel
+        /// and RFQ paths).
         /// @param reason rejection reason text
         void rejectCancel(String reason);
+
+        /// T-0214 — Sends a rejection for an `OrderCancelRequest` or
+        /// `OrderCancelReplaceRequest`, with the reason code and, when it was resolved, the
+        /// order the request targeted (so the reject can carry its id and status). The request
+        /// type is known to the session handler from the message being processed.
+        ///
+        /// The default drops the code and the order and calls [#rejectCancel(String)].
+        ///
+        /// @param cxlRejReason canonical cancel reject reason ([OeCodes] `CXL_REJ_*`)
+        /// @param order the targeted order's context, or `null` if it was not resolved
+        /// @param reason rejection reason text
+        default void rejectCancel(final int cxlRejReason, final @Nullable MutableOrderContext order,
+                                  final String reason) {
+            rejectCancel(reason);
+        }
 
         /// Fired when an inbound 35=D carries `ExecInst='S' (Suspend)`
         /// and passes pre-trade validation.

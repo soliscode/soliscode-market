@@ -165,8 +165,9 @@ public final class ArtioExecutionReportBuilder {
         encoder.execType(mapExecType(execType));
         encoder.ordStatus(deriveOrdStatus(execType, leavesQty, ctx.cumQty()));
         encoder.clOrdID(ctx.clOrdId());
-        if (execType == EXEC_REPLACE && ctx.prevClOrdId() != null) {
-            encoder.origClOrdID(ctx.prevClOrdId());
+        final String origClOrdId = origClOrdIdFor(execType, ctx);
+        if (origClOrdId != null) {
+            encoder.origClOrdID(origClOrdId);
         }
         if (isBustOrCorrect) {
             encoder.execRefID(Long.toString(event.fillId()));
@@ -265,8 +266,9 @@ public final class ArtioExecutionReportBuilder {
         view.execType(oeExecType(mapExecType(execType)));
         view.ordStatus(oeOrdStatus(deriveOrdStatus(execType, leavesQty, ctx.cumQty())));
         view.clOrdId(ctx.clOrdId());
-        if (execType == EXEC_REPLACE && ctx.prevClOrdId() != null) {
-            view.origClOrdId(ctx.prevClOrdId());
+        final String origClOrdId = origClOrdIdFor(execType, ctx);
+        if (origClOrdId != null) {
+            view.origClOrdId(origClOrdId);
         }
         if (isBustOrCorrect) {
             view.execRefId(event.fillId());
@@ -323,6 +325,10 @@ public final class ArtioExecutionReportBuilder {
     /// @param view the reusable view to fill
     public void fillSuspendedCancel(final MutableOrderContext ctx, final MutableOeExecReportView view) {
         fillSuspendedReport(ctx, view, OeExecType.CANCELLED, OeOrdStatus.CANCELLED, 0L);
+        final String origClOrdId = origClOrdIdFor(EXEC_CANCELLED, ctx);
+        if (origClOrdId != null) {
+            view.origClOrdId(origClOrdId);
+        }
     }
 
     private void fillSuspendedReport(final MutableOrderContext ctx, final MutableOeExecReportView view,
@@ -432,7 +438,12 @@ public final class ArtioExecutionReportBuilder {
     /// @param ctx the suspended order context being cancelled
     /// @return populated encoder carrying `ExecType=4`
     ExecutionReportEncoder buildSuspendedCancel(final MutableOrderContext ctx) {
-        return buildSuspendedReport(ctx, FIX_EXEC_CANCELLED, FIX_ORDSTATUS_CANCELLED);
+        ExecutionReportEncoder encoder = buildSuspendedReport(ctx, FIX_EXEC_CANCELLED, FIX_ORDSTATUS_CANCELLED);
+        final String origClOrdId = origClOrdIdFor(EXEC_CANCELLED, ctx);
+        if (origClOrdId != null) {
+            encoder.origClOrdID(origClOrdId);
+        }
+        return encoder;
     }
 
     private ExecutionReportEncoder buildSuspendedReport(final MutableOrderContext ctx,
@@ -574,6 +585,18 @@ public final class ArtioExecutionReportBuilder {
                                       ? FIX_ORDSTATUS_PARTIAL : FIX_ORDSTATUS_NEW;
             default                -> FIX_ORDSTATUS_NEW;
         };
+    }
+
+    /// Returns the `OrigClOrdID (41)` a report carries, or `null` for none. A report that
+    /// answers a request which renamed the order carries the `ClOrdID` the order had before
+    /// that request: a replace confirmation, or (T-0214) the confirmation of a participant's
+    /// `OrderCancelRequest`. An unsolicited cancel (expiry, self-match prevention,
+    /// cancel-on-disconnect, mass cancel, admin, CINB) answers no request and carries none.
+    private static @Nullable String origClOrdIdFor(final int execType, final MutableOrderContext ctx) {
+        if (execType == EXEC_REPLACE || (execType == EXEC_CANCELLED && ctx.isCancelRequested())) {
+            return ctx.prevClOrdId();
+        }
+        return null;
     }
 
     private static long computeAvgPxFixed(final MutableOrderContext ctx) {

@@ -87,6 +87,9 @@ public final class MutableOrderContext {
     private volatile @Nullable String currentClOrdId;
     // saved before each replace so EXEC_REPLACE can emit OrigClOrdID (tag 41)
     private volatile @Nullable String prevClOrdId;
+    /// T-0214 — `true` once a participant's `OrderCancelRequest` for this order has been
+    /// accepted and forwarded: the cancel confirmation then answers that request.
+    private volatile boolean cancelRequested;
 
     /// Creates a mutable context wrapping the given immutable order
     /// context. Equivalent to calling the senderCompID-aware
@@ -289,6 +292,20 @@ public final class MutableOrderContext {
     /// `ExecutionReportBuilder` once stamped on the outbound 35=8.
     /// @param text the text to attach, or `null` to clear
     public void setCancelText(final @Nullable String text) { this.cancelText = text; }
+
+    /// T-0214 — Returns `true` if a participant's cancel request for this order has been
+    /// accepted, so the next cancel confirmation answers it (and carries `OrigClOrdID`). An
+    /// unsolicited cancel (expiry, self-match prevention, cancel-on-disconnect, mass cancel,
+    /// admin) leaves this `false`.
+    /// @return whether an accepted cancel request is outstanding
+    public boolean isCancelRequested() { return cancelRequested; }
+
+    /// T-0214 — Records (or withdraws, when the request could not be forwarded) an accepted
+    /// participant cancel request. Set on the inbound thread before the cancel is dispatched.
+    /// @param cancelRequestedArg `true` when a cancel request has been accepted
+    public void setCancelRequested(final boolean cancelRequestedArg) {
+        this.cancelRequested = cancelRequestedArg;
+    }
 
     /// T-0045 — Returns `true` if this order is parked in the
     /// session-side suspended state (never forwarded to matching).

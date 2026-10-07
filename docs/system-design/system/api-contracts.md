@@ -396,10 +396,10 @@ The external API between participants and the system uses FIX 4.4. Key message t
 | 32 | LastQty | Fill quantity for this event |
 | 58 | Text | Human-readable rejection reason |
 | 103 | OrdRejReason | 0=BrokerCredit, 1=Unknown symbol, 2=Exchange closed, 3=Order exceeds limit, 4=Too late to enter, 5=Unknown order (**`OrderCancelRequest`/`OrderCancelReplaceRequest` only** — FIX 4.4 reserves this code for cancel/cancel-replace requests referencing an unknown order; it is never emitted on `NewOrderSingle` rejects), 11=UnsupportedOrderCharacteristic, 99=Other. **Consolidated mapping:** For the complete mapping from each pre-trade validation rule (P-1, Q-1, I-1, N-1, etc.) to its emitted `OrdRejReason` code and `Text` value, see [Feature 004 Pre-Trade Checks requirements.md](../../features/004-pre-trade-checks/requirements.md) — the per-rule rejection table there is the normative source. |
-| 102 | CxlRejReason | 0=Too late to cancel, 1=Unknown order, 3=Order already in pending status |
-| 37 | OrderID | Server-assigned order identity; required on every `ExecutionReport` and `OrderCancelReject`; see OrderID generation below |
+| 102 | CxlRejReason | 0=Too late to cancel, 1=Unknown order, 3=Order already in pending status, 6=Duplicate ClOrdID, 99=Other (the cause is in `Text (58)`). See "OrderCancelReject content" below |
+| 37 | OrderID | Server-assigned order identity; required on every `ExecutionReport` and `OrderCancelReject`; on an `OrderCancelReject` for an order the venue cannot resolve it is the literal `NONE`; see OrderID generation below |
 | 17 | ExecID | Server-assigned execution identity; required on every `ExecutionReport`; unique across the lifetime of the system |
-| 434 | CxlRejResponseTo | 1=OrderCancelRequest, 2=OrderCancelReplaceRequest |
+| 434 | CxlRejResponseTo | 1=OrderCancelRequest, 2=OrderCancelReplaceRequest, set from the type of the rejected request |
 
 #### RFQ Key FIX Fields
 
@@ -452,7 +452,31 @@ FIX 5.0+ defines `ExecType=W` (Triggered) for stop order triggers, but this valu
 
 The trigger `ExecType=New` is emitted before the converted order's matching sweep begins. FIX clients receive the trigger report before any fill reports from the converted order. Both reports share the same `OrderID`.
 
-**Note:** The trigger `ExecType=New` report does **not** include `OrigClOrdID` (tag 41). Tag 41 is only present on `OrderCancelReplaceRequest` confirmations (`ExecType=Replace`). A client receiving the trigger report and seeing `ExecType=New` with a changed `OrdType` should not expect tag 41.
+**Note:** The trigger `ExecType=New` report does **not** include `OrigClOrdID` (tag 41). Tag 41 is present only on a report that answers a request which renamed the order: an `OrderCancelReplaceRequest` confirmation (`ExecType=Replace`) or an `OrderCancelRequest` confirmation (`ExecType=Canceled`). A client receiving the trigger report and seeing `ExecType=New` with a changed `OrdType` should not expect tag 41.
+
+**OrigClOrdID on cancel reports (T-0214).** The `ExecType=Canceled` report that answers an `OrderCancelRequest` carries `ClOrdID (11)` = the cancel request's id and `OrigClOrdID (41)` = the id the order had before the cancel. A cancel the participant did not request carries no tag 41 and keeps the order's own `ClOrdID`: expiry, the unfilled remainder of an IOC/FOK order, self-match prevention, cancel-on-disconnect, mass cancel, admin and kill-switch cancels, and cancel-if-not-best.
+
+**OrderCancelReject content (T-0214).**
+
+| Field | Known order | Unknown order |
+|-------|-------------|---------------|
+| `OrderID (37)` | the order's id | `NONE` |
+| `OrdStatus (39)` | the order's current status: 0 New, 1 Partially filled, 2 Filled, 9 Suspended | 8 Rejected |
+| `ClOrdID (11)` / `OrigClOrdID (41)` | echoed from the request | echoed from the request |
+| `CxlRejResponseTo (434)` | 1 for a rejected cancel request, 2 for a rejected cancel/replace request | same |
+| `CxlRejReason (102)` | see the causes below | 1 |
+
+| Cause (raised by the session layer before the request reaches matching) | `CxlRejReason (102)` |
+|---|---|
+| `OrigClOrdID` names no order the venue can resolve (never existed, or already cancelled or expired) | 1 Unknown order |
+| The order is fully filled | 0 Too late to cancel |
+| A cancel/replace is already pending for the order | 3 Order already in pending status |
+| The cancel/replace reuses a `ClOrdID` already used | 6 Duplicate ClOrdID |
+| Symbol does not match the order; unknown symbol; side changed; quantity increase or reduction forbidden by the order's `ExecInst`; unsupported or changed `ExecInst`; a pre-trade check on the replacement fails; cancel/replace of a suspended order; the venue is too busy to queue the request; internal error | 99 Other, with the cause in `Text (58)` |
+
+A cancel or cancel/replace request that carries no `ClOrdID` or no `OrigClOrdID` cannot be answered with an `OrderCancelReject` (both are required on it). It is answered with a `BusinessMessageReject (35=j)`, `BusinessRejectReason (380) = 5` (conditionally required field missing), `RefMsgType (372)` = the request's type, and a text naming the missing field.
+
+A cancel/replace that passes the session layer and is then refused by the matching engine (for example an order-type change) is currently reported as an `ExecutionReport` with `ExecType=Rejected`, not as an `OrderCancelReject`; see #219.
 
 **Stop trigger dual ExecType=New — client integration note:** Clients receive two `ExecType=New` reports for a stop order — one at submission (`OrdType=3 Stop` or `OrdType=4 StopLimit`) and one at trigger (`OrdType` changes to `1 Market` or `2 Limit` respectively). Clients must distinguish these by `OrdType`: the first New has the original stop `OrdType`; the second New has the converted `OrdType`. Both carry the same `OrderID` (tag 37).
 
@@ -661,7 +685,8 @@ type=RfqCancelled|targSessId=1|rfqId=9000000001|status=0
 
 - **Request:** FIX OrderCancelRequest (MsgType=F) from participant
 - **Response:** FIX ExecutionReport (MsgType=8) with ExecType=Cancelled
-- **Error:** FIX OrderCancelReject (MsgType=9) with CxlRejReason (0=Too late to cancel, 1=Unknown order, 3=Order already in pending status)
+- **Error:** FIX OrderCancelReject (MsgType=9) with `CxlRejResponseTo=1` and CxlRejReason (0=Too late to cancel, 1=Unknown order, 3=Order already in pending status, 99=Other); see "OrderCancelReject content"
+- **Success:** the `ExecType=Canceled` report carries `OrigClOrdID (41)` = the order's previous `ClOrdID`
 - **Idempotency:** No. A cancel of an already-cancelled or filled order returns OrderCancelReject.
 
 ### Order Cancel/Replace
@@ -747,6 +772,8 @@ When the venue feature catalog (`market.features`, see [architecture.md §5.12](
 | CxlRejReason=0 | Too late to cancel | Order already filled or in terminal state | No recovery needed |
 | CxlRejReason=1 | Unknown order | Cancel target not found | Verify OrigClOrdID |
 | CxlRejReason=3 | Order already in pending status | A CancelReplaceRequest is already pending for this order | Wait for pending operation to resolve before retrying |
+| CxlRejReason=6 | Duplicate ClOrdID | The cancel/replace request's `ClOrdID` was already used | Retry with a new ClOrdID |
+| CxlRejReason=99 | Other | Any other cause; `Text (58)` describes it | Read the text |
 | QuoteStatus=0 | Quote accepted | Dealer's quote was accepted into the RFQ session | No action needed |
 | QuoteStatus=5 | Quote rejected | Dealer's quote was rejected by the RFQ engine | Review quote parameters and resubmit if RFQ is still active |
 

@@ -117,6 +117,35 @@ class Fix44OeWireParityTest {
     }
 
     @Test
+    void confirmationOfARequestedCancel_carriesOrigClOrdId_identically() {
+        // T-0214: an intentional wire change, made on both paths. Before, the report was
+        // ...|37=<id>|11=CXL-1|17=...; now it is ...|37=<id>|11=CXL-1|41=ORD-001|17=...
+        Supplier<MutableOrderContext> cancelRequested = () -> {
+            MutableOrderContext ctx = limitOrder();
+            ctx.updateClOrdId("CXL-1");
+            ctx.setCancelRequested(true);
+            return ctx;
+        };
+        MatchingEvent event = event(ExecType.CANCELLED.wireValue(), 0, 0, 0, 0L);
+        String legacy = legacyReport(cancelRequested.get(), event);
+        assertThat(pluginReport(cancelRequested.get(), event)).isEqualTo(legacy);
+        assertThat(legacy).contains("\u000111=CXL-1\u000141=ORD-001\u0001");
+    }
+
+    @Test
+    void unsolicitedCancelOfARenamedOrder_carriesNoOrigClOrdId_identically() {
+        Supplier<MutableOrderContext> replacedEarlier = () -> {
+            MutableOrderContext ctx = limitOrder();
+            ctx.updateClOrdId("ORD-002");
+            return ctx;
+        };
+        MatchingEvent event = event(ExecType.CANCELLED.wireValue(), 0, 0, 0, 0L);
+        String legacy = legacyReport(replacedEarlier.get(), event);
+        assertThat(pluginReport(replacedEarlier.get(), event)).isEqualTo(legacy);
+        assertThat(legacy).doesNotContain("\u000141=");
+    }
+
+    @Test
     void fillAfterEarlierFills_reportsTheSameAveragePrice() {
         Supplier<MutableOrderContext> partlyFilled = () -> {
             MutableOrderContext ctx = limitOrder();
@@ -230,32 +259,41 @@ class Fix44OeWireParityTest {
 
     @Test
     void orderCancelRejects_areByteIdentical() {
-        // Both ids are always present: the acceptor sends no cancel reject without them (the
-        // generated encoder never could encode one).
-        String[][] requests = {
-            {"CXL-1", "ORD-1", "Unknown order"},
-            {"CXL-2", "ORD-1", "Too late to cancel"},
-            {"CXL-3", "ORD-7", ""},
+        // T-0214 changed what the venue puts in a cancel reject (the request type, a reason
+        // code, the real order id and status); the encoding of each field is unchanged, so the
+        // plugin still matches the generated encoder for every combination.
+        //   before: 35=9|37=NONE|11=CXL-2|41=ORD-1|39=8|434=1|102=99|58=Order already terminal|
+        //   after:  35=9|37=281474976710663|11=CXL-2|41=ORD-1|39=2|434=1|102=0|58=Order already terminal|
+        // {orderId, clOrdId, origClOrdId, ordStatus char, responseTo char, reason, text}
+        String[][] rejects = {
+            {"NONE", "CXL-1", "NOPE", "8", "1", "1", "Unknown OrigClOrdID: NOPE"},
+            {Long.toString(ORDER_ID), "CXL-2", "ORD-1", "2", "1", "0", "Order already terminal"},
+            {Long.toString(ORDER_ID), "ORD-2", "ORD-1", "1", "2", "3", "Order is pending replace"},
+            {Long.toString(ORDER_ID), "ORD-1", "ORD-1", "0", "2", "6", "Duplicate ClOrdID: ORD-1"},
+            {Long.toString(ORDER_ID), "CXL-3", "ORD-7", "9", "1", "99", ""},
         };
-        for (String[] request : requests) {
-            // The pre-plugin ArtioMarketAcceptor.sendCancelReject, call for call.
+        for (String[] reject : rejects) {
             OrderCancelRejectEncoder ocr = new OrderCancelRejectEncoder();
-            ocr.orderID("NONE");
-            ocr.ordStatus('8');
-            ocr.cxlRejResponseTo('1');
-            ocr.cxlRejReason(99);
-            if (request[0] != null) {
-                ocr.clOrdID(request[0]);
-            }
-            if (request[1] != null) {
-                ocr.origClOrdID(request[1]);
-            }
-            if (!request[2].isEmpty()) {
-                ocr.text(request[2]);
+            ocr.orderID(reject[0]);
+            ocr.ordStatus(reject[3].charAt(0));
+            ocr.cxlRejResponseTo(reject[4].charAt(0));
+            ocr.cxlRejReason(Integer.parseInt(reject[5]));
+            ocr.clOrdID(reject[1]);
+            ocr.origClOrdID(reject[2]);
+            if (!reject[6].isEmpty()) {
+                ocr.text(reject[6]);
             }
 
+            OeOrdStatus status = switch (reject[3]) {
+                case "0" -> OeOrdStatus.NEW;
+                case "1" -> OeOrdStatus.PARTIALLY_FILLED;
+                case "2" -> OeOrdStatus.FILLED;
+                case "9" -> OeOrdStatus.SUSPENDED;
+                default -> OeOrdStatus.REJECTED;
+            };
             MutableOeCancelRejectView view = new MutableOeCancelRejectView();
-            view.set("NONE", request[0], request[1], OeOrdStatus.REJECTED, true, 99, request[2]);
+            view.set(reject[0], reject[1], reject[2], status, "1".equals(reject[4]),
+                    Integer.parseInt(reject[5]), reject[6]);
 
             assertThat(framed(plugin.encodeOrderCancelRejectBody(view, body, 0))).isEqualTo(encode(ocr));
         }

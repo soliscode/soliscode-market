@@ -1,0 +1,441 @@
+package com.soliscode.market.session;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+import org.agrona.concurrent.UnsafeBuffer;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.Account;
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.Firm;
+import com.soliscode.market.api.Instrument;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.fixoe.spi.OeCodes;
+import com.soliscode.market.api.fixoe.spi.OeOrdStatus;
+import com.soliscode.market.refdata.InMemoryInstrumentService;
+import com.soliscode.market.refdata.InMemoryMembershipService;
+import com.soliscode.market.session.fixoe.MutableOeCancelRejectView;
+import com.soliscode.market.session.fixoe.MutableOeExecReportView;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/// T-0214 — FIX 4.4 conformance of the venue's replies to cancel and cancel/replace requests:
+/// the reason code and order each reject cause carries, the content of the
+/// `OrderCancelReject`, and `OrigClOrdID` on the confirmation of a requested cancel but not on
+/// an unsolicited one.
+@Tag("unit")
+class CancelReplyConformanceTest {
+
+    private static final long ORDER_ID = (1L << 48) | 9L;
+
+    private OrderContextStore orderContextStore;
+    private ArtioFixTranslator translator;
+    private ArtioExecutionReportBuilder builder;
+    private final List<CancelReject> cancelRejects = new ArrayList<>();
+    private long seqNo = 1;
+    /// Length of the message last built by [#message].
+    private int lastLength;
+
+    private record CancelReject(int cxlRejReason, @Nullable MutableOrderContext order, String reason) { }
+
+    @BeforeEach
+    void setUp() {
+        InMemoryInstrumentService instrumentService = new InMemoryInstrumentService();
+        instrumentService.applyInstrumentCreated(
+                new Instrument(1, "AAPL", 1, 0, 0, 1, 0, TradingMode.ORDER,
+                        0, 0, false, null, 0, 0, false, false, "DEFAULT", 0, 0),
+                Principal.SYSTEM);
+        InMemoryMembershipService membershipService = new InMemoryMembershipService();
+        membershipService.applyFirmCreated(new Firm(1, "firm1", false, false, 0L, 0L), Principal.SYSTEM);
+        membershipService.applyAccountCreated(
+                new Account(1, 1, "ACCT1", false, 0, 0, 0, 0, 0, 0, 0, 0L, 0L), Principal.SYSTEM);
+        SessionRegistry sessionRegistry = new SessionRegistry();
+        sessionRegistry.register(new SessionRegistry.SessionInfo(
+                "SENDER", "TARGET", 0, SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), true));
+        sessionRegistry.bindSessionId(1, Objects.requireNonNull(sessionRegistry.get("SENDER", "TARGET")));
+        orderContextStore = new OrderContextStore();
+        MarketStateManager msm = new MarketStateManager();
+        msm.open();
+        SessionTradingStateCache tc = new SessionTradingStateCache();
+        tc.setState(1, TradingState.CONTINUOUS);
+        PreTradeValidator preTradeValidator = new PreTradeValidator(
+                instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
+                msm, tc, sessionRegistry, new KillSwitchRegistry(), membershipService,
+                new RateLimitChecker(MessageWeightTable.allOnes(),
+                        new FirmTokenBucketRegistry(), false, null, null, null),
+                Long.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE);
+        translator = new ArtioFixTranslator(instrumentService, membershipService, sessionRegistry,
+                orderContextStore, preTradeValidator, new ArtioStubMatchingCommandFactory());
+        builder = new ArtioExecutionReportBuilder(new ExecIdGenerator(0), new DuplicateEventFilter(2),
+                instrumentService, new LastTradePriceCache(16));
+    }
+
+    // ---------------------------------------------------------------- cancel request causes
+
+    @Test
+    void cancelOfAnUnknownOrder_isRejectedAsUnknownOrder_withNoOrder() {
+        translator.translateCancel(cancel("CXL-1", "NOPE", "AAPL"), 0, lastLength, 1, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_UNKNOWN_ORDER);
+            assertThat(r.order()).isNull();
+            assertThat(r.reason()).isEqualTo("Unknown OrigClOrdID: NOPE");
+        });
+    }
+
+    @Test
+    void cancelOfAFilledOrder_isRejectedAsTooLate_withTheOrder() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        order.addFill(100, 10_000L);
+
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_TOO_LATE);
+            assertThat(r.order()).isSameAs(order);
+        });
+        assertThat(order.isCancelRequested()).isFalse();
+    }
+
+    @Test
+    void cancelOfAnOrderPendingReplace_isRejectedAsAlreadyPending() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        order.setPendingReplace(true);
+
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_ALREADY_PENDING);
+            assertThat(r.order()).isSameAs(order);
+        });
+    }
+
+    @Test
+    void cancelWithTheWrongSymbol_isRejectedAsOther_withTheOrder() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "MSFT"), 0, lastLength, 1, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_OTHER);
+            assertThat(r.order()).isSameAs(order);
+            assertThat(r.reason()).isEqualTo("Symbol mismatch");
+        });
+    }
+
+    @Test
+    void acceptedCancel_renamesTheOrder_andMarksTheCancelAsRequested() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+
+        assertThat(cancelRejects).isEmpty();
+        assertThat(order.clOrdId()).isEqualTo("CXL-1");
+        assertThat(order.prevClOrdId()).isEqualTo("ORD-1");
+        assertThat(order.isCancelRequested()).isTrue();
+    }
+
+    // ---------------------------------------------------------------- cancel/replace request causes
+
+    @Test
+    void replaceOfAnUnknownOrder_isRejectedAsUnknownOrder() {
+        translator.translateCancelReplace(replace("ORD-2", "NOPE", "AAPL", '1', 100, "100"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_UNKNOWN_ORDER);
+            assertThat(r.order()).isNull();
+        });
+    }
+
+    @Test
+    void replaceOfAFilledOrder_isRejectedAsTooLate() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        order.addFill(100, 10_000L);
+
+        translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 100, "100"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_TOO_LATE);
+            assertThat(r.order()).isSameAs(order);
+        });
+    }
+
+    @Test
+    void replaceOfAnOrderPendingReplace_isRejectedAsAlreadyPending() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        order.setPendingReplace(true);
+
+        translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 100, "100"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).singleElement()
+                .extracting(CancelReject::cxlRejReason).isEqualTo(OeCodes.CXL_REJ_ALREADY_PENDING);
+    }
+
+    @Test
+    void replaceReusingAClOrdId_isRejectedAsDuplicateClOrdId() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+
+        translator.translateCancelReplace(replace("ORD-1", "ORD-1", "AAPL", '1', 100, "100"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_DUPLICATE_CL_ORD_ID);
+            assertThat(r.order()).isSameAs(order);
+        });
+    }
+
+    @Test
+    void replaceChangingTheSide_isRejectedAsOther_withTheOrder() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+
+        translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '2', 100, "100"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_OTHER);
+            assertThat(r.order()).isSameAs(order);
+        });
+    }
+
+    // ---------------------------------------------------------------- dispatch failure
+
+    @Test
+    void cancelThatCannotBeForwarded_withdrawsTheRequest_andRejectsAsOther() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+        assertThat(order.isCancelRequested()).isTrue();
+        MatchingCommand cancelCommand = mock(MatchingCommand.class);
+        when(cancelCommand.commandType()).thenReturn(CommandType.CANCEL.wireValue());
+        when(cancelCommand.orderId()).thenReturn(ORDER_ID);
+
+        new MatchingDispatchFailureHandler(orderContextStore).onDispatchFailure(cancelCommand, callback());
+
+        assertThat(order.isCancelRequested()).isFalse();
+        assertThat(order.clOrdId()).isEqualTo("ORD-1");
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_OTHER);
+            assertThat(r.order()).isSameAs(order);
+        });
+    }
+
+    // ---------------------------------------------------------------- reject content
+
+    @Test
+    void rejectForAKnownOrder_carriesItsIdStatusReasonAndRequestType() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        order.addFill(40, 10_000L);
+        MutableOeCancelRejectView view = new MutableOeCancelRejectView();
+
+        CancelRejects.fill(view, true, OeCodes.CXL_REJ_DUPLICATE_CL_ORD_ID, order, "ORD-1", "ORD-1",
+                "Duplicate ClOrdID: ORD-1");
+
+        assertThat(encode(view)).isEqualTo("35=9|37=" + ORDER_ID + "|11=ORD-1|41=ORD-1|39=1|434=2|102=6|"
+                + "58=Duplicate ClOrdID: ORD-1|");
+    }
+
+    @Test
+    void rejectForAnUnknownOrder_carriesNoneAndRejected() {
+        MutableOeCancelRejectView view = new MutableOeCancelRejectView();
+
+        CancelRejects.fill(view, false, OeCodes.CXL_REJ_UNKNOWN_ORDER, null, "CXL-1", "NOPE",
+                "Unknown OrigClOrdID: NOPE");
+
+        assertThat(encode(view)).isEqualTo("35=9|37=NONE|11=CXL-1|41=NOPE|39=8|434=1|102=1|"
+                + "58=Unknown OrigClOrdID: NOPE|");
+    }
+
+    @Test
+    void reportedStatus_followsTheOrdersState() {
+        assertThat(CancelRejects.statusOf(null)).isEqualTo(OeOrdStatus.REJECTED);
+
+        MutableOrderContext open = seedOrder("ORD-1", 100);
+        assertThat(CancelRejects.statusOf(open)).isEqualTo(OeOrdStatus.NEW);
+        open.addFill(40, 10_000L);
+        assertThat(CancelRejects.statusOf(open)).isEqualTo(OeOrdStatus.PARTIALLY_FILLED);
+        open.addFill(60, 10_000L);
+        assertThat(CancelRejects.statusOf(open)).isEqualTo(OeOrdStatus.FILLED);
+
+        MutableOrderContext suspended = newOrder("ORD-S", 100);
+        suspended.markSuspended();
+        assertThat(CancelRejects.statusOf(suspended)).isEqualTo(OeOrdStatus.SUSPENDED);
+    }
+
+    @Test
+    void requestWithoutBothIds_cannotBeAnsweredWithACancelReject() {
+        assertThat(CancelRejects.missingId("CXL-1", "ORD-1")).isNull();
+        assertThat(CancelRejects.missingId(null, "ORD-1")).isEqualTo("ClOrdID (11)");
+        assertThat(CancelRejects.missingId("", "ORD-1")).isEqualTo("ClOrdID (11)");
+        assertThat(CancelRejects.missingId("CXL-1", null)).isEqualTo("OrigClOrdID (41)");
+        assertThat(CancelRejects.missingId("CXL-1", "")).isEqualTo("OrigClOrdID (41)");
+    }
+
+    // ---------------------------------------------------------------- OrigClOrdID on cancel reports
+
+    @Test
+    void confirmationOfARequestedCancel_carriesTheOrdersPreviousClOrdId() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+
+        MutableOeExecReportView view = new MutableOeExecReportView();
+        assertThat(builder.fill(event(ExecType.CANCELLED), order, 0, view)).isTrue();
+
+        assertThat(view.clOrdId().toString()).isEqualTo("CXL-1");
+        assertThat(view.hasOrigClOrdId()).isTrue();
+        assertThat(view.origClOrdId().toString()).isEqualTo("ORD-1");
+    }
+
+    @Test
+    void unsolicitedCancel_carriesNoOrigClOrdId() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+
+        MutableOeExecReportView view = new MutableOeExecReportView();
+        assertThat(builder.fill(event(ExecType.CANCELLED), order, 0, view)).isTrue();
+
+        assertThat(view.clOrdId().toString()).isEqualTo("ORD-1");
+        assertThat(view.hasOrigClOrdId()).isFalse();
+    }
+
+    @Test
+    void unsolicitedCancelOfAReplacedOrder_carriesNoOrigClOrdId() {
+        // The order was renamed by an earlier replace, so it has a previous ClOrdID, but this
+        // cancel answers no request.
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        orderContextStore.updateClOrdId(ORDER_ID, "ORD-2");
+
+        MutableOeExecReportView view = new MutableOeExecReportView();
+        builder.fill(event(ExecType.CANCELLED), order, 0, view);
+
+        assertThat(view.clOrdId().toString()).isEqualTo("ORD-2");
+        assertThat(view.hasOrigClOrdId()).isFalse();
+    }
+
+    @Test
+    void expiryOfAnOrderWithARequestedCancelOutstanding_carriesNoOrigClOrdId() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+
+        MutableOeExecReportView view = new MutableOeExecReportView();
+        builder.fill(event(ExecType.EXPIRED), order, 0, view);
+
+        assertThat(view.hasOrigClOrdId()).isFalse();
+    }
+
+    @Test
+    void replaceConfirmation_stillCarriesOrigClOrdId() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        orderContextStore.updateClOrdId(ORDER_ID, "ORD-2");
+
+        MutableOeExecReportView view = new MutableOeExecReportView();
+        builder.fill(event(ExecType.REPLACE), order, 0, view);
+
+        assertThat(view.origClOrdId().toString()).isEqualTo("ORD-1");
+    }
+
+    @Test
+    void cancelOfASuspendedOrder_carriesThePreviousClOrdId() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        order.markSuspended();
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+
+        MutableOeExecReportView view = new MutableOeExecReportView();
+        builder.fillSuspendedCancel(order, view);
+
+        assertThat(view.clOrdId().toString()).isEqualTo("CXL-1");
+        assertThat(view.origClOrdId().toString()).isEqualTo("ORD-1");
+    }
+
+    // ---------------------------------------------------------------- fixtures
+
+    private ArtioFixTranslator.RejectionCallback callback() {
+        return new ArtioFixTranslator.RejectionCallback() {
+            @Override
+            public void rejectOrder(final long orderId, final String reason) {
+                throw new AssertionError("unexpected order reject: " + reason);
+            }
+
+            @Override
+            public void rejectCancel(final String reason) {
+                throw new AssertionError("cancel reject without a reason code: " + reason);
+            }
+
+            @Override
+            public void rejectCancel(final int cxlRejReason, final @Nullable MutableOrderContext order,
+                                     final String reason) {
+                cancelRejects.add(new CancelReject(cxlRejReason, order, reason));
+            }
+        };
+    }
+
+    private MutableOrderContext seedOrder(final String clOrdId, final long qty) {
+        MutableOrderContext ctx = newOrder(clOrdId, qty);
+        orderContextStore.put(ctx);
+        return ctx;
+    }
+
+    private static MutableOrderContext newOrder(final String clOrdId, final long qty) {
+        OrderContext immutable = new OrderContext(
+                ORDER_ID, clOrdId, 1, 1,
+                0, 0, 0, 1_000_000L, qty, 0L, 0L, 1, 0, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0);
+        return new MutableOrderContext(immutable, "AAPL", "ACCT1");
+    }
+
+    private UnsafeBuffer cancel(final String clOrdId, final String origClOrdId, final String symbol) {
+        return message("35=F|11=" + clOrdId + "|41=" + origClOrdId + "|55=" + symbol + "|54=1|");
+    }
+
+    private UnsafeBuffer replace(final String clOrdId, final String origClOrdId, final String symbol,
+                                 final char side, final long qty, final String price) {
+        return message("35=G|11=" + clOrdId + "|41=" + origClOrdId + "|55=" + symbol + "|54=" + side
+                + "|40=2|38=" + qty + "|44=" + price + "|");
+    }
+
+    private UnsafeBuffer message(final String pipeDelimitedBody) {
+        String body = pipeDelimitedBody.replace('|', '\u0001');
+        byte[] bytes = ("8=FIX.4.4\u00019=" + body.length() + "\u0001" + body + "10=000\u0001")
+                .getBytes(StandardCharsets.US_ASCII);
+        lastLength = bytes.length;
+        return new UnsafeBuffer(bytes);
+    }
+
+    private MatchingEvent event(final ExecType execType) {
+        final long seq = seqNo++;
+        return new MatchingEvent() {
+            @Override public int eventType() { return 1; }
+            @Override public long orderId() { return ORDER_ID; }
+            @Override public int execType() { return execType.wireValue(); }
+            @Override public long fillPrice() { return 0L; }
+            @Override public long fillQuantity() { return 0L; }
+            @Override public long leavesQuantity() { return 0L; }
+            @Override public long cumulativeQuantity() { return 0L; }
+            @Override public long eventSeqNo() { return seq; }
+            @Override public long receiptTimestampNs() { return 0L; }
+            @Override public long executionTimestampNs() { return 0L; }
+            @Override public String clOrdId() { return "ORD-1"; }
+        };
+    }
+
+    private static String encode(final MutableOeCancelRejectView view) {
+        byte[] out = new byte[2048];
+        int n = new Fix44OeStandardPlugin().encodeOrderCancelRejectBody(view, out, 0);
+        return new String(out, 0, n, StandardCharsets.US_ASCII).replace('\u0001', '|');
+    }
+}
