@@ -27,7 +27,8 @@ market:
     self-match-prevention: NONE
     market-order-no-liquidity: CANCEL
     market-order-price-protection: NONE
-    max-price-levels-per-instrument: 500
+    # T-0219: a small level limit so the price-level-limit refusal can be reached over the wire.
+    max-price-levels-per-instrument: 8
     stop-trigger-mode: DEFERRED
     stop-trigger-batch-size: 10
     stop-cascade-depth-limit: 8

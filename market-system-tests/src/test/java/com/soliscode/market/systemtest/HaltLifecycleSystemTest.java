@@ -87,6 +87,28 @@ class HaltLifecycleSystemTest extends TopologyASystemTest {
         assertThat(cancelled.getString(41)).as("the order's own ClOrdID").isEqualTo(orderId);
     }
 
+    /// T-0219 (finding 7): the same for a suspended instrument.
+    @Test
+    void replaceWhileSuspended_isRejected() {
+        String orderId = uniqueId();
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(orderId).symbol("AAPL").side('1').orderType('2')
+                .quantity("50").price("86").build(), orderId);
+        FixView ack = artioOrderEntryClient.awaitExecReport(orderId, TIMEOUT);
+
+        sessionTradingStateCache.setState(INSTRUMENT_AAPL, TradingState.SUSPENDED);
+        String replaceId = uniqueId();
+        artioOrderEntryClient.send(
+                com.soliscode.market.test.fix.builder.ArtioOrderCancelReplaceRequestBuilder.create()
+                        .origClOrdId(orderId).clOrdId(replaceId).symbol("AAPL").side('1').orderType('2')
+                        .quantity(new java.math.BigDecimal("50")).price(new java.math.BigDecimal("85"))
+                        .build(), replaceId);
+        FixView reject = artioOrderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
+        assertThat(reject.getChar(434)).isEqualTo('2');
+        assertThat(reject.getString(37)).isEqualTo(ack.getString(37));
+        assertThat(reject.getString(41)).isEqualTo(orderId);
+    }
+
     @Test
     void haltLifecycle_broadcastsSecurityStatus_rejectsOrders_thenResumes() {
         // 1. Halt AAPL — broadcaster fires 35=f with 326=2 (TradingHalt).
