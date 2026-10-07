@@ -99,6 +99,32 @@ third-party tooling a real schema for the venue's 5.0 SP2 MD dialect.
 - Optional 5.0 MD enrichments and broader 5.0 MD messages remain deferred,
   documented here rather than left as silent gaps.
 
+## Amendment — T-0215 (2026-10-07): §3 corrected
+
+§3 said the `35=W` / `35=X` bodies were "already conformant FIX 5.0 SP2" as emitted. That was
+wrong when written, and is now true except for one field. Checked against the FIX 4.4 and
+FIX 5.0 SP2 reference dictionaries (the QuickFIX `FIX44.xml` / `FIX50SP2.xml`):
+
+- In **both** versions `35=X` has no `Instrument` block at message level: the instrument belongs
+  inside each `NoMDEntries` entry, and `MDUpdateAction (279)` is required as the first field of
+  every entry. The bodies §3 described put `Symbol` at message level and left `279` off trade
+  prints. T-0215 fixed both, in the shared base, so both dialects are corrected together.
+- `MDEntryType (269)` has no value `f` in either version. The status row the base could add to a
+  snapshot is removed. Status is a `35=f` message.
+- `TradingSessionID (336)` is required on `35=h` in both versions. It is now sent.
+- **`RptSeq (83)`**: FIX 4.4 does not define it on `35=W` / `35=X` at all. FIX 5.0 SP2 does, but
+  **inside each `NoMDEntries` entry**, not at message level where the venue writes it. The
+  message-level `83` is therefore the venue's one documented extension in both dialects. Moving
+  it into the entries for the 5.0 SP2 dialect would make that dialect strictly conformant, at
+  the cost of the two dialects no longer sharing a body. Not done here, no driver yet.
+
+Not verified, recorded so it is not mistaken for settled: the QuickFIX FIX 5.0 SP2 dictionary
+marks `LastUpdateTime (779)` as required on `35=W`. Whether the published FIX 5.0 SP2
+specification requires it has not been checked against the specification itself, and the venue
+does not send it.
+
+The shipped `FIX50SP2.xml` fragment was brought in line with the emitted layout.
+
 ## Related
 
 - ADR-034 (FIXT.1.1 / FIX 5.0 SP2 MD dialect plugin), ADR-029/030/031 (FIX MD

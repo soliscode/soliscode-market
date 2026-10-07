@@ -547,6 +547,83 @@ final class MdFixAcceptorBridgeTest {
         assertThat(capture.messages).isEmpty();
     }
 
+    // ------------------------------------------------------------------
+    // T-0215 — trading status for a subscriber that joins later
+    // ------------------------------------------------------------------
+
+    @Test
+    void subscriberJoiningAHaltedInstrument_isSentTheStatusRightAfterItsFirstSnapshot() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.onSecurityState(42, com.soliscode.market.api.TradingState.HALTED,
+                /*reasonCode=*/0, /*eventTimeNanos=*/0L);
+
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(2);
+        assertThat(capture.messages.get(0)).contains("35=W").contains("55=INST-42");
+        assertThat(capture.messages.get(0)).as("no status row in the snapshot").doesNotContain("326=");
+        assertThat(capture.messages.get(1)).contains("35=f").contains("55=INST-42").contains("326=2");
+        assertThat(subscriptions.subscribersFor(42)[0].stateHolder().state()).isEqualTo(SessionState.ACTIVE);
+    }
+
+    @Test
+    void subscriberJoiningAnInstrumentInContinuousTrading_isSentTheSnapshotOnly() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        // Halted, then resumed: the latest state is normal trading.
+        bridge.onSecurityState(42, com.soliscode.market.api.TradingState.HALTED, 0, 0L);
+        bridge.onSecurityState(42, com.soliscode.market.api.TradingState.CONTINUOUS, 0, 0L);
+
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(1);
+        assertThat(capture.messages.get(0)).contains("35=W");
+    }
+
+    @Test
+    void subscriberJoiningAnInstrumentWithNoStateChangeSeen_isSentTheSnapshotOnly() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(1);
+    }
+
+    @Test
+    void statusChangeWhileTheSubscriberIsStillPending_reachesItAfterTheSnapshot_once() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        // Skipped for the pending subscriber by the fan-out...
+        bridge.onSecurityState(42, com.soliscode.market.api.TradingState.SUSPENDED, 0, 0L);
+        drainWriters();
+        assertThat(capture.messages).isEmpty();
+
+        // ...and delivered behind its first snapshot instead.
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+
+        assertThat(capture.messages).hasSize(2);
+        assertThat(capture.messages.get(1)).contains("35=f").contains("326=9");
+    }
+
+    @Test
+    void statusIsRememberedPerInstrument() {
+        depthCacheStore.register(42, makeEntry(42, "INST-42"));
+        depthCacheStore.register(43, makeEntry(43, "INST-43"));
+        bridge.onSecurityState(43, com.soliscode.market.api.TradingState.HALTED, 0, 0L);
+
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.drainPendingInitialSnapshots();
+        drainWriters();
+
+        assertThat(capture.messages).as("instrument 42 is trading normally").hasSize(1);
+    }
+
     @Test
     void onSecurityStateNoOpWhenDepthCacheEmpty() {
         bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
@@ -577,6 +654,9 @@ final class MdFixAcceptorBridgeTest {
         assertThat(capture.messages.get(0)).contains("269=2");      // MDEntryType=Trade
         assertThat(capture.messages.get(0)).contains("270=100.5");  // price (FIX 4.4 decimal)
         assertThat(capture.messages.get(0)).contains("271=250");    // quantity
+        // T-0215: a new entry, with the venue trade id as MDEntryID and no RptSeq.
+        assertThat(capture.messages.get(0)).contains("279=0").contains("278=777");
+        assertThat(capture.messages.get(0)).doesNotContain("\u000183=");
     }
 
     @Test

@@ -137,12 +137,13 @@ final class Fix44StandardPluginSpliceOffsetTest {
     }
 
     @Test
-    void byteAtSpliceOffsetIsFirstByteOfSymbolWhenRptSeqOmitted() {
+    void byteAtSpliceOffsetIsFirstByteOfEntryCountWhenRptSeqOmitted() {
         plugin.encodeIncrementalRefreshBody(deltaEvent(42, 0L), buf, 0);
         final int splice = plugin.lastMdReqIdSpliceOffset();
 
-        // With rptSeq=0 the plugin skips 83=...; first field after MsgType is 55=Symbol.
-        assertThat((char) buf[splice]).isEqualTo('5');
+        // With rptSeq=0 the plugin skips 83=...; the first field after MsgType is then
+        // 268=NoMDEntries (T-0215: Symbol is inside the entries of a 35=X, not before them).
+        assertThat((char) buf[splice]).isEqualTo('2');
     }
 
     // ------------------------------------------------------------------

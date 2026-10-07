@@ -98,8 +98,8 @@ All body-encode methods are invoked on the matching dispatch thread, once per pl
 |--------|-------------|---------------|
 | `encodeIncrementalRefreshBody(event, buf)` | `BookDelta` from matching layer | Dialect-encoded `35=X` body (without per-session header fields). |
 | `encodeSnapshotFullRefreshBody(event, buf)` | `BookChanged` from matching layer; subscribe-time `InitialSnapshotRequest` (§4.4.2); halt / EOD broadcast (see "Halt / EOD" below). | Dialect-encoded `35=W` body. |
-| `encodeTradePrintBody(event, buf)` | `Trade` from matching layer | Dialect-encoded `35=X` body with `MDEntryType=2 (Trade)`. All in-scope plugins (FIX 4.2 / 4.4 / FIXT.1.1) MUST use this message-type + entry-type combination — `35=X` with `MDEntryType=2` is supported across all in-scope FIX versions. |
-| `encodeSecurityStatusBody(event, buf)` | `SecurityStateEvent` from matching layer | Dialect-encoded `35=f`. |
+| `encodeTradePrintBody(event, buf)` | `Trade` from matching layer | Dialect-encoded `35=X` body with `MDEntryType=2 (Trade)`. In the standard dialects the single entry is `MDUpdateAction=0`, `MDEntryType=2`, the trade id in `MDEntryID (278)`, `Symbol`, price, size, with no `RptSeq` (T-0215). All in-scope plugins (FIX 4.2 / 4.4 / FIXT.1.1) MUST use this message-type + entry-type combination — `35=X` with `MDEntryType=2` is supported across all in-scope FIX versions. |
+| `encodeSecurityStatusBody(event, buf)` | `SecurityStateEvent` from matching layer; after a subscriber's initial snapshot when the instrument is not in continuous trading (T-0215, "Status on join" below). | Dialect-encoded `35=f`. |
 | `encodeSystemEventBody(event, buf)` | `SystemEvent` from matching layer (session-start, session-end, market-state) | Dialect-encoded system event message. The reference `fix.4.4.standard` and `fix.4.2.standard` plugins MUST use `35=h TradingSessionStatus` with `TradSesStatus` (tag 340) — values `2 (Open)` and `3 (Closed)` for session-start / session-end, additional values per F-006 Rule for market-state transitions. `35=h` is available in FIX 4.2 and later. |
 
 Per-session header fields (`BeginString`, `BodyLength`, `MsgSeqNum`, `SenderCompID`, `TargetCompID`, `SendingTime`, `CheckSum`, `MDReqID`) are **not** the body encoder's responsibility — they belong to the framing step in §4.5.
@@ -107,6 +107,8 @@ Per-session header fields (`BeginString`, `BodyLength`, `MsgSeqNum`, `SenderComp
 **`RptSeq` as event argument (not side-channel read).** The dispatcher passes the per-instrument `RptSeq` as a field on the `event` argument to every body-encode method — plugins MUST NOT side-channel-read `DepthCacheEntry.lastSequenceNumber()` themselves. For `BookDelta` events, the `RptSeq` field is the per-instrument sequence number stamped on the delta at emission time. For `BookChanged` events, the dispatcher reads `DepthCacheEntry.lastSequenceNumber()` post-apply and stamps it on the event argument before fan-out. This guarantees all plugins receive the same `RptSeq` for the same event (Rule SUB-6) and removes the race-window in which two plugins reading `DepthCacheEntry.lastSequenceNumber()` independently could observe different values across the T-0104 seq-lock retry.
 
 **Halt / EOD broadcast.** A halt or EOD event from the matching layer is dispatched as **two concurrent SPI invocations in the same dispatch cycle**: `encodeSecurityStatusBody` produces the `35=f SecurityStatus` notification (with `SecurityTradingStatus` tag 326), and `encodeSnapshotFullRefreshBody` produces the frozen-book snapshot (with `RptSeq` from `DepthCacheEntry.lastSequenceNumber()` and the same depth state the matching layer froze). Both calls receive the same event argument extended with `haltReason` / `securityTradingStatus` fields so the plugin can populate dialect-specific halt-context tags in the snapshot if its dictionary defines them. The dispatcher emits the `35=f` first, then the snapshot — both messages reach the writer thread within the same dispatch cycle. F-026 Rules IMD-09 / IMD-10 (halt/EOD via frozen-book snapshot) are preserved; the F-038 split into two SPI calls is an internal refinement that makes the security-status notification dialect-correct for each plugin's dictionary.
+
+**Status on join (T-0215).** A snapshot carries book levels only, so a subscriber that joins while an instrument is halted (or in any state other than continuous trading) would not learn the status from its first `35=W`. The platform therefore keeps the last status per instrument and, directly after a subscriber's initial snapshot, asks the plugin for a `35=f` body and offers it to that subscriber alone. Nothing is sent for an instrument in continuous trading. The snapshot event's `haltStatus()` is empty, and the standard plugins no longer write a status row into `35=W`.
 
 #### 4.4.1 Body-encode buffer ownership protocol
 
@@ -411,6 +413,8 @@ For each event in F-026's existing test corpus, a wire-diff test captures the pr
 Any unexplained difference fails AC-4 and blocks the cutover.
 
 **Back-pressure parity test (Phase 1 addition).** AC-4 as stated runs under nominal conditions and validates body bytes for direct snapshot/incremental encodes. Because the coalesce path now invokes the plugin SPI for the `35=W` upgrade (see §7.2 row "Pending-slot coalesce machinery"), Phase 1 also runs a back-pressure scenario: an overlay session is configured with a deliberately slow consumer, the writer-pool slot is forced into DELTA→SNAPSHOT coalesce, and the resulting `35=W` is wire-diffed against the same coalesce scenario pre-strangler. The pre-strangler bytes for the overlay scenario don't exist (overlay plugins are new), so the test asserts overlay tags 5001/5002 appear in the coalesced `35=W` and that the body otherwise matches the standard 4.4 snapshot bytes. This catches the regression class CR-2 from the 2026-05-18 design review.
+
+**Retired (T-0215).** The wire-diff parity test served the migration. The body layout has since been changed on purpose (ADR-031 amendment), so parity with pre-strangler bytes is no longer a goal. The guard is now stock-decoder conformance (requirements Rule MIG-2a / AC-4a) plus the exact-layout unit tests of the plugin.
 
 ### 7.4 Rollback
 
@@ -865,3 +869,10 @@ Closes every remaining documentation item from the 2026-05-18 synthesis Tier 3 t
 - The F-038 system-design layer is fully consistent. No outstanding internal doc-bugs.
 - Phase 1 implementation work (the strangler-fig extraction of F-026's `DeltaEncoder` and `SnapshotEncoder` into the `fix.4.4.standard` plugin per ADR 031) is the natural next step; the tech-design at `docs/tech-design/features/038-fix-market-data-plugins.md` is complete and ready.
 - A BOARD.md task can be opened to schedule Phase 1 implementation; the AC-4 wire-diff parity test against the current F-026 baseline is the primary gate.
+
+### 2026-10-07 — T-0215 stock FIX 4.4 decoder conformance
+
+- §4.4: trade-print layout (`MDUpdateAction`, trade id in `MDEntryID`, no `RptSeq`), the second trigger for `encodeSecurityStatusBody`, and the new "Status on join" paragraph.
+- §7.3: the wire-diff parity test is retired in favour of stock-decoder conformance.
+- requirements: Rule MIG-2 marked superseded for the body layout, Rule MIG-2a and AC-4a added.
+- Layouts are specified in `api-contracts.md` ("Market Data Message Layouts"). ADR-031 and ADR-035 carry the matching amendments.

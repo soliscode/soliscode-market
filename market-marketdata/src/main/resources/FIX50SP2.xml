@@ -38,20 +38,19 @@
                 <field name="MDEntryType" required="Y"/>
                 <field name="MDEntryPx" required="N"/>
                 <field name="MDEntrySize" required="N"/>
-                <field name="SecurityTradingStatus" required="N"/>
             </group>
         </message>
 
         <message name="MarketDataIncrementalRefresh" msgtype="X" msgcat="app">
             <field name="MDReqID" required="N"/>
             <field name="RptSeq" required="N"/>
-            <field name="Symbol" required="N"/>
             <group name="NoMDEntries" required="Y">
                 <field name="MDUpdateAction" required="Y"/>
                 <field name="MDEntryType" required="N"/>
+                <field name="MDEntryID" required="N"/>
+                <field name="Symbol" required="N"/>
                 <field name="MDEntryPx" required="N"/>
                 <field name="MDEntrySize" required="N"/>
-                <field name="Symbol" required="N"/>
             </group>
         </message>
 
@@ -63,6 +62,7 @@
         </message>
 
         <message name="TradingSessionStatus" msgtype="h" msgcat="app">
+            <field name="TradingSessionID" required="Y"/>
             <field name="TradSesStatus" required="Y"/>
         </message>
 
@@ -137,9 +137,9 @@
             <value enum="0" description="BID"/>
             <value enum="1" description="OFFER"/>
             <value enum="2" description="TRADE"/>
-            <value enum="f" description="TRADING_SESSION_STATUS"/>
         </field>
         <field number="270" name="MDEntryPx" type="PRICE"/>
+        <field number="278" name="MDEntryID" type="STRING"/>
         <field number="271" name="MDEntrySize" type="QTY"/>
         <field number="279" name="MDUpdateAction" type="CHAR">
             <value enum="0" description="NEW"/>
@@ -149,6 +149,7 @@
         <field number="281" name="MDReqRejReason" type="CHAR"/>
         <field number="326" name="SecurityTradingStatus" type="INT"/>
         <field number="327" name="HaltReason" type="INT"/>
+        <field number="336" name="TradingSessionID" type="STRING"/>
         <field number="340" name="TradSesStatus" type="INT"/>
         <field number="1128" name="ApplVerID" type="STRING"/>
         <field number="1137" name="DefaultApplVerID" type="STRING"/>

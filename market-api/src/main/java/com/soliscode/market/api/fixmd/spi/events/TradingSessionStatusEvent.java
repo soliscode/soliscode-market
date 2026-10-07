@@ -18,6 +18,14 @@ public interface TradingSessionStatusEvent {
     /// @return the trading-session-status character
     char tradSesStatus();
 
+    /// Returns the FIX `TradingSessionID (336)` the status applies to. The venue runs one
+    /// trading session, identified as `"1"` (T-0215: the field is required on `35=h`).
+    ///
+    /// @return the trading session identifier; never empty
+    default CharSequence tradingSessionId() {
+        return "1";
+    }
+
     /// Returns the plugin-local subscription state packed as a `long` (for
     /// allocation-free hand-off), or `0` if no state is bound.
     ///

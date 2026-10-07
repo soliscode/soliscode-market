@@ -367,13 +367,50 @@ The external API between participants and the system uses FIX 4.4. Key message t
 | 8 | ExecutionReport | A (order entry) | Order state change notification |
 | 9 | OrderCancelReject | A (order entry) | Rejection of a cancel or cancel/replace request |
 | W | MarketDataSnapshotFullRefresh | B (market data) | Market depth snapshot after each book change; also used as re-sync baseline for incremental subscribers |
-| X | MarketDataIncrementalRefresh | B (market data) | Per-level incremental depth update (Feature 026); sent to `MDUpdateType=1` subscribers; carries `RptSeq` (tag 83) for gap detection and `NoMDEntries` repeating group with `MDUpdateAction`, `MDEntryType`, `MDEntryPx`, `MDEntrySize`, and optionally `NumberOfOrders` |
+| X | MarketDataIncrementalRefresh | B (market data) | Per-level incremental depth update (Feature 026), sent to `MDUpdateType=1` subscribers, and trade prints, sent to every subscriber. Layout in "Market Data Message Layouts" below |
+| f | SecurityStatus | B (market data) | Trading status of one instrument: sent when the status changes, and after a subscriber's first snapshot when the instrument is not in continuous trading |
+| h | TradingSessionStatus | B (market data) | Venue-wide session event (session start / end, market open / close) |
 | Y | MarketDataRequestReject | B (market data) | Rejection of a `MarketDataRequest`; key fields: MDReqID (tag 262), MDReqRejReason (tag 281: `0`=Unknown Symbol, `99`=Other), Text (tag 58) |
 | AI | QuoteStatusReport | B-RFQ (RFQ port, default 9879) | Quote submission confirmation; rejection notifications; RFQ lifecycle state notifications; done-away notifications (`QuoteStatus=17 Canceled, Text="Done Away"` when `done-away-notification=true`; `QuoteStatus=7 Expired` otherwise); timer-based quote or RFQ expiry (`QuoteStatus=7 Expired`); counter-price relay to targeted dealer (`QuoteStatus=16 Active, Text="Counter"` with counter price in `BidPx`/`OfferPx`) |
 | AG | QuoteRequestReject | B-RFQ (RFQ port, default 9879) | Rejection of a `QuoteRequest` that cannot be initiated |
 | AE | TradeCaptureReport | C (drop copy) | Post-trade fill report sent to drop copy sessions; see TradeCaptureReport section below |
 | j | BusinessMessageReject | A, B | Rejection of a structurally valid message received on the wrong port or with an unsupported MsgType for this session type |
 | 3 | Reject | A, B | Malformed or unrecognised message |
+
+#### Market Data Message Layouts (`fix.4.4.standard` and `fix.5.0sp2.standard`)
+
+The market-data messages are readable by a stock FIX 4.4 decoder (T-0215): every field is where
+the FIX 4.4 dictionary puts it, and the venue's own conformance tests decode each message with
+decoders generated from the unmodified FIX 4.4 dictionary, with validation on. The two standard
+dialects emit the same body; they differ only in framing (`8=FIX.4.4`, or `8=FIXT.1.1` with
+`1128=9`).
+
+**One documented extension — `RptSeq (83)` at message level.** `35=W`, book `35=X` and `35=f`
+carry the instrument's sequence number as `83` directly after `MsgType` (after `MDReqID` once
+framed, where the message has one). FIX 4.4 does not list `RptSeq` on these messages (FIX 5.0 SP2 has it, but inside each
+`NoMDEntries` entry). It is `RptSeq` that lets a subscriber detect a gap and ask for a replay, so
+it stays. A decoder that ignores fields it does not expect reads the book in full without it, a
+strictly validating one must be told to allow tag 83 on these three messages. Nothing else in these
+messages is outside FIX 4.4.
+
+| Message | Fields, in wire order (after the standard header) |
+|---------|----------------------------------------------------|
+| `35=W` snapshot | `MDReqID (262)`, `RptSeq (83)`, `Symbol (55)`, `NoMDEntries (268)`, then per level `MDEntryType (269)` = `0` bid / `1` offer, `MDEntryPx (270)`, `MDEntrySize (271)`. Bids first, best price first on each side. Book levels only: a snapshot never carries a status entry. An empty book is `268=0` |
+| `35=X` book update | `MDReqID (262)`, `RptSeq (83)`, `NoMDEntries (268)`, then per entry `MDUpdateAction (279)` = `0` new / `1` change / `2` delete, `MDEntryType (269)`, `Symbol (55)`, `MDEntryPx (270)`, `MDEntrySize (271)`. `MDUpdateAction` leads every entry and every entry names its instrument. There is no `Symbol` at message level |
+| `35=X` trade print | `MDReqID (262)`, `NoMDEntries (268)` = `1`, then `MDUpdateAction (279)` = `0`, `MDEntryType (269)` = `2`, `MDEntryID (278)` = the venue's trade id, `Symbol (55)`, `MDEntryPx (270)`, `MDEntrySize (271)`. No `RptSeq`: a print is not a step in the book's sequence, so it neither fills nor opens a gap |
+| `35=f` security status | `RptSeq (83)` = the instrument's sequence number at that moment (omitted when there is none), `Symbol (55)`, `SecurityTradingStatus (326)`. No `MDReqID` |
+| `35=h` session status | `TradingSessionID (336)` = `1` (the venue runs one trading session), `TradSesStatus (340)`. No `MDReqID` |
+
+**Status for a late joiner.** A subscriber's first `35=W` is followed by a `35=f` for that
+instrument when the instrument is in any state other than continuous trading (halted, suspended,
+an auction phase, closed). A subscriber joining an instrument in continuous trading receives the
+snapshot only: no status message means the instrument is trading normally. Later status changes
+arrive as `35=f` as they happen.
+
+**Before T-0215.** The dialect carried `Symbol` at message level on `35=X` and none in the
+entries, omitted `MDUpdateAction` on trade prints and put the trade id in `83`, could add a
+non-standard `MDEntryType=f` status row to a snapshot (never emitted in production), and sent
+`35=h` without `TradingSessionID`. A stock decoder rejected or misread each of these.
 
 #### Key FIX Fields
 
@@ -718,6 +755,7 @@ type=RfqCancelled|targSessId=1|rfqId=9000000001|status=0
 
 - **Request:** FIX MarketDataRequest (MsgType=V) from participant
 - **Response:** FIX MarketDataSnapshotFullRefresh (MsgType=W) after each book change for subscribed instruments
+- **Status on join:** when the instrument is not in continuous trading, the first snapshot is followed by a FIX SecurityStatus (MsgType=f) carrying its current `SecurityTradingStatus (326)`. See "Market Data Message Layouts"
 - **Error (unknown symbol):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=0 (Unknown Symbol)`, `Text="Unknown symbol"`
 - **Error (subscription or request limit exceeded):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=99 (Other)`, Text indicates which limit was exceeded
 - **MDReqID echo requirement:** tag 262 (`MDReqID`) MUST be echoed from the original `MarketDataRequest` in every `MarketDataRequestReject (35=Y)` message. FIX 4.4 requires this for client correlation. No `MarketDataRequestReject` is sent without the original `MDReqID` value present.

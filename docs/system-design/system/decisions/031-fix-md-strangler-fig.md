@@ -30,6 +30,29 @@ The accepted trade-off is that some F-026 "untouched" machinery actually has one
 - F-038 AC-4 (wire-diff parity IT against pre-strangler F-026).
 - F-038 Phase 1 is exclusively this strangler cut; Phases 2–4 add new dialects and the overlay model on top.
 
+## Amendment — T-0215 (2026-10-07): the parity rule is retired
+
+The migration this decision describes is complete, and its parity rule (F-038 Rule MIG-2 / AC-4:
+the `fix.4.4.standard` plugin's bytes equal Feature 026's pre-migration bytes) has done its job.
+It is **superseded** for the body layout: T-0215 changed the layout on purpose, because the
+pre-migration layout was not readable by a stock FIX 4.4 decoder (`Symbol` at message level on
+`35=X`, no `MDUpdateAction` on trade prints, a non-standard `MDEntryType=f` row, `35=h` without
+`TradingSessionID`). Carrying those bytes forward was a consequence of the strangler cut, not a
+requirement of the venue.
+
+What now holds instead:
+
+- **The reference is the FIX 4.4 dictionary, not Feature 026's old output.** The plugin's output
+  must decode, with validation on, by decoders generated from the unmodified FIX 4.4 dictionary
+  (`Fix44MarketDataStockDecoderConformanceTest`, and over the wire
+  `MarketDataStockDecoderSystemTest`).
+- **Exact layouts are pinned by the plugin's own unit tests** (`Fix44StandardPluginTest`), which
+  replace the wire-diff corpus as the regression guard.
+- **`RptSeq (83)` at message level is the one documented extension** (api-contracts.md, "Market
+  Data Message Layouts"). It is kept because gap detection and replay depend on it.
+- The rest of this decision is unchanged: the framer, the pending-slot coalesce machinery, the
+  writer pool and `MDReqID` substitution stay platform-owned.
+
 ## Related
 
 - Decision 029 — FIX MD plugin SPI is translation-only.

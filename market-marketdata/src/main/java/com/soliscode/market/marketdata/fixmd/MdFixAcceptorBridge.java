@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
+import org.agrona.collections.Int2ObjectHashMap;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -136,6 +137,12 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     private final IncrementalRefreshFlyweight incFlyweight = new IncrementalRefreshFlyweight();
     private final SnapshotFlyweight snapFlyweight = new SnapshotFlyweight();
     private final SecurityStatusFlyweight secStatusFlyweight = new SecurityStatusFlyweight();
+    /// T-0215: a second flyweight for the status sent after an initial snapshot, so it never
+    /// aliases the one a concurrent-in-the-loop fan-out is encoding from.
+    private final SecurityStatusFlyweight initialStatusFlyweight = new SecurityStatusFlyweight();
+    /// T-0215: each instrument's latest trading state, as last seen by `onSecurityState`.
+    /// MD dispatch thread only.
+    private final Int2ObjectHashMap<LastState> lastStateByInstrument = new Int2ObjectHashMap<>();
     private final TradeFlyweight tradeFlyweight = new TradeFlyweight();
     private final SystemEventFlyweight systemEventFlyweight = new SystemEventFlyweight();
 
@@ -185,6 +192,9 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         // Done in ctor to avoid a circular bean dependency at the Spring layer
         // (substrate-refactor-design §5).
         dispatcherArg.setSnapshotEventSource(this.snapshotEventSource());
+        // T-0215: a new subscriber is told an instrument's trading status after its first
+        // snapshot when the instrument is not in normal continuous trading.
+        dispatcherArg.setInitialStatusSource(this::statusAfterInitialSnapshot);
         // T-0140: seq-lock-consistent source for the convergence pass — reads the
         // committed (non-torn) book via the same provider the initial-snapshot
         // drain uses, falling back to the direct entry on seq-lock cap-exhaustion.
@@ -479,8 +489,8 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// `ACTIVE` subscriber of the instrument.
     ///
     /// `PENDING_SNAPSHOT` subscribers are skipped by the dispatcher —
-    /// the initial-snapshot path's `haltStatus()` field already carries
-    /// the trading state inline.
+    /// they are sent the latest state remembered here, as a `35=f` straight
+    /// after their initial snapshot (T-0215).
     ///
     /// @param instrumentId   the affected instrument
     /// @param state          the new trading state
@@ -493,9 +503,39 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         if (entry == null) {
             return;
         }
+        rememberState(instrumentId, state, reasonCode);
         secStatusFlyweight.wrap(instrumentId, entry.symbol(),
                 entry.lastSequenceNumber(), state, reasonCode, eventTimeNanos);
         dispatcher.dispatchSecurityStatus(instrumentId, secStatusFlyweight);
+    }
+
+    /// T-0215 — keeps the instrument's latest trading state for subscribers that join later.
+    private void rememberState(final int instrumentId, final TradingState state, final int reasonCode) {
+        LastState last = lastStateByInstrument.get(instrumentId);
+        if (last == null) {
+            last = new LastState();
+            lastStateByInstrument.put(instrumentId, last);
+        }
+        last.state = state;
+        last.reasonCode = reasonCode;
+    }
+
+    /// T-0215 — the status a new subscriber is sent after its first snapshot: the instrument's
+    /// latest trading state, unless that is normal continuous trading or no state change has
+    /// been seen for it (an instrument starts in continuous trading). MD dispatch thread only;
+    /// the returned event is a reused flyweight.
+    private @Nullable SecurityStatusEvent statusAfterInitialSnapshot(final int instrumentId) {
+        final LastState last = lastStateByInstrument.get(instrumentId);
+        if (last == null || last.state == TradingState.CONTINUOUS) {
+            return null;
+        }
+        final DepthCacheEntry entry = depthCacheStore.get(instrumentId);
+        if (entry == null) {
+            return null;
+        }
+        initialStatusFlyweight.wrap(instrumentId, entry.symbol(), entry.lastSequenceNumber(),
+                last.state, last.reasonCode, 0L);
+        return initialStatusFlyweight;
     }
 
     /// T-0116: `MatchingEventListener` callback for continuous-trading
@@ -510,7 +550,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// they receive the catch-up state via the initial 35=W snapshot.
     ///
     /// @param instrumentId       the instrument that traded
-    /// @param tradeId            venue-unique trade identifier (used as `RptSeq`)
+    /// @param tradeId            venue-unique trade identifier (emitted as `MDEntryID`)
     /// @param price              execution price (fixed-point × 10,000)
     /// @param quantity           executed quantity
     /// @param aggressorIsBuy     `true` if the buy side was the aggressor (unused on the wire)
@@ -823,9 +863,9 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         }
         @Override public long sendingTimeNanos() { return 0L; }
         @Override public OptionalInt haltStatus() {
-            // tradingStatus 0 = not-halted; any non-zero is a halt code.
-            final int s = wrapped().tradingStatus();
-            return s == 0 ? OptionalInt.empty() : OptionalInt.of(s);
+            // T-0215: a snapshot carries book levels only; trading status is sent as a
+            // SecurityStatus after a new subscriber's first snapshot.
+            return OptionalInt.empty();
         }
         @Override public @Nullable Object pluginLocalState() { return null; }
 
@@ -924,11 +964,18 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         @Override public int instrumentId() { return instrumentId; }
         @Override public CharSequence symbol() { return symbol; }
         @Override public long rptSeq() { return tradeId; }
+        @Override public long tradeId() { return tradeId; }
         @Override public FillEvent fill() { return EMPTY_FILL; }
         @Override public long price() { return price; }
         @Override public long quantity() { return quantity; }
         @Override public long sendingTimeNanos() { return sendingTimeNanos; }
         @Override public @Nullable Object pluginLocalState() { return null; }
+    }
+
+    /// T-0215: an instrument's latest trading state and the reason it was given.
+    private static final class LastState {
+        private TradingState state = TradingState.CONTINUOUS;
+        private int reasonCode;
     }
 
     /// T-0035 flyweight backing `SecurityStatusEvent` reads on the

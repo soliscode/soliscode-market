@@ -172,7 +172,7 @@ The set of fields included in each `MarketDataSnapshotFullRefresh` is configured
 | `DEPTH` (always enabled) | Symbol (55), NoMDEntries (268), MDEntryType (269), MDEntryPx (270), MDEntrySize (271) | `BookChanged` event | `bidPrices`, `bidQtys`, `askPrices`, `askQtys` | None -- this is the base payload |
 | `ORDER_COUNT` | NumberOfOrders (346) per depth level | `BookChanged` event (matching layer tracks order count per price level) | `bidOrderCounts`, `askOrderCounts` | Each level adds 4 bytes per side (int32 order count); total buffer adds `depth × 8` bytes |
 | `LAST_TRADE` | MDEntryType=2 (Trade) with MDEntryPx (270), MDEntrySize (271) | Fill events from matching layer | `lastPx`, `lastQty` | None -- sourced from fill events, not `BookChanged` |
-| `TRADING_STATUS` | SecurityTradingStatus (326) | `InstrumentStateStore` phase-change events | `tradingStatus` | None -- sourced from state-change events, not `BookChanged` |
+| `TRADING_STATUS` | SecurityTradingStatus (326), delivered in `SecurityStatus (35=f)`, never inside `35=W` (T-0215) | `InstrumentStateStore` phase-change events | `tradingStatus` | None -- sourced from state-change events, not `BookChanged` |
 | `SESSION_STATS` | MDEntryType=7 (High), 8 (Low), 4 (Opening), 5 (Closing), B (TradingSessionVWAP / total volume) | Fill events + phase-change events | `highPx`, `lowPx`, `openPx`, `closePx`, `totalVolume` | None -- sourced from fill and phase events, not `BookChanged` |
 
 #### Composed Writer Chain

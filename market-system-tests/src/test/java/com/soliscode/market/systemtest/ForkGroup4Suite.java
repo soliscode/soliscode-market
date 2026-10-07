@@ -25,6 +25,7 @@ import org.junit.platform.suite.api.Suite;
         MarketDataFixt11SystemTest.class,
         MarketDataIncrementalSystemTest.class,
         MarketDataReplaySystemTest.class,
+        MarketDataStockDecoderSystemTest.class,
         MarketPhasesAuctionsSystemTest.class,
         MatchingHaFailoverSystemTest.class,
         OtrRejectSystemTest.class,

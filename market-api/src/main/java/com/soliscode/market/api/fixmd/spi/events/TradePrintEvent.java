@@ -19,10 +19,20 @@ public interface TradePrintEvent {
     /// @return the instrument symbol; never `null`
     CharSequence symbol();
 
-    /// Returns the per-instrument monotonic `RptSeq` value to emit (FIX tag 83).
+    /// Returns the venue trade identifier. Historically named and used as a `RptSeq`; it is
+    /// **not** the book's sequence number, and since T-0215 the standard dialects do not write
+    /// it into `RptSeq (83)`. Prefer [#tradeId()].
     ///
-    /// @return the report sequence number
+    /// @return the venue trade identifier
     long rptSeq();
+
+    /// Returns the venue-unique trade identifier, which a dialect emits as the entry's
+    /// identity (`MDEntryID (278)` in the standard FIX dialects), or `0` if there is none.
+    ///
+    /// @return the trade identifier, or `0`
+    default long tradeId() {
+        return rptSeq();
+    }
 
     /// Returns the fill event whose public-print attributes (price, quantity,
     /// execution date) are emitted on the wire.

@@ -79,6 +79,10 @@ public final class MdFixEventDispatcher {
     private final boolean[] snapEncoded;
     private volatile @Nullable SnapshotEventSource snapshotEventSource;
 
+    /// T-0215 — where the dispatcher learns an instrument's current trading status when a new
+    /// subscriber's first snapshot goes out. `null` until wired: no status follows a snapshot.
+    private volatile @Nullable InitialStatusSource initialStatusSource;
+
     // T-0167 delivery-model gating (set from the config thread; read on the MD
     // dispatch thread). Default reproduces pre-T-0167 behaviour (no gating).
     private volatile MarketDataProfile.DeliveryModel deliveryModel =
@@ -145,6 +149,29 @@ public final class MdFixEventDispatcher {
     /// @param sourceArg the snapshot-event source
     public void setSnapshotEventSource(final SnapshotEventSource sourceArg) {
         this.snapshotEventSource = sourceArg;
+    }
+
+    /// T-0215 — Supplies an instrument's current trading status for a subscriber that has just
+    /// joined. FIX 4.4 has no place for the status in a snapshot, so the dispatcher sends a
+    /// `SecurityStatus (35=f)` straight after the subscriber's first `35=W` whenever the
+    /// instrument is not in normal continuous trading. Without it, a subscriber joining a halted
+    /// instrument would learn of the halt only at the next status change.
+    @FunctionalInterface
+    public interface InitialStatusSource {
+
+        /// Returns the status to send after a new subscriber's first snapshot, or `null` when
+        /// the instrument is in normal continuous trading (or its state is not known).
+        ///
+        /// @param instrumentId the instrument
+        /// @return the status event, or `null` for none; valid until the next call
+        @Nullable SecurityStatusEvent statusAfterInitialSnapshot(int instrumentId);
+    }
+
+    /// Wires the [InitialStatusSource] (T-0215). Optional; call once at boot.
+    ///
+    /// @param sourceArg the status source
+    public void setInitialStatusSource(final InitialStatusSource sourceArg) {
+        this.initialStatusSource = sourceArg;
     }
 
     /// T-0167: sets the venue delivery model + conflation flag that gate which
@@ -296,6 +323,9 @@ public final class MdFixEventDispatcher {
             final boolean isInitial = sub.stateHolder().state() == SessionState.PENDING_SNAPSHOT;
             offerSlot(sub, pluginIdx, isInitial,
                     FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, event.rptSeq());
+            if (isInitial) {
+                offerInitialStatus(sub, pluginIdx, instrumentId);
+            }
         }
     }
 
@@ -331,6 +361,41 @@ public final class MdFixEventDispatcher {
         offerSlot(sub, pluginIdx,
                 /*initialSnapshot=*/ true,
                 FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, event.rptSeq());
+        offerInitialStatus(sub, pluginIdx, event.instrumentId());
+    }
+
+    /// T-0215 — Queues a `SecurityStatus (35=f)` behind a subscriber's first snapshot when the
+    /// instrument is not in normal continuous trading. Encoded into the plugin's second body
+    /// buffer, so a snapshot body already encoded for the other subscribers of this dispatch
+    /// is left intact; that buffer is otherwise used only by the incremental path.
+    private void offerInitialStatus(final SubscriberSnapshot sub, final int pluginIdx, final int instrumentId) {
+        final InitialStatusSource source = initialStatusSource;
+        if (source == null) {
+            return;
+        }
+        final SecurityStatusEvent status = source.statusAfterInitialSnapshot(instrumentId);
+        if (status == null) {
+            return;
+        }
+        final MdFixFormatPlugin plugin = registry.pluginAtIndex(pluginIdx);
+        final byte[] buf = snapBodyBufferByIndex[pluginIdx];
+        final int len = plugin.encodeSecurityStatusBody(status, buf, 0);
+        if (len <= 0) {
+            return;
+        }
+        // The buffer no longer holds a snapshot encoded for a coalesce upgrade.
+        snapEncoded[pluginIdx] = false;
+        final FrameSlotWriter writer = writerPool.writerFor(sub.session());
+        final FrameSlot slot = writer.slotPool().acquire();
+        if (slot == null) {
+            return;
+        }
+        slot.populate(sub, buf, 0, len, /*initialSnapshot=*/ false, pluginIdx,
+                plugin.lastMdReqIdSpliceOffset(), FrameSlot.MSG_TYPE_SECURITY_STATUS, status.rptSeq());
+        stampLatency(slot);
+        if (writer.offer(slot)) {
+            sub.pendingFrames().incrementAndGet();
+        }
     }
 
     /// T-0169 — REPLAY recovery: streams the retained `35=X` incrementals for the
@@ -463,9 +528,9 @@ public final class MdFixEventDispatcher {
 
     /// T-0035 sub-scope A: fans out a `SecurityStatus` (`35=f`) event to
     /// every active subscriber of the instrument. PENDING_SNAPSHOT
-    /// subscribers are skipped — the initial snapshot they're about to
-    /// receive carries the halt status inline (`SnapshotEvent.haltStatus()`),
-    /// so a separate 35=f would be a duplicate. The plugin encodes the
+    /// subscribers are skipped — they are sent the instrument's current
+    /// status straight after their initial snapshot (T-0215,
+    /// [InitialStatusSource]), so this one would be a duplicate. The plugin encodes the
     /// body once per plugin per dispatch; the writer pool fans to
     /// per-session writers.
     ///
@@ -679,7 +744,7 @@ public final class MdFixEventDispatcher {
             return;
         }
         slot.populate(sub, snapBodyBufferByIndex[pluginIdx], 0, snapEncodedLength[pluginIdx],
-                /*initialSnapshot=*/ false, pluginIdx,
+                /*initialSnapshotArg=*/ false, pluginIdx,
                 snapEncodedSplice[pluginIdx], FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH, rptSeq);
         stampLatency(slot);
         if (writer.offer(slot)) {

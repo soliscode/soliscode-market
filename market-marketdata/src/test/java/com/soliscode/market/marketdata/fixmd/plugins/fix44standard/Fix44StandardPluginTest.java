@@ -97,11 +97,45 @@ final class Fix44StandardPluginTest {
         assertThat(tags).containsEntry("271", "10");
     }
 
+    // ------------------------------------------------------------------
+    // T-0215 — the exact FIX 4.4 layout of each body
+    // ------------------------------------------------------------------
+
     @Test
-    void snapshotFullRefreshIncludesTradingStatusRow_whenHalted() {
-        // T-0035: 35=W carries an extra `MDEntryType='f'` row when the
-        // instrument is not CONTINUOUS so MD subscribers receive the
-        // halt signal without a separate 35=f.
+    void incrementalRefresh_putsTheInstrumentInsideEachEntry_afterActionAndType() {
+        final int len = plugin.encodeIncrementalRefreshBody(
+                event(42, 100L, new int[][] {
+                        { 0, 0, 100_5000, 50 },
+                        { 1, 1, 101_0000, 25 },
+                }), buf, 0);
+
+        assertThat(text(len)).isEqualTo("35=X|83=100|268=2|"
+                + "279=0|269=0|55=INST-42|270=100.5|271=50|"
+                + "279=1|269=1|55=INST-42|270=101|271=25|");
+    }
+
+    @Test
+    void incrementalRefresh_withNoSequence_carriesNoRptSeq() {
+        final int len = plugin.encodeIncrementalRefreshBody(
+                event(42, 0L, new int[][] {{ 0, 0, 100_0000, 5 }}), buf, 0);
+
+        assertThat(text(len)).isEqualTo("35=X|268=1|279=0|269=0|55=INST-42|270=100|271=5|");
+    }
+
+    @Test
+    void tradePrint_isOneNewTradeEntry_withTheTradeIdAsEntryId_andNoRptSeq() {
+        final FillEvent fill = new FillEvent(1L, 99L, 11, 7, 0, 100_5000L, 10L, 20260519L);
+
+        final int len = plugin.encodeTradePrintBody(tradeEvent(7, 300L, fill), buf, 0);
+
+        // 300 is the venue trade id: it is the entry's MDEntryID (278), not a RptSeq (83).
+        assertThat(text(len)).isEqualTo("35=X|268=1|279=0|269=2|278=300|55=INST-7|270=100.5|271=10|");
+    }
+
+    @Test
+    void snapshot_carriesBookLevelsOnly_evenWhenTheEventReportsAHalt() {
+        // The instrument's trading status is sent as a SecurityStatus (35=f); FIX 4.4 has no
+        // snapshot entry for it.
         final int len = plugin.encodeSnapshotFullRefreshBody(
                 snapshotEvent(7, 200L,
                         new long[][] { { 99_5000, 10 } },
@@ -109,10 +143,33 @@ final class Fix44StandardPluginTest {
                         java.util.OptionalInt.of(2)),
                 buf, 0);
 
-        final Map<String, String> tags = parseTags(buf, 0, len);
-        assertThat(tags).containsEntry("35", "W");
-        assertThat(tags).containsEntry("268", "3"); // 1 bid + 1 ask + 1 trading-status row
-        assertThat(tags).containsEntry("326", "2");
+        assertThat(text(len)).isEqualTo("35=W|83=200|55=INST-7|268=2|269=0|270=99.5|271=10|269=1|270=100.5|271=8|");
+    }
+
+    @Test
+    void emptyBookSnapshot_hasNoEntries() {
+        final int len = plugin.encodeSnapshotFullRefreshBody(
+                snapshotEvent(7, 200L, new long[][] {}, new long[][] {}), buf, 0);
+
+        assertThat(text(len)).isEqualTo("35=W|83=200|55=INST-7|268=0|");
+    }
+
+    @Test
+    void tradingSessionStatus_carriesTheRequiredSessionId() {
+        final int len = plugin.encodeTradingSessionStatusBody(systemEventEvent('2'), buf, 0);
+
+        assertThat(text(len)).isEqualTo("35=h|336=1|340=2|");
+    }
+
+    @Test
+    void securityStatus_layout() {
+        final int len = plugin.encodeSecurityStatusBody(securityStatusEvent(7, 400L, 2), buf, 0);
+
+        assertThat(text(len)).isEqualTo("35=f|83=400|55=INST-7|326=2|");
+    }
+
+    private String text(final int length) {
+        return new String(buf, 0, length, java.nio.charset.StandardCharsets.US_ASCII).replace('\u0001', '|');
     }
 
     @Test

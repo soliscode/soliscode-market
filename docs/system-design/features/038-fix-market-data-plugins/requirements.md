@@ -207,6 +207,12 @@ The reference `fix.4.4.standard` plugin MUST replace the encoder in `MarketDataF
 
 For every matching-layer event in Feature 026's test suite, the `fix.4.4.standard` plugin's output MUST be byte-identical to the pre-migration output. Where byte-identity is strictly impossible because of non-deterministic content (clock-driven timestamps, host-driven SenderCompID/MsgSeqNum stamping), output MUST be behaviourally-identical — every observable tag, value, and ordering MUST match modulo the non-deterministic fields, which themselves MUST conform to the same generation rules.
 
+**Superseded for the body layout (T-0215, ADR-031 amendment).** MIG-2 governed the migration and held until T-0215, which changed the `fix.4.4.standard` layout deliberately so that a stock FIX 4.4 decoder can read it. The standing rule is MIG-2a.
+
+#### Rule MIG-2a — Stock-decoder conformance (T-0215)
+
+Every message the `fix.4.4.standard` plugin emits MUST decode, with validation on, by a decoder generated from the unmodified FIX 4.4 dictionary. The single permitted element outside FIX 4.4 is `RptSeq (83)` at message level on `35=W`, book `35=X` and `35=f`. The exact layouts are specified in `api-contracts.md` ("Market Data Message Layouts"). A subscriber whose first snapshot is for an instrument not in continuous trading MUST receive a `35=f` with the instrument's current status directly after that snapshot.
+
 #### Rule MIG-3 — No regression in 4.4 session behaviour
 
 Logon, heartbeat, gap-fill, sequence-number management, and persistence behaviour for FIX 4.4 sessions MUST be unchanged by the migration. Subscribers MUST NOT need to alter their configuration or re-test session-layer behaviour.
@@ -309,6 +315,7 @@ The venue MUST expose a runtime query surface listing every active FIX MD sessio
 | AC-2 | Two plugins with the same `(formatId, schemaVersion)` cause boot to fail with a log line naming both jars. (Rule FMP-3) | unit |
 | AC-3 | A plugin that throws on every callback does NOT prevent other plugins from receiving and emitting events; sessions bound to other plugins remain connected and continue to receive MD. (Rule FMP-6) | integration |
 | AC-4 | The reference `fix.4.4.standard` plugin produces byte-identical wire output to pre-migration Feature 026 output for every event in F-026's existing test suite; where byte-identity is impossible due to timestamps/seqNums, every other tag and field is identical. (Rules FMP-7, MIG-1, MIG-2) | integration |
+| AC-4a | (T-0215, supersedes AC-4 for the body layout) `35=W`, book `35=X`, trade-print `35=X`, `35=f` and `35=h` as emitted by `fix.4.4.standard` decode and validate with decoders generated from the stock FIX 4.4 dictionary, in a unit conformance test and over the wire. A subscriber joining a halted instrument receives `35=f` after its first `35=W`. (Rule MIG-2a) | unit + system |
 | AC-5 | The reference overlay plugin shipping in-tree, bound to a session via per-session config, produces wire output that matches its base plugin's output for tags the overlay does not touch AND adds/overrides exactly the tags the overlay declares. Verified by a per-message wire-diff between base-session output and overlay-session output. (Rules FMP-8, EXT-3) | integration |
 | AC-6 | An overlay plugin declaring `extendsBase=fix.4.4.standard` with the base plugin absent at boot causes boot to fail with an error naming the overlay and the missing base. (Rule EXT-2) | unit |
 | AC-7 | An overlay whose dictionary defines a tag number already present in the base dictionary causes boot to fail with an error naming the overlay, the base, and the conflicting tag number. (Rules EXT-4, DIC-3) | unit |

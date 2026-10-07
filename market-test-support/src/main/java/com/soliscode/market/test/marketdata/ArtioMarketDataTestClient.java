@@ -110,6 +110,9 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     private final ConcurrentHashMap<String, String> incrementalReqIdToSymbol =
             new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<FixView> allMessages = new CopyOnWriteArrayList<>();
+    /// T-0215: captured `SecurityStatus (35=f)` messages, by symbol.
+    private final ConcurrentHashMap<String, BlockingQueue<FixView>> securityStatusQueues =
+            new ConcurrentHashMap<>();
     private final BlockingQueue<FixView> rejectQueue = new LinkedBlockingQueue<>();
     /// T-0175: captured `ApplicationMessageRequestAck (35=BX)` responses to a
     /// FIX 5.0 `35=BW` REPLAY request.
@@ -714,6 +717,28 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         }
     }
 
+    /// Returns the next `SecurityStatus (35=f)` for the symbol within `timeout`,
+    /// or throws `AssertionError` on timeout.
+    ///
+    /// @param symbol the instrument symbol to await a status message for
+    /// @param timeout the maximum time to wait
+    /// @return the next security status received for the symbol
+    public FixView awaitSecurityStatus(final String symbol, final Duration timeout) {
+        BlockingQueue<FixView> queue = securityStatusQueues.computeIfAbsent(
+                symbol, k -> new LinkedBlockingQueue<>());
+        try {
+            FixView msg = queue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (msg == null) {
+                throw new AssertionError(
+                        "No SecurityStatus received for symbol=" + symbol + " within " + timeout);
+            }
+            return msg;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted while awaiting 35=f for " + symbol, e);
+        }
+    }
+
     /// Next `MarketDataRequestReject (35=Y)`.
     ///
     /// @param timeout the maximum time to wait
@@ -801,6 +826,13 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                 .toList();
     }
 
+    /// Every captured application message, in arrival order (a copy).
+    ///
+    /// @return the captured messages
+    public List<FixView> capturedMessages() {
+        return List.copyOf(allMessages);
+    }
+
     /// Number of buffered (not-yet-awaited) incremental refreshes for the symbol.
     ///
     /// @param symbol the instrument symbol to count for
@@ -856,6 +888,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         allMessages.clear();
         snapshotQueues.values().forEach(BlockingQueue::clear);
         incrementalQueues.values().forEach(BlockingQueue::clear);
+        securityStatusQueues.values().forEach(BlockingQueue::clear);
         rejectQueue.clear();
         applicationMessageAckQueue.clear();
         applicationMessageReportQueue.clear();
@@ -1016,6 +1049,13 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
                         q.offer(view);
                     }
                 }
+            }
+        } else if ("f".equals(msgType)) {
+            // T-0215: SecurityStatus — sent on a state change and after a joiner's first snapshot.
+            allMessages.add(view);
+            if (view.isSetField(FixTags.SYMBOL)) {
+                securityStatusQueues.computeIfAbsent(view.getString(FixTags.SYMBOL),
+                        k -> new LinkedBlockingQueue<>()).offer(view);
             }
         } else if ("0".equals(msgType)) {
             // T-0207: a heartbeat answering an awaitVenueProcessed barrier.

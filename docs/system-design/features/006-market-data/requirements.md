@@ -27,7 +27,7 @@ Snapshot includes up to `market.market-data.depth` price levels per side (bids d
 
 Subscribers request data via `MarketDataRequest` (MsgType=V); unsubscribe via `MarketDataRequest` with SubscriptionRequestType=Disable.
 
-Subscriptions to instruments in any trading state — including HALTED and SUSPENDED — are accepted. The subscriber receives the current (frozen) `DepthCache` snapshot immediately per AC-MD-01. If `TRADING_STATUS` is in the configured field groups, the snapshot includes `SecurityTradingStatus` (tag 326) reflecting the halted or suspended state. The `DepthCache` entry is never cleared on halt; it retains the last-known book state.
+Subscriptions to instruments in any trading state — including HALTED and SUSPENDED — are accepted. The subscriber receives the current (frozen) `DepthCache` snapshot immediately per AC-MD-01. The snapshot carries book levels only. The subscriber learns the status from a `SecurityStatus (35=f)` message with `SecurityTradingStatus` (tag 326), sent directly after its first snapshot whenever the instrument is not in continuous trading (T-0215). `SecurityTradingStatus` is not a field of `35=W` in FIX 4.4. The `DepthCache` entry is never cleared on halt; it retains the last-known book state.
 
 **DepthCache staleness caveat:** `DepthCache` reflects the last `BookChanged` event that was successfully delivered through the `BookChanged` buffer pool. When the pool is exhausted (all pre-allocated `DirectBuffer` entries are in use), incoming `BookChanged` events are dropped without updating `DepthCache`. During an exhaustion window, a subscribing client that (re)subscribes receives a snapshot reflecting the last pre-exhaustion book state, not the current book state. Exhaustion is signalled by the `market.data.book_changed.dropped` counter; an alert on this counter is the operator's signal that subscriber snapshots may be stale. The next successfully delivered `BookChanged` event after the pool drains returns `DepthCache` to an accurate state.
 
@@ -164,7 +164,7 @@ If a market data I/O thread terminates abnormally (uncaught exception), the mark
 | AC-MD-22 | With `fields=[DEPTH]` (default), snapshots contain only Symbol, NoMDEntries, MDEntryType, MDEntryPx, MDEntrySize -- no additional tags | Unit |
 | AC-MD-23 | With `fields=[DEPTH, ORDER_COUNT]`, each bid and ask entry includes NumberOfOrders (tag 346) | Unit |
 | AC-MD-24 | With `fields=[DEPTH, LAST_TRADE]`, snapshots include an additional MDEntryType=2 (Trade) entry with last trade price and quantity after a fill occurs; omitted if no trade has occurred | Unit |
-| AC-MD-25 | With `fields=[DEPTH, TRADING_STATUS]`, snapshots include SecurityTradingStatus (tag 326) reflecting the current instrument trading phase | Unit |
+| AC-MD-25 | Superseded by T-0215: the FIX feed reports the trading phase in `35=f` (on change, and after a joiner's first snapshot), not inside `35=W`. See AC-MD-53 | Unit |
 | AC-MD-26 | Field group configuration is resolved at startup; the composed writer chain has no conditional branches per encode invocation | Unit |
 | AC-MD-27 | `LAST_TRADE` updates arrive via fill events independently of `BookChanged`; a fill with no book change still triggers a snapshot re-encode and dispatch | Integration |
 | AC-MD-28 | `TRADING_STATUS` updates arrive via phase-change events independently of `BookChanged`; a phase transition with no book change still triggers a snapshot re-encode and dispatch | Integration |
@@ -189,7 +189,7 @@ If a market data I/O thread terminates abnormally (uncaught exception), the mark
 | AC-MD-50 | Subscription request that would exceed `max-subscriptions-per-session` → `MarketDataRequestReject (Y)`, `MDReqRejReason=99`, Text contains "Subscription limit"; existing subscriptions for that session remain active | Unit |
 | AC-MD-51 | `MarketDataRequest` with more `NoRelatedSym` entries than `max-symbols-per-request` → `MarketDataRequestReject (Y)`, `MDReqRejReason=99`, Text contains "Too many symbols"; no subscriptions created from that request | Unit |
 | AC-MD-52 | Subscription to a HALTED or SUSPENDED instrument → accepted; current (frozen) DepthCache snapshot sent immediately; no further snapshots until a book-changing event occurs (behaviour is identical for HALTED and SUSPENDED — both states freeze the book from the market-data layer's perspective) | Integration |
-| AC-MD-53 | Subscription to a HALTED instrument with `TRADING_STATUS` in field groups → snapshot includes `SecurityTradingStatus` reflecting halted state | Unit |
+| AC-MD-53 | Subscription to a HALTED instrument → the first snapshot is followed by a `35=f` whose `SecurityTradingStatus` reflects the halted state (T-0215, replaces the status-in-snapshot wording) | Unit + system |
 | AC-MD-54 | Pool exhausted during a book change: `DepthCache` is **not** updated for the dropped event; a subscriber that (re)subscribes during the exhaustion window receives a snapshot reflecting the last pre-exhaustion book state, not the current state; `market.data.book_changed.dropped` counter is incremented | Unit |
 | AC-MD-55 | `TRADING_STATUS` absent from configured field groups: WARN logged at startup with the standard message; no FATAL; process starts normally | Unit |
 | AC-MD-56 | `TRADING_STATUS` present in configured field groups: no WARN emitted at startup | Unit |
