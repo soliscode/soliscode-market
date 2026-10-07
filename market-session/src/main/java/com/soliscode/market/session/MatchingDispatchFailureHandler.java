@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.fixoe.spi.OeCodes;
 
 /// T-0150 — turns a failed matching dispatch (shard queue full) into a
 /// deterministic, client-visible outcome instead of a silent drop.
@@ -66,9 +67,14 @@ public final class MatchingDispatchFailureHandler {
                 rejectCallback.rejectOrderWithReason(orderId, 0, VENUE_BUSY_TEXT);
             }
         } else if (ct == CommandType.CANCEL.wireValue()) {
+            MutableOrderContext ctx = orderContextStore.get(orderId);
+            if (ctx != null) {
+                // T-0214: the cancel request was not forwarded, so no confirmation answers it.
+                ctx.setCancelRequested(false);
+            }
             restoreClOrdIdChain(orderId);
             if (rejectCallback != null) {
-                rejectCallback.rejectCancel(VENUE_BUSY_TEXT);
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, VENUE_BUSY_TEXT);
             }
         } else if (ct == CommandType.CANCEL_REPLACE.wireValue()) {
             MutableOrderContext ctx = orderContextStore.get(orderId);
@@ -77,7 +83,7 @@ public final class MatchingDispatchFailureHandler {
             }
             restoreClOrdIdChain(orderId);
             if (rejectCallback != null) {
-                rejectCallback.rejectCancel(VENUE_BUSY_TEXT);
+                rejectCallback.rejectCancel(OeCodes.CXL_REJ_OTHER, ctx, VENUE_BUSY_TEXT);
             }
         }
         // Broadcast / derived command types: bookkeeping is the caller's

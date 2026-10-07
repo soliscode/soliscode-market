@@ -110,8 +110,8 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
 
     // FIX MsgType single-char packed forms (Artio passes `messageType`
     // as a long-encoded little-endian char form on `onMessage`).
-    private static final int CXL_REJ_REASON_OTHER = 99;
     private static final int BUSINESS_REJECT_UNSUPPORTED_MESSAGE_TYPE = 3;
+    private static final int BUSINESS_REJECT_CONDITIONALLY_REQUIRED_FIELD_MISSING = 5;
 
     private static final long MSG_TYPE_NEW_ORDER_SINGLE      = 'D';
     private static final long MSG_TYPE_ORDER_CANCEL_REQUEST  = 'F';
@@ -775,7 +775,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         } catch (RuntimeException e) {
             LOG.debug("Inbound context scan failed on session {}", compositeKey, e);
         }
-        ArtioFixTranslator.RejectionCallback rejectCallback = rejectingCallback(compositeKey, session);
+        ArtioFixTranslator.RejectionCallback rejectCallback = rejectingCallback(compositeKey, session, messageType);
         SessionRateLimitContext rateLimitCtx = rateLimitCtxByIntSessionId.get(intSessionId);
 
         try {
@@ -1172,7 +1172,7 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     /// Mirrors the QFJ-side `SessionHandler.sendExecutionReportReject`
     /// + `sendOrderCancelReject` shape.
     private ArtioFixTranslator.RejectionCallback rejectingCallback(
-            final String compositeKey, final Session session) {
+            final String compositeKey, final Session session, final long messageType) {
         return new ArtioFixTranslator.RejectionCallback() {
             @Override
             public void rejectOrder(final long orderId, final String reason) {
@@ -1191,8 +1191,15 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
 
             @Override
             public void rejectCancel(final String reason) {
-                LOG.warn("Cancel rejected session={} reason={}", compositeKey, reason);
-                sendCancelReject(session, reason, inboundContext);
+                rejectCancel(OeCodes.CXL_REJ_OTHER, null, reason);
+            }
+
+            @Override
+            public void rejectCancel(final int cxlRejReason, final @Nullable MutableOrderContext order,
+                                     final String reason) {
+                LOG.warn("Cancel rejected session={} cxlRejReason={} reason={}",
+                        compositeKey, cxlRejReason, reason);
+                sendCancelReject(session, messageType, cxlRejReason, order, reason, inboundContext);
             }
         };
     }
@@ -1239,24 +1246,38 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         }
     }
 
-    /// Builds + sends `OrderCancelReject (35=9)` echoing the inbound cancel's
-    /// `OrigClOrdID` / `ClOrdID`. Mirrors the QFJ
-    /// `SessionHandler.sendOrderCancelReject`.
-    private void sendCancelReject(final Session session, final String reason,
+    /// Builds + sends `OrderCancelReject (35=9)` for a rejected cancel or cancel/replace
+    /// request (T-0214): `CxlRejResponseTo` from the rejected message's type, the translator's
+    /// reason code, and the targeted order's id and status when it was resolved
+    /// ([CancelRejects]).
+    ///
+    /// `ClOrdID` and `OrigClOrdID` are both required on a 35=9. A cancel or cancel/replace
+    /// request that lacks either is answered with a `BusinessMessageReject (35=j)`,
+    /// `BusinessRejectReason = 5` (conditionally required field missing), naming the missing
+    /// field. For any other message type rejected through this path (mass cancel, RFQ) with
+    /// an id missing, nothing is sent, as before.
+    private void sendCancelReject(final Session session, final long messageType, final int cxlRejReason,
+                                  final @Nullable MutableOrderContext order, final String reason,
                                   final InboundOrderContext ctx) {
         try {
-            if (isAbsent(ctx.clOrdId) || isAbsent(ctx.origClOrdId)) {
-                // Both ids are required on an OrderCancelReject. Before the plugin the generated
-                // encoder refused to encode without them and nothing was sent; keep that.
-                LOG.error("Cannot send cancel reject without ClOrdID and OrigClOrdID session={} reason={}",
-                        session.compositeKey(), reason);
+            final boolean cancelReplace = messageType == MSG_TYPE_ORDER_CANCEL_REPLACE;
+            final String clOrdId = ctx.clOrdId;
+            final String origClOrdId = ctx.origClOrdId;
+            final String missing = CancelRejects.missingId(clOrdId, origClOrdId);
+            if (missing != null || clOrdId == null || origClOrdId == null) {
+                if (cancelReplace || messageType == MSG_TYPE_ORDER_CANCEL_REQUEST) {
+                    sendBusinessMessageReject(session, msgTypeToString(messageType),
+                            BUSINESS_REJECT_CONDITIONALLY_REQUIRED_FIELD_MISSING,
+                            missing + " is required; request rejected: " + reason);
+                } else {
+                    LOG.error("Cannot send cancel reject without ClOrdID and OrigClOrdID session={} reason={}",
+                            session.compositeKey(), reason);
+                }
                 return;
             }
+            // A fresh view per reject: rejects come from more than one thread, off the hot path.
             MutableOeCancelRejectView ocr = new MutableOeCancelRejectView();
-            // The order is not resolved at this point: OrderID NONE, status Rejected, reason
-            // 99 (Other), reported as a response to a cancel request (as before the plugin).
-            ocr.set("NONE", ctx.clOrdId, ctx.origClOrdId, OeOrdStatus.REJECTED, true,
-                    CXL_REJ_REASON_OTHER, reason);
+            CancelRejects.fill(ocr, cancelReplace, cxlRejReason, order, clOrdId, origClOrdId, reason);
             final long pos = oeSender.sendOrderCancelReject(session, ocr);
             if (pos < 0L) {
                 LOG.warn("Artio backpressure on cancel reject rc={} session={}",
@@ -1265,10 +1286,6 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         } catch (RuntimeException e) {
             LOG.error("Failed to send cancel reject session={}", session.compositeKey(), e);
         }
-    }
-
-    private static boolean isAbsent(final @Nullable String value) {
-        return value == null || value.isEmpty();
     }
 
     /// Allocates a new venue-internal intSessionId, skipping any in
@@ -1390,8 +1407,15 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     /// with `BusinessRejectReason (380) = 3 (UnsupportedMessageType)`.
     private void sendBusinessMessageReject(final Session session, final String refMsgType,
                                             final String reason) {
+        sendBusinessMessageReject(session, refMsgType, BUSINESS_REJECT_UNSUPPORTED_MESSAGE_TYPE, reason);
+    }
+
+    /// Sends a `BusinessMessageReject (35=j)` echoing `refMsgType` (372) with the given
+    /// `BusinessRejectReason (380)`.
+    private void sendBusinessMessageReject(final Session session, final String refMsgType,
+                                            final int businessRejectReason, final String reason) {
         MutableOeRejectView reject = new MutableOeRejectView();
-        reject.set(refMsgType, BUSINESS_REJECT_UNSUPPORTED_MESSAGE_TYPE, reason);
+        reject.set(refMsgType, businessRejectReason, reason);
         final long pos = oeSender.sendBusinessReject(session, reject);
         if (pos < 0L) {
             LOG.warn("Backpressure sending BusinessMessageReject rc={} session={}",

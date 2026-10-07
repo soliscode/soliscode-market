@@ -303,7 +303,8 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
                 .quantity("100")
                 .price("100")
                 .build(), origId);
-        assertThat(artioOrderEntryClient.awaitExecReport(origId, TIMEOUT)).isNew();
+        FixView ack = artioOrderEntryClient.awaitExecReport(origId, TIMEOUT);
+        assertThat(ack).isNew();
 
         // Replace with side = SELL
         artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
@@ -318,6 +319,14 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
         FixView reject = artioOrderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
 
         org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
+        // T-0214: a response to a cancel/replace request (434=2) for a known, open order: its
+        // real OrderID and status; no specific FIX reason fits a side change, so 102=99.
+        org.assertj.core.api.Assertions.assertThat(reject.msgType()).isEqualTo("9");
+        org.assertj.core.api.Assertions.assertThat(reject.getChar(434)).isEqualTo('2');
+        org.assertj.core.api.Assertions.assertThat(reject.getString(37)).isEqualTo(ack.getString(37));
+        org.assertj.core.api.Assertions.assertThat(reject.getChar(39)).isEqualTo('0');
+        org.assertj.core.api.Assertions.assertThat(reject.getInt(102)).isEqualTo(99);
+        org.assertj.core.api.Assertions.assertThat(reject.getString(41)).isEqualTo(origId);
     }
 
     /// ST-202: Cancel/replace changing OrdType is rejected.
@@ -352,5 +361,30 @@ class OrderCancelReplaceSystemTest extends TopologyASystemTest {
         FixView reject = artioOrderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
 
         org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
+    }
+
+    /// T-0214: a cancel/replace for an order the venue does not know is rejected as a
+    /// response to a cancel/replace request (434=2), "unknown order" (102=1), OrderID NONE.
+    @Test
+    void cancelReplaceUnknownOrderRejectedAsUnknownOrder() {
+        String unknownOrigId = UUID.randomUUID().toString().substring(0, 8);
+        String replaceId = UUID.randomUUID().toString().substring(0, 8);
+
+        artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
+                .origClOrdId(unknownOrigId)
+                .clOrdId(replaceId)
+                .symbol("AAPL")
+                .side('1')
+                .orderType('2')
+                .quantity(new BigDecimal("100"))
+                .price(new BigDecimal("100"))
+                .build(), replaceId);
+        FixView reject = artioOrderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
+
+        org.assertj.core.api.Assertions.assertThat(reject.getChar(434)).isEqualTo('2');
+        org.assertj.core.api.Assertions.assertThat(reject.getInt(102)).isEqualTo(1);
+        org.assertj.core.api.Assertions.assertThat(reject.getString(37)).isEqualTo("NONE");
+        org.assertj.core.api.Assertions.assertThat(reject.getChar(39)).isEqualTo('8');
+        org.assertj.core.api.Assertions.assertThat(reject.getString(41)).isEqualTo(unknownOrigId);
     }
 }

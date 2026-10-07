@@ -189,6 +189,20 @@ Mirror ADR-031. `fix.4.4.oe.standard` re-expresses the live path:
   not encode one without them, so nothing was sent). A cancel reject still reports
   `CxlRejResponseTo = 1` for a rejected cancel/replace, as before; correcting that is a
   wire change and is not part of the strangler.
+  *Superseded by T-0214 (below).*
+- **Intentional wire changes after the strangler (T-0214).** The cancel replies were then
+  brought to FIX 4.4, on the plugin path and on the retained generated-codec reference
+  alike, so the parity test still holds both equal:
+  - the confirmation of a requested cancel gains `OrigClOrdID`:
+    `…|37=<id>|11=CXL-1|17=…` becomes `…|37=<id>|11=CXL-1|41=ORD-1|17=…`
+    (an unsolicited cancel is unchanged);
+  - a cancel reject carries the request type, a reason code and the real order:
+    `35=9|37=NONE|11=CXL-2|41=ORD-1|39=8|434=1|102=99|58=Order already terminal|` becomes
+    `35=9|37=<id>|11=CXL-2|41=ORD-1|39=2|434=1|102=0|58=Order already terminal|`, and a
+    rejected cancel/replace has `434=2`;
+  - a cancel or cancel/replace request with no `ClOrdID` or `OrigClOrdID` is answered with a
+    `BusinessMessageReject` (`380=5`) where nothing was sent before.
+  The cause-to-reason mapping is in `api-contracts.md` ("OrderCancelReject content").
 - **One difference.** A reject report echoes the request's side only when it is a digit
   `1`-`9`; any other byte now falls back to Buy, where the old code echoed the byte.
 
