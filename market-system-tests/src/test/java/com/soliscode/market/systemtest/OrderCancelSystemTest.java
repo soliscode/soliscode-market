@@ -212,4 +212,83 @@ class OrderCancelSystemTest extends TopologyASystemTest {
         assertThat(cancelled).isCancelled().hasClOrdId(iocId);
         org.assertj.core.api.Assertions.assertThat(cancelled.isSetField(41)).isFalse();
     }
+
+    /// T-0219: a cancel or cancel/replace for an order that has already been cancelled is
+    /// answered with an OrderCancelReject, "too late to cancel", reporting the order as
+    /// Canceled. Before, the request was forwarded and never answered.
+    @Test
+    void requestAgainstAnAlreadyCancelledOrderIsRejectedAsTooLate() {
+        String origId = UUID.randomUUID().toString().substring(0, 8);
+        String cancelId = UUID.randomUUID().toString().substring(0, 8);
+        String secondCancelId = UUID.randomUUID().toString().substring(0, 8);
+
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(origId).symbol("AAPL").side('1').orderType('2')
+                .quantity("100").price("90").build(), origId);
+        FixView ack = artioOrderEntryClient.awaitExecReport(origId, TIMEOUT);
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
+                .origClOrdId(origId).clOrdId(cancelId).symbol("AAPL").side('1').build(), cancelId);
+        assertThat(artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT)).isCancelled();
+
+        // The cancelled order is known by the ClOrdID of the request that cancelled it.
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
+                .origClOrdId(cancelId).clOrdId(secondCancelId).symbol("AAPL").side('1').build(), secondCancelId);
+        FixView reject = artioOrderEntryClient.awaitOrderCancelReject(secondCancelId, TIMEOUT);
+
+        org.assertj.core.api.Assertions.assertThat(reject.msgType()).isEqualTo("9");
+        org.assertj.core.api.Assertions.assertThat(reject.getChar(434)).isEqualTo('1');
+        org.assertj.core.api.Assertions.assertThat(reject.getInt(102)).isEqualTo(0);
+        org.assertj.core.api.Assertions.assertThat(reject.getChar(39)).as("Canceled").isEqualTo('4');
+        org.assertj.core.api.Assertions.assertThat(reject.getString(37)).isEqualTo(ack.getString(37));
+        org.assertj.core.api.Assertions.assertThat(reject.getString(41)).isEqualTo(cancelId);
+    }
+
+    /// T-0219: a cancel that races a fill is always answered, whoever wins: with the cancel
+    /// confirmation if the order was still open, or with an OrderCancelReject "too late to
+    /// cancel" if the fill got there first (raised by the session if it has already seen the
+    /// fill, by the matching engine if it has not). Before, the losing cancel got no reply.
+    @Test
+    void cancelRacingAFillIsAlwaysAnswered() {
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
+
+        for (int i = 0; i < 20; i++) {
+            String buyId = UUID.randomUUID().toString().substring(0, 8);
+            String sellId = UUID.randomUUID().toString().substring(0, 8);
+            String cancelId = UUID.randomUUID().toString().substring(0, 8);
+            artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
+                    .quantity("10").price("100").build(), buyId);
+            artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
+
+            // The crossing sell and the cancel are sent back to back, without waiting.
+            client2.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
+                    .quantity("10").price("100").timeInForce('3').build(), sellId);
+            artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
+                    .origClOrdId(buyId).clOrdId(cancelId).symbol("AAPL").side('1').build(), cancelId);
+
+            FixView answer = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+            if ("9".equals(answer.msgType())) {
+                org.assertj.core.api.Assertions.assertThat(answer.getInt(102))
+                        .as("iteration %d: too late", i).isEqualTo(0);
+                org.assertj.core.api.Assertions.assertThat(answer.getChar(434)).isEqualTo('1');
+                org.assertj.core.api.Assertions.assertThat(answer.getString(41)).isEqualTo(buyId);
+            } else {
+                // The cancel won (150=4), or the fill is reported under the cancel's ClOrdID
+                // while the cancel is still pending (150=F) and the reject follows.
+                org.assertj.core.api.Assertions.assertThat(answer.msgType()).isEqualTo("8");
+                if (answer.getChar(150) == 'F') {
+                    FixView reject = artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT);
+                    org.assertj.core.api.Assertions.assertThat(reject.msgType())
+                            .as("iteration %d: reject after the fill", i).isEqualTo("9");
+                    org.assertj.core.api.Assertions.assertThat(reject.getInt(102)).isEqualTo(0);
+                } else {
+                    org.assertj.core.api.Assertions.assertThat(answer.getChar(150))
+                            .as("iteration %d", i).isEqualTo('4');
+                }
+            }
+            client2.clearCaptured();
+            artioOrderEntryClient.clearCaptured();
+        }
+    }
 }

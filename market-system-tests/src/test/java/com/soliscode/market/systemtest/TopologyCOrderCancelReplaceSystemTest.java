@@ -239,6 +239,15 @@ class TopologyCOrderCancelReplaceSystemTest extends TopologyCRelaySystemTest {
         FixView reject = artioOrderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
 
         org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
+        // T-0219 (ST-201): an OrderCancelReject, not a Replace confirmation. The order keeps
+        // its remaining 100 and still answers to its own ClOrdID.
+        org.assertj.core.api.Assertions.assertThat(reject.msgType()).isEqualTo("9");
+        org.assertj.core.api.Assertions.assertThat(reject.getChar(434)).isEqualTo('2');
+        org.assertj.core.api.Assertions.assertThat(reject.getChar(39)).as("partially filled").isEqualTo('1');
+        org.assertj.core.api.Assertions.assertThat(reject.getInt(102)).isEqualTo(99);
+        org.assertj.core.api.Assertions.assertThat(reject.getString(58))
+                .isEqualTo("OrderQty must exceed the quantity already filled");
+        org.assertj.core.api.Assertions.assertThat(reject.getString(41)).isEqualTo(buyId);
     }
 
     /// ST-203: Cancel/replace whose new price crosses the opposite book sweeps
@@ -377,5 +386,13 @@ class TopologyCOrderCancelReplaceSystemTest extends TopologyCRelaySystemTest {
         FixView reject = artioOrderEntryClient.awaitOrderCancelReject(replaceId, TIMEOUT);
 
         org.assertj.core.api.Assertions.assertThat(reject).isNotNull();
+        // T-0219 (ST-202): an OrderCancelReject; the order is unchanged.
+        org.assertj.core.api.Assertions.assertThat(reject.msgType()).isEqualTo("9");
+        org.assertj.core.api.Assertions.assertThat(reject.getChar(434)).isEqualTo('2');
+        org.assertj.core.api.Assertions.assertThat(reject.getChar(39)).isEqualTo('0');
+        org.assertj.core.api.Assertions.assertThat(reject.getInt(102)).isEqualTo(99);
+        org.assertj.core.api.Assertions.assertThat(reject.getString(58))
+                .isEqualTo("OrdType cannot be changed via cancel/replace");
+        org.assertj.core.api.Assertions.assertThat(reject.getString(41)).isEqualTo(origId);
     }
 }

@@ -70,12 +70,16 @@ Sent from the matching layer to the session layer via the per-session SPSC trans
 | Event sequence number | Signed 64-bit integer | 8 bytes | Chronicle Queue index in the matching event log at which this event was written; monotonically increasing per shard; 0 in Topology A (no event log) |
 | Receipt timestamp | Signed 64-bit integer | 8 bytes | Nanosecond wall-clock timestamp copied from `MatchingCommand.receiptTimestampNs`; 0 in Topology A when audit is disabled (Feature 028) |
 | Execution timestamp | Signed 64-bit integer | 8 bytes | Nanosecond wall-clock timestamp captured by the matching layer at the moment this event is produced; 0 in Topology A when audit is disabled (Feature 028) |
-| *(padding)* | — | 6 bytes | Alignment to 8-byte boundary |
+| Refused command type | Unsigned 8-bit integer | 1 byte | T-0219 / ADR-038: 0 = not a refusal; 2 = a cancel request was refused; 3 = a cancel/replace request was refused. Occupies a former padding byte; absent (read as 0) in records older than schema version 4 |
+| Refusal reason | Unsigned 8-bit integer | 1 byte | T-0219 / ADR-038: why, when the refused command type is set: 1 order no longer open, 2 auction freeze, 3 uncrossing, 4 order-type change, 5 quantity not above filled, 6 trading state, 7 price-level limit, 8 other |
+| *(padding)* | — | 4 bytes | Alignment to 8-byte boundary |
 | Client order ID | Fixed ASCII string | 64 bytes | Null-padded UTF-8 encoding of FIX tag 11 (ClOrdID); copied from `MatchingCommand.clOrdId`. 0-filled for events with no originating client command (synthetic cancels, stop activations) (Feature 028) |
-| **Total** | | **136 bytes** | |
+| Fill identity | Signed 64-bit integer | 8 bytes | T-0209: venue-unique fill id (TradeReportID / ExecRefID); 0 for non-fill events; absent (read as 0) in records older than schema version 3 |
+| **Total** | | **144 bytes** | |
 
 **Semantics:**
 - One event per order state change or fill
+- **Refusals (T-0219 / ADR-038):** an event with execution type 4 (Rejected) **and** a non-zero refused command type reports that a cancel or cancel/replace request was refused. Nothing happened to the order: it is still open if it was open, with the same quantity, price and exposure. Execution type 4 with a zero refused command type means the order itself was rejected on entry. Every consumer that treats execution type 4 as the end of an order must check the refused command type first
 - Fill price and fill quantity are zero for non-fill events (New, Cancelled, Rejected, Replace)
 - `eventSeqNo` is assigned by `EventLogWriter` immediately after the Chronicle Queue append; it is unique and monotonically increasing per shard; the session layer uses it to discard duplicate events after matching-layer unplanned failover (see Feature 009 Rule P-17)
 - `receiptTimestampNs` and `executionTimestampNs` are 0 when `market.audit.enabled=false` (default in Topology A); the `AuditEventConsumer` reads these fields to produce CAT/MiFID II records
@@ -466,20 +470,31 @@ The trigger `ExecType=New` is emitted before the converted order's matching swee
 | `CxlRejResponseTo (434)` | 1 for a rejected cancel request, 2 for a rejected cancel/replace request | same |
 | `CxlRejReason (102)` | see the causes below | 1 |
 
-| Cause (raised by the session layer before the request reaches matching) | `CxlRejReason (102)` |
-|---|---|
-| `OrigClOrdID` names no order the venue can resolve (it never existed on this venue) | 1 Unknown order |
-| The order is fully filled | 0 Too late to cancel |
-| A cancel/replace is already pending for the order | 3 Order already in pending status |
-| The cancel/replace reuses a `ClOrdID` already used | 6 Duplicate ClOrdID |
-| Symbol does not match the order; unknown symbol; side changed; quantity increase or reduction forbidden by the order's `ExecInst`; unsupported or changed `ExecInst`; a pre-trade check on the replacement fails; cancel/replace of a suspended order; the venue is too busy to queue the request; internal error | 99 Other, with the cause in `Text (58)` |
+| Cause | Raised by | `CxlRejReason (102)` | `Text (58)` |
+|---|---|---|---|
+| `OrigClOrdID` names no order the venue can resolve (it never existed on this venue) | session | 1 Unknown order | `Unknown OrigClOrdID: <id>` |
+| The order is fully filled, or was cancelled, expired or rejected | session | 0 Too late to cancel | `Order already terminal` |
+| The order is no longer open in the matching engine (the request lost a race with a fill, cancel or expiry) | matching | 0 Too late to cancel | `Order already terminal` |
+| A cancel/replace is already pending for the order | session | 3 Order already in pending status | `Order is pending replace` |
+| A cancel is already pending for the order | session | 3 Order already in pending status | `Order is pending cancel` |
+| The cancel/replace reuses a `ClOrdID` already used | session | 6 Duplicate ClOrdID | `Duplicate ClOrdID: <id>` |
+| The cancel/replace would change the order's type (market, limit, stop, stop-limit) | session; matching as a backstop | 99 Other | `OrdType cannot be changed via cancel/replace` |
+| The cancel/replace's `OrderQty` is not above the quantity already filled (including 0) | session; matching for a fill in flight | 99 Other | `OrderQty must exceed the quantity already filled` |
+| A cancel inside an auction's cancel-freeze window | matching | 99 Other | `Auction freeze in effect` |
+| A cancel while the book uncrosses | matching | 99 Other | `Book frozen during uncrossing` |
+| A cancel/replace in a state that gates new orders (halted, suspended, uncrossing, an auction freeze window), when `market.matching.cancel-replace-state-gating` is on | session pre-trade check where it sees the state; matching otherwise | 99 Other | the pre-trade text, or `Cancel/replace not accepted in the current trading state` / the two freeze texts above |
+| The cancel/replace would need a price level beyond the book's level limit | matching | 99 Other | `Price level limit reached` |
+| Symbol does not match the order; unknown symbol; side changed; quantity increase or reduction forbidden by the order's `ExecInst`; unsupported or changed `ExecInst`; a pre-trade check on the replacement fails; cancel/replace of a suspended order; the venue is too busy to queue the request; internal error | session | 99 Other | the cause |
+
+**A rejected or refused request leaves the order as it was (T-0219).** Whoever raises the reject, the order keeps its `ClOrdID` (the request's id is released and can never have named the order), its quantity, price, peg parameters, `ExecInst` and exposure, and a later cancel or cancel/replace against the original `ClOrdID` is processed normally. A refusal raised by the matching engine arrives after the request was forwarded; the session then undoes what forwarding changed.
+
+**Cancels the venue generates** (mass cancel, cancel-on-disconnect, cancel-if-not-best) can be refused by the matching engine for the same reasons. The participant asked for nothing, so nothing is sent for the order; a mass cancel's `OrderMassCancelReport (35=r)` is still sent, counting the order among those the request addressed.
+
+**Setting.** `market.matching.cancel-replace-state-gating` (boolean, default `true`, one value for every instrument): whether a cancel/replace is refused wherever a new order is. `false` admits a replace in every state.
 
 A cancel or cancel/replace request that carries no `ClOrdID` or no `OrigClOrdID` cannot be answered with an `OrderCancelReject` (both are required on it). It is answered with a `BusinessMessageReject (35=j)`, `BusinessRejectReason (380) = 5` (conditionally required field missing), `RefMsgType (372)` = the request's type, and a text naming the missing field.
 
-**Known gaps (#219).** The session layer does not yet make every check this contract implies, and the matching engine does not refuse what the session lets through:
-- a cancel/replace that changes `OrdType`, or reduces the quantity to or below the filled quantity, is **accepted** and confirmed with `ExecType=Replace` instead of being rejected;
-- a cancel or cancel/replace for an order that has already been cancelled or expired is forwarded and receives **no reply** (the order's context is still resolvable, so it is not rejected as unknown, and the matching engine ignores a request for an order it no longer holds);
-- a cancel refused by the matching engine during an auction's cancel freeze or uncrossing is reported as an `ExecutionReport` with `ExecType=Rejected`, not as an `OrderCancelReject`.
+**Not implemented (F-002 Rule 7, items 4 and 8).** A cancel/replace that changes nothing is accepted and confirmed as a Replace, and a `Price` on a cancel/replace of a plain stop order is not rejected.
 
 **Stop trigger dual ExecType=New — client integration note:** Clients receive two `ExecType=New` reports for a stop order — one at submission (`OrdType=3 Stop` or `OrdType=4 StopLimit`) and one at trigger (`OrdType` changes to `1 Market` or `2 Limit` respectively). Clients must distinguish these by `OrdType`: the first New has the original stop `OrdType`; the second New has the converted `OrdType`. Both carry the same `OrderID` (tag 37).
 
@@ -774,7 +789,7 @@ When the venue feature catalog (`market.features`, see [architecture.md §5.12](
 | OrdRejReason=99 | Other | Unclassified rejection, price-level cap exceeded (matching layer rejection), or `Side` not enabled by the feature catalog (e.g. `Side=5 (SellShort)` when `sides.SELL_SHORT` is off) | Check Text field (tag 58) for details |
 | CxlRejReason=0 | Too late to cancel | Order already filled or in terminal state | No recovery needed |
 | CxlRejReason=1 | Unknown order | Cancel target not found | Verify OrigClOrdID |
-| CxlRejReason=3 | Order already in pending status | A CancelReplaceRequest is already pending for this order | Wait for pending operation to resolve before retrying |
+| CxlRejReason=3 | Order already in pending status | A cancel or cancel/replace is already pending for this order | Wait for pending operation to resolve before retrying |
 | CxlRejReason=6 | Duplicate ClOrdID | The cancel/replace request's `ClOrdID` was already used | Retry with a new ClOrdID |
 | CxlRejReason=99 | Other | Any other cause; `Text (58)` describes it | Read the text |
 | QuoteStatus=0 | Quote accepted | Dealer's quote was accepted into the RFQ session | No action needed |

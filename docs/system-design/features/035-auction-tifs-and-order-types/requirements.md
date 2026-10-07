@@ -178,6 +178,7 @@ FIFO insertion order is preserved per partition, which (combined with the determ
 
 - When the value is `0`, no cancel freeze applies and current Feature 016 behaviour is preserved.
 - When the value is `> 0`, any cancel submitted within the configured number of milliseconds before the auction's scheduled uncross deadline is rejected with `CxlRejReason=99` (Other) and `Text="Auction freeze in effect"`.
+- *As built (T-0219, ADR-038):* the matching engine reports the refused cancel as a refusal (not as a rejected order) with the reason; the session answers a participant's cancel with `OrderCancelReject`, `CxlRejReason=99`, `Text="Auction freeze in effect"` or `"Book frozen during uncrossing"`, and the order keeps its `ClOrdID` and exposure. A cancel the venue generated (mass cancel, cancel-on-disconnect) is refused silently. Until T-0219 the participant received an `ExecutionReport` with `ExecType=Rejected`.
 - Cancels during the `UNCROSSING` sub-phase are rejected regardless of `cancel-freeze-millis` value (existing book-frozen rule). That rejection uses `CxlRejReason=99` and `Text="Book frozen during uncrossing"` — deliberately distinct from the freeze-window text so operators and audit consumers can distinguish the two failure modes from the wire alone.
 - Like the new-order freeze, this is a synchronous matching-thread check against `AuctionUncrossDeadlineCalculator`.
 
