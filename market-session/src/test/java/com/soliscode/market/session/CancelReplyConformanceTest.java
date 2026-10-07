@@ -277,6 +277,131 @@ class CancelReplyConformanceTest {
         assertThat(order.isPendingReplace()).isFalse();
     }
 
+    // ---------------------------------------------------------------- T-0219 session-side checks
+
+    @Test
+    void replaceChangingTheOrderType_isRejected_andTheOrderIsUnchanged() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+
+        // 40=1: the limit order would become a market order.
+        translator.translateCancelReplace(
+                message("35=G|11=ORD-2|41=ORD-1|55=AAPL|54=1|40=1|38=100|"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).singleElement().satisfies(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_OTHER);
+            assertThat(r.order()).isSameAs(order);
+            assertThat(r.reason()).isEqualTo("OrdType cannot be changed via cancel/replace");
+        });
+        assertThat(order.clOrdId()).isEqualTo("ORD-1");
+        assertThat(order.isPendingReplace()).isFalse();
+        assertThat(order.pendingRequest()).isNull();
+    }
+
+    @Test
+    void replaceWithQuantityAtOrBelowTheFilledQuantity_isRejected() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        order.addFill(40, 1_000_000L);
+
+        for (long qty : new long[] {0, 39, 40}) {
+            cancelRejects.clear();
+            translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', qty, "100"),
+                    0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+            assertThat(cancelRejects).as("qty %d", qty).singleElement().satisfies(r -> {
+                assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_OTHER);
+                assertThat(r.order()).isSameAs(order);
+                assertThat(r.reason()).isEqualTo("OrderQty must exceed the quantity already filled");
+            });
+        }
+        assertThat(order.clOrdId()).isEqualTo("ORD-1");
+
+        // One above the filled quantity is a valid reduction.
+        cancelRejects.clear();
+        translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 41, "100"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+        assertThat(cancelRejects).isEmpty();
+        assertThat(order.isPendingReplace()).isTrue();
+    }
+
+    @Test
+    void cancelOrReplaceOfACancelledOrExpiredOrder_isTooLate() {
+        for (ExecType ending : new ExecType[] {ExecType.CANCELLED, ExecType.EXPIRED, ExecType.REJECTED}) {
+            orderContextStore.reset();
+            cancelRejects.clear();
+            MutableOrderContext order = seedOrder("ORD-1", 100);
+            builder.fill(event(ending), order, 0, new MutableOeExecReportView());
+
+            translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+            translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 100, "100"),
+                    0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+            assertThat(cancelRejects).as(ending.name()).hasSize(2).allSatisfy(r -> {
+                assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_TOO_LATE);
+                assertThat(r.order()).isSameAs(order);
+            });
+            assertThat(order.clOrdId()).as("not renamed").isEqualTo("ORD-1");
+        }
+    }
+
+    @Test
+    void secondRequestWhileACancelIsOutstanding_isRejectedAsAlreadyPending() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+        translator.translateCancel(cancel("CXL-1", "ORD-1", "AAPL"), 0, lastLength, 1, callback());
+        assertThat(order.pendingRequest()).isNotNull();
+
+        // Both name the order by its current id (the pending cancel's).
+        translator.translateCancel(cancel("CXL-2", "CXL-1", "AAPL"), 0, lastLength, 1, callback());
+        translator.translateCancelReplace(replace("ORD-2", "CXL-1", "AAPL", '1', 100, "100"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).hasSize(2).allSatisfy(r -> {
+            assertThat(r.cxlRejReason()).isEqualTo(OeCodes.CXL_REJ_ALREADY_PENDING);
+            assertThat(r.order()).isSameAs(order);
+        });
+        assertThat(order.clOrdId()).as("still the first cancel's id").isEqualTo("CXL-1");
+    }
+
+    @Test
+    void rejectedReplace_leavesNoPegOrExecInstChangeBehind() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+
+        // Peg tags are present, then the replacement fails the pre-trade market-state check.
+        marketState.close();
+        translator.translateCancelReplace(
+                message("35=G|11=ORD-2|41=ORD-1|55=AAPL|54=1|40=2|38=100|44=101|1094=2|211=3|"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).hasSize(1);
+        assertThat(order.pegType()).as("peg type untouched").isEqualTo((byte) 0);
+        assertThat(order.pegOffset()).isZero();
+    }
+
+    @Test
+    void acceptedReplace_recordsWhatItChanged_soARefusalCanUndoIt() {
+        MutableOrderContext order = seedOrder("ORD-1", 100);
+
+        translator.translateCancelReplace(replace("ORD-2", "ORD-1", "AAPL", '1', 80, "101"),
+                0, lastLength, 1, 1, "SENDER", 0, null, callback());
+
+        assertThat(cancelRejects).isEmpty();
+        MutableOrderContext.PendingRequest request = order.pendingRequest();
+        assertThat(request).isNotNull();
+        assertThat(request.cancelReplace()).isTrue();
+        assertThat(request.requestClOrdId()).isEqualTo("ORD-2");
+        assertThat(request.priorClOrdId()).isEqualTo("ORD-1");
+        assertThat(request.priorPrevClOrdId()).isNull();
+        assertThat(order.clOrdId()).isEqualTo("ORD-2");
+
+        orderContextStore.restoreAfterRefusal(ORDER_ID, request);
+        assertThat(order.clOrdId()).isEqualTo("ORD-1");
+        assertThat(order.prevClOrdId()).isNull();
+        assertThat(order.isPendingReplace()).isFalse();
+        assertThat(order.pendingRequest()).isNull();
+        assertThat(orderContextStore.getOrderIdByClOrdId("ORD-1")).isEqualTo(ORDER_ID);
+        assertThat(orderContextStore.getOrderIdByClOrdId("ORD-2")).isNegative();
+    }
+
     // ---------------------------------------------------------------- dispatch failure
 
     @Test

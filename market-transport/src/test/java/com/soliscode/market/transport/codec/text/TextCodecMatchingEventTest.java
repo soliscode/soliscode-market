@@ -240,4 +240,19 @@ class TextCodecMatchingEventTest {
 
         assertThat(codec.decode(buffer, 0).fillId()).isEqualTo(3L << 20 | 2L);
     }
+
+    @Test
+    void refusalMarker_roundTrips_andIsZeroWhenNotSet() {
+        int length = codec.encodeEvent(new MutableMatchingEvent().eventType(1).orderId(5L).refusal(2, 1),
+                buffer, 0);
+        buffer.limit(length);
+        MatchingEvent refusal = codec.decode(buffer, 0);
+        assertThat(refusal.refusedCommandType()).isEqualTo(2);
+        assertThat(refusal.refusalReason()).isEqualTo(1);
+
+        buffer.clear();
+        length = codec.encodeEvent(new MutableMatchingEvent().eventType(1).orderId(6L), buffer, 0);
+        buffer.limit(length);
+        assertThat(codec.decode(buffer, 0).isRequestRefusal()).isFalse();
+    }
 }

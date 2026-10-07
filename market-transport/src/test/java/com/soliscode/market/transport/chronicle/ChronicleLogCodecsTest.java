@@ -62,6 +62,45 @@ class ChronicleLogCodecsTest {
     }
 
     @Test
+    void eventLogCodec_readsTheTrailingRefusalMarker_withAndWithoutDecodingClOrdId() {
+        for (String clOrdId : new String[] {"ORD-1", ""}) {
+            MutableMatchingEvent skipped = new MutableMatchingEvent();
+            Bytes<?> first = eventLogEntry(5L, clOrdId);
+            first.writeLong(0L);
+            first.writeByte((byte) 3);
+            first.writeByte((byte) 4);
+            assertThat(EventLogRecordCodec.decode(first, skipped)).isTrue();
+            assertThat(skipped.refusedCommandType()).as("decode, clOrdId='%s'", clOrdId).isEqualTo(3);
+            assertThat(skipped.refusalReason()).isEqualTo(4);
+            assertThat(skipped.isRequestRefusal()).isTrue();
+            assertThat(first.readRemaining()).isZero();
+
+            MutableMatchingEvent full = new MutableMatchingEvent();
+            Bytes<?> second = eventLogEntry(5L, clOrdId);
+            second.writeLong(0L);
+            second.writeByte((byte) 2);
+            second.writeByte((byte) 1);
+            assertThat(EventLogRecordCodec.decodeWithClOrdId(second, full)).isTrue();
+            assertThat(full.refusedCommandType()).isEqualTo(2);
+            assertThat(full.refusalReason()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void eventLogCodec_entryWrittenBeforeT0219_decodesAsNotARefusal() {
+        // An entry that ends at the fill id (T-0209 format), read into a reused event.
+        MutableMatchingEvent event = new MutableMatchingEvent().refusal(3, 4);
+        Bytes<?> bytes = eventLogEntry(5L, "ORD-1");
+        bytes.writeLong(7L);
+
+        assertThat(EventLogRecordCodec.decode(bytes, event)).isTrue();
+        assertThat(event.fillId()).isEqualTo(7L);
+        assertThat(event.refusedCommandType()).isZero();
+        assertThat(event.refusalReason()).isZero();
+        assertThat(event.isRequestRefusal()).isFalse();
+    }
+
+    @Test
     void eventLogCodec_entryWrittenBeforeT0209_decodesWithFillIdZero() {
         MutableMatchingEvent event = new MutableMatchingEvent().fillId(99L);
 

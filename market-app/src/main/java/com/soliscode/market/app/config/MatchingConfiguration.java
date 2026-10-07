@@ -5,6 +5,7 @@ import java.util.Objects;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -125,6 +126,10 @@ public class MatchingConfiguration {
     /// @param meterRegistry metrics registry (null when metrics disabled)
     /// @param systemConfigService runtime system-config service
     /// @param collarKeys typed config keys for price-collar settings
+    /// @param cancelReplaceStateGating T-0219: whether a cancel/replace is refused in the
+    ///     states that gate a new order (halted, suspended, uncrossing, the auction freeze
+    ///     windows); `market.matching.cancel-replace-state-gating`, one setting for every
+    ///     instrument, default `true`
     /// @return the per-instrument processors
     @Bean
     @SuppressWarnings("unchecked")
@@ -147,7 +152,9 @@ public class MatchingConfiguration {
             final @Autowired(required = false)
             MeterRegistry meterRegistry,
             final SystemConfigService systemConfigService,
-            final CollarKeys collarKeys) {
+            final CollarKeys collarKeys,
+            final @Value("${market.matching.cancel-replace-state-gating:true}")
+            boolean cancelReplaceStateGating) {
 
         int maxPriceLevels = matching.maxPriceLevelsPerInstrument();
         int poolSize = matching.orderStatePoolSize();
@@ -228,7 +235,8 @@ public class MatchingConfiguration {
                 collarReloader[0].apply(engine);
             }
             InstrumentStateStore stateStore = new InstrumentStateStore(instrumentId,
-                    TradingState.CONTINUOUS, newOrderFreezeNanos, cancelFreezeNanos);
+                    TradingState.CONTINUOUS, newOrderFreezeNanos, cancelFreezeNanos,
+                    cancelReplaceStateGating);
             AuctionManager auctionManager = new AuctionManager(
                     MaxVolumeAuctionStrategy.INSTANCE, closingPriceStore, instrumentId);
             PostCloseManager postCloseManager = new PostCloseManager(

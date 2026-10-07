@@ -43,9 +43,12 @@ class MatchingDispatchFailureHandlerTest {
 
     @Test
     void cancelFailure_restoresClOrdIdChain_andRejectsCancel() {
-        store.put(context(202L, "ORIG-2"));
-        // The translator mutates the chain BEFORE dispatch:
+        MutableOrderContext order = context(202L, "ORIG-2");
+        store.put(order);
+        // The translator records the request, then mutates the chain, BEFORE dispatch:
+        order.beginRequest(false, "CXL-2", -1L, 0L, 0L);
         store.updateClOrdId(202L, "CXL-2");
+        order.setCancelRequested(true);
 
         handler.onDispatchFailure(command(CommandType.CANCEL, 202L), rejects);
 
@@ -53,6 +56,9 @@ class MatchingDispatchFailureHandlerTest {
         assertThat(ctx).as("order remains live").isNotNull();
         assertThat(ctx.clOrdId()).as("ClOrdID restored to pre-request value").isEqualTo("ORIG-2");
         assertThat(store.lookupByClOrdId("ORIG-2")).isEqualTo(202L);
+        assertThat(ctx.prevClOrdId()).as("previous ClOrdID as before the request").isNull();
+        assertThat(ctx.isCancelRequested()).isFalse();
+        assertThat(ctx.pendingRequest()).isNull();
         assertThat(rejects.cancelRejects).isEqualTo(1);
         assertThat(rejects.orderRejects).isEmpty();
     }
@@ -61,6 +67,9 @@ class MatchingDispatchFailureHandlerTest {
     void replaceFailure_clearsPendingReplace_restoresChain_andRejectsCancel() {
         MutableOrderContext ctx = context(303L, "ORIG-3");
         store.put(ctx);
+        ctx.beginRequest(true, "RPL-3", -1L, 0L, 0L);
+        ctx.updatePegParams((byte) 3, 2, 0L);
+        ctx.updateExecInst(1);
         store.updateClOrdId(303L, "RPL-3");
         ctx.setPendingReplace(true);
 
@@ -68,6 +77,9 @@ class MatchingDispatchFailureHandlerTest {
 
         assertThat(ctx.isPendingReplace()).as("pendingReplace cleared").isFalse();
         assertThat(ctx.clOrdId()).isEqualTo("ORIG-3");
+        assertThat(ctx.pegType()).as("peg override undone").isEqualTo((byte) 0);
+        assertThat(ctx.execInst()).as("ExecInst override undone").isZero();
+        assertThat(ctx.pendingRequest()).isNull();
         assertThat(rejects.cancelRejects).isEqualTo(1);
     }
 
