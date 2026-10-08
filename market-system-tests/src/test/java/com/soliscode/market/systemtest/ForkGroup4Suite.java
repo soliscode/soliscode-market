@@ -20,6 +20,7 @@ import org.junit.platform.suite.api.Suite;
         ForkGroupMembershipTest.class,
         MachineSuspendGuardTest.class,
         AeronArchiveLateJoinerSystemTest.class,
+        AeronClientTerminationSystemTest.class,
         AuctionTifsStagedSystemTest.class,
         FatFingerSystemTest.class,
         MarketDataDeliveryContractSystemTest.class,

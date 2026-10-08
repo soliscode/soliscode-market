@@ -776,6 +776,39 @@ sequenceDiagram
 
 ---
 
+### 3.14a Process Pause and Loss of the Media Driver
+
+A venue process reaches its FIX engine and its relay channels through Aeron clients, each of which watches a media driver. A client gives the driver up when the driver's keepalive is older than the client's **driver timeout**, or when the client's own conductor was not serviced in time. Two things cause that in practice:
+
+- **The process, or its host, was paused** for longer than the timeout: a suspended or live-migrated VM, a frozen container, a debugger, a very long safepoint. With an embedded driver, driver and clients are paused together, and on resume it is a race whether the driver refreshes its keepalive before a client looks at it.
+- **The media driver died or was shut down** (an external driver in particular).
+
+A client that gives up terminates and releases its memory-mapped buffers. Threads still using it (Artio's framer, a relay poll loop) would then read unmapped memory and the JVM would die by segmentation fault, with nothing in the venue's log. The venue prevents this:
+
+| Step | What happens |
+|------|--------------|
+| 1 | The fatal Aeron error reaches the venue's handler on the client's own conductor thread, before the client releases anything. |
+| 2 | The venue logs at ERROR which client terminated and why, and starts its normal shutdown with exit status **70**. |
+| 3 | The conductor thread is held, so the client's buffers stay mapped while the shutdown runs. |
+| 4 | The shutdown runs as in §3.14, with one difference: Artio engines and libraries are **not** closed gracefully. A graceful close has to log the libraries out through the dead client and would retry without end. They are left as they are and the process exits. |
+| 5 | If the shutdown has not finished within its time limit the JVM is halted, still with status 70. |
+
+Consequences for the rest of the system:
+
+- FIX sessions on that process are dropped without a Logout: there is no transport left to send one. Counterparties see a disconnect and resend from their own sequence state on reconnect.
+- The exit status 70 is what the orchestrator's agent records for the role process (`SupervisedProcess.lastExitCode`); it distinguishes this exit from a crash (134 for a JVM abort) and from a clean stop (0).
+- Durable state is unaffected: command and event logs are written before effects are published, and recovery is the normal crash recovery of §3.7.
+
+Settings (`market.artio.*`):
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `driver-timeout-seconds` | `60` | Driver timeout of every Aeron client the venue creates (Artio engines and libraries; relay clients unless `market.market-data.relay-channel.aeron.driver-timeout-ms` is set). Aeron's own default is 10 s, which a routine stall can exceed. 60 s matches `client-liveness-timeout-seconds`, the media driver's view of its clients: with an embedded driver the two are paused together, so there is no reason for one side to give up sooner than the other. |
+| `termination-shutdown-timeout-seconds` | `20` | How long the shutdown of step 2 may take before the JVM is halted. |
+| `client-liveness-timeout-seconds` | `60` | (existing) How long the embedded media driver waits for a client's keepalive. |
+
+A pause longer than the driver timeout still ends the process: after such a pause the venue has missed heartbeats, timers and possibly a failover, and restarting through recovery is the safe course. What changed with T-0225 is that the end is orderly and explained.
+
 ### 3.15 IOC and FOK Order Entry
 
 IOC (Immediate-or-Cancel) and FOK (Fill-or-Kill) orders are resolved entirely within a single matching call. No resting order is placed on the book.

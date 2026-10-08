@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.LeaseManager;
@@ -33,6 +34,7 @@ import io.aeron.Aeron;
 /// client bean is created here; the `AeronRelayChannel` holds the
 /// subscription and is destroyed before the client on context close.
 @Configuration
+@Import(AeronClientGuardConfiguration.class)
 @Profile("topology-c-relay")
 public class MarketDataRelayAeronConfiguration {
 
@@ -45,18 +47,20 @@ public class MarketDataRelayAeronConfiguration {
     /// Connects to the Aeron MediaDriver.
     ///
     /// @param marketData market data properties
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return connected Aeron client
     @Bean(destroyMethod = "close")
-    public Aeron aeronClient(final MarketDataProperties marketData) {
+    public Aeron aeronClient(final MarketDataProperties marketData,
+                             final AeronClientTerminationGuard guard) {
         MarketDataProperties.RelayChannel.Aeron cfg = requireAeronSettings(marketData);
         Aeron.Context ctx = new Aeron.Context();
         String dir = cfg.mediaDriverDir();
         if (dir != null && !dir.isEmpty()) {
             ctx.aeronDirectoryName(dir);
         }
-        if (cfg.driverTimeoutMs() > 0) {
-            ctx.driverTimeoutMs(cfg.driverTimeoutMs());
-        }
+        // T-0225: the configured driver timeout when set, otherwise the venue-wide one, and an
+        // error handler that stops the process in an orderly way if this client terminates.
+        guard.protect(ctx, "md-relay", cfg.driverTimeoutMs());
         return Aeron.connect(ctx);
     }
 

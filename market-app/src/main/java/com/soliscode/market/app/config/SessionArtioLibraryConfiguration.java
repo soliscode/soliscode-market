@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.session.ArtioMarketAcceptor;
@@ -51,6 +52,7 @@ import uk.co.real_logic.artio.validation.MessageValidationStrategy;
 /// `OrderEntryFIXAcceptor` bean is no longer registered in
 /// `SessionConfiguration`.
 @Configuration
+@Import(AeronClientGuardConfiguration.class)
 @Profile("session-active")
 public class SessionArtioLibraryConfiguration {
 
@@ -80,13 +82,15 @@ public class SessionArtioLibraryConfiguration {
     /// @param authStrategy OE authentication strategy bean
     /// @param mediaDriver embedded driver bean, or null when external
     /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return launched FixEngine
-    @Bean(destroyMethod = "close")
+    @Bean(destroyMethod = "")
     public FixEngine artioOeEngine(final ArtioProperties properties,
                                     final OrderEntryProperties orderEntry,
                                     final OrderEntryAuthenticationStrategy authStrategy,
                                     final @Autowired(required = false) MediaDriver mediaDriver,
-                                    final ArtioTempArtifacts tempArtifacts) {
+                                    final ArtioTempArtifacts tempArtifacts,
+                                    final AeronClientTerminationGuard guard) {
         // Bind the OE engine to the embedded driver's aeronDirectory when present
         // (shared with the MD engine — multiple FixEngines may share a single Media
         // Driver per the F-038 setup pattern). Falls back to the configured value
@@ -103,7 +107,7 @@ public class SessionArtioLibraryConfiguration {
                 : properties.session().orderEntryPort();
         return launchEngine("oe", properties.engine().acceptorBindHost(),
                 oePort, aeronDir, authStrategy,
-                OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, tempArtifacts);
+                OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, tempArtifacts, guard);
     }
 
     // -------------------------------------------------------------------
@@ -120,15 +124,17 @@ public class SessionArtioLibraryConfiguration {
     /// @param authStrategy authentication strategy bean (shared with OE)
     /// @param mediaDriver embedded driver bean, or null when external
     /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return launched FixEngine
-    @Bean(name = "artioDcEngine", destroyMethod = "close")
+    @Bean(name = "artioDcEngine", destroyMethod = "")
     @ConditionalOnProperty(
             name = "market.drop-copy.enabled", havingValue = "true")
     public FixEngine artioDcEngine(final ArtioProperties properties,
                                     final DropCopyProperties dropCopy,
                                     final OrderEntryAuthenticationStrategy authStrategy,
                                     final @Autowired(required = false) MediaDriver mediaDriver,
-                                    final ArtioTempArtifacts tempArtifacts) {
+                                    final ArtioTempArtifacts tempArtifacts,
+                                    final AeronClientTerminationGuard guard) {
         final String aeronDir = mediaDriver != null
                 ? mediaDriver.aeronDirectoryName()
                 : properties.aeronDirectory();
@@ -137,7 +143,7 @@ public class SessionArtioLibraryConfiguration {
                 : properties.session().dropCopyPort();
         return launchEngine("dc", properties.engine().acceptorBindHost(),
                 dcPort, aeronDir, authStrategy,
-                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts);
+                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, tempArtifacts, guard);
     }
 
     /// DC `FixLibrary` connected to the DC engine over `aeron:ipc`. Sessions
@@ -148,30 +154,35 @@ public class SessionArtioLibraryConfiguration {
     /// @param engine DC engine (must be created first)
     /// @param acquireHandler session-acquire handler (`ArtioMarketAcceptor`)
     /// @param acceptor OE acceptor singleton DC sessions register through
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return connected library
-    @Bean(name = "artioDcLibrary", destroyMethod = "close")
+    @Bean(name = "artioDcLibrary", destroyMethod = "")
     @ConditionalOnProperty(
             name = "market.drop-copy.enabled", havingValue = "true")
     public FixLibrary artioDcLibrary(
             @Qualifier("artioDcEngine") final FixEngine engine,
             @Qualifier("artioOeSessionAcquireHandler") final SessionAcquireHandler acquireHandler,
-            @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor) {
+            @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor,
+            final AeronClientTerminationGuard guard) {
         return connectLibrary("dc", engine, acquireHandler,
-                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID);
+                DC_INBOUND_STREAM_ID, DC_OUTBOUND_STREAM_ID, guard);
     }
 
     /// Background poll thread driving the DC library.
     ///
     /// @param library DC library
     /// @param properties properties tree (idle-park duration source)
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return started poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     @ConditionalOnProperty(
             name = "market.drop-copy.enabled", havingValue = "true")
     public MdArtioLibraryConfiguration.LibraryPoller artioDcLibraryPoller(
             @Qualifier("artioDcLibrary") final FixLibrary library,
-            final ArtioProperties properties) {
-        return new MdArtioLibraryConfiguration.LibraryPoller(library, properties.session().libraryPollIdleMs());
+            final ArtioProperties properties,
+            final AeronClientTerminationGuard guard) {
+        return new MdArtioLibraryConfiguration.LibraryPoller(library, properties.session().libraryPollIdleMs())
+                .guardedBy(guard, "dc-library");
     }
 
     /// OE `FixLibrary` connected to the OE engine over `aeron:ipc`.
@@ -181,25 +192,30 @@ public class SessionArtioLibraryConfiguration {
     /// @param acceptor OE acceptor — used by the SessionExistsHandler to mark
     ///                 displaced sessions when an authenticated re-logon
     ///                 arrives for an existing composite key
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return connected library
-    @Bean(destroyMethod = "close")
+    @Bean(destroyMethod = "")
     public FixLibrary artioOeLibrary(
             @Qualifier("artioOeEngine") final FixEngine engine,
             @Qualifier("artioOeSessionAcquireHandler") final SessionAcquireHandler acquireHandler,
-            @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor) {
-        return connectLibrary("oe", engine, acquireHandler);
+            @Qualifier("artioMarketAcceptor") final ArtioMarketAcceptor acceptor,
+            final AeronClientTerminationGuard guard) {
+        return connectLibrary("oe", engine, acquireHandler, guard);
     }
 
     /// Background poll thread driving the OE library.
     ///
     /// @param library OE library
     /// @param properties properties tree (idle-park duration source)
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return started poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public MdArtioLibraryConfiguration.LibraryPoller artioOeLibraryPoller(
             @Qualifier("artioOeLibrary") final FixLibrary library,
-            final ArtioProperties properties) {
-        return new MdArtioLibraryConfiguration.LibraryPoller(library, properties.session().libraryPollIdleMs());
+            final ArtioProperties properties,
+            final AeronClientTerminationGuard guard) {
+        return new MdArtioLibraryConfiguration.LibraryPoller(library, properties.session().libraryPollIdleMs())
+                .guardedBy(guard, "oe-library");
     }
 
     /// T-0155: binds the OE engine's acceptor port once the OE library is
@@ -284,7 +300,8 @@ public class SessionArtioLibraryConfiguration {
                                           final String aeronDirectory,
                                           final OrderEntryAuthenticationStrategy authStrategy,
                                           final int inboundStreamId, final int outboundStreamId,
-                                          final ArtioTempArtifacts tempArtifacts) {
+                                          final ArtioTempArtifacts tempArtifacts,
+                                          final AeronClientTerminationGuard guard) {
         final Path logDir = tempArtifacts.register(uniqueLogDir(roleTag));
         logDir.toFile().mkdirs();
         // T-0129 slice 4c2c — per-engine monitoring file. Multiple Artio
@@ -325,6 +342,7 @@ public class SessionArtioLibraryConfiguration {
             cfg.aeronContext().aeronDirectoryName(aeronDirectory);
         }
 
+        guard.protect(cfg, roleTag + "-engine");
         FixEngine engine = FixEngine.launch(cfg);
         LOG.info("Session-layer Artio FixEngine[{}] launched: {}:{} logFileDir={}",
                 roleTag, bindHost, port, logDir);
@@ -332,14 +350,16 @@ public class SessionArtioLibraryConfiguration {
     }
 
     private static FixLibrary connectLibrary(final String roleTag, final FixEngine engine,
-                                              final SessionAcquireHandler acquireHandler) {
+                                              final SessionAcquireHandler acquireHandler,
+                                              final AeronClientTerminationGuard guard) {
         return connectLibrary(roleTag, engine, acquireHandler,
-                OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+                OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID, guard);
     }
 
     private static FixLibrary connectLibrary(final String roleTag, final FixEngine engine,
                                               final SessionAcquireHandler acquireHandler,
-                                              final int inboundStreamId, final int outboundStreamId) {
+                                              final int inboundStreamId, final int outboundStreamId,
+                                              final AeronClientTerminationGuard guard) {
         final FixLibrary[] libRef = new FixLibrary[1];
         SessionExistsHandler existsHandler = (lib, sessionId, localCompId, localSubId, localLocId,
                                               remoteCompId, remoteSubId, remoteLocId,
@@ -388,6 +408,7 @@ public class SessionArtioLibraryConfiguration {
                 });
         cfg.aeronContext().aeronDirectoryName(engine.configuration().aeronContext().aeronDirectoryName());
 
+        guard.protect(cfg, roleTag + "-library");
         FixLibrary library = FixLibrary.connect(cfg);
         libRef[0] = library;
         LOG.info("Session-layer Artio[{}] FixLibrary launched: libraryId={}", roleTag, library.libraryId());

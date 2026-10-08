@@ -15,6 +15,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
@@ -52,6 +53,7 @@ import uk.co.real_logic.artio.library.SessionExistsHandler;
 /// `market.artio.market-data.port`) so existing test configurations
 /// don't have to duplicate the port number.
 @Configuration
+@Import(AeronClientGuardConfiguration.class)
 @ConditionalOnProperty(name = "market.md-fix.enabled", havingValue = "true", matchIfMissing = true)
 public class MdArtioLibraryConfiguration {
 
@@ -208,12 +210,14 @@ public class MdArtioLibraryConfiguration {
     ///
     /// @param engine               the venue's Artio engine
     /// @param acquireHandler       session-acquire handler bean
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return the connected library
-    @Bean(destroyMethod = "close")
+    @Bean(destroyMethod = "")
     public FixLibrary mdArtioFixLibrary(
             @Qualifier("artioFixEngine") final FixEngine engine,
             @Qualifier("mdArtioSessionAcquireHandler")
-                    final SessionAcquireHandler acquireHandler) {
+                    final SessionAcquireHandler acquireHandler,
+            final AeronClientTerminationGuard guard) {
         final FixLibrary[] libRef = new FixLibrary[1];
         SessionExistsHandler existsHandler = (lib, sessionId, localCompId, localSubId, localLocId,
                                               remoteCompId, remoteSubId, remoteLocId,
@@ -249,6 +253,7 @@ public class MdArtioLibraryConfiguration {
         cfg.inboundLibraryStream(engine.configuration().inboundLibraryStream());
         cfg.outboundLibraryStream(engine.configuration().outboundLibraryStream());
 
+        guard.protect(cfg, "md-library");
         FixLibrary library = FixLibrary.connect(cfg);
         libRef[0] = library;
         LOG.info("MD Artio FixLibrary launched: libraryId={}", library.libraryId());
@@ -263,16 +268,18 @@ public class MdArtioLibraryConfiguration {
     /// @param properties config for the idle-park duration
     /// @param bridge     the market-data bridge, whose slow-consumer disconnects (T-0216) are
     ///                   carried out on this thread, the one that owns the sessions
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return the running poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public LibraryPoller mdArtioLibraryPoller(
             @Qualifier("mdArtioFixLibrary") final FixLibrary library,
             final ArtioProperties properties,
-            final ObjectProvider<MdFixAcceptorBridge> bridge) {
+            final ObjectProvider<MdFixAcceptorBridge> bridge,
+            final AeronClientTerminationGuard guard) {
         return new LibraryPoller(library, properties.marketData().libraryPollIdleMs(), () -> {
             final MdFixAcceptorBridge b = bridge.getIfAvailable();
             return b != null ? b.drainSlowConsumerDisconnects() : 0;
-        });
+        }).guardedBy(guard, "md-library");
     }
 
     /// Background-thread driver for `library.poll(int)`. Polls until the
@@ -287,6 +294,8 @@ public class MdArtioLibraryConfiguration {
         private final AtomicBoolean running = new AtomicBoolean(false);
         private final IntSupplier afterPoll;
         private volatile @Nullable Thread thread;
+        private volatile @Nullable AeronClientTerminationGuard guard;
+        private volatile String clientName = "library";
 
         LibraryPoller(final FixLibrary libraryArg, final int idleMs) {
             this(libraryArg, idleMs, () -> 0);
@@ -296,6 +305,18 @@ public class MdArtioLibraryConfiguration {
             this.library = libraryArg;
             this.idleParkNanos = idleMs * 1_000_000L;
             this.afterPoll = afterPollArg;
+        }
+
+        /// T-0225: has the poller report a fatal Aeron error to the guard and stop, where it
+        /// would otherwise die with an uncaught exception and leave the library unpolled.
+        ///
+        /// @param guardArg      the process's Aeron termination guard
+        /// @param clientNameArg the library's name for the log
+        /// @return this poller
+        LibraryPoller guardedBy(final AeronClientTerminationGuard guardArg, final String clientNameArg) {
+            this.guard = guardArg;
+            this.clientName = clientNameArg;
+            return this;
         }
 
         /// Starts the poll thread. Called by Spring on bean init.
@@ -327,7 +348,17 @@ public class MdArtioLibraryConfiguration {
 
         private void pollLoop() {
             while (running.get() && !library.isClosed()) {
-                int work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
+                int work;
+                try {
+                    work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
+                } catch (RuntimeException e) {
+                    // T-0225: a library's Aeron client rethrows its errors to the poller.
+                    final AeronClientTerminationGuard g = guard;
+                    if (g != null && g.onPollFailure(clientName, e)) {
+                        return;
+                    }
+                    throw e;
+                }
                 work += afterPoll.getAsInt();
                 if (work == 0 && idleParkNanos > 0L) {
                     LockSupport.parkNanos(idleParkNanos);

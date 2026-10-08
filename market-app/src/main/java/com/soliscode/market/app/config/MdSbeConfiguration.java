@@ -19,6 +19,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.marketdata.DepthCacheSnapshotProvider;
@@ -72,6 +73,7 @@ import uk.co.real_logic.artio.validation.MessageValidationStrategy;
 /// `@Value` style is gone; bean methods take the properties bean as a
 /// parameter and read nested record accessors.
 @Configuration
+@Import(AeronClientGuardConfiguration.class)
 @EnableConfigurationProperties(MdSbeProperties.class)
 @ConditionalOnProperty(prefix = "market.md-sbe", name = "enabled", havingValue = "true")
 public class MdSbeConfiguration {
@@ -465,8 +467,9 @@ public class MdSbeConfiguration {
     /// @param artioProperties the Artio infrastructure tree (for bind host)
     /// @param mdSbeProperties the SBE configuration tree (for the port)
     /// @param tempArtifacts registry for on-close cleanup of engine temp files (T-0155)
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return the engine
-    @Bean(name = "mdSbeControlPlaneFixEngine", destroyMethod = "close")
+    @Bean(name = "mdSbeControlPlaneFixEngine", destroyMethod = "")
     @ConditionalOnBean(MediaDriver.class)
     @ConditionalOnProperty(prefix = "market.md-sbe.control-plane",
             name = "type", havingValue = "FIX", matchIfMissing = true)
@@ -474,7 +477,8 @@ public class MdSbeConfiguration {
             final MediaDriver mediaDriver,
             final ArtioProperties artioProperties,
             final MdSbeProperties mdSbeProperties,
-            final ArtioTempArtifacts tempArtifacts) {
+            final ArtioTempArtifacts tempArtifacts,
+            final AeronClientTerminationGuard guard) {
         final Path logDir = tempArtifacts.register(controlPlaneLogDir());
         logDir.toFile().mkdirs();
         final int port = mdSbeProperties.controlPlane().fix().port();
@@ -492,6 +496,7 @@ public class MdSbeConfiguration {
                 .outboundLibraryStream(CONTROL_PLANE_OUTBOUND_STREAM_ID)
                 .bindTo(artioProperties.engine().acceptorBindHost(), port);
         cfg.aeronContext().aeronDirectoryName(mediaDriver.aeronDirectoryName());
+        guard.protect(cfg, "md-sbe-control-plane-engine");
         final FixEngine engine = FixEngine.launch(cfg);
         LOG.info("SBE control-plane Artio FixEngine launched: port={} logDir={}", port, logDir);
         return engine;
@@ -522,13 +527,15 @@ public class MdSbeConfiguration {
     ///
     /// @param engine               the control-plane engine
     /// @param acquireHandler       session-acquire handler bean
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return the connected library
-    @Bean(name = "mdSbeControlPlaneFixLibrary", destroyMethod = "close")
+    @Bean(name = "mdSbeControlPlaneFixLibrary", destroyMethod = "")
     @ConditionalOnBean(name = "mdSbeControlPlaneFixEngine")
     public FixLibrary mdSbeControlPlaneFixLibrary(
             @Qualifier("mdSbeControlPlaneFixEngine") final FixEngine engine,
             @Qualifier("mdSbeControlPlaneSessionAcquireHandler")
-            final SessionAcquireHandler acquireHandler) {
+            final SessionAcquireHandler acquireHandler,
+            final AeronClientTerminationGuard guard) {
         final FixLibrary[] libRef = new FixLibrary[1];
         final SessionExistsHandler existsHandler =
                 (lib, sessionId, localCompId, localSubId, localLocId,
@@ -567,6 +574,7 @@ public class MdSbeConfiguration {
                 });
         cfg.aeronContext().aeronDirectoryName(
                 engine.configuration().aeronContext().aeronDirectoryName());
+        guard.protect(cfg, "md-sbe-control-plane-library");
         final FixLibrary library = FixLibrary.connect(cfg);
         libRef[0] = library;
         LOG.info("SBE control-plane FixLibrary launched: libraryId={}", library.libraryId());
@@ -578,12 +586,14 @@ public class MdSbeConfiguration {
     /// `MdArtioLibraryConfiguration.LibraryPoller`.
     ///
     /// @param library the control-plane library
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return the running poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     @ConditionalOnBean(name = "mdSbeControlPlaneFixLibrary")
     public ControlPlaneLibraryPoller mdSbeControlPlaneFixLibraryPoller(
-            @Qualifier("mdSbeControlPlaneFixLibrary") final FixLibrary library) {
-        return new ControlPlaneLibraryPoller(library);
+            @Qualifier("mdSbeControlPlaneFixLibrary") final FixLibrary library,
+            final AeronClientTerminationGuard guard) {
+        return new ControlPlaneLibraryPoller(library, guard);
     }
 
     private static Path controlPlaneLogDir() {
@@ -605,11 +615,13 @@ public class MdSbeConfiguration {
         private static final long IDLE_PARK_NANOS = 1_000_000L;
 
         private final FixLibrary library;
+        private final AeronClientTerminationGuard guard;
         private final AtomicBoolean running = new AtomicBoolean(false);
         private volatile @Nullable Thread thread;
 
-        ControlPlaneLibraryPoller(final FixLibrary libraryArg) {
+        ControlPlaneLibraryPoller(final FixLibrary libraryArg, final AeronClientTerminationGuard guardArg) {
             this.library = libraryArg;
+            this.guard = guardArg;
         }
 
         /// Starts the poll thread.
@@ -640,7 +652,16 @@ public class MdSbeConfiguration {
 
         private void pollLoop() {
             while (running.get() && !library.isClosed()) {
-                final int work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
+                final int work;
+                try {
+                    work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
+                } catch (RuntimeException e) {
+                    // T-0225: a library's Aeron client rethrows its errors to the poller.
+                    if (guard.onPollFailure("md-sbe-control-plane-library", e)) {
+                        return;
+                    }
+                    throw e;
+                }
                 if (work == 0) {
                     LockSupport.parkNanos(IDLE_PARK_NANOS);
                 }

@@ -139,6 +139,11 @@ market:
     # deployments typically externalise the driver so a driver crash
     # doesn't take down the JVM.
     external-driver: false
+    # T-0225: driver timeout of the venue's Aeron clients (Aeron's default is 10 s), and how
+    # long the orderly shutdown after a client termination may take before the JVM is halted.
+    # See architecture.md §3.14a.
+    driver-timeout-seconds: 60
+    termination-shutdown-timeout-seconds: 20
     # Empty ⇒ Aeron picks its default temp directory.
     aeron-directory: ""
     # DEDICATED runs conductor / sender / receiver on three threads, the

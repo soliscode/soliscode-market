@@ -12,6 +12,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
 
 import io.aeron.driver.MediaDriver;
@@ -38,6 +39,7 @@ import uk.co.real_logic.artio.validation.MessageValidationStrategy;
 /// toolchain boots end-to-end via the `ArtioInfrastructureSmokeTest`; production
 /// FIX functionality lands in later tasks.
 @Configuration
+@Import(AeronClientGuardConfiguration.class)
 @EnableConfigurationProperties(ArtioProperties.class)
 @ConditionalOnProperty(name = "market.artio.enabled", havingValue = "true")
 public class ArtioInfrastructureConfiguration {
@@ -131,15 +133,17 @@ public class ArtioInfrastructureConfiguration {
     /// @param mdFixtLogonCustomisation T-0034: stamps `DefaultApplVerID` on the
     ///        acceptor's FIXT.1.1 Logon reply, present only when a FIXT.1.1
     ///        dialect plugin is loaded
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return the running FixEngine
-    @Bean(destroyMethod = "close")
+    @Bean(destroyMethod = "")
     public FixEngine artioFixEngine(
             final ArtioProperties properties,
             final MarketDataProperties marketDataProperties,
             final ObjectProvider<MediaDriver> mediaDriver,
             final ArtioTempArtifacts tempArtifacts,
             final ObjectProvider<MdLogonAuthenticationStrategy> mdLogonAuthStrategy,
-            final ObjectProvider<MdFixtLogonCustomisationStrategy> mdFixtLogonCustomisation) {
+            final ObjectProvider<MdFixtLogonCustomisationStrategy> mdFixtLogonCustomisation,
+            final AeronClientTerminationGuard guard) {
         // Force the driver bean to materialise (when present) before we
         // launch the engine, so the Aeron IPC directory is ready.
         final MediaDriver driver = mediaDriver.getIfAvailable();
@@ -244,6 +248,7 @@ public class ArtioInfrastructureConfiguration {
             cfg.aeronContext().aeronDirectoryName(properties.aeronDirectory());
         }
 
+        guard.protect(cfg, "md-engine");
         FixEngine engine = FixEngine.launch(cfg);
         LOG.info("Artio FixEngine launched: logFileDir={} marketDataEnabled={}",
                 logDir, properties.marketData().enabled());

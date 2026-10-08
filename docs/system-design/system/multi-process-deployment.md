@@ -242,6 +242,14 @@ Optional sidecar processes (run within an existing process, not separate):
 
 ---
 
+## Operations note: exit status 70
+
+A role process that exits with status **70** stopped itself because one of its Aeron clients lost its media driver: the process or its host was paused for longer than `market.artio.driver-timeout-seconds` (default 60), or the driver died. The log line to look for is `Aeron client '<name>' has terminated (…)`, at ERROR, from `AeronClientTerminationGuard`. It is followed by the normal shutdown messages and by `Not closing '<bean>' gracefully` warnings for the Artio engines and libraries, which is expected.
+
+What to do: treat it like a crash of that role. The process is restarted and recovers as after any unclean stop. If it recurs, look for what pauses the host (VM migration or suspension, CPU starvation, long GC pauses) before raising the timeout. See `architecture.md` §3.14a.
+
+A JVM abort (status 134, `SIGSEGV` in `uk.co.real_logic.artio.engine.framer`) from this cause should no longer occur; if one does, it is a defect (T-0225).
+
 ## Topology B vs. C Differences
 
 | Aspect | Topology B (single machine) | Topology C (multi-machine) |
