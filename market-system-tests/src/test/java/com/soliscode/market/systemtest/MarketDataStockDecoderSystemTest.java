@@ -91,6 +91,7 @@ class MarketDataStockDecoderSystemTest extends IncrementalTopologyASystemTest {
     /// in `MDEntryID (278)`, and no `RptSeq` (a print is not a step in the book's sequence).
     @Test
     void tradePrint_decodesWithAStockFix44Decoder_withItsIdInMdEntryId() {
+        artioMarketDataClient.requestTrades(true);
         artioMarketDataClient.subscribeIncremental("MSFT");
         artioMarketDataClient.awaitSnapshot("MSFT", TIMEOUT);
 

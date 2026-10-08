@@ -250,6 +250,7 @@ public abstract class IncrementalTopologyASystemTest {
                 ArtioMarketDataTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
                 driver.aeronDirectoryName());
         client.start();
+        additionalMdClients.add(client);
         awaitMdAcquired(senderCompId);
         return client;
     }

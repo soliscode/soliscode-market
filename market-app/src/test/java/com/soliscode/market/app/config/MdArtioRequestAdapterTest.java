@@ -11,7 +11,9 @@ import org.mockito.ArgumentCaptor;
 import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.FieldGroup;
+import com.soliscode.market.marketdata.fixmd.MarketDataProfile;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+import com.soliscode.market.marketdata.fixmd.MdRequestedEntryTypes;
 
 import uk.co.real_logic.artio.session.CompositeKey;
 import uk.co.real_logic.artio.session.Session;
@@ -64,14 +66,14 @@ final class MdArtioRequestAdapterTest {
 
     @Test
     void successfulSubscribeDelegatesToBridgeWithoutReject() {
-        when(bridge.onSubscribeArtio(eq(session), eq(0), any(byte[].class), anyBoolean())).thenReturn(true);
+        when(bridge.onSubscribeArtio(eq(session), eq(0), any(byte[].class), anyBoolean(), anyInt())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
         final boolean ok = adapter.onSubscribe(session,
                 ascii("AAPL"), 4, ascii("REQ-1"), 5, false, 1);
 
         assertThat(ok).isTrue();
-        verify(bridge).onSubscribeArtio(eq(session), eq(0), any(byte[].class), anyBoolean());
+        verify(bridge).onSubscribeArtio(eq(session), eq(0), any(byte[].class), anyBoolean(), anyInt());
         verify(session, never()).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
         assertThat(adapter.activeSubscriptionCount()).isEqualTo(1);
     }
@@ -84,7 +86,7 @@ final class MdArtioRequestAdapterTest {
                 ascii("AAPL"), 4, ascii("REQ-2"), 5, /*incremental=*/ true, 1);
 
         assertThat(ok).isFalse();
-        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean());
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt());
         final String wire = captureRejectWire();
         assertThat(wire).contains("35=Y").contains("262=REQ-2").contains("281=99");
     }
@@ -97,14 +99,14 @@ final class MdArtioRequestAdapterTest {
                 ascii("UNKN"), 4, ascii("REQ-3"), 5, false, 1);
 
         assertThat(ok).isFalse();
-        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean());
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt());
         final String wire = captureRejectWire();
         assertThat(wire).contains("35=Y").contains("262=REQ-3").contains("281=0");
     }
 
     @Test
     void sessionLimitRejectsAfterCapReached() {
-        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean())).thenReturn(true);
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, /*maxPerSession=*/ 1, null);
 
         assertThat(adapter.onSubscribe(session,
@@ -114,9 +116,94 @@ final class MdArtioRequestAdapterTest {
                 ascii("MSFT"), 4, ascii("REQ-2"), 5, false, 1);
 
         assertThat(second).isFalse();
-        verify(bridge, times(1)).onSubscribeArtio(any(), anyInt(), any(), anyBoolean());
+        verify(bridge, times(1)).onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt());
         final String wire = captureRejectWire();
         assertThat(wire).contains("35=Y").contains("262=REQ-2").contains("281=99");
+    }
+
+    @Test
+    void updateTypeTheVenueDoesNotOffer_isRejectedWithReason6() {
+        when(bridge.profile()).thenReturn(profile(MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY));
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        final boolean ok = adapter.onSubscribe(session,
+                ascii("AAPL"), 4, ascii("REQ-6"), 5, /*incremental=*/ true, 1, MdRequestedEntryTypes.BOOK);
+
+        assertThat(ok).isFalse();
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt());
+        assertThat(captureRejectWire()).contains("35=Y").contains("262=REQ-6").contains("281=6");
+    }
+
+    @Test
+    void fullRefreshOnAnIncrementalOnlyVenue_isRejectedWithReason6() {
+        when(bridge.profile()).thenReturn(profile(MarketDataProfile.DeliveryModel.INCREMENTAL_ONLY));
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        final boolean ok = adapter.onSubscribe(session,
+                ascii("AAPL"), 4, ascii("REQ-7"), 5, /*incremental=*/ false, 1, MdRequestedEntryTypes.BOOK);
+
+        assertThat(ok).isFalse();
+        assertThat(captureRejectWire()).contains("35=Y").contains("281=6");
+    }
+
+    @Test
+    void updateTypeMismatch_isAcceptedWhenTheVenueModelWins() {
+        when(bridge.profile()).thenReturn(profile(MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY)
+                .withUpdateTypeMismatch(MarketDataProfile.UpdateTypeMismatch.VENUE_MODEL_WINS));
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        assertThat(adapter.onSubscribe(session,
+                ascii("AAPL"), 4, ascii("REQ-8"), 5, /*incremental=*/ true, 1, MdRequestedEntryTypes.BOOK)).isTrue();
+        verify(session, never()).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void entryTypeTheVenueDoesNotPublish_isRejectedWithReason8() {
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        final boolean ok = adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-9"), 5, false, 1,
+                MdRequestedEntryTypes.BOOK | MdRequestedEntryTypes.UNSUPPORTED);
+
+        assertThat(ok).isFalse();
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt());
+        assertThat(captureRejectWire()).contains("35=Y").contains("262=REQ-9").contains("281=8");
+    }
+
+    @Test
+    void requestWithNoEntryTypes_isRejectedWithReason8() {
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        assertThat(adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-A"), 5, false, 1, 0)).isFalse();
+        assertThat(captureRejectWire()).contains("281=8");
+    }
+
+    @Test
+    void entryTypesAreNotChecked_whenTheVenueIgnoresTheRequestList() {
+        when(bridge.profile()).thenReturn(MarketDataProfile.defaults()
+                .withEntryTypePolicy(MarketDataProfile.EntryTypePolicy.IGNORE_REQUEST));
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        assertThat(adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-B"), 5, false, 1,
+                MdRequestedEntryTypes.UNSUPPORTED)).isTrue();
+    }
+
+    @Test
+    void tradesOnlyRequest_isPassedToTheBridgeWithItsEntryTypes() {
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        assertThat(adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-C"), 5, true, 1,
+                MdRequestedEntryTypes.TRADE)).isTrue();
+        verify(bridge).onSubscribeArtio(eq(session), eq(0), any(byte[].class), eq(true),
+                eq(MdRequestedEntryTypes.TRADE));
+    }
+
+    private static MarketDataProfile profile(final MarketDataProfile.DeliveryModel model) {
+        final MarketDataProfile d = MarketDataProfile.defaults();
+        return new MarketDataProfile(model, d.refreshIntervalNanos(), 0L, 0L, 0, d.subscribeConsistency(),
+                d.recoveryMode(), 0, d.replayRequestCarrier());
     }
 
     @Test
@@ -127,14 +214,14 @@ final class MdArtioRequestAdapterTest {
                 ascii("AAPL"), 4, ascii("REQ-4"), 5, false, /*noRelatedSym=*/ 6);
 
         assertThat(ok).isFalse();
-        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean());
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt());
         final String wire = captureRejectWire();
         assertThat(wire).contains("35=Y").contains("281=99");
     }
 
     @Test
     void dialectBindingFailureRejects() {
-        when(bridge.onSubscribeArtio(eq(session), eq(0), any(), anyBoolean())).thenReturn(false);
+        when(bridge.onSubscribeArtio(eq(session), eq(0), any(), anyBoolean(), anyInt())).thenReturn(false);
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
 
         final boolean ok = adapter.onSubscribe(session,
@@ -147,7 +234,7 @@ final class MdArtioRequestAdapterTest {
 
     @Test
     void unsubscribeDelegatesToBridge() {
-        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean())).thenReturn(true);
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
         adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-1"), 5, false, 1);
 
@@ -159,7 +246,7 @@ final class MdArtioRequestAdapterTest {
 
     @Test
     void sessionDisconnectDelegatesAndClearsCounter() {
-        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean())).thenReturn(true);
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
         final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
         adapter.onSubscribe(session, ascii("AAPL"), 4, ascii("REQ-1"), 5, false, 1);
 

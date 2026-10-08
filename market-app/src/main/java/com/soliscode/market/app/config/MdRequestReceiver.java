@@ -34,6 +34,28 @@ public interface MdRequestReceiver {
                         byte[] mdReqIdAscii, int mdReqIdLength,
                         boolean incremental, int noRelatedSym);
 
+    /// Subscribe, with the request's `MDEntryType (269)` list (T-0216). The default ignores
+    /// the list and delegates to the seven-argument form.
+    ///
+    /// @param session       the acquired Artio session
+    /// @param symbolAscii   `Symbol (55)` bytes (US-ASCII)
+    /// @param symbolLength  valid bytes in `symbolAscii`
+    /// @param mdReqIdAscii  `MDReqID (262)` bytes (US-ASCII)
+    /// @param mdReqIdLength valid bytes in `mdReqIdAscii`
+    /// @param incremental   `true` if `MDUpdateType (265) == 1`
+    /// @param noRelatedSym  decoded `NoRelatedSym (146)` value, `0` when absent
+    /// @param entryTypes    the listed entry types, a
+    ///                      [com.soliscode.market.marketdata.fixmd.MdRequestedEntryTypes] bit set
+    /// @return `true` if accepted; `false` if rejected and a reject was sent
+    default boolean onSubscribe(final Session session,
+                                final byte[] symbolAscii, final int symbolLength,
+                                final byte[] mdReqIdAscii, final int mdReqIdLength,
+                                final boolean incremental, final int noRelatedSym,
+                                final int entryTypes) {
+        return onSubscribe(session, symbolAscii, symbolLength, mdReqIdAscii, mdReqIdLength,
+                incremental, noRelatedSym);
+    }
+
     /// Unsubscribe (`SubscriptionRequestType=2`).
     ///
     /// @param session       the acquired Artio session

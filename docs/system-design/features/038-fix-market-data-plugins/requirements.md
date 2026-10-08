@@ -213,6 +213,24 @@ For every matching-layer event in Feature 026's test suite, the `fix.4.4.standar
 
 Every message the `fix.4.4.standard` plugin emits MUST decode, with validation on, by a decoder generated from the unmodified FIX 4.4 dictionary. The single permitted element outside FIX 4.4 is `RptSeq (83)` at message level on `35=W`, book `35=X` and `35=f`. The exact layouts are specified in `api-contracts.md` ("Market Data Message Layouts"). A subscriber whose first snapshot is for an instrument not in continuous trading MUST receive a `35=f` with the instrument's current status directly after that snapshot.
 
+#### Rule DLV-1 — The subscription decides the message types (T-0216)
+
+A full-refresh subscriber (`MDUpdateType=0` or absent) MUST receive each book change as a `35=W` and MUST NOT receive a `35=X`. An incremental subscriber (`MDUpdateType=1`) MUST receive each book change the matching layer publishes as a delta as a `35=X`, and a `35=W` only as its first message, on a book reset or wide change, or as a resync under Rule DLV-4.
+
+#### Rule DLV-2 — The entry-type list decides the content (T-0216)
+
+Under `entry-types=HONOUR_REQUEST` (default) a subscriber receives the book only if its request listed Bid or Offer, and trades only if it listed Trade: as trade-print `35=X` when incremental, as the final entry of its snapshots when full refresh. A request listing an entry type the venue does not publish, or none, MUST be rejected with `MDReqRejReason=8`.
+
+#### Rule DLV-3 — A mode the venue does not offer is refused (T-0216)
+
+Under `update-type-mismatch=REJECT` (default) a request for an `MDUpdateType` the delivery model does not offer MUST be rejected with `MDReqRejReason=6`. Under `VENUE_MODEL_WINS` it is accepted and served in the venue's mode.
+
+#### Rule DLV-4 — Snapshots are not substituted for deltas without loss (T-0216)
+
+The platform MUST NOT send a `35=W` in place of a `35=X` because earlier frames for the subscriber are still queued. When a frame for a subscriber is dropped, the venue's `slow-consumer` policy applies: `RESYNC_AFTER_DROP` (one `35=W`, and the current `35=f` if a status message was lost), `DISCONNECT`, or `CLIENT_RECOVERS`. A slow subscriber MUST NOT delay delivery to others.
+
+The full contract, including the per-delivery-model table, is in `api-contracts.md` ("Market Data Delivery Contract").
+
 #### Rule MIG-3 — No regression in 4.4 session behaviour
 
 Logon, heartbeat, gap-fill, sequence-number management, and persistence behaviour for FIX 4.4 sessions MUST be unchanged by the migration. Subscribers MUST NOT need to alter their configuration or re-test session-layer behaviour.
@@ -316,6 +334,10 @@ The venue MUST expose a runtime query surface listing every active FIX MD sessio
 | AC-3 | A plugin that throws on every callback does NOT prevent other plugins from receiving and emitting events; sessions bound to other plugins remain connected and continue to receive MD. (Rule FMP-6) | integration |
 | AC-4 | The reference `fix.4.4.standard` plugin produces byte-identical wire output to pre-migration Feature 026 output for every event in F-026's existing test suite; where byte-identity is impossible due to timestamps/seqNums, every other tag and field is identical. (Rules FMP-7, MIG-1, MIG-2) | integration |
 | AC-4a | (T-0215, supersedes AC-4 for the body layout) `35=W`, book `35=X`, trade-print `35=X`, `35=f` and `35=h` as emitted by `fix.4.4.standard` decode and validate with decoders generated from the stock FIX 4.4 dictionary, in a unit conformance test and over the wire. A subscriber joining a halted instrument receives `35=f` after its first `35=W`. (Rule MIG-2a) | unit + system |
+| AC-DLV-1 | For a book change, a full-refresh subscriber receives a `35=W` and no `35=X`; an incremental subscriber receives a `35=X` and no snapshot beyond its first. (Rule DLV-1) | unit + system |
+| AC-DLV-2 | For a trade, only subscribers that listed `MDEntryType=2` hear of it: the incremental one as a trade-print `35=X`, the full-refresh one as the last entry of a `35=W`. Requests with an unpublished entry type are rejected with `281=8`. (Rule DLV-2) | unit + system |
+| AC-DLV-3 | For a halt, every active subscriber receives the `35=f` and the `35=W` of the frozen book. A request for an update type the delivery model does not offer is rejected with `281=6`, or accepted under `VENUE_MODEL_WINS`. (Rules DLV-1, DLV-3) | unit + system |
+| AC-DLV-4 | An incremental subscriber with frames still queued keeps receiving `35=X`. After a dropped frame each slow-consumer policy behaves as specified. (Rule DLV-4) | unit |
 | AC-5 | The reference overlay plugin shipping in-tree, bound to a session via per-session config, produces wire output that matches its base plugin's output for tags the overlay does not touch AND adds/overrides exactly the tags the overlay declares. Verified by a per-message wire-diff between base-session output and overlay-session output. (Rules FMP-8, EXT-3) | integration |
 | AC-6 | An overlay plugin declaring `extendsBase=fix.4.4.standard` with the base plugin absent at boot causes boot to fail with an error naming the overlay and the missing base. (Rule EXT-2) | unit |
 | AC-7 | An overlay whose dictionary defines a tag number already present in the base dictionary causes boot to fail with an error naming the overlay, the base, and the conflicting tag number. (Rules EXT-4, DIC-3) | unit |

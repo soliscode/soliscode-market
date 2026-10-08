@@ -110,6 +110,8 @@ Per-session header fields (`BeginString`, `BodyLength`, `MsgSeqNum`, `SenderComp
 
 **Status on join (T-0215).** A snapshot carries book levels only, so a subscriber that joins while an instrument is halted (or in any state other than continuous trading) would not learn the status from its first `35=W`. The platform therefore keeps the last status per instrument and, directly after a subscriber's initial snapshot, asks the plugin for a `35=f` body and offers it to that subscriber alone. Nothing is sent for an instrument in continuous trading. The snapshot event's `haltStatus()` is empty, and the standard plugins no longer write a status row into `35=W`.
 
+**Delivery contract (T-0216).** Which subscribers a body is offered to is decided by the platform, not the plugin: by the update type and entry types of the subscriber's request, the venue's delivery model and its slow-consumer policy. The contract is specified in `api-contracts.md` ("Market Data Delivery Contract"). For the plugin it means two things. `encodeSnapshotFullRefreshBody` may be called more than once per dispatch with events that differ in `includesBook()` and `lastTradeId()` (a subscriber may have asked for the book, for trades, or both), and a snapshot whose event reports a last trade ends with an `MDEntryType=2` entry. `encodeIncrementalRefreshBody` output is offered to incremental subscribers only.
+
 #### 4.4.1 Body-encode buffer ownership protocol
 
 The `buf` argument to every `encodeBody*` method is a **dispatcher-owned, pre-allocated direct buffer**. The lifecycle is:
@@ -876,3 +878,9 @@ Closes every remaining documentation item from the 2026-05-18 synthesis Tier 3 t
 - §7.3: the wire-diff parity test is retired in favour of stock-decoder conformance.
 - requirements: Rule MIG-2 marked superseded for the body layout, Rule MIG-2a and AC-4a added.
 - Layouts are specified in `api-contracts.md` ("Market Data Message Layouts"). ADR-031 and ADR-035 carry the matching amendments.
+
+### 2026-10-07 — T-0216 delivery contract
+
+- §4.4: "Delivery contract" paragraph. The fan-out honours the subscriber's `MDUpdateType` and `MDEntryType` list; the contract lives in `api-contracts.md`.
+- The pre-emptive DELTA→SNAPSHOT upgrade of `substrate-refactor-design.md` §5 is superseded by resync-after-drop (see the note added there).
+- requirements: Rules DLV-1 to DLV-4 and AC-DLV-1 to AC-DLV-4.

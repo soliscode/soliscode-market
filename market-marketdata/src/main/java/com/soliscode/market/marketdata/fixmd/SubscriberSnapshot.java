@@ -23,6 +23,18 @@ import com.soliscode.market.api.Session;
 /// reference equality of this snapshot.
 public final class SubscriberSnapshot {
 
+    /// T-0216 content bit: the subscriber receives book messages (`35=W` on a book change, and
+    /// book `35=X` when incremental).
+    public static final int CONTENT_BOOK = 1;
+    /// T-0216 content bit: the subscriber receives each trade as a trade-print `35=X`.
+    public static final int CONTENT_TRADE_PRINTS = 2;
+    /// T-0216 content bit: the subscriber's snapshots end with the last trade as an
+    /// `MDEntryType=2` entry.
+    public static final int CONTENT_TRADE_IN_SNAPSHOT = 4;
+    /// The content of a subscription created without an entry-type list: the book and every
+    /// trade print, as before T-0216.
+    public static final int CONTENT_LEGACY = CONTENT_BOOK | CONTENT_TRADE_PRINTS;
+
     /// Default `BeginString (8)` field bytes — FIX 4.4. Used by every
     /// construction site that pre-dates the T-0034 dialect-aware framing, so
     /// the FIX 4.4 wire output is byte-identical to before.
@@ -79,6 +91,14 @@ public final class SubscriberSnapshot {
     /// AtomicInteger reference itself is final; only its counter mutates.
     private final AtomicInteger pendingFrames = new AtomicInteger();
 
+    private final int content;
+
+    // T-0216 dropped-frame markers. Set by whichever thread had to drop a frame (the MD
+    // dispatch thread on a full writer queue, a writer thread on connection back-pressure),
+    // cleared by the MD dispatch thread when it acts on them.
+    private volatile boolean bookFrameDropped;
+    private volatile boolean statusFrameDropped;
+
     /// Creates an immutable per-subscriber snapshot.
     ///
     /// @param sessionArg          the FIX session this subscription belongs to
@@ -134,6 +154,34 @@ public final class SubscriberSnapshot {
             final boolean incrementalArg,
             final byte[] beginStringPrefixArg,
             final byte[] applVerIdArg) {
+        this(sessionArg, pluginIndexArg, stateHolderArg, pluginLocalStateArg, mdReqIdArg,
+                subscriptionEpochArg, incrementalArg, beginStringPrefixArg, applVerIdArg, CONTENT_LEGACY);
+    }
+
+    /// Full constructor (T-0216): as the framing-aware constructor, plus what the subscription
+    /// receives.
+    ///
+    /// @param sessionArg          the FIX session this subscription belongs to
+    /// @param pluginIndexArg      the dense plugin index serving this subscription
+    /// @param stateHolderArg      the mutable session-state holder
+    /// @param pluginLocalStateArg opaque per-plugin state, or null
+    /// @param mdReqIdArg          the pre-encoded ASCII `MDReqID` bytes
+    /// @param subscriptionEpochArg the monotonically increasing subscription epoch
+    /// @param incrementalArg      true if book updates are served as `35=X`
+    /// @param beginStringPrefixArg pre-encoded `BeginString (8)` field bytes
+    /// @param applVerIdArg        pre-encoded `ApplVerID (1128)` value bytes, or empty
+    /// @param contentArg          the `CONTENT_*` bits; at least one must be set
+    public SubscriberSnapshot(
+            final Session sessionArg,
+            final int pluginIndexArg,
+            final SessionStateHolder stateHolderArg,
+            final @Nullable Object pluginLocalStateArg,
+            final byte[] mdReqIdArg,
+            final long subscriptionEpochArg,
+            final boolean incrementalArg,
+            final byte[] beginStringPrefixArg,
+            final byte[] applVerIdArg,
+            final int contentArg) {
         Objects.requireNonNull(sessionArg, "session");
         if (pluginIndexArg < 0) {
             throw new IllegalArgumentException("pluginIndex must be non-negative: " + pluginIndexArg);
@@ -149,6 +197,10 @@ public final class SubscriberSnapshot {
         this.mdReqId = mdReqIdArg;
         this.subscriptionEpoch = subscriptionEpochArg;
         this.incremental = incrementalArg;
+        if ((contentArg & (CONTENT_BOOK | CONTENT_TRADE_PRINTS | CONTENT_TRADE_IN_SNAPSHOT)) == 0) {
+            throw new IllegalArgumentException("a subscription must receive something: content=" + contentArg);
+        }
+        this.content = contentArg;
         this.beginStringPrefixAscii = beginStringPrefixArg;
         this.applVerIdAscii = applVerIdArg;
         // T-0126 tuning tip 2: pre-encode CompIDs once at subscription time.
@@ -224,12 +276,76 @@ public final class SubscriberSnapshot {
         return subscriptionEpoch;
     }
 
-    /// Returns true if this subscriber requested incremental refreshes
-    /// (`MDUpdateType=1`); false for a full-refresh/snapshot subscriber.
+    /// Returns true if this subscriber's book updates are served as incrementals (`35=X`);
+    /// false for a full-refresh subscriber, which receives a `35=W` per book change and never a
+    /// book `35=X`. Normally the requested `MDUpdateType`; the venue's own mode when the
+    /// delivery model overrode the request (T-0216).
     ///
     /// @return true for an incremental subscriber
     public boolean incremental() {
         return incremental;
+    }
+
+    /// The `CONTENT_*` bits of this subscription (T-0216).
+    ///
+    /// @return the content bits
+    public int content() {
+        return content;
+    }
+
+    /// Whether the subscriber receives book messages.
+    ///
+    /// @return `true` if the book was requested
+    public boolean wantsBook() {
+        return (content & CONTENT_BOOK) != 0;
+    }
+
+    /// Whether the subscriber receives each trade as a trade-print `35=X`.
+    ///
+    /// @return `true` if trade prints are sent
+    public boolean wantsTradePrints() {
+        return (content & CONTENT_TRADE_PRINTS) != 0;
+    }
+
+    /// Whether the subscriber's snapshots carry the last trade.
+    ///
+    /// @return `true` if snapshots end with a trade entry
+    public boolean wantsTradeInSnapshot() {
+        return (content & CONTENT_TRADE_IN_SNAPSHOT) != 0;
+    }
+
+    /// Records that a frame addressed to this subscriber was dropped (T-0216). Callable from
+    /// any thread. A dropped book message or trade print leaves the subscriber's view
+    /// incomplete; a dropped status message leaves its trading status stale.
+    ///
+    /// @param msgType the dropped frame's [FrameSlot] message type
+    public void recordDroppedFrame(final byte msgType) {
+        if (msgType == FrameSlot.MSG_TYPE_INCREMENTAL_REFRESH
+                || msgType == FrameSlot.MSG_TYPE_SNAPSHOT_FULL_REFRESH) {
+            bookFrameDropped = true;
+        } else if (msgType == FrameSlot.MSG_TYPE_SECURITY_STATUS) {
+            statusFrameDropped = true;
+        }
+    }
+
+    /// Whether any frame was dropped since the markers were last cleared.
+    ///
+    /// @return `true` if a book or status frame was dropped
+    public boolean hasDroppedFrames() {
+        return bookFrameDropped || statusFrameDropped;
+    }
+
+    /// Whether a status frame was dropped since the markers were last cleared.
+    ///
+    /// @return `true` if the subscriber's trading status may be stale
+    public boolean statusFrameDropped() {
+        return statusFrameDropped;
+    }
+
+    /// Clears the dropped-frame markers. MD dispatch thread only.
+    public void clearDroppedFrames() {
+        bookFrameDropped = false;
+        statusFrameDropped = false;
     }
 
     /// Returns the mutable highest-`35=W`-`RptSeq` tracker for this subscriber

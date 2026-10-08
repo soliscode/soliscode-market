@@ -147,6 +147,28 @@ final class Fix44StandardPluginTest {
     }
 
     @Test
+    void snapshot_endsWithTheLastTrade_whenTheSubscriberAskedForTrades() {
+        // T-0216. No trade id: FIX 4.4 has no MDEntryID in a snapshot entry.
+        final int len = plugin.encodeSnapshotFullRefreshBody(
+                withLastTrade(snapshotEvent(7, 200L,
+                        new long[][] { { 99_5000, 10 } }, new long[][] { { 100_5000, 8 } }), true),
+                buf, 0);
+
+        assertThat(text(len)).isEqualTo(
+                "35=W|83=200|55=INST-7|268=3|269=0|270=99.5|271=10|269=1|270=100.5|271=8|269=2|270=100|271=5|");
+    }
+
+    @Test
+    void tradesOnlySnapshot_hasTheTradeAndNoLevels() {
+        final int len = plugin.encodeSnapshotFullRefreshBody(
+                withLastTrade(snapshotEvent(7, 200L,
+                        new long[][] { { 99_5000, 10 } }, new long[][] { { 100_5000, 8 } }), false),
+                buf, 0);
+
+        assertThat(text(len)).isEqualTo("35=W|83=200|55=INST-7|268=1|269=2|270=100|271=5|");
+    }
+
+    @Test
     void emptyBookSnapshot_hasNoEntries() {
         final int len = plugin.encodeSnapshotFullRefreshBody(
                 snapshotEvent(7, 200L, new long[][] {}, new long[][] {}), buf, 0);
@@ -252,6 +274,23 @@ final class Fix44StandardPluginTest {
             }
             @Override public long sendingTimeNanos() { return 0L; }
             @Override public Object pluginLocalState() { return null; }
+        };
+    }
+
+    /// `base` with a last trade (id 777, 100 x 5), with or without the book's levels.
+    private static SnapshotEvent withLastTrade(final SnapshotEvent base, final boolean book) {
+        return new SnapshotEvent() {
+            @Override public int instrumentId() { return base.instrumentId(); }
+            @Override public CharSequence symbol() { return base.symbol(); }
+            @Override public long rptSeq() { return base.rptSeq(); }
+            @Override public BookChanged depth() { return base.depth(); }
+            @Override public long sendingTimeNanos() { return 0L; }
+            @Override public java.util.OptionalInt haltStatus() { return base.haltStatus(); }
+            @Override public Object pluginLocalState() { return null; }
+            @Override public long lastTradeId() { return 777L; }
+            @Override public long lastTradePrice() { return 100_0000L; }
+            @Override public long lastTradeQuantity() { return 5L; }
+            @Override public boolean includesBook() { return book; }
         };
     }
 

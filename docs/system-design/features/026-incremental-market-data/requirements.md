@@ -46,6 +46,8 @@ The matching layer emits a `BookDelta` event in place of (not in addition to) a 
 
 The matching layer does not emit both a `BookDelta` and a `BookChanged` for the same book-changing operation. Every operation produces exactly one event on the off-critical-path queue.
 
+**T-0216.** A subscriber's mode is fixed by its own request, not by which event the matching layer chose. When the matching layer publishes a `BookDelta`, an incremental subscriber receives the `35=X` and a snapshot subscriber receives a `35=W` of the book after the change, read from `DepthCache`. A snapshot subscriber never receives a `35=X`. A `BookChanged` event (delta emission off, a change wider than `max-delta-entries`, or a book reset) is sent as `35=W` to both kinds.
+
 ### Rule IMD-03 — MDUpdateType Subscription Mode
 
 A subscriber requests incremental updates by including `MDUpdateType=1` (tag 265) in its `MarketDataRequest (35=V)`. The field is optional; absent or `MDUpdateType=0` selects existing snapshot behavior (Feature 006).
@@ -104,6 +106,8 @@ When the subscriber's socket drains and the slot is flushed:
 - If the slot contains a `MarketDataIncrementalRefresh (35=X)` (no coalesce occurred), the delta is delivered normally.
 
 A slow incremental subscriber must not delay delivery to other subscribers (I/O thread isolation, inherited from Feature 006 Rule D-07).
+
+**Superseded by T-0216.** The single pending slot described above was never what the Artio-based feed implements: frames for a subscriber are queued, not overwritten. The rule now is that a `35=X` is replaced by nothing while the subscriber keeps up, and that after a frame is actually dropped the venue's slow-consumer policy applies (`RESYNC_AFTER_DROP` by default: one `35=W`, then the stream resumes). See `api-contracts.md`, "Market Data Delivery Contract". The isolation requirement in the last paragraph stands.
 
 ### Rule IMD-09 — Book Clear via Full Snapshot
 

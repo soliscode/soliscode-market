@@ -215,7 +215,8 @@ public final class MdFixSubscriptionRegistry {
                     current.subscriptionEpoch(),
                     current.incremental(),
                     current.beginStringPrefixAscii(),
-                    current.applVerIdAscii());
+                    current.applVerIdAscii(),
+                    current.content());
             final SubscriberSnapshot[] next = existing.clone();
             next[idx] = replacement;
             final Int2ObjectHashMap<SubscriberSnapshot[]> copy = copySnapshot();

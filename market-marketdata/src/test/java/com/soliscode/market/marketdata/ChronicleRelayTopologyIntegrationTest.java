@@ -170,7 +170,7 @@ final class ChronicleRelayTopologyIntegrationTest {
     void endToEnd_primaryPublishesMatchingEvents_standbyEmitsFixWireBytes() {
         // 1. Subscribe a FIX client on the standby for INSTRUMENT.
         boolean subscribed = bridge.onSubscribeArtio(artioSession, INSTRUMENT,
-                "MD-A".getBytes(StandardCharsets.US_ASCII));
+                "MD-A".getBytes(StandardCharsets.US_ASCII), /*incremental=*/ true);
         assertThat(subscribed).isTrue();
 
         // 2. Primary fires a BookChanged event through its broker. The

@@ -367,7 +367,7 @@ The external API between participants and the system uses FIX 4.4. Key message t
 | 8 | ExecutionReport | A (order entry) | Order state change notification |
 | 9 | OrderCancelReject | A (order entry) | Rejection of a cancel or cancel/replace request |
 | W | MarketDataSnapshotFullRefresh | B (market data) | Market depth snapshot after each book change; also used as re-sync baseline for incremental subscribers |
-| X | MarketDataIncrementalRefresh | B (market data) | Per-level incremental depth update (Feature 026), sent to `MDUpdateType=1` subscribers, and trade prints, sent to every subscriber. Layout in "Market Data Message Layouts" below |
+| X | MarketDataIncrementalRefresh | B (market data) | Per-level incremental depth update (Feature 026), sent to `MDUpdateType=1` subscribers, and trade prints, sent to incremental subscribers that listed `MDEntryType=2`. Layout in "Market Data Message Layouts" below |
 | f | SecurityStatus | B (market data) | Trading status of one instrument: sent when the status changes, and after a subscriber's first snapshot when the instrument is not in continuous trading |
 | h | TradingSessionStatus | B (market data) | Venue-wide session event (session start / end, market open / close) |
 | Y | MarketDataRequestReject | B (market data) | Rejection of a `MarketDataRequest`; key fields: MDReqID (tag 262), MDReqRejReason (tag 281: `0`=Unknown Symbol, `99`=Other), Text (tag 58) |
@@ -395,7 +395,7 @@ messages is outside FIX 4.4.
 
 | Message | Fields, in wire order (after the standard header) |
 |---------|----------------------------------------------------|
-| `35=W` snapshot | `MDReqID (262)`, `RptSeq (83)`, `Symbol (55)`, `NoMDEntries (268)`, then per level `MDEntryType (269)` = `0` bid / `1` offer, `MDEntryPx (270)`, `MDEntrySize (271)`. Bids first, best price first on each side. Book levels only: a snapshot never carries a status entry. An empty book is `268=0` |
+| `35=W` snapshot | `MDReqID (262)`, `RptSeq (83)`, `Symbol (55)`, `NoMDEntries (268)`, then per level `MDEntryType (269)` = `0` bid / `1` offer, `MDEntryPx (270)`, `MDEntrySize (271)`. Bids first, best price first on each side. For a subscriber that listed Trade, and once the instrument has traded, a final entry `MDEntryType (269)` = `2`, `MDEntryPx`, `MDEntrySize` holds the last trade (no trade id: FIX 4.4 has no `MDEntryID` in a snapshot entry). A snapshot never carries a status entry. An empty book is `268=0` |
 | `35=X` book update | `MDReqID (262)`, `RptSeq (83)`, `NoMDEntries (268)`, then per entry `MDUpdateAction (279)` = `0` new / `1` change / `2` delete, `MDEntryType (269)`, `Symbol (55)`, `MDEntryPx (270)`, `MDEntrySize (271)`. `MDUpdateAction` leads every entry and every entry names its instrument. There is no `Symbol` at message level |
 | `35=X` trade print | `MDReqID (262)`, `NoMDEntries (268)` = `1`, then `MDUpdateAction (279)` = `0`, `MDEntryType (269)` = `2`, `MDEntryID (278)` = the venue's trade id, `Symbol (55)`, `MDEntryPx (270)`, `MDEntrySize (271)`. No `RptSeq`: a print is not a step in the book's sequence, so it neither fills nor opens a gap |
 | `35=f` security status | `RptSeq (83)` = the instrument's sequence number at that moment (omitted when there is none), `Symbol (55)`, `SecurityTradingStatus (326)`. No `MDReqID` |
@@ -411,6 +411,69 @@ arrive as `35=f` as they happen.
 entries, omitted `MDUpdateAction` on trade prints and put the trade id in `83`, could add a
 non-standard `MDEntryType=f` status row to a snapshot (never emitted in production), and sent
 `35=h` without `TradingSessionID`. A stock decoder rejected or misread each of these.
+
+#### Market Data Delivery Contract
+
+What a subscriber receives is decided by its own `MarketDataRequest (35=V)`: the update type it
+asked for (`MDUpdateType (265)`) and the entry types it listed (`MDEntryType (269)` in
+`NoMDEntryTypes`). The venue publishes three entry types: Bid (`0`), Offer (`1`) and Trade (`2`).
+The book is published whole: a request that lists Bid or Offer receives both sides.
+
+| Event | Full refresh (`265=0` or absent) | Incremental (`265=1`) |
+|-------|----------------------------------|------------------------|
+| Subscribe | `35=W`, then `35=f` if the instrument is not in continuous trading | the same |
+| Book change | `35=W` of the book after the change. **Never a book `35=X`** | `35=X` with the changed levels |
+| Book reset or wide change (halt, end of day, a change touching more levels than a delta may carry) | `35=W` | `35=W`: the new baseline. Its `RptSeq` continues the sequence |
+| Trade, subscriber listed Trade | The last trade is the final entry of the subscriber's snapshots, so it arrives with the `35=W` of the book change the trade caused. **Never a `35=X`** | Trade-print `35=X`. Its snapshots also end with the last trade |
+| Trade, subscriber did not list Trade | nothing | nothing |
+| Trading status change | `35=f` | `35=f` |
+| Venue session event | `35=h` | `35=h` |
+
+A subscriber that listed Trade only (no Bid or Offer) receives no book: its snapshots hold the
+last trade and no levels. In full-refresh mode it is sent such a `35=W` on each trade, in
+incremental mode a trade-print `35=X`.
+
+An incremental subscriber that keeps up receives no `35=W` after its first, other than the
+book-reset snapshots in the table. In particular the venue does not replace a `35=X` with a
+snapshot merely because earlier messages for that subscriber are still queued.
+
+**Requests the venue refuses** (`MarketDataRequestReject (35=Y)`):
+
+| Condition | `MDReqRejReason (281)` |
+|-----------|------------------------|
+| The list names an entry type other than `0`, `1`, `2`, or names none | `8` (unsupported `MDEntryType`) |
+| `MDUpdateType` is one the venue's delivery model does not offer | `6` (unsupported `MDUpdateType`) |
+
+**Delivery model.** The venue-wide delivery model limits which update types exist at all:
+
+| Delivery model | Full refresh | Incremental |
+|----------------|--------------|-------------|
+| `EVENTUALLY_CONSISTENT` (default), `AUTHORITATIVE_ON_SUBSCRIBE` | offered, as in the table above (plus, under `EVENTUALLY_CONSISTENT`, a periodic `35=W` for a subscriber whose last snapshot is behind the book) | offered |
+| `SNAPSHOT_ONLY` | offered | not offered |
+| `PERIODIC_FULL` | offered: a `35=W` on the timer, not per change | not offered |
+| any model with conflation on | offered: the latest book as a `35=W` at the conflation interval | not offered |
+| `INCREMENTAL_ONLY` | not offered | offered. No `35=W` after the first, book resets included, so the subscriber sees a hole in `RptSeq` there and recovers by the venue's recovery mode. The one exception is a resync snapshot after a dropped message |
+
+**Slow consumers.** A message that cannot be delivered (the subscriber's queue is full, or its
+connection is pushing back) is dropped, never held: one slow subscriber does not delay the
+others. What follows is the venue's slow-consumer policy:
+
+| Policy | After a dropped message |
+|--------|-------------------------|
+| `RESYNC_AFTER_DROP` (default) | One `35=W` as soon as it can be queued (and the current `35=f` if a status message was lost), then the normal stream resumes. An incremental subscriber may see the `RptSeq` hole before the snapshot arrives. Trade prints lost in the hole are not re-sent; the snapshot carries the last trade |
+| `DISCONNECT` | The session is disconnected. The client logs on again and re-subscribes |
+| `CLIENT_RECOVERS` | Nothing. The stream continues with a hole in `RptSeq`, and the client recovers by the venue's recovery mode (re-subscribe or replay) |
+
+**Venue configuration** (`market.market-data.profile.*`), for reproducing other markets:
+
+| Key | Values | Default |
+|-----|--------|---------|
+| `update-type-mismatch` | `REJECT` (reason 6), or `VENUE_MODEL_WINS` (accept, and serve the subscriber in the mode the delivery model offers) | `REJECT` |
+| `entry-types` | `HONOUR_REQUEST`, or `IGNORE_REQUEST` (the list is not read: every subscriber gets the book and every trade as a trade-print `35=X`, snapshots carry no trade entry) | `HONOUR_REQUEST` |
+| `slow-consumer` | `RESYNC_AFTER_DROP`, `DISCONNECT`, `CLIENT_RECOVERS` | `RESYNC_AFTER_DROP` |
+
+`VENUE_MODEL_WINS` with `IGNORE_REQUEST` is the venue's behaviour before T-0216, except that a
+full-refresh subscriber no longer receives book `35=X`.
 
 #### Key FIX Fields
 
@@ -754,10 +817,12 @@ type=RfqCancelled|targSessId=1|rfqId=9000000001|status=0
 ### Market Data Subscription
 
 - **Request:** FIX MarketDataRequest (MsgType=V) from participant
-- **Response:** FIX MarketDataSnapshotFullRefresh (MsgType=W) after each book change for subscribed instruments
+- **Response:** an initial FIX MarketDataSnapshotFullRefresh (MsgType=W), then, per book change, a MsgType=W for a full-refresh subscriber or a MarketDataIncrementalRefresh (MsgType=X) for an incremental one. See "Market Data Delivery Contract"
 - **Status on join:** when the instrument is not in continuous trading, the first snapshot is followed by a FIX SecurityStatus (MsgType=f) carrying its current `SecurityTradingStatus (326)`. See "Market Data Message Layouts"
 - **Error (unknown symbol):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=0 (Unknown Symbol)`, `Text="Unknown symbol"`
 - **Error (subscription or request limit exceeded):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=99 (Other)`, Text indicates which limit was exceeded
+- **Error (update type not offered):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=6`, when the venue's delivery model does not offer the requested `MDUpdateType` (and `update-type-mismatch=REJECT`, the default)
+- **Error (entry type not published):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=8`, when `NoMDEntryTypes` names a type other than Bid, Offer or Trade, or none
 - **MDReqID echo requirement:** tag 262 (`MDReqID`) MUST be echoed from the original `MarketDataRequest` in every `MarketDataRequestReject (35=Y)` message. FIX 4.4 requires this for client correlation. No `MarketDataRequestReject` is sent without the original `MDReqID` value present.
 - **Error (wrong port):** FIX BusinessMessageReject (MsgType=j), `BusinessRejectReason=3 (UnsupportedMessageType)` — `MarketDataRequest` received on the order-entry port (port A)
 - **Idempotency:** Conditional. Repeated subscription requests for the same instrument are idempotent.

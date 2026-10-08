@@ -100,6 +100,10 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// Set via [#enableFixt11] before [#start].
     private volatile @Nullable String fixtDefaultApplVerId;
 
+    /// T-0216: when true, subscription requests list `MDEntryType=2 (Trade)` after Bid and
+    /// Offer. Off by default; [#clearCaptured] turns it off again.
+    private volatile boolean requestTrades;
+
     // Inbound capture
     private final ConcurrentHashMap<String, BlockingQueue<FixView>> snapshotQueues =
             new ConcurrentHashMap<>();
@@ -359,6 +363,15 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         return "MDREQ-" + (before + 1);
     }
 
+    /// T-0216: makes the subscription requests that follow list Trade (`MDEntryType=2`) as well
+    /// as Bid and Offer, so the venue sends this client trades (trade-print `35=X` to an
+    /// incremental subscription, a trade entry in each `35=W`). Reset by [#clearCaptured].
+    ///
+    /// @param on `true` to request trades
+    public void requestTrades(final boolean on) {
+        this.requestTrades = on;
+    }
+
     /// Subscribe for incremental refreshes (`MDUpdateType=1`).
     ///
     /// @param symbol the instrument symbol to subscribe to
@@ -581,10 +594,20 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         // NoMDEntryTypes — bid + ask. `.next()` returns the encoder for the
         // next slot; chain the field setter on it so slot 0 carries '0' and
         // slot 1 carries '1'.
-        enc.mDEntryTypesGroup(2)
-                .mDEntryType('0' /* BID */)
-                .next()
-                .mDEntryType('1' /* OFFER */);
+        if (requestTrades) {
+            // T-0216: the venue sends trades only to a subscriber that lists Trade.
+            enc.mDEntryTypesGroup(3)
+                    .mDEntryType('0' /* BID */)
+                    .next()
+                    .mDEntryType('1' /* OFFER */)
+                    .next()
+                    .mDEntryType('2' /* TRADE */);
+        } else {
+            enc.mDEntryTypesGroup(2)
+                    .mDEntryType('0' /* BID */)
+                    .next()
+                    .mDEntryType('1' /* OFFER */);
+        }
 
         // NoRelatedSym
         MarketDataRequestEncoder.RelatedSymGroupEncoder syms = enc.relatedSymGroup(1);
@@ -885,6 +908,7 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
             // barrier only risks the next subscribe racing the unsubscribe, as the pause did.
             LOG.warn("clearCaptured: venue did not answer the unsubscribe barrier within {}", BARRIER_TIMEOUT);
         }
+        requestTrades = false;
         allMessages.clear();
         snapshotQueues.values().forEach(BlockingQueue::clear);
         incrementalQueues.values().forEach(BlockingQueue::clear);

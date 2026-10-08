@@ -54,4 +54,60 @@ final class MarketDataProfileTest {
         assertThat(MarketDataProfile.ReplayRequestCarrier.APPLICATION_MESSAGE_REQUEST.resolve("FIX.4.4"))
                 .isEqualTo(MarketDataProfile.ReplayRequestCarrier.APPLICATION_MESSAGE_REQUEST);
     }
+
+    // ---------------------------------------------------------------- T-0216
+
+    @Test
+    void defaults_followRequestBasedVenues() {
+        final MarketDataProfile p = MarketDataProfile.defaults();
+        assertThat(p.updateTypeMismatch()).isEqualTo(MarketDataProfile.UpdateTypeMismatch.REJECT);
+        assertThat(p.entryTypePolicy()).isEqualTo(MarketDataProfile.EntryTypePolicy.HONOUR_REQUEST);
+        assertThat(p.slowConsumerPolicy()).isEqualTo(MarketDataProfile.SlowConsumerPolicy.RESYNC_AFTER_DROP);
+        assertThat(p.offers(true)).isTrue();
+        assertThat(p.offers(false)).isTrue();
+    }
+
+    @Test
+    void snapshotModels_andConflation_doNotOfferIncremental() {
+        assertThat(t0216Profile(MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY, 0L).offersIncremental()).isFalse();
+        assertThat(t0216Profile(MarketDataProfile.DeliveryModel.PERIODIC_FULL, 0L).offersIncremental()).isFalse();
+        assertThat(t0216Profile(MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT, 1_000_000L)
+                .offersIncremental()).isFalse();
+        assertThat(t0216Profile(MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY, 0L).offersFullRefresh()).isTrue();
+    }
+
+    @Test
+    void incrementalOnly_doesNotOfferFullRefresh_andServesEveryoneIncrementally() {
+        final MarketDataProfile p = t0216Profile(MarketDataProfile.DeliveryModel.INCREMENTAL_ONLY, 0L);
+        assertThat(p.offers(false)).isFalse();
+        assertThat(p.effectiveIncremental(false)).isTrue();
+        assertThat(p.effectiveIncremental(true)).isTrue();
+    }
+
+    @Test
+    void effectiveMode_isTheRequestWhenOffered_otherwiseTheVenues() {
+        assertThat(MarketDataProfile.defaults().effectiveIncremental(true)).isTrue();
+        assertThat(MarketDataProfile.defaults().effectiveIncremental(false)).isFalse();
+        assertThat(t0216Profile(MarketDataProfile.DeliveryModel.SNAPSHOT_ONLY, 0L).effectiveIncremental(true))
+                .isFalse();
+    }
+
+    @Test
+    void withers_changeOnePolicyEach() {
+        final MarketDataProfile p = MarketDataProfile.defaults()
+                .withUpdateTypeMismatch(MarketDataProfile.UpdateTypeMismatch.VENUE_MODEL_WINS)
+                .withEntryTypePolicy(MarketDataProfile.EntryTypePolicy.IGNORE_REQUEST)
+                .withSlowConsumerPolicy(MarketDataProfile.SlowConsumerPolicy.DISCONNECT);
+        assertThat(p.updateTypeMismatch()).isEqualTo(MarketDataProfile.UpdateTypeMismatch.VENUE_MODEL_WINS);
+        assertThat(p.entryTypePolicy()).isEqualTo(MarketDataProfile.EntryTypePolicy.IGNORE_REQUEST);
+        assertThat(p.slowConsumerPolicy()).isEqualTo(MarketDataProfile.SlowConsumerPolicy.DISCONNECT);
+        assertThat(p.deliveryModel()).isEqualTo(MarketDataProfile.defaults().deliveryModel());
+    }
+
+    private static MarketDataProfile t0216Profile(final MarketDataProfile.DeliveryModel model,
+                                                  final long conflationNanos) {
+        final MarketDataProfile d = MarketDataProfile.defaults();
+        return new MarketDataProfile(model, d.refreshIntervalNanos(), conflationNanos, 0L, 0,
+                d.subscribeConsistency(), d.recoveryMode(), 0, d.replayRequestCarrier());
+    }
 }

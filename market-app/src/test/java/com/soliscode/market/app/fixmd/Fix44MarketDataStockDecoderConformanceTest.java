@@ -120,6 +120,21 @@ class Fix44MarketDataStockDecoderConformanceTest {
     }
 
     @Test
+    void snapshot_withTheLastTrade_validates_andTheTradeIsItsFinalEntry() {
+        // T-0216: a subscriber that asked for trades gets the last one as an MDEntryType=2 entry.
+        MarketDataSnapshotFullRefreshDecoder decoder = decodeSnapshot(
+                plugin.encodeSnapshotFullRefreshBody(snapshot(200L, 777L), body, 0));
+
+        assertThat(decoder.validate()).as("invalid tag %d, reason %d", decoder.invalidTagId(),
+                decoder.rejectReason()).isTrue();
+        List<String> seen = new ArrayList<>();
+        for (MarketDataSnapshotFullRefreshDecoder.MDEntriesGroupDecoder entry : decoder.mDEntriesGroupIterator()) {
+            seen.add(entry.mDEntryType() + " " + entry.mDEntryPx() + " " + entry.mDEntrySize());
+        }
+        assertThat(seen).containsExactly("0 99.5 10", "0 99 5", "1 100.5 8", "2 100 7");
+    }
+
+    @Test
     void snapshot_withASequence_isStillAcceptedAndReadInFull() {
         int length = plugin.encodeSnapshotFullRefreshBody(snapshot(200L), body, 0);
         assertThat(new String(body, 0, length, StandardCharsets.US_ASCII))
@@ -219,6 +234,10 @@ class Fix44MarketDataStockDecoderConformanceTest {
     }
 
     private static SnapshotEvent snapshot(final long rptSeq) {
+        return snapshot(rptSeq, 0L);
+    }
+
+    private static SnapshotEvent snapshot(final long rptSeq, final long lastTradeId) {
         final long[][] bids = {{99_5000L, 10}, {99_0000L, 5}};
         final long[][] asks = {{100_5000L, 8}};
         return new SnapshotEvent() {
@@ -239,6 +258,9 @@ class Fix44MarketDataStockDecoderConformanceTest {
             @Override public long sendingTimeNanos() { return 0L; }
             @Override public OptionalInt haltStatus() { return OptionalInt.of(2); }
             @Override public @Nullable Object pluginLocalState() { return null; }
+            @Override public long lastTradeId() { return lastTradeId; }
+            @Override public long lastTradePrice() { return 100_0000L; }
+            @Override public long lastTradeQuantity() { return 7L; }
         };
     }
 

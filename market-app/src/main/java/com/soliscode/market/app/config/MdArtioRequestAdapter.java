@@ -12,8 +12,10 @@ import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.MarketDataFeature;
 import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
+import com.soliscode.market.marketdata.fixmd.MarketDataProfile;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
+import com.soliscode.market.marketdata.fixmd.MdRequestedEntryTypes;
 import com.soliscode.market.marketdata.fixmd.plugins.fix50sp2standard.Fix50Sp2StandardPlugin;
 import com.soliscode.market.session.SessionOutboundWriter;
 
@@ -58,6 +60,11 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
     /// `MarketDataFIXAcceptor` for incremental-disabled / dialect-binding /
     /// limit-exceeded / too-many-symbols paths).
     private static final String REJ_OTHER = "99";
+    /// `MDReqRejReason (281) = 6`: the venue does not offer the requested `MDUpdateType` (T-0216).
+    private static final String REJ_UNSUPPORTED_MD_UPDATE_TYPE = "6";
+    /// `MDReqRejReason (281) = 8`: the request lists an `MDEntryType` the venue does not
+    /// publish, or none it does (T-0216).
+    private static final String REJ_UNSUPPORTED_MD_ENTRY_TYPE = "8";
 
     /// T-0175 — FIXT.1.1 `BeginString (8)` field bytes for framing the `35=BX`
     /// ApplicationMessageRequestAck (sent only on FIXT.1.1 sessions).
@@ -121,6 +128,17 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
                                 final byte[] symbolAscii, final int symbolLength,
                                 final byte[] mdReqIdAscii, final int mdReqIdLength,
                                 final boolean incremental, final int noRelatedSym) {
+        // No entry-type list supplied: the book, as every request before T-0216 was served.
+        return onSubscribe(session, symbolAscii, symbolLength, mdReqIdAscii, mdReqIdLength,
+                incremental, noRelatedSym, MdRequestedEntryTypes.BOOK);
+    }
+
+    @Override
+    public boolean onSubscribe(final Session session,
+                                final byte[] symbolAscii, final int symbolLength,
+                                final byte[] mdReqIdAscii, final int mdReqIdLength,
+                                final boolean incremental, final int noRelatedSym,
+                                final int entryTypes) {
         Objects.requireNonNull(session, "session");
         final String symbol = new String(symbolAscii, 0, symbolLength, StandardCharsets.US_ASCII);
         final byte[] mdReqIdCopy = copyOf(mdReqIdAscii, mdReqIdLength);
@@ -149,6 +167,28 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
             return false;
         }
 
+        // T-0216: the venue's market-data profile decides whether the request can be served
+        // as asked. A mock or partially wired bridge has no profile; the defaults then apply.
+        final MarketDataProfile wired = bridge.profile();
+        final MarketDataProfile profile = wired != null ? wired : MarketDataProfile.defaults();
+        if (!MdRequestedEntryTypes.acceptable(profile.entryTypePolicy(), entryTypes)) {
+            LOG.info("MD subscribe rejected (entry types): session={} symbol={} entryTypes={}",
+                    session.id(), symbol, entryTypes);
+            sendRequestReject(session, mdReqIdCopy, REJ_UNSUPPORTED_MD_ENTRY_TYPE,
+                    "Unsupported MDEntryType: this venue publishes 0 (Bid), 1 (Offer) and 2 (Trade)");
+            return false;
+        }
+        if (profile.updateTypeMismatch() == MarketDataProfile.UpdateTypeMismatch.REJECT
+                && !profile.offers(incremental)) {
+            LOG.info("MD subscribe rejected (update type not offered): session={} symbol={} incremental={}",
+                    session.id(), symbol, incremental);
+            sendRequestReject(session, mdReqIdCopy, REJ_UNSUPPORTED_MD_UPDATE_TYPE,
+                    incremental
+                            ? "Unsupported MDUpdateType: this venue publishes full refreshes only"
+                            : "Unsupported MDUpdateType: this venue publishes incremental refreshes only");
+            return false;
+        }
+
         final String subKey = subscriptionKey(session, symbol);
         if (maxSubscriptionsPerSession != null
                 && !activeSubscriptions.containsKey(subKey)
@@ -160,7 +200,7 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         }
         symbolToInstrument.put(symbol, instrumentId);
 
-        final boolean ok = bridge.onSubscribeArtio(session, instrumentId, mdReqIdCopy, incremental);
+        final boolean ok = bridge.onSubscribeArtio(session, instrumentId, mdReqIdCopy, incremental, entryTypes);
         if (!ok) {
             LOG.info("MD subscribe rejected (no dialect binding): session={} symbol={}",
                     session.id(), symbol);

@@ -85,6 +85,23 @@ public final class MdFixSubscriber {
     public Optional<SubscriberSnapshot> subscribe(
             final Session session, final int instrumentId, final byte[] mdReqId,
             final @Nullable Object pluginLocalState, final boolean incremental) {
+        return subscribe(session, instrumentId, mdReqId, pluginLocalState, incremental,
+                SubscriberSnapshot.CONTENT_LEGACY);
+    }
+
+    /// As [#subscribe(Session, int, byte[], Object, boolean)], stating what the subscription
+    /// receives (T-0216).
+    ///
+    /// @param session       the bound FIX session
+    /// @param instrumentId  the instrument being subscribed
+    /// @param mdReqId       the `MDReqID (262)` bytes
+    /// @param pluginLocalState dialect-extension state, or `null`
+    /// @param incremental   true if book updates are served as `35=X`
+    /// @param content       the [SubscriberSnapshot] `CONTENT_*` bits
+    /// @return the registered snapshot, or `Optional.empty()` on resolution failure
+    public Optional<SubscriberSnapshot> subscribe(
+            final Session session, final int instrumentId, final byte[] mdReqId,
+            final @Nullable Object pluginLocalState, final boolean incremental, final int content) {
         Objects.requireNonNull(session, "session");
         Objects.requireNonNull(mdReqId, "mdReqId");
 
@@ -124,7 +141,7 @@ public final class MdFixSubscriber {
                 new SessionStateHolder(SessionState.PENDING_SNAPSHOT),
                 pluginLocalState, mdReqId,
                 subscriptionRegistry.nextEpoch(), incremental,
-                beginStringPrefix, applVerId);
+                beginStringPrefix, applVerId, content);
         subscriptionRegistry.subscribe(instrumentId, snapshot);
         return Optional.of(snapshot);
     }

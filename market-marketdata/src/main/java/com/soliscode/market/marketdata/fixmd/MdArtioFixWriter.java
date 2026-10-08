@@ -310,9 +310,7 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
 
         if (position < 0L) {
             // BACK_PRESSURED / ADMIN_ACTION / NOT_CONNECTED — telemetry hook
-            // for the missed-frames counter; the dispatcher's coalesce gate
-            // will see pendingFrames drop and may upgrade the next event to
-            // a snapshot.
+            // for the missed-frames counter.
             if (position == Publication.BACK_PRESSURED
                     || position == Publication.ADMIN_ACTION) {
                 missedFramesCounter.increment();
@@ -321,6 +319,9 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
             log.debug("md-artio-fix-writer-{}: trySend failed position={} session={}",
                     writerIndex, position, session.id());
             subscriber.pendingFrames().decrementAndGet();
+            // T-0216: the frame is lost for this subscriber; the dispatcher's slow-consumer
+            // policy acts on the marker (resync snapshot, disconnect, or nothing).
+            subscriber.recordDroppedFrame(msgType);
             return;
         }
         THROUGHPUT_SEND_OK.incrementAndGet();

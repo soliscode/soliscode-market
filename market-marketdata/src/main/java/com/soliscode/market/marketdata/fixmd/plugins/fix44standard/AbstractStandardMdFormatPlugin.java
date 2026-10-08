@@ -133,8 +133,11 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
         return pos - offset;
     }
 
-    /// `35=W`: `[83] 55 268`, then per level `269 270 271`. Book levels only: an instrument's
-    /// trading status travels in `SecurityStatus (35=f)`, not in a snapshot entry (T-0215).
+    /// `35=W`: `[83] 55 268`, then per level `269 270 271`, then, when the subscriber asked for
+    /// trades and one has occurred, the last trade as `269=2 270 271` (T-0216; no trade id,
+    /// because FIX 4.4 has no `MDEntryID` in a snapshot entry). An
+    /// instrument's trading status travels in `SecurityStatus (35=f)`, not in a snapshot entry
+    /// (T-0215). A trades-only subscriber's snapshot has no levels.
     @Override
     public int encodeSnapshotFullRefreshBody(
             final SnapshotEvent event, final byte[] buf, final int offset) {
@@ -147,9 +150,12 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
         pos = FixTagWriter.writeStringField(buf, pos, TAG_SYMBOL, event.symbol());
 
         final BookChanged depth = event.depth();
-        final int bidCount = depth.bidLevelCount();
-        final int askCount = depth.askLevelCount();
-        pos = FixTagWriter.writeIntField(buf, pos, TAG_NO_MD_ENTRIES, bidCount + askCount);
+        final boolean book = event.includesBook();
+        final int bidCount = book ? depth.bidLevelCount() : 0;
+        final int askCount = book ? depth.askLevelCount() : 0;
+        final long tradeId = event.lastTradeId();
+        pos = FixTagWriter.writeIntField(buf, pos, TAG_NO_MD_ENTRIES,
+                bidCount + askCount + (tradeId != 0L ? 1 : 0));
 
         for (int i = 0; i < bidCount; i++) {
             pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, MD_ENTRY_TYPE_BID);
@@ -160,6 +166,11 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
             pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, MD_ENTRY_TYPE_OFFER);
             pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, depth.askPrice(i));
             pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, depth.askQuantity(i));
+        }
+        if (tradeId != 0L) {
+            pos = FixTagWriter.writeCharField(buf, pos, TAG_MD_ENTRY_TYPE, MD_ENTRY_TYPE_TRADE);
+            pos = FixTagWriter.writePriceField(buf, pos, TAG_MD_ENTRY_PX, event.lastTradePrice());
+            pos = FixTagWriter.writeLongField(buf, pos, TAG_MD_ENTRY_SIZE, event.lastTradeQuantity());
         }
         return pos - offset;
     }

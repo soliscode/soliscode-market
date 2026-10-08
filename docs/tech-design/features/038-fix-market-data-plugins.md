@@ -1142,6 +1142,9 @@ Cross-reference: the F-038 contributions to the concurrency map (the new SPSC fr
 | `…profile.latency-millis` | `0` | artificial delivery latency — **knob present; behaviour deferred** (logs a warning if set; tracked in the latency follow-up) |
 | `…profile.book-depth` | `0` (use `market.market-data.depth`) | per-profile snapshot depth |
 | `…profile.subscribe-consistency` | `CONSISTENT_CAPTURE` | `CONSISTENT_CAPTURE` = seq-lock-consistent initial read; `BEST_EFFORT_CONVERGE` = direct (possibly stale) read + converge via the delivery model |
+| `…profile.update-type-mismatch` | `REJECT` | T-0216: a request for an `MDUpdateType` the delivery model does not offer is rejected (`281=6`); `VENUE_MODEL_WINS` accepts it and serves the venue's mode |
+| `…profile.entry-types` | `HONOUR_REQUEST` | T-0216: the request's `MDEntryType` list decides content (book, trades); `IGNORE_REQUEST` serves the book and every trade print to everyone |
+| `…profile.slow-consumer` | `RESYNC_AFTER_DROP` | T-0216: after a dropped frame, one resync `35=W`; or `DISCONNECT`; or `CLIENT_RECOVERS` (nothing) |
 | `…profile.recovery-mode` | `RESUBSCRIBE` | `RESUBSCRIBE` (client re-issues `35=V`); `PERIODIC_SNAPSHOT` (periodic full `35=W` — the `RptSeq` is the rejoin point); `REPLAY` (**deferred** — logs a warning and falls back to `RESUBSCRIBE`; tracked in the replay follow-up) |
 
 **Delivery models** (`…profile.delivery-model`, selected at wiring time — the RFQ-strategy pattern). The convergence invariant (a subscriber never permanently diverges from the committed book) holds for every model marked ✓:
@@ -1154,6 +1157,20 @@ Cross-reference: the F-038 contributions to the concurrency map (the new SPSC fr
 Gating lives in `MdFixEventDispatcher.setDeliveryModel(...)` (suppresses `dispatchIncrementalRefresh` / the `dispatchSnapshotFullRefresh` fan-out per model; the initial-snapshot drain is never gated) and in `MdFixAcceptorBridge.convergeSnapshots()` (routes to laggard-convergence vs full-broadcast).
 
 **Deferred to follow-ups** (knob present + default-safe; behaviour split out per #167's "land the core" decision): **latency injection** (needs a hot-path `FrameSlot`/writer not-before delay) and **`REPLAY` recovery** (needs a bounded per-instrument event ring + a client recovery-request protocol).
+
+## Delivery contract and slow consumers (T-0216)
+
+The contract (what each kind of subscriber receives, per event and per delivery model) is specified in `api-contracts.md`, "Market Data Delivery Contract". How the code follows it:
+
+- **`SubscriberSnapshot`** carries the mode the subscriber is served in (`incremental()`) and its content bits (`CONTENT_BOOK`, `CONTENT_TRADE_PRINTS`, `CONTENT_TRADE_IN_SNAPSHOT`). `MdFixAcceptorBridge.onSubscribeArtio(…, incremental, entryTypes)` derives both from the request and the profile: `MarketDataProfile.effectiveIncremental` (the request when the delivery model offers it, otherwise the venue's mode) and `MdRequestedEntryTypes.contentFor`.
+- **Rejects** are decided in `MdArtioRequestAdapter.onSubscribe` before the bridge is called: `MdRequestedEntryTypes.acceptable` → `281=8`, `MarketDataProfile.offers` with `UpdateTypeMismatch.REJECT` → `281=6`. `MdArtioSessionHandler` collects the `269` values of `NoMDEntryTypes` into a bit set.
+- **`MdFixEventDispatcher.dispatchIncrementalRefresh`** (a book change published as a delta): incremental subscribers get the `35=X`; full-refresh subscribers get a `35=W` read from the `SnapshotEventSource` (once per dispatch), guarded by the keep-highest-sequence rule. `dispatchSnapshotFullRefresh` (a full-book event) goes to every book subscriber. `dispatchTradePrint` sends the `35=X` only to subscribers with `CONTENT_TRADE_PRINTS`, and a trades-only `35=W` to a full-refresh subscriber without `CONTENT_BOOK`.
+- **Snapshot variants.** A `35=W` differs per subscriber (levels or not, last trade or not), so the dispatcher keeps up to three bodies per plugin per dispatch (`snapVariantBuffer[variant][plugin]`), each encoded lazily and at most once, through `SnapshotVariantView`, which narrows the event. The last trade per instrument is remembered by the bridge in `onTrade` and exposed on `SnapshotEvent.lastTradeId/Price/Quantity`.
+- **Dropped frames.** A frame is dropped in two places: `MdFixEventDispatcher.offerBody` (writer queue full or slot pool empty, MD dispatch thread) and `MdArtioFixWriter.processSlot` (`Session.trySend` returned a negative position, writer thread). Both call `SubscriberSnapshot.recordDroppedFrame`, which sets a volatile marker. The dispatcher acts on the marker (`handleDroppedFrames`) the next time it fans out to that subscriber, and in `serviceDroppedFrames`, which the bridge runs every 20 ms from `convergeSnapshots()` so a quiet instrument is covered. Under `DISCONNECT` the dispatcher only names the session; `MdFixAcceptorBridge.drainSlowConsumerDisconnects()` calls `Session.requestDisconnect()` on the MD library poll thread, which owns the sessions.
+
+**The upgrade rule that was removed.** Before T-0216 an incremental subscriber with any frame still queued (`pendingFrames > 0`) was sent a `35=W` in place of the `35=X`. That rule came from the one-slot design in `substrate-refactor-design.md` §5, where the snapshot *replaces* the queued delta and bounds memory. The implementation is an SPSC queue per writer: the snapshot was appended behind the queued frames, so it saved nothing, and under ordinary load (two events arriving before the writer thread woke) it turned much of an incremental stream into snapshots. No measurement was needed to see that the rule could not meet its purpose; it is replaced by resync-after-drop, which sends a snapshot only when something was actually lost. `pendingFrames` remains as a counter.
+
+**Delivery-model gating after T-0216.** `SNAPSHOT_ONLY` no longer returns early from `dispatchIncrementalRefresh`: every subscriber of such a venue is a full-refresh subscriber, so a delta reaches it as a `35=W` (before, it reached it only through the periodic convergence refresh). `PERIODIC_FULL` and conflation still suppress event-driven fan-out.
 
 ## Dependencies on Other Features
 
@@ -1197,3 +1214,8 @@ P1 implementation surfaced a conflict between the initial SPI signatures and `ma
 Rationale: third-party plugin jars must compile against `market-api` alone (matching the `BookDelta` / `BookChanged` precedent from F-026). Allowing QFJ types on the public SPI would force a transitive QFJ dependency onto every plugin author — including ones targeting non-FIX-MD wire formats. The thin adapter pattern keeps the platform side (which already runs QFJ) free to use QFJ internally while leaving the SPI engine-agnostic.
 
 Module-impact deltas: `market-api` gains `MdRequestView` and `MergedFixDictionary`. `market-session` gains `QfjMdRequestView`. `market-marketdata` gains `QfjMergedFixDictionary`; its internal `EffectiveDictionary` record is renamed to `MergedDictionaryXml`. No system-design document required updating — these are implementation-level adapter types that the language-agnostic design did not pin.
+
+### 2026-10-07 — T-0216 delivery contract
+
+- New section "Delivery contract and slow consumers (T-0216)"; three rows added to the profile key table.
+- The `pendingFrames > 0` snapshot upgrade is removed in favour of resync-after-drop.

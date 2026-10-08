@@ -55,4 +55,38 @@ public interface SnapshotEvent {
     ///
     /// @return the per-subscription plugin state, or `null`
     @Nullable Object pluginLocalState();
+
+    /// The id of the instrument's last trade, or `0` when the snapshot carries no trade entry:
+    /// either nothing has traded, or this subscriber did not ask for trades (T-0216). When
+    /// non-zero, the last trade is written as the snapshot's final entry (`MDEntryType=2`). A
+    /// dialect writes the id itself only if its snapshot entries have a field for it (FIX 4.4
+    /// has none).
+    ///
+    /// @return the last trade's id, or `0` for none
+    default long lastTradeId() {
+        return 0L;
+    }
+
+    /// The last trade's price (fixed-point × 10,000). Meaningful only when [#lastTradeId] is
+    /// non-zero.
+    ///
+    /// @return the last trade's price
+    default long lastTradePrice() {
+        return 0L;
+    }
+
+    /// The last trade's quantity. Meaningful only when [#lastTradeId] is non-zero.
+    ///
+    /// @return the last trade's quantity
+    default long lastTradeQuantity() {
+        return 0L;
+    }
+
+    /// Whether the snapshot lists the book's price levels. `false` for a subscriber that asked
+    /// for trades only: its snapshot carries the trade entry and no levels (T-0216).
+    ///
+    /// @return `true` if the levels of [#depth] are written
+    default boolean includesBook() {
+        return true;
+    }
 }

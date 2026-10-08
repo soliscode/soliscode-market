@@ -30,6 +30,12 @@ package com.soliscode.market.marketdata.fixmd;
 /// @param replayRequestCarrier the FIX message a client uses to request a REPLAY
 ///                             range (see [ReplayRequestCarrier]); `AUTO`
 ///                             (the default) resolves by the session's FIX version
+/// @param updateTypeMismatch   what happens to a request whose `MDUpdateType (265)` the
+///                             delivery model does not offer (T-0216)
+/// @param entryTypePolicy      whether the request's `MDEntryType (269)` list decides what
+///                             the subscriber receives (T-0216)
+/// @param slowConsumerPolicy   what happens to a subscriber for which a frame had to be
+///                             dropped (T-0216)
 public record MarketDataProfile(
         DeliveryModel deliveryModel,
         long refreshIntervalNanos,
@@ -39,7 +45,118 @@ public record MarketDataProfile(
         SubscribeConsistency subscribeConsistency,
         RecoveryMode recoveryMode,
         int replayRingSlots,
-        ReplayRequestCarrier replayRequestCarrier) {
+        ReplayRequestCarrier replayRequestCarrier,
+        UpdateTypeMismatch updateTypeMismatch,
+        EntryTypePolicy entryTypePolicy,
+        SlowConsumerPolicy slowConsumerPolicy) {
+
+    /// Default per-instrument REPLAY ring size (number of `RptSeq` slots) used
+    /// when [#replayRingSlots] is non-positive. Retains the most recent 1024
+    /// incrementals per instrument.
+    public static final int DEFAULT_REPLAY_RING_SLOTS = 1024;
+
+    /// The profile with the T-0216 knobs at their defaults ([UpdateTypeMismatch#REJECT],
+    /// [EntryTypePolicy#HONOUR_REQUEST], [SlowConsumerPolicy#RESYNC_AFTER_DROP]).
+    ///
+    /// @param deliveryModelArg see the record
+    /// @param refreshIntervalNanosArg see the record
+    /// @param conflationIntervalNanosArg see the record
+    /// @param latencyNanosArg see the record
+    /// @param bookDepthArg see the record
+    /// @param subscribeConsistencyArg see the record
+    /// @param recoveryModeArg see the record
+    /// @param replayRingSlotsArg see the record
+    /// @param replayRequestCarrierArg see the record
+    public MarketDataProfile(
+            final DeliveryModel deliveryModelArg,
+            final long refreshIntervalNanosArg,
+            final long conflationIntervalNanosArg,
+            final long latencyNanosArg,
+            final int bookDepthArg,
+            final SubscribeConsistency subscribeConsistencyArg,
+            final RecoveryMode recoveryModeArg,
+            final int replayRingSlotsArg,
+            final ReplayRequestCarrier replayRequestCarrierArg) {
+        this(deliveryModelArg, refreshIntervalNanosArg, conflationIntervalNanosArg, latencyNanosArg, bookDepthArg,
+                subscribeConsistencyArg, recoveryModeArg, replayRingSlotsArg, replayRequestCarrierArg,
+                UpdateTypeMismatch.REJECT, EntryTypePolicy.HONOUR_REQUEST,
+                SlowConsumerPolicy.RESYNC_AFTER_DROP);
+    }
+
+    /// T-0216 — what the venue does with a `MarketDataRequest` whose `MDUpdateType (265)` its
+    /// delivery model cannot serve: incremental (`1`) on a venue that publishes snapshots only
+    /// ([DeliveryModel#SNAPSHOT_ONLY], [DeliveryModel#PERIODIC_FULL], or any model with
+    /// conflation), or full refresh (`0`) on an [DeliveryModel#INCREMENTAL_ONLY] venue.
+    public enum UpdateTypeMismatch {
+        /// Reject with `MarketDataRequestReject (35=Y)`, `MDReqRejReason=6` (unsupported
+        /// `MDUpdateType`). What request-based FIX venues do; the default.
+        REJECT,
+        /// Accept, and serve the subscriber in the mode the venue offers: the delivery model
+        /// overrides the request. The behaviour before T-0216.
+        VENUE_MODEL_WINS
+    }
+
+    /// T-0216 — whether the `MDEntryType (269)` list of a `MarketDataRequest` decides what the
+    /// subscriber receives.
+    public enum EntryTypePolicy {
+        /// The request decides. Book messages go to a subscriber that listed Bid (`0`) or
+        /// Offer (`1`); trades go only to one that listed Trade (`2`). A request listing a
+        /// type the venue does not publish is rejected with `MDReqRejReason=8`. The default.
+        HONOUR_REQUEST,
+        /// The list is not read: every subscriber receives the book and every trade print.
+        /// The behaviour before T-0216.
+        IGNORE_REQUEST
+    }
+
+    /// T-0216 — what happens to a subscriber when a frame addressed to it had to be dropped
+    /// (its writer queue was full, or its connection pushed back).
+    public enum SlowConsumerPolicy {
+        /// Send one fresh `35=W` as soon as it can be queued, then carry on. A subscriber that
+        /// keeps up never receives a snapshot it did not ask for. The default.
+        RESYNC_AFTER_DROP,
+        /// Disconnect the session. The client logs on again and re-subscribes. What exchange
+        /// TCP feeds do with a consumer that cannot keep up.
+        DISCONNECT,
+        /// Do nothing: the stream continues with a hole in `RptSeq`, and the client recovers by
+        /// the venue's [RecoveryMode] (re-subscribe or replay).
+        CLIENT_RECOVERS
+    }
+
+    /// Whether the delivery model publishes book updates as incrementals (`35=X`). False for
+    /// the snapshot-only models and whenever conflation is on (conflation publishes the latest
+    /// book as a snapshot at a fixed interval).
+    ///
+    /// @return `true` if an incremental subscription can be served as asked
+    public boolean offersIncremental() {
+        return conflationIntervalNanos <= 0
+                && deliveryModel != DeliveryModel.SNAPSHOT_ONLY
+                && deliveryModel != DeliveryModel.PERIODIC_FULL;
+    }
+
+    /// Whether the delivery model publishes a snapshot (`35=W`) for each book change.
+    ///
+    /// @return `true` if a full-refresh subscription can be served as asked
+    public boolean offersFullRefresh() {
+        return deliveryModel != DeliveryModel.INCREMENTAL_ONLY;
+    }
+
+    /// Whether a request for the given update type can be served as asked.
+    ///
+    /// @param incremental `true` for `MDUpdateType=1`, `false` for full refresh
+    /// @return `true` if the delivery model offers that mode
+    public boolean offers(final boolean incremental) {
+        return incremental ? offersIncremental() : offersFullRefresh();
+    }
+
+    /// The mode a subscriber is actually served in. Equal to the request when the venue offers
+    /// it, otherwise the venue's own mode (reached only under
+    /// [UpdateTypeMismatch#VENUE_MODEL_WINS]: a rejected request never subscribes).
+    ///
+    /// @param requestedIncremental the requested update type
+    /// @return `true` if the subscriber is served incrementals
+    public boolean effectiveIncremental(final boolean requestedIncremental) {
+        return offers(requestedIncremental) ? requestedIncremental : offersIncremental();
+    }
 
     /// The FIX message that carries a `RecoveryMode.REPLAY` range request
     /// (`ApplBegSeqNo (1182)` / `ApplEndSeqNo (1183)`). Configurable per venue;
@@ -78,10 +195,6 @@ public record MarketDataProfile(
         }
     }
 
-    /// Default per-instrument REPLAY ring size (number of `RptSeq` slots) used
-    /// when [#replayRingSlots] is non-positive. Retains the most recent 1024
-    /// incrementals per instrument.
-    public static final int DEFAULT_REPLAY_RING_SLOTS = 1024;
 
     /// Delivery model — how a subscriber's book view is maintained.
     public enum DeliveryModel {
@@ -134,14 +247,44 @@ public record MarketDataProfile(
     public static MarketDataProfile defaults() {
         return new MarketDataProfile(
                 DeliveryModel.EVENTUALLY_CONSISTENT,
-                /*refreshIntervalNanos=*/ 500L * 1_000_000L,
-                /*conflationIntervalNanos=*/ 0L,
-                /*latencyNanos=*/ 0L,
-                /*bookDepth=*/ 0,
+                /*refreshIntervalNanosArg=*/ 500L * 1_000_000L,
+                /*conflationIntervalNanosArg=*/ 0L,
+                /*latencyNanosArg=*/ 0L,
+                /*bookDepthArg=*/ 0,
                 SubscribeConsistency.CONSISTENT_CAPTURE,
                 RecoveryMode.RESUBSCRIBE,
-                /*replayRingSlots=*/ 0,
+                /*replayRingSlotsArg=*/ 0,
                 ReplayRequestCarrier.AUTO);
+    }
+
+    /// This profile with a different mismatch policy.
+    ///
+    /// @param policy the new policy
+    /// @return the changed copy
+    public MarketDataProfile withUpdateTypeMismatch(final UpdateTypeMismatch policy) {
+        return new MarketDataProfile(deliveryModel, refreshIntervalNanos, conflationIntervalNanos,
+                latencyNanos, bookDepth, subscribeConsistency, recoveryMode, replayRingSlots,
+                replayRequestCarrier, policy, entryTypePolicy, slowConsumerPolicy);
+    }
+
+    /// This profile with a different entry-type policy.
+    ///
+    /// @param policy the new policy
+    /// @return the changed copy
+    public MarketDataProfile withEntryTypePolicy(final EntryTypePolicy policy) {
+        return new MarketDataProfile(deliveryModel, refreshIntervalNanos, conflationIntervalNanos,
+                latencyNanos, bookDepth, subscribeConsistency, recoveryMode, replayRingSlots,
+                replayRequestCarrier, updateTypeMismatch, policy, slowConsumerPolicy);
+    }
+
+    /// This profile with a different slow-consumer policy.
+    ///
+    /// @param policy the new policy
+    /// @return the changed copy
+    public MarketDataProfile withSlowConsumerPolicy(final SlowConsumerPolicy policy) {
+        return new MarketDataProfile(deliveryModel, refreshIntervalNanos, conflationIntervalNanos,
+                latencyNanos, bookDepth, subscribeConsistency, recoveryMode, replayRingSlots,
+                replayRequestCarrier, updateTypeMismatch, entryTypePolicy, policy);
     }
 
     /// Returns the effective REPLAY ring slot count — the configured

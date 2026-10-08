@@ -193,6 +193,12 @@ public class MdFixConfiguration {
     /// @param recoveryMode   gap-recovery semantics (default RESUBSCRIBE)
     /// @param replayRingSlots per-instrument REPLAY ring size in RptSeq slots (default 0 = 1024; T-0169)
     /// @param replayRequestCarrier REPLAY request carrier (default AUTO = by FIX version; T-0169)
+    /// @param updateTypeMismatch what happens to a request for an update type the delivery model
+    ///                       does not offer (default REJECT; T-0216)
+    /// @param entryTypePolicy whether the requested entry types decide what a subscriber
+    ///                       receives (default HONOUR_REQUEST; T-0216)
+    /// @param slowConsumerPolicy what happens to a subscriber after a dropped frame
+    ///                       (default RESYNC_AFTER_DROP; T-0216)
     /// @return the bridge
     @Bean
     public MdFixAcceptorBridge mdFixAcceptorBridge(
@@ -217,7 +223,13 @@ public class MdFixConfiguration {
             @Value("${market.market-data.profile.replay-ring-slots:0}")
             final int replayRingSlots,
             @Value("${market.market-data.profile.replay-request-carrier:AUTO}")
-            final MarketDataProfile.ReplayRequestCarrier replayRequestCarrier) {
+            final MarketDataProfile.ReplayRequestCarrier replayRequestCarrier,
+            @Value("${market.market-data.profile.update-type-mismatch:REJECT}")
+            final MarketDataProfile.UpdateTypeMismatch updateTypeMismatch,
+            @Value("${market.market-data.profile.entry-types:HONOUR_REQUEST}")
+            final MarketDataProfile.EntryTypePolicy entryTypePolicy,
+            @Value("${market.market-data.profile.slow-consumer:RESYNC_AFTER_DROP}")
+            final MarketDataProfile.SlowConsumerPolicy slowConsumerPolicy) {
         // T-0167/T-0169: assemble the per-venue MarketDataProfile from configuration
         // (built imperatively from @Value scalars, avoiding the nested-record
         // binding fragility). Defaults reproduce pre-T-0167 behaviour.
@@ -230,7 +242,10 @@ public class MdFixConfiguration {
                 subscribeConsistency,
                 recoveryMode,
                 replayRingSlots,
-                replayRequestCarrier);
+                replayRequestCarrier,
+                updateTypeMismatch,
+                entryTypePolicy,
+                slowConsumerPolicy);
         // Size the seq-lock-consistent initial-snapshot reader from the profile
         // book-depth, falling back to market-data.depth (mirrors the SBE provider).
         final int depth = profile.bookDepth() > 0 ? profile.bookDepth()

@@ -3,6 +3,7 @@ package com.soliscode.market.app.config;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.IntSupplier;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -260,12 +261,18 @@ public class MdArtioLibraryConfiguration {
     ///
     /// @param library    library to poll
     /// @param properties config for the idle-park duration
+    /// @param bridge     the market-data bridge, whose slow-consumer disconnects (T-0216) are
+    ///                   carried out on this thread, the one that owns the sessions
     /// @return the running poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public LibraryPoller mdArtioLibraryPoller(
             @Qualifier("mdArtioFixLibrary") final FixLibrary library,
-            final ArtioProperties properties) {
-        return new LibraryPoller(library, properties.marketData().libraryPollIdleMs());
+            final ArtioProperties properties,
+            final ObjectProvider<MdFixAcceptorBridge> bridge) {
+        return new LibraryPoller(library, properties.marketData().libraryPollIdleMs(), () -> {
+            final MdFixAcceptorBridge b = bridge.getIfAvailable();
+            return b != null ? b.drainSlowConsumerDisconnects() : 0;
+        });
     }
 
     /// Background-thread driver for `library.poll(int)`. Polls until the
@@ -278,11 +285,17 @@ public class MdArtioLibraryConfiguration {
         private final FixLibrary library;
         private final long idleParkNanos;
         private final AtomicBoolean running = new AtomicBoolean(false);
+        private final IntSupplier afterPoll;
         private volatile @Nullable Thread thread;
 
         LibraryPoller(final FixLibrary libraryArg, final int idleMs) {
+            this(libraryArg, idleMs, () -> 0);
+        }
+
+        LibraryPoller(final FixLibrary libraryArg, final int idleMs, final IntSupplier afterPollArg) {
             this.library = libraryArg;
             this.idleParkNanos = idleMs * 1_000_000L;
+            this.afterPoll = afterPollArg;
         }
 
         /// Starts the poll thread. Called by Spring on bean init.
@@ -315,6 +328,7 @@ public class MdArtioLibraryConfiguration {
         private void pollLoop() {
             while (running.get() && !library.isClosed()) {
                 int work = SessionOutboundWriter.poll(library, POLL_FRAGMENT_LIMIT);
+                work += afterPoll.getAsInt();
                 if (work == 0 && idleParkNanos > 0L) {
                     LockSupport.parkNanos(idleParkNanos);
                 }

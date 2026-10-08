@@ -126,7 +126,7 @@ final class MdFixAcceptorBridgeTest {
     @Test
     void deliverIncrementalRefreshDispatchesViaPluginToActiveSubscribers() {
         depthCacheStore.register(42, makeEntry(42, "INST-42"));
-        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID);
+        bridge.onSubscribeArtio(artioSession, 42, MD_REQ_ID, /*incremental=*/ true);
         bridge.drainPendingInitialSnapshots();
         drainWriters();
         capture.clear();

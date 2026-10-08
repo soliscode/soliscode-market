@@ -297,6 +297,8 @@ User confirmed routing through plugin SPI on 2026-05-20.
 
 ### 5.1 Decision
 
+> **Superseded by T-0216 (2026-10-07).** The table below assumes one overwritable slot per subscriber, where a snapshot replaces the queued delta. The implementation is a queue per writer thread, in which the "upgrade" snapshot was appended behind the queued frames and bounded nothing. The dispatcher no longer upgrades a delta because frames are queued. A snapshot is sent in place of the stream only after a frame was actually dropped, under the venue's slow-consumer policy (`api-contracts.md`, "Market Data Delivery Contract"). The rest of this section is kept as the record of the original design.
+
 The coalesce slot per `(session, instrumentId, plugin)` (per `design.md §5.2.1` plugin-local extension state) carries a `FrameSlot` record:
 
 ```

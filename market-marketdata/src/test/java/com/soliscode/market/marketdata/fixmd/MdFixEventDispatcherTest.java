@@ -221,7 +221,7 @@ final class MdFixEventDispatcherTest {
         final SubscriberSnapshot sub = new SubscriberSnapshot(
                 session, 0, new SessionStateHolder(initialState), null,
                 mdReqId.getBytes(StandardCharsets.US_ASCII),
-                subscriptions.nextEpoch());
+                subscriptions.nextEpoch(), /*incrementalArg=*/ true);
         subscriptions.subscribe(instrumentId, sub);
         capture.bind(session);
         return sub;

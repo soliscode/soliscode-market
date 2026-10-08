@@ -7,6 +7,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.marketdata.fixmd.MdRequestedEntryTypes;
+
 import io.aeron.logbuffer.ControlledFragmentHandler.Action;
 import uk.co.real_logic.artio.ValidationError;
 import uk.co.real_logic.artio.dictionary.LongDictionary;
@@ -164,7 +166,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
                 receiver.onSubscribe(session,
                         acceptor.symbolBuffer(), acceptor.symbolLength(),
                         acceptor.mdReqIdBuffer(), acceptor.mdReqIdLength(),
-                        acceptor.isIncremental(), acceptor.noRelatedSym());
+                        acceptor.isIncremental(), acceptor.noRelatedSym(), acceptor.entryTypes());
             }
         } else if (subType == (byte) '2') {
             receiver.onUnsubscribe(session,
@@ -217,6 +219,8 @@ public final class MdArtioSessionHandler implements SessionHandler {
         private static final int TAG_MD_REQ_ID = 262;
         private static final int TAG_SUBSCRIPTION_REQUEST_TYPE = 263;
         private static final int TAG_MD_UPDATE_TYPE = 265;
+        /// `MDEntryType (269)`: in a `35=V` it occurs only inside `NoMDEntryTypes (267)`.
+        private static final int TAG_MD_ENTRY_TYPE = 269;
         // T-0169 REPLAY range fields (FIX 5.0 application-sequencing tags
         // back-ported into the 4.4 dictionary).
         private static final int TAG_APPL_BEG_SEQ_NO = 1182;
@@ -244,6 +248,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
         private int refApplIdLength;
         private byte subscriptionRequestType;
         private boolean incremental;
+        private int entryTypes;
         private int noRelatedSym;
         private long applBegSeqNo;
         private long applEndSeqNo;
@@ -260,6 +265,7 @@ public final class MdArtioSessionHandler implements SessionHandler {
             refApplIdLength = 0;
             subscriptionRequestType = 0;
             incremental = false;
+            entryTypes = 0;
             noRelatedSym = 0;
             applBegSeqNo = 0L;
             applEndSeqNo = 0L;
@@ -277,6 +283,9 @@ public final class MdArtioSessionHandler implements SessionHandler {
         int refApplIdLength() { return refApplIdLength; }
         byte subscriptionRequestType() { return subscriptionRequestType; }
         boolean isIncremental() { return incremental; }
+
+        /// The request's `MDEntryType (269)` list as a `MdRequestedEntryTypes` bit set (T-0216).
+        int entryTypes() { return entryTypes; }
         int noRelatedSym() { return noRelatedSym; }
         long applBegSeqNo() { return applBegSeqNo; }
         long applEndSeqNo() { return applEndSeqNo; }
@@ -320,6 +329,12 @@ public final class MdArtioSessionHandler implements SessionHandler {
                     if (length > 0 && buffer.getByte(offset) == (byte) '1') {
                         incremental = true;
                     }
+                }
+                case TAG_MD_ENTRY_TYPE -> {
+                    // A multi-character value is not one of the venue's entry types.
+                    entryTypes |= length == 1
+                            ? MdRequestedEntryTypes.bitFor(buffer.getByte(offset))
+                            : MdRequestedEntryTypes.UNSUPPORTED;
                 }
                 case TAG_NO_RELATED_SYM -> {
                     if (length > 0) {

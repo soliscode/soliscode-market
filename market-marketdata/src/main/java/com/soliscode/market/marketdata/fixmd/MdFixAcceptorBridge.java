@@ -66,6 +66,8 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// T-0140: default convergence-refresh cadence (500 ms) when the configured
     /// interval is unset / non-positive.
     private static final long DEFAULT_CONVERGENCE_INTERVAL_NANOS = 500L * 1_000_000L;
+    /// T-0216: how often subscribers with a dropped frame are looked for outside event fan-out.
+    private static final long DROP_SERVICE_INTERVAL_NANOS = 20L * 1_000_000L;
 
     private final Logger log = LoggerFactory.getLogger(MdFixAcceptorBridge.class);
 
@@ -135,7 +137,6 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
 
     // Flyweights — matching-dispatch thread only.
     private final IncrementalRefreshFlyweight incFlyweight = new IncrementalRefreshFlyweight();
-    private final SnapshotFlyweight snapFlyweight = new SnapshotFlyweight();
     private final SecurityStatusFlyweight secStatusFlyweight = new SecurityStatusFlyweight();
     /// T-0215: a second flyweight for the status sent after an initial snapshot, so it never
     /// aliases the one a concurrent-in-the-loop fan-out is encoding from.
@@ -143,6 +144,15 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// T-0215: each instrument's latest trading state, as last seen by `onSecurityState`.
     /// MD dispatch thread only.
     private final Int2ObjectHashMap<LastState> lastStateByInstrument = new Int2ObjectHashMap<>();
+    private final SnapshotFlyweight snapFlyweight = new SnapshotFlyweight(lastStateByInstrument);
+    /// T-0216: a third flyweight, for the current status re-sent to a subscriber that lost a
+    /// status message.
+    private final SecurityStatusFlyweight resyncStatusFlyweight = new SecurityStatusFlyweight();
+    /// T-0216: sessions to disconnect as slow consumers. Filled on the MD dispatch thread,
+    /// drained by [#drainSlowConsumerDisconnects] on the thread that owns the sessions.
+    private final ConcurrentLinkedQueue<Session> slowConsumerDisconnects = new ConcurrentLinkedQueue<>();
+    /// `System.nanoTime()` of the last dropped-frame service pass; MD dispatch thread only.
+    private long lastDropServiceNanos;
     private final TradeFlyweight tradeFlyweight = new TradeFlyweight();
     private final SystemEventFlyweight systemEventFlyweight = new SystemEventFlyweight();
 
@@ -194,7 +204,20 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         dispatcherArg.setSnapshotEventSource(this.snapshotEventSource());
         // T-0215: a new subscriber is told an instrument's trading status after its first
         // snapshot when the instrument is not in normal continuous trading.
-        dispatcherArg.setInitialStatusSource(this::statusAfterInitialSnapshot);
+        dispatcherArg.setInitialStatusSource(new MdFixEventDispatcher.InitialStatusSource() {
+            @Override
+            public @Nullable SecurityStatusEvent statusAfterInitialSnapshot(final int instrumentId) {
+                return MdFixAcceptorBridge.this.statusAfterInitialSnapshot(instrumentId);
+            }
+
+            @Override
+            public @Nullable SecurityStatusEvent currentStatus(final int instrumentId) {
+                return MdFixAcceptorBridge.this.currentStatus(instrumentId);
+            }
+        });
+        // T-0216: under the DISCONNECT slow-consumer policy the dispatcher names the session;
+        // the disconnect itself happens on the thread that owns it.
+        dispatcherArg.setSlowConsumerDisconnector(sub -> slowConsumerDisconnects.offer(sub.session()));
         // T-0140: seq-lock-consistent source for the convergence pass — reads the
         // committed (non-torn) book via the same provider the initial-snapshot
         // drain uses, falling back to the direct entry on seq-lock cap-exhaustion.
@@ -222,6 +245,7 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     public void configureProfile(final MarketDataProfile newProfile) {
         this.profile = Objects.requireNonNull(newProfile, "profile");
         dispatcher.setDeliveryModel(newProfile.deliveryModel(), newProfile.conflationIntervalNanos() > 0);
+        dispatcher.setSlowConsumerPolicy(newProfile.slowConsumerPolicy());
         // T-0168: latency injection is live — the dispatcher stamps each offered
         // frame's not-before deadline and the writer holds the SPSC head until
         // it is due. 0 (the default) means no added latency.
@@ -255,10 +279,10 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         configureProfile(new MarketDataProfile(
                 enabled ? MarketDataProfile.DeliveryModel.EVENTUALLY_CONSISTENT
                         : MarketDataProfile.DeliveryModel.AUTHORITATIVE_ON_SUBSCRIBE,
-                cadence, /*conflationIntervalNanos=*/ 0L, /*latencyNanos=*/ 0L, /*bookDepth=*/ 0,
+                cadence, /*conflationIntervalNanosArg=*/ 0L, /*latencyNanosArg=*/ 0L, /*bookDepthArg=*/ 0,
                 MarketDataProfile.SubscribeConsistency.CONSISTENT_CAPTURE,
                 MarketDataProfile.RecoveryMode.RESUBSCRIBE,
-                /*replayRingSlots=*/ 0,
+                /*replayRingSlotsArg=*/ 0,
                 MarketDataProfile.ReplayRequestCarrier.AUTO));
     }
 
@@ -277,6 +301,13 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     /// @return the number of snapshots offered this pass
     public int convergeSnapshots() {
         final MarketDataProfile p = profile;
+        // T-0216: act on subscribers with a dropped frame whatever the delivery model, so one
+        // whose instrument has gone quiet is still resynchronised (or disconnected).
+        final long dropNow = System.nanoTime();
+        if (dropNow - lastDropServiceNanos >= DROP_SERVICE_INTERVAL_NANOS) {
+            lastDropServiceNanos = dropNow;
+            dispatcher.serviceDroppedFrames();
+        }
         if (!usesPeriodicRefresh(p)) {
             return 0;
         }
@@ -345,12 +376,48 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
             final int instrumentId,
             final byte[] mdReqIdAscii,
             final boolean incremental) {
+        // No entry-type list: the book and every trade print, in the mode asked for when the
+        // delivery model offers it, otherwise in the venue's own mode.
+        return subscribeArtio(artioSession, instrumentId, mdReqIdAscii,
+                profile.effectiveIncremental(incremental), SubscriberSnapshot.CONTENT_LEGACY);
+    }
+
+    /// Artio-side subscribe for a request with an `MDEntryType (269)` list (T-0216). The caller
+    /// has already checked the request against the profile ([MarketDataProfile#offers],
+    /// [MdRequestedEntryTypes#acceptable]) and rejected what the venue's policies refuse. What
+    /// arrives here is served: in the requested mode when the delivery model offers it,
+    /// otherwise in the venue's own mode, and with the content the entry types select.
+    ///
+    /// @param artioSession the Artio session that issued the `35=V`
+    /// @param instrumentId the instrument being subscribed
+    /// @param mdReqIdAscii the `MDReqID (262)` value (ASCII bytes)
+    /// @param incremental  the requested `MDUpdateType`: true for `1`
+    /// @param entryTypes   the requested entry types, a [MdRequestedEntryTypes] bit set
+    /// @return `true` on success, `false` when no `formatId` is bound to the session
+    public boolean onSubscribeArtio(
+            final uk.co.real_logic.artio.session.Session artioSession,
+            final int instrumentId,
+            final byte[] mdReqIdAscii,
+            final boolean incremental,
+            final int entryTypes) {
+        final MarketDataProfile p = profile;
+        final boolean served = p.effectiveIncremental(incremental);
+        return subscribeArtio(artioSession, instrumentId, mdReqIdAscii, served,
+                MdRequestedEntryTypes.contentFor(p.entryTypePolicy(), served, entryTypes));
+    }
+
+    private boolean subscribeArtio(
+            final uk.co.real_logic.artio.session.Session artioSession,
+            final int instrumentId,
+            final byte[] mdReqIdAscii,
+            final boolean incremental,
+            final int content) {
         Objects.requireNonNull(artioSession, "artioSession");
         Objects.requireNonNull(mdReqIdAscii, "mdReqIdAscii");
         final Session session = artioToF038(artioSession);
         artioByF038.put(session, artioSession);
         final Optional<SubscriberSnapshot> snapOpt = subscriber.subscribe(
-                session, instrumentId, mdReqIdAscii, /*pluginLocalState=*/ null, incremental);
+                session, instrumentId, mdReqIdAscii, /*pluginLocalState=*/ null, incremental, content);
         if (snapOpt.isEmpty()) {
             return false;
         }
@@ -511,13 +578,51 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
 
     /// T-0215 — keeps the instrument's latest trading state for subscribers that join later.
     private void rememberState(final int instrumentId, final TradingState state, final int reasonCode) {
+        final LastState last = stateOf(instrumentId);
+        last.state = state;
+        last.reasonCode = reasonCode;
+    }
+
+    private LastState stateOf(final int instrumentId) {
         LastState last = lastStateByInstrument.get(instrumentId);
         if (last == null) {
             last = new LastState();
             lastStateByInstrument.put(instrumentId, last);
         }
-        last.state = state;
-        last.reasonCode = reasonCode;
+        return last;
+    }
+
+    /// T-0216 — the instrument's status whatever it is (an instrument with no recorded state
+    /// change is in continuous trading), for a subscriber that lost a status message. MD
+    /// dispatch thread only; the returned event is a reused flyweight.
+    private @Nullable SecurityStatusEvent currentStatus(final int instrumentId) {
+        final DepthCacheEntry entry = depthCacheStore.get(instrumentId);
+        if (entry == null) {
+            return null;
+        }
+        final LastState last = lastStateByInstrument.get(instrumentId);
+        resyncStatusFlyweight.wrap(instrumentId, entry.symbol(), entry.lastSequenceNumber(),
+                last != null ? last.state : TradingState.CONTINUOUS, last != null ? last.reasonCode : 0, 0L);
+        return resyncStatusFlyweight;
+    }
+
+    /// T-0216 — disconnects the sessions the dispatcher named as slow consumers
+    /// ([MarketDataProfile.SlowConsumerPolicy#DISCONNECT]). Call on the thread that owns the
+    /// Artio sessions (the market-data library's poll thread).
+    ///
+    /// @return the number of sessions disconnected
+    public int drainSlowConsumerDisconnects() {
+        int n = 0;
+        Session session;
+        while ((session = slowConsumerDisconnects.poll()) != null) {
+            final uk.co.real_logic.artio.session.Session artio = artioByF038.get(session);
+            if (artio != null && artio.isConnected()) {
+                log.warn("Disconnecting slow market-data consumer: session={}", artio.id());
+                artio.requestDisconnect();
+                n++;
+            }
+        }
+        return n;
     }
 
     /// T-0215 — the status a new subscriber is sent after its first snapshot: the instrument's
@@ -563,6 +668,11 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
         if (entry == null) {
             return;
         }
+        // T-0216: kept for the trade entry of later snapshots.
+        final LastState last = stateOf(instrumentId);
+        last.tradeId = tradeId;
+        last.tradePrice = price;
+        last.tradeQuantity = quantity;
         tradeFlyweight.wrap(instrumentId, entry.symbol(), tradeId, price, quantity,
                 executionTimeNanos);
         dispatcher.dispatchTradePrint(instrumentId, tradeFlyweight);
@@ -826,11 +936,16 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     }
 
     private static final class SnapshotFlyweight implements SnapshotEvent {
+        private final Int2ObjectHashMap<LastState> lastStates;
         private int instrumentId;
         private @Nullable DepthCacheEntry entry;
         private @Nullable BookChanged externalDepth;
         private long rptSeqOverride;
         private final BookChangedView cachedDepth = new BookChangedView();
+
+        SnapshotFlyweight(final Int2ObjectHashMap<LastState> lastStatesArg) {
+            this.lastStates = lastStatesArg;
+        }
 
         /// Wrap form used on the initial-snapshot synthesis path — no
         /// incoming `BookChanged` event, so the depth view is synthesised
@@ -868,6 +983,18 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
             return OptionalInt.empty();
         }
         @Override public @Nullable Object pluginLocalState() { return null; }
+        @Override public long lastTradeId() {
+            final LastState last = lastStates.get(instrumentId);
+            return last != null ? last.tradeId : 0L;
+        }
+        @Override public long lastTradePrice() {
+            final LastState last = lastStates.get(instrumentId);
+            return last != null ? last.tradePrice : 0L;
+        }
+        @Override public long lastTradeQuantity() {
+            final LastState last = lastStates.get(instrumentId);
+            return last != null ? last.tradeQuantity : 0L;
+        }
 
         private DepthCacheEntry wrapped() {
             return Objects.requireNonNull(entry, "flyweight accessed before wrap");
@@ -976,6 +1103,9 @@ public final class MdFixAcceptorBridge implements MatchingEventListener {
     private static final class LastState {
         private TradingState state = TradingState.CONTINUOUS;
         private int reasonCode;
+        private long tradeId;
+        private long tradePrice;
+        private long tradeQuantity;
     }
 
     /// T-0035 flyweight backing `SecurityStatusEvent` reads on the

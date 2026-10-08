@@ -19,6 +19,8 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.marketdata.fixmd.MdRequestedEntryTypes;
+
 import io.aeron.archive.Archive;
 import io.aeron.archive.ArchiveThreadingMode;
 import io.aeron.archive.ArchivingMediaDriver;
@@ -197,6 +199,8 @@ final class MdArtioSessionHandlerSmokeTest {
             }
 
             assertThat(receiver.subscribeCount).as("subscribe count unchanged by replay").isEqualTo(1);
+            assertThat(receiver.lastEntryTypes).as("T-0216: the MDEntryType list reaches the receiver")
+                    .isEqualTo(MdRequestedEntryTypes.BID | MdRequestedEntryTypes.TRADE);
             assertThat(receiver.replayCount).as("replay dispatch count").isEqualTo(1);
             assertThat(receiver.lastSymbol).isEqualTo("AAPL");
             assertThat(receiver.lastMdReqId).isEqualTo("MDR-002");
@@ -285,8 +289,9 @@ final class MdArtioSessionHandlerSmokeTest {
                 + "263=" + subType + SOH
                 + "264=10" + SOH
                 + "265=" + mdUpdateType + SOH
-                + "267=1" + SOH    // NoMDEntryTypes
+                + "267=2" + SOH    // NoMDEntryTypes
                 + "269=0" + SOH    // MDEntryType=Bid
+                + "269=2" + SOH    // MDEntryType=Trade
                 + "146=1" + SOH    // NoRelatedSym
                 + "55=" + symbol + SOH;
         return wrapWithHeaderAndChecksum(body);
@@ -344,6 +349,18 @@ final class MdArtioSessionHandlerSmokeTest {
         volatile int lastNoRelatedSym;
         volatile long lastFromSeq;
         volatile long lastToSeq;
+        volatile int lastEntryTypes;
+
+        @Override
+        public boolean onSubscribe(final Session session,
+                                    final byte[] symbolAscii, final int symbolLength,
+                                    final byte[] mdReqIdAscii, final int mdReqIdLength,
+                                    final boolean incremental, final int noRelatedSym,
+                                    final int entryTypes) {
+            lastEntryTypes = entryTypes;
+            return onSubscribe(session, symbolAscii, symbolLength, mdReqIdAscii, mdReqIdLength,
+                    incremental, noRelatedSym);
+        }
 
         @Override
         public boolean onSubscribe(final Session session,
