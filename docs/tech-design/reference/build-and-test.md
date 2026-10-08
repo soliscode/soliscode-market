@@ -101,6 +101,38 @@ surefire execution (`kafka-feed-system-tests`, one fork) with Kafka present.
 A single-class run of a Kafka feed test must select that execution:
 `mvn -pl market-system-tests test-compile surefire:test@kafka-feed-system-tests -Dskip.system.tests=false -Dtest=...`.
 
+### The machine must stay awake during a system-test run (T-0224)
+
+A system-test run is invalid if the machine is suspended while it runs (idle sleep, closing a
+laptop lid, pausing a VM). Each venue context talks to an Aeron media driver and declares it
+dead when the driver's keepalive is older than the client's driver timeout, 10 s by default. A
+suspension is a pause of that length for every process at once, so on wake:
+
+1. every Aeron client in every fork logs `DriverTimeoutException: … keepalive: age=<n>ms >
+   timeout=10000ms`, terminates, and unmaps its counters file;
+2. Artio's framer thread, still running, reads one of those counters and the JVM dies with
+   `SIGSEGV` (`SEGV_MAPERR`) in `FixSenderEndPoints.poll` or `Framer.doWork`;
+3. surefire reports `The forked VM terminated without properly saying goodbye`, several forks
+   crash within milliseconds of each other, and the tests that had not run yet never run.
+
+This is what the `hs_err_pid*.log` files that used to accumulate in `market-system-tests/`
+recorded: of the 16 found on 2026-10-08, 15 faulted in Artio or Aeron code at an address on a
+128-byte boundary, the size of one Aeron counter slot (the other was a Chronicle Queue tailer,
+a different fault).
+
+Two safeguards are built into the harness (`MachineSuspendGuard`, a JUnit Platform
+`LauncherSessionListener` that runs once in each fork):
+
+- On macOS each fork starts `caffeinate -i -w <its pid>`, which prevents **idle** sleep for as
+  long as the fork lives. It cannot prevent a forced sleep: closing the lid on battery power
+  still suspends the machine.
+- On every platform a watchdog compares the wall clock with the monotonic clock. A suspension
+  of 5 s or more is logged at ERROR as `MACHINE SUSPENDED for about <n> ms …`. If that line is
+  in the log, discard the run and run it again: failures after it come from the suspension.
+
+On Linux, or for runs outside the system-test module (perf tests, a locally running venue),
+keep the machine awake yourself (`systemd-inhibit`, `caffeinate -i <command>`).
+
 ## 2. Module Graph
 
 > Regenerated from the root `pom.xml` `<modules>` list and each module's real

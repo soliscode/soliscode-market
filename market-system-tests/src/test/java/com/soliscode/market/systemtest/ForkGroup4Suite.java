@@ -18,6 +18,7 @@ import org.junit.platform.suite.api.Suite;
 @Suite
 @SelectClasses({
         ForkGroupMembershipTest.class,
+        MachineSuspendGuardTest.class,
         AeronArchiveLateJoinerSystemTest.class,
         AuctionTifsStagedSystemTest.class,
         FatFingerSystemTest.class,
