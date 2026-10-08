@@ -1,19 +1,25 @@
 package com.soliscode.market.session;
 
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.jspecify.annotations.Nullable;
 
 /// Rule N-2F: per-firm aggregate open exposure tracker.
 ///
-/// Holds a running sum of notional across all sessions in the firm. Cross-session writes
-/// require synchronization: `synchronized (record)` on the per-firm record.
+/// Holds, for each firm, the sum of the notional of its open orders across all of the firm's
+/// sessions, and, for each order, the notional counted for it. Because the tracker knows what
+/// it counted for an order, a cancel/replace changes the firm's sum by the **difference**, and
+/// an order's end removes exactly what is counted for it, whatever happened to the order in
+/// between (T-0221; the sum used to gain the replacement's full notional on every replace and
+/// lose only the original notional at the end).
 ///
-/// Thread safety: cross-session access via per-record synchronization.
+/// Thread safety: safe across sessions. A firm's sum and its orders' entries change together
+/// under the lock of the firm's record.
 public final class FirmOpenOrderTracker {
 
-    private final Map<Integer, FirmExposureRecord> byFirmId = new HashMap<>();
+    private final Map<Integer, FirmExposureRecord> byFirmId = new ConcurrentHashMap<>();
+    private final Map<Long, OrderEntry> byOrderId = new ConcurrentHashMap<>();
     private final Map<Integer, Long> firmExposureLimits;
 
     /// Creates a tracker with the given per-firm exposure limits.
@@ -23,70 +29,118 @@ public final class FirmOpenOrderTracker {
         this.firmExposureLimits = firmExposureLimitsArg != null ? firmExposureLimitsArg : Map.of();
     }
 
-    /// Attempts to add notional exposure for the firm. Returns `false` if the firm exposure
-    /// limit would be breached.
+    /// Counts a new order against its firm. Returns `false`, changing nothing, if the firm's
+    /// limit would be breached. An order that is already counted is re-counted at the new
+    /// notional, as [#tryReplaceOrder] does.
     ///
-    /// @param firmId the firm identifier
-    /// @param notional the notional value to add
-    /// @return `true` if within limits and added; `false` if breached
-    public boolean tryAddOrder(final int firmId, final long notional) {
+    /// @param firmId the firm identifier; `0` (no firm) is not tracked and always passes
+    /// @param orderId the order
+    /// @param notional the order's notional (price * quantity)
+    /// @return `true` if within the limit and counted; `false` if breached
+    public boolean tryAddOrder(final int firmId, final long orderId, final long notional) {
+        return tryReplaceOrder(firmId, orderId, notional);
+    }
+
+    /// Re-counts an order at a new notional: the firm's sum changes by the difference from
+    /// what is counted for the order now (nothing, if the order is not counted yet). Returns
+    /// `false`, changing nothing, if the firm's limit would be breached. A change that lowers
+    /// the sum is never refused.
+    ///
+    /// @param firmId the firm identifier; `0` (no firm) is not tracked and always passes
+    /// @param orderId the order
+    /// @param newNotional the order's notional after the change
+    /// @return `true` if within the limit and counted; `false` if breached
+    public boolean tryReplaceOrder(final int firmId, final long orderId, final long newNotional) {
         if (firmId == 0) {
             return true;
         }
         FirmExposureRecord record = getOrCreate(firmId);
         long limit = firmExposureLimits.getOrDefault(firmId, -1L);
         synchronized (record) {
-            if (limit > 0 && record.runningSum + notional > limit) {
-                return false;
-            }
-            record.runningSum += notional;
-        }
-        return true;
-    }
-
-    /// Removes notional exposure for the firm (on fill, cancel, or expire).
-    ///
-    /// @param firmId the firm identifier
-    /// @param notional the notional value to release
-    public void removeOrder(final int firmId, final long notional) {
-        if (firmId == 0) {
-            return;
-        }
-        FirmExposureRecord record = byFirmId.get(firmId);
-        if (record != null) {
-            synchronized (record) {
-                record.runningSum = Math.max(0, record.runningSum - notional);
-            }
-        }
-    }
-
-    /// Attempts a replace: checks the delta exposure.
-    ///
-    /// @param firmId the firm identifier
-    /// @param oldNotional the notional value of the original order
-    /// @param newNotional the notional value of the replacement order
-    /// @return `true` if within limits after the delta; `false` if breached
-    public boolean tryReplaceOrder(final int firmId, final long oldNotional, final long newNotional) {
-        if (firmId == 0) {
-            return true;
-        }
-        FirmExposureRecord record = getOrCreate(firmId);
-        long limit = firmExposureLimits.getOrDefault(firmId, -1L);
-        long delta = newNotional - oldNotional;
-        synchronized (record) {
-            if (limit > 0 && record.runningSum + delta > limit) {
+            OrderEntry current = byOrderId.get(orderId);
+            long delta = newNotional - (current != null ? current.notional : 0L);
+            if (limit > 0 && delta > 0 && record.runningSum + delta > limit) {
                 return false;
             }
             record.runningSum += delta;
+            byOrderId.put(orderId, new OrderEntry(firmId, newNotional));
         }
         return true;
+    }
+
+    /// Stops counting an order: what is counted for it leaves its firm's sum. No effect for an
+    /// order that is not counted.
+    ///
+    /// @param orderId the order
+    public void removeOrder(final long orderId) {
+        OrderEntry entry = byOrderId.get(orderId);
+        if (entry == null) {
+            return;
+        }
+        FirmExposureRecord record = getOrCreate(entry.firmId);
+        synchronized (record) {
+            OrderEntry current = byOrderId.remove(orderId);
+            if (current != null) {
+                record.runningSum = Math.max(0L, record.runningSum - current.notional);
+            }
+        }
+    }
+
+    /// Puts an order back to what was counted for it before a request that is being undone:
+    /// `priorNotional`, or not counted at all when that is negative. No limit applies.
+    ///
+    /// @param firmId the firm identifier; `0` is not tracked
+    /// @param orderId the order
+    /// @param priorNotional what was counted for the order before, or a negative value for none
+    public void restoreOrder(final int firmId, final long orderId, final long priorNotional) {
+        if (firmId == 0) {
+            return;
+        }
+        if (priorNotional < 0) {
+            removeOrder(orderId);
+            return;
+        }
+        FirmExposureRecord record = getOrCreate(firmId);
+        synchronized (record) {
+            OrderEntry current = byOrderId.get(orderId);
+            record.runningSum = Math.max(0L,
+                    record.runningSum + priorNotional - (current != null ? current.notional : 0L));
+            byOrderId.put(orderId, new OrderEntry(firmId, priorNotional));
+        }
+    }
+
+    /// What is counted for an order.
+    ///
+    /// @param orderId the order
+    /// @return the order's counted notional, or -1 if it is not counted
+    public long notionalOf(final long orderId) {
+        OrderEntry entry = byOrderId.get(orderId);
+        return entry != null ? entry.notional : -1L;
+    }
+
+    /// A firm's open exposure: the sum of what is counted for its orders.
+    ///
+    /// @param firmId the firm identifier
+    /// @return the firm's sum; `0` for a firm with no counted orders
+    public long exposureOf(final int firmId) {
+        FirmExposureRecord record = byFirmId.get(firmId);
+        if (record == null) {
+            return 0L;
+        }
+        synchronized (record) {
+            return record.runningSum;
+        }
     }
 
     private FirmExposureRecord getOrCreate(final int firmId) {
         return byFirmId.computeIfAbsent(firmId, k -> new FirmExposureRecord());
     }
 
+    /// Per-firm mutable exposure record. Guarded by `synchronized (this)`.
     static final class FirmExposureRecord {
         private long runningSum;
     }
+
+    /// What is counted for one order, and for which firm.
+    private record OrderEntry(int firmId, long notional) { }
 }

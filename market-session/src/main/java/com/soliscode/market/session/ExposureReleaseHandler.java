@@ -26,20 +26,17 @@ public final class ExposureReleaseHandler {
 
     private final OpenOrderTracker openOrderTracker;
     private final FirmOpenOrderTracker firmOpenOrderTracker;
-    private final OrderContextStore orderContextStore;
 
-    /// Creates a handler wired to the given trackers and context store.
+    /// Creates a handler wired to the given trackers. Each tracker knows what it holds for an
+    /// order, so no order context is needed to release it (T-0221).
     ///
     /// @param openOrderTrackerArg per-account open order exposure tracker
     /// @param firmOpenOrderTrackerArg per-firm open order exposure tracker
-    /// @param orderContextStoreArg store for looking up order context on terminal events
     public ExposureReleaseHandler(
             final OpenOrderTracker openOrderTrackerArg,
-            final FirmOpenOrderTracker firmOpenOrderTrackerArg,
-            final OrderContextStore orderContextStoreArg) {
+            final FirmOpenOrderTracker firmOpenOrderTrackerArg) {
         this.openOrderTracker = openOrderTrackerArg;
         this.firmOpenOrderTracker = firmOpenOrderTrackerArg;
-        this.orderContextStore = orderContextStoreArg;
     }
 
     /// Called for every `MatchingEvent` drained from the matching
@@ -58,30 +55,30 @@ public final class ExposureReleaseHandler {
         if (event.isRequestRefusal() || !isTerminal(event)) {
             return;
         }
-        long orderId = event.orderId();
-        openOrderTracker.removeOrder(orderId);
-
-        MutableOrderContext ctx = orderContextStore.get(orderId);
-        if (ctx != null && ctx.firmId() > 0) {
-            /// The notional to release is the original order notional that was
-            /// recorded at entry time. We approximate it from the context's
-            /// price * quantity. The tracker itself stores the exact value that
-            /// was passed to tryAddOrder; for the firm tracker we pass the same
-            /// approximation and the tracker handles the case where the orderId
-            /// was never tracked (no-op).
-            long notional = ctx.price() * ctx.quantity();
-            firmOpenOrderTracker.removeOrder(ctx.firmId(), notional);
-        }
+        releaseOrder(event.orderId());
     }
 
-    /// T-0219 — Removes the exposure a refused cancel/replace request added when its
-    /// pre-trade check ran, so the order's exposure is what it was before the request.
+    /// Releases everything tracked for an order, for the session and for the firm: exactly
+    /// what the trackers hold for it, so the totals return to what they were before the order,
+    /// however often it was replaced (T-0221). Also used for a new order that could not be
+    /// forwarded to matching and so will never produce a terminal event.
+    ///
+    /// @param orderId the order
+    public void releaseOrder(final long orderId) {
+        openOrderTracker.removeOrder(orderId);
+        firmOpenOrderTracker.removeOrder(orderId);
+    }
+
+    /// T-0219 / T-0221 — Puts the order's exposure back to what the trackers held for it before
+    /// a cancel/replace request that was refused or could not be forwarded.
     /// @param ctx the order's context
     /// @param request the refused request
     public void undoRequest(final MutableOrderContext ctx, final MutableOrderContext.PendingRequest request) {
-        openOrderTracker.undoReAdd(ctx.orderId(), request.priorSessionNotional(), request.addedSessionNotional());
-        if (ctx.firmId() > 0 && request.addedFirmNotional() > 0) {
-            firmOpenOrderTracker.removeOrder(ctx.firmId(), request.addedFirmNotional());
+        if (request.sessionExposureChanged()) {
+            openOrderTracker.restoreOrder(ctx.orderId(), request.priorSessionNotional());
+        }
+        if (request.firmExposureChanged()) {
+            firmOpenOrderTracker.restoreOrder(ctx.firmId(), ctx.orderId(), request.priorFirmNotional());
         }
     }
 

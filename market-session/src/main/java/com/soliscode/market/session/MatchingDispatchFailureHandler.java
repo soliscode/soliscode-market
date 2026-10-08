@@ -75,6 +75,11 @@ public final class MatchingDispatchFailureHandler {
 
         if (ct == CommandType.NEW_ORDER.wireValue()) {
             orderContextStore.remove(orderId);
+            // T-0221: the order never reached matching, so no terminal event will release the
+            // exposure its pre-trade check counted.
+            if (exposureReleaseHandler != null) {
+                exposureReleaseHandler.releaseOrder(orderId);
+            }
             if (rejectCallback != null) {
                 rejectCallback.rejectOrderWithReason(orderId, 0, VENUE_BUSY_TEXT);
             }

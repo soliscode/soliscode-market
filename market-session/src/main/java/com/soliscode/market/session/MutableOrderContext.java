@@ -336,15 +336,19 @@ public final class MutableOrderContext {
     /// @param priorPegLimitPrice the peg limit override before the request
     /// @param priorExecInstOverridden whether `ExecInst` was overridden before the request
     /// @param priorExecInst the `ExecInst` override before the request
-    /// @param priorSessionNotional the order's tracked open notional before the request, or -1
-    /// @param addedSessionNotional the notional the request added to the session's exposure
-    /// @param addedFirmNotional the notional the request added to the firm's exposure
+    /// @param sessionExposureChanged whether accepting the request changed what the session's
+    ///        exposure tracker holds for the order (T-0221)
+    /// @param priorSessionNotional what the session tracker held for the order before, or -1
+    /// @param firmExposureChanged whether accepting the request changed what the firm's
+    ///        exposure tracker holds for the order
+    /// @param priorFirmNotional what the firm tracker held for the order before, or -1
     public record PendingRequest(
             boolean cancelReplace, String requestClOrdId, String priorClOrdId,
             @Nullable String priorPrevClOrdId,
             boolean priorPegOverridden, byte priorPegType, int priorPegOffset, long priorPegLimitPrice,
             boolean priorExecInstOverridden, int priorExecInst,
-            long priorSessionNotional, long addedSessionNotional, long addedFirmNotional) { }
+            boolean sessionExposureChanged, long priorSessionNotional,
+            boolean firmExposureChanged, long priorFirmNotional) { }
 
     /// T-0219 — Returns the forwarded, unresolved cancel or cancel/replace request, or `null`.
     /// @return the pending request, or `null`
@@ -355,16 +359,24 @@ public final class MutableOrderContext {
     /// request's peg / `ExecInst` changes.
     /// @param cancelReplace `true` for a cancel/replace request
     /// @param requestClOrdId the request's `ClOrdID`
-    /// @param priorSessionNotional the order's tracked open notional before the request, or -1
-    /// @param addedSessionNotional notional the request added to the session's exposure
-    /// @param addedFirmNotional notional the request added to the firm's exposure
+    /// @param sessionExposureChanged whether the request changed the order's session exposure
+    /// @param priorSessionNotional what the session tracker held for the order before, or -1
+    /// @param firmExposureChanged whether the request changed the order's firm exposure
+    /// @param priorFirmNotional what the firm tracker held for the order before, or -1
     public void beginRequest(final boolean cancelReplace, final String requestClOrdId,
-                             final long priorSessionNotional, final long addedSessionNotional,
-                             final long addedFirmNotional) {
+                             final boolean sessionExposureChanged, final long priorSessionNotional,
+                             final boolean firmExposureChanged, final long priorFirmNotional) {
         this.pendingRequest = new PendingRequest(cancelReplace, requestClOrdId, clOrdId(), prevClOrdId,
                 pegParamsOverridden, overridePegType, overridePegOffset, overridePegLimitPrice,
                 execInstOverridden, overrideExecInst,
-                priorSessionNotional, addedSessionNotional, addedFirmNotional);
+                sessionExposureChanged, priorSessionNotional, firmExposureChanged, priorFirmNotional);
+    }
+
+    /// Records a request that changes no exposure (a cancel).
+    /// @param cancelReplace `true` for a cancel/replace request
+    /// @param requestClOrdId the request's `ClOrdID`
+    public void beginRequest(final boolean cancelReplace, final String requestClOrdId) {
+        beginRequest(cancelReplace, requestClOrdId, false, -1L, false, -1L);
     }
 
     /// T-0219 — Forgets the pending request once it is resolved (applied, or undone).

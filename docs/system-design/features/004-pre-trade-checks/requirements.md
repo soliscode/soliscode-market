@@ -420,6 +420,14 @@ For `OrderCancelReplaceRequest`: only the delta `(newNotional - oldNotional)` is
 
 The running sum decreases as orders are filled, cancelled, or expired.
 
+**What is tracked, and when it is given back (T-0221).** Each tracker holds, per order, the notional it counted for that order. This is what makes the rules above exact:
+
+- A cancel/replace re-counts the order at its new notional, so the sum moves by the difference. Until T-0221 the implementation counted the replacement as a second order (the sum gained the full new notional on every amend, and the order's end removed only part of it), so a participant who amended often drifted into the limit with little real exposure.
+- When the order ends (fully filled, cancelled, rejected or expired) exactly what is counted for it is removed, however often it was amended.
+- A cancel/replace that is accepted by this check but then rejected by a later check, refused by matching, or not forwarded, puts the order back to what was counted before it. The same holds for a new order rejected by a later check or not forwarded: nothing stays counted for it.
+- A cancel/replace does not count against the resting-order limit (Rule R-2): it is the same order.
+- Partial fills do not reduce what is counted: an order keeps its full notional until it ends. This is conservative (the sum can overstate open exposure by the filled part of working orders).
+
 ### Rule N-2F — Firm-Level Aggregate Open Exposure (Optional)
 
 `FirmOpenOrderTracker` maintains a per-firm running sum of `(price × qty)` across all sessions sharing the same `firmId` in `FirmRegistry`.
@@ -435,6 +443,8 @@ If the effective limit is positive and `currentFirmExposure + newOrderNotional >
 For `OrderCancelReplaceRequest`: only the delta `(newNotional - oldNotional)` is added to the firm running sum. If the delta is negative, the check always passes.
 
 The running sum decreases as orders are filled, cancelled, or expired — driven by the same `MatchingEvent` fill notifications that drive N-2's per-session tracker.
+
+The firm tracker counts per order in the same way as Rule N-2's tracker, with the same consequences (T-0221): amends move the firm's sum by the difference, and an order's end removes exactly what is counted for it. Before T-0221 the firm's release was computed from the order's original price and quantity, which was wrong after any amend.
 
 All fill-notification update paths described in Rule N-2F (position, daily volume, exposure) are only wired when the corresponding feature is configured and active. In Topology A or when the relevant service is not deployed, the update call is a no-op; no null checks or optional wiring are needed on the hot path — the wiring is established once at startup.
 

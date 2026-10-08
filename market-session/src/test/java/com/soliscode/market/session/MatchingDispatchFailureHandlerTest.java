@@ -46,7 +46,7 @@ class MatchingDispatchFailureHandlerTest {
         MutableOrderContext order = context(202L, "ORIG-2");
         store.put(order);
         // The translator records the request, then mutates the chain, BEFORE dispatch:
-        order.beginRequest(false, "CXL-2", -1L, 0L, 0L);
+        order.beginRequest(false, "CXL-2");
         store.updateClOrdId(202L, "CXL-2");
         order.setCancelRequested(true);
 
@@ -67,7 +67,7 @@ class MatchingDispatchFailureHandlerTest {
     void replaceFailure_clearsPendingReplace_restoresChain_andRejectsCancel() {
         MutableOrderContext ctx = context(303L, "ORIG-3");
         store.put(ctx);
-        ctx.beginRequest(true, "RPL-3", -1L, 0L, 0L);
+        ctx.beginRequest(true, "RPL-3");
         ctx.updatePegParams((byte) 3, 2, 0L);
         ctx.updateExecInst(1);
         store.updateClOrdId(303L, "RPL-3");
@@ -81,6 +81,50 @@ class MatchingDispatchFailureHandlerTest {
         assertThat(ctx.execInst()).as("ExecInst override undone").isZero();
         assertThat(ctx.pendingRequest()).isNull();
         assertThat(rejects.cancelRejects).isEqualTo(1);
+    }
+
+    /// T-0221: a new order that cannot be forwarded never produces a terminal event, so the
+    /// exposure its pre-trade check counted is released here.
+    @Test
+    void newOrderFailure_releasesTheExposureCountedForTheOrder() {
+        OpenOrderTracker openOrders = new OpenOrderTracker(0, -1);
+        FirmOpenOrderTracker firmOpenOrders = new FirmOpenOrderTracker(null);
+        MatchingDispatchFailureHandler guarded = new MatchingDispatchFailureHandler(store,
+                new ExposureReleaseHandler(openOrders, firmOpenOrders));
+        store.put(context(505L, "NEW-5"));
+        openOrders.tryAddOrder(505L, 250_000L);
+        firmOpenOrders.tryAddOrder(1, 505L, 250_000L);
+
+        guarded.onDispatchFailure(command(CommandType.NEW_ORDER, 505L), rejects);
+
+        assertThat(openOrders.getExposure()).isZero();
+        assertThat(openOrders.getRestingCount()).isZero();
+        assertThat(firmOpenOrders.exposureOf(1)).isZero();
+    }
+
+    /// T-0221: a cancel/replace that cannot be forwarded puts the order's exposure back to
+    /// what was tracked before the request, for the session and the firm.
+    @Test
+    void replaceFailure_restoresTheOrdersExposure() {
+        OpenOrderTracker openOrders = new OpenOrderTracker(0, -1);
+        FirmOpenOrderTracker firmOpenOrders = new FirmOpenOrderTracker(null);
+        MatchingDispatchFailureHandler guarded = new MatchingDispatchFailureHandler(store,
+                new ExposureReleaseHandler(openOrders, firmOpenOrders));
+        MutableOrderContext ctx = context(606L, "ORIG-6");
+        store.put(ctx);
+        openOrders.tryAddOrder(606L, 100_000L);
+        firmOpenOrders.tryAddOrder(ctx.firmId(), 606L, 100_000L);
+        // Accepting the replace re-counted the order at 180,000.
+        openOrders.tryReplaceOrder(606L, 180_000L);
+        firmOpenOrders.tryReplaceOrder(ctx.firmId(), 606L, 180_000L);
+        ctx.beginRequest(true, "RPL-6", true, 100_000L, true, 100_000L);
+        store.updateClOrdId(606L, "RPL-6");
+        ctx.setPendingReplace(true);
+
+        guarded.onDispatchFailure(command(CommandType.CANCEL_REPLACE, 606L), rejects);
+
+        assertThat(openOrders.getExposure()).isEqualTo(100_000L);
+        assertThat(firmOpenOrders.exposureOf(ctx.firmId())).isEqualTo(100_000L);
     }
 
     @Test

@@ -22,7 +22,7 @@ class ExposureReleaseHandlerTest {
         openOrderTracker = new OpenOrderTracker(100, Long.MAX_VALUE);
         firmOpenOrderTracker = new FirmOpenOrderTracker(null);
         orderContextStore = new OrderContextStore();
-        handler = new ExposureReleaseHandler(openOrderTracker, firmOpenOrderTracker, orderContextStore);
+        handler = new ExposureReleaseHandler(openOrderTracker, firmOpenOrderTracker);
 
         // Pre-add order 1 so removal is observable
         openOrderTracker.tryAddOrder(1L, 100_0000L);
@@ -79,17 +79,21 @@ class ExposureReleaseHandlerTest {
         MutableOrderContext order = new MutableOrderContext(new OrderContext(
                 1L, "ORD-1", 1, 1, 0, 0, 0, 10_000L, 100L, 0L, 0L, 1, 7, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0),
                 "AAPL", "ACCT1");
-        firmOpenOrderTracker.tryAddOrder(7, 100_0000L);
-        // The replacement's pre-trade check re-added the order at its new notional.
-        openOrderTracker.tryAddOrder(1L, 150_0000L);
-        firmOpenOrderTracker.tryAddOrder(7, 150_0000L);
-        order.beginRequest(true, "RPL-1", 100_0000L, 150_0000L, 150_0000L);
+        firmOpenOrderTracker.tryAddOrder(7, 1L, 100_0000L);
+        // The replacement's pre-trade check re-counted the order at its new notional.
+        openOrderTracker.tryReplaceOrder(1L, 150_0000L);
+        firmOpenOrderTracker.tryReplaceOrder(7, 1L, 150_0000L);
+        assertThat(openOrderTracker.getExposure()).isEqualTo(150_0000L);
+        assertThat(firmOpenOrderTracker.exposureOf(7)).isEqualTo(150_0000L);
+        order.beginRequest(true, "RPL-1", true, 100_0000L, true, 100_0000L);
 
         handler.undoRequest(order, java.util.Objects.requireNonNull(order.pendingRequest()));
 
         assertThat(openOrderTracker.notionalOf(1L)).isEqualTo(100_0000L);
         assertThat(openOrderTracker.getExposure()).isEqualTo(100_0000L);
         assertThat(openOrderTracker.getRestingCount()).isEqualTo(1);
+        assertThat(firmOpenOrderTracker.notionalOf(1L)).isEqualTo(100_0000L);
+        assertThat(firmOpenOrderTracker.exposureOf(7)).isEqualTo(100_0000L);
     }
 
     @Test
@@ -97,7 +101,7 @@ class ExposureReleaseHandlerTest {
         MutableOrderContext order = new MutableOrderContext(new OrderContext(
                 1L, "ORD-1", 1, 1, 0, 0, 0, 10_000L, 100L, 0L, 0L, 1, 7, 0L, 0L, null, 0L, (byte) 0, 0, 0L, 0),
                 "AAPL", "ACCT1");
-        order.beginRequest(false, "CXL-1", -1L, 0L, 0L);
+        order.beginRequest(false, "CXL-1");
 
         handler.undoRequest(order, java.util.Objects.requireNonNull(order.pendingRequest()));
 
@@ -106,10 +110,10 @@ class ExposureReleaseHandlerTest {
     }
 
     @Test
-    void undoReAdd_removesAnOrderThatWasNotTrackedBeforeTheRequest() {
+    void restoreOrder_removesAnOrderThatWasNotTrackedBeforeTheRequest() {
         openOrderTracker.tryAddOrder(2L, 50_0000L);
 
-        openOrderTracker.undoReAdd(2L, -1L, 50_0000L);
+        openOrderTracker.restoreOrder(2L, -1L);
 
         assertThat(openOrderTracker.notionalOf(2L)).isEqualTo(-1L);
         assertThat(openOrderTracker.getExposure()).isEqualTo(100_0000L);
@@ -146,13 +150,49 @@ class ExposureReleaseHandlerTest {
         orderContextStore.put(new MutableOrderContext(immutable, "AAPL", null));
 
         // firmOpenOrderTracker has no limits so tryAddOrder returns true
-        firmOpenOrderTracker.tryAddOrder(5, 100_0000L * 10L);
+        firmOpenOrderTracker.tryAddOrder(5, 1L, 100_0000L * 10L);
 
         // Full fill — terminal
         handler.onEvent(event(1L, 2, 0L));
 
         // Verify open order tracker was cleared
         assertThat(openOrderTracker.getRestingCount()).isEqualTo(0);
+        assertThat(firmOpenOrderTracker.exposureOf(5)).isZero();
+    }
+
+    /// T-0221: the firm release is what the tracker holds for the order, not the order's
+    /// original price times quantity, and needs no order context.
+    @Test
+    void onEvent_releasesWhatIsTrackedForTheOrder_afterReplaces_andWithoutAnOrderContext() {
+        firmOpenOrderTracker.tryAddOrder(5, 1L, 100_0000L);
+        // Two accepted replaces: 100 -> 250 -> 180.
+        for (long notional : new long[] {250_0000L, 180_0000L}) {
+            openOrderTracker.tryReplaceOrder(1L, notional);
+            firmOpenOrderTracker.tryReplaceOrder(5, 1L, notional);
+        }
+        assertThat(openOrderTracker.getExposure()).isEqualTo(180_0000L);
+        assertThat(firmOpenOrderTracker.exposureOf(5)).isEqualTo(180_0000L);
+
+        handler.onEvent(event(1L, 3, 0L)); // cancelled; no context in the store
+
+        assertThat(openOrderTracker.getExposure()).isZero();
+        assertThat(firmOpenOrderTracker.exposureOf(5)).isZero();
+    }
+
+    /// T-0221: a partial fill releases nothing; the fill that completes the order releases
+    /// all that is tracked for it.
+    @Test
+    void onEvent_partialFillsKeepTheExposure_andTheFinalFillReleasesAllOfIt() {
+        firmOpenOrderTracker.tryAddOrder(5, 1L, 100_0000L);
+
+        handler.onEvent(event(1L, 1, 60L));
+        handler.onEvent(event(1L, 1, 20L));
+        assertThat(openOrderTracker.getExposure()).isEqualTo(100_0000L);
+        assertThat(firmOpenOrderTracker.exposureOf(5)).isEqualTo(100_0000L);
+
+        handler.onEvent(event(1L, 2, 0L));
+        assertThat(openOrderTracker.getExposure()).isZero();
+        assertThat(firmOpenOrderTracker.exposureOf(5)).isZero();
     }
 
     // ------------------------------------------------------------------

@@ -52,20 +52,20 @@ public final class OpenOrderTracker {
         return notional != null ? notional : -1L;
     }
 
-    /// T-0219 — Undoes the exposure a refused cancel/replace added: the order is tracked at
-    /// the notional it had before the request (or not at all), and the added notional leaves
-    /// the total.
+    /// Puts an order back to what was tracked for it before a request that is being undone
+    /// (T-0219, T-0221): `priorNotional`, or not tracked at all when that is negative. The
+    /// total changes by the difference from what is tracked now. No limit applies.
     ///
-    /// @param orderId the order
-    /// @param priorNotional the order's notional before the request, or -1 if it was untracked
-    /// @param addedNotional the notional the request added
-    public void undoReAdd(final long orderId, final long priorNotional, final long addedNotional) {
-        if (addedNotional <= 0) {
-            return;
+    /// @param orderId the order identity
+    /// @param priorNotional what was tracked for the order before, or a negative value for none
+    public void restoreOrder(final long orderId, final long priorNotional) {
+        Long current = orderNotionals.get(orderId);
+        if (current != null) {
+            totalExposure -= current;
         }
-        totalExposure -= addedNotional;
         if (priorNotional >= 0) {
             orderNotionals.put(orderId, priorNotional);
+            totalExposure += priorNotional;
         } else {
             orderNotionals.remove(orderId);
         }
@@ -94,7 +94,8 @@ public final class OpenOrderTracker {
             return tryAddOrder(orderId, newNotional);
         }
         long delta = newNotional - oldNotional;
-        if (maxOpenExposure > 0 && totalExposure + delta > maxOpenExposure) {
+        // A change that lowers the total is never refused (T-0221).
+        if (maxOpenExposure > 0 && delta > 0 && totalExposure + delta > maxOpenExposure) {
             return false;
         }
         orderNotionals.put(orderId, newNotional);

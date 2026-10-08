@@ -32,6 +32,7 @@ public final class PreTradeValidator {
 
     // FIX MsgType constants
     private static final String MSG_TYPE_CANCEL = "F";
+    private static final String MSG_TYPE_CANCEL_REPLACE = "G";
 
     private final LastTradePriceCache lastTradePriceCache;
     private final BestPriceCache bestPriceCache;
@@ -63,11 +64,14 @@ public final class PreTradeValidator {
     // Peg order configuration (Feature 025) — set after construction; DISABLED until wired
     private PegConfig pegConfig = PegConfig.DISABLED;
 
-    // T-0219 — what the most recent validate() call added to the exposure trackers, so a
-    // cancel/replace that is later refused can have exactly that removed. Inbound thread only.
+    // T-0219 / T-0221 — what the most recent validate() call changed in the exposure trackers:
+    // whether it touched each of them, and what was tracked for the order before it did (-1 for
+    // nothing). A request that is later refused, or rejected by a later step, is undone by
+    // putting the order back to those. Inbound thread only.
+    private boolean lastSessionExposureChanged;
     private long lastPriorSessionNotional = -1L;
-    private long lastAddedSessionNotional;
-    private long lastAddedFirmNotional;
+    private boolean lastFirmExposureChanged;
+    private long lastPriorFirmNotional = -1L;
 
     /// Creates a validator with risk stores disabled.
     ///
@@ -222,28 +226,49 @@ public final class PreTradeValidator {
         this.pegConfig = config;
     }
 
-    /// Returns the order's tracked open notional before the most recent [#validate] call
-    /// touched it, or -1 if it was untracked or the call did not reach the exposure check.
+    /// Whether the most recent [#validate] call changed what the session's exposure tracker
+    /// holds for the order.
+    ///
+    /// @return `true` if the session tracker was changed
+    public boolean lastSessionExposureChanged() {
+        return lastSessionExposureChanged;
+    }
+
+    /// The order's tracked session notional before the most recent [#validate] call changed
+    /// it, or -1 if it was untracked. Meaningful only when [#lastSessionExposureChanged].
     ///
     /// @return the prior session notional, or -1
     public long lastPriorSessionNotional() {
         return lastPriorSessionNotional;
     }
 
-    /// Returns the notional the most recent [#validate] call added to the session's open
-    /// exposure (0 if none).
+    /// Whether the most recent [#validate] call changed what the firm's exposure tracker holds
+    /// for the order.
     ///
-    /// @return the added session notional
-    public long lastAddedSessionNotional() {
-        return lastAddedSessionNotional;
+    /// @return `true` if the firm tracker was changed
+    public boolean lastFirmExposureChanged() {
+        return lastFirmExposureChanged;
     }
 
-    /// Returns the notional the most recent [#validate] call added to the firm's open
-    /// exposure (0 if none).
+    /// The order's tracked firm notional before the most recent [#validate] call changed it,
+    /// or -1 if it was untracked. Meaningful only when [#lastFirmExposureChanged].
     ///
-    /// @return the added firm notional
-    public long lastAddedFirmNotional() {
-        return lastAddedFirmNotional;
+    /// @return the prior firm notional, or -1
+    public long lastPriorFirmNotional() {
+        return lastPriorFirmNotional;
+    }
+
+    /// Puts the exposure trackers back to what they held for the order before the most recent
+    /// [#validate] call (T-0221). Used when a later check of the same call rejects the order.
+    private void undoExposure(final long orderId, final int firmId) {
+        if (lastFirmExposureChanged && firmOpenOrderTracker != null) {
+            firmOpenOrderTracker.restoreOrder(firmId, orderId, lastPriorFirmNotional);
+            lastFirmExposureChanged = false;
+        }
+        if (lastSessionExposureChanged && openOrderTracker != null) {
+            openOrderTracker.restoreOrder(orderId, lastPriorSessionNotional);
+            lastSessionExposureChanged = false;
+        }
     }
 
     /// Validates an order against all pre-trade rules.
@@ -268,10 +293,12 @@ public final class PreTradeValidator {
             final int restingOrderCount,
             final long transactTimeMs) {
 
+        lastSessionExposureChanged = false;
         lastPriorSessionNotional = -1L;
-        lastAddedSessionNotional = 0L;
-        lastAddedFirmNotional = 0L;
+        lastFirmExposureChanged = false;
+        lastPriorFirmNotional = -1L;
         boolean isCancel = MSG_TYPE_CANCEL.equals(msgType);
+        boolean isCancelReplace = MSG_TYPE_CANCEL_REPLACE.equals(msgType);
 
         // Step 0: Kill switch block
         // Cancel requests pass through regardless of kill switch state
@@ -675,11 +702,17 @@ public final class PreTradeValidator {
                         LimitType.MAX_OPEN_EXPOSURE, accountId, 0, firmId, instrumentId);
                 if (maxExposure > 0) {
                     long orderNotional = price * qty;
-                    lastPriorSessionNotional = openOrderTracker.notionalOf(ctx.orderId());
-                    if (!openOrderTracker.tryAddOrder(ctx.orderId(), orderNotional)) {
+                    long prior = openOrderTracker.notionalOf(ctx.orderId());
+                    // T-0221: a cancel/replace changes the total by the difference from what
+                    // is tracked for the order; it is not a second order.
+                    boolean accepted = isCancelReplace
+                            ? openOrderTracker.tryReplaceOrder(ctx.orderId(), orderNotional)
+                            : openOrderTracker.tryAddOrder(ctx.orderId(), orderNotional);
+                    if (!accepted) {
                         return "Open exposure limit exceeded";
                     }
-                    lastAddedSessionNotional = orderNotional;
+                    lastPriorSessionNotional = prior;
+                    lastSessionExposureChanged = true;
                 }
             }
 
@@ -689,14 +722,14 @@ public final class PreTradeValidator {
                         LimitType.MAX_FIRM_OPEN_EXPOSURE, accountId, 0, firmId, instrumentId);
                 if (maxFirmExposure > 0) {
                     long orderNotional = price * qty;
-                    if (!firmOpenOrderTracker.tryAddOrder(firmId, orderNotional)) {
-                        // Roll back the per-session tracker addition from step 24
-                        if (openOrderTracker != null) {
-                            openOrderTracker.removeOrder(ctx.orderId());
-                        }
+                    long prior = firmOpenOrderTracker.notionalOf(ctx.orderId());
+                    if (!firmOpenOrderTracker.tryReplaceOrder(firmId, ctx.orderId(), orderNotional)) {
+                        // Put the per-session tracker back as step 24 found it.
+                        undoExposure(ctx.orderId(), firmId);
                         return "Firm open exposure limit exceeded";
                     }
-                    lastAddedFirmNotional = orderNotional;
+                    lastPriorFirmNotional = prior;
+                    lastFirmExposureChanged = true;
                 }
             }
 
@@ -711,6 +744,9 @@ public final class PreTradeValidator {
                 if (maxNetLong > 0 || maxNetShort > 0 || maxGross > 0) {
                     if (!positionStore.checkLimits(accountId, instrumentId,
                             side, qty, maxNetLong, maxNetShort, maxGross)) {
+                        // T-0221: the order is not going ahead; give back the exposure
+                        // steps 24 and 24a just counted for it.
+                        undoExposure(ctx.orderId(), firmId);
                         return "Position limit exceeded";
                     }
                 }
@@ -726,6 +762,7 @@ public final class PreTradeValidator {
                     long orderNotional = price * qty;
                     if (!dailyVolumeStore.checkLimits(accountId, instrumentId,
                             qty, orderNotional, maxDailyQty, maxDailyNotional)) {
+                        undoExposure(ctx.orderId(), firmId);
                         return "Daily volume limit exceeded";
                     }
                 }

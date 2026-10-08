@@ -78,7 +78,7 @@ class CancelRefusalRoutingTest {
         poller = new ArtioOutboundEventPoller(
                 (Transport<MatchingCommand, MatchingEvent>) mock(Transport.class),
                 store, builder, sessions, cancelAllRegistry, null,
-                new ExposureReleaseHandler(openOrders, firmOpenOrders, store), null, null,
+                new ExposureReleaseHandler(openOrders, firmOpenOrders), null, null,
                 acceptor, participant -> null,
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
     }
@@ -89,11 +89,12 @@ class CancelRefusalRoutingTest {
     void refusedReplace_isAnsweredWithACancelReject_andTheOrderIsAsBefore() {
         MutableOrderContext order = order("ORD-1");
         openOrders.tryAddOrder(ORDER_ID, 1_000_000L);
-        firmOpenOrders.tryAddOrder(FIRM_ID, 1_000_000L);
-        // What accepting the replace does: record the request, apply its changes, rename.
-        openOrders.tryAddOrder(ORDER_ID, 1_500_000L);
-        firmOpenOrders.tryAddOrder(FIRM_ID, 1_500_000L);
-        order.beginRequest(true, "RPL-1", 1_000_000L, 1_500_000L, 1_500_000L);
+        firmOpenOrders.tryAddOrder(FIRM_ID, ORDER_ID, 1_000_000L);
+        // What accepting the replace does: re-count the order at its new notional (T-0221),
+        // record the request, apply its changes, rename.
+        openOrders.tryReplaceOrder(ORDER_ID, 1_500_000L);
+        firmOpenOrders.tryReplaceOrder(FIRM_ID, ORDER_ID, 1_500_000L);
+        order.beginRequest(true, "RPL-1", true, 1_000_000L, true, 1_000_000L);
         order.updatePegParams((byte) 3, 2, 990_000L);
         order.updateExecInst(1);
         order.setPendingReplace(true);
@@ -115,9 +116,8 @@ class CancelRefusalRoutingTest {
         assertThat(order.execInst()).as("ExecInst change undone").isZero();
         assertThat(openOrders.notionalOf(ORDER_ID)).as("order's exposure as before").isEqualTo(1_000_000L);
         assertThat(openOrders.getExposure()).isEqualTo(1_000_000L);
-        // The firm holds 1,000,000 again: there is room for exactly the rest of its limit.
-        assertThat(firmOpenOrders.tryAddOrder(FIRM_ID, 4_999_000_000L)).isTrue();
-        assertThat(firmOpenOrders.tryAddOrder(FIRM_ID, 1L)).isFalse();
+        assertThat(firmOpenOrders.notionalOf(ORDER_ID)).isEqualTo(1_000_000L);
+        assertThat(firmOpenOrders.exposureOf(FIRM_ID)).as("firm's exposure as before").isEqualTo(1_000_000L);
     }
 
     @Test
@@ -253,7 +253,7 @@ class CancelRefusalRoutingTest {
     @Test
     void replaceConfirmation_resolvesThePendingReplace() {
         MutableOrderContext order = order("ORD-1");
-        order.beginRequest(true, "RPL-1", -1L, 0L, 0L);
+        order.beginRequest(true, "RPL-1");
         order.setPendingReplace(true);
         store.updateClOrdId(ORDER_ID, "RPL-1");
 
@@ -267,7 +267,7 @@ class CancelRefusalRoutingTest {
     @Test
     void unsolicitedCancelWhileAReplaceIsPending_leavesTheReplaceToBeRefused() {
         MutableOrderContext order = order("ORD-1");
-        order.beginRequest(true, "RPL-1", -1L, 0L, 0L);
+        order.beginRequest(true, "RPL-1");
         order.setPendingReplace(true);
         store.updateClOrdId(ORDER_ID, "RPL-1");
 
@@ -292,7 +292,7 @@ class CancelRefusalRoutingTest {
 
     /// What the translator does when it accepts a cancel request.
     private void acceptCancel(final MutableOrderContext order, final String cancelClOrdId) {
-        order.beginRequest(false, cancelClOrdId, -1L, 0L, 0L);
+        order.beginRequest(false, cancelClOrdId);
         store.updateClOrdId(ORDER_ID, cancelClOrdId);
         order.setCancelRequested(true);
     }

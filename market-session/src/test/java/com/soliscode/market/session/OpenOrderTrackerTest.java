@@ -113,4 +113,44 @@ class OpenOrderTrackerTest {
         assertThat(tracker.getExposure()).isEqualTo(100_000L);
         assertThat(tracker.getRestingCount()).isEqualTo(1);
     }
+
+    // --- T-0221 ---
+
+    @Test
+    void replace_thatLowersTheTotal_isAccepted_evenWhenOverTheLimit() {
+        OpenOrderTracker tight = new OpenOrderTracker(0, 100_000L);
+        tight.restoreOrder(1L, 500_000L); // tracked from before the limit was lowered
+
+        assertThat(tight.tryReplaceOrder(1L, 400_000L)).isTrue();
+        assertThat(tight.getExposure()).isEqualTo(400_000L);
+    }
+
+    @Test
+    void manyReplaces_thenRemoval_leaveTheTotalAtZero() {
+        OpenOrderTracker tracker = new OpenOrderTracker(0, -1);
+        tracker.tryAddOrder(1L, 100_000L);
+        for (long notional = 110_000L; notional <= 200_000L; notional += 10_000L) {
+            assertThat(tracker.tryReplaceOrder(1L, notional)).isTrue();
+        }
+        assertThat(tracker.getExposure()).isEqualTo(200_000L);
+
+        tracker.removeOrder(1L);
+
+        assertThat(tracker.getExposure()).isZero();
+        assertThat(tracker.getRestingCount()).isZero();
+    }
+
+    @Test
+    void restoreOrder_putsBackWhatWasTrackedBefore_orRemovesTheOrder() {
+        OpenOrderTracker tracker = new OpenOrderTracker(0, -1);
+        tracker.tryAddOrder(1L, 300_000L);
+        tracker.tryReplaceOrder(1L, 700_000L);
+
+        tracker.restoreOrder(1L, 300_000L);
+        assertThat(tracker.getExposure()).isEqualTo(300_000L);
+
+        tracker.restoreOrder(1L, -1L);
+        assertThat(tracker.getExposure()).isZero();
+        assertThat(tracker.notionalOf(1L)).isEqualTo(-1L);
+    }
 }

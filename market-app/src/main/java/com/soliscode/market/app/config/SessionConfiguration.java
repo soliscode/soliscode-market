@@ -719,14 +719,12 @@ public class SessionConfiguration {
     ///
     /// @param openOrderTracker open order tracker
     /// @param firmOpenOrderTracker firm open order tracker
-    /// @param orderContextStore order context store
     /// @return exposure release handler
     @Bean
     public ExposureReleaseHandler exposureReleaseHandler(
             final OpenOrderTracker openOrderTracker,
-            final FirmOpenOrderTracker firmOpenOrderTracker,
-            final OrderContextStore orderContextStore) {
-        return new ExposureReleaseHandler(openOrderTracker, firmOpenOrderTracker, orderContextStore);
+            final FirmOpenOrderTracker firmOpenOrderTracker) {
+        return new ExposureReleaseHandler(openOrderTracker, firmOpenOrderTracker);
     }
 
     /// Creates the position fill handler.

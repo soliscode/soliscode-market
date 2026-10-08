@@ -1,17 +1,20 @@
 package com.soliscode.market.systemtest;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import com.soliscode.market.session.FirmOpenOrderTracker;
 import com.soliscode.market.session.OpenOrderTracker;
 import com.soliscode.market.test.TopologyASystemTest;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelReplaceRequestBuilder;
 import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -34,6 +37,9 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
 
     @Autowired
     private OpenOrderTracker openOrderTracker;
+
+    @Autowired
+    private FirmOpenOrderTracker firmOpenOrderTracker;
 
     /// -----------------------------------------------------------------
     /// AC-018-NOTIONAL: max-order-notional cap rejects over-limit orders
@@ -185,6 +191,62 @@ class PreTradeRiskLimitSystemTest extends TopologyASystemTest {
     }
 
     /// Polls until the tracker's exposure drops below the given value (max 2s).
+    /// -----------------------------------------------------------------
+    /// T-0221: amending an order changes the open exposure by the difference
+    /// -----------------------------------------------------------------
+
+    /// One large order (40% of the 10-trillion open-exposure limit) is amended six times, up
+    /// and down. Each amend is accepted and the tracked exposure is the order's current
+    /// notional. Before T-0221 every amend left the previous notional counted as well, so the
+    /// third was rejected with "Open exposure limit exceeded" and the cancel left exposure
+    /// behind.
+    @Test
+    void repeatedAmendsOfOneOrder_areNotRejectedForExposure_andLeaveNothingBehind() {
+        long baseline = openOrderTracker.getExposure();
+        // The instrument's highest price, 1,000.00, is 10^7 in fixed point; x 400,000 = 4 * 10^12.
+        String currentId = uniqueId();
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(currentId).symbol("AAPL").side('1').orderType('2')
+                .quantity("400000").price("1000").build(), currentId);
+        FixView ack = artioOrderEntryClient.awaitExecReport(currentId, TIMEOUT);
+        assertThat(ack.getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        long venueOrderId = ack.getLong(FixTags.ORDER_ID);
+        assertThat(openOrderTracker.getExposure() - baseline).isEqualTo(4_000_000_000_000L);
+        assertThat(firmOpenOrderTracker.notionalOf(venueOrderId)).isEqualTo(4_000_000_000_000L);
+
+        int[] quantities = {410_000, 390_000, 420_000, 380_000, 430_000, 400_000};
+        for (int quantity : quantities) {
+            String replaceId = uniqueId();
+            artioOrderEntryClient.send(ArtioOrderCancelReplaceRequestBuilder.create()
+                    .origClOrdId(currentId).clOrdId(replaceId).symbol("AAPL")
+                    .side('1').orderType('2')
+                    .quantity(new BigDecimal(quantity)).price(new BigDecimal("1000")).build(), replaceId);
+            FixView replaced = artioOrderEntryClient.awaitExecReport(replaceId, TIMEOUT);
+            assertThat(replaced.getChar(FixTags.EXEC_TYPE))
+                    .as("amend to %d is accepted, not rejected for exposure", quantity)
+                    .isEqualTo('5');
+            long notional = quantity * 10_000_000L;
+            assertThat(openOrderTracker.getExposure() - baseline)
+                    .as("session exposure after the amend to %d", quantity).isEqualTo(notional);
+            assertThat(firmOpenOrderTracker.notionalOf(venueOrderId))
+                    .as("firm exposure counted for the order after the amend to %d", quantity)
+                    .isEqualTo(notional);
+            currentId = replaceId;
+        }
+
+        String cancelId = uniqueId();
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
+                .clOrdId(cancelId).origClOrdId(currentId).symbol("AAPL")
+                .side('1').build(), cancelId);
+        assertThat(artioOrderEntryClient.awaitExecReport(cancelId, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                .isEqualTo('4');
+
+        awaitExposureDrop(baseline + 1);
+        assertThat(openOrderTracker.getExposure()).as("nothing left behind for the session").isEqualTo(baseline);
+        assertThat(firmOpenOrderTracker.notionalOf(venueOrderId))
+                .as("nothing left counted for the order at the firm").isEqualTo(-1L);
+    }
+
     private void awaitExposureDrop(final long previousExposure) {
         long deadline = System.currentTimeMillis() + 2_000;
         while (System.currentTimeMillis() < deadline) {

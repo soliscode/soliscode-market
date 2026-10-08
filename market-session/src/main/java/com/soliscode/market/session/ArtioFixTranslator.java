@@ -565,7 +565,7 @@ public final class ArtioFixTranslator {
 
             String cancelClOrdId = a.clOrdId().toString();
             // T-0219: remember what this request changes, in case it is refused.
-            ctx.beginRequest(false, cancelClOrdId, -1L, 0L, 0L);
+            ctx.beginRequest(false, cancelClOrdId);
             orderContextStore.updateClOrdId(orderId, cancelClOrdId);
             // T-0214: the confirmation of this cancel answers a request, so it carries OrigClOrdID.
             ctx.setCancelRequested(true);
@@ -777,8 +777,9 @@ public final class ArtioFixTranslator {
 
             // T-0219: capture what the request is about to change (and the exposure its pre-trade
             // check added), then apply it. A refusal puts all of it back.
-            origCtx.beginRequest(true, clOrdId, preTradeValidator.lastPriorSessionNotional(),
-                    preTradeValidator.lastAddedSessionNotional(), preTradeValidator.lastAddedFirmNotional());
+            origCtx.beginRequest(true, clOrdId,
+                    preTradeValidator.lastSessionExposureChanged(), preTradeValidator.lastPriorSessionNotional(),
+                    preTradeValidator.lastFirmExposureChanged(), preTradeValidator.lastPriorFirmNotional());
             if (pegChanged) {
                 origCtx.updatePegParams(pegType, pegOffset, pegLimitPrice);
             }

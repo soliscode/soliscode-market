@@ -29,6 +29,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("unit")
 class PreTradeValidatorRiskTest {
 
+    private static final long ORDER_ID = (1L << 48) | 1L;
+    private static final int FIRM = 10;
+
     private InMemoryInstrumentService instrumentService;
     private PositionStore positionStore;
     private DailyVolumeStore dailyVolumeStore;
@@ -168,7 +171,7 @@ class PreTradeValidatorRiskTest {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, 1_000_000L, -1);
         // Pre-load firm exposure
         firmOpenOrderTracker = new FirmOpenOrderTracker(Map.of(10, 1_000_000L));
-        firmOpenOrderTracker.tryAddOrder(10, 900_000L);
+        firmOpenOrderTracker.tryAddOrder(10, 77L, 900_000L);
         PreTradeValidator validator = makeValidatorWithFirmTracker(config, firmOpenOrderTracker);
 
         // New order notional = 10_000 * 20 = 200,000 would breach 1M limit
@@ -180,12 +183,126 @@ class PreTradeValidatorRiskTest {
     void should_accept_when_firmExposureWithinLimit_N2F() {
         RiskConfig config = new RiskConfig(-1, -1, -1, -1, -1, -1, 1_000_000L, -1);
         firmOpenOrderTracker = new FirmOpenOrderTracker(Map.of(10, 1_000_000L));
-        firmOpenOrderTracker.tryAddOrder(10, 500_000L);
+        firmOpenOrderTracker.tryAddOrder(10, 77L, 500_000L);
         PreTradeValidator validator = makeValidatorWithFirmTracker(config, firmOpenOrderTracker);
 
         // New order notional = 10_000 * 20 = 200,000; total = 700,000 <= 1M
         String result = validate(validator, buyOrderWithFirm(10_000L, 20L, 10), 10);
         assertThat(result).isNull();
+    }
+
+    // --- T-0221: a cancel/replace changes the open exposure by the difference ---
+
+    private PreTradeValidator exposureValidator(final long sessionLimit, final long firmLimit,
+                                                final RiskConfig config) {
+        openOrderTracker = new OpenOrderTracker(0, sessionLimit);
+        firmOpenOrderTracker = new FirmOpenOrderTracker(Map.of(FIRM, firmLimit));
+        return makeValidator(config);
+    }
+
+    private @Nullable String replace(final PreTradeValidator validator, final long price, final long qty) {
+        return validator.validate(buyOrderWithFirm(price, qty, FIRM), 1, null, "G", FIRM, "SENDER", 0,
+                System.currentTimeMillis());
+    }
+
+    private void assertExposure(final long expected) {
+        assertThat(openOrderTracker.getExposure()).as("session open exposure").isEqualTo(expected);
+        assertThat(firmOpenOrderTracker.exposureOf(FIRM)).as("firm open exposure").isEqualTo(expected);
+    }
+
+    @Test
+    void replacesOfOneOrder_thenItsCancel_leaveSessionAndFirmExposureAtZero() {
+        PreTradeValidator validator = exposureValidator(100_000_000L, 100_000_000L,
+                new RiskConfig(-1, -1, -1, -1, -1, 100_000_000L, 100_000_000L, -1));
+
+        assertThat(validate(validator, buyOrderWithFirm(10_000L, 20L, FIRM), FIRM)).isNull();
+        assertExposure(200_000L);
+
+        // Before T-0221 each of these left the previous notional counted as well.
+        for (int i = 1; i <= 5; i++) {
+            long price = 10_000L + i * 100L;
+            long qty = 20L + i;
+            assertThat(replace(validator, price, qty)).as("replace %d", i).isNull();
+            assertExposure(price * qty);
+        }
+        assertThat(openOrderTracker.getRestingCount()).isEqualTo(1);
+
+        new ExposureReleaseHandler(openOrderTracker, firmOpenOrderTracker).releaseOrder(ORDER_ID);
+        assertExposure(0L);
+        assertThat(openOrderTracker.getRestingCount()).isZero();
+    }
+
+    @Test
+    void replace_isCheckedAgainstTheLimitOnTheDifference() {
+        PreTradeValidator validator = exposureValidator(500_000L, 500_000L,
+                new RiskConfig(-1, -1, -1, -1, -1, 500_000L, 500_000L, -1));
+        assertThat(validate(validator, buyOrderWithFirm(10_000L, 40L, FIRM), FIRM)).isNull();
+        assertExposure(400_000L);
+
+        // 400,000 -> 450,000 adds 50,000: within the limit. (Counted as a second order it
+        // would have been 850,000 and rejected.)
+        assertThat(replace(validator, 10_000L, 45L)).isNull();
+        assertExposure(450_000L);
+
+        // 450,000 -> 600,000 would breach it: rejected, and nothing changes.
+        assertThat(replace(validator, 10_000L, 60L)).isEqualTo("Open exposure limit exceeded");
+        assertExposure(450_000L);
+
+        // A reduction is always accepted.
+        assertThat(replace(validator, 10_000L, 10L)).isNull();
+        assertExposure(100_000L);
+    }
+
+    @Test
+    void replace_rejectedOnTheFirmLimit_leavesTheSessionExposureAsItWas() {
+        PreTradeValidator validator = exposureValidator(10_000_000L, 500_000L,
+                new RiskConfig(-1, -1, -1, -1, -1, 10_000_000L, 500_000L, -1));
+        assertThat(validate(validator, buyOrderWithFirm(10_000L, 40L, FIRM), FIRM)).isNull();
+
+        assertThat(replace(validator, 10_000L, 60L)).isEqualTo("Firm open exposure limit exceeded");
+
+        assertExposure(400_000L);
+        assertThat(validator.lastSessionExposureChanged()).isFalse();
+        assertThat(validator.lastFirmExposureChanged()).isFalse();
+    }
+
+    @Test
+    void replace_atTheRestingOrderLimit_isNotCountedAsAnotherOrder() {
+        openOrderTracker = new OpenOrderTracker(1, 100_000_000L);
+        firmOpenOrderTracker = new FirmOpenOrderTracker(Map.of(FIRM, 100_000_000L));
+        PreTradeValidator validator = makeValidator(
+                new RiskConfig(-1, -1, -1, -1, -1, 100_000_000L, 100_000_000L, -1));
+        assertThat(validate(validator, buyOrderWithFirm(10_000L, 20L, FIRM), FIRM)).isNull();
+
+        assertThat(replace(validator, 10_100L, 20L)).isNull();
+        assertThat(openOrderTracker.getRestingCount()).isEqualTo(1);
+    }
+
+    @Test
+    void replace_rejectedByALaterCheck_leavesBothTotalsAsBefore() {
+        // Daily quantity limit 50: the order (20) passes, a replace to 60 does not.
+        PreTradeValidator validator = exposureValidator(100_000_000L, 100_000_000L,
+                new RiskConfig(-1, -1, -1, 50L, -1, 100_000_000L, 100_000_000L, -1));
+        assertThat(validate(validator, buyOrderWithFirm(10_000L, 20L, FIRM), FIRM)).isNull();
+        assertExposure(200_000L);
+
+        assertThat(replace(validator, 10_000L, 60L)).isEqualTo("Daily volume limit exceeded");
+
+        assertExposure(200_000L);
+        assertThat(openOrderTracker.notionalOf(ORDER_ID)).isEqualTo(200_000L);
+        assertThat(firmOpenOrderTracker.notionalOf(ORDER_ID)).isEqualTo(200_000L);
+    }
+
+    @Test
+    void newOrder_rejectedByALaterCheck_leavesNoExposureBehind() {
+        PreTradeValidator validator = exposureValidator(100_000_000L, 100_000_000L,
+                new RiskConfig(-1, -1, -1, 50L, -1, 100_000_000L, 100_000_000L, -1));
+
+        assertThat(validate(validator, buyOrderWithFirm(10_000L, 60L, FIRM), FIRM))
+                .isEqualTo("Daily volume limit exceeded");
+
+        assertExposure(0L);
+        assertThat(openOrderTracker.getRestingCount()).isZero();
     }
 
     @Test
