@@ -14,6 +14,7 @@ import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEngine;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.Side;
 import com.soliscode.market.api.SortedLongKeyMap;
 
@@ -563,8 +564,13 @@ public final class ClobMatchingEngine implements MatchingEngine {
 
         // If IOC or fully filled, do not rest
         if (remaining > 0 && !ioc) {
-            // Rest the remaining quantity
-            restOrder(command, aggressiveSide, remaining, command.price());
+            // Rest the remaining quantity. If the book cannot take it (T-0222: the price-level
+            // limit or the order capacity is reached, and the sweep freed nothing), what was
+            // filled stands and the remainder is cancelled with the reason.
+            RefusalReason refused = restOrder(command, aggressiveSide, remaining, command.price());
+            if (refused != RefusalReason.NONE) {
+                emitCancelledEvent(command.orderId(), remaining, refused);
+            }
         }
     }
 
@@ -616,7 +622,14 @@ public final class ClobMatchingEngine implements MatchingEngine {
         }
 
         if (remaining > 0) {
-            restOrder(command, aggressiveSide, remaining, command.price());
+            // OrderManager refuses a replace whose new level cannot be created before the order
+            // leaves the book (T-0219), and the order's own slot was just released, so this
+            // cannot fail. Should it ever, the order is cancelled with the reason, not lost.
+            RefusalReason refused = restOrder(command, aggressiveSide, remaining, command.price());
+            if (refused != RefusalReason.NONE) {
+                emitCancelledEvent(command.orderId(), remaining, refused);
+                return;
+            }
         }
 
         /// Emit Replace event with the post-sweep cumQty (prior fills + any
@@ -797,11 +810,33 @@ public final class ClobMatchingEngine implements MatchingEngine {
         // for O(1) access. This implementation is correct but trades scan cost for simplicity.
     }
 
-    private void restOrder(final MatchingCommand command, final OrderBook side, final long quantity, final long price) {
+    /// Returns why an order on `side` could not rest at `price` right now, or
+    /// [RefusalReason#NONE] if it can (T-0222): [RefusalReason#PRICE_LEVEL_LIMIT] when the
+    /// price needs a level the book cannot create, [RefusalReason#ORDER_CAPACITY] when no
+    /// order slot is free.
+    ///
+    /// @param side the order's side wire value
+    /// @param price the price it would rest at
+    /// @return the reason it cannot rest, or `NONE`
+    public RefusalReason restRefusal(final int side, final long price) {
+        OrderBook book = side == Side.BUY.wireValue() ? bids : asks;
+        if (!book.canRestAt(price)) {
+            return RefusalReason.PRICE_LEVEL_LIMIT;
+        }
+        return orderEntryPool.available() > 0 ? RefusalReason.NONE : RefusalReason.ORDER_CAPACITY;
+    }
+
+    /// Rests `quantity` of the command's order at `price`. Returns [RefusalReason#NONE] when it
+    /// rested; otherwise nothing was changed and the reason is returned for the caller to act
+    /// on (T-0222; this used to throw on the level limit and return silently on order capacity).
+    private RefusalReason restOrder(final MatchingCommand command, final OrderBook side, final long quantity,
+                                    final long price) {
+        if (!side.canRestAt(price)) {
+            return RefusalReason.PRICE_LEVEL_LIMIT;
+        }
         OrderEntry entry = orderEntryPool.claim();
         if (entry == null) {
-            // Pool exhausted — reject order (rare; pool should be sized for max orders)
-            return;
+            return RefusalReason.ORDER_CAPACITY;
         }
         entry.orderId(command.orderId())
                 .price(price)
@@ -814,6 +849,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
                 .orderType(command.orderType());
 
         side.insert(entry);
+        return RefusalReason.NONE;
     }
 
     /// -------------------------------------------------------------------------
@@ -979,6 +1015,13 @@ public final class ClobMatchingEngine implements MatchingEngine {
              .clOrdId("");
     }
 
+    /// A cancellation the venue decided on, with its reason (T-0222). The event is not a
+    /// request refusal: its refused command type stays 0.
+    private void emitCancelledEvent(final long orderId, final long leavesQty, final RefusalReason reason) {
+        emitCancelledEvent(orderId, leavesQty);
+        resultList.get(resultCount - 1).refusal(0, reason.wireValue());
+    }
+
     private void emitCancelledEvent(final long orderId, final long leavesQty) {
         MutableMatchingEventImpl event = getOrAddResultEntry();
         event.eventType(1)
@@ -1077,7 +1120,15 @@ public final class ClobMatchingEngine implements MatchingEngine {
     private void restoreSide(final SnapshotBuffer in, final OrderBook side) {
         int count = in.getInt();
         for (int i = 0; i < count; i++) {
-            side.insert(SnapshotSections.readEntry(in, orderEntryPool));
+            OrderEntry entry = SnapshotSections.readEntry(in, orderEntryPool);
+            if (!side.canRestAt(entry.price())) {
+                // T-0222: the snapshot holds a book that fit the limit it was taken under. It
+                // cannot be restored into a smaller one, and no order may be dropped.
+                throw new IllegalStateException("Snapshot book has more price levels than "
+                        + "market.matching.max-price-levels-per-instrument allows (order " + entry.orderId()
+                        + " at " + entry.price() + "). Raise the limit to at least its previous value.");
+            }
+            side.insert(entry);
         }
     }
 

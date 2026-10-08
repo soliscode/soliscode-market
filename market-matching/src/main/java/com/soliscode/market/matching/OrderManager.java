@@ -262,11 +262,27 @@ public final class OrderManager {
         /// submission and must be updated in place, not replaced.
         OrderState state = orderStates.get(command.orderId());
         boolean isResubmit = (state != null);
+
+        // T-0222: an order the book has no room for is turned away before anything is created
+        // for it. (F-001 AC-CLOB-26.)
+        RefusalReason noRoom = capacityRefusal(command, engine);
+        if (noRoom != RefusalReason.NONE) {
+            if (state != null) {
+                // A triggered stop order: it was acknowledged when it was entered, so it ends
+                // as a cancellation, not a rejection.
+                releaseState(state);
+                emitCancelledEvent(command.orderId(), command.quantity(), 0, noRoom, results);
+            } else {
+                emitRejected(command.orderId(), command.quantity(), noRoom, results);
+            }
+            return;
+        }
+
         if (!isResubmit) {
             state = statePool.claim();
             if (state == null) {
                 // Pool exhausted — emit rejected event
-                emitRejected(command.orderId(), command.quantity(), results);
+                emitRejected(command.orderId(), command.quantity(), RefusalReason.ORDER_CAPACITY, results);
                 return;
             }
         }
@@ -306,7 +322,7 @@ public final class OrderManager {
         // Stop/StopLimit: add to stop list, do not submit to engine
         if (orderType == OrderType.STOP.wireValue()
                 || orderType == OrderType.STOP_LIMIT.wireValue()) {
-            StopEntry stopEntry = stopList.claim();
+            StopEntry stopEntry = stopList.canAdd(command.side(), command.stopPrice()) ? stopList.claim() : null;
             if (stopEntry == null) {
                 // Pool exhausted — clean up and reject
                 orderStates.remove(command.orderId());
@@ -318,7 +334,9 @@ public final class OrderManager {
                     removeFromIndex(accountOrders, command.accountId(), command.orderId());
                 }
                 statePool.release(state);
-                emitRejected(command.orderId(), command.quantity(), results);
+                emitRejected(command.orderId(), command.quantity(),
+                        stopList.canAdd(command.side(), command.stopPrice())
+                                ? RefusalReason.ORDER_CAPACITY : RefusalReason.PRICE_LEVEL_LIMIT, results);
                 return;
             }
             stopEntry.orderId(command.orderId())
@@ -756,11 +774,51 @@ public final class OrderManager {
         results.add(event);
     }
 
-    private void emitRejected(final long orderId, final long quantity, final List<MatchingEvent> results) {
+    /// T-0222 — Returns why the book has no room for a new order that will have to rest, or
+    /// [RefusalReason#NONE]. Only an order that cannot trade at all on entry is turned away
+    /// here: nothing it does can free a level. One that can trade goes ahead: its fills may
+    /// free a level, and if they do not, the engine cancels the remainder with the reason.
+    /// Order types that never rest in the book (market, IOC, FOK, stops, and All-Or-None
+    /// orders, which fill whole or wait off the ladder) are not affected by the limit.
+    private static RefusalReason capacityRefusal(final MatchingCommand command, final ClobMatchingEngine engine) {
+        int orderType = command.orderType();
+        boolean rests = orderType == OrderType.LIMIT.wireValue()
+                || orderType == OrderType.LOO.wireValue() || orderType == OrderType.LOC.wireValue()
+                || orderType == OrderType.MOO.wireValue() || orderType == OrderType.MOC.wireValue();
+        if (!rests || (command.execInstFlags() & ExecInstFlags.AON) != 0) {
+            return RefusalReason.NONE;
+        }
+        RefusalReason refusal = engine.restRefusal(command.side(), command.price());
+        if (refusal == RefusalReason.NONE) {
+            return RefusalReason.NONE;
+        }
+        boolean canTrade = engine.isMatchingEnabled() && engine.computeFillableQty(command) > 0;
+        return canTrade ? RefusalReason.NONE : refusal;
+    }
+
+    /// Removes an order's state and index entries and returns the state to the pool.
+    private void releaseState(final OrderState state) {
+        orderStates.remove(state.orderId());
+        removeFromIndex(sessionOrders, indexKey(state), state.orderId());
+        if (state.firmId() != 0) {
+            removeFromIndex(firmOrders, state.firmId(), state.orderId());
+        }
+        if (state.accountId() != 0) {
+            removeFromIndex(accountOrders, state.accountId(), state.orderId());
+        }
+        state.status(OrderState.CANCELLED);
+        statePool.release(state);
+    }
+
+    /// Reports a new order the venue turned away, with the reason (T-0222). Not a request
+    /// refusal: the refused command type stays 0, so the event ends the order.
+    private void emitRejected(final long orderId, final long quantity, final RefusalReason reason,
+                              final List<MatchingEvent> results) {
         ClobMatchingEngine.MutableMatchingEventImpl event = claimEvent();
         event.eventType(1).orderId(orderId).execType(ExecType.REJECTED.wireValue())
              .fillPrice(0).fillQuantity(0).leavesQuantity(quantity).cumulativeQuantity(0)
-             .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
+             .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("")
+             .refusal(0, reason.wireValue());
         results.add(event);
     }
 
@@ -816,6 +874,13 @@ public final class OrderManager {
              .fillPrice(0).fillQuantity(0).leavesQuantity(leavesQty).cumulativeQuantity(cumQty)
              .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("");
         results.add(event);
+    }
+
+    private void emitCancelledEvent(final long orderId, final long leavesQty, final long cumQty,
+                                    final RefusalReason reason, final List<MatchingEvent> results) {
+        emitCancelledEvent(orderId, leavesQty, cumQty, results);
+        ((ClobMatchingEngine.MutableMatchingEventImpl) results.get(results.size() - 1))
+                .refusal(0, reason.wireValue());
     }
 
     private void emitCancelledEvent(final long orderId, final long leavesQty, final long cumQty,

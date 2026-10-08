@@ -134,6 +134,29 @@ class InstrumentProcessorAuctionPendingQueueTest {
                 .isEqualTo(1.0);
     }
 
+    /// T-0222: a staged order whose price needs a level the book cannot create is expired at
+    /// the drain. It used to throw on the matching thread in the middle of the phase change.
+    @Test
+    void should_expireAStagedOrder_when_theBookHasNoLevelForIt_atTheDrain() {
+        Fixture f = new Fixture(EntryPolicy.STAGED, TradingState.CONTINUOUS,
+                EngineFixtures.engineWithLevelLimit(1));
+        // The book's one level is taken by a resting limit order.
+        f.processor.processCommand(f.nextSeqNo++, MatchingCommandFixtures.limitBuy(300L, 100_0000L, 10L));
+        assertThat(f.engine.bids().orderCount()).isEqualTo(1);
+        // A closing-bound MOC is staged; in the book it would rest at its own (market) level.
+        f.processor.processCommand(f.nextSeqNo++, mocSell(302L, 10));
+        assertThat(f.processor.auctionPendingQueueForTest().sizeClosing()).isEqualTo(1);
+        f.sessionTransport.clear();
+
+        f.processor.processCommand(f.nextSeqNo++, stateTransitionTo(TradingState.PRE_CLOSE));
+
+        assertThat(f.processor.auctionPendingQueueForTest().sizeClosing()).isZero();
+        assertThat(f.engine.asks().orderCount()).as("not in the book").isZero();
+        assertThat(f.sessionTransport.events)
+                .as("the staged order ends as Expired")
+                .anyMatch(e -> e.orderId() == 302L && e.execType() == ExecType.EXPIRED.wireValue());
+    }
+
     /// -------------------------------------------------------------------------
     /// Fixture
     /// -------------------------------------------------------------------------
@@ -148,6 +171,11 @@ class InstrumentProcessorAuctionPendingQueueTest {
 
         @SuppressWarnings("NullAway")
         Fixture(final EntryPolicy policy, final TradingState initialState) {
+            this(policy, initialState, EngineFixtures.defaultEngine());
+        }
+
+        @SuppressWarnings("NullAway")
+        Fixture(final EntryPolicy policy, final TradingState initialState, final ClobMatchingEngine engineArg) {
             stateStore = new InstrumentStateStore(INSTRUMENT_ID, initialState);
 
             OrderStatePool statePool = new OrderStatePool(64);
@@ -157,7 +185,7 @@ class InstrumentProcessorAuctionPendingQueueTest {
             StopList stopList = new StopList(8, 16, stopEntryPool, stopDequePool, 4);
 
             orderManager = new OrderManager(64, statePool, stopList);
-            engine = EngineFixtures.defaultEngine();
+            engine = engineArg;
 
             BookChangedBufferPool bookChangedPool = new BookChangedBufferPool(8, 5);
             ClosingPriceStore closingPriceStore = new ClosingPriceStore(4);

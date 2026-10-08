@@ -284,6 +284,58 @@ class MassCancelConfirmedSystemTest {
         org.assertj.core.api.Assertions.assertThat(cancelled.getString(41)).isEqualTo(orderId);
     }
 
+    /// T-0222 — a new order that would need a price level beyond the book's limit is rejected
+    /// with an `ExecutionReport` naming the limit. It used to throw on the matching thread and
+    /// the participant got no reply. An order at a level that exists is still accepted, and one
+    /// that trades completely on entry is unaffected. (This context limits the book to 8 levels.)
+    @Test
+    void newOrderBeyondThePriceLevelLimit_isRejected_andOthersAreUnaffected() {
+        // Eight bid levels: the book is at its limit.
+        for (int price = 50; price > 42; price--) {
+            String id = uniqueId();
+            orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(id).symbol("AAPL").side('1').orderType('2').timeInForce('0')
+                    .quantity("10").price(Integer.toString(price)).build(), id);
+            assertThat(orderEntryClient.awaitExecReport(id, TIMEOUT)).isNew();
+        }
+
+        // A ninth level, on either side, cannot be created.
+        for (String[] order : new String[][] {{"1", "42"}, {"2", "60"}}) {
+            String id = uniqueId();
+            orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(id).symbol("AAPL").side(order[0].charAt(0)).orderType('2').timeInForce('0')
+                    .quantity("10").price(order[1]).build(), id);
+            FixView rejected = orderEntryClient.awaitExecReport(id, TIMEOUT);
+            org.assertj.core.api.Assertions.assertThat(rejected.getChar(150)).as("ExecType").isEqualTo('8');
+            org.assertj.core.api.Assertions.assertThat(rejected.getChar(39)).as("OrdStatus").isEqualTo('8');
+            org.assertj.core.api.Assertions.assertThat(rejected.getString(58))
+                    .isEqualTo("Price level limit reached for this instrument");
+            org.assertj.core.api.Assertions.assertThat(rejected.getInt(103)).as("OrdRejReason").isEqualTo(99);
+        }
+
+        // An order at a level that exists is accepted.
+        String sameLevel = uniqueId();
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(sameLevel).symbol("AAPL").side('1').orderType('2').timeInForce('0')
+                .quantity("10").price("47").build(), sameLevel);
+        assertThat(orderEntryClient.awaitExecReport(sameLevel, TIMEOUT)).isNew();
+
+        // A sell at 50 for the whole of the best bid trades completely and never rests.
+        String taker = uniqueId();
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(taker).symbol("AAPL").side('2').orderType('2').timeInForce('0')
+                .quantity("10").price("50").build(), taker);
+        FixView filled = orderEntryClient.awaitExecReportWithType(taker, 'F', TIMEOUT);
+        org.assertj.core.api.Assertions.assertThat(filled.getChar(39)).as("fully filled").isEqualTo('2');
+
+        // That freed the level at 50: a new level can now be created.
+        String newLevel = uniqueId();
+        orderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(newLevel).symbol("AAPL").side('1').orderType('2').timeInForce('0')
+                .quantity("10").price("42").build(), newLevel);
+        assertThat(orderEntryClient.awaitExecReport(newLevel, TIMEOUT)).isNew();
+    }
+
     @Test
     void confirmed_perSecurity_35rEmittedAfterAllEr4Reports() throws Exception {
         // Seed two resting buy orders for AAPL.

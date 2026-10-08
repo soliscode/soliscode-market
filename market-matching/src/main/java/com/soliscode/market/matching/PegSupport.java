@@ -83,6 +83,14 @@ final class PegSupport {
         } else {
             // Reprice to effective price if it differs from the command price
             if (effectivePrice != state.price()) {
+                OrderBook pegBook = (state.side() == Side.BUY.wireValue())
+                        ? proc.matchingEngine.bids() : proc.matchingEngine.asks();
+                if (!pegBook.canMoveLevel(state.price(), effectivePrice)) {
+                    // T-0222: no level can be created at the pegged price. The order waits
+                    // dormant; a later pass activates it when there is room.
+                    moveBookToDormant(proc, command.orderId(), state, DormantEntry.PRICE_LEVEL_LIMIT);
+                    return;
+                }
                 OrderEntry entry = (state.side() == Side.BUY.wireValue())
                         ? proc.matchingEngine.bids().remove(command.orderId(), state.price())
                         : proc.matchingEngine.asks().remove(command.orderId(), state.price());
@@ -163,6 +171,11 @@ final class PegSupport {
             if (effectivePrice != currentPrice) {
                 OrderBook book = (state.side() == Side.BUY.wireValue())
                         ? proc.matchingEngine.bids() : proc.matchingEngine.asks();
+                if (!book.canMoveLevel(currentPrice, effectivePrice)) {
+                    // T-0222: see onNewPegOrder.
+                    moveBookToDormant(proc, orderId, state, DormantEntry.PRICE_LEVEL_LIMIT);
+                    return;
+                }
                 OrderEntry entry = book.remove(orderId, currentPrice);
                 if (entry != null) {
                     entry.price(effectivePrice).entryNanos(System.nanoTime());
@@ -324,10 +337,16 @@ final class PegSupport {
                 if (state == null) { i++; continue; }
                 long newPrice = computeEffectivePrice(proc, state, bestBid, bestAsk);
                 if (newPrice != PRICE_ABSENT) {
+                    boolean left = true;
                     if (isMarketPegSmpConflict(proc, state)) {
                         smpCancelDormantPegOrder(proc, orderId, state);
                     } else {
-                        activateFromDormant(proc, orderId, state, newPrice);
+                        left = activateFromDormant(proc, orderId, state, newPrice);
+                    }
+                    if (!left) {
+                        // T-0222: still no room in the book; the order stays dormant.
+                        i++;
+                        continue;
                     }
                     size = proc.dormantPegList.sizeOf(subIdx);
                     // do NOT increment i — slot i now holds the swapped element
@@ -357,6 +376,11 @@ final class PegSupport {
         }
         OrderBook book = (state.side() == Side.BUY.wireValue())
                 ? proc.matchingEngine.bids() : proc.matchingEngine.asks();
+        if (!book.canMoveLevel(currentPrice, newPrice)) {
+            // T-0222: see onNewPegOrder.
+            moveBookToDormant(proc, orderId, state, DormantEntry.PRICE_LEVEL_LIMIT);
+            return;
+        }
         OrderEntry entry = book.remove(orderId, currentPrice);
         if (entry != null) {
             entry.price(newPrice)
@@ -454,9 +478,16 @@ final class PegSupport {
         state.isDormant(true);
     }
 
-    private static void activateFromDormant(final InstrumentProcessor proc,
-                                             final long orderId, final OrderState state,
-                                             final long effectivePrice) {
+    /// Puts a dormant peg order back in the book at `effectivePrice`. Returns `false`, leaving
+    /// the order dormant, when the book cannot create a level at that price (T-0222).
+    private static boolean activateFromDormant(final InstrumentProcessor proc,
+                                                final long orderId, final OrderState state,
+                                                final long effectivePrice) {
+        OrderBook targetBook = (state.side() == Side.BUY.wireValue())
+                ? proc.matchingEngine.bids() : proc.matchingEngine.asks();
+        if (!targetBook.canRestAt(effectivePrice)) {
+            return false;
+        }
         DormantEntry dormantEntry = proc.dormantPegList.remove(orderId);
         if (dormantEntry != null) {
             proc.dormantPegList.releaseEntry(dormantEntry);
@@ -468,7 +499,7 @@ final class PegSupport {
             // Fallback: claim a new entry from pool (should not happen normally)
             entry = proc.matchingEngine.orderEntryPool().claim();
             if (entry == null) {
-                return;
+                return true;
             }
             entry.orderId(orderId)
                  .accountId(state.accountId())
@@ -489,6 +520,7 @@ final class PegSupport {
         if (subIdx >= 0) {
             pegIndexAppend(proc, subIdx, orderId, state);
         }
+        return true;
     }
 
     // -------------------------------------------------------------------------

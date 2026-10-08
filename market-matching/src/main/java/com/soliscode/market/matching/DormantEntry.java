@@ -15,6 +15,10 @@ public final class DormantEntry {
     public static final byte CROSSING_PREVENTION    = 1;
     /// Instrument is in a non-continuous trading phase.
     public static final byte NON_CONTINUOUS_PHASE   = 2;
+    /// The book could not create a price level for the order's pegged price (T-0222): the
+    /// instrument's price-level limit was reached. The order waits and is tried again on each
+    /// reprice pass.
+    public static final byte PRICE_LEVEL_LIMIT      = 3;
 
     long orderId;
     byte pegType;

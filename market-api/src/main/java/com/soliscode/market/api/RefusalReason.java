@@ -26,7 +26,9 @@ public enum RefusalReason {
     /// The cancel/replace would open a new price level beyond the book's level limit.
     PRICE_LEVEL_LIMIT(7),
     /// Any other cause.
-    OTHER(8);
+    OTHER(8),
+    /// The venue has no free order slot for the instrument's book (T-0222).
+    ORDER_CAPACITY(9);
 
     private final int wireValue;
 

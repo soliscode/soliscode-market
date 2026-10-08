@@ -63,6 +63,7 @@ final class CancelRejects {
             case QUANTITY_NOT_ABOVE_FILLED -> "OrderQty must exceed the quantity already filled";
             case TRADING_STATE -> "Cancel/replace not accepted in the current trading state";
             case PRICE_LEVEL_LIMIT -> "Price level limit reached";
+            case ORDER_CAPACITY -> "Order capacity reached";
             case NONE, OTHER -> "Request refused";
         };
     }

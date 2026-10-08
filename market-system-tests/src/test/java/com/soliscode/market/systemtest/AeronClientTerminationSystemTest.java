@@ -173,6 +173,9 @@ class AeronClientTerminationSystemTest {
         command.add("--market.transport.type=IN_PROCESS");
         command.add("--market.persistence.enabled=false");
         command.add("--market.metrics.enabled=false");
+        // The venue's web server (admin REST) defaults to 8080, which another process on the
+        // machine may hold; let it take any free port.
+        command.add("--server.port=0");
         // Short timeouts so the test does not have to wait a minute.
         command.add("--market.artio.driver-timeout-seconds=2");
         command.add("--market.artio.termination-shutdown-timeout-seconds=20");

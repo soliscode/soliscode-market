@@ -12,6 +12,7 @@ import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PegType;
+import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
@@ -66,6 +67,8 @@ public final class ArtioExecutionReportBuilder {
     private static final int EXEC_FILL          = 2;
     private static final int EXEC_CANCELLED     = 3;
     private static final int EXEC_REJECTED      = 4;
+    /// `OrdRejReason (103) = 99`: other (F-001 Rule 12). The reason is in `Text (58)`.
+    private static final int ORD_REJ_REASON_OTHER = 99;
     private static final int EXEC_REPLACE       = 5;
     private static final int EXEC_EXPIRED       = 6;
     private static final int EXEC_BUST_CANCEL   = 7;
@@ -205,6 +208,13 @@ public final class ArtioExecutionReportBuilder {
             encoder.text(ctx.cancelText());
             ctx.setCancelText(null);
         }
+        final String venueText = venueReasonText(event);
+        if (venueText != null) {
+            encoder.text(venueText);
+            if (execType == EXEC_REJECTED) {
+                encoder.ordRejReason(ORD_REJ_REASON_OTHER);
+            }
+        }
 
         return encoder;
     }
@@ -314,7 +324,36 @@ public final class ArtioExecutionReportBuilder {
             view.text(ctx.cancelText());
             ctx.setCancelText(null);
         }
+        final String venueText = venueReasonText(event);
+        if (venueText != null) {
+            view.text(venueText);
+            if (execType == EXEC_REJECTED) {
+                view.ordRejReason(ORD_REJ_REASON_OTHER);
+            }
+        }
         return true;
+    }
+
+    /// The `Text (58)` for an order the matching engine turned away or cancelled for lack of
+    /// room in the book (T-0222), or `null` when the event carries no such reason. Refusals of
+    /// a cancel or cancel/replace are answered elsewhere and never reach this builder.
+    ///
+    /// @param event the matching event
+    /// @return the text to report, or `null`
+    static @Nullable String venueReasonText(final MatchingEvent event) {
+        final int execType = event.execType();
+        if (event.isRequestRefusal() || (execType != EXEC_REJECTED && execType != EXEC_CANCELLED)) {
+            return null;
+        }
+        return switch (RefusalReason.fromWire(event.refusalReason())) {
+            case PRICE_LEVEL_LIMIT -> execType == EXEC_REJECTED
+                    ? "Price level limit reached for this instrument"
+                    : "Remainder cancelled: price level limit reached for this instrument";
+            case ORDER_CAPACITY -> execType == EXEC_REJECTED
+                    ? "Order capacity reached for this instrument"
+                    : "Remainder cancelled: order capacity reached for this instrument";
+            default -> null;
+        };
     }
 
     /// Fills `view` with an order-status `ExecutionReport` (the answer to a mass status request).

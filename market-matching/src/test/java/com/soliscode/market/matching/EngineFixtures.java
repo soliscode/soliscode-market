@@ -13,6 +13,31 @@ public final class EngineFixtures {
 
     private EngineFixtures() {}
 
+    /// An engine whose book can hold only `maxLevels` price levels across both sides (T-0222).
+    ///
+    /// @param maxLevels the instrument's price-level limit
+    /// @return the engine
+    public static ClobMatchingEngine engineWithLevelLimit(final int maxLevels) {
+        OrderEntryPool pool = new OrderEntryPool(MAX_ORDERS);
+        ArrayDequePool<OrderEntry> dequePool = new ArrayDequePool<>(maxLevels, 8);
+        return new ClobMatchingEngine(
+                MAX_PRICE_LEVELS,
+                8,
+                CancelReplacePriority.PRESERVE_ON_DECREASE,
+                IcebergPriorityMode.DISPLAY_FIRST,
+                IcebergDisplayChangePriority.RESET,
+                IcebergHiddenChangePriority.PRESERVE,
+                SelfMatchPrevention.NONE,
+                SelfMatchPreventionKey.ACCOUNT,
+                MarketOrderNoLiquidity.CANCEL,
+                MarketOrderPriceProtection.NONE,
+                0,
+                CollarReference.LAST_TRADE,
+                pool,
+                dequePool
+        );
+    }
+
     public static ClobMatchingEngine defaultEngine() {
         OrderEntryPool pool = new OrderEntryPool(MAX_ORDERS);
         ArrayDequePool<OrderEntry> dequePool = new ArrayDequePool<>(MAX_DEQUES, 8);

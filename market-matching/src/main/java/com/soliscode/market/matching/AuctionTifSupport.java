@@ -147,12 +147,25 @@ final class AuctionTifSupport {
     /// Inserts a previously-staged opening-bound order into the order book.
     /// Used as drain sink for `CLOSED -> PRE_OPEN`.
     void insertOpeningIntoBook(final OrderEntry entry) {
-        inferSide(entry).insert(entry);
+        insertStagedOrExpire(entry);
     }
 
     /// Symmetric drain sink for `CONTINUOUS -> PRE_CLOSE`.
     void insertClosingIntoBook(final OrderEntry entry) {
-        inferSide(entry).insert(entry);
+        insertStagedOrExpire(entry);
+    }
+
+    /// Moves a staged auction order into the book, or expires it when the book cannot create
+    /// a level at its price (T-0222: the instrument's price-level limit is reached). A staged
+    /// order was acknowledged when it was entered, so it ends as Expired, as staged orders
+    /// that never reach an auction do.
+    private void insertStagedOrExpire(final OrderEntry entry) {
+        OrderBook book = inferSide(entry);
+        if (book.canRestAt(entry.price())) {
+            book.insert(entry);
+        } else {
+            expireStagedOrder(entry);
+        }
     }
 
     /// Drain sink: emits Expired and releases the entry. Used at `CLOSED`

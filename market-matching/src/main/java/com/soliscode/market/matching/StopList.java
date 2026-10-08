@@ -87,6 +87,20 @@ public final class StopList {
         stopIndex.put(entry.orderId(), entry);
     }
 
+    /// Returns whether a stop order with this side and stop price can be added (T-0222): its
+    /// stop-price level exists already, or the level pool has a free one. Checked before
+    /// [#add], which throws when asked for a level it cannot create.
+    ///
+    /// @param side the order's side wire value (`0` buy)
+    /// @param stopPrice the order's stop price
+    /// @return `false` if the stop list cannot take another stop-price level
+    public boolean canAdd(final int side, final long stopPrice) {
+        boolean exists = side == 0
+                ? buyStopsByPrice.get(stopPrice) != null
+                : sellStopsByPrice.get(Long.MAX_VALUE - stopPrice) != null;
+        return exists || dequePool.hasFree();
+    }
+
     /// Removes a stop order by orderId.
     ///
     /// @param orderId the orderId to remove

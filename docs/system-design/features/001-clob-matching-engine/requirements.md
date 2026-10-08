@@ -227,7 +227,26 @@ WARN rather than FATAL: operators may intentionally undersize when sessions will
 
 Each `SortedLongKeyMap` (bids and asks independently) is bounded by `market.matching.max-price-levels-per-instrument` (default: 500). This cap is enforced per side.
 
-A new limit order that would create a new price level when the side has already reached the cap is rejected with `ExecType=Rejected, OrdStatus=Rejected, OrdRejReason=99, Text="Price level limit reached — order rejected"`.
+> **As implemented (noted under T-0222):** the limit is one pool of `max-price-levels-per-instrument` levels **shared by both sides** of the instrument's book, not that many per side. A book can therefore hold fewer levels on one side than this rule states when the other side is deep.
+
+A new limit order that would create a new price level when the cap has been reached is rejected with `ExecType=Rejected, OrdStatus=Rejected, OrdRejReason=99, Text="Price level limit reached for this instrument"`.
+
+How the rule applies to each way an order can come to rest (T-0222; before it, a new order beyond the cap threw on the matching thread, and the participant got no reply):
+
+| Path | When the book cannot create the level |
+|------|----------------------------------------|
+| New order that cannot trade on entry | Rejected as above, before anything is created for it. |
+| New order that trades on entry | Goes ahead: its fills may free a level. If they do not, the fills stand and the remainder is cancelled (`ExecType=Canceled`, `Text="Remainder cancelled: price level limit reached for this instrument"`). |
+| Order that trades completely on entry; market, IOC and FOK orders; All-Or-None orders | Unaffected: they never rest in the book. |
+| Stop order entered at a stop price the stop list has no room for | Rejected in the same way. |
+| Triggered stop-limit order | Treated as a new order that was already acknowledged: cancelled with the reason, not rejected. |
+| Staged auction order moved into the book at the phase change | Expired. |
+| Pegged order whose new pegged price needs a level | Taken out of the book and held dormant; tried again on each reprice pass and returned to the book when there is room. |
+| Cancel/replace | Refused before the order leaves the book (below). |
+| Iceberg replenishment; the remainder after an auction fill | Cannot occur: the order returns to the level it just left. |
+| Snapshot restore at boot | A snapshot whose book has more levels than the configured limit stops the boot with a message naming the setting: the limit was lowered below what the saved book needs. |
+
+The same handling applies when the venue has no free order slot for the book (order capacity, sized by the order pool): `Text="Order capacity reached for this instrument"`.
 
 Orders that rest at an **existing** price level are never rejected by this rule (they do not create a new level). Market orders are never rejected by this rule (they do not create price levels).
 

@@ -38,8 +38,22 @@ public final class OrderBook {
     // Write operations
     // -------------------------------------------------------------------------
 
+    /// Returns whether an order can rest at `price` (T-0222): the level already exists, or the
+    /// level pool has a free level. The pool is the instrument's price-level limit, shared by
+    /// both sides of its book. Every path that rests an order checks this (or [#canMoveLevel])
+    /// first and deals with a `false` in its own way; [#insert] is never asked for a level the
+    /// book cannot create.
+    ///
+    /// @param price the price the order would rest at
+    /// @return `false` if resting there would need a level the book cannot create
+    public boolean canRestAt(final long price) {
+        return levels.get(toKey(price)) != null || dequePool.hasFree();
+    }
+
     /// Inserts an order at the tail of its price level. Claims a deque from the pool
-    /// if this is a new price level.
+    /// if this is a new price level. The caller must have established that the order can
+    /// rest ([#canRestAt], [#canMoveLevel]); a level the book cannot create is a defect in the
+    /// caller and throws.
     ///
     /// @param entry the order entry to insert
     public void insert(final OrderEntry entry) {
@@ -48,7 +62,9 @@ public final class OrderBook {
         if (deque == null) {
             deque = dequePool.claim();
             if (deque == null) {
-                throw new PoolExhaustedException("ArrayDequePool exhausted — cannot create new price level");
+                throw new PoolExhaustedException("Price-level limit reached: cannot create a level at "
+                        + entry.price() + " for order " + entry.orderId()
+                        + " (the caller did not check OrderBook.canRestAt)");
             }
             levels.put(key, deque);
         }
