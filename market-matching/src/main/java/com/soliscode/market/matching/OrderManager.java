@@ -271,7 +271,7 @@ public final class OrderManager {
                 // A triggered stop order: it was acknowledged when it was entered, so it ends
                 // as a cancellation, not a rejection.
                 releaseState(state);
-                emitCancelledEvent(command.orderId(), command.quantity(), 0, noRoom, results);
+                emitCancelledEvent(command.orderId(), 0, 0, noRoom, results);
             } else {
                 emitRejected(command.orderId(), command.quantity(), noRoom, results);
             }

@@ -170,7 +170,7 @@ public final class ArtioExecutionReportBuilder {
         final int execType = event.execType();
         final boolean isBustOrCorrect = execType == EXEC_BUST_CANCEL || execType == EXEC_BUST_CORRECT;
 
-        final long leavesQty = isBustOrCorrect ? ctx.leavesQty() : event.leavesQuantity();
+        final long leavesQty = isBustOrCorrect ? ctx.leavesQty() : reportedLeavesQty(execType, event);
 
         ExecutionReportEncoder encoder = new ExecutionReportEncoder();
         encoder.orderID(Long.toString(ctx.orderId()));
@@ -297,7 +297,7 @@ public final class ArtioExecutionReportBuilder {
         }
         final int execType = event.execType();
         final boolean isBustOrCorrect = execType == EXEC_BUST_CANCEL || execType == EXEC_BUST_CORRECT;
-        final long leavesQty = isBustOrCorrect ? ctx.leavesQty() : event.leavesQuantity();
+        final long leavesQty = isBustOrCorrect ? ctx.leavesQty() : reportedLeavesQty(execType, event);
 
         view.reset();
         view.orderId(ctx.orderId());
@@ -332,6 +332,19 @@ public final class ArtioExecutionReportBuilder {
             }
         }
         return true;
+    }
+
+    /// The `LeavesQty (151)` a report carries (T-0227): the event's, except that an order that
+    /// has ended without being filled (cancelled, rejected or expired) has nothing left open,
+    /// so the report says 0 whatever the event carries. `OrderQty` less `CumQty` is what was
+    /// cancelled.
+    ///
+    /// @param execType the event's execution type
+    /// @param event the matching event
+    /// @return the quantity still open for execution
+    static long reportedLeavesQty(final int execType, final MatchingEvent event) {
+        return execType == EXEC_CANCELLED || execType == EXEC_REJECTED || execType == EXEC_EXPIRED
+                ? 0L : event.leavesQuantity();
     }
 
     /// The `Text (58)` for an order the matching engine turned away or cancelled for lack of

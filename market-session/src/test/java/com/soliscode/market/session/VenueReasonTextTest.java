@@ -52,6 +52,23 @@ class VenueReasonTextTest {
                 event(REJECTED, RefusalReason.PRICE_LEVEL_LIMIT, CommandType.CANCEL_REPLACE.wireValue()))).isNull();
     }
 
+    /// T-0227: a report for an order that ended unfilled says nothing is left open, whatever
+    /// the event carries; other reports pass the event's value through.
+    @Test
+    void leavesQty_isZeroForCancelledRejectedAndExpired_andTheEventsOtherwise() {
+        final int expired = 6;
+        final int newOrder = 0;
+        final int partialFill = 1;
+        for (int ended : new int[] {CANCELLED, REJECTED, expired}) {
+            assertThat(ArtioExecutionReportBuilder.reportedLeavesQty(ended, event(ended, RefusalReason.NONE, 0)))
+                    .as("execType %d", ended).isZero();
+        }
+        for (int open : new int[] {newOrder, partialFill}) {
+            assertThat(ArtioExecutionReportBuilder.reportedLeavesQty(open, event(open, RefusalReason.NONE, 0)))
+                    .as("execType %d", open).isEqualTo(70L);
+        }
+    }
+
     private static MatchingEvent event(final int execType, final RefusalReason reason, final int refusedCommand) {
         return new MatchingEvent() {
             @Override public int eventType() { return 1; }
@@ -59,7 +76,7 @@ class VenueReasonTextTest {
             @Override public int execType() { return execType; }
             @Override public long fillPrice() { return 0L; }
             @Override public long fillQuantity() { return 0L; }
-            @Override public long leavesQuantity() { return 0L; }
+            @Override public long leavesQuantity() { return 70L; }
             @Override public long cumulativeQuantity() { return 0L; }
             @Override public long eventSeqNo() { return 0L; }
             @Override public long receiptTimestampNs() { return 0L; }

@@ -171,7 +171,7 @@ class OrderManagerBookCapacityTest {
         assertThat(events).anyMatch(e -> e.orderId() == 4L && e.fillQuantity() == 100L);
         assertThat(events).anyMatch(e -> e.orderId() == 4L
                 && e.execType() == ExecType.CANCELLED.wireValue()
-                && e.leavesQuantity() == 50L
+                && e.leavesQuantity() == 0L // T-0227: a cancelled order has nothing left open
                 && e.refusalReason() == RefusalReason.PRICE_LEVEL_LIMIT.wireValue()
                 && !e.isRequestRefusal());
         assertThat(events).noneMatch(e -> e.execType() == ExecType.REJECTED.wireValue());

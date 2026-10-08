@@ -494,7 +494,7 @@ full-refresh subscriber no longer receives book `35=X`.
 | 126 | ExpireTime | Optional for GTD; combined with ExpireDate |
 | 1 | Account | Used for self-match prevention detection |
 | 14 | CumQty | Total filled quantity |
-| 151 | LeavesQty | Remaining open quantity |
+| 151 | LeavesQty | Quantity still open for execution. `0` on every report whose `OrdStatus` is Canceled, Rejected or Expired, whoever ended the order (the participant, self-match prevention, an IOC/FOK/market residual, a mass cancel, the venue): an order that has ended has nothing left open. What was cancelled is `OrderQty (38)` less `CumQty (14)`. (T-0227: several unsolicited cancels used to carry the cancelled quantity here.) |
 | 6 | AvgPx | Average fill price (computed from cumulative notional) |
 | 31 | LastPx | Fill price for this event |
 | 32 | LastQty | Fill quantity for this event |

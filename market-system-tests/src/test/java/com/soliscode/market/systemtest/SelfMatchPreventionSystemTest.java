@@ -123,6 +123,13 @@ class SelfMatchPreventionSystemTest extends TopologyASystemTest {
 
         assertThat(sellCancel).isCancelled().hasClOrdId(sellId);
         assertThat(buyCancel).isCancelled().hasClOrdId(buyId);
+        // T-0227: a cancelled order has nothing left open. The resting order used to be
+        // reported with LeavesQty (151) = its cancelled quantity, 100.
+        for (FixView cancel : new FixView[] {sellCancel, buyCancel}) {
+            org.assertj.core.api.Assertions.assertThat(cancel.getChar(FixTags.ORD_STATUS)).isEqualTo('4');
+            org.assertj.core.api.Assertions.assertThat(cancel.getInt(FixTags.LEAVES_QTY)).as("LeavesQty").isZero();
+            org.assertj.core.api.Assertions.assertThat(cancel.getInt(FixTags.CUM_QTY)).as("CumQty").isZero();
+        }
     }
 
     // ---------- AC-SMP-05 (system): ACCOUNT key — different accounts fill ----------

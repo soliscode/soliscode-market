@@ -512,7 +512,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
                                     final OrderBook passiveSide) {
         if (!matchingEnabled) {
             // Market orders are not valid during non-matching phases; cancel immediately.
-            emitCancelledEvent(command.orderId(), command.quantity());
+            emitCancelledEvent(command.orderId());
             return;
         }
         if (passiveSide.isEmpty()) {
@@ -524,7 +524,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
         remaining = sweepOppositeBook(command, passiveSide, remaining);
 
         if (aggressorCancelledBySmp) {
-            emitCancelledEvent(command.orderId(), command.quantity());
+            emitCancelledEvent(command.orderId());
             return;
         }
 
@@ -536,7 +536,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
         // accumulated cumQty from OrderState which was already updated by the prior FILL
         // events processed in mergeAndUpdateState.
         if (remaining > 0) {
-            emitCancelledEvent(command.orderId(), remaining);
+            emitCancelledEvent(command.orderId());
         }
     }
 
@@ -544,7 +544,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
                                    final OrderBook passiveSide, final boolean ioc) {
         // IOC cannot rest; when matching is disabled there is nothing to fill — cancel immediately.
         if (!matchingEnabled && ioc) {
-            emitCancelledEvent(command.orderId(), command.quantity());
+            emitCancelledEvent(command.orderId());
             return;
         }
 
@@ -558,7 +558,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
         if (aggressorCancelledBySmp) {
             // The aggressor was cancelled mid-sweep — `remaining` is what was
             // left unfilled at the moment SMP triggered, so use it as leavesQty.
-            emitCancelledEvent(command.orderId(), remaining);
+            emitCancelledEvent(command.orderId());
             return;
         }
 
@@ -569,7 +569,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
             // filled stands and the remainder is cancelled with the reason.
             RefusalReason refused = restOrder(command, aggressiveSide, remaining, command.price());
             if (refused != RefusalReason.NONE) {
-                emitCancelledEvent(command.orderId(), remaining, refused);
+                emitCancelledEvent(command.orderId(), refused);
             }
         }
     }
@@ -577,7 +577,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
     private void processFokOrder(final MatchingCommand command, final OrderBook passiveSide) {
         if (!matchingEnabled) {
             // FOK requires immediate full execution; matching is disabled — cancel.
-            emitCancelledEvent(command.orderId(), command.quantity());
+            emitCancelledEvent(command.orderId());
             return;
         }
         long fillable = computeFillableQty(command);
@@ -588,14 +588,14 @@ public final class ClobMatchingEngine implements MatchingEngine {
         // Proceed with sweep
         sweepOppositeBook(command, passiveSide, command.quantity());
         if (aggressorCancelledBySmp) {
-            emitCancelledEvent(command.orderId(), command.quantity());
+            emitCancelledEvent(command.orderId());
         }
     }
 
     private void processCancel(final MatchingCommand command) {
         // The actual removal is done by OrderManager before calling engine;
         // engine emits the cancelled event
-        emitCancelledEvent(command.orderId(), command.quantity());
+        emitCancelledEvent(command.orderId());
     }
 
     private void processCancelReplace(final MatchingCommand command) {
@@ -627,7 +627,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
             // cannot fail. Should it ever, the order is cancelled with the reason, not lost.
             RefusalReason refused = restOrder(command, aggressiveSide, remaining, command.price());
             if (refused != RefusalReason.NONE) {
-                emitCancelledEvent(command.orderId(), remaining, refused);
+                emitCancelledEvent(command.orderId(), refused);
                 return;
             }
         }
@@ -676,7 +676,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
                     if (smpMode == SelfMatchPrevention.CANCEL_RESTING
                             || smpMode == SelfMatchPrevention.CANCEL_BOTH) {
                         iter.remove();
-                        emitCancelledEvent(resting.orderId(), resting.quantity());
+                        emitCancelledEvent(resting.orderId());
                         orderEntryPool.release(resting);
                     }
                     if (smpMode == SelfMatchPrevention.CANCEL_AGGRESSIVE
@@ -882,7 +882,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
     private void handleSmp(final MatchingCommand command, final OrderBook passiveSide, final OrderEntry resting) {
         if (smpMode == SelfMatchPrevention.CANCEL_RESTING || smpMode == SelfMatchPrevention.CANCEL_BOTH) {
             passiveSide.pollBest();
-            emitCancelledEvent(resting.orderId(), resting.quantity());
+            emitCancelledEvent(resting.orderId());
             orderEntryPool.release(resting);
         }
         // CANCEL_AGGRESSIVE is handled by the caller (sweep terminates)
@@ -984,7 +984,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
                     .clOrdId("");
         } else {
             // Per FIX 4.4: Cancelled has leavesQty=0 (nothing remains open).
-            emitCancelledEvent(command.orderId(), 0);
+            emitCancelledEvent(command.orderId());
         }
     }
 
@@ -1017,19 +1017,24 @@ public final class ClobMatchingEngine implements MatchingEngine {
 
     /// A cancellation the venue decided on, with its reason (T-0222). The event is not a
     /// request refusal: its refused command type stays 0.
-    private void emitCancelledEvent(final long orderId, final long leavesQty, final RefusalReason reason) {
-        emitCancelledEvent(orderId, leavesQty);
+    private void emitCancelledEvent(final long orderId, final RefusalReason reason) {
+        emitCancelledEvent(orderId);
         resultList.get(resultCount - 1).refusal(0, reason.wireValue());
     }
 
-    private void emitCancelledEvent(final long orderId, final long leavesQty) {
+    /// Reports an order's cancellation. The leaves quantity is always 0 (T-0227): a cancelled
+    /// order has nothing left open, whatever was unfilled when it was cancelled. (Several
+    /// unsolicited-cancel paths used to report the cancelled quantity here, which reached the
+    /// participant as `LeavesQty (151)` on an `OrdStatus=Canceled` report.) What was cancelled
+    /// is the order quantity less the cumulative quantity.
+    private void emitCancelledEvent(final long orderId) {
         MutableMatchingEventImpl event = getOrAddResultEntry();
         event.eventType(1)
                 .orderId(orderId)
                 .execType(ExecType.CANCELLED.wireValue())
                 .fillPrice(0)
                 .fillQuantity(0)
-                .leavesQuantity(leavesQty)
+                .leavesQuantity(0)
                 .cumulativeQuantity(0)
                 .eventSeqNo(0)
                 .receiptTimestampNs(0)
