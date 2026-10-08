@@ -17,6 +17,7 @@ import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
 import com.soliscode.market.marketdata.fixmd.MdFixAcceptorBridge;
 import com.soliscode.market.marketdata.fixmd.MdRequestedEntryTypes;
 import com.soliscode.market.marketdata.fixmd.plugins.fix50sp2standard.Fix50Sp2StandardPlugin;
+import com.soliscode.market.marketdata.fixmd.reject.MdRejectReasonValues;
 import com.soliscode.market.session.SessionOutboundWriter;
 
 import io.aeron.Publication;
@@ -54,17 +55,23 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
     private static final byte[] TAG_281 = "281=".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] TAG_58 = "58=".getBytes(StandardCharsets.US_ASCII);
 
-    /// Reject reason `0` — UnknownSymbol. Per FIX 4.4 `MDReqRejReason (281)`.
-    private static final char REJ_UNKNOWN_SYMBOL = '0';
-    /// Reject reason `99` — Other (per FIX 4.4 vocabulary used by the legacy
-    /// `MarketDataFIXAcceptor` for incremental-disabled / dialect-binding /
-    /// limit-exceeded / too-many-symbols paths).
-    private static final String REJ_OTHER = "99";
-    /// `MDReqRejReason (281) = 6`: the venue does not offer the requested `MDUpdateType` (T-0216).
-    private static final String REJ_UNSUPPORTED_MD_UPDATE_TYPE = "6";
-    /// `MDReqRejReason (281) = 8`: the request lists an `MDEntryType` the venue does not
-    /// publish, or none it does (T-0216).
-    private static final String REJ_UNSUPPORTED_MD_ENTRY_TYPE = "8";
+    // MDReqRejReason (281) is a single character with a closed set of FIX 4.4 values and no
+    // "other" (T-0217). Each reject path uses the closest value, or none where nothing fits:
+    // the field is optional and Text (58) always says what happened.
+    /// `0`: unknown symbol.
+    private static final char REJ_UNKNOWN_SYMBOL = MdRejectReasonValues.FIX44_UNKNOWN_SYMBOL;
+    /// `2` (insufficient bandwidth): the request exceeds one of the venue's limits, on
+    /// subscriptions per session or on symbols per request.
+    private static final char REJ_LIMIT_EXCEEDED = MdRejectReasonValues.FIX44_INSUFFICIENT_BANDWIDTH;
+    /// `6`: the venue does not offer the requested `MDUpdateType`, either because its
+    /// delivery model has no such stream (T-0216) or because the incremental feed is off.
+    private static final char REJ_UNSUPPORTED_MD_UPDATE_TYPE = MdRejectReasonValues.FIX44_UNSUPPORTED_MD_UPDATE_TYPE;
+    /// `8`: the request lists an `MDEntryType` the venue does not publish, or none it does
+    /// (T-0216).
+    private static final char REJ_UNSUPPORTED_MD_ENTRY_TYPE = MdRejectReasonValues.FIX44_UNSUPPORTED_MD_ENTRY_TYPE;
+    /// No `281`: the session has no market-data dialect bound, a venue configuration fault
+    /// that none of the FIX 4.4 reasons describes.
+    private static final char REJ_NO_REASON = MdRejectReasonValues.FIX44_NONE;
 
     /// T-0175 — FIXT.1.1 `BeginString (8)` field bytes for framing the `35=BX`
     /// ApplicationMessageRequestAck (sent only on FIXT.1.1 sessions).
@@ -146,14 +153,14 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         if (maxSymbolsPerRequest != null && noRelatedSym > maxSymbolsPerRequest) {
             LOG.info("MD subscribe rejected (symbols per request): session={} count={} limit={}",
                     session.id(), noRelatedSym, maxSymbolsPerRequest);
-            sendRequestReject(session, mdReqIdCopy, REJ_OTHER, "Too many symbols in request");
+            sendRequestReject(session, mdReqIdCopy, REJ_LIMIT_EXCEEDED, "Too many symbols in request");
             return false;
         }
 
         if (incremental && !incrementalEnabled) {
             LOG.info("MD subscribe rejected (incremental disabled): session={} symbol={}",
                     session.id(), symbol);
-            sendRequestReject(session, mdReqIdCopy, REJ_OTHER,
+            sendRequestReject(session, mdReqIdCopy, REJ_UNSUPPORTED_MD_UPDATE_TYPE,
                     FeatureRejectText.forValue(MarketDataFeature.INCREMENTAL));
             return false;
         }
@@ -163,7 +170,7 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
             LOG.info("MD subscribe rejected (unknown symbol): session={} symbol={}",
                     session.id(), symbol);
             sendRequestReject(session, mdReqIdCopy,
-                    Character.toString(REJ_UNKNOWN_SYMBOL), "Unknown symbol: " + symbol);
+                    REJ_UNKNOWN_SYMBOL, "Unknown symbol: " + symbol);
             return false;
         }
 
@@ -195,7 +202,7 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
                 && countSubscriptionsForSession(session.id()) >= maxSubscriptionsPerSession) {
             LOG.info("MD subscribe rejected (session limit): session={} symbol={} limit={}",
                     session.id(), symbol, maxSubscriptionsPerSession);
-            sendRequestReject(session, mdReqIdCopy, REJ_OTHER, "Subscription limit exceeded");
+            sendRequestReject(session, mdReqIdCopy, REJ_LIMIT_EXCEEDED, "Subscription limit exceeded");
             return false;
         }
         symbolToInstrument.put(symbol, instrumentId);
@@ -204,7 +211,7 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         if (!ok) {
             LOG.info("MD subscribe rejected (no dialect binding): session={} symbol={}",
                     session.id(), symbol);
-            sendRequestReject(session, mdReqIdCopy, REJ_OTHER, "Dialect binding not resolved");
+            sendRequestReject(session, mdReqIdCopy, REJ_NO_REASON, "Dialect binding not resolved");
             return false;
         }
         activeSubscriptions.put(subKey, session.id());
@@ -238,7 +245,7 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
             LOG.info("MD replay rejected (unknown/unsubscribed symbol): session={} symbol={}",
                     session.id(), symbol);
             sendRequestReject(session, copyOf(mdReqIdAscii, mdReqIdLength),
-                    Character.toString(REJ_UNKNOWN_SYMBOL), "Unknown symbol: " + symbol);
+                    REJ_UNKNOWN_SYMBOL, "Unknown symbol: " + symbol);
             return;
         }
         final boolean queued = bridge.onReplayRequestArtio(session, instrumentId, fromSeq, toSeq);
@@ -381,7 +388,7 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
     /// The framer prepends the session header (8/9/34/49/52/56) and
     /// appends the `10=` trailer.
     private void sendRequestReject(final Session session, final byte[] mdReqId,
-                                    final String reasonCode, final String reasonText) {
+                                    final char reasonCode, final String reasonText) {
         final int bodyLen = buildRejectBody(mdReqId, reasonCode, reasonText);
         if (bodyLen < 0) {
             LOG.warn("MD reject body too large to frame: session={} mdReqId={}",
@@ -420,12 +427,17 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
 
     /// Constructs the reject body bytes in [#rejectBodyBuffer]. Returns
     /// the body length, or `-1` if the body would overflow.
-    private int buildRejectBody(final byte[] mdReqId, final String reasonCode, final String reasonText) {
-        final byte[] reasonCodeBytes = reasonCode.getBytes(StandardCharsets.US_ASCII);
+    /// Builds the `35=Y` body: `262`, then `281` unless `reasonCode` is [#REJ_NO_REASON], then
+    /// `58`. The reason is always one FIX 4.4 character.
+    private int buildRejectBody(final byte[] mdReqId, final char reasonCode, final String reasonText) {
+        final boolean withReason = reasonCode != REJ_NO_REASON;
+        if (withReason && !MdRejectReasonValues.isFix44Value(reasonCode)) {
+            throw new IllegalArgumentException("Not a FIX 4.4 MDReqRejReason: " + reasonCode);
+        }
         final byte[] textBytes = reasonText.getBytes(StandardCharsets.US_ASCII);
         final int total = MSG_TYPE_REJECT.length + 1
                 + TAG_262.length + mdReqId.length + 1
-                + TAG_281.length + reasonCodeBytes.length + 1
+                + (withReason ? TAG_281.length + 2 : 0)
                 + TAG_58.length + textBytes.length + 1;
         if (total > rejectBodyCapacity) {
             return -1;
@@ -439,11 +451,12 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         System.arraycopy(mdReqId, 0, rejectBodyBuffer, pos, mdReqId.length);
         pos += mdReqId.length;
         rejectBodyBuffer[pos++] = SOH;
-        System.arraycopy(TAG_281, 0, rejectBodyBuffer, pos, TAG_281.length);
-        pos += TAG_281.length;
-        System.arraycopy(reasonCodeBytes, 0, rejectBodyBuffer, pos, reasonCodeBytes.length);
-        pos += reasonCodeBytes.length;
-        rejectBodyBuffer[pos++] = SOH;
+        if (withReason) {
+            System.arraycopy(TAG_281, 0, rejectBodyBuffer, pos, TAG_281.length);
+            pos += TAG_281.length;
+            rejectBodyBuffer[pos++] = (byte) reasonCode;
+            rejectBodyBuffer[pos++] = SOH;
+        }
         System.arraycopy(TAG_58, 0, rejectBodyBuffer, pos, TAG_58.length);
         pos += TAG_58.length;
         System.arraycopy(textBytes, 0, rejectBodyBuffer, pos, textBytes.length);

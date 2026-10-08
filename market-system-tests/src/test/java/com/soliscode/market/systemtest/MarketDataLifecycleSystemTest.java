@@ -108,6 +108,20 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
         assertThatSnapshot(msftSnap).hasSymbol("MSFT");
     }
 
+    /// T-0217: this venue runs without the incremental feed, so an incremental subscription
+    /// (`MDUpdateType=1`) is rejected with `MDReqRejReason=6` (unsupported MDUpdateType), a
+    /// single FIX 4.4 character. It used to be `99`, which FIX 4.4 does not define.
+    @Test
+    void subscribeIncremental_whenTheFeedIsOff_isRejectedWithReason6() {
+        artioMarketDataClient.subscribeIncremental("AAPL");
+
+        FixView rej = artioMarketDataClient.awaitMarketDataRequestReject(TIMEOUT);
+        assertThat(rej.msgType()).isEqualTo("Y");
+        assertThat(rej.getString(FixTags.MD_REQ_REJ_REASON))
+                .as("MDReqRejReason (281)").isEqualTo("6");
+        assertThat(rej.getString(FixTags.TEXT)).contains("INCREMENTAL");
+    }
+
     /// AC-MD-03 (refined): A `MarketDataRequest` for a symbol that is
     /// not registered in the `DepthCacheStore` produces a
     /// `MarketDataRequestReject` (35=Y) with

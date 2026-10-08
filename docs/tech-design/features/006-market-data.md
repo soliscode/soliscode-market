@@ -714,12 +714,12 @@ All properties are bound into `MarketProperties.MarketData` by `@ConfigurationPr
 | Pool exhausted (matching thread) | `InstrumentProcessor` | Drop `BookChanged` event; increment `market.data.book_changed.dropped` Agrona counter; log rate-limited WARN (≤ once/second per instrument); `DepthCacheStore` not updated for dropped event |
 | `BookChanged` queue full (matching thread) | `InstrumentProcessor` | Return claimed buffer to pool; increment dropped counter; same WARN as above |
 | Unknown symbol in `MarketDataRequest` | `MarketDataAcceptor` | Send `MarketDataRequestReject` (Y), `MDReqRejReason=0` for that symbol; continue processing other symbols in the request |
-| `max-subscriptions-per-session` exceeded | `MarketDataAcceptor` | `MarketDataRequestReject` (Y), `MDReqRejReason=99`, `Text="Subscription limit exceeded"`; existing subscriptions unaffected |
-| `max-symbols-per-request` exceeded | `MarketDataAcceptor` | `MarketDataRequestReject` (Y), `MDReqRejReason=99`, `Text="Too many symbols in request"`; no subscriptions created from that request |
+| `max-subscriptions-per-session` exceeded | `MarketDataAcceptor` | `MarketDataRequestReject` (Y), `MDReqRejReason=2`, `Text="Subscription limit exceeded"`; existing subscriptions unaffected |
+| `max-symbols-per-request` exceeded | `MarketDataAcceptor` | `MarketDataRequestReject` (Y), `MDReqRejReason=2`, `Text="Too many symbols in request"`; no subscriptions created from that request |
 | Subscriber socket not writable (`EAGAIN`) | `IoThread` | Leave `pendingSlot` populated; retry on next cycle; newer snapshot from next dispatch overwrites slot (coalescing); increment `market.data.subscriber.coalesced` |
 | Sink SPSC queue full | `BookChangeConsumer` | Drop `MarketDataPoint`; increment `market.data.sink.dropped` counter; market-data thread never blocks |
 | Sink write failure | `SinkThread` | Log ERROR; continue; no impact on snapshot delivery |
-| Relay not yet ready (`MarketDataRequest` received before `DUMP_END`) | Relay `MarketDataAcceptor` | Enqueue in pre-ready queue (capacity `relay.pre-ready-queue-capacity`); if queue full: `MarketDataRequestReject` (Y), `MDReqRejReason=99`, `Text="Relay not ready — queue full"` |
+| Relay not yet ready (`MarketDataRequest` received before `DUMP_END`) | Relay `MarketDataAcceptor` | Enqueue in pre-ready queue (capacity `relay.pre-ready-queue-capacity`); if queue full: `MarketDataRequestReject` (Y), `MDReqRejReason=2`, `Text="Relay not ready — queue full"` |
 | Relay receives unknown frame type byte | Relay consumer | Log WARN; skip frame; increment error counter |
 | Relay connects to non-primary upstream | Relay startup | Log FATAL and exit |
 | I/O thread crash (uncaught exception) | `IoThread` | Log FATAL; send FIX `Logout` to all subscribers on that thread; increment `market.data.io.thread.crashes` counter; remaining threads continue unaffected |

@@ -2198,7 +2198,7 @@ Scenarios are grouped by test class. Each test class extends either `TopologyASy
 **Steps:**
 - Subscribe incrementally to AAPL; Assert: initial snapshot received
 - Subscribe incrementally to MSFT; Assert: initial snapshot received
-- Subscribe incrementally to GOOG (exceeds limit); Assert: `MarketDataRequestReject` (35=Y), MDReqRejReason=99
+- Subscribe incrementally to GOOG (exceeds limit); Assert: `MarketDataRequestReject` (35=Y), MDReqRejReason=2
 
 **Teardown:** Unsubscribe all.
 

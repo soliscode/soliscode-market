@@ -125,6 +125,29 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     @Test
+    void subscribe_instrumentWithNoChannel_repliesWith35YAndNoMDReqRejReason() {
+        // T-0217: no FIX 4.4 reason describes "this feed has no channel for the instrument";
+        // the reject carries the text and no 281 (it used to carry 281=99).
+        controlPlane.stop();
+        controlPlane = new FixControlPlane(
+                new MdSbePluginRegistry(List.of(), List.of()),
+                FixControlPlane.Entitlements.ALLOW_ALL,
+                new SnapshotProviderStub());
+        controlPlane.start();
+        acceptor = new CapturingAcceptor(controlPlane, depthCacheStore, RETRANSMISSION_PORT);
+
+        acceptor.handleMarketDataRequest(session,
+                ascii(SYMBOL), SYMBOL.length(), ascii("REQ-7"), "REQ-7".length(), (byte) '1');
+
+        assertThat(acceptor.captured).hasSize(1);
+        final Capture reply = acceptor.captured.get(0);
+        assertThat(reply.mdReqId()).isEqualTo("REQ-7");
+        assertThat(reply.fields()).doesNotContainKey(281);
+        assertThat(reply.fields().get(58)).isNotBlank();
+        assertThat(reply.fields()).doesNotContainKey(MdSbeArtioFixControlPlaneAcceptor.TAG_TRANSPORT_KIND);
+    }
+
+    @Test
     void subscribe_unknownSymbol_repliesWith35YAndUnknownSymbolReason() {
         acceptor.handleMarketDataRequest(session,
                 ascii("ZZZZ"), 4, ascii("REQ-3"), 5, (byte) '1');

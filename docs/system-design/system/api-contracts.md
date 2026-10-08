@@ -370,7 +370,7 @@ The external API between participants and the system uses FIX 4.4. Key message t
 | X | MarketDataIncrementalRefresh | B (market data) | Per-level incremental depth update (Feature 026), sent to `MDUpdateType=1` subscribers, and trade prints, sent to incremental subscribers that listed `MDEntryType=2`. Layout in "Market Data Message Layouts" below |
 | f | SecurityStatus | B (market data) | Trading status of one instrument: sent when the status changes, and after a subscriber's first snapshot when the instrument is not in continuous trading |
 | h | TradingSessionStatus | B (market data) | Venue-wide session event (session start / end, market open / close) |
-| Y | MarketDataRequestReject | B (market data) | Rejection of a `MarketDataRequest`; key fields: MDReqID (tag 262), MDReqRejReason (tag 281: `0`=Unknown Symbol, `99`=Other), Text (tag 58) |
+| Y | MarketDataRequestReject | B (market data) | Rejection of a `MarketDataRequest`; key fields: MDReqID (tag 262), MDReqRejReason (tag 281, optional; see "Market data request reject reasons"), Text (tag 58) |
 | AI | QuoteStatusReport | B-RFQ (RFQ port, default 9879) | Quote submission confirmation; rejection notifications; RFQ lifecycle state notifications; done-away notifications (`QuoteStatus=17 Canceled, Text="Done Away"` when `done-away-notification=true`; `QuoteStatus=7 Expired` otherwise); timer-based quote or RFQ expiry (`QuoteStatus=7 Expired`); counter-price relay to targeted dealer (`QuoteStatus=16 Active, Text="Counter"` with counter price in `BidPx`/`OfferPx`) |
 | AG | QuoteRequestReject | B-RFQ (RFQ port, default 9879) | Rejection of a `QuoteRequest` that cannot be initiated |
 | AE | TradeCaptureReport | C (drop copy) | Post-trade fill report sent to drop copy sessions; see TradeCaptureReport section below |
@@ -529,7 +529,7 @@ full-refresh subscriber no longer receives book `35=X`.
 **FIX certification guide note:** Counterparty systems must not treat `QuoteStatus=16` as a single-meaning value. The `Text` field (tag 58) and presence or absence of `QuoteID` (tag 117) are the normative disambiguation signals. This dual usage should be documented in the FIX certification materials distributed to all RFQ participants.
 | 115 | OnBehalfOfCompID | Used in dealer-facing messages when anonymisation is configured; carries the venue's identity rather than the requester's |
 | 262 | MDReqID | Client-assigned identity on `MarketDataRequest`; echoed in `MarketDataSnapshotFullRefresh` and `MarketDataRequestReject` |
-| 281 | MDReqRejReason | Used in `MarketDataRequestReject (35=Y)`: `0`=Unknown Symbol; `99`=Other (e.g. subscription limit exceeded) |
+| 281 | MDReqRejReason | Used in `MarketDataRequestReject (35=Y)`. One FIX 4.4 character, optional. The venue sends `0` (unknown symbol), `2` (a limit was exceeded), `4` (SBE control plane: unsupported SubscriptionRequestType), `6` (unsupported MDUpdateType) or `8` (unsupported MDEntryType), or omits the field. See "Market data request reject reasons" |
 
 #### ExecType: FIX 4.4 Symbolic → SBE Numeric Mapping
 
@@ -820,9 +820,22 @@ type=RfqCancelled|targSessId=1|rfqId=9000000001|status=0
 - **Response:** an initial FIX MarketDataSnapshotFullRefresh (MsgType=W), then, per book change, a MsgType=W for a full-refresh subscriber or a MarketDataIncrementalRefresh (MsgType=X) for an incremental one. See "Market Data Delivery Contract"
 - **Status on join:** when the instrument is not in continuous trading, the first snapshot is followed by a FIX SecurityStatus (MsgType=f) carrying its current `SecurityTradingStatus (326)`. See "Market Data Message Layouts"
 - **Error (unknown symbol):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=0 (Unknown Symbol)`, `Text="Unknown symbol"`
-- **Error (subscription or request limit exceeded):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=99 (Other)`, Text indicates which limit was exceeded
+- **Error (subscription or request limit exceeded):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=2` (insufficient bandwidth), Text indicates which limit was exceeded
 - **Error (update type not offered):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=6`, when the venue's delivery model does not offer the requested `MDUpdateType` (and `update-type-mismatch=REJECT`, the default)
 - **Error (entry type not published):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=8`, when `NoMDEntryTypes` names a type other than Bid, Offer or Trade, or none
+- **Market data request reject reasons.** `MDReqRejReason (281)` is a single character with a closed set of FIX 4.4 values (`0`–`9`, `A`–`C`) and no "other". The venue sends only these, each the closest value for its case, and leaves the field out (it is optional) where none fits. `Text (58)` is always present and says what happened. Before T-0217 four of these cases carried `281=99`, which is not a FIX 4.4 value and which a one-character decoder reads as `9` (unsupported TradingSessionID).
+
+  | Case | `281` | `Text (58)` |
+  |------|-------|-------------|
+  | Symbol not known to the venue | `0` unknown symbol | `Unknown symbol: <symbol>` |
+  | Session's subscription limit reached (`max-subscriptions-per-session`) | `2` insufficient bandwidth | `Subscription limit exceeded` |
+  | More symbols than one request may carry (`max-symbols-per-request`) | `2` insufficient bandwidth | `Too many symbols in request` |
+  | `MDUpdateType=1` while the incremental feed is off | `6` unsupported MDUpdateType | `Feature MARKET_DATA.INCREMENTAL is not enabled at this venue` |
+  | `MDUpdateType` the venue's delivery model does not offer | `6` unsupported MDUpdateType | `Unsupported MDUpdateType: …` |
+  | Entry type the venue does not publish, or none listed | `8` unsupported MDEntryType | `Unsupported MDEntryType: …` |
+  | No market-data dialect bound to the session (a venue configuration fault) | omitted | `Dialect binding not resolved` |
+
+  `2` is the nearest FIX 4.4 value for a limit: the standard has no "limit exceeded". The SBE feed's FIX control plane uses the same rule: `0` for an unknown or not-entitled instrument (entitlement failures are reported as unknown symbols), `4` for an unsupported SubscriptionRequestType, and no `281` when the feed has no channel for the instrument.
 - **MDReqID echo requirement:** tag 262 (`MDReqID`) MUST be echoed from the original `MarketDataRequest` in every `MarketDataRequestReject (35=Y)` message. FIX 4.4 requires this for client correlation. No `MarketDataRequestReject` is sent without the original `MDReqID` value present.
 - **Error (wrong port):** FIX BusinessMessageReject (MsgType=j), `BusinessRejectReason=3 (UnsupportedMessageType)` — `MarketDataRequest` received on the order-entry port (port A)
 - **Idempotency:** Conditional. Repeated subscription requests for the same instrument are idempotent.
@@ -844,7 +857,7 @@ When the venue feature catalog (`market.features`, see [architecture.md §5.12](
 | Disabled `Side` on `NewOrderSingle` (e.g. `Side=5 (SellShort)` when `sides.SELL_SHORT` is off) | `ExecutionReport (35=8)` `ExecType=8`, `OrdStatus=8` | `OrdRejReason=99 (Other)` | `"Feature SIDES.{VALUE} is not enabled at this venue"` |
 | Disabled `ExecInst` flag on `NewOrderSingle` | `ExecutionReport (35=8)` `ExecType=8`, `OrdStatus=8` | `OrdRejReason=11 (UnsupportedOrderCharacteristic)` | `"Feature EXEC_INST.{VALUE} is not enabled at this venue"` |
 | Disabled `PegPriceType` on `NewOrderSingle` (with `OrdType=PEGGED`) | `ExecutionReport (35=8)` `ExecType=8`, `OrdStatus=8` | `OrdRejReason=11 (UnsupportedOrderCharacteristic)` | `"Feature PEG_TYPES.{VALUE} is not enabled at this venue"` |
-| `MarketDataRequest (35=V)` with `MDUpdateType=1 (Incremental)` when `market-data.INCREMENTAL` is off | `MarketDataRequestReject (35=Y)` (with the original `MDReqID` echoed) | `MDReqRejReason=99 (Other)` | `"Feature MARKET_DATA.INCREMENTAL is not enabled at this venue"` |
+| `MarketDataRequest (35=V)` with `MDUpdateType=1 (Incremental)` when `market-data.INCREMENTAL` is off | `MarketDataRequestReject (35=Y)` (with the original `MDReqID` echoed) | `MDReqRejReason=6` (unsupported MDUpdateType) | `"Feature MARKET_DATA.INCREMENTAL is not enabled at this venue"` |
 | Authorisation failure (e.g. `OrderMassActionRequest (35=CA)` on a non-admin session even though `MASS_ACTION` is enabled) | `BusinessMessageReject (35=j)` | `BusinessRejectReason=6 (Application Not Available)` | `"MASS_ACTION requires admin session"` |
 | Outbound feature disabled (e.g. `SECURITY_STATUS` off): platform does **not** emit `SecurityStatus (35=f)`. | *no message emitted* | n/a | n/a — absence is the signal |
 | Pre-trade behaviour disabled (e.g. `SELF_MATCH_PREVENTION` off): matching engine simply skips the SMP step. | *no participant-visible reject* | n/a | n/a — internal engine concern |

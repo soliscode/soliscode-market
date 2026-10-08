@@ -255,6 +255,23 @@ final class Fix44StandardPluginTest {
         assertThat(tags).containsEntry("58", "Unknown instrument");
     }
 
+    @Test
+    void encodeMdRequestReject_usesAFix44ReasonForEachCanonicalReason_orLeavesItOut() {
+        // T-0217: 281 is one character from the FIX 4.4 set; where none fits it is omitted.
+        assertThat(rejectTags(MdRejectReason.UNAUTHORIZED)).containsEntry("281", "0");
+        assertThat(rejectTags(MdRejectReason.DUPLICATE_MDREQID)).containsEntry("281", "1");
+        assertThat(rejectTags(MdRejectReason.SUBSCRIPTION_LIMIT_EXCEEDED)).containsEntry("281", "2");
+        assertThat(rejectTags(MdRejectReason.FEATURE_NOT_ENABLED))
+                .doesNotContainKey("281")
+                .containsEntry("58", "Feature not enabled");
+    }
+
+    private Map<String, String> rejectTags(final MdRejectReason reason) {
+        final byte[] outBuf = new byte[256];
+        final int len = plugin.encodeMdRequestReject(SUBSCRIBER, reason, "REQ-9", outBuf, 0);
+        return parseTags(outBuf, 0, len);
+    }
+
     private static IncrementalRefreshEvent event(final int instrumentId, final long rptSeq, final int[][] entries) {
         return new IncrementalRefreshEvent() {
             @Override public int instrumentId() { return instrumentId; }

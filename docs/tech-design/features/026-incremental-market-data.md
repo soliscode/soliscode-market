@@ -595,7 +595,7 @@ int mdUpdateType = msg.isSetField(265) ? msg.getInt(265) : 0;
 boolean incremental = (mdUpdateType == 1);
 
 if (incremental && !incrementalEnabled) {
-    // Send MarketDataRequestReject (Y), MDReqRejReason=99,
+    // Send MarketDataRequestReject (Y), MDReqRejReason=6,
     // Text="Incremental feed not enabled"
     return;
 }
@@ -832,8 +832,8 @@ If the subscriber missed previous events (e.g. was slow), gap detection triggers
 | Relay DELTA frame lost (relay process failure) | Relay subscribers receive TCP disconnect and must reconnect. On reconnect, the relay serves a fresh initial snapshot from its local `DepthCacheEntry` after the subscriber re-subscribes. Consistent with Feature 006 relay failure handling (AC-MD-20). | `RelayFrameDispatcher`, `MarketDataAcceptor` |
 | Slow incremental subscriber (socket not writable on delta arrival) | First coalesce: pending DELTA slot replaced with `35=W` from `DepthCacheEntry`; `market.data.subscriber.coalesced` incremented. Subsequent coalesces: snapshot refreshed in place. On drain: subscriber receives `35=W`, detects gap on next `35=X`, re-subscribes. Does not delay other subscribers. | `IoThread` |
 | Relay-level slow incremental subscriber | Relay `IoThread` applies the same DELTA-to-SNAPSHOT coalesce rule. Relay encodes snapshot from relay's local `DepthCacheEntry`. `market.data.subscriber.coalesced` incremented. | Relay `IoThread` |
-| `market.market-data.incremental.enabled=false` with `MDUpdateType=1` request | `MarketDataRequestReject (35=Y)`, `MDReqRejReason=99`, `Text="Incremental feed not enabled"`. | `MarketDataAcceptor` |
-| `MDUpdateType=1` subscription exceeds `max-subscriptions-per-session` | `MarketDataRequestReject (35=Y)`, `MDReqRejReason=99`, `Text="Subscription limit exceeded"`. Existing subscriptions unaffected. | `MarketDataAcceptor` |
+| `market.market-data.incremental.enabled=false` with `MDUpdateType=1` request | `MarketDataRequestReject (35=Y)`, `MDReqRejReason=6`, `Text="Incremental feed not enabled"`. | `MarketDataAcceptor` |
+| `MDUpdateType=1` subscription exceeds `max-subscriptions-per-session` | `MarketDataRequestReject (35=Y)`, `MDReqRejReason=2`, `Text="Subscription limit exceeded"`. Existing subscriptions unaffected. | `MarketDataAcceptor` |
 | `MDUpdateType=1` for unknown symbol | `MarketDataRequestReject (35=Y)`, `MDReqRejReason=0` (Unknown Symbol). Symbol validation occurs before subscription mode is evaluated. | `MarketDataAcceptor` |
 | Halt/EOD event received by incremental subscriber | `InstrumentProcessor` emits `BookChanged` (full snapshot) for halt (non-empty) or empty-depth EOD. `BookChangeConsumer` dispatches `35=W` to all subscribers. Relay forwards halt `SNAPSHOT` frame to all relay subscribers regardless of incremental flag (Rule IMD-12). | `InstrumentProcessor`, `BookChangeConsumer`, `RelayFrameDispatcher` |
 | Sequence number rollover | Subscriber observes an apparent gap (large `RptSeq` → small `RptSeq`) and re-subscribes. Server treats rollover as normal. Fresh initial snapshot carries the new sequence number as baseline. | Subscriber-side; standard re-subscribe flow |
@@ -864,9 +864,9 @@ If the subscriber missed previous events (e.g. was slow), gap detection triggers
 | AC-IMD-17 | EOD cancellation: all subscribers receive `35=W` with zero depth levels | `InstrumentProcessor` emits `BookChanged` with empty depth; same dispatch path |
 | AC-IMD-18 | Auction uncross: `BookDelta` events emitted after uncross; MODIFY/DELETE per affected level | `AuctionManager` — post-uncross delta emission in `InstrumentProcessor`; one `BookDelta` per affected level set |
 | AC-IMD-19 | PRE_OPEN: limit order produces `BookDelta` with ADD; incremental subscriber receives `35=X` | `InstrumentProcessor` — ADD entry emitted during collection phase; normal delta path |
-| AC-IMD-20 | Subscription exceeding limit with `MDUpdateType=1` → `Y` reject, reason 99 | `MarketDataAcceptor.onMessage()` — subscription count check before mode-specific handling |
+| AC-IMD-20 | Subscription exceeding limit with `MDUpdateType=1` → `Y` reject, reason 2 | `MarketDataAcceptor.onMessage()` — subscription count check before mode-specific handling |
 | AC-IMD-21 | `MDUpdateType=1` for unknown symbol → `Y` reject, reason 0 | `MarketDataAcceptor.onMessage()` — symbol validation before subscription mode evaluation |
-| AC-IMD-22 | `incremental.enabled=false` with `MDUpdateType=1` → `Y` reject, reason 99, text "Incremental feed not enabled" | `MarketDataAcceptor.onMessage()` — feature flag check early in handler |
+| AC-IMD-22 | `incremental.enabled=false` with `MDUpdateType=1` → `Y` reject, reason 6, text "Incremental feed not enabled" | `MarketDataAcceptor.onMessage()` — feature flag check early in handler |
 | AC-IMD-23 | Primary emits `DELTA (0x05)` frames on relay channel for `BookDelta` events | `BookChangeConsumer.handleBookDelta()` → `RelayPublisher.publishDelta()` |
 | AC-IMD-24 | Relay forwards DELTA frames only to incremental subscribers | `RelayFrameDispatcher.onDeltaFrame()` — filter on `handle.incremental == true` |
 | AC-IMD-25 | Relay coalescing: pending DELTA slot replaced with SNAPSHOT from relay `DepthCacheEntry`; counter incremented | Relay `IoThread.setDeltaPending()` — same DELTA-to-SNAPSHOT coalesce logic as primary |

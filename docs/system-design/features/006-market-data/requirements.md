@@ -123,9 +123,9 @@ When the sink SPSC queue is full, the data point is dropped and a counter increm
 
 ### Rule D-20 — Subscription Count Limits (Optional)
 
-If `market.market-data.max-subscriptions-per-session` is configured, a `MarketDataRequest` that would cause the session's active subscription count to exceed this limit is rejected with `MarketDataRequestReject (35=Y)`, `MDReqRejReason=99`, `Text="Subscription limit exceeded"`. The existing subscriptions for that session are unaffected.
+If `market.market-data.max-subscriptions-per-session` is configured, a `MarketDataRequest` that would cause the session's active subscription count to exceed this limit is rejected with `MarketDataRequestReject (35=Y)`, `MDReqRejReason=2`, `Text="Subscription limit exceeded"`. The existing subscriptions for that session are unaffected.
 
-If `market.market-data.max-symbols-per-request` is configured, a `MarketDataRequest` containing more `NoRelatedSym` entries than this limit is rejected immediately with `MarketDataRequestReject (35=Y)`, `MDReqRejReason=99`, `Text="Too many symbols in request"`. No subscriptions from that request are created.
+If `market.market-data.max-symbols-per-request` is configured, a `MarketDataRequest` containing more `NoRelatedSym` entries than this limit is rejected immediately with `MarketDataRequestReject (35=Y)`, `MDReqRejReason=2`, `Text="Too many symbols in request"`. No subscriptions from that request are created.
 
 Both limits are optional; unconfigured means no limit is enforced (default).
 
@@ -186,8 +186,8 @@ If a market data I/O thread terminates abnormally (uncaught exception), the mark
 | AC-MD-44 | `InfluxDbTimeSeriesSink` writes data points via Line Protocol and they are queryable via Flux (Testcontainers) | Integration |
 | AC-MD-45 | Only the sink module on the classpath is instantiated; no other database drivers are loaded | Unit |
 | AC-MD-46 | `MarketDataPoint` includes all fields from enabled field groups and omits fields from disabled groups | Unit |
-| AC-MD-50 | Subscription request that would exceed `max-subscriptions-per-session` → `MarketDataRequestReject (Y)`, `MDReqRejReason=99`, Text contains "Subscription limit"; existing subscriptions for that session remain active | Unit |
-| AC-MD-51 | `MarketDataRequest` with more `NoRelatedSym` entries than `max-symbols-per-request` → `MarketDataRequestReject (Y)`, `MDReqRejReason=99`, Text contains "Too many symbols"; no subscriptions created from that request | Unit |
+| AC-MD-50 | Subscription request that would exceed `max-subscriptions-per-session` → `MarketDataRequestReject (Y)`, `MDReqRejReason=2`, Text contains "Subscription limit"; existing subscriptions for that session remain active | Unit |
+| AC-MD-51 | `MarketDataRequest` with more `NoRelatedSym` entries than `max-symbols-per-request` → `MarketDataRequestReject (Y)`, `MDReqRejReason=2`, Text contains "Too many symbols"; no subscriptions created from that request | Unit |
 | AC-MD-52 | Subscription to a HALTED or SUSPENDED instrument → accepted; current (frozen) DepthCache snapshot sent immediately; no further snapshots until a book-changing event occurs (behaviour is identical for HALTED and SUSPENDED — both states freeze the book from the market-data layer's perspective) | Integration |
 | AC-MD-53 | Subscription to a HALTED instrument → the first snapshot is followed by a `35=f` whose `SecurityTradingStatus` reflects the halted state (T-0215, replaces the status-in-snapshot wording) | Unit + system |
 | AC-MD-54 | Pool exhausted during a book change: `DepthCache` is **not** updated for the dropped event; a subscriber that (re)subscribes during the exhaustion window receives a snapshot reflecting the last pre-exhaustion book state, not the current state; `market.data.book_changed.dropped` counter is incremented | Unit |
@@ -222,7 +222,7 @@ If a market data I/O thread terminates abnormally (uncaught exception), the mark
 | `market.market-data.relay.channel` | URI string | -- | Internal channel URI (e.g. `chronicle:///var/data/md-relay` or `tcp://primary-host:9100`) |
 | `market.market-data.relay.count` | integer | -- | Number of relay processes. Informational only — used for operator documentation and capacity planning; not enforced by the runtime and not referenced by any built-in metric or alert. Operators may omit this key. Setting an incorrect value (e.g. `count=3` when only 2 relays are deployed) has no runtime effect — the engine does not validate or act on this value. |
 | `market.market-data.relay.dump-interval-ms` | positive integer | `5000` | Interval at which the primary broadcasts a full DepthCache dump to the relay channel |
-| `market.market-data.relay.pre-ready-queue-capacity` | positive integer | `64` | Maximum number of `MarketDataRequest` messages queued while the relay is initializing (before `DepthCache` is populated from the dump broadcast). When the queue is full, further requests are rejected with `MarketDataRequestReject` (MDReqRejReason=99, Text='Relay not ready — queue full') and must be retried by the subscriber. |
+| `market.market-data.relay.pre-ready-queue-capacity` | positive integer | `64` | Maximum number of `MarketDataRequest` messages queued while the relay is initializing (before `DepthCache` is populated from the dump broadcast). When the queue is full, further requests are rejected with `MarketDataRequestReject` (MDReqRejReason=2, Text='Relay not ready — queue full') and must be retried by the subscriber. |
 | `market.market-data.relay.upstream-stale-timeout-ms` | non-negative integer | `10000` | Maximum milliseconds the relay tolerates an upstream connection outage before closing all subscriber FIX sessions and reconnecting (Rule D-09b). `0` = unlimited (relay waits indefinitely; not recommended in production). |
 | `market.market-data.relay.port` | positive integer | -- | FIX port on which this relay process accepts subscriber connections; distinct per relay process; required when `role=relay` |
 | `market.market-data.relay.upstream-host` | string | -- | Hostname or IP address of the upstream primary market-data process; required when `role=relay`; ignored when `role=primary` |

@@ -257,15 +257,15 @@ Records all `publish()` calls (type byte, instrument ID, body bytes). Lets relay
 | `haltedInstrument_subscriptionAccepted` | Subscription to an instrument with `HALTED` trading status is accepted and immediate snapshot sent | AC-MD-52 |
 | `haltedInstrument_withTradingStatus_snapshotIncludesStatus` | With `TRADING_STATUS` in fields, snapshot for halted instrument includes tag 326 reflecting halted state | AC-MD-53 |
 | `relayNotReady_queuesRequest` | When relay is not yet in ready state, `MarketDataRequest` is queued (not rejected or processed immediately) | AC-MD-19 |
-| `relayNotReady_queueFull_sendsReject` | When pre-ready queue is full, `MarketDataRequest` → `MarketDataRequestReject` (Y), `MDReqRejReason=99`, Text contains "Relay not ready" | design (requirements.md) |
+| `relayNotReady_queueFull_sendsReject` | When pre-ready queue is full, `MarketDataRequest` → `MarketDataRequestReject` (Y), `MDReqRejReason=2`, Text contains "Relay not ready" | design (requirements.md) |
 
 ### `MarketDataAcceptorLimitsTest`
 
 | Method | What it verifies | AC |
 |--------|----------------|----|
-| `maxSubscriptionsPerSession_exceeded_sendsReject` | When session has reached limit and requests another subscription → `MarketDataRequestReject` (Y), `MDReqRejReason=99`, Text contains "Subscription limit" | AC-MD-50 |
+| `maxSubscriptionsPerSession_exceeded_sendsReject` | When session has reached limit and requests another subscription → `MarketDataRequestReject` (Y), `MDReqRejReason=2`, Text contains "Subscription limit" | AC-MD-50 |
 | `maxSubscriptionsPerSession_existingSubscriptionsUnaffected` | Rejection of a new subscription does not remove existing active subscriptions | AC-MD-50 |
-| `maxSymbolsPerRequest_exceeded_sendsReject_noSubscriptionsCreated` | Request with more symbols than limit → `MarketDataRequestReject` (Y), `MDReqRejReason=99`, Text contains "Too many symbols"; no subscriptions from that request | AC-MD-51 |
+| `maxSymbolsPerRequest_exceeded_sendsReject_noSubscriptionsCreated` | Request with more symbols than limit → `MarketDataRequestReject` (Y), `MDReqRejReason=2`, Text contains "Too many symbols"; no subscriptions from that request | AC-MD-51 |
 | `maxSubscriptionsPerSession_notConfigured_noLimit` | When `max-subscriptions-per-session` is absent from config, requests beyond any implicit count are accepted | AC-MD-50 |
 | `maxSymbolsPerRequest_notConfigured_noLimit` | When `max-symbols-per-request` is absent from config, large requests are accepted | AC-MD-51 |
 

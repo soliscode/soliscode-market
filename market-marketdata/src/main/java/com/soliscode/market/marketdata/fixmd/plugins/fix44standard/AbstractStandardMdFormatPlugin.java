@@ -240,8 +240,10 @@ public abstract class AbstractStandardMdFormatPlugin implements MdFixFormatPlugi
             final byte[] outBuf, final int outOffset) {
         int pos = FixTagWriter.writeStringField(outBuf, outOffset, TAG_MSG_TYPE, MSG_TYPE_MARKET_DATA_REJECT);
         pos = FixTagWriter.writeStringField(outBuf, pos, TAG_MD_REQ_ID, mdReqId);
-        pos = FixTagWriter.writeCharField(outBuf, pos, TAG_MD_REQ_REJ_REASON,
-                MdRejectReasonValues.toFix44(reason));
+        final char rejReason = MdRejectReasonValues.toFix44(reason);
+        if (rejReason != MdRejectReasonValues.FIX44_NONE) {
+            pos = FixTagWriter.writeCharField(outBuf, pos, TAG_MD_REQ_REJ_REASON, rejReason);
+        }
         final byte[] text = MdRejectReasonValues.textTokenBytes(reason);
         pos = FixTagWriter.writeBytesField(outBuf, pos, TAG_TEXT, text, 0, text.length);
         return pos - outOffset;

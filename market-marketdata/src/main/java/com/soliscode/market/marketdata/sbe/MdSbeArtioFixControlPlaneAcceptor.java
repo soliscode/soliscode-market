@@ -324,7 +324,10 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
     private void sendReject(final Session session, final byte[] mdReqId, final int mdReqIdLen,
                              final int reasonCode, final String reasonText) {
         int pos = writeReplyPrefix();
-        pos = writeIntField(pos, 281, reasonCode);
+        if (reasonCode >= 0) {
+            // T-0217: a negative code means no FIX 4.4 MDReqRejReason fits; 281 is optional.
+            pos = writeIntField(pos, 281, reasonCode);
+        }
         pos = writeStringField(pos, 58, reasonText);
         send(session, mdReqId, mdReqIdLen, pos);
     }

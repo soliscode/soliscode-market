@@ -213,6 +213,6 @@ class FullyRestrictedVenueSystemTest extends TopologyASystemTest {
     void marketDataIncrementalRequest_isRejected_withCatalogVocab() {
         // Once T-0035 lands, send a MarketDataRequest (35=V) with
         // MDUpdateType=1 (Incremental) and assert MarketDataRequestReject
-        // (35=Y) MDReqRejReason=99.
+        // (35=Y) MDReqRejReason=6 (unsupported MDUpdateType; T-0217).
     }
 }

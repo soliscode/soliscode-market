@@ -151,15 +151,15 @@ The venue MUST hold a new subscription in a state where incremental fan-out is s
 
 The platform MUST define a canonical `MdRejectReason` enum carrying the venue-wide MD subscription-reject reasons. The plugin's `encodeMdRequestReject` hook receives a value from this enum and translates it to the dialect's wire reason codes (FIX `MDReqRejReason` tag 281 and human-readable `Text` tag 58).
 
-The v1 enum MUST include at minimum:
+`MDReqRejReason` is a single character with a closed set of FIX 4.4 values and no "other". A plugin MUST write one of them or leave the field out, never `99` (T-0217). The v1 enum MUST include at minimum:
 
 | `MdRejectReason` value | FIX 4.4 `MDReqRejReason` (tag 281) | Suggested `Text` (tag 58) | Source |
 |------------------------|-----------------------------------|---------------------------|--------|
 | `UNKNOWN_SYMBOL` | `0` (Unknown Symbol) | `"unknown instrument"` | Inbound `35=V` references an `Symbol` / `SecurityID` not known to the venue. |
 | `UNAUTHORIZED` | `0` (Unknown Symbol; matches F-026's convention of masking entitlement failures) | `"not entitled"` | Firm / session entitlement check failed (SUB-5). |
-| `SUBSCRIPTION_LIMIT_EXCEEDED` | `99` (Other) | `"subscription limit exceeded"` | Session-level or firm-level cap on active subscriptions reached. |
-| `DUPLICATE_MDREQID` | `2` (Duplicate MDReqID) | `"duplicate MDReqID"` | Inbound `35=V` reuses an MDReqID already active on the session. |
-| `FEATURE_NOT_ENABLED` | `99` (Other) | `"feature not enabled"` | The venue or this plugin does not support a feature the request asks for (e.g., depth > venue maximum, unsupported `MDUpdateType`). |
+| `SUBSCRIPTION_LIMIT_EXCEEDED` | `2` (Insufficient Bandwidth, the nearest FIX 4.4 value; T-0217) | `"subscription limit exceeded"` | Session-level or firm-level cap on active subscriptions reached. |
+| `DUPLICATE_MDREQID` | `1` (Duplicate MDReqID) | `"duplicate MDReqID"` | Inbound `35=V` reuses an MDReqID already active on the session. |
+| `FEATURE_NOT_ENABLED` | omitted (no FIX 4.4 value fits; `Text` carries the reason; T-0217) | `"feature not enabled"` | The venue or this plugin does not support a feature the request asks for (e.g., depth > venue maximum, unsupported `MDUpdateType`). |
 
 Plugins MAY translate any canonical value to a more specific dialect-defined code if their dictionary supports it (e.g., a custom 4.4 extension that defines `MDReqRejReason=100` for "subscription limit"). For dialects whose `MDReqRejReason` enumeration is narrower than FIX 4.4's (e.g., FIX 4.2's earlier value set), the plugin MUST map the canonical value to the closest supported dialect value and document the mapping in the plugin's source.
 

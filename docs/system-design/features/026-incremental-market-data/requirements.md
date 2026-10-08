@@ -131,7 +131,7 @@ During auction collection phases (PRE_OPEN, INTRADAY_AUCTION collection, PRE_CLO
 
 ### Rule IMD-11 — Subscription Limits
 
-Incremental subscriptions count against the same per-session and per-request limits as snapshot subscriptions (Feature 006, Rule D-20). The limit is enforced by counting all active subscriptions for a session regardless of their `MDUpdateType`. A `MarketDataRequest` that would cause the total subscription count to exceed `max-subscriptions-per-session` is rejected with `MarketDataRequestReject (35=Y)`, `MDReqRejReason=99`, regardless of whether the request specifies `MDUpdateType=0` or `MDUpdateType=1`.
+Incremental subscriptions count against the same per-session and per-request limits as snapshot subscriptions (Feature 006, Rule D-20). The limit is enforced by counting all active subscriptions for a session regardless of their `MDUpdateType`. A `MarketDataRequest` that would cause the total subscription count to exceed `max-subscriptions-per-session` is rejected with `MarketDataRequestReject (35=Y)`, `MDReqRejReason=2`, regardless of whether the request specifies `MDUpdateType=0` or `MDUpdateType=1`.
 
 ### Rule IMD-12 — Relay DELTA Frame Propagation
 
@@ -161,7 +161,7 @@ On planned failover (Rule 2 of Feature 013), incremental subscribers receive a F
 
 ### Rule IMD-14 — Incremental Feed Enablement
 
-The incremental feed is an optional, per-deployment feature. When `market.market-data.incremental.enabled` is `false` (default), the market-data layer does not process `BookDelta` events and all `MarketDataRequest` messages with `MDUpdateType=1` are rejected with `MarketDataRequestReject (35=Y)`, `MDReqRejReason=99`, `Text="Incremental feed not enabled"`. When disabled, the matching layer still emits `BookDelta` events on the off-critical-path queue (since the choice of event type is made at the matching layer); but the market-data layer discards `BookDelta` events and only processes `BookChanged` events.
+The incremental feed is an optional, per-deployment feature. When `market.market-data.incremental.enabled` is `false` (default), the market-data layer does not process `BookDelta` events and all `MarketDataRequest` messages with `MDUpdateType=1` are rejected with `MarketDataRequestReject (35=Y)`, `MDReqRejReason=6`, `Text="Incremental feed not enabled"`. When disabled, the matching layer still emits `BookDelta` events on the off-critical-path queue (since the choice of event type is made at the matching layer); but the market-data layer discards `BookDelta` events and only processes `BookChanged` events.
 
 Alternatively, if `market.market-data.incremental.enabled=true` but a specific subscriber requests `MDUpdateType=0`, that subscriber receives only snapshot messages (existing behavior). Enabling the feature does not force all subscribers into incremental mode.
 
@@ -196,9 +196,9 @@ If a session sends a new `MarketDataRequest` for an instrument to which it alrea
 | AC-IMD-17 | End-of-day cancellation: all subscribers receive `35=W` with zero bid and ask levels; `RptSeq` advances to the sequence number of the clearing event | Integration |
 | AC-IMD-18 | Auction uncross: `BookDelta` events emitted after uncross completion carry MODIFY or DELETE actions for each affected level; incremental subscriber receives one `35=X` per affected level change | Integration |
 | AC-IMD-19 | During PRE_OPEN collection phase, limit order submission produces a `BookDelta` with ADD action; incremental subscriber receives `35=X` | Integration |
-| AC-IMD-20 | Subscription that would exceed `max-subscriptions-per-session` with `MDUpdateType=1` → `MarketDataRequestReject (Y)`, `MDReqRejReason=99`, Text contains "Subscription limit" | Unit |
+| AC-IMD-20 | Subscription that would exceed `max-subscriptions-per-session` with `MDUpdateType=1` → `MarketDataRequestReject (Y)`, `MDReqRejReason=2`, Text contains "Subscription limit" | Unit |
 | AC-IMD-21 | `MarketDataRequest` with `MDUpdateType=1` for an unknown symbol → `MarketDataRequestReject (Y)`, `MDReqRejReason=0 (Unknown Symbol)` | Unit |
-| AC-IMD-22 | When `market.market-data.incremental.enabled=false`, `MarketDataRequest` with `MDUpdateType=1` → `MarketDataRequestReject (Y)`, `MDReqRejReason=99`, Text contains "Incremental feed not enabled" | Unit |
+| AC-IMD-22 | When `market.market-data.incremental.enabled=false`, `MarketDataRequest` with `MDUpdateType=1` → `MarketDataRequestReject (Y)`, `MDReqRejReason=6`, Text contains "Incremental feed not enabled" | Unit |
 | AC-IMD-23 | In relay topology: primary emits `DELTA (0x05)` frames on relay channel for `BookDelta` events | Integration |
 | AC-IMD-24 | In relay topology: relay forwards `DELTA` frames only to incremental subscribers; snapshot subscribers receive no `DELTA` frames | Integration |
 | AC-IMD-25 | In relay topology: coalescing at relay level replaces pending `DELTA` slot with `SNAPSHOT` from relay's local `DepthCache`; counter incremented | Unit |

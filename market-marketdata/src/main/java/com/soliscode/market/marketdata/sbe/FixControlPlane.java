@@ -55,11 +55,11 @@ public final class FixControlPlane implements MdSbeControlPlane {
     /// "not entitled".
     public static final int MDREQ_REJ_REASON_UNAUTHORISED = 0;
 
-    /// FIX `MDReqRejReason` value used when the configured plugin set
-    /// does not include any channel for the instrument (e.g., a
-    /// sharded plugin that does not own this id). Matches Feature 026's
-    /// reason code 99 "Other".
-    public static final int MDREQ_REJ_REASON_NO_CHANNEL = 99;
+    /// Marker used when the configured plugin set does not include any channel for the
+    /// instrument (e.g., a sharded plugin that does not own this id). No FIX 4.4
+    /// `MDReqRejReason` value describes that, so the reject carries no `281` and the reason
+    /// text explains it (T-0217; this used to be `99`, which is not a FIX 4.4 value).
+    public static final int MDREQ_REJ_REASON_NO_CHANNEL = -1;
 
     private static final Logger log = LoggerFactory.getLogger(FixControlPlane.class);
 
@@ -288,7 +288,8 @@ public final class FixControlPlane implements MdSbeControlPlane {
     /// Rejected subscribe outcome. The FIX adapter sends a `35=Y`
     /// MarketDataRequestReject with the reason code + text.
     ///
-    /// @param mdReqRejReason the `MDReqRejReason (281)` code
+    /// @param mdReqRejReason the `MDReqRejReason (281)` code, a single FIX 4.4 digit, or a
+    ///                       negative value when the reject carries no `281`
     /// @param reasonText optional human-readable reason text, or `null`
     public record SubscribeRejection(int mdReqRejReason,
                                        @Nullable String reasonText)

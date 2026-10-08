@@ -88,7 +88,8 @@ final class MdArtioRequestAdapterTest {
         assertThat(ok).isFalse();
         verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt());
         final String wire = captureRejectWire();
-        assertThat(wire).contains("35=Y").contains("262=REQ-2").contains("281=99");
+        assertThat(wire).as("incremental feed off: unsupported MDUpdateType")
+                .contains("35=Y").contains("262=REQ-2").contains("|281=6|");
     }
 
     @Test
@@ -118,7 +119,8 @@ final class MdArtioRequestAdapterTest {
         assertThat(second).isFalse();
         verify(bridge, times(1)).onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt());
         final String wire = captureRejectWire();
-        assertThat(wire).contains("35=Y").contains("262=REQ-2").contains("281=99");
+        assertThat(wire).as("subscription limit: insufficient bandwidth, the closest FIX 4.4 value")
+                .contains("35=Y").contains("262=REQ-2").contains("|281=2|");
     }
 
     @Test
@@ -216,7 +218,7 @@ final class MdArtioRequestAdapterTest {
         assertThat(ok).isFalse();
         verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt());
         final String wire = captureRejectWire();
-        assertThat(wire).contains("35=Y").contains("281=99");
+        assertThat(wire).as("too many symbols: insufficient bandwidth").contains("35=Y").contains("|281=2|");
     }
 
     @Test
@@ -229,7 +231,9 @@ final class MdArtioRequestAdapterTest {
 
         assertThat(ok).isFalse();
         final String wire = captureRejectWire();
-        assertThat(wire).contains("35=Y").contains("262=REQ-5").contains("281=99");
+        assertThat(wire).as("no FIX 4.4 reason fits a missing dialect binding: 281 is left out")
+                .contains("35=Y").contains("262=REQ-5").doesNotContain("|281=")
+                .contains("58=Dialect binding not resolved");
     }
 
     @Test

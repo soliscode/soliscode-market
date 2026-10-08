@@ -426,8 +426,8 @@ int closeCount()
 | `should_removeFromRegistry_when_unsubscribeRequestReceived` | SubscriptionRequestType=2 for AAPL | `SubscriptionRegistry.unsubscribe()` called |
 | `should_removeAllSubscriptions_when_sessionLogsOut` | onLogout called | `SubscriptionRegistry.removeSession()` called with sessionId |
 | `should_sendLogoutToAllSessions_when_sendLogoutToAllSessionsCalled` | 3 active subscriber sessions | All 3 QFJ sessions receive FIX Logout |
-| `should_rejectSubscription_when_sessionLimitExceeded` | `max-subscriptions-per-session=2`; third subscribe | MarketDataRequestReject with `MDReqRejReason=99`; existing subscriptions unaffected |
-| `should_rejectRequest_when_symbolsExceedMaxSymbolsPerRequest` | `max-symbols-per-request=3`; request has 4 symbols | MarketDataRequestReject with `MDReqRejReason=99`; no subscriptions created |
+| `should_rejectSubscription_when_sessionLimitExceeded` | `max-subscriptions-per-session=2`; third subscribe | MarketDataRequestReject with `MDReqRejReason=2`; existing subscriptions unaffected |
+| `should_rejectRequest_when_symbolsExceedMaxSymbolsPerRequest` | `max-symbols-per-request=3`; request has 4 symbols | MarketDataRequestReject with `MDReqRejReason=2`; no subscriptions created |
 | `should_acceptWithinLimit_when_subscriptionsAtExactMax` | `max-subscriptions-per-session=2`; second subscribe | Subscribe succeeds; snapshot sent |
 | `should_ignoreMarketDepthTag264_when_presentInRequest` | MarketDataRequest with `MarketDepth=5`, server depth=1 | Subscription accepted; depth=1 in snapshots (from server config, not tag 264) |
 | `should_acceptSubscription_when_instrumentIsHalted` | Instrument in HALTED state | Subscribe succeeds; immediate snapshot from DepthCache |

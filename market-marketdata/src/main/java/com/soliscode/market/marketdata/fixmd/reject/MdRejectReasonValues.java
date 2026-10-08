@@ -12,12 +12,29 @@ import com.soliscode.market.api.fixmd.spi.MdRejectReason;
 /// are immutable in practice (final references; callers MUST NOT mutate).
 public final class MdRejectReasonValues {
 
-    /// `MDReqRejReason` value for "Unknown Symbol" (FIX 4.4: `'0'`).
+    /// `MDReqRejReason` `0`: unknown symbol.
     public static final char FIX44_UNKNOWN_SYMBOL = '0';
-    /// `MDReqRejReason` value for "Duplicate MDReqID" (FIX 4.4: `'2'`).
-    public static final char FIX44_DUPLICATE_MDREQID = '2';
-    /// `MDReqRejReason` value for "Other" (FIX 4.4: `'9'`).
-    public static final char FIX44_OTHER = '9';
+    /// `MDReqRejReason` `1`: duplicate MDReqID.
+    public static final char FIX44_DUPLICATE_MDREQID = '1';
+    /// `MDReqRejReason` `2`: insufficient bandwidth. The closest FIX 4.4 value for a request
+    /// that exceeds one of the venue's limits (subscriptions per session, symbols per request).
+    public static final char FIX44_INSUFFICIENT_BANDWIDTH = '2';
+    /// `MDReqRejReason` `3`: insufficient permissions.
+    public static final char FIX44_INSUFFICIENT_PERMISSIONS = '3';
+    /// `MDReqRejReason` `4`: unsupported SubscriptionRequestType.
+    public static final char FIX44_UNSUPPORTED_SUBSCRIPTION_REQUEST_TYPE = '4';
+    /// `MDReqRejReason` `5`: unsupported MarketDepth.
+    public static final char FIX44_UNSUPPORTED_MARKET_DEPTH = '5';
+    /// `MDReqRejReason` `6`: unsupported MDUpdateType.
+    public static final char FIX44_UNSUPPORTED_MD_UPDATE_TYPE = '6';
+    /// `MDReqRejReason` `7`: unsupported AggregatedBook.
+    public static final char FIX44_UNSUPPORTED_AGGREGATED_BOOK = '7';
+    /// `MDReqRejReason` `8`: unsupported MDEntryType.
+    public static final char FIX44_UNSUPPORTED_MD_ENTRY_TYPE = '8';
+    /// No `MDReqRejReason`: none of the FIX 4.4 values describes the refusal, so the field
+    /// (which is optional) is left out and `Text (58)` carries the explanation. FIX 4.4 has no
+    /// "other" value; `99`, which the venue used to send, is not one of its values (T-0217).
+    public static final char FIX44_NONE = 0;
 
     private static final byte[] TEXT_UNKNOWN_INSTRUMENT_BYTES =
             "Unknown instrument".getBytes(StandardCharsets.US_ASCII);
@@ -32,16 +49,29 @@ public final class MdRejectReasonValues {
 
     private MdRejectReasonValues() { }
 
+    /// Whether `value` is one of the FIX 4.4 `MDReqRejReason (281)` values: `0` to `9`, `A`,
+    /// `B`, `C`.
+    ///
+    /// @param value the candidate wire character
+    /// @return `true` if FIX 4.4 defines it
+    public static boolean isFix44Value(final char value) {
+        return (value >= '0' && value <= '9') || (value >= 'A' && value <= 'C');
+    }
+
     /// Translates a canonical [MdRejectReason] to the FIX 4.4 `MDReqRejReason`
-    /// wire character.
+    /// wire character, or [#FIX44_NONE] when no FIX 4.4 value fits and the field is to be
+    /// left out.
     ///
     /// @param reason the canonical reason
-    /// @return the FIX 4.4 character code
+    /// @return the FIX 4.4 character code, or [#FIX44_NONE]
     public static char toFix44(final MdRejectReason reason) {
         return switch (reason) {
-            case UNKNOWN_SYMBOL -> FIX44_UNKNOWN_SYMBOL;
+            // An entitlement failure is reported as an unknown symbol, so that a session cannot
+            // learn which instruments exist from the reject (Rule SUB-8).
+            case UNKNOWN_SYMBOL, UNAUTHORIZED -> FIX44_UNKNOWN_SYMBOL;
             case DUPLICATE_MDREQID -> FIX44_DUPLICATE_MDREQID;
-            case UNAUTHORIZED, SUBSCRIPTION_LIMIT_EXCEEDED, FEATURE_NOT_ENABLED -> FIX44_OTHER;
+            case SUBSCRIPTION_LIMIT_EXCEEDED -> FIX44_INSUFFICIENT_BANDWIDTH;
+            case FEATURE_NOT_ENABLED -> FIX44_NONE;
         };
     }
 

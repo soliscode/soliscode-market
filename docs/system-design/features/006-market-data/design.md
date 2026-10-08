@@ -552,7 +552,7 @@ When a subscriber connects to a relay and sends `MarketDataRequest`, the relay m
 4. On `DUMP_END`, the relay atomically replaces its local `DepthCache` copy with the buffered entries and transitions to *ready* state.
 5. Any `MarketDataRequest` received before *ready* state is queued; once *ready*, these queued requests are served immediately from the local cache and the subscriber is added to the live feed.
 
-> **Pre-ready queue implementation note:** The pre-ready request queue is a pre-allocated fixed-capacity `MpscArrayQueue` of size `relay.pre-ready-queue-capacity` (default 64). When the queue is full, the relay rejects the `MarketDataRequest` with `MarketDataRequestReject` (MDReqRejReason=99) and logs a WARN. Subscribers must retry after a brief delay. No dynamic resizing occurs; the fixed capacity ensures allocation-free operation after startup.
+> **Pre-ready queue implementation note:** The pre-ready request queue is a pre-allocated fixed-capacity `MpscArrayQueue` of size `relay.pre-ready-queue-capacity` (default 64). When the queue is full, the relay rejects the `MarketDataRequest` with `MarketDataRequestReject` (MDReqRejReason=2) and logs a WARN. Subscribers must retry after a brief delay. No dynamic resizing occurs; the fixed capacity ensures allocation-free operation after startup.
 
 **LAST_TRADE accuracy:** a relay that has not yet received a complete DUMP (i.e., has not processed a `DUMP_END` event) may report a stale or missing `LAST_TRADE` value for new subscribers. Subscribers should treat `LAST_TRADE` from a relay as potentially absent until the first `DUMP_END` is received. This is an intentional v1 limitation.
 

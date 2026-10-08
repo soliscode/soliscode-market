@@ -33,7 +33,7 @@
 | `SubscriberHandleIncrementalFlagTest` | `com.soliscode.market.marketdata` | Unit | 3 | Flag construction; immutability; replace-subscription creates new handle with updated flag |
 | `IoThreadPendingSlotCoalesceTest` | `com.soliscode.market.marketdata` | Unit | 6 | DELTA placement; first coalesce → SNAPSHOT upgrade; second coalesce → in-place refresh; coalesced counter; snapshot-subscriber slots unaffected |
 | `GapDetectionTest` | `com.soliscode.market.marketdata` | Unit | 4 | Contiguous sequence accepted; single-gap triggers re-subscribe flag; large-gap triggers re-subscribe; rollover treated as gap |
-| `MarketDataAcceptorIncrementalTest` | `com.soliscode.market.marketdata` | Unit | 8 | MDUpdateType=1 subscribe flow; initial 35=W sent; incremental=false rejects deltas; feature-disabled reject (Y, reason 99); unknown-symbol reject; subscription-limit reject; replace snapshot with incremental; disconnect removes entries |
+| `MarketDataAcceptorIncrementalTest` | `com.soliscode.market.marketdata` | Unit | 8 | MDUpdateType=1 subscribe flow; initial 35=W sent; incremental=false rejects deltas; feature-disabled reject (Y, reason 6); unknown-symbol reject; subscription-limit reject; replace snapshot with incremental; disconnect removes entries |
 | `SubscriptionRegistryTest` | `com.soliscode.market.marketdata` | Unit | 5 | Mixed snapshot/incremental subscriptions per instrument; session-keyed cleanup; `subscribersFor` returns correct handles |
 | `RelayFrameDispatcherTest` | `com.soliscode.market.marketdata` | Unit | 6 | SNAPSHOT frame to snapshot-only subscribers; DELTA frame to incremental-only subscribers; halt (empty-depth SNAPSHOT) to all; DUMP_BEGIN/DUMP_ENTRY/DUMP_END sequencing; unknown frame type logged and skipped |
 | `MockLeaseManagerHaTest` | `com.soliscode.market.marketdata` | Unit | 4 | Standby suppresses delta dispatch; standby keeps DepthCacheEntry current via `applyDelta`; lease acquired → publishing resumes; planned handoff gate |
@@ -230,9 +230,9 @@
 | `mdUpdateType1RegistersIncrementalHandle` | Send `MarketDataRequest` with `MDUpdateType=1` for a known instrument | `SubscriptionRegistry.subscribe()` called with handle where `incremental=true` |
 | `initialSnapshotSentBeforeHandleRegistered` | Same as above | `SnapshotPublisher.publishSnapshot()` called before `SubscriptionRegistry.subscribe()` completes; ordering enforced by single-threaded model |
 | `mdUpdateType0RegistersSnapshotHandle` | Send `MarketDataRequest` with `MDUpdateType=0` or absent | `SubscriptionRegistry.subscribe()` called with handle where `incremental=false` |
-| `incrementalEnabledFalseRejectsWithY` | `incremental.enabled=false`; send `MDUpdateType=1` request | `MarketDataRequestReject (35=Y)` sent; `MDReqRejReason=99`; `Text="Incremental feed not enabled"` |
+| `incrementalEnabledFalseRejectsWithY` | `incremental.enabled=false`; send `MDUpdateType=1` request | `MarketDataRequestReject (35=Y)` sent; `MDReqRejReason=6`; `Text="Incremental feed not enabled"` |
 | `unknownSymbolRejectsWithMdReqRejReason0` | `MDUpdateType=1` for a symbol not in `InstrumentRegistry` | `MarketDataRequestReject (35=Y)` sent; `MDReqRejReason=0` (Unknown Symbol) |
-| `subscriptionLimitExceededRejectsWithMdReqRejReason99` | Session has reached `max-subscriptions-per-session`; new `MDUpdateType=1` request | `MarketDataRequestReject (35=Y)` sent; `MDReqRejReason=99`; `Text="Subscription limit exceeded"` |
+| `subscriptionLimitExceededRejectsWithMdReqRejReason2` | Session has reached `max-subscriptions-per-session`; new `MDUpdateType=1` request | `MarketDataRequestReject (35=Y)` sent; `MDReqRejReason=2`; `Text="Subscription limit exceeded"` |
 | `replaceIncrementalWithSnapshotUpdatesHandle` | Existing incremental subscription; new `MDUpdateType=0` request for same instrument | `SubscriptionRegistry.subscribe()` called again with `incremental=false`; old handle replaced |
 | `disconnectRemovesIncrementalSubscriptions` | Active incremental subscription; session logout received | `SubscriptionRegistry.removeSession()` called with the correct `sessionId` |
 
@@ -369,9 +369,9 @@ public class DeltaEncoderBenchmark {
 | AC-IMD-17 | `InstrumentProcessorDeltaEmissionTest` | `haltEventAlwaysEmitsBookChanged` with empty depth | 35=W with zero levels dispatched to all subscribers |
 | AC-IMD-18 | `MarketPhasesAuctionsSystemTest` | `auctionUncrossing_emitsMarketDataUpdate_afterFills_AC_IMD_18` | Orders held during AUCTION, uncrossed, `35=X` delta delivered to incremental subscriber after fills |
 | AC-IMD-19 | `InstrumentProcessorDeltaEmissionTest` | `bookChangingOperationEmitsDelta` (PRE_OPEN add) | ADD entry emitted during collection phase |
-| AC-IMD-20 | `MarketDataAcceptorIncrementalTest` | `subscriptionLimitExceededRejectsWithMdReqRejReason99` | Reject reason 99, subscription limit |
+| AC-IMD-20 | `MarketDataAcceptorIncrementalTest` | `subscriptionLimitExceededRejectsWithMdReqRejReason2` | Reject reason 2, subscription limit |
 | AC-IMD-21 | `MarketDataAcceptorIncrementalTest` | `unknownSymbolRejectsWithMdReqRejReason0` | Reject reason 0, unknown symbol |
-| AC-IMD-22 | `MarketDataAcceptorIncrementalTest` | `incrementalEnabledFalseRejectsWithY` | Reject reason 99, text "Incremental feed not enabled" |
+| AC-IMD-22 | `MarketDataAcceptorIncrementalTest` | `incrementalEnabledFalseRejectsWithY` | Reject reason 2, text "Incremental feed not enabled" |
 | AC-IMD-23 | `RelayTopologyIT` | `primaryEmitsDeltaFrameToRelay` | Frame type 0x05 written to relay channel |
 | AC-IMD-24 | `RelayTopologyIT` | `relaySubscriberReceives35X`; `RelayFrameDispatcherTest` `deltaFrameDispatchedToIncrementalSubscribersOnly` | DELTA forwarded only to incremental subscribers |
 | AC-IMD-25 | `RelayTopologyIT` | `relayCoalesceOnSlowRelaySubscriber` | Relay DELTA-to-SNAPSHOT coalesce; counter incremented |

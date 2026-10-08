@@ -12,9 +12,34 @@ final class MdRejectReasonValuesTest {
     @Test
     void translatesEveryEnumValue() {
         for (final MdRejectReason r : MdRejectReason.values()) {
-            assertThat(MdRejectReasonValues.toFix44(r)).isIn('0', '2', '9');
+            final char value = MdRejectReasonValues.toFix44(r);
+            // T-0217: a FIX 4.4 value, or none. Never "99", never a value that means
+            // something else.
+            assertThat(value == MdRejectReasonValues.FIX44_NONE || MdRejectReasonValues.isFix44Value(value))
+                    .as("281 for %s", r).isTrue();
             assertThat(MdRejectReasonValues.textTokenBytes(r)).isNotEmpty();
         }
+    }
+
+    @Test
+    void eachReasonMapsToTheClosestFix44Value() {
+        assertThat(MdRejectReasonValues.toFix44(MdRejectReason.UNKNOWN_SYMBOL)).isEqualTo('0');
+        assertThat(MdRejectReasonValues.toFix44(MdRejectReason.UNAUTHORIZED))
+                .as("an entitlement failure is masked as an unknown symbol").isEqualTo('0');
+        assertThat(MdRejectReasonValues.toFix44(MdRejectReason.DUPLICATE_MDREQID)).isEqualTo('1');
+        assertThat(MdRejectReasonValues.toFix44(MdRejectReason.SUBSCRIPTION_LIMIT_EXCEEDED)).isEqualTo('2');
+        assertThat(MdRejectReasonValues.toFix44(MdRejectReason.FEATURE_NOT_ENABLED))
+                .as("no FIX 4.4 value fits: 281 is left out").isEqualTo(MdRejectReasonValues.FIX44_NONE);
+    }
+
+    @Test
+    void isFix44Value_acceptsTheThirteenDefinedValuesOnly() {
+        for (final char c : "0123456789ABC".toCharArray()) {
+            assertThat(MdRejectReasonValues.isFix44Value(c)).as("value %s", c).isTrue();
+        }
+        assertThat(MdRejectReasonValues.isFix44Value('D')).isFalse();
+        assertThat(MdRejectReasonValues.isFix44Value('a')).isFalse();
+        assertThat(MdRejectReasonValues.isFix44Value(MdRejectReasonValues.FIX44_NONE)).isFalse();
     }
 
     @Test
