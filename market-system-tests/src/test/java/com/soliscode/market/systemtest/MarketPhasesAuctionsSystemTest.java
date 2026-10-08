@@ -70,6 +70,39 @@ class MarketPhasesAuctionsSystemTest extends IncrementalTopologyASystemTest {
                 .isEqualTo('F');
     }
 
+    /// T-0213 (F-016 Rule PH-13, F-001 Rule 10): an auction call accepts orders that cross.
+    /// A bid at 105 and an ask at 100 are both acknowledged, rest unmatched, and trade at one
+    /// price when the auction uncrosses. Before T-0213 the ask tripped the crossed-book check
+    /// on the matching thread and was never answered.
+    @Test
+    void auctionCollection_acceptsOrdersThatCross_andUncrossesThem() {
+        scheduler.triggerOpeningAuctionCollecting(AAPL);
+        pause(100);
+
+        String buyId = uniqueId();
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
+                .quantity("100").price("105").build(), buyId);
+        assertThat(artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                .isEqualTo('0');
+
+        String sellId = uniqueId();
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
+                .quantity("100").price("100").build(), sellId);
+        assertThat(artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                .as("a sell priced through the bid is acknowledged during COLLECTING")
+                .isEqualTo('0');
+
+        scheduler.triggerOpeningAuctionUncrossing(AAPL);
+
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView sellFill = artioOrderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        assertThat(buyFill.getString(FixTags.LAST_PX))
+                .as("both sides trade at the one auction price")
+                .isEqualTo(sellFill.getString(FixTags.LAST_PX));
+    }
+
     /// AC-IMD-18: after auction uncrossing, the market-data layer must emit a
     /// `35=X` book update reflecting the post-auction state.
     @Test

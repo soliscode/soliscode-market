@@ -88,6 +88,9 @@ public final class ClobMatchingEngine implements MatchingEngine {
     // Feature 016: matching gate — false during auction collection and non-matching phases.
     // When false, limit orders rest without sweeping; market/IOC/FOK are cancelled defensively.
     private boolean matchingEnabled = true;
+    /// T-0213: a submit ended with the book crossed while matching was on; see
+    /// [#takeBookInvariantBreach].
+    private boolean bookInvariantBreach;
 
     /// Callback fired once per fill pair (before the two emitFillEvent calls).
     @FunctionalInterface
@@ -310,8 +313,8 @@ public final class ClobMatchingEngine implements MatchingEngine {
         }
         // CANCEL_ALL (4) is handled at OrderManager level; engine does not see it directly
 
-        // Verify book is not crossed
-        verifyNotCrossed();
+        // Rule 10: while matching is on, the book is never left crossed.
+        resolveCrossedBook(command, commandType);
 
         return resultCount;
     }
@@ -1150,6 +1153,7 @@ public final class ClobMatchingEngine implements MatchingEngine {
         lastTradePx = 0;
         resultCount = 0;
         matchingEnabled = true;
+        bookInvariantBreach = false;
     }
 
     private void releaseAllEntries(final OrderBook book) {
@@ -1166,33 +1170,56 @@ public final class ClobMatchingEngine implements MatchingEngine {
     /// Crossed-book guard
     /// -------------------------------------------------------------------------
 
-    private void verifyNotCrossed() {
-        if (bids.isEmpty()
-                || asks.isEmpty()) {
+    /// Rule 10 (T-0213). While matching is on, a submit must not leave the book crossed. While
+    /// matching is off (an auction call, pre-open, a halt) a crossed book is expected: resting
+    /// orders that cross are what the next uncross trades, so nothing is checked.
+    ///
+    /// A crossed book with matching on is an implementation fault. It is resolved, not thrown:
+    /// the command is already in the command log, and an exception here would leave the book
+    /// changed, the participant unanswered and every later replay of the log failing the same
+    /// way. What the command's order left resting is taken out of the book and reported
+    /// cancelled with [RefusalReason#BOOK_INVARIANT]; its fills stand. The breach is recorded
+    /// for [#takeBookInvariantBreach], and the caller halts the instrument if the book is
+    /// still crossed (the cross was there before this command).
+    private void resolveCrossedBook(final MatchingCommand command, final int commandType) {
+        if (!matchingEnabled || !isCrossed()) {
             return;
         }
-        // F-035 / Rule OT-3 — MOO and MOC orders rest at the bottom of
-        // their respective books at `price=0` (buy MOO at the bottom of
-        // bids, sell MOC at the bottom of asks). A buy MOO at price 0
-        // facing a sell LIMIT at price 100 looks like a crossed book to
-        // a naive `bestBid > bestAsk` check, but it is not — MOO has
-        // unlimited price aggressiveness only for the auction-uncross
-        // strategy, never for continuous matching. Compute the
-        // "effective best" prices that ignore the MOO/MOC zero-price
-        // entries before applying the cross gate. Continuous matching
-        // is gated separately by `matchingEnabled` and never sees
-        // MOO/MOC orders cross.
+        bookInvariantBreach = true;
+        if (commandType != 1 && commandType != 3) {
+            return;
+        }
+        OrderBook own = command.side() == Side.BUY.wireValue() ? bids : asks;
+        OrderEntry resting = own.removeById(command.orderId());
+        if (resting != null) {
+            orderEntryPool.release(resting);
+            emitCancelledEvent(command.orderId(), RefusalReason.BOOK_INVARIANT);
+        }
+    }
+
+    /// Whether the best bid is above the best ask, ignoring the market-on-open and
+    /// market-on-close orders that rest at price 0 (Rule OT-3): they have no limit for
+    /// continuous matching and only trade in an uncross. A locked book (bid equal to ask) is
+    /// not crossed; MinQty, self-match prevention and iceberg priority can each leave one.
+    ///
+    /// @return `true` if the book is crossed
+    public boolean isCrossed() {
+        if (bids.isEmpty() || asks.isEmpty()) {
+            return false;
+        }
         long bestBid = effectiveContinuousBestBid();
         long bestAsk = effectiveContinuousBestAsk();
-        if (bestBid == Long.MIN_VALUE || bestAsk == Long.MAX_VALUE) {
-            return; // only MOO/MOC entries on one or both sides
-        }
-        // A locked book (bid == ask) is permitted — it can occur legitimately when
-        // MinQty, SMP, or iceberg priority rules prevent matching at the same price.
-        if (bestBid > bestAsk) {
-            throw new IllegalStateException(
-                "Order book is crossed after submit: bestBid=" + bestBid + " bestAsk=" + bestAsk);
-        }
+        return bestBid != Long.MIN_VALUE && bestAsk != Long.MAX_VALUE && bestBid > bestAsk;
+    }
+
+    /// Reports, once, whether a submit since the last call ended with the book crossed while
+    /// matching was on (T-0213).
+    ///
+    /// @return `true` if there was a breach to report
+    public boolean takeBookInvariantBreach() {
+        boolean breach = bookInvariantBreach;
+        bookInvariantBreach = false;
+        return breach;
     }
 
     /// Returns the best non-MOO bid price, or `Long.MIN_VALUE` if the

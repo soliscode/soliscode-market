@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.AdminCommand;
 import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.BustEventListener;
 import com.soliscode.market.api.ConfigProvider;
 import com.soliscode.market.api.ExecType;
@@ -161,7 +162,7 @@ public final class AdminCommandProcessor {
             MatchingInstruments registry = instruments;
             if (registry != null) {
                 for (InstrumentProcessor processor : registry.all()) {
-                    processor.stateStore().transition(processor.instrumentId, targetState);
+                    processor.handleStateTransition(targetState, AuctionSubPhase.NONE);
                 }
                 return;
             }
@@ -171,6 +172,14 @@ public final class AdminCommandProcessor {
                     store.transition(i, targetState);
                 }
             }
+            return;
+        }
+        // T-0213: with a processor to hand, the transition goes through it, so the matching gate
+        // follows the state and a crossed book is uncrossed before matching is switched on.
+        MatchingInstruments registry = instruments;
+        InstrumentProcessor processor = registry == null ? null : registry.processor(instrumentId);
+        if (processor != null) {
+            processor.handleStateTransition(targetState, AuctionSubPhase.NONE);
             return;
         }
         InstrumentStateStore store = stateStore(instrumentId);

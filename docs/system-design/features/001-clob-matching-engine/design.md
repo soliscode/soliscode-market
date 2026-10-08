@@ -33,7 +33,7 @@ The CLOB (Central Limit Order Book) matching engine is the first implementation 
 | Cancel/replace priority | Configurable: `RESET_ON_ANY_CHANGE` or `PRESERVE_ON_DECREASE_ONLY` | Different venues differ; PRESERVE is CME/NYSE convention; RESET is simpler |
 | Self-match prevention | Configurable: `NONE`, `CANCEL_AGGRESSIVE`, `CANCEL_RESTING`, `CANCEL_BOTH`; detection key configurable: `ACCOUNT` (default) or `FIRM` | Different venues offer different SMP options (CME, NASDAQ); `FIRM` key aligns matching-layer SMP with session-layer WT-1 for firm-level wash trade prevention |
 | Fill event granularity | One event per resting order matched | Universal exchange practice; required for correct FIX execution reports |
-| Crossed-book guard | Fail-fast | Internal safety net; should never fire in correct operation |
+| Crossed-book guard | Applies while matching is on; a breach cancels the command's order and, if the book is still crossed, halts the instrument (ADR-039) | Internal safety net; should never fire in correct operation. It does not throw: the command is already in the command log and would throw again on every replay |
 | OrderState pool exhaustion policy | Configurable (`REJECT` / `THROW`); default `REJECT` | `REJECT` keeps the matching thread alive and delivers a clean rejection to the client; `THROW` halts the instrument and forces operator intervention — appropriate when silent rejection is operationally unacceptable |
 | OrderEntry allocation | Pool, not per-order `new` | Resting order records are short-lived but frequently created/destroyed; a pool eliminates hot-path allocation without complexity |
 | ArrayDeque allocation per price level | Pool, not per-level `new` | Active price levels are bounded in practice; a pre-allocated pool of queues is simple and sufficient |
@@ -78,7 +78,8 @@ sequenceDiagram
 
 | Condition | Behavior | Rationale |
 |-----------|----------|-----------|
-| Crossed book after submit() | Throw immediately (fail-fast) | Internal safety net for implementation bugs; must never trigger in correct operation |
+| Crossed book after submit(), matching on | Cancel what the command's order left resting (reason `BOOK_INVARIANT`); halt the instrument if the book is still crossed; log ERROR | Internal safety net for implementation bugs. Resolved deterministically so the participant is answered and a replay of the command log reaches the same state (ADR-039) |
+| Crossed book after submit(), matching off | Nothing; the order rests | An auction call collects orders that cross; the uncross trades them |
 | Pool exhaustion (REJECT policy) | Reject order with ExecType=Rejected, OrdRejReason=0 | Keeps matching thread running; delivers clean rejection to client |
 | Pool exhaustion (THROW policy) | Throw PoolExhaustedException; instrument halts | Forces operator intervention in regulatory environments where silent rejection is unacceptable |
 | COLLAR mode with width-bps=0 | Process fails to start | Zero width makes market order equivalent to limit order, defeating its purpose |

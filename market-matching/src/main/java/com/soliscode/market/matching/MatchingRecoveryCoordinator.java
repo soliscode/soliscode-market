@@ -1,10 +1,13 @@
 package com.soliscode.market.matching;
 
+import java.util.concurrent.atomic.AtomicLong;
+
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.CommandLogReplayer;
+import com.soliscode.market.api.MatchingCommand;
 
 /// Orchestrates matching-layer startup recovery (T-0210).
 ///
@@ -45,6 +48,7 @@ public final class MatchingRecoveryCoordinator {
 
     private volatile boolean recovered;
     private volatile long restoredSnapshotSeqNo;
+    private final AtomicLong replayFailures = new AtomicLong();
 
     /// Creates a recovery coordinator.
     ///
@@ -86,7 +90,7 @@ public final class MatchingRecoveryCoordinator {
         router.setRecoveryMode(true);
         long replayed;
         try {
-            replayed = logReplayer.replay(replayStart, router::route);
+            replayed = logReplayer.replay(replayStart, this::replayCommand);
         } finally {
             router.setRecoveryMode(false);
         }
@@ -96,8 +100,30 @@ public final class MatchingRecoveryCoordinator {
 
         recovered = true;
         long elapsedMs = System.currentTimeMillis() - startTimeMs;
-        log.info("Recovery complete: replayed {} commands from seqNo {} in {} ms (snapshotSeqNo={})",
-                replayed, replayStart, elapsedMs, snapshotSeqNo);
+        log.info("Recovery complete: replayed {} commands from seqNo {} in {} ms (snapshotSeqNo={},"
+                + " failedCommands={})", replayed, replayStart, elapsedMs, snapshotSeqNo, replayFailures.get());
+    }
+
+    /// Applies one replayed command. A command that throws is logged and replay goes on
+    /// (T-0213), which is what the live matching loop does with it (`MatchingShard`): the same
+    /// code fails the same way on the same state, so the venue comes back as it was. Stopping
+    /// here instead would mean one command in the log could keep the venue from ever starting.
+    private void replayCommand(final long seqNo, final MatchingCommand command) {
+        try {
+            router.route(seqNo, command);
+        } catch (RuntimeException e) {
+            replayFailures.incrementAndGet();
+            log.error("Recovery: command seqNo={} type={} instrument={} orderId={} failed on replay, as it did"
+                    + " live; continuing", seqNo, command.commandType(), command.instrumentId(),
+                    command.orderId(), e);
+        }
+    }
+
+    /// The number of replayed commands that threw (T-0213); 0 in a healthy log.
+    ///
+    /// @return the count
+    public long replayFailures() {
+        return replayFailures.get();
     }
 
     /// The sequence number of the venue snapshot recovery restored, or 0 for a full replay.

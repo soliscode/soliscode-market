@@ -144,6 +144,14 @@ public class InstrumentStateStore {
         }
     }
 
+    /// Whether [#transition] would accept a move to `target` from the current state.
+    ///
+    /// @param target the state to move to
+    /// @return `true` if the transition is legal
+    public boolean isLegalTransitionTo(final TradingState target) {
+        return isLegalTransition(state, target);
+    }
+
     /// Sets the transition listener (T-0102). Called by
     /// `InstrumentProcessor.setMatchingEventListener` when the F-037
     /// SBE MD subsystem is configured. Pass `null` to clear.

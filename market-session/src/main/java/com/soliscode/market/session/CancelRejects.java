@@ -64,6 +64,7 @@ final class CancelRejects {
             case TRADING_STATE -> "Cancel/replace not accepted in the current trading state";
             case PRICE_LEVEL_LIMIT -> "Price level limit reached";
             case ORDER_CAPACITY -> "Order capacity reached";
+            case BOOK_INVARIANT -> "Request refused: venue order book check";
             case NONE, OTHER -> "Request refused";
         };
     }

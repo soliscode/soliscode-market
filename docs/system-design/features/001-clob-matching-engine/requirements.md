@@ -181,9 +181,17 @@ The collar is evaluated per fill, not per order. **Reference capture:** The refe
 
 ### Rule 10 — Crossed-Book Invariant
 
-After every `submit()` call completes, the engine verifies that the book is not crossed: `bestBidPrice < bestAskPrice` (or either side is empty). If violated, `submit()` throws immediately.
+While matching is on (`CONTINUOUS`, `POST_CLOSE`), the book is never left crossed: after every `submit()` call the best bid is at or below the best ask, or a side is empty. A locked book (bid equal to ask) is allowed; MinQty, self-match prevention and iceberg priority can each leave one. Market-on-open and market-on-close orders, which rest at price 0 (Feature 035 Rule OT-3), are ignored by the check.
 
-This is a fail-fast guard for implementation bugs; it must never trigger in correct operation.
+**While matching is off, a crossed book is expected.** In an auction call, in `PRE_OPEN`, and in a halt or suspension taken during either, limit orders rest without matching, so orders that cross accumulate; they are what the next uncross trades. The check does not run in these states. Matching is never switched on over a crossed book: a transition into a matching state uncrosses the book first (Feature 016 Rule PH-13).
+
+**A breach while matching is on is resolved, not thrown (T-0213, ADR-039).** It can only come from an implementation fault. The command that reveals it is already in the command log, so an exception would leave the book changed and the participant unanswered, and would be thrown again by every replay of the log, stopping the venue from starting. Instead:
+
+1. What the command's order left resting is removed from the book and reported `Cancelled` with refusal reason `BOOK_INVARIANT` (10). Fills the order already made stand.
+2. If the book is still crossed (the cross was there before the command), the instrument is halted. Resuming it uncrosses the book first (Rule PH-13).
+3. The breach is logged at ERROR with the command, the best bid and the best ask.
+
+Each step depends only on the command and the book, so a replay of the command log does the same and reaches the same state.
 
 ### Rule 11 — OrderState Pool Management
 
@@ -287,7 +295,7 @@ Only one `MatchingEngine` implementation may be loaded per `InstrumentProcessor`
 [^clob-collar-fallback]: `ClobMatchingEngineCollarReferenceFallbackTest` (Phase 5.2) — verifies the LAST_TRADE → BEST_OPPOSITE → REJECT decision branches inside `priceMatches`/`resolveCollarReference`.
 [^clob-collar-system]: `FatFingerSystemTest` (Phase 5.2) — `marketBuyRejectedWhenAskOutsideCollar`, `marketBuyAllowedWithinCollar`, `collarFallback_lastTradeUnavailable_usesBestOpposite`, `collarReject_whenNoReferencePriceAvailable`. Runs against `CollarTopologyASystemTest`, which flips `market.matching.market-order-price-protection` to `COLLAR` with a 100 bps width and `LAST_TRADE` reference via `@DynamicPropertySource`.
 | AC-CLOB-18 | Multi-level sweep produces one fill event per resting order, not one per price level | Unit |
-| AC-CLOB-19 | Crossed-book guard: manually create a crossed state and verify exception is thrown | Unit |
+| AC-CLOB-19 | Crossed-book guard: manually create a crossed state with matching on; the next order is cancelled with reason `BOOK_INVARIANT`, nothing is thrown, and the instrument halts. With matching off a crossing order rests and nothing is cancelled | Unit (`ClobMatchingEngineTest`, `CrossedBookGuardTest`) |
 | AC-CLOB-20 | No crossed book after any sequence of submits, cancels, and cancel/replaces | Property-based / fuzz |
 | AC-CLOB-21 | Throughput ≥ 10,000 matched orders/second on a single thread | Benchmark |
 | AC-CLOB-22 | Price collar cold start with no reference: market order with collar active, no `LAST_TRADE`, no `BEST_OPPOSITE` → `ExecType=Rejected, OrdRejReason=0, Text` contains "No reference price" | Unit |

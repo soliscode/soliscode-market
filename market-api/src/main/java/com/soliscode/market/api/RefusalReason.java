@@ -28,7 +28,10 @@ public enum RefusalReason {
     /// Any other cause.
     OTHER(8),
     /// The venue has no free order slot for the instrument's book (T-0222).
-    ORDER_CAPACITY(9);
+    ORDER_CAPACITY(9),
+    /// The order would have left the book crossed while matching was on: a venue fault, caught
+    /// by the engine's crossed-book check and resolved by cancelling the order (T-0213).
+    BOOK_INVARIANT(10);
 
     private final int wireValue;
 

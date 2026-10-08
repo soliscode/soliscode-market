@@ -3,13 +3,14 @@ package com.soliscode.market.matching;
 import java.util.List;
 import java.util.Objects;
 
-import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderType;
+import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -509,19 +510,38 @@ class ClobMatchingEngineTest {
         assertThat(restingFillCount).isEqualTo(3L);
     }
 
-    // ---- AC-CLOB-19: crossed book guard throws ----
+    // ---- AC-CLOB-19: crossed book guard (T-0213: resolves, does not throw) ----
 
     @Test
-    void should_throwIllegalState_when_crossedBookCreatedManually() {
+    void should_cancelTheOrderAndReportABreach_when_crossedBookCreatedManually() {
         // Manually insert a bid above the best ask to force a crossed book
         engine.bids().insert(new OrderEntry().orderId(99L).price(10500L).quantity(100L).entryNanos(1));
         engine.asks().insert(new OrderEntry().orderId(98L).price(10000L).quantity(100L).entryNanos(1));
+        assertThat(engine.isCrossed()).isTrue();
 
-        // Next submit should detect the crossed book
-        Assertions.assertThatThrownBy(() ->
-                engine.submit(MatchingCommandFixtures.limitBuy(100L, 9000L, 1L)))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("crossed");
+        // The next submit detects the crossed book. It does not throw: the command is already
+        // in the command log, and would throw again on every replay.
+        List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.limitBuy(100L, 9000L, 1L));
+
+        assertThat(events).hasSize(1);
+        assertThat(events.get(0).orderId()).isEqualTo(100L);
+        assertThat(events.get(0).execType()).isEqualTo(ExecType.CANCELLED.wireValue());
+        assertThat(events.get(0).refusalReason()).isEqualTo(RefusalReason.BOOK_INVARIANT.wireValue());
+        assertThat(engine.bids().removeById(100L)).as("the order is not left in the book").isNull();
+        assertThat(engine.takeBookInvariantBreach()).isTrue();
+        assertThat(engine.takeBookInvariantBreach()).as("reported once").isFalse();
+    }
+
+    @Test
+    void should_allowACrossedBook_when_matchingIsOff() {
+        engine.setMatchingEnabled(false);
+
+        engine.submit(MatchingCommandFixtures.limitBuy(1L, 10500L, 10L));
+        List<MatchingEvent> events = engine.submit(MatchingCommandFixtures.limitSell(2L, 10000L, 10L));
+
+        assertThat(events).as("the crossing order rests; nothing is cancelled").isEmpty();
+        assertThat(engine.isCrossed()).isTrue();
+        assertThat(engine.takeBookInvariantBreach()).isFalse();
     }
 
     // ---- AC-CLOB-03 + AC-CLOB-18: fill prices at respective resting prices ----

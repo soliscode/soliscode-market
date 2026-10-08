@@ -365,6 +365,7 @@ public final class ArtioExecutionReportBuilder {
             case ORDER_CAPACITY -> execType == EXEC_REJECTED
                     ? "Order capacity reached for this instrument"
                     : "Remainder cancelled: order capacity reached for this instrument";
+            case BOOK_INVARIANT -> "Order cancelled by the venue: order book check";
             default -> null;
         };
     }

@@ -243,6 +243,25 @@ If `market.circuit-breaker.enabled` is `true`:
 
 After an intraday auction uncross completes and the instrument returns to CONTINUOUS, a configurable cooldown period applies: `market.circuit-breaker.cooldown-seconds` (default: 60). During the cooldown, the circuit breaker does not trigger. This prevents rapid re-triggering on volatile instruments.
 
+### Rule PH-13 — Matching Is Never Switched On Over a Crossed Book
+
+Limit orders rest without matching in every state but `CONTINUOUS` and `POST_CLOSE`, so the book may be crossed in any of them: during an auction call, in `PRE_OPEN`, and in a halt or suspension taken while such a book is resting. The auction's own `UNCROSSING` step is one way out of that. It is not the only route into a matching state:
+
+| From | To | How it happens |
+|------|----|----------------|
+| `PRE_OPEN` | `CONTINUOUS` | A schedule with no opening auction |
+| `OPENING_AUCTION` / `INTRADAY_AUCTION` (COLLECTING) | `CONTINUOUS` | A direct transition that skips `UNCROSSING` |
+| `HALTED` / `SUSPENDED` | `CONTINUOUS` | An operator resume, after a halt taken during a call |
+| `CLOSING_AUCTION` (COLLECTING) / `CLOSED` | `POST_CLOSE` | A direct transition that skips `UNCROSSING` |
+
+On every such transition, if the book is crossed, the matching layer **uncrosses it first**: the crossing orders trade at one price chosen by the instrument's auction strategy (Rule AU-1), exactly as in an auction uncross, with the same fill events and an auction price-reference event. The transition then completes. No closing price is recorded by this uncross.
+
+If the book is still crossed afterwards (the strategy could not clear it), **the transition is refused**: the instrument stays in its current state with matching off, and an ERROR is logged. Cancels remain available in that state, so an operator can clear the book and retry.
+
+An auction `UNCROSSING` that leaves the book crossed does not auto-transition to `CONTINUOUS`; the instrument goes to `HALTED`.
+
+The rule is applied by the matching layer as part of the sequenced state-transition command, so a replay of the command log reproduces it. See Feature 001 Rule 10 and ADR-039.
+
 ### Rule PH-12 — Indicative Equilibrium Price (IEP) — Not In Scope for v1
 
 IEP publication is not in scope for v1. During the order accumulation phases (`PRE_OPEN`, `INTRADAY_AUCTION` collection, `PRE_CLOSE`), no Indicative Equilibrium Price is published to the market data feed. Subscribers see only the standard depth snapshot (bid/ask price levels per Rule D-03 in Feature 006) reflecting current book state. The expected auction clearing price is not broadcast until uncrossing completes and the final auction price is published per Rule PH-3 step 7, Rule PH-5, or Rule PH-7.
@@ -479,3 +498,4 @@ description.
 | Date | Change | Driver |
 |------|--------|--------|
 | 2026-05-04 | Added Rule AU-7 (MOO/MOC unlimited price aggressiveness in auction uncrossing). Split OPENING_AUCTION and CLOSING_AUCTION into COLLECTING and UNCROSSING sub-rows in the PH-11 phase-compatibility table. Added MOO/LOO/MOC/LOC admission tables to PH-11 covering both STRICT and STAGED policies. Added Rule PH-11a defining cancel-rejection precedence between the F-035 cancel-freeze gate and the F-016 frozen-book rule. Added F-035 to Dependencies. Reconciled Rule PH-3 wording so the book-frozen statement is scoped to UNCROSSING only. | T-0025 (F-035 design review T1-3a, T1-7) |
+| 2026-10-08 | Added Rule PH-13: a transition into a matching state uncrosses a crossed book first and is refused if the book cannot be uncrossed; an auction that cannot uncross ends in `HALTED`. Before this, any order that crossed the book during an auction call threw on the matching thread (the crossed-book check ran in every state), and the command stopped the venue from booting. Unit: `CrossedBookGuardTest` (one case per route). System: `PersistenceRestartSystemTest.restartAfterACrossedAuctionBook_replaysLog_andTrades`, `MarketPhasesAuctionsSystemTest.auctionCollection_acceptsOrdersThatCross_andUncrossesThem` | T-0213 |

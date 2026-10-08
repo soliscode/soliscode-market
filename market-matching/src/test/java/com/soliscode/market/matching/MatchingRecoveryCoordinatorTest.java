@@ -140,6 +140,32 @@ class MatchingRecoveryCoordinatorTest {
         assertThat(coordinator.isRecovered()).isTrue();
     }
 
+    /// T-0213: one command that throws on replay does not stop the venue from starting; the
+    /// commands after it are still applied, as they were live.
+    @Test
+    void aCommandThatThrowsOnReplay_isLogged_andReplayContinues() {
+        List<Long> applied = new ArrayList<>();
+        doAnswer(invocation -> {
+            long seqNo = invocation.getArgument(0, Long.class);
+            if (seqNo == 2L) {
+                throw new IllegalStateException("boom");
+            }
+            applied.add(seqNo);
+            return null;
+        }).when(router).route(anyLong(), any(MatchingCommand.class));
+        StubLogReplayer replayer = new StubLogReplayer();
+        replayer.commandsToReplay = List.of(1L, 2L, 3L);
+        MatchingRecoveryCoordinator coordinator =
+                new MatchingRecoveryCoordinator(snapshots, replayer, eventLogWriter, router);
+
+        coordinator.recover();
+
+        assertThat(applied).containsExactly(1L, 3L);
+        assertThat(coordinator.replayFailures()).isEqualTo(1L);
+        assertThat(coordinator.isRecovered()).isTrue();
+        verify(router).setRecoveryMode(false);
+    }
+
     @Test
     void should_routeCommandsViaRouter_when_replayed() {
         List<Long> routedSeqNos = new ArrayList<>();

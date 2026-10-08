@@ -7,21 +7,27 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.Banner;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.MarketApplication;
+import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.test.ArtioVenueSessions;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
 
 import io.aeron.driver.MediaDriver;
+import uk.co.real_logic.artio.builder.Encoder;
 
 import static com.soliscode.market.test.assertion.MarketAssertions.assertThat;
 
@@ -144,9 +150,98 @@ class PersistenceRestartSystemTest {
         }
     }
 
+    /// T-0213 — the command log that once stopped the venue from booting. An auction call
+    /// collects a bid at 105 and an ask at 100, the instrument is halted and then put straight
+    /// back into continuous trading, and another order follows. Live, the crossing orders are
+    /// acknowledged, trade when matching is switched back on, and the later order rests. The
+    /// venue then restarts on the same logs and trades against that resting order.
+    ///
+    /// Before T-0213 the second order of the call threw `Order book is crossed after submit` on
+    /// the matching thread (no execution report), and the restart threw it again from
+    /// `matchingRecoveryCoordinator`, so the context never started.
+    @Test
+    void restartAfterACrossedAuctionBook_replaysLog_andTrades() throws Exception {
+        Path dir = Files.createTempDirectory("rc-crossed-");
+        String commandLogPath = dir + "/commands";
+        String eventLogPath   = dir + "/events";
+        String snapshotPath   = dir + "/snapshots";
+        int aapl = 1;
+
+        String bid = UUID.randomUUID().toString().substring(0, 8);
+        String ask = UUID.randomUUID().toString().substring(0, 8);
+        String resting = UUID.randomUUID().toString().substring(0, 8);
+
+        int oePort1 = SharedPortAllocator.allocate();
+        int mdPort1 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx1 = startContext(
+                oePort1, mdPort1, commandLogPath, eventLogPath, snapshotPath);
+        ArtioFixTestClient client1 = null;
+        try {
+            ctx1.getBean(MarketStateManager.class).open();
+            TradingScheduler scheduler = ctx1.getBean(TradingScheduler.class);
+            client1 = startClient(ctx1, oePort1, ctx1.getBean(MediaDriver.class));
+
+            scheduler.transition(aapl, TradingState.CLOSING_AUCTION, AuctionSubPhase.COLLECTING);
+            client1.send(limit(bid, '1', "10", "105"), bid);
+            Assertions.assertThat(client1.awaitExecReport(bid, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+            client1.send(limit(ask, '2', "10", "100"), ask);
+            Assertions.assertThat(client1.awaitExecReport(ask, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                    .as("an order that crosses the book is acknowledged during an auction call").isEqualTo('0');
+
+            scheduler.transition(aapl, TradingState.HALTED, AuctionSubPhase.NONE);
+            scheduler.transition(aapl, TradingState.CONTINUOUS, AuctionSubPhase.NONE);
+            client1.awaitExecReportWithType(bid, 'F', TIMEOUT);
+            client1.awaitExecReportWithType(ask, 'F', TIMEOUT);
+
+            client1.send(limit(resting, '1', "10", "90"), resting);
+            Assertions.assertThat(client1.awaitExecReport(resting, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                    .as("continuous trading carries on after the uncross").isEqualTo('0');
+        } finally {
+            if (client1 != null) {
+                client1.stop();
+            }
+            ctx1.close();
+        }
+
+        LockSupport.parkNanos(500_000_000L);
+
+        String sell = UUID.randomUUID().toString().substring(0, 8);
+        int oePort2 = SharedPortAllocator.allocate();
+        int mdPort2 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx2 = startContext(
+                oePort2, mdPort2, commandLogPath, eventLogPath, snapshotPath);
+        ArtioFixTestClient client2 = null;
+        try {
+            ctx2.getBean(MarketStateManager.class).open();
+            client2 = startClient(ctx2, oePort2, ctx2.getBean(MediaDriver.class));
+
+            // The replayed book holds only the bid at 90: the crossing orders traded.
+            client2.send(limit(sell, '2', "10", "90"), sell);
+            FixView fill = client2.awaitExecReportWithType(sell, 'F', TIMEOUT);
+            assertThat(fill)
+                    .isFill()
+                    .hasClOrdId(sell)
+                    .hasCumQty(new BigDecimal("10"))
+                    .hasLeavesQty(BigDecimal.ZERO);
+            Assertions.assertThat(new BigDecimal(fill.getString(FixTags.LAST_PX))).isEqualByComparingTo("90");
+        } finally {
+            if (client2 != null) {
+                client2.stop();
+            }
+            ctx2.close();
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    private static Encoder limit(final String clOrdId, final char side,
+            final String qty, final String price) {
+        return ArtioNewOrderSingleBuilder.create()
+                .clOrdId(clOrdId).symbol("AAPL").side(side).orderType('2')
+                .quantity(qty).price(price).build();
+    }
 
     private static ConfigurableApplicationContext startContext(
             final int oePort, final int mdPort,

@@ -444,12 +444,21 @@ public final class InstrumentProcessor implements Runnable {
         this.insertClosingIntoBookSink = tifSupport::insertClosingIntoBook;
         this.expireStagedOrderSink     = tifSupport::expireStagedOrder;
         this.phaseChangeEvent          = new ClobMatchingEngine.MutableMatchingEventImpl();
+        // T-0213: matching is on or off as the initial state says, not as the engine defaults.
+        updateMatchingGate(stateStoreArg.getState());
     }
     /// T-0202: the per-instrument trading state this processor owns.
     ///
     /// @return the state store
     InstrumentStateStore stateStore() {
         return stateStore;
+    }
+
+    /// The instrument's auction manager (T-0213: used by [CrossedBookGuard]).
+    ///
+    /// @return the auction manager
+    AuctionManager auctionManager() {
+        return auctionManager;
     }
 
     /// T-0210: writes this instrument's complete matching state to a venue snapshot: the last
@@ -1142,6 +1151,11 @@ public final class InstrumentProcessor implements Runnable {
         // 9. Emit BookChanged if book changed
         emitBookChangedIfNeeded();
 
+        // 9b. T-0213: a crossed-book breach in this command (or a stop, AON or peg pass it set off)
+        if (matchingEngine.takeBookInvariantBreach()) {
+            CrossedBookGuard.onBreach(this, command);
+        }
+
         // 10. Update sequence (T-0210: venue snapshots are taken between commands by the
         // registry; recovery no longer uses a watermark)
         lastAppliedSeqNo = seqNo;
@@ -1243,7 +1257,7 @@ public final class InstrumentProcessor implements Runnable {
         emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
     }
 
-    private void handleStateTransition(final TradingState target, final AuctionSubPhase subPhase) {
+    void handleStateTransition(final TradingState target, final AuctionSubPhase subPhase) {
         handleStateTransition(target, subPhase, 0L);
     }
 
@@ -1283,6 +1297,14 @@ public final class InstrumentProcessor implements Runnable {
             if (auctionPendingQueue.sizeClosing() > 0) {
                 auctionPendingQueue.drainClosing(expireStagedOrderSink);
             }
+        }
+
+        // T-0213: orders that cross may rest while matching is off (an auction call, pre-open, a
+        // halt taken during a call). Matching is not switched on over a crossed book: the book is
+        // uncrossed first, as an auction would, and the transition is refused if it still crosses.
+        if (isMatchingState(target) && !isMatchingState(fromState)
+                && stateStore.isLegalTransitionTo(target) && !CrossedBookGuard.uncrossBeforeMatching(this, target)) {
+            return;
         }
 
         stateStore.transition(target, subPhase);
@@ -1338,14 +1360,6 @@ public final class InstrumentProcessor implements Runnable {
                 // returns early without calling the normal step-9 emit,
                 // so without this call the post-uncross book-state
                 // changes would be silent to the market-data layer.
-                //
-                // Today this path is defensive — the matching engine
-                // matches contra-side orders immediately on submission
-                // regardless of trading state, so by the time the uncross
-                // branch runs the book has typically already cleared and
-                // `hasCrossing=false`. The call stays in place for a
-                // future auction-aware refactor that queues orders during
-                // COLLECTING and only matches them at UNCROSSING.
                 emitBookChangedIfNeeded();
             }
 
@@ -1367,6 +1381,14 @@ public final class InstrumentProcessor implements Runnable {
                 autoNext = TradingState.CLOSED;
             } else {
                 autoNext = TradingState.CONTINUOUS;
+            }
+            // T-0213: an uncross that could not clear every crossing order (self-match
+            // prevention, MinQty) must not hand a crossed book to continuous matching.
+            if (isMatchingState(autoNext) && matchingEngine.isCrossed()) {
+                log.error("Instrument {}: book still crossed after the {} uncross (bestBid={} bestAsk={});"
+                        + " halting instead of entering {}", instrumentId, target,
+                        matchingEngine.bids().bestPrice(), matchingEngine.asks().bestPrice(), autoNext);
+                autoNext = TradingState.HALTED;
             }
             stateStore.transition(autoNext, AuctionSubPhase.NONE);
             updateMatchingGate(autoNext);
@@ -1400,7 +1422,7 @@ public final class InstrumentProcessor implements Runnable {
     ///
     /// @param price the reference price
     /// @param source the source code
-    private void emitPriceReference(final long price, final int source) {
+    void emitPriceReference(final long price, final int source) {
         if (price <= 0L) {
             return;
         }
@@ -1484,6 +1506,11 @@ public final class InstrumentProcessor implements Runnable {
         routeEvent(phaseChangeEvent);
     }
 
+    /// Whether orders match as they arrive in `state`.
+    private static boolean isMatchingState(final TradingState state) {
+        return state == TradingState.CONTINUOUS || state == TradingState.POST_CLOSE;
+    }
+
     /// Enables or disables the matching engine sweep gate based on trading state.
     /// Matching is only active in CONTINUOUS and POST_CLOSE; all other states
     /// (including auction COLLECTING, PRE_OPEN, HALTED, SUSPENDED, CLOSED) hold
@@ -1493,7 +1520,7 @@ public final class InstrumentProcessor implements Runnable {
                 state == TradingState.CONTINUOUS || state == TradingState.POST_CLOSE);
     }
 
-    private void applyAuctionFills(final AuctionResult result) {
+    void applyAuctionFills(final AuctionResult result) {
         long execPx = result.executionPrice();
         for (int i = 0; i < result.fillCount(); i++) {
             long fillQty = result.fillQuantity(i);
@@ -1597,7 +1624,7 @@ public final class InstrumentProcessor implements Runnable {
     }
 
     @SuppressWarnings("unchecked")
-    private void emitBookChangedIfNeeded() {
+    void emitBookChangedIfNeeded() {
         if (marketDataTransport == null) {
             return;
         }
