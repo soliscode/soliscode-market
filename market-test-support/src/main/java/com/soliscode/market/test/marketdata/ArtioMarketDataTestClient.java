@@ -1168,6 +1168,19 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     /// after a logout request. The poll thread must still be running so it can
     /// process the disconnect. Returns early once disconnected; falls through on
     /// timeout (best-effort — teardown proceeds regardless).
+    /// T-0228: waits for this client's session to be disconnected, e.g. by the venue.
+    ///
+    /// @param timeout how long to wait
+    /// @return `true` if the session is disconnected (or was never established)
+    public boolean awaitDisconnected(final Duration timeout) {
+        Session s = session;
+        if (s == null) {
+            return true;
+        }
+        awaitDisconnected(s, timeout);
+        return s.state() == SessionState.DISCONNECTED;
+    }
+
     private void awaitDisconnected(final Session s, final Duration timeout) {
         long deadlineNs = System.nanoTime() + timeout.toNanos();
         while (running && s.state() != SessionState.DISCONNECTED

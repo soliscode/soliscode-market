@@ -76,4 +76,22 @@ public final class ArtioVenueSessions {
             LockSupport.parkNanos(POLL_NANOS);
         }
     }
+
+    /// T-0228: has the venue in `venueContext` log out and disconnect the market-data session
+    /// `acceptorCompId` → `clientCompId`, as a venue dropping a client would.
+    ///
+    /// @param venueContext the Spring context running the venue's market-data acceptor
+    /// @param acceptorCompId the venue's acceptor CompID
+    /// @param clientCompId the client's CompID
+    /// @param reason human-readable reason, for the venue's log
+    /// @return `true` if the venue had an active session to drop
+    /// @throws IllegalStateException if the context has no MD Artio library
+    public static boolean disconnectMd(final ConfigurableApplicationContext venueContext,
+            final String acceptorCompId, final String clientCompId, final String reason) {
+        MdArtioSessions sessions = venueContext.getBeanProvider(MdArtioSessions.class).getIfAvailable();
+        if (sessions == null) {
+            throw new IllegalStateException("No MD Artio library (MdArtioSessions) in the venue context");
+        }
+        return sessions.disconnectSession(acceptorCompId, clientCompId, reason);
+    }
 }

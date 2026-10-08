@@ -1,6 +1,10 @@
 package com.soliscode.market.app.config;
 
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import uk.co.real_logic.artio.session.Session;
 
@@ -12,10 +16,19 @@ import uk.co.real_logic.artio.session.Session;
 /// the acquisition before their first `35=V`, as `ArtioVenueSessions.awaitAcquired` does for order
 /// entry.
 ///
-/// Thread safety: written on the MD library poll thread, read from any thread.
+/// T-0228: [#disconnectSession] has the venue drop a market-data session, as
+/// `ArtioMarketAcceptor.disconnectSession` does for order entry.
+///
+/// Thread safety: written on the MD library poll thread, read from any thread. A disconnect may
+/// be requested from any thread; it is carried out by [#drainDisconnects] on the poll thread,
+/// which owns the sessions.
 public final class MdArtioSessions {
 
+    private static final Logger LOG = LoggerFactory.getLogger(MdArtioSessions.class);
+
     private final ConcurrentHashMap<String, Session> byCompIds = new ConcurrentHashMap<>();
+    /// T-0228: sessions whose disconnect has been requested and not yet carried out.
+    private final ConcurrentLinkedQueue<Session> pendingDisconnects = new ConcurrentLinkedQueue<>();
 
     /// Creates an empty registry.
     public MdArtioSessions() {
@@ -36,6 +49,39 @@ public final class MdArtioSessions {
     public boolean isAcquired(final String localCompId, final String remoteCompId) {
         Session session = byCompIds.get(key(localCompId, remoteCompId));
         return session != null && session.isActive();
+    }
+
+    /// T-0228: has the venue log out and disconnect the active market-data session between the
+    /// given CompIDs, as a venue dropping a client would. The disconnect happens shortly after,
+    /// on the MD library poll thread; the session's subscriptions go with it.
+    ///
+    /// @param localCompId the venue's acceptor CompID
+    /// @param remoteCompId the client's CompID
+    /// @param reason human-readable reason, for the log
+    /// @return `true` if there was an active session and its disconnect was requested
+    public boolean disconnectSession(final String localCompId, final String remoteCompId, final String reason) {
+        Session session = byCompIds.get(key(localCompId, remoteCompId));
+        if (session == null || !session.isActive()) {
+            return false;
+        }
+        LOG.info("Disconnecting market-data session {}->{} reason='{}'", localCompId, remoteCompId, reason);
+        pendingDisconnects.offer(session);
+        return true;
+    }
+
+    /// T-0228: carries out the requested disconnects. Call on the MD library poll thread only.
+    ///
+    /// @return the number of sessions disconnected
+    int drainDisconnects() {
+        int n = 0;
+        Session session;
+        while ((session = pendingDisconnects.poll()) != null) {
+            if (session.isConnected()) {
+                session.logoutAndDisconnect();
+                n++;
+            }
+        }
+        return n;
     }
 
     private static String key(final String localCompId, final String remoteCompId) {

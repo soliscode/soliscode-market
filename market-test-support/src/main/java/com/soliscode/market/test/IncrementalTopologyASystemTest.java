@@ -261,6 +261,15 @@ public abstract class IncrementalTopologyASystemTest {
                 "IMARKET", senderCompId, Duration.ofSeconds(10));
     }
 
+    /// T-0228: has the venue log out and disconnect a market-data client's session.
+    ///
+    /// @param senderCompId the client's SenderCompID
+    /// @return `true` if the venue had an active session to drop
+    protected boolean dropMarketDataSessionFromVenue(final String senderCompId) {
+        return ArtioVenueSessions.disconnectMd(Objects.requireNonNull(venueContext, "venue context"),
+                "IMARKET", senderCompId, "system test");
+    }
+
     /// T-0131 — Artio sibling OE helper.
     ///
     /// @param senderCompId the SenderCompID for the new client

@@ -268,6 +268,8 @@ public class MdArtioLibraryConfiguration {
     /// @param properties config for the idle-park duration
     /// @param bridge     the market-data bridge, whose slow-consumer disconnects (T-0216) are
     ///                   carried out on this thread, the one that owns the sessions
+    /// @param mdArtioSessions the acquired sessions, whose requested disconnects (T-0228) are
+    ///                   carried out on this thread too
     /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
     /// @return the running poller
     @Bean(initMethod = "start", destroyMethod = "stop")
@@ -275,10 +277,11 @@ public class MdArtioLibraryConfiguration {
             @Qualifier("mdArtioFixLibrary") final FixLibrary library,
             final ArtioProperties properties,
             final ObjectProvider<MdFixAcceptorBridge> bridge,
+            final MdArtioSessions mdArtioSessions,
             final AeronClientTerminationGuard guard) {
         return new LibraryPoller(library, properties.marketData().libraryPollIdleMs(), () -> {
             final MdFixAcceptorBridge b = bridge.getIfAvailable();
-            return b != null ? b.drainSlowConsumerDisconnects() : 0;
+            return mdArtioSessions.drainDisconnects() + (b != null ? b.drainSlowConsumerDisconnects() : 0);
         }).guardedBy(guard, "md-library");
     }
 
