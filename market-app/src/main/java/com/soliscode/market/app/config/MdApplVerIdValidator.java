@@ -8,6 +8,7 @@ import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.RealTime;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
 import com.soliscode.market.session.SessionOutboundWriter;
 
@@ -133,7 +134,7 @@ public final class MdApplVerIdValidator {
                 sender, 0, sender.length,
                 target, 0, target.length,
                 BEGIN_STRING_FIXT11, applVerId, 0, applVerId.length,
-                seqNum, System.currentTimeMillis());
+                seqNum, RealTime.millis());
         final long position = SessionOutboundWriter.send(session,
                 rejectFramer.buffer(), rejectFramer.frameOffset(), rejectFramer.frameLength(),
                 seqNum, /*messageType=*/ (long) '3');

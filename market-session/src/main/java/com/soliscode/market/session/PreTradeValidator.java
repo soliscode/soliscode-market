@@ -18,6 +18,8 @@ import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.UnavailableRefAction;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.api.features.ExecInstFlags;
 
 /// Applies business-rule pre-trade checks in the defined order (step 0 + 29 steps).
@@ -28,7 +30,7 @@ import com.soliscode.market.api.features.ExecInstFlags;
 /// Thread safety: session thread (T1) only — no shared mutable state. Dependencies that are
 /// cross-thread (e.g. `KillSwitchRegistry`, `SessionTradingStateCache`) are
 /// thread-safe by their own contract.
-public final class PreTradeValidator {
+public final class PreTradeValidator implements VenueClockAware {
 
     // FIX MsgType constants
     private static final String MSG_TYPE_CANCEL = "F";
@@ -72,6 +74,9 @@ public final class PreTradeValidator {
     private long lastPriorSessionNotional = -1L;
     private boolean lastFirmExposureChanged;
     private long lastPriorFirmNotional = -1L;
+
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
 
     /// Creates a validator with risk stores disabled.
     ///
@@ -217,6 +222,15 @@ public final class PreTradeValidator {
         this.transactTimeFutureSkewMs = transactTimeFutureSkewMsArg;
         this.maxRestingOrders = maxRestingOrdersArg;
         this.entryPolicy = entryPolicyArg;
+    }
+
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
     }
 
     /// Sets the peg order configuration. Called by Spring wiring after construction.
@@ -440,7 +454,7 @@ public final class PreTradeValidator {
 
         // Step 6: TransactTime staleness / future
         if (!isCancel) {
-            long nowMs = System.currentTimeMillis();
+            long nowMs = venueClock.millis();
             long age = nowMs - transactTimeMs;
             if (age > transactTimeStalenessMs) {
                 return "TransactTime too old";
@@ -458,7 +472,7 @@ public final class PreTradeValidator {
         // Step 8: GTD expiry in the future and within bounds
         if (!isCancel && ctx.gtdExpireAt()
                 > 0) {
-            long nowMs = System.currentTimeMillis();
+            long nowMs = venueClock.millis();
             if (ctx.gtdExpireAt()
                     <= nowMs) {
                 return "GTD expiry is in the past";

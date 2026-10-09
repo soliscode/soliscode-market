@@ -25,6 +25,8 @@ import com.soliscode.market.api.NewSessionRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.Session;
 import com.soliscode.market.api.SessionUpdate;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 
 /// In-memory `MembershipService` implementation.
 ///
@@ -48,7 +50,7 @@ import com.soliscode.market.api.SessionUpdate;
 /// and are used by (a) primary-side `CommandLogMembershipService` after
 /// publishing to the broadcast channel, (b) the relay-side
 /// `MembershipBroadcastTailer`, and (c) YAML startup seeding.
-public class InMemoryMembershipService implements MembershipStore {
+public class InMemoryMembershipService implements VenueClockAware, MembershipStore {
 
     private static final Logger LOG = Logger.getLogger(InMemoryMembershipService.class.getName());
 
@@ -77,8 +79,20 @@ public class InMemoryMembershipService implements MembershipStore {
     /// `buildXxx` + `applyXxx` splits.
     private final Object writeLock = new Object();
 
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
+
     /// Creates an empty service.
     public InMemoryMembershipService() {}
+
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
+    }
 
     // ------------------------------------------------------------------
     // Firm reads
@@ -944,8 +958,8 @@ public class InMemoryMembershipService implements MembershipStore {
                 "principal lacks required role to " + operation);
     }
 
-    private static long now() {
-        return System.currentTimeMillis() * 1_000_000L;
+    private long now() {
+        return venueClock.nanos();
     }
 
     private static void safeNotify(final Runnable notify) {

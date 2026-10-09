@@ -7,6 +7,8 @@ import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.RealTime;
+
 /// Tracks conditions for planned-update quiescence gating.
 ///
 /// Quiescence requires all three conditions to hold for `minQuietSeconds`:
@@ -82,12 +84,12 @@ public final class QuiescenceMonitor implements Runnable {
     @Override
     public void run() {
         long quietStart = -1L;
-        long monitorStart = System.currentTimeMillis();
+        long monitorStart = RealTime.millis();
 
         while (running) {
             LockSupport.parkNanos(CHECK_INTERVAL_MS * 1_000_000L);
 
-            long nowMs = System.currentTimeMillis();
+            long nowMs = RealTime.millis();
 
             // Check max-wait timeout
             if (maxWaitSeconds > 0) {

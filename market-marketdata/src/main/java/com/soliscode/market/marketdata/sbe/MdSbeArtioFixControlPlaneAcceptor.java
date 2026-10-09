@@ -9,6 +9,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.RealTime;
 import com.soliscode.market.marketdata.DepthCacheEntry;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.fixmd.MdArtioFixFramer;
@@ -460,7 +461,7 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
                 mdReqId, 0, mdReqIdLen, MSG_TYPE_PREFIX_LEN,
                 senderCompIdBytes, 0, senderCompIdBytes.length,
                 targetCompIdBytes, 0, targetCompIdBytes.length,
-                seqNum, System.currentTimeMillis());
+                seqNum, RealTime.millis());
         final long position = session.trySend(
                 framer.buffer(), framer.frameOffset(), framer.frameLength(),
                 seqNum, MSG_TYPE_MARKET_DATA_REQUEST_REJECT);

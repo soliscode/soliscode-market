@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 
+import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.eod.ContinuousSettlementJob;
 import com.soliscode.market.eod.EodController;
 
@@ -31,6 +32,10 @@ public class SchedulingConfiguration {
     @Autowired(required = false)
     private EodController eodController;
 
+    /// T-0218: the business date is the venue clock's date.
+    @Autowired
+    private VenueClock venueClock;
+
     /// Creates scheduling configuration.
     public SchedulingConfiguration() {}
 
@@ -39,7 +44,7 @@ public class SchedulingConfiguration {
     @Scheduled(fixedDelayString = "${market.eod.continuous-settlement-interval-ms:60000}")
     public void runContinuousSettlement() {
         if (continuousSettlementJob != null) {
-            continuousSettlementJob.run(LocalDate.now(ZoneOffset.UTC));
+            continuousSettlementJob.run(LocalDate.ofInstant(venueClock.instant(), ZoneOffset.UTC));
         }
     }
 

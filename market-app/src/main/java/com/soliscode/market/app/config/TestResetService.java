@@ -19,6 +19,8 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.marketdata.DepthCacheStore;
 import com.soliscode.market.marketdata.MarketDataArtioAcceptor;
 import com.soliscode.market.matching.CollarKeys;
@@ -70,7 +72,7 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 ///   booted caps and refreshing every token bucket via the settings
 ///   generation bump. (Other typed keys, e.g. risk limits, are left as
 ///   set — tests that mutate them own their own teardown.)
-public class TestResetService {
+public class TestResetService implements VenueClockAware {
 
     private static final Logger log =
             LoggerFactory.getLogger(TestResetService.class);
@@ -134,6 +136,9 @@ public class TestResetService {
     /// the rate-limit / collar keys so a shared context does not leak one
     /// test's feature reconfiguration into the next. Null when absent.
     private final @Nullable FeatureCatalogKeys featureCatalogKeys;
+
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
 
     /// Creates the test reset service.
     ///
@@ -224,6 +229,15 @@ public class TestResetService {
                     + "topology-C primary; the relay process drains its "
                     + "own subscriber state independently.");
         }
+    }
+
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
     }
 
     /// Resets all system state to initial.
@@ -432,7 +446,7 @@ public class TestResetService {
                     scratch,
                     (byte) AdminCommandType.RESET_VENUE_STATE.wireValue(),
                     venueResetCorrelation.incrementAndGet(),
-                    System.currentTimeMillis() * 1_000_000L,
+                    venueClock.nanos(),
                     "test-reset", List.of(), "venue reset",
                     List.of(marker));
             channel.publish(scratch, 0, len);

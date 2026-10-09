@@ -7,6 +7,8 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 
+import com.soliscode.market.api.VenueClock;
+
 /// Computes the absolute `nanoTime` deadline for the next auction
 /// uncross for an instrument, given its schedule and the current
 /// wall-clock instant.
@@ -29,7 +31,7 @@ import java.time.ZonedDateTime;
 public final class AuctionUncrossDeadlineCalculator {
 
     private final ZoneId zoneId;
-    private final Clock clock;
+    private final VenueClock clock;
 
     /// Creates a calculator bound to the given venue zone and clock.
     ///
@@ -38,6 +40,16 @@ public final class AuctionUncrossDeadlineCalculator {
     ///               equivalent) in production and `Clock.fixed(...)`
     ///               in tests
     public AuctionUncrossDeadlineCalculator(final ZoneId zoneIdArg, final Clock clockArg) {
+        this(zoneIdArg, VenueClock.of(clockArg));
+    }
+
+    /// Creates a calculator bound to the given venue zone and venue clock (T-0218). A deadline
+    /// is a point in venue time; the `nanoTime` returned is when the venue clock reaches it,
+    /// which on a clock running at another speed is not the same span of real time.
+    ///
+    /// @param zoneIdArg venue zone
+    /// @param clockArg  the venue clock
+    public AuctionUncrossDeadlineCalculator(final ZoneId zoneIdArg, final VenueClock clockArg) {
         this.zoneId = zoneIdArg;
         this.clock = clockArg;
     }
@@ -82,7 +94,8 @@ public final class AuctionUncrossDeadlineCalculator {
         if (!targetZoned.isAfter(nowZoned)) {
             targetZoned = targetZoned.plusDays(1);
         }
-        long deltaNanos = Duration.between(now, targetZoned.toInstant()).toNanos();
-        return System.nanoTime() + deltaNanos;
+        long deltaNanos = clock.toRealNanos(Duration.between(now, targetZoned.toInstant()).toNanos());
+        long nowNanos = System.nanoTime();
+        return deltaNanos >= Long.MAX_VALUE - nowNanos ? Long.MAX_VALUE : nowNanos + deltaNanos;
     }
 }

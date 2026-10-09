@@ -271,6 +271,7 @@ public class AdminConfiguration {
     /// @param broadcastChannel the admin broadcast, when this process has one
     /// @param broadcastMode `market.admin.broadcast.mode` (PRIMARY writes the broadcast)
     /// @param environment the active profiles (`admin-active` writes the role-driven broadcast)
+    /// @param venueJavaClock the venue clock, which stamps the audit records (T-0218)
     /// @return command router
     @Bean
     public AdminCommandRouter adminCommandRouter(
@@ -283,7 +284,8 @@ public class AdminConfiguration {
             final AdminCorrelationIdGenerator adminCorrelationIdGenerator,
             final ObjectProvider<AdminBroadcastChannel> broadcastChannel,
             final @Value("${market.admin.broadcast.mode:}") String broadcastMode,
-            final Environment environment) {
+            final Environment environment,
+            final Clock venueJavaClock) {
         return new AdminCommandRouter(
                 sequencerAdminTransport,
                 sessionAdminTransport,
@@ -292,17 +294,17 @@ public class AdminConfiguration {
                 adminCommandLogger,
                 adminHealthAggregator,
                 adminCorrelationIdGenerator,
-                adminAuditSink(broadcastChannel.getIfAvailable(), broadcastMode, environment));
+                adminAuditSink(broadcastChannel.getIfAvailable(), broadcastMode, environment, venueJavaClock));
     }
 
     /// T-0192: the router records every admin mutation on the admin broadcast (`ADMIN_AUDIT`) when
     /// this process writes it — `broadcast.mode=PRIMARY`, or the role-driven `admin-active` — and
     /// records nothing otherwise (no broadcast, or a tailing reader such as `admin-standby`).
     static AdminAuditSink adminAuditSink(final @Nullable AdminBroadcastChannel channel, final String broadcastMode,
-            final Environment environment) {
+            final Environment environment, final Clock clock) {
         boolean writer = "PRIMARY".equals(broadcastMode)
                 || Arrays.asList(environment.getActiveProfiles()).contains("admin-active");
-        return channel != null && writer ? new BroadcastAdminAuditSink(channel, Clock.systemUTC())
+        return channel != null && writer ? new BroadcastAdminAuditSink(channel, clock)
                 : AdminAuditSink.NONE;
     }
 

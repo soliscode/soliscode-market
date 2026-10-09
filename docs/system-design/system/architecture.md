@@ -1400,6 +1400,10 @@ Governs the matching-layer and RFQ-layer primary/standby lease in Topology B/C. 
 | `market.market-data.sink.enabled` | boolean | `true` | Enables the market data sink; when disabled no depth-of-book data is written to the configured sink |
 | `market.market-data.sink.type` | enum | `FILE` | Sink backend type: `FILE` (write depth snapshots to disk) or `NONE` (discard); only relevant when `sink.enabled=true` |
 | `market.market-data.sink.path` | string | | Filesystem path for the FILE sink; required when `sink.type=FILE` |
+| `market.clock.start` | ISO-8601 instant | unset | T-0218: venue time at the anchor. Setting any `market.clock.*` property starts the venue on a custom clock, `venue time = start + (real time − anchor) × rate`; with none set the venue runs on the system clock. Alternative to `offset` |
+| `market.clock.offset` | duration | unset | How far from the anchor the venue time starts (negative for the past). Alternative to `start` |
+| `market.clock.rate` | number ≥ 0 | `1` | Venue seconds per real second; `0` stops the clock. Business timers scale with it; FIX session timing, leases, I/O timeouts and rate limits stay on real time |
+| `market.clock.anchor` | ISO-8601 instant | process start | The real instant the clock counts from. Every process of one venue, and any system sharing its time, must be given the same value |
 | `market.persistence.matching-recovery-timeout-seconds` | | | Matching-layer cold-start recovery timeout (seconds; 0 = unlimited): `SnapshotLoader` + RECOVERY_FENCE check + `SequencerLogReplayer`. FATAL on expiry. Deprecated alias: `market.persistence.recovery-timeout-seconds`. |
 | `market.session.recovery-timeout-seconds` | | | Session-layer cold-start recovery timeout (seconds; 0 = unlimited): `OrderContextStore` rebuild + event log catch-up. Does not include blocking on matching RECOVERED signal. FATAL on expiry. |
 | `market.rfq.recovery-timeout-seconds` | | | RFQ engine cold-start recovery timeout (seconds; 0 = unlimited): RFQ snapshot load + RFQ command log replay. FATAL on expiry. |

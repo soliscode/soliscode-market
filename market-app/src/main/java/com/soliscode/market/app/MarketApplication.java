@@ -6,6 +6,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 import com.soliscode.market.app.config.AdminProperties;
+import com.soliscode.market.app.config.ClockProperties;
 import com.soliscode.market.app.config.CodecProperties;
 import com.soliscode.market.app.config.ConfigSourceProperties;
 import com.soliscode.market.app.config.DropCopyProperties;
@@ -65,6 +66,7 @@ import com.soliscode.market.app.config.TransportProperties;
         RateLimitProperties.class,
         RiskProperties.class,
         DropCopyProperties.class,
+        ClockProperties.class,
         EodProperties.class,
         InstrumentsProperties.class,
         FirmsProperties.class,

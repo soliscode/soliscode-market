@@ -15,6 +15,7 @@ import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.ScaledVenueClock;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.session.DailyVolumeStore;
@@ -107,6 +108,67 @@ final class TradingSchedulerTest {
                 "auctionUncrossDeadlineNanos should be carried in the price field");
         // Session-side cache mirrors the state.
         assertEquals(TradingState.OPENING_AUCTION, cache.getState(1));
+    }
+
+    // ---------------------------------------------------------------------
+    // T-0218: boundaries are points in venue time
+    // ---------------------------------------------------------------------
+
+    /// On a clock running 120 times real speed, a boundary one venue minute away fires after
+    /// half a real second.
+    @Test
+    void aFastVenueClock_firesABoundaryEarlyInRealTime() {
+        ScaledVenueClock clock = venueClockAt(9, 29, 0, 120.0);
+        newScheduler(clock);
+        scheduler.start();
+
+        awaitTransitionTo(TradingState.CONTINUOUS, 5_000);
+    }
+
+    /// A stopped clock fires nothing; moving it to just before the open arms the open for then.
+    @Test
+    void movingTheVenueClock_rearmsTheBoundaries() {
+        ScaledVenueClock clock = venueClockAt(8, 0, 0, 0.0);
+        newScheduler(clock);
+        scheduler.start();
+        java.util.concurrent.locks.LockSupport.parkNanos(200_000_000L);
+        assertTrue(transport.commands.isEmpty(), "a stopped clock reaches no boundary");
+
+        clock.setRate(1.0);
+        clock.advance(java.time.Duration.ofMinutes(89).plusSeconds(59).plusMillis(700)); // 09:29:59.7
+
+        awaitTransitionTo(TradingState.CONTINUOUS, 5_000);
+        int armed = scheduler.scheduledTaskCount();
+        assertTrue(armed >= 5 && armed <= 6, "boundaries are armed once each after the move, was " + armed);
+    }
+
+    private static ScaledVenueClock venueClockAt(final int hour, final int minute, final int second,
+            final double rate) {
+        java.time.Instant start = ZonedDateTime.of(2026, 5, 4, hour, minute, second, 0, NY).toInstant();
+        return new ScaledVenueClock(start, java.time.Instant.ofEpochMilli(System.currentTimeMillis()), rate);
+    }
+
+    private void newScheduler(final ScaledVenueClock clock) {
+        transport = new RecordingTransport();
+        cache = new SessionTradingStateCache();
+        scheduler = new TradingScheduler(
+                transport, cache, List.of(1), new OrderContextStore(), new DailyVolumeStore(),
+                Map.of(1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()),
+                NY, clock, null);
+    }
+
+    private void awaitTransitionTo(final TradingState state, final long timeoutMillis) {
+        long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
+        while (System.nanoTime() < deadline) {
+            for (MatchingCommand command : transport.commands) {
+                if (command.commandType() == CommandType.STATE_TRANSITION.wireValue()
+                        && command.quantity() == state.wireValue()) {
+                    return;
+                }
+            }
+            java.util.concurrent.locks.LockSupport.parkNanos(10_000_000L);
+        }
+        org.junit.jupiter.api.Assertions.fail("no transition to " + state + " within " + timeoutMillis + " ms");
     }
 
     private void newScheduler(

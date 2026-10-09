@@ -23,6 +23,8 @@ import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.RiskLimitsConfig;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 
 /// In-memory `InstrumentGroupService` implementation.
 ///
@@ -56,7 +58,7 @@ import com.soliscode.market.api.RiskLimitsConfig;
 /// in `market-app`) wire the index by listening to
 /// `InstrumentService.onInstrumentCreated` / `onInstrumentUpdated` and
 /// calling `applyAssignment(...)` on this service.
-public class InMemoryInstrumentGroupService implements InstrumentGroupService {
+public class InMemoryInstrumentGroupService implements VenueClockAware, InstrumentGroupService {
 
     private final ConcurrentHashMap<String, InstrumentGroup> byId = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Set<Integer>> instrumentsByGroup =
@@ -68,6 +70,9 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
 
     private final Object writeLock = new Object();
 
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
+
     /// Creates an empty service with the implicit DEFAULT group materialized.
     public InMemoryInstrumentGroupService() {
         InstrumentGroup defaultGroup = new InstrumentGroup(
@@ -77,6 +82,15 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
                 0L, 0L);
         byId.put(defaultGroup.groupId(), defaultGroup);
         instrumentsByGroup.put(defaultGroup.groupId(), ConcurrentHashMap.newKeySet());
+    }
+
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
     }
 
     // ------------------------------------------------------------------
@@ -461,7 +475,7 @@ public class InMemoryInstrumentGroupService implements InstrumentGroupService {
         return risksOnly && who.hasRole(ConfigRole.RISK_ADMIN.name());
     }
 
-    private static long now() {
-        return System.currentTimeMillis() * 1_000_000L;
+    private long now() {
+        return venueClock.nanos();
     }
 }

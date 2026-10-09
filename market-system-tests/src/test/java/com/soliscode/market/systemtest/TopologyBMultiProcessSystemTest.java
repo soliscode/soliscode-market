@@ -401,6 +401,8 @@ class TopologyBMultiProcessSystemTest {
         List<String> cmd = new ArrayList<>();
         cmd.add(javaExecutable());
         cmd.addAll(JVM_FLAGS);
+        // T-0218: every role reads this JVM's test clock.
+        cmd.addAll(com.soliscode.market.test.time.VenueTestClock.jvmArgs());
         cmd.add("-Dmarket.topology=ROLE_DRIVEN");
         cmd.add("-jar");
         cmd.add(marketAppJar.toString());

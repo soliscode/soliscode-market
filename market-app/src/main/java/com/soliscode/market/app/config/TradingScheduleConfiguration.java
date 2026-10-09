@@ -1,6 +1,5 @@
 package com.soliscode.market.app.config;
 
-import java.time.Clock;
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,6 +17,7 @@ import org.springframework.context.annotation.Profile;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.OrderContextStore;
@@ -46,8 +46,7 @@ public class TradingScheduleConfiguration {
     /// @param dailyVolumeStore daily volume store
     /// @param instrumentsProps instrument catalog properties
     /// @param tradingSchedule trading schedule properties
-    /// @param injectedClock optional clock override (test harnesses);
-    ///        falls back to `Clock.systemUTC()` when absent
+    /// @param venueClock the venue clock (T-0218)
     /// @param adminBroadcastChannel optional admin broadcast channel for
     ///        market-state commands; null in Topology A (publishes no-op)
     /// @param publishMarketOpenOnStart true to bootstrap `MARKET_STATE_OPEN`
@@ -64,7 +63,7 @@ public class TradingScheduleConfiguration {
             final DailyVolumeStore dailyVolumeStore,
             final InstrumentsProperties instrumentsProps,
             final TradingScheduleProperties tradingSchedule,
-            final @Autowired(required = false) @Nullable Clock injectedClock,
+            final VenueClock venueClock,
             // T-0091 Phase C-3: optional admin broadcast for market-state
             // commands. Absent in Topology A and any deploy where the
             // admin broadcast channel isn't wired; market-state publishes
@@ -98,12 +97,10 @@ public class TradingScheduleConfiguration {
         } else {
             zoneId = ZoneId.of("UTC");
         }
-        Clock clock = injectedClock != null ? injectedClock : Clock.system(zoneId);
-
         TradingScheduler scheduler = new TradingScheduler(
                 matchingTransport, sessionTradingStateCache, instrumentIds,
                 orderContextStore, dailyVolumeStore,
-                schedules, zoneId, clock,
+                schedules, zoneId, venueClock,
                 adminBroadcastChannel);
         scheduler.setPublishMarketOpenOnStart(publishMarketOpenOnStart);
         // T-0195: outside role-driven deployments no broadcast consumer applies MARKET_STATE_* to this

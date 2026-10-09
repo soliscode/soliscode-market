@@ -36,8 +36,12 @@
 ///       [com.soliscode.market.api.features.FeatureRejectText] (feature-catalog reject
 ///       text), [com.soliscode.market.api.PegConfig] (immutable peg configuration value),
 ///       [com.soliscode.market.api.GroupableField] (typed config-field keys), and
-///       [com.soliscode.market.api.ConfigValidationException]. Anything beyond this set
-///       belongs in a consuming module or `market-refdata`.
+///       [com.soliscode.market.api.ConfigValidationException], and the venue clock (T-0218):
+///       [com.soliscode.market.api.VenueClock], its custom implementation
+///       [com.soliscode.market.api.ScaledVenueClock], [com.soliscode.market.api.VenueClockAware]
+///       and [com.soliscode.market.api.RealTime]. Every layer reads the time of day, so no
+///       single module can own them. Anything beyond this set belongs in a consuming module or
+///       `market-refdata`.
 ///   - **Extended features:** interfaces for the RFQ engine (`RfqCommand`,
 ///       `RfqEvent`), admin API (`AdminCommand`, `AdminResponse`), auction
 ///       strategies (`AuctionStrategy`), kill-switch coordination (`LeaseManager`),

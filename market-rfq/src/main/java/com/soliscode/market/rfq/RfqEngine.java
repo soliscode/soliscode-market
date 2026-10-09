@@ -9,6 +9,7 @@ import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqSessionState;
+import com.soliscode.market.api.VenueClock;
 
 /// RFQ lifecycle engine. Single-threaded command processing.
 ///
@@ -98,6 +99,58 @@ public class RfqEngine {
             final int selectionTimeoutSeconds,
             final int negotiationTimeoutSeconds,
             final long maxTimerSeconds) {
+        this(processorPoolArg, commandConsumerArg, eventPublisherArg, windowStrategy, selectionStrategy,
+                anonymizationStrategy, dealerRouterArg, tradeReporterArg, leaseHolderArg, timerCommandPublisherArg,
+                quoteTypeEnforcerArg, maxConcurrentRfqs, allowDealerQuoteUpdateArg, allowNegotiationArg,
+                doneAwayNotificationArg, quantityMatchingPolicyArg, executionModeArg, selectionTimeoutSeconds,
+                negotiationTimeoutSeconds, maxTimerSeconds, VenueClock.SYSTEM);
+    }
+
+    /// As the constructor without a clock, on the given venue clock (T-0218).
+    ///
+    /// @param processorPoolArg see the constructor without a clock
+    /// @param commandConsumerArg see the constructor without a clock
+    /// @param eventPublisherArg see the constructor without a clock
+    /// @param windowStrategy see the constructor without a clock
+    /// @param selectionStrategy see the constructor without a clock
+    /// @param anonymizationStrategy see the constructor without a clock
+    /// @param dealerRouterArg see the constructor without a clock
+    /// @param tradeReporterArg see the constructor without a clock
+    /// @param leaseHolderArg see the constructor without a clock
+    /// @param timerCommandPublisherArg see the constructor without a clock
+    /// @param quoteTypeEnforcerArg see the constructor without a clock
+    /// @param maxConcurrentRfqs see the constructor without a clock
+    /// @param allowDealerQuoteUpdateArg see the constructor without a clock
+    /// @param allowNegotiationArg see the constructor without a clock
+    /// @param doneAwayNotificationArg see the constructor without a clock
+    /// @param quantityMatchingPolicyArg see the constructor without a clock
+    /// @param executionModeArg see the constructor without a clock
+    /// @param selectionTimeoutSeconds see the constructor without a clock
+    /// @param negotiationTimeoutSeconds see the constructor without a clock
+    /// @param maxTimerSeconds see the constructor without a clock
+    /// @param clockArg the venue clock
+    public RfqEngine(
+            final RfqProcessorPool processorPoolArg,
+            final RfqCommandConsumer commandConsumerArg,
+            final RfqEventPublisher eventPublisherArg,
+            final QuoteWindowStrategy windowStrategy,
+            final QuoteSelectionStrategy selectionStrategy,
+            final AnonymizationStrategy anonymizationStrategy,
+            final DealerRouter dealerRouterArg,
+            final RfqTradeReporter tradeReporterArg,
+            final RfqLeaseHolder leaseHolderArg,
+            final RfqTimerCommandPublisher timerCommandPublisherArg,
+            final QuoteTypeEnforcer quoteTypeEnforcerArg,
+            final int maxConcurrentRfqs,
+            final boolean allowDealerQuoteUpdateArg,
+            final boolean allowNegotiationArg,
+            final boolean doneAwayNotificationArg,
+            final int quantityMatchingPolicyArg,
+            final int executionModeArg,
+            final int selectionTimeoutSeconds,
+            final int negotiationTimeoutSeconds,
+            final long maxTimerSeconds,
+            final VenueClock clockArg) {
         this.processorPool = processorPoolArg;
         this.commandConsumer = commandConsumerArg;
         this.eventPublisher = eventPublisherArg;
@@ -113,12 +166,13 @@ public class RfqEngine {
         this.executionMode = executionModeArg;
 
         this.registry = new RfqRegistry(maxConcurrentRfqs * 2);
-        this.windowManager = new QuoteWindowManager(windowStrategy, timerCommandPublisherArg, maxTimerSeconds);
+        this.windowManager =
+                new QuoteWindowManager(windowStrategy, timerCommandPublisherArg, maxTimerSeconds, clockArg);
         this.quoteExpiryMonitor = new PerQuoteExpiryMonitor(timerCommandPublisherArg);
         this.selectionTimeoutMonitor =
-                new SelectionTimeoutMonitor(timerCommandPublisherArg, selectionTimeoutSeconds);
+                new SelectionTimeoutMonitor(timerCommandPublisherArg, selectionTimeoutSeconds, clockArg);
         this.negotiationTimeoutMonitor =
-                new NegotiationTimeoutMonitor(timerCommandPublisherArg, negotiationTimeoutSeconds);
+                new NegotiationTimeoutMonitor(timerCommandPublisherArg, negotiationTimeoutSeconds, clockArg);
         this.quoteSelector = new QuoteSelector(selectionStrategy);
         this.anonymizationFilter = new AnonymizationFilter(anonymizationStrategy);
         this.timerStateTracker = new RfqTimerStateTracker();

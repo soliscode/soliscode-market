@@ -7,6 +7,7 @@ import com.soliscode.market.api.EffectiveConfigLookup;
 import com.soliscode.market.api.GroupableField;
 import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqWindowType;
+import com.soliscode.market.api.VenueClock;
 
 /// Quote-window strategy that resolves the effective RFQ window-type +
 /// MIN_DEALER threshold + timer **per instrument** from the Feature 033
@@ -28,6 +29,9 @@ import com.soliscode.market.api.RfqWindowType;
 /// `ConcurrentHashMap` purely for safe publication.
 public final class PerInstrumentWindowStrategy implements QuoteWindowStrategy {
 
+    /// The venue clock (T-0218).
+    private final VenueClock clock;
+
     private final EffectiveConfigLookup resolver;
     private final long defaultTimerSeconds;
     private final ConcurrentHashMap<Long, Pending> byRfq = new ConcurrentHashMap<>();
@@ -39,8 +43,20 @@ public final class PerInstrumentWindowStrategy implements QuoteWindowStrategy {
     ///        RFQ window duration resolves
     public PerInstrumentWindowStrategy(final EffectiveConfigLookup resolverArg,
                                        final long defaultTimerSecondsArg) {
+        this(resolverArg, defaultTimerSecondsArg, VenueClock.SYSTEM);
+    }
+
+    /// As the constructor without a clock, on the given venue clock (T-0218).
+    ///
+    /// @param resolverArg see the constructor without a clock
+    /// @param defaultTimerSecondsArg see the constructor without a clock
+    /// @param clockArg the venue clock
+    public PerInstrumentWindowStrategy(final EffectiveConfigLookup resolverArg,
+                                       final long defaultTimerSecondsArg,
+                                       final VenueClock clockArg) {
         this.resolver = resolverArg;
         this.defaultTimerSeconds = defaultTimerSecondsArg;
+        this.clock = clockArg;
     }
 
     @Override
@@ -63,7 +79,7 @@ public final class PerInstrumentWindowStrategy implements QuoteWindowStrategy {
         if (type == RfqWindowType.REQUESTER_CLOSE && requestedExpiry > 0) {
             return requestedExpiry;
         }
-        return System.currentTimeMillis() + timerSeconds * 1000L;
+        return clock.millis() + timerSeconds * 1000L;
     }
 
     @Override

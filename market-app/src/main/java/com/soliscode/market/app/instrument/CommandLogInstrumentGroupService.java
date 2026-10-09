@@ -19,6 +19,8 @@ import com.soliscode.market.api.InstrumentGroupCatalog;
 import com.soliscode.market.api.InstrumentGroupService;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
@@ -41,7 +43,7 @@ import tools.jackson.databind.ObjectMapper;
 /// Thread safety: mutations serialize on the inner's write lock so the
 /// broadcast order matches the apply order. Reads delegate directly and
 /// are lock-free.
-public final class CommandLogInstrumentGroupService implements InstrumentGroupService {
+public final class CommandLogInstrumentGroupService implements VenueClockAware, InstrumentGroupService {
 
     private static final Logger log =
             LoggerFactory.getLogger(CommandLogInstrumentGroupService.class);
@@ -50,6 +52,9 @@ public final class CommandLogInstrumentGroupService implements InstrumentGroupSe
     private final AdminBroadcastChannel broadcast;
     private final ObjectMapper mapper;
     private final AtomicLong correlationIdCounter = new AtomicLong();
+
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
 
     /// Creates a primary-side service.
     ///
@@ -71,6 +76,15 @@ public final class CommandLogInstrumentGroupService implements InstrumentGroupSe
         this.inner = innerArg;
         this.broadcast = broadcastArg;
         this.mapper = mapperArg;
+    }
+
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
     }
 
     // ------------------------------------------------------------------
@@ -185,7 +199,7 @@ public final class CommandLogInstrumentGroupService implements InstrumentGroupSe
                 AdminBroadcastFrame.TypeTag.ENTITY_JSON,
                 AdminBroadcastFrame.encodeEntityJson(json));
         long correlationId = correlationIdCounter.incrementAndGet();
-        long wallClockNanos = System.currentTimeMillis() * 1_000_000L;
+        long wallClockNanos = venueClock.nanos();
         byte[] scratch = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];
         int len = AdminBroadcastFrame.encode(
                 scratch,
@@ -203,7 +217,7 @@ public final class CommandLogInstrumentGroupService implements InstrumentGroupSe
         }
     }
 
-    private static long now() {
-        return System.currentTimeMillis() * 1_000_000L;
+    private long now() {
+        return venueClock.nanos();
     }
 }

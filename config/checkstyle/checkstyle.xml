@@ -51,6 +51,24 @@
         <property name="message" value="Do not use System.out/err.print — use a logger instead."/>
     </module>
 
+    <!-- T-0218: venue code reads the time of day from the venue clock (market-api VenueClock), which
+         a test or a driving system may start at another time and run at another speed. A direct
+         read of the system clock is an error; code that needs real time calls RealTime.millis()
+         and so says it does. Comment lines are ignored. -->
+    <module name="RegexpSingleline">
+        <property name="id" value="NoDirectWallClock"/>
+        <property name="format" value="^(?!\s*(//|\*)).*(System\.currentTimeMillis\(\)|\b(Instant|LocalDate|LocalDateTime|LocalTime|ZonedDateTime|OffsetDateTime)\.now\(|\bClock\.system(UTC|DefaultZone)?\()"/>
+        <property name="message" value="Read the venue clock (VenueClock), or RealTime.millis() where real time is meant; do not read the system clock directly."/>
+    </module>
+
+    <!-- NoDirectWallClock applies to venue production code. Not to tests and test modules, nor to
+         the orchestrator and the event feed, which are separate processes about real time
+         (leases, health, deployment), nor to RealTime itself. -->
+    <module name="SuppressionSingleFilter">
+        <property name="id" value="NoDirectWallClock"/>
+        <property name="files" value="[\\/]src[\\/]test[\\/]|[\\/]market-orchestrator[\\/]|[\\/]market-event-feed(-core)?[\\/]|[\\/]market-test-support[\\/]|[\\/]market-system-tests[\\/]|[\\/]market-perf-tests[\\/]|[\\/]market-container-tests[\\/]|[\\/]api[\\/]RealTime\.java"/>
+    </module>
+
     <!-- No Thread.sleep in test classes (suppressed for main sources below) -->
     <module name="RegexpSingleline">
         <property name="id" value="NoThreadSleepInTests"/>

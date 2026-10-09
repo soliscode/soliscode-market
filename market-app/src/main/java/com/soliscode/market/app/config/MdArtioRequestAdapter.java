@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.RealTime;
 import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.MarketDataFeature;
 import com.soliscode.market.marketdata.DepthCacheEntry;
@@ -318,7 +319,7 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
                 senderCompIdBytes, 0, senderCompIdBytes.length,
                 targetCompIdBytes, 0, targetCompIdBytes.length,
                 BEGIN_STRING_FIXT11, APPL_VER_ID_FIX50SP2, 0, APPL_VER_ID_FIX50SP2.length,
-                seqNum, System.currentTimeMillis());
+                seqNum, RealTime.millis());
         final long position = SessionOutboundWriter.send(session,
                 rejectFramer.buffer(), rejectFramer.frameOffset(), rejectFramer.frameLength(),
                 seqNum, MSG_TYPE_APPL_MSG_REQ_ACK);
@@ -412,7 +413,7 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
                 mdReqId, 0, mdReqId.length, /*spliceOffset=*/ -1,
                 senderCompIdBytes, 0, senderCompIdBytes.length,
                 targetCompIdBytes, 0, targetCompIdBytes.length,
-                seqNum, System.currentTimeMillis());
+                seqNum, RealTime.millis());
         // T-0152: all sends serialize through SessionOutboundWriter.
         final long position = SessionOutboundWriter.send(session,
                 rejectFramer.buffer(), rejectFramer.frameOffset(), rejectFramer.frameLength(),

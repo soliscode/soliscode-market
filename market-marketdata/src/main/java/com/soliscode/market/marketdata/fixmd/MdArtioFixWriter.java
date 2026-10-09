@@ -9,6 +9,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.RealTime;
+
 import io.aeron.Publication;
 import io.micrometer.core.instrument.Counter;
 import uk.co.real_logic.artio.session.Session;
@@ -283,7 +285,7 @@ public final class MdArtioFixWriter implements Runnable, FrameSlotWriter {
         }
 
         final int seqNum = session.lastSentMsgSeqNum() + 1;
-        final long sendingTimeEpochMs = System.currentTimeMillis();
+        final long sendingTimeEpochMs = RealTime.millis();
 
         // T-0126 tuning tip 2: CompIDs are pre-encoded as ASCII bytes on the
         // SubscriberSnapshot at subscribe time; framer does a single bulk

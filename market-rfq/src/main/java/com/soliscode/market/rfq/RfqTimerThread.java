@@ -6,6 +6,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.VenueClock;
+
 /// Dedicated daemon thread that periodically fires expired RFQ timers.
 ///
 /// Calls `RfqTimerCommandPublisher.fireExpired(long)` every
@@ -26,13 +28,27 @@ public final class RfqTimerThread implements Runnable {
     private volatile boolean running = true;
     private @Nullable Thread thread;
 
+    /// The venue clock (T-0218).
+    private final VenueClock clock;
+
     /// Creates a timer thread polling the given publisher.
     ///
     /// @param publisherArg the timer publisher to poll
     /// @param pollIntervalMs polling interval in milliseconds (50-100 recommended)
     public RfqTimerThread(final RfqTimerCommandPublisher publisherArg, final long pollIntervalMs) {
+        this(publisherArg, pollIntervalMs, VenueClock.SYSTEM);
+    }
+
+    /// As the constructor without a clock, on the given venue clock (T-0218).
+    ///
+    /// @param publisherArg see the constructor without a clock
+    /// @param pollIntervalMs see the constructor without a clock
+    /// @param clockArg the venue clock
+    public RfqTimerThread(final RfqTimerCommandPublisher publisherArg, final long pollIntervalMs,
+            final VenueClock clockArg) {
         this.publisher = publisherArg;
         this.pollIntervalNanos = pollIntervalMs * 1_000_000L;
+        this.clock = clockArg;
     }
 
     /// Starts the daemon timer thread.
@@ -62,7 +78,7 @@ public final class RfqTimerThread implements Runnable {
     public void run() {
         while (running) {
             try {
-                publisher.fireExpired(System.currentTimeMillis());
+                publisher.fireExpired(clock.millis());
             } catch (Exception e) {
                 log.warn("Error in RFQ timer tick", e);
             }

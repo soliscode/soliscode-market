@@ -3,6 +3,8 @@ package com.soliscode.market.session;
 import java.util.Arrays;
 import java.util.function.LongSupplier;
 
+import com.soliscode.market.api.RealTime;
+
 /// Per-session rolling-window order-to-trade ratio (OTR) tracker using a pre-allocated circular
 /// buffer of second-granularity slots (Feature 027).
 ///
@@ -51,7 +53,7 @@ public final class OrderToTradeMonitor {
         this.orderSlots = new long[windowSecondsArg];
         this.tradeSlots = new long[windowSecondsArg];
         this.generationFn = generationFnArg;
-        this.lastSlotEpochSecond = System.currentTimeMillis() / 1000L;
+        this.lastSlotEpochSecond = RealTime.millis() / 1000L;
         this.currentSlotIndex = 0;
         this.seenGeneration = generationFnArg.getAsLong();
     }
@@ -96,11 +98,11 @@ public final class OrderToTradeMonitor {
             Arrays.fill(orderSlots, 0L);
             Arrays.fill(tradeSlots, 0L);
             currentSlotIndex = 0;
-            lastSlotEpochSecond = System.currentTimeMillis() / 1000L;
+            lastSlotEpochSecond = RealTime.millis() / 1000L;
             seenGeneration = gen;
             return;
         }
-        long nowSecond = System.currentTimeMillis() / 1000L;
+        long nowSecond = RealTime.millis() / 1000L;
         long delta = nowSecond - lastSlotEpochSecond;
         if (delta <= 0) {
             return;

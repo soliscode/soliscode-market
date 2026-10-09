@@ -1,0 +1,124 @@
+package com.soliscode.market.app.config;
+
+import java.time.Duration;
+import java.time.Instant;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.Banner;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.soliscode.market.api.ScaledVenueClock;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/// T-0218 — the venue clock chosen at start-up from `market.clock.*`.
+@Tag("unit")
+class VenueClockConfigurationTest {
+
+    private static final Instant NOW = Instant.parse("2026-10-08T12:00:00Z");
+
+    @Test
+    void withNothingSet_theVenueRunsOnTheSystemClock() {
+        assertThat(VenueClockConfiguration.create(new ClockProperties(null, null, null, null), NOW))
+                .isSameAs(VenueClock.SYSTEM);
+    }
+
+    @Test
+    void anOffset_startsThatFarFromTheAnchor() {
+        VenueClock clock = VenueClockConfiguration.create(
+                new ClockProperties(null, Duration.ofHours(-6), null, real(-10)), NOW);
+
+        // Ten real seconds after the anchor, six hours behind it.
+        assertThat(clock.instant()).isBetween(real(-10).minus(Duration.ofHours(6)).plusSeconds(9),
+                real(-10).minus(Duration.ofHours(6)).plusSeconds(12));
+        assertThat(clock.rate()).isEqualTo(1.0);
+    }
+
+    @Test
+    void aStartAndARate_runFromTheStartAtThatSpeed() {
+        Instant start = Instant.parse("2026-01-05T09:00:00Z");
+        VenueClock clock = VenueClockConfiguration.create(new ClockProperties(start, null, 60.0, real(-10)), NOW);
+
+        // Ten real seconds at sixty times real speed: ten venue minutes.
+        assertThat(clock.instant()).isBetween(start.plusSeconds(590), start.plusSeconds(700));
+        assertThat(clock.rate()).isEqualTo(60.0);
+    }
+
+    @Test
+    void aRateAlone_runsFromNowAtThatSpeed() {
+        VenueClock clock = VenueClockConfiguration.create(new ClockProperties(null, null, 0.0, null), NOW);
+
+        assertThat(clock).isInstanceOf(ScaledVenueClock.class);
+        assertThat(clock.instant()).as("stopped at the default anchor").isEqualTo(NOW);
+    }
+
+    @Test
+    void startAndOffsetTogether_areRefused() {
+        assertThatThrownBy(() -> VenueClockConfiguration.create(
+                new ClockProperties(NOW, Duration.ofHours(1), null, null), NOW))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("market.clock.start");
+    }
+
+    @Test
+    void twoProcessesGivenTheSameValues_readTheSameTime() {
+        ClockProperties shared = new ClockProperties(Instant.parse("2026-01-05T09:00:00Z"), null, 4.0, real(-30));
+
+        VenueClock first = VenueClockConfiguration.create(shared, real(-20));
+        VenueClock second = VenueClockConfiguration.create(shared, real(-1));
+
+        assertThat(Math.abs(first.millis() - second.millis())).isLessThan(50L);
+    }
+
+    @Test
+    void theClockIsBoundFromStartUpProperties_andGivenToEveryClockAwareBean() {
+        try (ConfigurableApplicationContext context = start("--market.clock.offset=-6h",
+                "--market.clock.rate=2.5", "--market.clock.anchor=2026-10-08T12:00:00Z")) {
+            VenueClock clock = context.getBean(VenueClock.class);
+            assertThat(clock).isInstanceOf(ScaledVenueClock.class);
+            assertThat(clock.rate()).isEqualTo(2.5);
+            assertThat(context.getBean(Recorder.class).clock).isSameAs(clock);
+            assertThat(context.getBean(java.time.Clock.class).millis())
+                    .isBetween(clock.millis() - 50, clock.millis() + 50);
+        }
+        try (ConfigurableApplicationContext context = start()) {
+            assertThat(context.getBean(VenueClock.class)).isSameAs(VenueClock.SYSTEM);
+        }
+    }
+
+    private static ConfigurableApplicationContext start(final String... arguments) {
+        return new SpringApplicationBuilder(Props.class, VenueClockConfiguration.class)
+                .web(WebApplicationType.NONE).bannerMode(Banner.Mode.OFF).run(arguments);
+    }
+
+    private static Instant real(final long secondsFromNow) {
+        return Instant.ofEpochMilli(System.currentTimeMillis()).plusSeconds(secondsFromNow);
+    }
+
+    @Configuration
+    @EnableConfigurationProperties({ClockProperties.class, TradingScheduleProperties.class})
+    static class Props {
+        @Bean
+        Recorder recorder() {
+            return new Recorder();
+        }
+    }
+
+    /// A clock-aware bean that records what it was given.
+    static final class Recorder implements VenueClockAware {
+        private VenueClock clock = VenueClock.SYSTEM;
+
+        @Override
+        public void setVenueClock(final VenueClock venueClock) {
+            this.clock = venueClock;
+        }
+    }
+}

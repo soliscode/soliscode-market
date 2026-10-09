@@ -28,6 +28,7 @@ import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.features.FeatureSetHolder;
 import com.soliscode.market.api.features.MarketFeatureSet;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
@@ -339,11 +340,13 @@ public class SessionConfiguration {
     ///
     /// @param sessionDispatcher session dispatcher
     /// @param cancelOnDisconnectHandler cancel-on-disconnect handler
+    /// @param venueClock the venue clock orders expire by (T-0218)
     /// @return GTD expiry monitor
     @Bean
     public GtdExpiryMonitor gtdExpiryMonitor(
             final SessionDispatcher sessionDispatcher,
-            final CancelOnDisconnectHandler cancelOnDisconnectHandler) {
+            final CancelOnDisconnectHandler cancelOnDisconnectHandler,
+            final VenueClock venueClock) {
 
         // Per-order Cancel command factory: each expired GTD order produces a
         // single-target Cancel (commandType=2) addressed to that orderId.
@@ -355,7 +358,7 @@ public class SessionConfiguration {
                                 .instrumentId(instrumentId)
                                 .orderId(orderId);
 
-        return new GtdExpiryMonitor(sessionDispatcher, cancelFactory);
+        return new GtdExpiryMonitor(sessionDispatcher, cancelFactory, venueClock);
     }
 
     /// Creates the session admin command handler.

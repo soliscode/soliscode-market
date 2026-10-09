@@ -14,6 +14,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.jspecify.annotations.Nullable;
@@ -27,6 +28,7 @@ import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.matching.AuctionUncrossDeadlineCalculator;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.MarketStateManager;
@@ -87,6 +89,10 @@ public class TradingScheduler {
     /// equivalent) in production, `Clock.fixed(...)` /
     /// `Clock.offset(...)` in tests.
     private final Clock clock;
+    /// T-0218 — the venue clock `clock` is a view of.
+    private final VenueClock venueClock;
+    /// T-0218 — counts re-arms after clock adjustments; see `scheduleBoundary`.
+    private final AtomicInteger armGeneration = new AtomicInteger();
 
     /// F-035 / TD-22 — venue zone (e.g. `America/New_York`); paired
     /// with `clock` to materialise wall-clock target times.
@@ -147,7 +153,7 @@ public class TradingScheduler {
             final DailyVolumeStore dailyVolumeStoreArg) {
         this(matchingTransportArg, sessionTradingStateCacheArg, allInstrumentIdsArg,
                 orderContextStoreArg, dailyVolumeStoreArg,
-                Map.of(), ZoneId.of("UTC"), Clock.systemUTC());
+                Map.of(), ZoneId.of("UTC"), VenueClock.SYSTEM.asClock(ZoneId.of("UTC")));
     }
 
     /// Feature 035 constructor variant accepting per-instrument
@@ -205,6 +211,35 @@ public class TradingScheduler {
             final Clock clockArg,
             final @Nullable AdminBroadcastChannel
                     adminBroadcastChannelArg) {
+        this(matchingTransportArg, sessionTradingStateCacheArg, allInstrumentIdsArg, orderContextStoreArg,
+                dailyVolumeStoreArg, schedulesArg, zoneIdArg, VenueClock.of(clockArg), adminBroadcastChannelArg);
+    }
+
+    /// Full-fidelity constructor on the venue clock (T-0218). Boundaries are points in venue
+    /// time: on a clock that runs at another speed they fire when the venue clock reaches them,
+    /// and they are re-armed whenever the clock is moved.
+    ///
+    /// @param matchingTransportArg        transport to matching layer
+    /// @param sessionTradingStateCacheArg session-layer trading state cache
+    /// @param allInstrumentIdsArg         all known instrument IDs
+    /// @param orderContextStoreArg        order context store
+    /// @param dailyVolumeStoreArg         daily volume store
+    /// @param schedulesArg                per-instrument schedules
+    /// @param zoneIdArg                   venue time zone
+    /// @param venueClockArg               the venue clock
+    /// @param adminBroadcastChannelArg    optional admin broadcast channel for
+    ///                                    market-state commands (null = no-op)
+    public TradingScheduler(
+            final Transport<MatchingCommand, MatchingEvent> matchingTransportArg,
+            final SessionTradingStateCache sessionTradingStateCacheArg,
+            final List<Integer> allInstrumentIdsArg,
+            final OrderContextStore orderContextStoreArg,
+            final DailyVolumeStore dailyVolumeStoreArg,
+            final Map<Integer, InstrumentsProperties.InstrumentConfig.Schedule> schedulesArg,
+            final ZoneId zoneIdArg,
+            final VenueClock venueClockArg,
+            final @Nullable AdminBroadcastChannel
+                    adminBroadcastChannelArg) {
         this.matchingTransport = matchingTransportArg;
         this.sessionTradingStateCache = sessionTradingStateCacheArg;
         this.allInstrumentIds = List.copyOf(allInstrumentIdsArg);
@@ -212,9 +247,30 @@ public class TradingScheduler {
         this.dailyVolumeStore = dailyVolumeStoreArg;
         this.schedules = new ConcurrentHashMap<>(schedulesArg);
         this.zoneId = zoneIdArg;
-        this.clock = clockArg;
-        this.deadlineCalculator = new AuctionUncrossDeadlineCalculator(zoneIdArg, clockArg);
+        this.venueClock = venueClockArg;
+        this.clock = venueClockArg.asClock(zoneIdArg);
+        this.deadlineCalculator = new AuctionUncrossDeadlineCalculator(zoneIdArg, venueClockArg);
         this.adminBroadcastChannel = adminBroadcastChannelArg;
+        venueClockArg.onAdjust(this::rearm);
+    }
+
+    /// T-0218: the venue clock was moved or its speed changed, so every armed boundary is now
+    /// due at a different real time. Cancels them and arms them again. A boundary the clock was
+    /// moved past is not fired for the skipped time; it is armed for its next occurrence.
+    private synchronized void rearm() {
+        if (executor == null) {
+            return;
+        }
+        armGeneration.incrementAndGet();
+        for (ScheduledFuture<?> task : scheduledTasks) {
+            task.cancel(false);
+        }
+        scheduledTasks.clear();
+        for (Integer instrumentId : allInstrumentIds) {
+            scheduleAllBoundariesFor(instrumentId);
+        }
+        log.info("TradingScheduler re-armed after a venue clock adjustment: venue time {} rate {}",
+                venueClock.instant(), venueClock.rate());
     }
 
     /// Returns the resolved per-instrument schedule for the given
@@ -349,12 +405,13 @@ public class TradingScheduler {
         }
     }
 
-    private void scheduleBoundary(final int instrumentId, final LocalTime targetTime,
+    private synchronized void scheduleBoundary(final int instrumentId, final LocalTime targetTime,
                                    final Runnable action) {
         if (executor == null) {
             return;
         }
         long delayNanos = computeWallClockDelayNanos(targetTime);
+        final int armedIn = armGeneration.get();
         Runnable task = () -> {
             try {
                 action.run();
@@ -362,8 +419,11 @@ public class TradingScheduler {
                 log.error("TradingScheduler boundary task failed for instrument {} at {}",
                         instrumentId, targetTime, e);
             } finally {
-                // Re-arm for the next day's occurrence.
-                scheduleBoundary(instrumentId, targetTime, action);
+                // Re-arm for the next day's occurrence, unless a clock adjustment has re-armed
+                // every boundary since this one was armed (T-0218).
+                if (armedIn == armGeneration.get()) {
+                    scheduleBoundary(instrumentId, targetTime, action);
+                }
             }
         };
         ScheduledFuture<?> future = executor.schedule(
@@ -382,7 +442,7 @@ public class TradingScheduler {
         if (!targetZoned.isAfter(nowZoned)) {
             targetZoned = targetZoned.plusDays(1);
         }
-        return Duration.between(now, targetZoned.toInstant()).toNanos();
+        return venueClock.toRealNanos(Duration.between(now, targetZoned.toInstant()).toNanos());
     }
 
     /// Transitions a single instrument to the given state + sub-phase.

@@ -13,6 +13,8 @@ import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.RefusalReason;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.api.features.ExecInstFlags;
 import com.soliscode.market.api.fixoe.spi.OeCodes;
 import com.soliscode.market.api.fixoe.spi.OeExecType;
@@ -59,7 +61,7 @@ import com.soliscode.market.session.fixoe.MutableOeExecReportView;
 ///     ExecRefID (19) instead, which is in FIX 4.4.
 ///
 /// Thread safety: session thread (T1) only — no synchronization.
-public final class ArtioExecutionReportBuilder {
+public final class ArtioExecutionReportBuilder implements VenueClockAware {
 
     // SBE ExecType wire values (mirror com.soliscode.market.api.ExecType)
     private static final int EXEC_NEW           = 0;
@@ -110,7 +112,7 @@ public final class ArtioExecutionReportBuilder {
     private @Nullable SessionRateLimitContext sessionRateLimitCtx;
 
     // Source of TransactTime (60); replaceable so the wire-parity test can hold it fixed.
-    private LongSupplier clock = System::currentTimeMillis;
+    private LongSupplier clock = VenueClock.SYSTEM::millis;
 
     /// Creates a builder wired to the given session-layer components.
     ///
@@ -138,6 +140,15 @@ public final class ArtioExecutionReportBuilder {
     /// @param clockArg epoch-millisecond clock
     void setClock(final LongSupplier clockArg) {
         this.clock = clockArg;
+    }
+
+    /// T-0218: has `TransactTime (60)` and the other business timestamps on reports carry venue
+    /// time (the system clock until set).
+    ///
+    /// @param venueClock the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClock) {
+        this.clock = venueClock::millis;
     }
 
     /// T-0219 — Runs the duplicate-event filter for an event this builder does not report (a

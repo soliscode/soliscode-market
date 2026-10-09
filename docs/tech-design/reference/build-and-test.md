@@ -101,6 +101,17 @@ surefire execution (`kafka-feed-system-tests`, one fork) with Kafka present.
 A single-class run of a Kafka feed test must select that execution:
 `mvn -pl market-system-tests test-compile surefire:test@kafka-feed-system-tests -Dskip.system.tests=false -Dtest=...`.
 
+### System tests run on a fixed venue clock (T-0218)
+
+A system-test run does not depend on the time of day. Every venue the tests start runs on a custom clock that reads **Monday 2026-01-05 12:00 UTC** when the test JVM starts and advances at real speed, hours from every default trading-schedule boundary. (Before T-0218 a run that crossed 15:55 UTC had the scheduler open the closing auction under the tests, #213.)
+
+- It is set up by `VenueTestClockListener` → `VenueTestClock.install()`, which sets the `market.clock.start` and `market.clock.anchor` system properties for the JVM. Nothing is needed in a test class or a profile.
+- **To move time in a test**, autowire the venue's `ConfigurableApplicationContext` and use `VenueTestClock.setTime(...)` or `VenueTestClock.advance(...)`; always `VenueTestClock.reset(venue)` in `@AfterEach`. Move the clock to just before a schedule boundary and let the scheduler fire it. `VenueClockSystemTest` is the worked example.
+- **A test that starts a venue process itself** adds `VenueTestClock.jvmArgs()` to the command line.
+- `-Dmarket.test.clock=system` runs the tests on the system clock.
+
+Details, the properties and the rules for venue code: [venue-clock.md](venue-clock.md).
+
 ### The machine must stay awake during a system-test run (T-0224)
 
 A system-test run is invalid if the machine is suspended while it runs (idle sleep, closing a

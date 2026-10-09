@@ -61,17 +61,18 @@ class BroadcastAdminAuditSinkTest {
 
     @Test
     void onlyTheBroadcastWriter_audits() {
+        java.time.Clock utc = java.time.Clock.systemUTC();
         try (AdminBroadcastChannel channel = new AdminBroadcastChannel(dir.resolve("w").toString(), true)) {
-            assertThat(AdminConfiguration.adminAuditSink(channel, "PRIMARY", new StandardEnvironment()))
+            assertThat(AdminConfiguration.adminAuditSink(channel, "PRIMARY", new StandardEnvironment(), utc))
                     .isInstanceOf(BroadcastAdminAuditSink.class);
             StandardEnvironment adminActive = new StandardEnvironment();
             adminActive.setActiveProfiles("admin-active");
-            assertThat(AdminConfiguration.adminAuditSink(channel, "", adminActive))
+            assertThat(AdminConfiguration.adminAuditSink(channel, "", adminActive, utc))
                     .isInstanceOf(BroadcastAdminAuditSink.class);
-            assertThat(AdminConfiguration.adminAuditSink(channel, "TAILER", new StandardEnvironment()))
+            assertThat(AdminConfiguration.adminAuditSink(channel, "TAILER", new StandardEnvironment(), utc))
                     .isSameAs(AdminAuditSink.NONE);
         }
-        assertThat(AdminConfiguration.adminAuditSink(null, "PRIMARY", new StandardEnvironment()))
+        assertThat(AdminConfiguration.adminAuditSink(null, "PRIMARY", new StandardEnvironment(), utc))
                 .isSameAs(AdminAuditSink.NONE);
     }
 }

@@ -32,6 +32,8 @@ import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.ConfigKey;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.SystemConfigService;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.api.features.CatalogValue;
 import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.MarketFeatureSet;
@@ -67,7 +69,7 @@ import uk.co.real_logic.artio.util.AsciiBuffer;
 /// `Session.trySend(Encoder)`; the encoder writes the body and Artio wraps
 /// the header (`BeginString`/`SenderCompID`/`TargetCompID`/`MsgSeqNum`/
 /// `SendingTime`) + the checksum trailer.
-public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHandler {
+public final class ArtioAdminHandler implements VenueClockAware, SessionAcquireHandler, SessionHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtioAdminHandler.class);
     private static final long CONFIG_TIMEOUT_MS = 5_000L;
@@ -116,6 +118,9 @@ public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHa
             new OtfParser(userRequestAcceptor, new LongDictionary());
     private final OtfParser massActionParser =
             new OtfParser(massActionAcceptor, new LongDictionary());
+
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
 
     /// Creates the handler without config-service or feature-catalog
     /// support. Defaults the catalog to [MarketFeatureSet#empty].
@@ -172,6 +177,15 @@ public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHa
         this.correlationIdGenerator = correlationIdGeneratorArg;
         this.systemConfigService = systemConfigServiceArg;
         this.featureSet = featureSetArg;
+    }
+
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
     }
 
     // --- SessionAcquireHandler ---
@@ -483,8 +497,8 @@ public final class ArtioAdminHandler implements SessionAcquireHandler, SessionHa
         }
     }
 
-    private static byte[] utcTimestampBytes() {
-        return LocalDateTime.now(ZoneOffset.UTC).format(UTC_TS)
+    private byte[] utcTimestampBytes() {
+        return LocalDateTime.ofInstant(venueClock.instant(), ZoneOffset.UTC).format(UTC_TS)
                 .getBytes(StandardCharsets.US_ASCII);
     }
 

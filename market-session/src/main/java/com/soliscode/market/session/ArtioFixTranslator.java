@@ -16,6 +16,8 @@ import com.soliscode.market.api.OrderType;
 import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.RejectCause;
 import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.api.features.AuxChannelFeature;
 import com.soliscode.market.api.features.CrossMultilegFeature;
 import com.soliscode.market.api.features.ExecInstFeature;
@@ -74,7 +76,7 @@ import uk.co.real_logic.artio.otf.OtfParser;
 /// callback shape minus the QFJ-specific parameter.
 ///
 /// Thread safety: session thread (T1) only — one instance per session.
-public final class ArtioFixTranslator {
+public final class ArtioFixTranslator implements VenueClockAware {
 
     private static final Logger log = LoggerFactory.getLogger(ArtioFixTranslator.class);
 
@@ -137,6 +139,9 @@ public final class ArtioFixTranslator {
     private final OtfParser quoteCancelParser = new OtfParser(quoteCancelAcceptor, new LongDictionary());
     private final OtfParser quoteResponseParser =
             new OtfParser(quoteResponseAcceptor, new LongDictionary());
+
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
 
     /// Creates a translator wired to the given session-layer services.
     /// Full constructor mirroring the QFJ {@code FIXTranslator}'s; see that class for
@@ -233,6 +238,15 @@ public final class ArtioFixTranslator {
             final MatchingCommandFactory commandFactoryArg) {
         this(instrumentServiceArg, membershipServiceArg, sessionRegistryArg, orderContextStoreArg,
                 preTradeValidatorArg, commandFactoryArg, permissiveFeatureSet());
+    }
+
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
     }
 
     private static MarketFeatureSet permissiveFeatureSet() {
@@ -396,7 +410,7 @@ public final class ArtioFixTranslator {
             long gtdExpireAt = 0L;
             String expireDate = null;
             if (fixTif == FIX_TIF_GTD && a.hasExpireDate()) {
-                gtdExpireAt = System.currentTimeMillis() + 86_400_000L;
+                gtdExpireAt = venueClock.millis() + 86_400_000L;
                 expireDate = a.expireDate().toString();
             }
 
@@ -462,7 +476,7 @@ public final class ArtioFixTranslator {
                 return null;
             }
 
-            long transactTimeMs = System.currentTimeMillis();
+            long transactTimeMs = venueClock.millis();
             String rejection = preTradeValidator.validate(
                     immutable, instrumentId, rateLimitCtx, "D",
                     firmId, senderCompId, restingOrderCount, transactTimeMs);
@@ -766,7 +780,7 @@ public final class ArtioFixTranslator {
                     pegType, pegOffset, pegLimitPrice,
                     replacementExecInst);
 
-            long transactTimeMs = System.currentTimeMillis();
+            long transactTimeMs = venueClock.millis();
             String rejection = preTradeValidator.validate(
                     replacementCtx, instrumentId, rateLimitCtx, "G",
                     firmId, senderCompId, restingOrderCount, transactTimeMs);

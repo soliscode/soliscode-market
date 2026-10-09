@@ -11,6 +11,9 @@ import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
+
 /// JDBC-backed implementation of `ReferencePriceStore`.
 ///
 /// Reads from and writes to the `market_reference_prices` table.
@@ -18,7 +21,7 @@ import org.slf4j.LoggerFactory;
 /// Schema:
 /// {@code (instrument_id INT PRIMARY KEY, clob_last_px BIGINT, rfq_last_px BIGINT,
 ///   last_update_source INT, updated_at BIGINT)}
-public final class JdbcReferencePriceStore implements ReferencePriceStore {
+public final class JdbcReferencePriceStore implements VenueClockAware, ReferencePriceStore {
 
     private static final Logger log = LoggerFactory.getLogger(JdbcReferencePriceStore.class);
 
@@ -38,11 +41,23 @@ public final class JdbcReferencePriceStore implements ReferencePriceStore {
 
     private final DataSource dataSource;
 
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
+
     /// Creates a store backed by the given JDBC data source.
     ///
     /// @param dataSourceArg the JDBC data source for reading and writing reference prices
     public JdbcReferencePriceStore(final DataSource dataSourceArg) {
         this.dataSource = dataSourceArg;
+    }
+
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
     }
 
     @Override
@@ -85,7 +100,7 @@ public final class JdbcReferencePriceStore implements ReferencePriceStore {
             ps.setLong(2, clobLastPx);
             ps.setLong(3, rfqLastPx);
             ps.setInt(4, lastUpdateSource);
-            ps.setLong(5, System.currentTimeMillis());
+            ps.setLong(5, venueClock.millis());
             ps.executeUpdate();
         } catch (SQLException e) {
             log.error("Failed to persist reference price for instrumentId={}", instrumentId, e);

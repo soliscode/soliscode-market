@@ -18,6 +18,7 @@ import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.KillSwitchScope;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.RealTime;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.matching.AdminCommandProcessor;
@@ -59,7 +60,7 @@ public final class SequencerAdminCommandHandler implements AdminCommandHandler {
     private final Duration applyTimeout;
     /// Transition tokens; seeded from the clock so they keep increasing across restarts of this
     /// handler while the session cache lives on.
-    private final AtomicLong nextToken = new AtomicLong(System.currentTimeMillis() * 1_000L);
+    private final AtomicLong nextToken = new AtomicLong(RealTime.millis() * 1_000L);
 
     /// Creates the handler.
     ///

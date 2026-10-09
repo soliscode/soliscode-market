@@ -2,6 +2,8 @@ package com.soliscode.market.rfq;
 
 import java.util.PriorityQueue;
 
+import com.soliscode.market.api.VenueClock;
+
 /// Arms a per-RFQ timer on entering `NEGOTIATING` state.
 ///
 /// When `negotiation-timeout-seconds > 0` and the timer fires,
@@ -13,6 +15,9 @@ import java.util.PriorityQueue;
 /// Thread safety: called from the RFQ timer thread only.
 public class NegotiationTimeoutMonitor {
 
+    /// The venue clock (T-0218).
+    private final VenueClock clock;
+
     private final RfqTimerCommandPublisher timerPublisher;
     private final long negotiationTimeoutMs;
     private final PriorityQueue<TimeoutEntry> timeoutQueue;
@@ -23,9 +28,21 @@ public class NegotiationTimeoutMonitor {
     /// @param negotiationTimeoutSeconds timeout in seconds (0 disables)
     public NegotiationTimeoutMonitor(final RfqTimerCommandPublisher timerPublisherArg,
                                      final int negotiationTimeoutSeconds) {
+        this(timerPublisherArg, negotiationTimeoutSeconds, VenueClock.SYSTEM);
+    }
+
+    /// As the constructor without a clock, on the given venue clock (T-0218).
+    ///
+    /// @param timerPublisherArg see the constructor without a clock
+    /// @param negotiationTimeoutSeconds see the constructor without a clock
+    /// @param clockArg the venue clock
+    public NegotiationTimeoutMonitor(final RfqTimerCommandPublisher timerPublisherArg,
+                                     final int negotiationTimeoutSeconds,
+                                     final VenueClock clockArg) {
         this.timerPublisher = timerPublisherArg;
         this.negotiationTimeoutMs = (long) negotiationTimeoutSeconds * 1000;
         this.timeoutQueue = new PriorityQueue<>();
+        this.clock = clockArg;
     }
 
     /// Returns whether negotiation timeout is enabled.
@@ -42,7 +59,7 @@ public class NegotiationTimeoutMonitor {
         if (negotiationTimeoutMs <= 0) {
             return;
         }
-        long deadline = System.currentTimeMillis() + negotiationTimeoutMs;
+        long deadline = clock.millis() + negotiationTimeoutMs;
         timeoutQueue.add(new TimeoutEntry(deadline, rfqId));
         timerPublisher.scheduleNegotiationTimeout(rfqId, deadline);
     }

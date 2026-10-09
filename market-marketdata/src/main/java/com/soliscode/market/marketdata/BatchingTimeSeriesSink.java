@@ -6,6 +6,8 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.RealTime;
+
 /// Wraps any TimeSeriesSink. Accumulates MarketDataPoint instances in a buffer.
 /// Flushes on count threshold (batch-size) or time threshold (flush-interval-ms).
 /// Runs on the sink thread.
@@ -30,7 +32,7 @@ public class BatchingTimeSeriesSink {
         this.batchSize = batchSizeArg;
         this.flushIntervalMs = flushIntervalMsArg;
         this.buffer = new ArrayList<>(batchSizeArg);
-        this.lastFlushMs = System.currentTimeMillis();
+        this.lastFlushMs = RealTime.millis();
     }
 
     /// Accumulates a point; flushes if batch-size threshold is reached.
@@ -42,7 +44,7 @@ public class BatchingTimeSeriesSink {
             >= batchSize) {
             flush();
         } else {
-            long now = System.currentTimeMillis();
+            long now = RealTime.millis();
             if (now - lastFlushMs >= flushIntervalMs) {
                 flush();
             }
@@ -61,7 +63,7 @@ public class BatchingTimeSeriesSink {
             log.error("BatchingTimeSeriesSink flush failed", e);
         } finally {
             buffer.clear();
-            lastFlushMs = System.currentTimeMillis();
+            lastFlushMs = RealTime.millis();
         }
     }
 

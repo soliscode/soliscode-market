@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.market.api.EffectiveConfigLookup;
 import com.soliscode.market.api.GroupableField;
 import com.soliscode.market.api.QuoteWindowStrategy;
+import com.soliscode.market.api.VenueClock;
 
 /// Closes the window after a configured duration.
 ///
@@ -24,6 +25,9 @@ import com.soliscode.market.api.QuoteWindowStrategy;
 ///
 /// Thread safety: NOT thread-safe. Called from the RFQ consumer thread only.
 public class TimerWindowStrategy implements QuoteWindowStrategy {
+
+    /// The venue clock (T-0218).
+    private final VenueClock clock;
 
     private final long timerSeconds;
     private final @Nullable EffectiveConfigLookup resolver;
@@ -45,8 +49,20 @@ public class TimerWindowStrategy implements QuoteWindowStrategy {
     /// @param resolverArg       resolver for per-instrument overrides, or null
     public TimerWindowStrategy(final long timerSecondsArg,
                                final @Nullable EffectiveConfigLookup resolverArg) {
+        this(timerSecondsArg, resolverArg, VenueClock.SYSTEM);
+    }
+
+    /// As the constructor without a clock, on the given venue clock (T-0218).
+    ///
+    /// @param timerSecondsArg see the constructor without a clock
+    /// @param resolverArg see the constructor without a clock
+    /// @param clockArg the venue clock
+    public TimerWindowStrategy(final long timerSecondsArg,
+                               final @Nullable EffectiveConfigLookup resolverArg,
+                               final VenueClock clockArg) {
         this.timerSeconds = timerSecondsArg;
         this.resolver = resolverArg;
+        this.clock = clockArg;
     }
 
     @Override
@@ -55,7 +71,7 @@ public class TimerWindowStrategy implements QuoteWindowStrategy {
             return requestedExpiry; // requester-supplied; will be capped by QuoteWindowManager
         }
         long seconds = effectiveTimerSeconds(instrumentId);
-        return System.currentTimeMillis() + seconds * 1000;
+        return clock.millis() + seconds * 1000;
     }
 
     @Override

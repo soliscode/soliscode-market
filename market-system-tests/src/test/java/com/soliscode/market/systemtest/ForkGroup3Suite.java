@@ -71,7 +71,8 @@ import org.junit.platform.suite.api.Suite;
         TopologyCRecoveryMixedQueueAndBookSystemTest.class,
         TopologyCStagedAuctionRecoverySystemTest.class,
         TradeBustSystemTest.class,
-        TradingStateSystemTest.class
+        TradingStateSystemTest.class,
+        VenueClockSystemTest.class
 })
 public class ForkGroup3Suite {
 

@@ -19,6 +19,8 @@ import com.soliscode.market.api.InstrumentUpdate;
 import com.soliscode.market.api.NewInstrumentRequest;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TradingMode;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 
 /// In-memory `InstrumentService` implementation.
 ///
@@ -41,7 +43,7 @@ import com.soliscode.market.api.TradingMode;
 /// are used by (a) primary-side `CommandLogInstrumentService` after publishing
 /// to the broadcast channel, (b) the relay-side `InstrumentBroadcastTailer`,
 /// and (c) YAML startup seeding.
-public class InMemoryInstrumentService implements InstrumentService {
+public class InMemoryInstrumentService implements VenueClockAware, InstrumentService {
 
     private final ConcurrentHashMap<Integer, Instrument> byId     = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Instrument>  bySymbol = new ConcurrentHashMap<>();
@@ -55,8 +57,20 @@ public class InMemoryInstrumentService implements InstrumentService {
 
     private final Object writeLock = new Object();
 
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
+
     /// Creates an empty service.
     public InMemoryInstrumentService() {}
+
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
+    }
 
     // ------------------------------------------------------------------
     // Reads
@@ -545,7 +559,7 @@ public class InMemoryInstrumentService implements InstrumentService {
         return null;
     }
 
-    private static long now() {
-        return System.currentTimeMillis() * 1_000_000L;
+    private long now() {
+        return venueClock.nanos();
     }
 }

@@ -67,6 +67,43 @@ class GtdExpiryMonitorTest {
         monitorThread.join(1_000);
     }
 
+    /// T-0218: expiry follows the venue clock. An order good for another venue day does not
+    /// expire while the clock stands still, and expires at once when the clock is moved past it.
+    @Test
+    @Timeout(10)
+    void expiryFollowsTheVenueClock_whenItIsMoved() throws InterruptedException {
+        @SuppressWarnings("unchecked")
+        Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[] {new InertTransport()};
+        List<RecordedCommand> expired = new CopyOnWriteArrayList<>();
+        CountDownLatch latch = new CountDownLatch(1);
+        java.time.Instant start = java.time.Instant.parse("2026-01-05T12:00:00Z");
+        com.soliscode.market.api.ScaledVenueClock clock = new com.soliscode.market.api.ScaledVenueClock(
+                start, java.time.Instant.ofEpochMilli(System.currentTimeMillis()), 0.0);
+        GtdExpiryMonitor onVenueClock = new GtdExpiryMonitor(
+                new SessionDispatcher(shards, new int[] {0, 0}),
+                (sid, iid, oid) -> {
+                    expired.add(new RecordedCommand(sid, iid, oid));
+                    latch.countDown();
+                    return new RecordingCommand(sid, iid, oid);
+                }, clock);
+        Thread thread = new Thread(onVenueClock, "test-gtd-venue-clock");
+        thread.setDaemon(true);
+        thread.start();
+        try {
+            onVenueClock.register(start.plusSeconds(86_400).toEpochMilli(), 777L, 3, 1);
+            assertThat(latch.await(400, TimeUnit.MILLISECONDS)).as("a day away on a stopped clock").isFalse();
+
+            clock.advance(java.time.Duration.ofHours(25));
+
+            assertThat(latch.await(3, TimeUnit.SECONDS)).as("expired once the clock passed it").isTrue();
+            assertThat(expired).hasSize(1);
+            assertThat(expired.get(0).orderId).isEqualTo(777L);
+        } finally {
+            onVenueClock.stop();
+            thread.join(1_000);
+        }
+    }
+
     @Test
     @Timeout(5)
     void register_thenExpiry_dispatchesPerOrderCancel() throws InterruptedException {

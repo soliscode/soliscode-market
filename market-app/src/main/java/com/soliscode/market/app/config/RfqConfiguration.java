@@ -27,6 +27,7 @@ import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.rfq.DealerRouter;
 import com.soliscode.market.rfq.QuoteTypeEnforcer;
@@ -245,6 +246,7 @@ public class RfqConfiguration {
     /// @param quoteTypeEnforcer quote type enforcer
     /// @param effectiveConfigResolver per-instrument effective-config resolver
     ///     (null when group-tier config is disabled)
+    /// @param venueClock the venue clock RFQ windows and timeouts run on (T-0218)
     /// @return RFQ engine
     @Bean
     public RfqEngine rfqEngine(
@@ -257,7 +259,8 @@ public class RfqConfiguration {
             final RfqLeaseHolder leaseHolder,
             final RfqTimerCommandPublisher timerCommandPublisher,
             final QuoteTypeEnforcer quoteTypeEnforcer,
-            final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver) {
+            final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver,
+            final VenueClock venueClock) {
 
         int maxRfqs = rfq.maxConcurrentRfqs() > 0 ? rfq.maxConcurrentRfqs() : DEFAULT_MAX_CONCURRENT_RFQS;
         boolean allowDealerQuoteUpdate = false;
@@ -272,7 +275,7 @@ public class RfqConfiguration {
         // Quote window strategy — Feature 033 wires the per-instrument
         // resolver into TimerWindowStrategy so RFQ_QUOTE_WINDOW overrides
         // walk the three-tier (instrument → group → venue) chain.
-        var windowStrategy = resolveWindowStrategy(rfq, effectiveConfigResolver);
+        var windowStrategy = resolveWindowStrategy(rfq, effectiveConfigResolver, venueClock);
 
         // Quote selection strategy
         var selectionStrategy = resolveSelectionStrategy(rfq);
@@ -300,16 +303,19 @@ public class RfqConfiguration {
                 executionMode,
                 selectionTimeoutSeconds,
                 negotiationTimeoutSeconds,
-                DEFAULT_MAX_TIMER_SECONDS);
+                DEFAULT_MAX_TIMER_SECONDS,
+                venueClock);
     }
 
     /// Daemon thread running the RFQ engine's drain loop.
     ///
     /// @param timerCommandPublisher timer command publisher
+    /// @param venueClock the venue clock timers are compared against (T-0218)
     /// @return RFQ timer thread
     @Bean(initMethod = "start", destroyMethod = "stop")
-    public RfqTimerThread rfqTimerThread(final RfqTimerCommandPublisher timerCommandPublisher) {
-        return new RfqTimerThread(timerCommandPublisher, 50L);
+    public RfqTimerThread rfqTimerThread(final RfqTimerCommandPublisher timerCommandPublisher,
+            final VenueClock venueClock) {
+        return new RfqTimerThread(timerCommandPublisher, 50L, venueClock);
     }
 
     /// Daemon thread running the RFQ engine's command drain loop.
@@ -357,7 +363,8 @@ public class RfqConfiguration {
 
     private QuoteWindowStrategy resolveWindowStrategy(
             final @Nullable RfqProperties rfq,
-            final @Nullable InstrumentEffectiveConfigResolver resolver) {
+            final @Nullable InstrumentEffectiveConfigResolver resolver,
+            final VenueClock venueClock) {
         long timerSeconds = DEFAULT_TIMER_SECONDS;
         int minDealers = 1;
         RfqProperties.QuoteWindow.WindowType type =
@@ -375,13 +382,13 @@ public class RfqConfiguration {
         // group at runtime. Falls back to the boot-time venue-wide choice when
         // no resolver is wired.
         if (resolver != null) {
-            return new PerInstrumentWindowStrategy(resolver, timerSeconds);
+            return new PerInstrumentWindowStrategy(resolver, timerSeconds, venueClock);
         }
         return switch (type) {
-            case TIMER            -> new TimerWindowStrategy(timerSeconds, null);
-            case MIN_DEALER       -> new MinDealerWindowStrategy(minDealers, timerSeconds);
-            case REQUESTER_CLOSE  -> new RequesterControlledStrategy(timerSeconds);
-            case FIRST_RESPONSE   -> new FirstResponseStrategy(timerSeconds);
+            case TIMER            -> new TimerWindowStrategy(timerSeconds, null, venueClock);
+            case MIN_DEALER       -> new MinDealerWindowStrategy(minDealers, timerSeconds, venueClock);
+            case REQUESTER_CLOSE  -> new RequesterControlledStrategy(timerSeconds, venueClock);
+            case FIRST_RESPONSE   -> new FirstResponseStrategy(timerSeconds, venueClock);
         };
     }
 

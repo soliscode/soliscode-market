@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.test.etcd.EtcdTestHarness;
+import com.soliscode.market.test.time.VenueTestClock;
 
 /// Test fixture that brings up the full orchestrator process tree for a
 /// system test: etcd, a coordinator JVM, and one or more agent JVMs.
@@ -283,6 +284,11 @@ public final class OrchestratorProcessFixture implements AutoCloseable {
             ProcessBuilder pb = new ProcessBuilder(cmd)
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(logFile.toFile()));
+            // T-0218: the venue JVMs the orchestrator starts inherit this and read the test clock.
+            String clockOptions = VenueTestClock.javaToolOptions();
+            if (!clockOptions.isEmpty()) {
+                pb.environment().merge("JAVA_TOOL_OPTIONS", clockOptions, (a, b) -> a + " " + b);
+            }
             Files.write(logFile, ("=== launch: " + String.join(" ", cmd) + "\n").getBytes(),
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             Process p = pb.start();

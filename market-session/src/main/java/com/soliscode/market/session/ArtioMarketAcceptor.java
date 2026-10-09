@@ -26,6 +26,8 @@ import com.soliscode.market.api.ParticipantIdWriter;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.api.features.CatalogValue;
 import com.soliscode.market.api.features.FeatureRejectText;
 import com.soliscode.market.api.features.FeatureSetHolder;
@@ -104,7 +106,7 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 /// `ConcurrentHashMap`s so admin queries from other threads remain
 /// safe (matches the QFJ-side invariant from
 /// session-coexistence-shim.md §9 risk #2).
-public final class ArtioMarketAcceptor implements SessionAcquireHandler, SessionHandler {
+public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquireHandler, SessionHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtioMarketAcceptor.class);
 
@@ -267,6 +269,9 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
     /// Reusable view for the order-status reports of a mass status request (library poll thread).
     private final MutableOeExecReportView statusReportView = new MutableOeExecReportView();
 
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
+
     /// Builds the Artio market acceptor. Constructor preserves the
     /// MarketAcceptor surface where each parameter has an Artio
     /// equivalent; subsystems that don't yet exist (e.g. an Artio
@@ -343,6 +348,15 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
         this.massCancelConfirmationTimeoutSeconds = massCancelConfirmationTimeoutSecondsArg;
         this.massCancelTimeoutExecutor = massCancelTimeoutExecutorArg;
         this.participantIdAllocator = participantIdAllocatorArg;
+    }
+
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
     }
 
     /// Marks the session identified by `compositeKey` as being
@@ -1447,8 +1461,8 @@ public final class ArtioMarketAcceptor implements SessionAcquireHandler, Session
 
     /// Current wall-clock as FIX UTC timestamp ASCII
     /// (`YYYYMMDD-HH:mm:ss.SSS`).
-    private static String currentUtcTimestamp() {
-        LocalDateTime ldt = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC);
+    private String currentUtcTimestamp() {
+        LocalDateTime ldt = LocalDateTime.ofInstant(Instant.ofEpochMilli(venueClock.millis()), ZoneOffset.UTC);
         return String.format("%04d%02d%02d-%02d:%02d:%02d.%03d",
                 ldt.getYear(), ldt.getMonthValue(), ldt.getDayOfMonth(),
                 ldt.getHour(), ldt.getMinute(), ldt.getSecond(),

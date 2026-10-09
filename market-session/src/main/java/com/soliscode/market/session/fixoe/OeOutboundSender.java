@@ -6,6 +6,7 @@ import org.agrona.DirectBuffer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.RealTime;
 import com.soliscode.market.api.fixoe.spi.OeCancelRejectView;
 import com.soliscode.market.api.fixoe.spi.OeExecReportView;
 import com.soliscode.market.api.fixoe.spi.OeFixFormatPlugin;
@@ -136,7 +137,7 @@ public final class OeOutboundSender {
         @Override
         public void frame(final int seqNum) {
             framer.frame(body, 0, bodyLength, sender, 0, senderLength, target, 0, targetLength,
-                    beginStringPrefix, applVerId, 0, applVerId.length, seqNum, System.currentTimeMillis());
+                    beginStringPrefix, applVerId, 0, applVerId.length, seqNum, RealTime.millis());
         }
 
         @Override

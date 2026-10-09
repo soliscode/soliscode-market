@@ -23,6 +23,8 @@ import com.soliscode.market.api.Mutability;
 import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.SystemConfigService;
 import com.soliscode.market.api.ValidationResult;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 import com.soliscode.market.refdata.InMemorySystemConfigService;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
@@ -47,7 +49,7 @@ import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 /// overlay-apply ordering. Reads pass through to the inner
 /// `InMemorySystemConfigService` and are lock-free, except `readCommitted`, which waits for an
 /// in-flight write (the admin API's reads).
-public final class CommandLogSystemConfigService implements SystemConfigService {
+public final class CommandLogSystemConfigService implements VenueClockAware, SystemConfigService {
 
     private static final Logger log = LoggerFactory.getLogger(
             CommandLogSystemConfigService.class);
@@ -56,6 +58,9 @@ public final class CommandLogSystemConfigService implements SystemConfigService 
     private final AdminBroadcastChannel broadcast;
     private final AtomicLong correlationIdCounter = new AtomicLong();
     private final Object writeLock = new Object();
+
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
 
     /// Creates a primary-side service backed by the given local overlay
     /// and broadcast channel.
@@ -74,6 +79,15 @@ public final class CommandLogSystemConfigService implements SystemConfigService 
         }
         this.local = localArg;
         this.broadcast = broadcastArg;
+    }
+
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
     }
 
     @Override
@@ -258,7 +272,7 @@ public final class CommandLogSystemConfigService implements SystemConfigService 
     private void publish(final AdminCommandType commandType, final Principal principal,
                          final String reason, final List<AdminBroadcastFrame.Entry> entries) {
         long correlationId = correlationIdCounter.incrementAndGet();
-        long wallClockNanos = System.currentTimeMillis() * 1_000_000L;
+        long wallClockNanos = venueClock.nanos();
         byte[] scratch = new byte[AdminBroadcastFrame.MAX_RECORD_BYTES];
         int len = AdminBroadcastFrame.encode(
                 scratch,

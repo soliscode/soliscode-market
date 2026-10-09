@@ -5,6 +5,8 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 
 /// Pairs aggressor and passive fill events into `TradeCaptureReport`
 /// messages for drop-copy fan-out.
@@ -53,7 +55,7 @@ import com.soliscode.market.api.MatchingEvent;
 /// `SessionConfiguration` should not construct a coordinator at all
 /// — see the `.isEnabled()` convenience accessor used by the poller
 /// for a defensive null guard.
-public final class TradePairingCoordinator {
+public final class TradePairingCoordinator implements VenueClockAware {
 
     private final OrderContextStore orderContextStore;
     private final @Nullable DropCopyDispatcher dropCopyDispatcher;
@@ -70,6 +72,9 @@ public final class TradePairingCoordinator {
     private long pendingAggressorCumQty;
     private @Nullable MutableOrderContext pendingAggressorCtx;
 
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
+
     /// Creates a coordinator wired to the given stores and
     /// dispatcher.
     ///
@@ -81,6 +86,15 @@ public final class TradePairingCoordinator {
             final @Nullable DropCopyDispatcher dropCopyDispatcherArg) {
         this.orderContextStore = orderContextStoreArg;
         this.dropCopyDispatcher = dropCopyDispatcherArg;
+    }
+
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
     }
 
     /// Returns `true` when both the builder and dispatcher are
@@ -165,7 +179,7 @@ public final class TradePairingCoordinator {
                 /* transType = New */ 0,
                 pendingAggressorFillPrice,
                 pendingAggressorFillQty,
-                System.currentTimeMillis(),
+                venueClock.millis(),
                 aggressorCtx.firmId(),
                 ctx.firmId(),
                 aggressorCtx.symbol(),

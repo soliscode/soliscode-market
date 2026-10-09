@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.VenueClock;
 
 /// Dedicated low-priority thread that monitors GTD order expiry times and synthesizes
 /// `Cancel` commands for expired orders.
@@ -20,11 +21,15 @@ import com.soliscode.market.api.MatchingCommand;
 public final class GtdExpiryMonitor implements Runnable {
 
     private static final Logger log = LoggerFactory.getLogger(GtdExpiryMonitor.class);
+    /// The longest the monitor sleeps before looking at the clock and the queue again.
+    private static final long MAX_PARK_NANOS = 250_000_000L;
 
     private final PriorityQueue<GtdEntry> expiryQueue = new PriorityQueue<>();
     private final SessionDispatcher sessionDispatcher;
     private final GtdCancelCommandFactory cancelCommandFactory;
     private final LongSupplier clock;
+    /// T-0218: converts a wait in venue time to real time.
+    private final VenueClock venueClock;
     private volatile boolean running = true;
 
     /// Lock object used by session thread to notify the monitor after registration.
@@ -37,7 +42,23 @@ public final class GtdExpiryMonitor implements Runnable {
     public GtdExpiryMonitor(
             final SessionDispatcher sessionDispatcherArg,
             final GtdCancelCommandFactory cancelCommandFactoryArg) {
-        this(sessionDispatcherArg, cancelCommandFactoryArg, System::currentTimeMillis);
+        this(sessionDispatcherArg, cancelCommandFactoryArg, VenueClock.SYSTEM);
+    }
+
+    /// Creates a monitor on the venue clock (T-0218): an order expires when the venue clock
+    /// reaches its expiry time, however fast that clock runs.
+    ///
+    /// @param sessionDispatcherArg target dispatcher
+    /// @param cancelCommandFactoryArg per-order Cancel factory
+    /// @param venueClockArg the venue clock
+    public GtdExpiryMonitor(
+            final SessionDispatcher sessionDispatcherArg,
+            final GtdCancelCommandFactory cancelCommandFactoryArg,
+            final VenueClock venueClockArg) {
+        this.sessionDispatcher = sessionDispatcherArg;
+        this.cancelCommandFactory = cancelCommandFactoryArg;
+        this.clock = venueClockArg::millis;
+        this.venueClock = venueClockArg;
     }
 
     /// Test-friendly constructor that accepts an injectable clock.
@@ -52,6 +73,7 @@ public final class GtdExpiryMonitor implements Runnable {
         this.sessionDispatcher = sessionDispatcherArg;
         this.cancelCommandFactory = cancelCommandFactoryArg;
         this.clock = clockArg;
+        this.venueClock = VenueClock.SYSTEM;
     }
 
     /// For tests: returns the number of entries currently scheduled for expiry.
@@ -117,8 +139,10 @@ public final class GtdExpiryMonitor implements Runnable {
 
             long nowMs = clock.getAsLong();
             if (sleepUntil > nowMs) {
-                long sleepNanos = (sleepUntil - nowMs) * 1_000_000L;
-                LockSupport.parkNanos(sleepNanos);
+                // The wait is in venue time; a venue second need not be a real one (T-0218). Capped
+                // so that a moved clock, or an order registered with an earlier expiry, is noticed.
+                long sleepNanos = venueClock.toRealNanos((sleepUntil - nowMs) * 1_000_000L);
+                LockSupport.parkNanos(Math.min(sleepNanos, MAX_PARK_NANOS));
             }
 
             // Drain all expired entries

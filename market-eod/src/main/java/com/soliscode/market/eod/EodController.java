@@ -11,6 +11,8 @@ import org.slf4j.LoggerFactory;
 import com.soliscode.market.api.EodEventSource;
 import com.soliscode.market.api.InjectionResult;
 import com.soliscode.market.api.SequencerInjectionPort;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 
 /// Top-level orchestrator for an EOD run.
 ///
@@ -20,7 +22,7 @@ import com.soliscode.market.api.SequencerInjectionPort;
 ///
 /// Thread safety: single-threaded; runs on a dedicated EOD controller thread managed
 /// by market-app.
-public class EodController {
+public class EodController implements VenueClockAware {
 
     private static final Logger log = LoggerFactory.getLogger(EodController.class);
 
@@ -32,6 +34,9 @@ public class EodController {
     @SuppressWarnings({ "UnusedVariable", "unused" }) // wired for future schedule/timeout config; not yet consumed
     private final EodControllerConfig config;
     private final Runnable nextDayInitCallback;
+
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
 
     /// Creates a new EOD controller.
     ///
@@ -54,6 +59,15 @@ public class EodController {
         this.nextDayInitCallback = nextDayInitCallbackArg;
     }
 
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
+    }
+
     /// Called when a CLOSED event is detected for one or more instruments.
     /// Encodes and injects the EOD_CUT command, calls `eodProcessor.run()`, then
     /// calls `runNextDayInit()` after successful processor completion.
@@ -61,7 +75,7 @@ public class EodController {
     /// @param instrumentId the instrument that triggered the close event
     public void runScheduledClose(final int instrumentId) {
         log.info("EOD_SCHEDULED_CLOSE: instrumentId={}", instrumentId);
-        LocalDate businessDate = LocalDate.now(ZoneOffset.UTC);
+        LocalDate businessDate = LocalDate.ofInstant(venueClock.instant(), ZoneOffset.UTC);
         long cutSeqNo = injectEodCut(businessDate);
         if (cutSeqNo < 0) {
             log.error("Failed to inject EOD_CUT — aborting EOD run");

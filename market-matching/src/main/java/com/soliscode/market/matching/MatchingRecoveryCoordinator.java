@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.CommandLogReplayer;
 import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.RealTime;
 
 /// Orchestrates matching-layer startup recovery (T-0210).
 ///
@@ -69,7 +70,7 @@ public final class MatchingRecoveryCoordinator {
 
     /// Executes the full recovery sequence. Blocks until the processors hold the pre-crash state.
     public void recover() {
-        long startTimeMs = System.currentTimeMillis();
+        long startTimeMs = RealTime.millis();
         log.info("Recovery started");
 
         // Step 1: restore the newest valid venue snapshot, if any.
@@ -99,7 +100,7 @@ public final class MatchingRecoveryCoordinator {
         writeFence();
 
         recovered = true;
-        long elapsedMs = System.currentTimeMillis() - startTimeMs;
+        long elapsedMs = RealTime.millis() - startTimeMs;
         log.info("Recovery complete: replayed {} commands from seqNo {} in {} ms (snapshotSeqNo={},"
                 + " failedCommands={})", replayed, replayStart, elapsedMs, snapshotSeqNo, replayFailures.get());
     }

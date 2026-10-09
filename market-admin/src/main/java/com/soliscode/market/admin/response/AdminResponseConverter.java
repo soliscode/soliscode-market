@@ -7,6 +7,8 @@ import org.springframework.http.ResponseEntity;
 
 import com.soliscode.market.api.AdminResponse;
 import com.soliscode.market.api.AdminResponseStatus;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueClockAware;
 
 /// Converts AdminResponse to `ResponseEntity<AdminResponseBody>` (success) or
 /// `ResponseEntity<AdminErrorBody>` (error).
@@ -25,10 +27,22 @@ import com.soliscode.market.api.AdminResponseStatus;
 ///
 ///
 /// Thread safety: stateless.
-public class AdminResponseConverter {
+public class AdminResponseConverter implements VenueClockAware {
+
+    /// T-0218: the venue clock; see [#setVenueClock].
+    private volatile VenueClock venueClock = VenueClock.SYSTEM;
 
     /// Creates an AdminResponseConverter.
     public AdminResponseConverter() {}
+
+    /// T-0218: sets the venue clock this component reads the time of day from (the system clock
+    /// until set). Called once by the wiring, before the component is used.
+    ///
+    /// @param venueClockArg the venue clock
+    @Override
+    public void setVenueClock(final VenueClock venueClockArg) {
+        this.venueClock = venueClockArg;
+    }
 
     /// Converts an AdminResponse to a Spring ResponseEntity.
     ///
@@ -50,7 +64,7 @@ public class AdminResponseConverter {
                 commandName,
                 instrumentSymbol,
                 response.sequenceNumber(),
-                System.currentTimeMillis()
+                venueClock.millis()
             );
             return ResponseEntity.ok(body);
         }

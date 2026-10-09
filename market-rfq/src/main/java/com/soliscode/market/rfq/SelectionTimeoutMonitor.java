@@ -2,6 +2,8 @@ package com.soliscode.market.rfq;
 
 import java.util.PriorityQueue;
 
+import com.soliscode.market.api.VenueClock;
+
 /// Arms a per-RFQ timer on entering `QUOTES_PRESENTED` state.
 ///
 /// When `selection-timeout-seconds > 0` and the timer fires,
@@ -13,6 +15,9 @@ import java.util.PriorityQueue;
 /// Thread safety: called from the RFQ timer thread only.
 public class SelectionTimeoutMonitor {
 
+    /// The venue clock (T-0218).
+    private final VenueClock clock;
+
     private final RfqTimerCommandPublisher timerPublisher;
     private final long selectionTimeoutMs;
     private final PriorityQueue<TimeoutEntry> timeoutQueue;
@@ -23,9 +28,21 @@ public class SelectionTimeoutMonitor {
     /// @param selectionTimeoutSeconds timeout in seconds (0 disables)
     public SelectionTimeoutMonitor(final RfqTimerCommandPublisher timerPublisherArg,
                                    final int selectionTimeoutSeconds) {
+        this(timerPublisherArg, selectionTimeoutSeconds, VenueClock.SYSTEM);
+    }
+
+    /// As the constructor without a clock, on the given venue clock (T-0218).
+    ///
+    /// @param timerPublisherArg see the constructor without a clock
+    /// @param selectionTimeoutSeconds see the constructor without a clock
+    /// @param clockArg the venue clock
+    public SelectionTimeoutMonitor(final RfqTimerCommandPublisher timerPublisherArg,
+                                   final int selectionTimeoutSeconds,
+                                   final VenueClock clockArg) {
         this.timerPublisher = timerPublisherArg;
         this.selectionTimeoutMs = (long) selectionTimeoutSeconds * 1000;
         this.timeoutQueue = new PriorityQueue<>();
+        this.clock = clockArg;
     }
 
     /// Returns whether selection timeout is enabled.
@@ -43,7 +60,7 @@ public class SelectionTimeoutMonitor {
         if (selectionTimeoutMs <= 0) {
             return;
         }
-        long deadline = System.currentTimeMillis() + selectionTimeoutMs;
+        long deadline = clock.millis() + selectionTimeoutMs;
         timeoutQueue.add(new TimeoutEntry(deadline, rfqId));
         timerPublisher.scheduleSelectionTimeout(rfqId, deadline);
     }

@@ -1,6 +1,7 @@
 package com.soliscode.market.rfq;
 
 import com.soliscode.market.api.QuoteWindowStrategy;
+import com.soliscode.market.api.VenueClock;
 
 /// Manages quote window lifecycle for all active RFQs.
 ///
@@ -12,6 +13,9 @@ import com.soliscode.market.api.QuoteWindowStrategy;
 /// onQuoteReceived). Timer scheduling is delegated to the timer thread;
 /// timer-fire signals arrive on the consumer thread via the inbound transport.
 public class QuoteWindowManager {
+
+    /// The venue clock (T-0218).
+    private final VenueClock clock;
 
     private final QuoteWindowStrategy strategy;
     private final RfqTimerCommandPublisher timerPublisher;
@@ -25,9 +29,23 @@ public class QuoteWindowManager {
     public QuoteWindowManager(final QuoteWindowStrategy strategyArg,
                               final RfqTimerCommandPublisher timerPublisherArg,
                               final long maxTimerSecondsArg) {
+        this(strategyArg, timerPublisherArg, maxTimerSecondsArg, VenueClock.SYSTEM);
+    }
+
+    /// As the constructor without a clock, on the given venue clock (T-0218).
+    ///
+    /// @param strategyArg see the constructor without a clock
+    /// @param timerPublisherArg see the constructor without a clock
+    /// @param maxTimerSecondsArg see the constructor without a clock
+    /// @param clockArg the venue clock
+    public QuoteWindowManager(final QuoteWindowStrategy strategyArg,
+                              final RfqTimerCommandPublisher timerPublisherArg,
+                              final long maxTimerSecondsArg,
+                              final VenueClock clockArg) {
         this.strategy = strategyArg;
         this.timerPublisher = timerPublisherArg;
         this.maxTimerSeconds = maxTimerSecondsArg;
+        this.clock = clockArg;
     }
 
     /// Opens a new window for an RFQ. Returns the absolute deadline epoch ms.
@@ -40,7 +58,7 @@ public class QuoteWindowManager {
     public long openWindow(final long rfqId, final int instrumentId, final long requestedExpiry) {
         long deadline = strategy.onRfqOpened(rfqId, instrumentId, requestedExpiry);
 
-        long maxDeadline = System.currentTimeMillis() + maxTimerSeconds * 1000;
+        long maxDeadline = clock.millis() + maxTimerSeconds * 1000;
         if (deadline > maxDeadline) {
             deadline = maxDeadline;
         }

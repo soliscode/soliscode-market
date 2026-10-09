@@ -18,6 +18,7 @@ import com.soliscode.market.api.CorrectionEvent;
 import com.soliscode.market.api.EodCutEvent;
 import com.soliscode.market.api.EodEventSource;
 import com.soliscode.market.api.FillEvent;
+import com.soliscode.market.api.RealTime;
 
 /// Tails the event log from the start of the business day (or from the EodWatermark
 /// position if a watermark exists and the settlement file is absent), accumulates
@@ -68,7 +69,7 @@ public class EodProcessor {
     /// @param cutSeqNo the sequence number of the EOD_CUT marker
     /// @param businessDate the business date being settled
     public void run(final long cutSeqNo, final LocalDate businessDate) {
-        long startMs = System.currentTimeMillis();
+        long startMs = RealTime.millis();
         log.info("EOD_PROCESSOR_STARTED: date={} cutSeqNo={}", businessDate, cutSeqNo);
 
         // Check for existing settlement file (idempotency)
@@ -117,7 +118,7 @@ public class EodProcessor {
 
         this.lastSettledDate = businessDate;
 
-        long durationMs = System.currentTimeMillis() - startMs;
+        long durationMs = RealTime.millis() - startMs;
         metrics.incrementSettlementFilesWritten();
         metrics.recordProcessingDurationMs(durationMs);
         log.info("EOD_PROCESSOR_COMPLETE: date={} records={} durationMs={}",
