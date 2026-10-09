@@ -352,6 +352,38 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         }
     }
 
+    /// T-0231: subscribes to several symbols with **one** `MarketDataRequest (35=V)` naming all
+    /// of them in its `NoRelatedSym` group (snapshot + updates, full refresh).
+    ///
+    /// @param symbols the instrument symbols to subscribe to
+    /// @return the request's `MDReqID`
+    public String subscribeAll(final String... symbols) {
+        synchronized (this) {
+            for (String symbol : symbols) {
+                snapshotQueues.putIfAbsent(symbol, new LinkedBlockingQueue<>());
+            }
+            String reqId = "MDREQ-" + (++reqIdCounter);
+            sendMarketDataRequest(reqId, symbols, '1' /* SNAPSHOT_UPDATES */, 0 /* FULL_REFRESH */, 0L, 0L);
+            activeSubscriptions.addAll(List.of(symbols));
+            return reqId;
+        }
+    }
+
+    /// T-0231: unsubscribes from several symbols with one `35=V`, and returns once the venue has
+    /// applied it (as [#unsubscribe] does).
+    ///
+    /// @param symbols the instrument symbols to unsubscribe from
+    public void unsubscribeAll(final String... symbols) {
+        synchronized (this) {
+            String reqId = "MDREQ-UNSUB-" + (++reqIdCounter);
+            sendMarketDataRequest(reqId, symbols, '2' /* DISABLE_PREVIOUS */, -1 /* unused */, 0L, 0L);
+            activeSubscriptions.removeAll(List.of(symbols));
+        }
+        if (!awaitVenueProcessed(BARRIER_TIMEOUT)) {
+            throw new AssertionError("Venue did not answer the unsubscribe barrier within " + BARRIER_TIMEOUT);
+        }
+    }
+
     /// Variant that returns the generated `MDReqID` so latency-tap perf
     /// ITs can correlate against `subscribeSendNanos(reqId)`.
     ///
@@ -565,6 +597,13 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
     private void sendMarketDataRequest(final String reqId, final String symbol,
                                         final char subType, final int updateType,
                                         final long fromSeq, final long toSeq) {
+        sendMarketDataRequest(reqId, new String[] {symbol}, subType, updateType, fromSeq, toSeq);
+    }
+
+    /// Sends one `35=V` naming every symbol in `symbols` in its `NoRelatedSym` group (T-0231).
+    private void sendMarketDataRequest(final String reqId, final String[] symbols,
+                                        final char subType, final int updateType,
+                                        final long fromSeq, final long toSeq) {
         Session s = sessionOrThrow();
         MarketDataRequestEncoder enc = new MarketDataRequestEncoder();
         // T-0034 / ADR-034: the generated MarketDataRequestEncoder is the FIX 4.4
@@ -610,14 +649,19 @@ public final class ArtioMarketDataTestClient implements SessionHandler {
         }
 
         // NoRelatedSym
-        MarketDataRequestEncoder.RelatedSymGroupEncoder syms = enc.relatedSymGroup(1);
-        syms.instrument().symbol(symbol);
+        MarketDataRequestEncoder.RelatedSymGroupEncoder syms = enc.relatedSymGroup(symbols.length);
+        for (int i = 0; i < symbols.length; i++) {
+            syms.instrument().symbol(symbols[i]);
+            if (i < symbols.length - 1) {
+                syms = syms.next();
+            }
+        }
 
         long result = SessionOutboundWriter.send(s, enc);
         if (result < 0) {
             throw new IllegalStateException(
                     "send(MarketDataRequestEncoder) returned " + result
-                            + " for reqId=" + reqId + " symbol=" + symbol);
+                            + " for reqId=" + reqId + " symbols=" + String.join(",", symbols));
         }
     }
 

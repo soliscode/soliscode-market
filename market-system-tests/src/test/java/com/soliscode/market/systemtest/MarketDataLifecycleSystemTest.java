@@ -108,6 +108,56 @@ class MarketDataLifecycleSystemTest extends TopologyASystemTest {
         assertThatSnapshot(msftSnap).hasSymbol("MSFT");
     }
 
+    /// T-0231: one `MarketDataRequest` naming two symbols subscribes the client to both. Each
+    /// gets its initial snapshot, and a book change in either reaches the client. (Only the last
+    /// symbol of the request used to be subscribed, with no reject.)
+    @Test
+    void oneRequestNamingTwoSymbols_subscribesBoth() {
+        artioMarketDataClient.subscribeAll("AAPL", "MSFT");
+
+        assertThatSnapshot(artioMarketDataClient.awaitSnapshot("AAPL", TIMEOUT)).hasSymbol("AAPL");
+        assertThatSnapshot(artioMarketDataClient.awaitSnapshot("MSFT", TIMEOUT)).hasSymbol("MSFT");
+
+        for (String symbol : new String[] {"AAPL", "MSFT"}) {
+            String id = UUID.randomUUID().toString().substring(0, 8);
+            artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(id).symbol(symbol).side('1').orderType('2')
+                    .quantity("20").price("93").build(), id);
+            artioOrderEntryClient.awaitExecReport(id, TIMEOUT);
+            assertThatSnapshot(artioMarketDataClient.awaitSnapshotWith(symbol, 1, 0, TIMEOUT))
+                    .hasSymbol(symbol)
+                    .hasBidAtPrice(new BigDecimal("93"), new BigDecimal("20"));
+        }
+
+        // One unsubscribe naming both stops both.
+        artioMarketDataClient.unsubscribeAll("AAPL", "MSFT");
+        artioMarketDataClient.clearCaptured();
+        for (String symbol : new String[] {"AAPL", "MSFT"}) {
+            String id = UUID.randomUUID().toString().substring(0, 8);
+            artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                    .clOrdId(id).symbol(symbol).side('1').orderType('2')
+                    .quantity("20").price("92").build(), id);
+            artioOrderEntryClient.awaitExecReport(id, TIMEOUT);
+        }
+        artioMarketDataClient.assertNoSnapshotWithin("AAPL", Duration.ofMillis(400));
+        artioMarketDataClient.assertNoSnapshotWithin("MSFT", Duration.ofMillis(400));
+    }
+
+    /// T-0231: a request is all or nothing. One unknown symbol among known ones rejects the
+    /// request, and the known ones are not subscribed.
+    @Test
+    void oneRequestWithAnUnknownSymbol_isRejectedWhole() {
+        String reqId = artioMarketDataClient.subscribeAll("AAPL", "ZZZZ", "MSFT");
+
+        FixView rej = artioMarketDataClient.awaitMarketDataRequestReject(TIMEOUT);
+        assertThat(rej.getString(FixTags.MD_REQ_ID)).isEqualTo(reqId);
+        assertThat(rej.getInt(FixTags.MD_REQ_REJ_REASON)).as("unknown symbol").isEqualTo(0);
+        assertThat(rej.getString(FixTags.TEXT)).contains("ZZZZ");
+        assertThat(artioMarketDataClient.awaitVenueProcessed(TIMEOUT)).isTrue();
+        artioMarketDataClient.assertNoSnapshotWithin("AAPL", Duration.ofMillis(400));
+        artioMarketDataClient.assertNoSnapshotWithin("MSFT", Duration.ofMillis(400));
+    }
+
     /// T-0217: this venue runs without the incremental feed, so an incremental subscription
     /// (`MDUpdateType=1`) is rejected with `MDReqRejReason=6` (unsupported MDUpdateType), a
     /// single FIX 4.4 character. It used to be `99`, which FIX 4.4 does not define.

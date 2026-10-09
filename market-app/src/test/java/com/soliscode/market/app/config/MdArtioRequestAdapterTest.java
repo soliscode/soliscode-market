@@ -268,6 +268,115 @@ final class MdArtioRequestAdapterTest {
         verifyNoMoreInteractions(bridge);
     }
 
+    // ---- T-0231: a request naming several symbols is served for all of them, or rejected whole
+
+    @Test
+    void aRequestNamingSeveralSymbols_subscribesEachOfThem() {
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        final boolean ok = adapter.onSubscribeAll(session, new String[] {"AAPL", "MSFT"},
+                ascii("REQ-1"), 5, false, 2, MdRequestedEntryTypes.BOOK);
+
+        assertThat(ok).isTrue();
+        verify(bridge).onSubscribeArtio(eq(session), eq(0), any(byte[].class), anyBoolean(), anyInt());
+        verify(bridge).onSubscribeArtio(eq(session), eq(1), any(byte[].class), anyBoolean(), anyInt());
+        verify(session, never()).trySend(any(DirectBuffer.class), anyInt(), anyInt(), anyInt(), anyLong());
+        assertThat(adapter.activeSubscriptionCount()).isEqualTo(2);
+    }
+
+    @Test
+    void oneUnknownSymbol_rejectsTheWholeRequest_andSubscribesNone() {
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        final boolean ok = adapter.onSubscribeAll(session, new String[] {"AAPL", "UNKN", "MSFT"},
+                ascii("REQ-2"), 5, false, 3, MdRequestedEntryTypes.BOOK);
+
+        assertThat(ok).isFalse();
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt());
+        assertThat(captureRejectWire()).as("one reject, naming the symbol")
+                .contains("35=Y").contains("262=REQ-2").contains("|281=0|").contains("Unknown symbol: UNKN");
+        assertThat(adapter.activeSubscriptionCount()).isZero();
+    }
+
+    @Test
+    void theSessionLimit_countsEverySymbolTheRequestAdds() {
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, /*maxPerSession=*/ 1, null);
+
+        final boolean ok = adapter.onSubscribeAll(session, new String[] {"AAPL", "MSFT"},
+                ascii("REQ-3"), 5, false, 2, MdRequestedEntryTypes.BOOK);
+
+        assertThat(ok).isFalse();
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt());
+        assertThat(captureRejectWire()).contains("262=REQ-3").contains("|281=2|");
+        assertThat(adapter.activeSubscriptionCount()).isZero();
+    }
+
+    @Test
+    void theSymbolsPerRequestLimit_countsTheSymbolsNamed_whateverNoRelatedSymSays() {
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, /*maxSymbols=*/ 1);
+
+        final boolean ok = adapter.onSubscribeAll(session, new String[] {"AAPL", "MSFT"},
+                ascii("REQ-4"), 5, false, /*noRelatedSym=*/ 1, MdRequestedEntryTypes.BOOK);
+
+        assertThat(ok).isFalse();
+        verify(bridge, never()).onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt());
+        assertThat(captureRejectWire()).contains("262=REQ-4").contains("|281=2|");
+    }
+
+    @Test
+    void aSymbolNamedTwice_isSubscribedOnce() {
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, /*maxPerSession=*/ 2, null);
+
+        final boolean ok = adapter.onSubscribeAll(session, new String[] {"AAPL", "AAPL", "MSFT"},
+                ascii("REQ-5"), 5, false, 3, MdRequestedEntryTypes.BOOK);
+
+        assertThat(ok).isTrue();
+        verify(bridge, times(1)).onSubscribeArtio(eq(session), eq(0), any(byte[].class), anyBoolean(), anyInt());
+        assertThat(adapter.activeSubscriptionCount()).isEqualTo(2);
+    }
+
+    @Test
+    void aBridgeRefusalPartWay_undoesTheSymbolsAlreadySubscribedByTheRequest() {
+        when(bridge.onSubscribeArtio(eq(session), eq(0), any(byte[].class), anyBoolean(), anyInt())).thenReturn(true);
+        when(bridge.onSubscribeArtio(eq(session), eq(1), any(byte[].class), anyBoolean(), anyInt())).thenReturn(false);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        final boolean ok = adapter.onSubscribeAll(session, new String[] {"AAPL", "MSFT"},
+                ascii("REQ-6"), 5, false, 2, MdRequestedEntryTypes.BOOK);
+
+        assertThat(ok).isFalse();
+        verify(bridge).onUnsubscribeArtio(session, 0);
+        assertThat(adapter.activeSubscriptionCount()).isZero();
+        assertThat(captureRejectWire()).contains("35=Y").contains("262=REQ-6");
+    }
+
+    @Test
+    void anUnsubscribeNamingSeveralSymbols_removesEachOfThem() {
+        when(bridge.onSubscribeArtio(any(), anyInt(), any(), anyBoolean(), anyInt())).thenReturn(true);
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+        adapter.onSubscribeAll(session, new String[] {"AAPL", "MSFT"},
+                ascii("REQ-7"), 5, false, 2, MdRequestedEntryTypes.BOOK);
+
+        adapter.onUnsubscribeAll(session, new String[] {"AAPL", "MSFT"}, ascii("REQ-7"), 5);
+
+        verify(bridge).onUnsubscribeArtio(session, 0);
+        verify(bridge).onUnsubscribeArtio(session, 1);
+        assertThat(adapter.activeSubscriptionCount()).isZero();
+    }
+
+    @Test
+    void anUnservableRequest_isAnsweredWithAReject() {
+        final MdArtioRequestAdapter adapter = newAdapter(true, null, null);
+
+        adapter.onUnservableRequest(session, ascii("REQ-8"), 5, true, "Too many symbols in request");
+
+        assertThat(captureRejectWire()).contains("35=Y").contains("262=REQ-8").contains("|281=2|")
+                .contains("Too many symbols in request");
+    }
+
     private MdArtioRequestAdapter newAdapter(final boolean incremental,
                                               final Integer maxSubsPerSession,
                                               final Integer maxSymbolsPerRequest) {

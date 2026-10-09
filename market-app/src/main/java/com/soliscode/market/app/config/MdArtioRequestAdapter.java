@@ -1,6 +1,10 @@
 package com.soliscode.market.app.config;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -147,32 +151,51 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
                                 final byte[] mdReqIdAscii, final int mdReqIdLength,
                                 final boolean incremental, final int noRelatedSym,
                                 final int entryTypes) {
-        Objects.requireNonNull(session, "session");
         final String symbol = new String(symbolAscii, 0, symbolLength, StandardCharsets.US_ASCII);
-        final byte[] mdReqIdCopy = copyOf(mdReqIdAscii, mdReqIdLength);
+        return onSubscribeAll(session, new String[] {symbol}, mdReqIdAscii, mdReqIdLength,
+                incremental, noRelatedSym, entryTypes);
+    }
 
-        if (maxSymbolsPerRequest != null && noRelatedSym > maxSymbolsPerRequest) {
+    /// Serves a subscribe request for every symbol it names, or rejects it whole (T-0231): if
+    /// any check fails, one `MarketDataRequestReject` is sent and no symbol of the request is
+    /// subscribed. A symbol named twice is subscribed once.
+    @Override
+    public boolean onSubscribeAll(final Session session, final String[] requested,
+                                  final byte[] mdReqIdAscii, final int mdReqIdLength,
+                                  final boolean incremental, final int noRelatedSym,
+                                  final int entryTypes) {
+        Objects.requireNonNull(session, "session");
+        final byte[] mdReqIdCopy = copyOf(mdReqIdAscii, mdReqIdLength);
+        final LinkedHashSet<String> symbols = new LinkedHashSet<>(Arrays.asList(requested));
+
+        final int named = Math.max(noRelatedSym, requested.length);
+        if (maxSymbolsPerRequest != null && named > maxSymbolsPerRequest) {
             LOG.info("MD subscribe rejected (symbols per request): session={} count={} limit={}",
-                    session.id(), noRelatedSym, maxSymbolsPerRequest);
+                    session.id(), named, maxSymbolsPerRequest);
             sendRequestReject(session, mdReqIdCopy, REJ_LIMIT_EXCEEDED, "Too many symbols in request");
             return false;
         }
 
         if (incremental && !incrementalEnabled) {
-            LOG.info("MD subscribe rejected (incremental disabled): session={} symbol={}",
-                    session.id(), symbol);
+            LOG.info("MD subscribe rejected (incremental disabled): session={} symbols={}",
+                    session.id(), symbols);
             sendRequestReject(session, mdReqIdCopy, REJ_UNSUPPORTED_MD_UPDATE_TYPE,
                     FeatureRejectText.forValue(MarketDataFeature.INCREMENTAL));
             return false;
         }
 
-        final int instrumentId = resolveInstrumentId(symbol);
-        if (instrumentId < 0) {
-            LOG.info("MD subscribe rejected (unknown symbol): session={} symbol={}",
-                    session.id(), symbol);
-            sendRequestReject(session, mdReqIdCopy,
-                    REJ_UNKNOWN_SYMBOL, "Unknown symbol: " + symbol);
-            return false;
+        final int[] instrumentIds = new int[symbols.size()];
+        int n = 0;
+        for (String symbol : symbols) {
+            final int instrumentId = resolveInstrumentId(symbol);
+            if (instrumentId < 0) {
+                LOG.info("MD subscribe rejected (unknown symbol): session={} symbol={}",
+                        session.id(), symbol);
+                sendRequestReject(session, mdReqIdCopy,
+                        REJ_UNKNOWN_SYMBOL, "Unknown symbol: " + symbol);
+                return false;
+            }
+            instrumentIds[n++] = instrumentId;
         }
 
         // T-0216: the venue's market-data profile decides whether the request can be served
@@ -180,16 +203,16 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
         final MarketDataProfile wired = bridge.profile();
         final MarketDataProfile profile = wired != null ? wired : MarketDataProfile.defaults();
         if (!MdRequestedEntryTypes.acceptable(profile.entryTypePolicy(), entryTypes)) {
-            LOG.info("MD subscribe rejected (entry types): session={} symbol={} entryTypes={}",
-                    session.id(), symbol, entryTypes);
+            LOG.info("MD subscribe rejected (entry types): session={} symbols={} entryTypes={}",
+                    session.id(), symbols, entryTypes);
             sendRequestReject(session, mdReqIdCopy, REJ_UNSUPPORTED_MD_ENTRY_TYPE,
                     "Unsupported MDEntryType: this venue publishes 0 (Bid), 1 (Offer) and 2 (Trade)");
             return false;
         }
         if (profile.updateTypeMismatch() == MarketDataProfile.UpdateTypeMismatch.REJECT
                 && !profile.offers(incremental)) {
-            LOG.info("MD subscribe rejected (update type not offered): session={} symbol={} incremental={}",
-                    session.id(), symbol, incremental);
+            LOG.info("MD subscribe rejected (update type not offered): session={} symbols={} incremental={}",
+                    session.id(), symbols, incremental);
             sendRequestReject(session, mdReqIdCopy, REJ_UNSUPPORTED_MD_UPDATE_TYPE,
                     incremental
                             ? "Unsupported MDUpdateType: this venue publishes full refreshes only"
@@ -197,27 +220,54 @@ public final class MdArtioRequestAdapter implements MdRequestReceiver {
             return false;
         }
 
-        final String subKey = subscriptionKey(session, symbol);
-        if (maxSubscriptionsPerSession != null
-                && !activeSubscriptions.containsKey(subKey)
-                && countSubscriptionsForSession(session.id()) >= maxSubscriptionsPerSession) {
-            LOG.info("MD subscribe rejected (session limit): session={} symbol={} limit={}",
-                    session.id(), symbol, maxSubscriptionsPerSession);
+        // The limit counts what the request would add to the session's subscriptions.
+        int added = 0;
+        for (String symbol : symbols) {
+            if (!activeSubscriptions.containsKey(subscriptionKey(session, symbol))) {
+                added++;
+            }
+        }
+        if (maxSubscriptionsPerSession != null && added > 0
+                && countSubscriptionsForSession(session.id()) + added > maxSubscriptionsPerSession) {
+            LOG.info("MD subscribe rejected (session limit): session={} symbols={} limit={}",
+                    session.id(), symbols, maxSubscriptionsPerSession);
             sendRequestReject(session, mdReqIdCopy, REJ_LIMIT_EXCEEDED, "Subscription limit exceeded");
             return false;
         }
-        symbolToInstrument.put(symbol, instrumentId);
 
-        final boolean ok = bridge.onSubscribeArtio(session, instrumentId, mdReqIdCopy, incremental, entryTypes);
-        if (!ok) {
-            LOG.info("MD subscribe rejected (no dialect binding): session={} symbol={}",
-                    session.id(), symbol);
-            sendRequestReject(session, mdReqIdCopy, REJ_NO_REASON, "Dialect binding not resolved");
-            return false;
+        final List<String> newlySubscribed = new ArrayList<>(symbols.size());
+        n = 0;
+        for (String symbol : symbols) {
+            final int instrumentId = instrumentIds[n++];
+            final String subKey = subscriptionKey(session, symbol);
+            symbolToInstrument.put(symbol, instrumentId);
+            final boolean ok = bridge.onSubscribeArtio(session, instrumentId, mdReqIdCopy, incremental, entryTypes);
+            if (!ok) {
+                // Nothing of a rejected request stays subscribed: undo what this request added.
+                for (String done : newlySubscribed) {
+                    bridge.onUnsubscribeArtio(session, symbolToInstrument.getOrDefault(done, -1));
+                    activeSubscriptions.remove(subscriptionKey(session, done));
+                }
+                LOG.info("MD subscribe rejected (no dialect binding): session={} symbol={}",
+                        session.id(), symbol);
+                sendRequestReject(session, mdReqIdCopy, REJ_NO_REASON, "Dialect binding not resolved");
+                return false;
+            }
+            if (activeSubscriptions.put(subKey, session.id()) == null) {
+                newlySubscribed.add(symbol);
+            }
         }
-        activeSubscriptions.put(subKey, session.id());
-        LOG.info("MD subscribe: session={} symbol={} incremental={}", session.id(), symbol, incremental);
+        LOG.info("MD subscribe: session={} symbols={} incremental={}", session.id(), symbols, incremental);
         return true;
+    }
+
+    @Override
+    public void onUnservableRequest(final Session session,
+                                    final byte[] mdReqIdAscii, final int mdReqIdLength,
+                                    final boolean tooManySymbols, final String text) {
+        Objects.requireNonNull(session, "session");
+        sendRequestReject(session, copyOf(mdReqIdAscii, mdReqIdLength),
+                tooManySymbols ? REJ_LIMIT_EXCEEDED : REJ_NO_REASON, text);
     }
 
     @Override

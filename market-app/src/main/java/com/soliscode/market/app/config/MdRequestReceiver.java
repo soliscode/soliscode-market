@@ -1,5 +1,7 @@
 package com.soliscode.market.app.config;
 
+import java.nio.charset.StandardCharsets;
+
 import uk.co.real_logic.artio.session.Session;
 
 /// T-0121 — narrow callback interface that [MdArtioSessionHandler] uses to
@@ -54,6 +56,61 @@ public interface MdRequestReceiver {
                                 final int entryTypes) {
         return onSubscribe(session, symbolAscii, symbolLength, mdReqIdAscii, mdReqIdLength,
                 incremental, noRelatedSym);
+    }
+
+    /// T-0231 — subscribe for a request that names several symbols. The request is one unit: it
+    /// is served for every symbol or rejected whole, with one reject. The default serves the
+    /// symbols one at a time, which is not all-or-nothing; the production adapter overrides it.
+    ///
+    /// @param session       the acquired Artio session
+    /// @param symbols       the request's `Symbol (55)` values, in request order
+    /// @param mdReqIdAscii  `MDReqID (262)` bytes (US-ASCII)
+    /// @param mdReqIdLength valid bytes in `mdReqIdAscii`
+    /// @param incremental   `true` if `MDUpdateType (265) == 1`
+    /// @param noRelatedSym  decoded `NoRelatedSym (146)` value, `0` when absent
+    /// @param entryTypes    the listed entry types, a
+    ///                      [com.soliscode.market.marketdata.fixmd.MdRequestedEntryTypes] bit set
+    /// @return `true` if every symbol was subscribed; `false` if a reject was sent
+    default boolean onSubscribeAll(final Session session, final String[] symbols,
+                                   final byte[] mdReqIdAscii, final int mdReqIdLength,
+                                   final boolean incremental, final int noRelatedSym,
+                                   final int entryTypes) {
+        boolean all = true;
+        for (String symbol : symbols) {
+            byte[] ascii = symbol.getBytes(StandardCharsets.US_ASCII);
+            all &= onSubscribe(session, ascii, ascii.length, mdReqIdAscii, mdReqIdLength,
+                    incremental, noRelatedSym, entryTypes);
+        }
+        return all;
+    }
+
+    /// T-0231 — unsubscribe for a request that names several symbols: each is unsubscribed.
+    ///
+    /// @param session       the acquired Artio session
+    /// @param symbols       the request's `Symbol (55)` values
+    /// @param mdReqIdAscii  `MDReqID (262)` bytes (US-ASCII)
+    /// @param mdReqIdLength valid bytes in `mdReqIdAscii`
+    default void onUnsubscribeAll(final Session session, final String[] symbols,
+                                  final byte[] mdReqIdAscii, final int mdReqIdLength) {
+        for (String symbol : symbols) {
+            byte[] ascii = symbol.getBytes(StandardCharsets.US_ASCII);
+            onUnsubscribe(session, ascii, ascii.length, mdReqIdAscii, mdReqIdLength);
+        }
+    }
+
+    /// T-0231 — a request the venue cannot serve for a reason found while decoding it: it names
+    /// more symbols than the venue reads from one request, or it is a replay request naming
+    /// more than one instrument. The default does nothing; the production adapter answers with
+    /// a `MarketDataRequestReject (35=Y)`.
+    ///
+    /// @param session       the acquired Artio session
+    /// @param mdReqIdAscii  `MDReqID (262)` bytes (US-ASCII)
+    /// @param mdReqIdLength valid bytes in `mdReqIdAscii`
+    /// @param tooManySymbols `true` if the cause is the number of symbols (a limit)
+    /// @param text          the reason, for `Text (58)`
+    default void onUnservableRequest(final Session session,
+                                     final byte[] mdReqIdAscii, final int mdReqIdLength,
+                                     final boolean tooManySymbols, final String text) {
     }
 
     /// Unsubscribe (`SubscriptionRequestType=2`).

@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
 import org.agrona.DirectBuffer;
@@ -150,6 +151,11 @@ public final class MdArtioSessionHandler implements SessionHandler {
                     session.id(), acceptor.symbolLength(), acceptor.mdReqIdLength());
             return;
         }
+        // T-0231: a request may name several symbols; it is served for all of them.
+        if (acceptor.symbolCount() > 1 || acceptor.symbolOverflow()) {
+            dispatchMultiSymbol(session);
+            return;
+        }
         final byte subType = acceptor.subscriptionRequestType();
         if (subType == (byte) '1') {
             // T-0169: a SubscriptionRequestType=1 carrying an
@@ -172,6 +178,37 @@ public final class MdArtioSessionHandler implements SessionHandler {
             receiver.onUnsubscribe(session,
                     acceptor.symbolBuffer(), acceptor.symbolLength(),
                     acceptor.mdReqIdBuffer(), acceptor.mdReqIdLength());
+        } else {
+            LOG.warn("Discarding 35=V with unsupported SubscriptionRequestType=0x{}: session={}",
+                    Integer.toHexString(subType & 0xFF), session.id());
+        }
+    }
+
+    /// T-0231 — a `35=V` naming more than one symbol. (Before T-0231 each `Symbol (55)` in the
+    /// group overwrote the one before, and only the last was subscribed.)
+    private void dispatchMultiSymbol(final Session session) {
+        if (acceptor.symbolOverflow()) {
+            LOG.info("MD request rejected: more than {} symbols: session={}",
+                    MdRequestOtfAcceptor.MAX_SYMBOLS, session.id());
+            receiver.onUnservableRequest(session, acceptor.mdReqIdBuffer(), acceptor.mdReqIdLength(),
+                    true, "Too many symbols in request");
+            return;
+        }
+        final String[] symbols = acceptor.symbols();
+        final byte subType = acceptor.subscriptionRequestType();
+        if (subType == (byte) '1') {
+            if (acceptor.hasReplayRange()) {
+                // A range of RptSeq values belongs to one instrument's sequence.
+                LOG.info("MD replay request rejected: {} symbols: session={}", symbols.length, session.id());
+                receiver.onUnservableRequest(session, acceptor.mdReqIdBuffer(), acceptor.mdReqIdLength(),
+                        false, "A replay request names one instrument");
+            } else {
+                receiver.onSubscribeAll(session, symbols,
+                        acceptor.mdReqIdBuffer(), acceptor.mdReqIdLength(),
+                        acceptor.isIncremental(), acceptor.noRelatedSym(), acceptor.entryTypes());
+            }
+        } else if (subType == (byte) '2') {
+            receiver.onUnsubscribeAll(session, symbols, acceptor.mdReqIdBuffer(), acceptor.mdReqIdLength());
         } else {
             LOG.warn("Discarding 35=V with unsupported SubscriptionRequestType=0x{}: session={}",
                     Integer.toHexString(subType & 0xFF), session.id());
@@ -211,6 +248,10 @@ public final class MdArtioSessionHandler implements SessionHandler {
     /// **Package-private** for direct test inspection.
     static final class MdRequestOtfAcceptor implements OtfMessageAcceptor {
 
+        /// T-0231: the most symbols read from one request. A request naming more is rejected;
+        /// `market.market-data.max-symbols-per-request` sets a lower limit.
+        static final int MAX_SYMBOLS = 256;
+
         // 64 bytes is comfortably over FIX 4.4 Symbol max (typically ≤ 16
         // chars) and well over typical MDReqID identifiers.
         private static final int FIELD_BUFFER_SIZE = 64;
@@ -237,6 +278,11 @@ public final class MdArtioSessionHandler implements SessionHandler {
         private static final int TAG_REF_APPL_ID = 1355;
 
         private final byte[] symbolBuffer = new byte[FIELD_BUFFER_SIZE];
+        /// T-0231: every `Symbol (55)` of the request, `FIELD_BUFFER_SIZE` bytes apart.
+        private final byte[] symbolsBuffer = new byte[MAX_SYMBOLS * FIELD_BUFFER_SIZE];
+        private final int[] symbolLengths = new int[MAX_SYMBOLS];
+        private int symbolCount;
+        private boolean symbolOverflow;
         private final byte[] mdReqIdBuffer = new byte[FIELD_BUFFER_SIZE];
         private final byte[] applVerIdBuffer = new byte[FIELD_BUFFER_SIZE];
         private final byte[] applReqIdBuffer = new byte[FIELD_BUFFER_SIZE];
@@ -259,6 +305,8 @@ public final class MdArtioSessionHandler implements SessionHandler {
         /// [MdArtioSessionHandler#onMessage] before each parse.
         void reset() {
             symbolLength = 0;
+            symbolCount = 0;
+            symbolOverflow = false;
             mdReqIdLength = 0;
             applVerIdLength = 0;
             applReqIdLength = 0;
@@ -271,8 +319,27 @@ public final class MdArtioSessionHandler implements SessionHandler {
             applEndSeqNo = 0L;
         }
 
+        /// The last `Symbol (55)` of the request (the only one, in a single-symbol request).
         byte[] symbolBuffer() { return symbolBuffer; }
         int symbolLength() { return symbolLength; }
+
+        /// How many `Symbol (55)` values the request carried, up to [#MAX_SYMBOLS] (T-0231).
+        int symbolCount() { return symbolCount; }
+
+        /// Whether the request named more than [#MAX_SYMBOLS] symbols (T-0231).
+        boolean symbolOverflow() { return symbolOverflow; }
+
+        /// The request's symbols in request order (T-0231). Allocates; used only for a request
+        /// that names more than one.
+        String[] symbols() {
+            String[] out = new String[symbolCount];
+            for (int i = 0; i < symbolCount; i++) {
+                out[i] = new String(symbolsBuffer, i * FIELD_BUFFER_SIZE, symbolLengths[i],
+                        StandardCharsets.US_ASCII);
+            }
+            return out;
+        }
+
         byte[] mdReqIdBuffer() { return mdReqIdBuffer; }
         int mdReqIdLength() { return mdReqIdLength; }
         byte[] applVerIdBuffer() { return applVerIdBuffer; }
@@ -314,6 +381,12 @@ public final class MdArtioSessionHandler implements SessionHandler {
                     final int copy = Math.min(length, symbolBuffer.length);
                     buffer.getBytes(symbolBuffer, offset, copy);
                     symbolLength = copy;
+                    if (symbolCount < MAX_SYMBOLS) {
+                        buffer.getBytes(offset, symbolsBuffer, symbolCount * FIELD_BUFFER_SIZE, copy);
+                        symbolLengths[symbolCount++] = copy;
+                    } else {
+                        symbolOverflow = true;
+                    }
                 }
                 case TAG_MD_REQ_ID -> {
                     final int copy = Math.min(length, mdReqIdBuffer.length);

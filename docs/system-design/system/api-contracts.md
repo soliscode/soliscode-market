@@ -819,6 +819,14 @@ type=RfqCancelled|targSessId=1|rfqId=9000000001|status=0
 - **Request:** FIX MarketDataRequest (MsgType=V) from participant
 - **Response:** an initial FIX MarketDataSnapshotFullRefresh (MsgType=W), then, per book change, a MsgType=W for a full-refresh subscriber or a MarketDataIncrementalRefresh (MsgType=X) for an incremental one. See "Market Data Delivery Contract"
 - **Status on join:** when the instrument is not in continuous trading, the first snapshot is followed by a FIX SecurityStatus (MsgType=f) carrying its current `SecurityTradingStatus (326)`. See "Market Data Message Layouts"
+- **Several symbols in one request (T-0231).** A `MarketDataRequest` may name several instruments in its `NoRelatedSym (146)` group. The request is one unit:
+  - It is served for **every** symbol it names; each subscription carries the request's `MDReqID`, and each symbol gets its own initial snapshot. A symbol named twice is subscribed once.
+  - It is **all or nothing**. If any check below fails for any symbol, one `MarketDataRequestReject` is sent and none of the request's symbols is subscribed. For an unknown symbol the `Text` names it.
+  - `max-subscriptions-per-session` counts the symbols the request would add to the session; `max-symbols-per-request` counts the symbols named (whatever `NoRelatedSym` says). The venue reads at most 256 symbols from one request and rejects a request naming more.
+  - An unsubscribe (`SubscriptionRequestType=2`) removes every symbol it names.
+  - A replay request (a `35=V` carrying `ApplBegSeqNo`/`ApplEndSeqNo`) addresses one instrument's sequence. One naming more than one symbol is rejected (`281` omitted, `Text="A replay request names one instrument"`).
+
+  Before T-0231 only the last symbol of a multi-symbol request was subscribed, and nothing was rejected.
 - **Error (unknown symbol):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=0 (Unknown Symbol)`, `Text="Unknown symbol"`
 - **Error (subscription or request limit exceeded):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=2` (insufficient bandwidth), Text indicates which limit was exceeded
 - **Error (update type not offered):** FIX MarketDataRequestReject (MsgType=Y), `MDReqRejReason=6`, when the venue's delivery model does not offer the requested `MDUpdateType` (and `update-type-mismatch=REJECT`, the default)
@@ -829,11 +837,12 @@ type=RfqCancelled|targSessId=1|rfqId=9000000001|status=0
   |------|-------|-------------|
   | Symbol not known to the venue | `0` unknown symbol | `Unknown symbol: <symbol>` |
   | Session's subscription limit reached (`max-subscriptions-per-session`) | `2` insufficient bandwidth | `Subscription limit exceeded` |
-  | More symbols than one request may carry (`max-symbols-per-request`) | `2` insufficient bandwidth | `Too many symbols in request` |
+  | More symbols than one request may carry (`max-symbols-per-request`, and never more than 256) | `2` insufficient bandwidth | `Too many symbols in request` |
   | `MDUpdateType=1` while the incremental feed is off | `6` unsupported MDUpdateType | `Feature MARKET_DATA.INCREMENTAL is not enabled at this venue` |
   | `MDUpdateType` the venue's delivery model does not offer | `6` unsupported MDUpdateType | `Unsupported MDUpdateType: …` |
   | Entry type the venue does not publish, or none listed | `8` unsupported MDEntryType | `Unsupported MDEntryType: …` |
   | No market-data dialect bound to the session (a venue configuration fault) | omitted | `Dialect binding not resolved` |
+  | A replay request naming more than one symbol | omitted | `A replay request names one instrument` |
 
   `2` is the nearest FIX 4.4 value for a limit: the standard has no "limit exceeded". The SBE feed's FIX control plane uses the same rule: `0` for an unknown or not-entitled instrument (entitlement failures are reported as unknown symbols), `4` for an unsupported SubscriptionRequestType, and no `281` when the feed has no channel for the instrument.
 - **MDReqID echo requirement:** tag 262 (`MDReqID`) MUST be echoed from the original `MarketDataRequest` in every `MarketDataRequestReject (35=Y)` message. FIX 4.4 requires this for client correlation. No `MarketDataRequestReject` is sent without the original `MDReqID` value present.
