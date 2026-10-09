@@ -259,6 +259,9 @@ public final class InstrumentProcessor implements Runnable {
         }
     }
 
+    /// T-0234: the price of an uncross applied during the transition in progress; 0 for none.
+    private long auctionPriceForStops;
+
     /// Creates an `InstrumentProcessor` for the given instrument.
     ///
     /// @param instrumentIdArg the instrument shard ID
@@ -1399,6 +1402,7 @@ public final class InstrumentProcessor implements Runnable {
             // exit from UNCROSSING.
             emitPhaseChange(autoNext, AuctionSubPhase.NONE, 0L);
             emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
+            triggerStopsAfterAuction();
             return;
         }
 
@@ -1409,6 +1413,7 @@ public final class InstrumentProcessor implements Runnable {
         emitPhaseChange(target, subPhase,
                 subPhase == AuctionSubPhase.COLLECTING ? auctionUncrossDeadlineNanos : 0L);
         emitPriceReference(matchingEngine.lastTradePx(), PRICE_REFERENCE_PHASE_CHANGE);
+        triggerStopsAfterAuction();
     }
 
     /// T-0190: emits a [EventType#PRICE_REFERENCE] event to the event log only (no session
@@ -1520,35 +1525,23 @@ public final class InstrumentProcessor implements Runnable {
                 state == TradingState.CONTINUOUS || state == TradingState.POST_CLOSE);
     }
 
-    /// Applies an uncross's fills: to each order's book entry and state through the order manager
-    /// (T-0229), and to the participants as fill events carrying the order's true open and
-    /// cumulative quantity (`PARTIAL_FILL` while quantity remains open).
+    /// Applies an uncross's fills ([AuctionFills]) and remembers the auction price for the stops it
+    /// may trigger once the transition is complete (T-0234).
     void applyAuctionFills(final AuctionResult result) {
-        long execPx = result.executionPrice();
-        OrderEntryPool pool = matchingEngine.orderEntryPool();
-        for (int i = 0; i < result.fillCount(); i++) {
-            long fillQty = result.fillQuantity(i);
-            routeAuctionFill(result.buyOrderId(i), fillQty, execPx, matchingEngine.bids(), pool);
-            routeAuctionFill(result.sellOrderId(i), fillQty, execPx, matchingEngine.asks(), pool);
-        }
+        AuctionFills.apply(this, result);
+        auctionPriceForStops = result.executionPrice();
     }
 
-    private void routeAuctionFill(final long orderId, final long fillQty, final long fillPx,
-            final OrderBook book, final OrderEntryPool pool) {
-        long leaves = orderManager.applyAuctionFill(orderId, fillQty, book, pool);
-        syntheticEvent.reset();
-        syntheticEvent.eventType(1)
-                      .orderId(orderId)
-                      .execType(leaves > 0 ? ExecType.PARTIAL_FILL.wireValue() : ExecType.FILL.wireValue())
-                      .fillPrice(fillPx)
-                      .fillQuantity(fillQty)
-                      .leavesQuantity(leaves)
-                      .cumulativeQuantity(orderManager.lastAuctionFillCumQty())
-                      .eventSeqNo(0)
-                      .receiptTimestampNs(0)
-                      .executionTimestampNs(System.nanoTime())
-                      .clOrdId("");
-        routeEvent(syntheticEvent);
+    /// T-0234 (F-016 PH-3 / PH-5): after an uncross that ends in continuous trading, stops whose
+    /// trigger the auction price crossed are triggered, as the first orders of the new phase.
+    /// After a closing uncross (which ends `CLOSED`) nothing is triggered.
+    private void triggerStopsAfterAuction() {
+        long price = auctionPriceForStops;
+        auctionPriceForStops = 0L;
+        if (price > 0L && stateStore.getState() == TradingState.CONTINUOUS && !stopList.isEmpty()) {
+            processTriggers(price, price, 0);
+            emitBookChangedIfNeeded();
+        }
     }
 
     private void processTriggers(final long highPx, final long lowPx, final int depth) {

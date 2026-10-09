@@ -9,6 +9,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import com.soliscode.market.admin.AdminCommandRouter;
 import com.soliscode.market.admin.SimpleAdminCommand;
 import com.soliscode.market.api.AdminCommandType;
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.test.TopologyASystemTest;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
@@ -35,6 +38,9 @@ class TradeBustSystemTest extends TopologyASystemTest {
 
     @Autowired
     private AdminCommandRouter adminCommandRouter;
+
+    @Autowired
+    private TradingScheduler tradingScheduler;
 
     /// AC-BC-01: busting a fully-filled trade produces BustCancel (ExecType='H') on both sides.
     ///
@@ -99,6 +105,41 @@ class TradeBustSystemTest extends TopologyASystemTest {
         assertThat(sellBust.getChar(FixTags.ORD_STATUS))
                 .as("sell bust OrdStatus: leavesQty restored → New (0)")
                 .isEqualTo('0');
+    }
+
+    /// T-0234: a trade made by an auction uncross has a fill id like any other trade and can be
+    /// busted. (Auction fills used to carry no fill id and were not in the bustable-fill index.)
+    @Test
+    void bustOfAnAuctionTrade_emitsBustCancelOnBothSides() {
+        ArtioFixTestClient client2 = additionalArtioOrderEntryClient("ARTIOCLIENT2");
+        int aapl = 1;
+        tradingScheduler.transition(aapl, TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING);
+
+        String buyId = uniqueId();
+        String sellId = uniqueId();
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
+                .quantity("10").price("102").build(), buyId);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        client2.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
+                .quantity("10").price("98").build(), sellId);
+        client2.awaitExecReport(sellId, TIMEOUT);
+
+        tradingScheduler.transition(aapl, TradingState.INTRADAY_AUCTION, AuctionSubPhase.UNCROSSING);
+
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        FixView sellFill = client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        String tradeReportId = stringField(buyFill, FixTags.TRADE_REPORT_ID);
+        assertThat(tradeReportId).as("an auction fill carries a TradeReportID").isNotEmpty().isNotEqualTo("0");
+        assertThat(stringField(sellFill, FixTags.TRADE_REPORT_ID)).isEqualTo(tradeReportId);
+
+        bust(Long.parseLong(tradeReportId), 77L);
+
+        FixView buyBust = artioOrderEntryClient.awaitExecReportWithType(buyId, 'H', TIMEOUT);
+        FixView sellBust = client2.awaitExecReportWithType(sellId, 'H', TIMEOUT);
+        assertThat(stringField(buyBust, FixTags.EXEC_REF_ID)).isEqualTo(tradeReportId);
+        assertThat(stringField(sellBust, FixTags.EXEC_REF_ID)).isEqualTo(tradeReportId);
     }
 
     /// AC-BC-02: correcting a fill produces BustCorrect (ExecType='G') on both sides

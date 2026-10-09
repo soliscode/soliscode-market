@@ -1,5 +1,7 @@
 package com.soliscode.market.matching;
 
+import java.util.Arrays;
+
 import com.soliscode.market.api.AuctionResult;
 
 /// Mutable implementation of `AuctionResult` for matching-layer auction uncrossing.
@@ -8,16 +10,18 @@ import com.soliscode.market.api.AuctionResult;
 /// allocation-free.
 final class MutableAuctionResult implements AuctionResult {
 
-    private static final int MAX_FILLS = 512;
+    /// Fill pairs the result holds before it first grows; it grows as needed and never drops a
+    /// pair (T-0234: pairs beyond a fixed 512 used to be discarded silently).
+    private static final int INITIAL_FILLS = 512;
 
     private boolean hasCrossing;
     private long executionPrice;
     private long matchedQuantity;
     private int fillCount;
 
-    private final long[] buyOrderIds  = new long[MAX_FILLS];
-    private final long[] sellOrderIds = new long[MAX_FILLS];
-    private final long[] fillQtys     = new long[MAX_FILLS];
+    private long[] buyOrderIds  = new long[INITIAL_FILLS];
+    private long[] sellOrderIds = new long[INITIAL_FILLS];
+    private long[] fillQtys     = new long[INITIAL_FILLS];
 
     void reset() {
         hasCrossing = false;
@@ -33,12 +37,16 @@ final class MutableAuctionResult implements AuctionResult {
     }
 
     void addFill(final long buyOrderId, final long sellOrderId, final long qty) {
-        if (fillCount < MAX_FILLS) {
-            buyOrderIds[fillCount]  = buyOrderId;
-            sellOrderIds[fillCount] = sellOrderId;
-            fillQtys[fillCount]     = qty;
-            fillCount++;
+        if (fillCount == fillQtys.length) {
+            int grown = fillCount * 2;
+            buyOrderIds = Arrays.copyOf(buyOrderIds, grown);
+            sellOrderIds = Arrays.copyOf(sellOrderIds, grown);
+            fillQtys = Arrays.copyOf(fillQtys, grown);
         }
+        buyOrderIds[fillCount]  = buyOrderId;
+        sellOrderIds[fillCount] = sellOrderId;
+        fillQtys[fillCount]     = qty;
+        fillCount++;
     }
 
     @Override public boolean hasCrossing()              { return hasCrossing; }

@@ -3,6 +3,7 @@ package com.soliscode.market.matching;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
@@ -12,28 +13,53 @@ import com.soliscode.market.api.EntryPolicy;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.NonContPhaseAction;
+import com.soliscode.market.api.OffsetMode;
+import com.soliscode.market.api.PegConfig;
+import com.soliscode.market.api.PegType;
 import com.soliscode.market.api.PostCloseMode;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.UnavailableRefAction;
 
 /// One instrument's matching venue for unit tests: a real `InstrumentProcessor` behind a
 /// `MatchingInstruments` registry, with every event it emits recorded as
 /// `{eventType, orderId, execType, fillPrice, fillQuantity, refusalReason, leavesQuantity,
-/// cumulativeQuantity}`.
+/// cumulativeQuantity, fillId}`.
 final class TestVenue {
 
     static final int INSTRUMENT = 1;
 
     final List<long[]> events = new ArrayList<>();
     final MatchingInstruments instruments = new MatchingInstruments(this::newProcessor);
-    final AdminCommandProcessor admin = new AdminCommandProcessor(instruments, new FillEntryPool(64), 64, null);
+    final AdminCommandProcessor admin;
 
     private final TradingState initialState;
     private final AuctionStrategy strategy;
+    private final @Nullable ClobMatchingEngine engine;
+    private final int capacity;
+    private final boolean pegs;
 
     TestVenue(final TradingState initialStateArg, final AuctionStrategy strategyArg) {
+        this(initialStateArg, strategyArg, null, 64, false);
+    }
+
+    /// A venue with its own engine, order capacity, and optionally peg support (every peg type,
+    /// tick size 1).
+    ///
+    /// @param initialStateArg the instrument's first trading state
+    /// @param strategyArg the auction strategy
+    /// @param engineArg the matching engine, or `null` for the default one
+    /// @param capacityArg how many orders, stops and fills the venue holds
+    /// @param pegsArg whether peg orders are supported
+    TestVenue(final TradingState initialStateArg, final AuctionStrategy strategyArg,
+            final @Nullable ClobMatchingEngine engineArg, final int capacityArg, final boolean pegsArg) {
         this.initialState = initialStateArg;
         this.strategy = strategyArg;
+        this.engine = engineArg;
+        this.capacity = capacityArg;
+        this.pegs = pegsArg;
+        this.admin = new AdminCommandProcessor(instruments, new FillEntryPool(capacityArg), capacityArg, null);
         instruments.setInitializer(processor -> processor.setAdminCommandProcessor(admin));
         instruments.getOrCreate(INSTRUMENT);
     }
@@ -90,13 +116,13 @@ final class TestVenue {
     @SuppressWarnings("unchecked")
     private InstrumentProcessor newProcessor(final int instrumentId) {
         StopList stopList = new StopList(8, 16, new StopEntryPool(16), new ArrayDequePool<>(16, 4), 4);
-        OrderManager orderManager = new OrderManager(64, new OrderStatePool(64), stopList);
+        OrderManager orderManager = new OrderManager(capacity, new OrderStatePool(capacity), stopList);
         ClosingPriceStore closingPriceStore = new ClosingPriceStore(4);
         Recorder recorder = new Recorder(events);
         Transport<MatchingCommand, MatchingEvent>[] sessions = new Transport[2];
         Arrays.fill((Object[]) sessions, recorder);
-        return new InstrumentProcessor(
-                instrumentId, orderManager, EngineFixtures.defaultEngine(), stopList,
+        InstrumentProcessor processor = new InstrumentProcessor(
+                instrumentId, orderManager, engine != null ? engine : EngineFixtures.defaultEngine(), stopList,
                 new BookChangedBufferPool(8, 5),
                 new InstrumentStateStore(instrumentId, initialState),
                 new AuctionManager(strategy, closingPriceStore, instrumentId),
@@ -105,6 +131,14 @@ final class TestVenue {
                 PostCloseMode.NO_ENTRY,
                 (Transport<MatchingCommand, MatchingEvent>) (Transport<?, ?>) recorder,
                 sessions, null, null, new TestSyntheticCommand(), null, null, null, EntryPolicy.STRICT, 64);
+        if (pegs) {
+            processor.initPegSupport(new PegConfig(true,
+                    Set.of(PegType.BID_PEG.wireValue(), PegType.ASK_PEG.wireValue(), PegType.MID_PEG.wireValue(),
+                            PegType.MARKET_PEG.wireValue(), PegType.LAST_PEG.wireValue()),
+                    OffsetMode.NO_OFFSET, UnavailableRefAction.ACCEPT_AND_HOLD, NonContPhaseAction.HOLD_DORMANT, 8),
+                    new DormantPegList(capacity, new DormantEntryPool(capacity)), capacity, 1L);
+        }
+        return processor;
     }
 
     /// Records every event a venue emits.
@@ -120,7 +154,7 @@ final class TestVenue {
             if (message instanceof MatchingEvent event) {
                 events.add(new long[] {event.eventType(), event.orderId(), event.execType(), event.fillPrice(),
                         event.fillQuantity(), event.refusalReason(), event.leavesQuantity(),
-                        event.cumulativeQuantity()});
+                        event.cumulativeQuantity(), event.fillId()});
             }
             return true;
         }

@@ -363,6 +363,31 @@ public final class ClobMatchingEngine implements MatchingEngine {
     /// @param px the last trade price (fixed-point x 10,000)
     public void setLastTradePx(final long px) { this.lastTradePx = px; }
 
+    /// T-0234 — records a trade made outside a sweep: one fill pair of an auction uncross. It
+    /// is a trade like any other: it gets a fill id from the venue's allocator, goes to the
+    /// fill-pair listener (so it can be busted or corrected) and the trade-print listener (so
+    /// market data publishes it), and its price becomes the last trade price.
+    ///
+    /// An auction trade has no aggressor; the print carries the buy side, as the listener's
+    /// two-valued parameter requires one.
+    ///
+    /// @param buyOrderId the buying order
+    /// @param sellOrderId the selling order
+    /// @param price the trade price (fixed-point x 10,000)
+    /// @param qty the trade quantity
+    /// @return the trade's fill id
+    long recordAuctionTrade(final long buyOrderId, final long sellOrderId, final long price, final long qty) {
+        long fillId = fillIds.next();
+        lastTradePx = price;
+        if (fillPairListener != null) {
+            fillPairListener.onFillPair(fillId, buyOrderId, sellOrderId, price, qty);
+        }
+        if (tradePrintListener != null) {
+            tradePrintListener.onTradePrint(fillId, price, qty, true);
+        }
+        return fillId;
+    }
+
     /// T-0209: sets the allocator this engine takes fill ids from — the one shared by every
     /// instrument of its registry. Defaults to a private allocator numbering 1, 2, 3, …
     ///

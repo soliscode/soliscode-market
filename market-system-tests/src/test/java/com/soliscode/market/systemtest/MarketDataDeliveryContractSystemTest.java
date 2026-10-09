@@ -125,6 +125,50 @@ class MarketDataDeliveryContractSystemTest extends IncrementalTopologyASystemTes
         assertThat(types(fullRefresh)).doesNotContain("X");
     }
 
+    /// T-0234: a trade made by an auction uncross is published like any other trade. (An uncross
+    /// used to change the book without any trade reaching market data.)
+    @Test
+    void auctionTrade_reachesSubscribersThatAskedForTrades() {
+        fullRefresh.requestTrades(true);
+        fullRefresh.subscribe("AAPL");
+        fullRefresh.awaitSnapshot("AAPL", TIMEOUT);
+        incremental.requestTrades(true);
+        incremental.subscribeIncremental("AAPL");
+        incremental.awaitSnapshot("AAPL", TIMEOUT);
+
+        scheduler.transition(AAPL_ID, TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING);
+        String buy = id();
+        artioOrderEntryClient.send(limitOrder(buy, "AAPL", '1', "25", "103"));
+        artioOrderEntryClient.awaitExecReport(buy, TIMEOUT);
+        String sell = id();
+        artioOrderEntryClient.send(limitOrder(sell, "AAPL", '2', "25", "99"));
+        artioOrderEntryClient.awaitExecReport(sell, TIMEOUT);
+        assertThat(incremental.awaitVenueProcessed(TIMEOUT)).isTrue();
+        assertThat(incremental.capturedMessages()).as("no trade while the call collects orders")
+                .noneMatch(m -> m.isSetField(MD_ENTRY_ID));
+
+        scheduler.transition(AAPL_ID, TradingState.INTRADAY_AUCTION, AuctionSubPhase.UNCROSSING);
+        artioOrderEntryClient.awaitExecReportWithType(buy, 'F', TIMEOUT);
+
+        FixView print = null;
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (print == null && System.nanoTime() < deadline) {
+            FixView next = incremental.awaitIncremental("AAPL", TIMEOUT);
+            if (next.isSetField(MD_ENTRY_ID)) {
+                print = next;
+            }
+        }
+        assertThat(print).as("trade print of the auction trade for the incremental subscriber").isNotNull();
+        FixView withTrade = null;
+        while (withTrade == null && System.nanoTime() < deadline) {
+            FixView next = fullRefresh.awaitSnapshot("AAPL", TIMEOUT);
+            if (hasTradeEntry(next)) {
+                withTrade = next;
+            }
+        }
+        assertThat(withTrade).as("snapshot carrying the auction trade").isNotNull();
+    }
+
     @Test
     void halt_bothSubscribersGetTheStatus_andTheFrozenBook() {
         fullRefresh.subscribe("AAPL");
