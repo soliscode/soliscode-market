@@ -77,6 +77,9 @@ public final class OrderManager {
             new Long2ObjectHashMap<>(64, 0.6f);
     private final LongArrayList aonFifo = new LongArrayList();
 
+    /// T-0229: see [#lastAuctionFillCumQty].
+    private long lastAuctionFillCumQty;
+
     /// Creates an order manager.
     ///
     /// @param maxOrders maximum number of concurrent live orders
@@ -820,6 +823,70 @@ public final class OrderManager {
              .eventSeqNo(0).receiptTimestampNs(0).executionTimestampNs(0).clOrdId("")
              .refusal(0, reason.wireValue());
         results.add(event);
+    }
+
+    /// T-0229 — applies one auction fill to an order: its book entry and its `OrderState`.
+    ///
+    /// An auction fill is a trade like any other. The entry's quantity is reduced where it
+    /// stands, so an order filled in part keeps its place in the queue; an entry filled in full
+    /// leaves the book and returns to the pool, or, for an iceberg with hidden quantity left,
+    /// is refilled with the next clip at the back of its level, as in continuous matching. The
+    /// state's cumulative quantity grows by the fill and its leaves quantity becomes what the
+    /// order has in the book; an order with nothing left there is released, so it no longer
+    /// counts as live and a later cancel finds no order.
+    ///
+    /// (Before T-0229 an auction changed only the book. A fully filled order stayed open in
+    /// this manager and could still be cancelled, and every auction fill was reported as a
+    /// complete fill.)
+    ///
+    /// @param orderId the filled order
+    /// @param fillQty the quantity filled
+    /// @param book the side of the book the order rests on
+    /// @param entryPool the pool a fully filled entry returns to
+    /// @return the order's open quantity after the fill; [#lastAuctionFillCumQty] gives its
+    ///         cumulative quantity
+    long applyAuctionFill(final long orderId, final long fillQty, final OrderBook book,
+            final OrderEntryPool entryPool) {
+        OrderState state = orderStates.get(orderId);
+        OrderEntry entry = book.findById(orderId);
+        long resting = 0L;
+        if (entry != null) {
+            resting = Math.max(0L, entry.quantity() - fillQty);
+            if (resting > 0) {
+                entry.quantity(resting);
+            } else {
+                book.removeById(orderId);
+                if (state != null && state.isIceberg() && state.hiddenQty() > 0) {
+                    resting = Math.min(state.displayQty(), state.hiddenQty());
+                    state.hiddenQty(state.hiddenQty() - resting);
+                    entry.quantity(resting);
+                    entry.entryNanos(System.nanoTime());
+                    book.insert(entry);
+                } else if (state != null) {
+                    entryPool.release(entry);
+                }
+            }
+        }
+        if (state == null) {
+            // An entry this manager does not track (none in production; it did not come from
+            // the pool, so it is not returned to it): report it by itself.
+            lastAuctionFillCumQty = fillQty;
+            return resting;
+        }
+        // As in continuous matching, the leaves quantity is what the order has in the book.
+        state.cumQty(state.cumQty() + fillQty).leavesQty(resting);
+        lastAuctionFillCumQty = state.cumQty();
+        if (resting == 0) {
+            releasePassiveState(state, orderId, OrderState.FILLED);
+        }
+        return resting;
+    }
+
+    /// The cumulative quantity of the order the last [#applyAuctionFill] call filled.
+    ///
+    /// @return the cumulative quantity
+    long lastAuctionFillCumQty() {
+        return lastAuctionFillCumQty;
     }
 
     private void releasePassiveState(final OrderState passiveState, final long orderId, final int terminalStatus) {

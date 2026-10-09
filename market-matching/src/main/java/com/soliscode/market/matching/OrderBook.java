@@ -145,6 +145,22 @@ public final class OrderBook {
         return false;
     }
 
+    /// Finds an order by orderId via linear scan across all price levels, leaving it where it is.
+    /// For low-frequency paths (auction uncrossing) where the price is not known.
+    ///
+    /// @param orderId the order ID to find
+    /// @return the `OrderEntry`, or `null` if not found
+    public @Nullable OrderEntry findById(final long orderId) {
+        for (int i = 0; i < levels.size(); i++) {
+            for (OrderEntry e : levels.valueAt(i)) {
+                if (e.orderId() == orderId) {
+                    return e;
+                }
+            }
+        }
+        return null;
+    }
+
     /// Removes a specific order by orderId via linear scan across all price levels.
     /// Acceptable for low-frequency paths (auction uncrossing) where the price is not known.
     /// Returns the deque to the pool if the level empties.

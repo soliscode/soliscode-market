@@ -1,5 +1,6 @@
 package com.soliscode.market.systemtest;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
@@ -12,6 +13,7 @@ import com.soliscode.market.test.IncrementalTopologyASystemTest;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.fix.builder.ArtioOrderCancelRequestBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -101,6 +103,54 @@ class MarketPhasesAuctionsSystemTest extends IncrementalTopologyASystemTest {
         assertThat(buyFill.getString(FixTags.LAST_PX))
                 .as("both sides trade at the one auction price")
                 .isEqualTo(sellFill.getString(FixTags.LAST_PX));
+    }
+
+    /// T-0229: an auction fill is reported with the order's true quantities. A buy for 100 that
+    /// trades 40 in the uncross is partly filled with 60 open, and those 60 can then be
+    /// cancelled; the sell that traded in full is done, and a cancel of it is rejected. (Every
+    /// auction fill used to be reported as a complete fill, and the matching engine kept a
+    /// filled order open.)
+    @Test
+    void auctionFill_reportsOpenAndCumulativeQuantity_andTheRemainderCanBeCancelled() {
+        scheduler.triggerOpeningAuctionCollecting(AAPL);
+        pause(100);
+
+        String buyId = uniqueId();
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(buyId).symbol("AAPL").side('1').orderType('2')
+                .quantity("100").price("105").build(), buyId);
+        artioOrderEntryClient.awaitExecReport(buyId, TIMEOUT);
+        String sellId = uniqueId();
+        artioOrderEntryClient.send(ArtioNewOrderSingleBuilder.create()
+                .clOrdId(sellId).symbol("AAPL").side('2').orderType('2')
+                .quantity("40").price("100").build(), sellId);
+        artioOrderEntryClient.awaitExecReport(sellId, TIMEOUT);
+
+        scheduler.triggerOpeningAuctionUncrossing(AAPL);
+
+        FixView buyFill = artioOrderEntryClient.awaitExecReportWithType(buyId, 'F', TIMEOUT);
+        assertThat(buyFill.getChar(FixTags.ORD_STATUS)).as("buy: partially filled").isEqualTo('1');
+        assertThat(new BigDecimal(buyFill.getString(FixTags.LAST_QTY))).isEqualByComparingTo("40");
+        assertThat(new BigDecimal(buyFill.getString(FixTags.LEAVES_QTY))).isEqualByComparingTo("60");
+        assertThat(new BigDecimal(buyFill.getString(FixTags.CUM_QTY))).isEqualByComparingTo("40");
+        FixView sellFill = artioOrderEntryClient.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        assertThat(sellFill.getChar(FixTags.ORD_STATUS)).as("sell: filled").isEqualTo('2');
+        assertThat(new BigDecimal(sellFill.getString(FixTags.LEAVES_QTY))).isEqualByComparingTo("0");
+        assertThat(new BigDecimal(sellFill.getString(FixTags.CUM_QTY))).isEqualByComparingTo("40");
+
+        String cancelBuy = uniqueId();
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
+                .clOrdId(cancelBuy).origClOrdId(buyId).symbol("AAPL").side('1').build(), cancelBuy);
+        FixView cancelled = artioOrderEntryClient.awaitExecReport(cancelBuy, TIMEOUT);
+        assertThat(cancelled.getChar(FixTags.ORD_STATUS)).as("the remainder is cancelled").isEqualTo('4');
+        assertThat(new BigDecimal(cancelled.getString(FixTags.LEAVES_QTY))).isEqualByComparingTo("0");
+        assertThat(new BigDecimal(cancelled.getString(FixTags.CUM_QTY))).isEqualByComparingTo("40");
+
+        String cancelSell = uniqueId();
+        artioOrderEntryClient.send(ArtioOrderCancelRequestBuilder.create()
+                .clOrdId(cancelSell).origClOrdId(sellId).symbol("AAPL").side('2').build(), cancelSell);
+        assertThat(artioOrderEntryClient.awaitOrderCancelReject(cancelSell, TIMEOUT))
+                .as("a cancel of the filled order is rejected").isNotNull();
     }
 
     /// AC-IMD-18: after auction uncrossing, the market-data layer must emit a

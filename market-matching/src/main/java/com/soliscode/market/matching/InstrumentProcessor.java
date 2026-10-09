@@ -1520,43 +1520,35 @@ public final class InstrumentProcessor implements Runnable {
                 state == TradingState.CONTINUOUS || state == TradingState.POST_CLOSE);
     }
 
+    /// Applies an uncross's fills: to each order's book entry and state through the order manager
+    /// (T-0229), and to the participants as fill events carrying the order's true open and
+    /// cumulative quantity (`PARTIAL_FILL` while quantity remains open).
     void applyAuctionFills(final AuctionResult result) {
         long execPx = result.executionPrice();
+        OrderEntryPool pool = matchingEngine.orderEntryPool();
         for (int i = 0; i < result.fillCount(); i++) {
             long fillQty = result.fillQuantity(i);
-            routeEvent(buildFillEvent(result.buyOrderId(i),  fillQty, execPx));
-            routeEvent(buildFillEvent(result.sellOrderId(i), fillQty, execPx));
-            adjustBookAfterFill(matchingEngine.bids(), result.buyOrderId(i),  fillQty);
-            adjustBookAfterFill(matchingEngine.asks(), result.sellOrderId(i), fillQty);
+            routeAuctionFill(result.buyOrderId(i), fillQty, execPx, matchingEngine.bids(), pool);
+            routeAuctionFill(result.sellOrderId(i), fillQty, execPx, matchingEngine.asks(), pool);
         }
     }
 
-    private void adjustBookAfterFill(final OrderBook book, final long orderId, final long fillQty) {
-        OrderEntry entry = book.removeById(orderId);
-        if (entry == null) {
-            return;
-        }
-        long remaining = entry.quantity() - fillQty;
-        if (remaining > 0) {
-            entry.quantity(remaining);
-            book.insert(entry);
-        }
-    }
-
-    private MatchingEvent buildFillEvent(final long orderId, final long fillQty, final long fillPx) {
+    private void routeAuctionFill(final long orderId, final long fillQty, final long fillPx,
+            final OrderBook book, final OrderEntryPool pool) {
+        long leaves = orderManager.applyAuctionFill(orderId, fillQty, book, pool);
         syntheticEvent.reset();
         syntheticEvent.eventType(1)
                       .orderId(orderId)
-                      .execType(ExecType.FILL.wireValue())
+                      .execType(leaves > 0 ? ExecType.PARTIAL_FILL.wireValue() : ExecType.FILL.wireValue())
                       .fillPrice(fillPx)
                       .fillQuantity(fillQty)
-                      .leavesQuantity(0)
-                      .cumulativeQuantity(fillQty)
+                      .leavesQuantity(leaves)
+                      .cumulativeQuantity(orderManager.lastAuctionFillCumQty())
                       .eventSeqNo(0)
                       .receiptTimestampNs(0)
                       .executionTimestampNs(System.nanoTime())
                       .clOrdId("");
-        return syntheticEvent;
+        routeEvent(syntheticEvent);
     }
 
     private void processTriggers(final long highPx, final long lowPx, final int depth) {

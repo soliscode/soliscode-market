@@ -1,12 +1,8 @@
 package com.soliscode.market.matching;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-import java.util.function.Consumer;
 
-import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,15 +15,11 @@ import com.soliscode.market.api.AuctionStrategy;
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.CommandLogReplayer;
 import com.soliscode.market.api.CommandType;
-import com.soliscode.market.api.EntryPolicy;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingCommand;
-import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.OrderType;
-import com.soliscode.market.api.PostCloseMode;
 import com.soliscode.market.api.RefusalReason;
 import com.soliscode.market.api.TradingState;
-import com.soliscode.market.api.Transport;
 import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("unit")
 class CrossedBookGuardTest {
 
-    private static final int INSTRUMENT = 1;
+    private static final int INSTRUMENT = TestVenue.INSTRUMENT;
     private static final long BID = 105_0000L;
     private static final long ASK = 100_0000L;
 
@@ -62,7 +54,7 @@ class CrossedBookGuardTest {
 
     @Test
     void ordersThatCross_restDuringAnAuctionCall_andAreAcknowledged() {
-        Venue venue = new Venue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
+        TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         venue.apply(transition(TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING));
 
         venue.apply(order(1, 0, BID, 10));
@@ -77,7 +69,7 @@ class CrossedBookGuardTest {
     @ParameterizedTest
     @EnumSource(Route.class)
     void enteringContinuous_uncrossesTheBookFirst(final Route route) {
-        Venue venue = crossedVenue(route);
+        TestVenue venue = crossedVenue(route);
 
         venue.apply(transition(TradingState.CONTINUOUS, AuctionSubPhase.NONE));
 
@@ -96,7 +88,7 @@ class CrossedBookGuardTest {
     /// API sends) takes the same route.
     @Test
     void anAdminResume_uncrossesTheBookFirst() {
-        Venue venue = crossedVenue(Route.HALTED);
+        TestVenue venue = crossedVenue(Route.HALTED);
 
         venue.admin.onCommand(0L, new ResumeCommand());
 
@@ -108,7 +100,7 @@ class CrossedBookGuardTest {
 
     @Test
     void enteringPostClose_fromAClosingCall_uncrossesTheBookFirst() {
-        Venue venue = new Venue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
+        TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         venue.apply(transition(TradingState.CLOSING_AUCTION, AuctionSubPhase.COLLECTING));
         venue.apply(order(1, 0, BID, 10));
         venue.apply(order(2, 1, ASK, 10));
@@ -122,7 +114,7 @@ class CrossedBookGuardTest {
 
     @Test
     void anAuctionUncross_leavesNoCross_forContinuousTrading() {
-        Venue venue = crossedVenue(Route.INTRADAY_AUCTION);
+        TestVenue venue = crossedVenue(Route.INTRADAY_AUCTION);
 
         venue.apply(transition(TradingState.INTRADAY_AUCTION, AuctionSubPhase.UNCROSSING));
 
@@ -134,7 +126,7 @@ class CrossedBookGuardTest {
     @ParameterizedTest
     @EnumSource(Route.class)
     void enteringContinuous_isRefused_whenTheBookCannotBeUncrossed(final Route route) {
-        Venue venue = crossedVenue(route, NO_UNCROSS);
+        TestVenue venue = crossedVenue(route, NO_UNCROSS);
         TradingState before = venue.state();
 
         venue.apply(transition(TradingState.CONTINUOUS, AuctionSubPhase.NONE));
@@ -146,7 +138,7 @@ class CrossedBookGuardTest {
 
     @Test
     void anAuctionThatCannotUncross_endsHalted_notInContinuous() {
-        Venue venue = crossedVenue(Route.INTRADAY_AUCTION, NO_UNCROSS);
+        TestVenue venue = crossedVenue(Route.INTRADAY_AUCTION, NO_UNCROSS);
 
         venue.apply(transition(TradingState.INTRADAY_AUCTION, AuctionSubPhase.UNCROSSING));
 
@@ -159,7 +151,7 @@ class CrossedBookGuardTest {
     /// halted, and resuming it uncrosses the book.
     @Test
     void aCommandThatFindsTheBookCrossed_isCancelled_andTheInstrumentHalts_thenResumes() {
-        Venue venue = new Venue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
+        TestVenue venue = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         venue.engine().bids().insert(new OrderEntry().orderId(98L).price(BID).quantity(10L).entryNanos(1));
         venue.engine().asks().insert(new OrderEntry().orderId(99L).price(ASK).quantity(10L).entryNanos(2));
 
@@ -191,14 +183,14 @@ class CrossedBookGuardTest {
                 transition(TradingState.CONTINUOUS, AuctionSubPhase.NONE),
                 order(3, 0, 90_0000L, 5),
                 order(4, 1, 110_0000L, 5));
-        Venue live = new Venue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
+        TestVenue live = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         for (MatchingCommand command : log) {
             live.apply(command);
         }
         assertThat(live.state()).isEqualTo(TradingState.CONTINUOUS);
         assertThat(live.fills(1)).isEqualTo(10);
 
-        Venue recovered = new Venue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
+        TestVenue recovered = new TestVenue(TradingState.CONTINUOUS, MaxVolumeAuctionStrategy.INSTANCE);
         EventLogWriter eventLog = new EventLogWriter(dir.resolve("events").toString());
         try {
             MatchingRecoveryCoordinator coordinator = new MatchingRecoveryCoordinator(
@@ -225,21 +217,21 @@ class CrossedBookGuardTest {
     // helpers
     // ------------------------------------------------------------------
 
-    private static Venue crossedVenue(final Route route) {
+    private static TestVenue crossedVenue(final Route route) {
         return crossedVenue(route, MaxVolumeAuctionStrategy.INSTANCE);
     }
 
     /// A venue whose book holds a bid at 105 and an ask at 100, in `route`'s state.
-    private static Venue crossedVenue(final Route route, final AuctionStrategy strategy) {
-        Venue venue;
+    private static TestVenue crossedVenue(final Route route, final AuctionStrategy strategy) {
+        TestVenue venue;
         switch (route) {
-            case PRE_OPEN -> venue = new Venue(TradingState.PRE_OPEN, strategy);
+            case PRE_OPEN -> venue = new TestVenue(TradingState.PRE_OPEN, strategy);
             case OPENING_AUCTION -> {
-                venue = new Venue(TradingState.PRE_OPEN, strategy);
+                venue = new TestVenue(TradingState.PRE_OPEN, strategy);
                 venue.apply(transition(TradingState.OPENING_AUCTION, AuctionSubPhase.COLLECTING));
             }
             default -> {
-                venue = new Venue(TradingState.CONTINUOUS, strategy);
+                venue = new TestVenue(TradingState.CONTINUOUS, strategy);
                 venue.apply(transition(TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING));
             }
         }
@@ -288,119 +280,6 @@ class CrossedBookGuardTest {
                 }
             }
             return replayed;
-        }
-
-        @Override
-        public void close() {
-        }
-    }
-
-    /// One instrument's matching venue; every event it emits is recorded.
-    private static final class Venue {
-        private final List<long[]> events = new ArrayList<>();
-        private final TradingState initialState;
-        private final AuctionStrategy strategy;
-        private final MatchingInstruments instruments = new MatchingInstruments(this::newProcessor);
-        private final AdminCommandProcessor admin =
-                new AdminCommandProcessor(instruments, new FillEntryPool(64), 64, null);
-
-        Venue(final TradingState initialStateArg, final AuctionStrategy strategyArg) {
-            this.initialState = initialStateArg;
-            this.strategy = strategyArg;
-            instruments.setInitializer(processor -> processor.setAdminCommandProcessor(admin));
-            instruments.getOrCreate(INSTRUMENT);
-        }
-
-        void apply(final MatchingCommand command) {
-            instruments.dispatch(instruments.lastSequence() + 1, command);
-        }
-
-        InstrumentRouter router() {
-            return new InstrumentRouter(instruments, admin);
-        }
-
-        InstrumentProcessor processor() {
-            return instruments.all()[0];
-        }
-
-        ClobMatchingEngine engine() {
-            return processor().matchingEngine;
-        }
-
-        TradingState state() {
-            return processor().stateStore().getState();
-        }
-
-        List<Integer> execTypes(final long orderId) {
-            return events.stream().filter(e -> e[0] == 1 && e[1] == orderId).map(e -> (int) e[2]).toList();
-        }
-
-        List<Integer> reasons(final long orderId) {
-            return events.stream().filter(e -> e[0] == 1 && e[1] == orderId).map(e -> (int) e[5]).toList();
-        }
-
-        long fills(final long orderId) {
-            return events.stream().filter(e -> e[0] == 1 && e[1] == orderId
-                    && (e[2] == ExecType.FILL.wireValue() || e[2] == ExecType.PARTIAL_FILL.wireValue()))
-                    .mapToLong(e -> e[4]).sum();
-        }
-
-        List<String> eventStrings() {
-            return events.stream().map(Arrays::toString).toList();
-        }
-
-        byte[] canonical() {
-            SnapshotBuffer out = SnapshotBuffer.forWriting().reset(true);
-            VenueSnapshots.write(out, instruments.lastSequence(), instruments, admin);
-            return out.toByteArray();
-        }
-
-        @SuppressWarnings("unchecked")
-        private InstrumentProcessor newProcessor(final int instrumentId) {
-            StopList stopList = new StopList(8, 16, new StopEntryPool(16), new ArrayDequePool<>(16, 4), 4);
-            OrderManager orderManager = new OrderManager(64, new OrderStatePool(64), stopList);
-            ClosingPriceStore closingPriceStore = new ClosingPriceStore(4);
-            Recorder recorder = new Recorder(events);
-            Transport<MatchingCommand, MatchingEvent>[] sessions = new Transport[2];
-            Arrays.fill((Object[]) sessions, recorder);
-            return new InstrumentProcessor(
-                    instrumentId, orderManager, EngineFixtures.defaultEngine(), stopList,
-                    new BookChangedBufferPool(8, 5),
-                    new InstrumentStateStore(instrumentId, initialState),
-                    new AuctionManager(strategy, closingPriceStore, instrumentId),
-                    null,
-                    new PostCloseManager(PostCloseMode.NO_ENTRY, closingPriceStore), closingPriceStore,
-                    PostCloseMode.NO_ENTRY,
-                    (Transport<MatchingCommand, MatchingEvent>) (Transport<?, ?>) recorder,
-                    sessions, null, null, new TestSyntheticCommand(), null, null, null, EntryPolicy.STRICT, 64);
-        }
-    }
-
-    /// Records every event a venue emits: type, order, exec type, price, quantity, refusal reason.
-    private static final class Recorder implements Transport<Object, Object> {
-        private final List<long[]> events;
-
-        Recorder(final List<long[]> eventsArg) {
-            this.events = eventsArg;
-        }
-
-        @Override
-        public boolean send(final Object message) {
-            if (message instanceof MatchingEvent event) {
-                events.add(new long[] {event.eventType(), event.orderId(), event.execType(), event.fillPrice(),
-                        event.fillQuantity(), event.refusalReason(), event.leavesQuantity()});
-            }
-            return true;
-        }
-
-        @Override
-        public @Nullable Object poll() {
-            return null;
-        }
-
-        @Override
-        public int drain(final Consumer<Object> handler, final int limit) {
-            return 0;
         }
 
         @Override
