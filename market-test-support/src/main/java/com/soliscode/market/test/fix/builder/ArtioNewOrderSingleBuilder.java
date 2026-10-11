@@ -52,6 +52,8 @@ public final class ArtioNewOrderSingleBuilder {
     private char handlInst = '\0';
     private int maxFloor = -1;
     private int pegPriceType = -1;
+    private @Nullable String expireDate;
+    private @Nullable String expireTime;
 
     private ArtioNewOrderSingleBuilder() { }
 
@@ -159,6 +161,24 @@ public final class ArtioNewOrderSingleBuilder {
         return this;
     }
 
+    /// Sets the `ExpireDate` (tag 432) of a good-till-date order (T-0230).
+    ///
+    /// @param value the date, `YYYYMMDD`
+    /// @return this builder for chaining
+    public ArtioNewOrderSingleBuilder expireDate(final String value) {
+        this.expireDate = value;
+        return this;
+    }
+
+    /// Sets the `ExpireTime` (tag 126) of a good-till-date order (T-0230).
+    ///
+    /// @param value the UTC timestamp, `YYYYMMDD-HH:MM:SS`
+    /// @return this builder for chaining
+    public ArtioNewOrderSingleBuilder expireTime(final String value) {
+        this.expireTime = value;
+        return this;
+    }
+
     /// Sets the `ExecInst` (tag 18) — space-delimited list of single-character flags.
     ///
     /// @param value the FIX `ExecInst` wire string
@@ -263,6 +283,12 @@ public final class ArtioNewOrderSingleBuilder {
         }
         if (pegPriceType >= 0) {
             nos.pegPriceType(pegPriceType);
+        }
+        if (expireDate != null) {
+            nos.expireDate(expireDate.getBytes(StandardCharsets.US_ASCII));
+        }
+        if (expireTime != null) {
+            nos.expireTime(expireTime.getBytes(StandardCharsets.US_ASCII));
         }
 
         final LocalDateTime tt = transactTime != null

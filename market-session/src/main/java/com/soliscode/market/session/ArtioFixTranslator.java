@@ -1,5 +1,7 @@
 package com.soliscode.market.session;
 
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.EnumSet;
 import java.util.HashMap;
 
@@ -143,6 +145,9 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// T-0218: the venue clock; see [#setVenueClock].
     private volatile VenueClock venueClock = VenueClock.SYSTEM;
 
+    /// T-0230: the venue's time zone, in which an `ExpireDate` ends; see [#setVenueZone].
+    private volatile ZoneId venueZone = ZoneOffset.UTC;
+
     /// Creates a translator wired to the given session-layer services.
     /// Full constructor mirroring the QFJ {@code FIXTranslator}'s; see that class for
     /// per-arg documentation.
@@ -247,6 +252,14 @@ public final class ArtioFixTranslator implements VenueClockAware {
     @Override
     public void setVenueClock(final VenueClock venueClockArg) {
         this.venueClock = venueClockArg;
+    }
+
+    /// T-0230: sets the venue's time zone (UTC until set). A good-till-date order with only an
+    /// `ExpireDate` expires at the end of that day in this zone.
+    ///
+    /// @param venueZoneArg the venue's time zone
+    public void setVenueZone(final ZoneId venueZoneArg) {
+        this.venueZone = venueZoneArg;
     }
 
     private static MarketFeatureSet permissiveFeatureSet() {
@@ -409,9 +422,13 @@ public final class ArtioFixTranslator implements VenueClockAware {
 
             long gtdExpireAt = 0L;
             String expireDate = null;
-            if (fixTif == FIX_TIF_GTD && a.hasExpireDate()) {
-                gtdExpireAt = venueClock.millis() + 86_400_000L;
-                expireDate = a.expireDate().toString();
+            if (fixTif == FIX_TIF_GTD) {
+                // T-0230: the expiry is what the order says (it used to be a day from now whatever
+                // the date). An order that says nothing readable gets a past expiry and is
+                // rejected by the pre-trade check (F-004 Rule T-4).
+                gtdExpireAt = GtdExpiryTime.epochMillis(
+                        a.hasExpireDate() ? a.expireDate() : "", a.hasExpireTime() ? a.expireTime() : "", venueZone);
+                expireDate = a.hasExpireDate() ? a.expireDate().toString() : null;
             }
 
             byte pegType = PegType.NONE.wireValue();
@@ -771,11 +788,18 @@ public final class ArtioFixTranslator implements VenueClockAware {
             }
 
             String expireDate = a.hasExpireDate() ? a.expireDate().toString() : origCtx.expireDate();
+            // T-0230: a replacement that names a new expiry takes it; otherwise the order keeps
+            // the one it has. A replacement that is no longer good-till-date has none.
+            long replacementExpireAt = fixTif != FIX_TIF_GTD ? 0L
+                    : a.hasExpireDate() || a.hasExpireTime()
+                            ? GtdExpiryTime.epochMillis(a.hasExpireDate() ? a.expireDate() : "",
+                                    a.hasExpireTime() ? a.expireTime() : "", venueZone)
+                            : origCtx.gtdExpireAt();
             OrderContext replacementCtx = new OrderContext(
                     orderId, clOrdId, instrumentId, sessionId,
                     domainSide, replacementOrderType,
                     fixTif, price, qty, displayQty, minQty,
-                    accountId, firmId, origCtx.gtdExpireAt(),
+                    accountId, firmId, replacementExpireAt,
                     System.nanoTime(), expireDate, stopPrice,
                     pegType, pegOffset, pegLimitPrice,
                     replacementExecInst);

@@ -178,4 +178,20 @@ public interface OeNewOrderView {
     ///
     /// @return `ExpireDate (432)` as `YYYYMMDD` (empty if absent)
     CharSequence expireDate();
+
+    /// Returns whether an `ExpireTime (126)` was present (T-0230). A dialect that does not carry
+    /// the field reports `false`.
+    ///
+    /// @return whether an `ExpireTime (126)` was present
+    default boolean hasExpireTime() {
+        return false;
+    }
+
+    /// Returns `ExpireTime (126)` as a FIX UTC timestamp, `YYYYMMDD-HH:MM:SS[.sss]` (empty if
+    /// absent).
+    ///
+    /// @return `ExpireTime (126)`, or empty
+    default CharSequence expireTime() {
+        return "";
+    }
 }

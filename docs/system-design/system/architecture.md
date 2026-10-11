@@ -905,6 +905,8 @@ sequenceDiagram
 ```
 
 Notes:
+- **What the participant is told (T-0230).** The matching layer confirms the monitor's cancel with an ordinary `Cancelled` event. The session layer knows which cancels the monitor sent and reports that confirmation as `ExecType=C (Expired)`, `OrdStatus=C`.
+- **Clock.** The monitor expires an order when the venue clock (`VenueClock`, T-0218) reaches its expiry, and re-reads the clock at least every 250 ms so that a moved clock takes effect.
 - The GTD monitor uses the same MPSC inbound queue as FIX client session threads; no special priority or dedicated channel.
 - If the client has disconnected by the time the expiry fires, the `ExecutionReport` is routed to the audit queue only (same behaviour as cancel-on-disconnect).
 - On session layer restart (Topology B/C crash recovery): the `GtdExpiryMonitor` rebuilds its priority queue from `OrderContextStore` during event-log catch-up; orders whose `expireAt` has already passed are expired immediately on recovery.

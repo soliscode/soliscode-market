@@ -247,7 +247,7 @@ This check applies to `NewOrderSingle` and `OrderCancelReplaceRequest`. `OrderCa
 
 ### Rule T-4 — GTD Expiry Validation
 
-For `TimeInForce=GTD`, `ExpireDate` (tag 432) must be present and, if `ExpireTime` (tag 126) is also present, the combined `ExpireDate + ExpireTime` must be in the future at submission. If either condition fails, reject with `OrdRejReason=4`, `Text="GTD expiry is in the past"`.
+For `TimeInForce=GTD`, `ExpireDate` (tag 432) or `ExpireTime` (tag 126) must be present (FIX 4.4: `ExpireTime` is required when `ExpireDate` is not given), and the expiry they give (Rule TIF-2: `ExpireTime` if present, otherwise the end of `ExpireDate` in the venue's time zone) must be in the future at submission. If either condition fails, reject with `OrdRejReason=4`, `Text="GTD expiry is in the past"`.
 
 Optional `market.pre-trade.max-gtd-days` configuration: if set to a positive integer, `NewOrderSingle` with `TimeInForce=GTD` and `ExpireDate` more than `max-gtd-days` calendar days in the future is rejected with `OrdRejReason=5 (Order Not Supported)`, `Text='ExpireDate exceeds max-gtd-days limit'`. If absent (default), no maximum is enforced. **Topology A caveat:** In Topology A (no persistence), a GTD order with a far-future ExpireDate will be lost on process restart; the `GtdExpiryMonitor` is in-memory only.
 
@@ -710,7 +710,15 @@ GTC orders are cancelled at market close identically to Day orders.
 
 GTD orders that are still resting at their `ExpireDate`/`ExpireTime` are cancelled by the `GtdExpiryMonitor` in the session layer. The monitor wakes at the next expiry time and sends an individual `Cancel` command for each expired order.
 
-If a GTD order's expiry time is later than market close, it is cancelled at market close (by `TradingScheduler`) before the monitor would fire.
+If a GTD order's expiry time is later than market close, it is cancelled at market close (by `TradingScheduler`) before the monitor would fire. **Not implemented** (as of T-0230): a GTD order rests until its own expiry or until the end-of-day sweep of Feature 029.
+
+**As implemented (T-0230):**
+
+- **Expiry time.** From `ExpireTime (126)` when present (a UTC timestamp, that instant); otherwise from `ExpireDate (432)` (the end of that day in the venue's time zone). FIX 4.4 requires one of the two for `TimeInForce=GTD`; an order with neither, or with one that cannot be read, is rejected as Rule T-4 rejects a past expiry.
+- **Registration.** The order is registered with the monitor when the matching engine acknowledges it (`New`), registered afresh on a confirmed cancel/replace (which may change the expiry, or the time in force), and dropped when it is filled in full, cancelled, rejected or expired.
+- **Expiry.** When the venue clock (`VenueClock`) reaches the expiry the monitor sends one `Cancel` for the order. Its confirmation is reported to the participant as `ExecType=C (Expired)`, `OrdStatus=C`, `LeavesQty=0`, with the order's `CumQty`. If the participant's own cancel or cancel/replace is pending at that moment, that request is answered as what it is, and the expiry cancel then finds no order.
+- **A refused expiry cancel** (an auction's cancel freeze, a halt) leaves the order open past its expiry; the monitor tries again after one second of venue time until the cancel is taken.
+- **Restart.** After a session-layer restart the monitor registers every good-till-date order still open in the recovered `OrderContextStore`; one whose expiry passed while the venue was down expires at once.
 
 ### Rule TIF-3 — Market Re-open
 
@@ -1108,3 +1116,4 @@ The following table maps each pre-trade rule to the `OrdRejReason` (tag 103) and
 | Date | Change | Driver |
 |------|--------|--------|
 | 2026-05-04 | Rewrote applicability of P-1, P-2, P-3 to use `OrderType.requiresParticipantPrice()` rather than enumerated order-type lists; added F-035 to Dependencies. | T-0025 (F-035 design review T1-3b) |
+| 2026-10-11 | Rules T-4 and TIF-2: GTD expiry as implemented. The expiry comes from `ExpireTime` or `ExpireDate` (it used to be one day after entry whatever the order said, and an order with no date was accepted with no expiry); the monitor runs, orders are registered with it, and the expiry is reported as `ExecType=C`. Before, no GTD order ever expired. Market-close cancellation of a GTD order with a later expiry is marked not implemented. Unit: `GtdExpiryTimeTest`, `GtdExpiryMonitorTest`. System: `GtdExpirySystemTest`, `PersistenceRestartSystemTest.aGoodTillDateOrder_stillExpires_afterARestart` | T-0230 |

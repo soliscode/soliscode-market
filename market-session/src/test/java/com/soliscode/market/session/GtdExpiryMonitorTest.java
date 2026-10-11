@@ -33,6 +33,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("unit")
 class GtdExpiryMonitorTest {
 
+    private static final long FAR_FUTURE = 4_000_000_000_000L;
+
     private List<RecordedCommand> dispatched;
     private CountDownLatch dispatchLatch;
     private GtdExpiryMonitor monitor;
@@ -102,6 +104,112 @@ class GtdExpiryMonitorTest {
             onVenueClock.stop();
             thread.join(1_000);
         }
+    }
+
+    // ---- T-0230: the monitor follows each order's events ----
+
+    @Test
+    void aNewGoodTillDateOrder_isRegistered_andATerminalEventDropsIt() {
+        MutableOrderContext gtd = order(1L, 6, FAR_FUTURE);
+        monitor.onEvent(event(1L, 0, 100), gtd);
+        assertThat(monitor.pendingCount()).isEqualTo(1);
+
+        monitor.onEvent(event(1L, 1, 60), gtd);
+        assertThat(monitor.pendingCount()).as("a partial fill leaves it registered").isEqualTo(1);
+
+        monitor.onEvent(event(1L, 2, 0), gtd);
+        assertThat(monitor.pendingCount()).as("filled in full").isZero();
+    }
+
+    @Test
+    void anOrderThatIsNotGoodTillDate_isNotRegistered() {
+        monitor.onEvent(event(2L, 0, 100), order(2L, 0, 0L));
+        monitor.onEvent(event(3L, 0, 100), order(3L, 1, 0L));
+
+        assertThat(monitor.pendingCount()).isZero();
+    }
+
+    @Test
+    void aCancelledRejectedOrExpiredOrder_isDropped() {
+        for (int terminal : new int[] {3, 4, 6}) {
+            MutableOrderContext gtd = order(10L + terminal, 6, FAR_FUTURE);
+            monitor.onEvent(event(gtd.orderId(), 0, 100), gtd);
+            monitor.onEvent(event(gtd.orderId(), terminal, 0), gtd);
+        }
+
+        assertThat(monitor.pendingCount()).isZero();
+    }
+
+    @Test
+    void aReplace_registersTheOrderAfresh_orDropsItWhenNoLongerGoodTillDate() {
+        monitor.onEvent(event(20L, 0, 100), order(20L, 6, FAR_FUTURE));
+        monitor.onEvent(event(20L, 5, 100), order(20L, 6, FAR_FUTURE + 1_000));
+        assertThat(monitor.pendingCount()).as("still one registration").isEqualTo(1);
+
+        monitor.onEvent(event(20L, 5, 100), order(20L, 0, 0L));
+        assertThat(monitor.pendingCount()).as("replaced into a day order").isZero();
+    }
+
+    @Test
+    @Timeout(5)
+    void anExpiryCancel_marksTheOrderExpiring_untilItsTerminalEvent() throws InterruptedException {
+        MutableOrderContext gtd = order(30L, 6, System.currentTimeMillis() + 30);
+        monitor.onEvent(event(30L, 0, 100), gtd);
+        assertThat(monitor.isExpiring(30L)).isFalse();
+
+        assertThat(dispatchLatch.await(2, TimeUnit.SECONDS)).isTrue();
+        assertThat(monitor.isExpiring(30L)).as("the cancel was sent by the monitor").isTrue();
+
+        monitor.onEvent(event(30L, 3, 0), gtd);
+        assertThat(monitor.isExpiring(30L)).isFalse();
+    }
+
+    @Test
+    @Timeout(5)
+    void aRefusedExpiryCancel_isTriedAgain_whileTheOrderIsStillOpen() throws InterruptedException {
+        MutableOrderContext gtd = order(40L, 6, System.currentTimeMillis() + 30);
+        monitor.onEvent(event(40L, 0, 100), gtd);
+        assertThat(dispatchLatch.await(2, TimeUnit.SECONDS)).isTrue();
+
+        monitor.onRefusal(40L, true, gtd);
+
+        assertThat(monitor.isExpiring(40L)).isFalse();
+        assertThat(monitor.pendingCount()).as("registered for another attempt").isEqualTo(1);
+    }
+
+    @Test
+    @Timeout(5)
+    void aRefusedExpiryCancel_forAnOrderThatIsGone_isNotTriedAgain() throws InterruptedException {
+        MutableOrderContext gtd = order(41L, 6, System.currentTimeMillis() + 30);
+        monitor.onEvent(event(41L, 0, 100), gtd);
+        assertThat(dispatchLatch.await(2, TimeUnit.SECONDS)).isTrue();
+
+        monitor.onRefusal(41L, false, gtd);
+
+        assertThat(monitor.isExpiring(41L)).isFalse();
+        assertThat(monitor.pendingCount()).isZero();
+    }
+
+    private static MutableOrderContext order(final long orderId, final int timeInForce, final long expireAt) {
+        return new MutableOrderContext(new com.soliscode.market.api.OrderContext(
+                orderId, "ORD-" + orderId, 1, 1, 0, 0, timeInForce, 10_000L, 100L, 0L, 0L, 1, 7, expireAt, 0L,
+                null, 0L, (byte) 0, 0, 0L, 0), "AAPL", "ACCT1");
+    }
+
+    private static MatchingEvent event(final long orderId, final int execType, final long leaves) {
+        return new MatchingEvent() {
+            @Override public int eventType()            { return 1; }
+            @Override public long orderId()             { return orderId; }
+            @Override public int execType()             { return execType; }
+            @Override public long fillPrice()           { return 0L; }
+            @Override public long fillQuantity()        { return 0L; }
+            @Override public long leavesQuantity()      { return leaves; }
+            @Override public long cumulativeQuantity()  { return 0L; }
+            @Override public long eventSeqNo()          { return 0L; }
+            @Override public long receiptTimestampNs()  { return 0L; }
+            @Override public long executionTimestampNs(){ return 0L; }
+            @Override public String clOrdId()           { return ""; }
+        };
     }
 
     @Test

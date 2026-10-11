@@ -38,6 +38,7 @@ final class Fix44OeDecoders {
     private static final int TAG_MAX_FLOOR = 111;
     private static final int TAG_PEG_OFFSET_VALUE = 211;
     private static final int TAG_EXPIRE_DATE = 432;
+    private static final int TAG_EXPIRE_TIME = 126;
     private static final int TAG_MASS_CANCEL_REQ_TYPE = 530;
     private static final int TAG_PEG_PRICE_TYPE = 1094;
     private static final int TAG_PEG_PRICE_LIMIT = 1096;
@@ -131,6 +132,7 @@ final class Fix44OeDecoders {
         private final AsciiField origClOrdId = new AsciiField();
         private final AsciiField account = new AsciiField();
         private final AsciiField expireDate = new AsciiField();
+        private final AsciiField expireTime = new AsciiField();
         private final AsciiField execInst = new AsciiField();
         private final DecimalFloat decimal = new DecimalFloat();
         private int side;
@@ -162,6 +164,7 @@ final class Fix44OeDecoders {
             origClOrdId.reset();
             account.reset();
             expireDate.reset();
+            expireTime.reset();
             execInst.reset();
             side = 0;
             ordTypeSet = false;
@@ -196,6 +199,7 @@ final class Fix44OeDecoders {
                 case TAG_ORIG_CL_ORD_ID -> origClOrdId.set(buffer, offset, length);
                 case TAG_ACCOUNT -> account.set(buffer, offset, length);
                 case TAG_EXPIRE_DATE -> expireDate.set(buffer, offset, length);
+                case TAG_EXPIRE_TIME -> expireTime.set(buffer, offset, length);
                 case TAG_EXEC_INST -> execInst.set(buffer, offset, length);
                 case TAG_SIDE -> side = buffer.getInt(offset, offset + length);
                 case TAG_ORD_TYPE -> {
@@ -309,6 +313,10 @@ final class Fix44OeDecoders {
         @Override public boolean hasExpireDate() { return expireDate.present(); }
 
         @Override public CharSequence expireDate() { return expireDate; }
+
+        @Override public boolean hasExpireTime() { return expireTime.present(); }
+
+        @Override public CharSequence expireTime() { return expireTime; }
     }
 
     /// Decoder and view for `OrderCancelRequest (35=F)`.

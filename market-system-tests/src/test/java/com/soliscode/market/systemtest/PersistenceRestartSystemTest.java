@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
@@ -18,6 +19,7 @@ import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.config.TradingScheduler;
+import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.test.ArtioVenueSessions;
 import com.soliscode.market.test.SharedPortAllocator;
@@ -25,6 +27,7 @@ import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
 import com.soliscode.market.test.fix.FixView;
 import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.time.VenueTestClock;
 
 import io.aeron.driver.MediaDriver;
 import uk.co.real_logic.artio.builder.Encoder;
@@ -224,6 +227,68 @@ class PersistenceRestartSystemTest {
                     .hasCumQty(new BigDecimal("10"))
                     .hasLeavesQty(BigDecimal.ZERO);
             Assertions.assertThat(new BigDecimal(fill.getString(FixTags.LAST_PX))).isEqualByComparingTo("90");
+        } finally {
+            if (client2 != null) {
+                client2.stop();
+            }
+            ctx2.close();
+        }
+    }
+
+    /// T-0230 — a good-till-date order is still due to expire after the venue restarts. The order
+    /// rests when the venue stops; the restarted venue registers it for expiry again from its
+    /// recovered order context, and when its clock passes the expiry the order is expired: the
+    /// participant, logged on again under the same CompID, is told `Expired`, and a sell that
+    /// would have matched the order finds nothing to trade with.
+    @Test
+    void aGoodTillDateOrder_stillExpires_afterARestart() throws Exception {
+        Path dir = Files.createTempDirectory("rc-gtd-");
+        String commandLogPath = dir + "/commands";
+        String eventLogPath   = dir + "/events";
+        String snapshotPath   = dir + "/snapshots";
+        String buyId = UUID.randomUUID().toString().substring(0, 8);
+
+        int oePort1 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx1 = startContext(
+                oePort1, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath);
+        ArtioFixTestClient client1 = null;
+        try {
+            ctx1.getBean(MarketStateManager.class).open();
+            client1 = startClient(ctx1, oePort1, ctx1.getBean(MediaDriver.class));
+            // Good till the end of the test clock's first day (2026-01-05).
+            client1.send(ArtioNewOrderSingleBuilder.create().clOrdId(buyId).symbol("AAPL").side('1')
+                    .orderType('2').timeInForce('6').expireDate("20260105").quantity("10").price("1").build(),
+                    buyId);
+            Assertions.assertThat(client1.awaitExecReport(buyId, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                    .isEqualTo('0');
+        } finally {
+            if (client1 != null) {
+                client1.stop();
+            }
+            ctx1.close();
+        }
+
+        LockSupport.parkNanos(500_000_000L);
+
+        int oePort2 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx2 = startContext(
+                oePort2, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath);
+        ArtioFixTestClient client2 = null;
+        try {
+            ctx2.getBean(MarketStateManager.class).open();
+            GtdExpiryMonitor monitor = ctx2.getBean(GtdExpiryMonitor.class);
+            Assertions.assertThat(monitor.pendingCount())
+                    .as("the recovered order is registered for expiry again").isEqualTo(1);
+            client2 = startClient(ctx2, oePort2, ctx2.getBean(MediaDriver.class));
+
+            VenueTestClock.setTime(Instant.parse("2026-01-06T00:00:01Z"), ctx2);
+
+            FixView expired = client2.awaitExecReportWithType(buyId, 'C', TIMEOUT);
+            Assertions.assertThat(expired.getChar(FixTags.ORD_STATUS)).isEqualTo('C');
+            String sellId = UUID.randomUUID().toString().substring(0, 8);
+            client2.send(limit(sellId, '2', "10", "1"), sellId);
+            Assertions.assertThat(client2.awaitExecReport(sellId, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                    .as("the sell rests: the expired buy is not in the book").isEqualTo('0');
         } finally {
             if (client2 != null) {
                 client2.stop();

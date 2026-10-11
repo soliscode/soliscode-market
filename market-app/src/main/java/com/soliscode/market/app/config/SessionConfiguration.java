@@ -1,6 +1,7 @@
 package com.soliscode.market.app.config;
 
 import java.io.IOException;
+import java.time.ZoneId;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -14,6 +15,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
 
@@ -26,6 +28,7 @@ import com.soliscode.market.api.RejectCause;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.SystemConfigService;
+import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
@@ -57,6 +60,7 @@ import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
+import com.soliscode.market.session.MutableOrderContext;
 import com.soliscode.market.session.OpenOrderTracker;
 import com.soliscode.market.session.OrderContextLogWriter;
 import com.soliscode.market.session.OrderContextStore;
@@ -341,12 +345,16 @@ public class SessionConfiguration {
     /// @param sessionDispatcher session dispatcher
     /// @param cancelOnDisconnectHandler cancel-on-disconnect handler
     /// @param venueClock the venue clock orders expire by (T-0218)
+    /// @param orderContextStore the session's orders; after a restart its open good-till-date
+    ///        orders are registered again (T-0230)
     /// @return GTD expiry monitor
-    @Bean
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    @DependsOn("sessionContextRecoveryHook")
     public GtdExpiryMonitor gtdExpiryMonitor(
             final SessionDispatcher sessionDispatcher,
             final CancelOnDisconnectHandler cancelOnDisconnectHandler,
-            final VenueClock venueClock) {
+            final VenueClock venueClock,
+            final OrderContextStore orderContextStore) {
 
         // Per-order Cancel command factory: each expired GTD order produces a
         // single-target Cancel (commandType=2) addressed to that orderId.
@@ -358,7 +366,16 @@ public class SessionConfiguration {
                                 .instrumentId(instrumentId)
                                 .orderId(orderId);
 
-        return new GtdExpiryMonitor(sessionDispatcher, cancelFactory, venueClock);
+        // T-0230: the monitor runs (initMethod), and after a session-layer restart it starts with
+        // every good-till-date order still open; one whose expiry passed meanwhile expires at once.
+        GtdExpiryMonitor monitor = new GtdExpiryMonitor(sessionDispatcher, cancelFactory, venueClock);
+        for (long orderId : orderContextStore.orderIdsByTimeInForce(TimeInForce.GTD.wireValue())) {
+            MutableOrderContext ctx = orderContextStore.get(orderId);
+            if (ctx != null) {
+                monitor.track(ctx);
+            }
+        }
+        return monitor;
     }
 
     /// Creates the session admin command handler.
@@ -400,6 +417,7 @@ public class SessionConfiguration {
     /// @param rejectCodeMapper venue reject-code mapper
     /// @param sessionStore session-store properties (ExecInst policy)
     /// @param defaultOeFixPlugin the order-entry dialect plugin that decodes inbound orders (F-040)
+    /// @param tradingSchedule supplies the venue time zone an `ExpireDate` ends in (T-0230)
     /// @return the Artio FIX translator
     @Bean
     public ArtioFixTranslator artioFixTranslator(
@@ -411,7 +429,8 @@ public class SessionConfiguration {
             final FeatureSetHolder featureSet,
             final RejectCodeMapper rejectCodeMapper,
             final SessionStoreProperties sessionStore,
-            final OeFixFormatPlugin defaultOeFixPlugin) {
+            final OeFixFormatPlugin defaultOeFixPlugin,
+            final TradingScheduleProperties tradingSchedule) {
 
         ArtioFixTranslator.MatchingCommandFactory commandFactory =
                 new ArtioFixTranslator.MatchingCommandFactory() {
@@ -494,10 +513,14 @@ public class SessionConfiguration {
             policy = sessionStore.execInst().cancelReplacePolicy();
         }
 
-        return new ArtioFixTranslator(
+        ArtioFixTranslator translator = new ArtioFixTranslator(
                 instrumentService, membershipService, sessionRegistry,
                 orderContextStore, preTradeValidator, commandFactory, featureSet,
                 policy, rejectCodeMapper, defaultOeFixPlugin);
+        // T-0230: an ExpireDate ends at the end of that day in the venue's time zone.
+        String zone = tradingSchedule.timezone();
+        translator.setVenueZone(ZoneId.of(zone != null ? zone : "UTC"));
+        return translator;
     }
 
     /// T-0129 slice 4b — Artio execution-report builder. Mirrors the
@@ -762,6 +785,7 @@ public class SessionConfiguration {
     /// @param positionFillHandler position fill handler
     /// @param sessionTradingStateCache trading-state cache
     /// @param oeOutboundSender order-entry dialect sender (F-040)
+    /// @param gtdExpiryMonitor the good-till-date expiry monitor the poller keeps informed (T-0230)
     /// @return the Artio outbound event poller
     @Bean(initMethod = "start", destroyMethod = "stop")
     public ArtioOutboundEventPoller artioOutboundEventPoller(
@@ -774,10 +798,11 @@ public class SessionConfiguration {
             final ExposureReleaseHandler exposureReleaseHandler,
             final PositionFillHandler positionFillHandler,
             final SessionTradingStateCache sessionTradingStateCache,
-            final OeOutboundSender oeOutboundSender) {
+            final OeOutboundSender oeOutboundSender,
+            final GtdExpiryMonitor gtdExpiryMonitor) {
         // T-0219: a cancel/replace that cannot be queued gives back its exposure too.
         acceptor.setExposureReleaseHandler(exposureReleaseHandler);
-        return new ArtioOutboundEventPoller(
+        ArtioOutboundEventPoller poller = new ArtioOutboundEventPoller(
                 matchingTransport,
                 orderContextStore,
                 artioExecutionReportBuilder,
@@ -791,6 +816,9 @@ public class SessionConfiguration {
                 // T-0148 / ADR-020: restart-stable routing fallback.
                 acceptor::sessionForParticipant,
                 oeOutboundSender);
+        // T-0230: the poller tells the monitor of each order's events and reports its expiries.
+        poller.setGtdExpiryMonitor(gtdExpiryMonitor);
+        return poller;
     }
 
     /// Creates the test reset service for integration test isolation.

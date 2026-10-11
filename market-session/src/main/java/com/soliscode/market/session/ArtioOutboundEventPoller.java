@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
@@ -82,6 +83,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
     private final OeOutboundSender oeSender;
     /// Reusable report view; owned by the poll thread.
     private final MutableOeExecReportView reportView = new MutableOeExecReportView();
+    /// T-0230: see [#setGtdExpiryMonitor].
+    private volatile @Nullable GtdExpiryMonitor gtdExpiryMonitor;
+    private final ExpiredView expiredView = new ExpiredView();
     /// Reusable cancel-reject view (T-0219); owned by the poll thread.
     private final MutableOeCancelRejectView cancelRejectView = new MutableOeCancelRejectView();
 
@@ -255,8 +259,16 @@ public final class ArtioOutboundEventPoller implements Runnable {
             session = byCompId;
         }
 
+        // T-0230: the confirmation of the cancel the expiry monitor sent is the order's expiry.
+        final GtdExpiryMonitor gtd = gtdExpiryMonitor;
+        // (Not while the participant's own cancel or replace is pending: that request is answered
+        // as what it is, and the expiry cancel then finds no order.)
+        final MatchingEvent reported = gtd != null && event.execType() == ExecType.CANCELLED.wireValue()
+                && ctx.pendingRequest() == null && gtd.isExpiring(event.orderId())
+                ? expiredView.of(event) : event;
+
         if (session != null) {
-            if (execReportBuilder.fill(event, ctx, 0, reportView)) {
+            if (execReportBuilder.fill(reported, ctx, 0, reportView)) {
                 // T-0152: all sends serialize through SessionOutboundWriter (inside the sender).
                 long pos = oeSender.sendExecutionReport(session, reportView);
                 if (pos < 0L) {
@@ -284,7 +296,48 @@ public final class ArtioOutboundEventPoller implements Runnable {
             }
         }
 
-        fireDownstream(event);
+        if (gtd != null) {
+            gtd.onEvent(event, ctx);
+        }
+        fireDownstream(reported);
+    }
+
+    /// T-0230: sets the good-till-date expiry monitor this poller keeps informed of each order's
+    /// events, and whose expiry cancels it reports as `Expired`.
+    ///
+    /// @param monitor the monitor, or `null` for none
+    public void setGtdExpiryMonitor(final @Nullable GtdExpiryMonitor monitor) {
+        this.gtdExpiryMonitor = monitor;
+    }
+
+    /// A `Cancelled` event seen as `Expired`: every other field is the event's own. One
+    /// instance, reused on the poller thread.
+    private static final class ExpiredView implements MatchingEvent {
+        private @Nullable MatchingEvent event;
+
+        ExpiredView of(final MatchingEvent eventArg) {
+            this.event = eventArg;
+            return this;
+        }
+
+        private MatchingEvent e() {
+            return Objects.requireNonNull(event, "event");
+        }
+
+        @Override public int eventType() { return e().eventType(); }
+        @Override public long orderId() { return e().orderId(); }
+        @Override public int execType() { return ExecType.EXPIRED.wireValue(); }
+        @Override public long fillPrice() { return e().fillPrice(); }
+        @Override public long fillQuantity() { return e().fillQuantity(); }
+        @Override public long leavesQuantity() { return e().leavesQuantity(); }
+        @Override public long cumulativeQuantity() { return e().cumulativeQuantity(); }
+        @Override public long eventSeqNo() { return e().eventSeqNo(); }
+        @Override public long receiptTimestampNs() { return e().receiptTimestampNs(); }
+        @Override public long executionTimestampNs() { return e().executionTimestampNs(); }
+        @Override public String clOrdId() { return e().clOrdId(); }
+        @Override public long fillId() { return e().fillId(); }
+        @Override public int refusedCommandType() { return e().refusedCommandType(); }
+        @Override public int refusalReason() { return e().refusalReason(); }
     }
 
     /// T-0219 — Handles the matching engine's refusal of a cancel or cancel/replace.
@@ -333,6 +386,11 @@ public final class ArtioOutboundEventPoller implements Runnable {
             return;
         }
         // A cancel the venue generated for this order.
+        final GtdExpiryMonitor gtd = gtdExpiryMonitor;
+        if (gtd != null) {
+            // T-0230: if it was the expiry cancel and the order is still open, it is tried again.
+            gtd.onRefusal(orderId, reason != RefusalReason.ORDER_NOT_OPEN, ctx);
+        }
         if (session != null) {
             massCancelConfirmationSink.recordMassCancelConfirmation(orderId);
         } else if (ctx.senderCompID() != null) {

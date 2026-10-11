@@ -97,7 +97,7 @@ Every time-of-day read in venue production code, as classified and left by T-021
 
 **Departures from the original design that this closes:** `QuoteWindowManager` took no clock; new time-of-day code had been added without one (about fifty call sites); nothing enforced the rule. `QuiescenceMonitor`'s two reads are elapsed time and are now marked as such.
 
-**Found, not fixed here:** `GtdExpiryMonitor` is created as a bean but nothing starts its thread or registers orders with it, and `ArtioFixTranslator` sets every good-till-date order's expiry to one day ahead whatever its `ExpireDate (432)`. Good-till-date orders therefore do not expire in a running venue. Filed as #230.
+**Found then, fixed since:** good-till-date orders never expired in a running venue (the monitor was not started, no order was registered with it, and the expiry time ignored `ExpireDate`). Fixed by T-0230; `GtdExpirySystemTest` moves the venue clock to an order's expiry.
 
 ## 4. System tests
 
