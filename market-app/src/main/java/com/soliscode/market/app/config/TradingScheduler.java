@@ -31,6 +31,7 @@ import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.matching.AuctionUncrossDeadlineCalculator;
 import com.soliscode.market.session.DailyVolumeStore;
+import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.SessionTradingStateCache;
@@ -78,6 +79,8 @@ public class TradingScheduler {
     @SuppressWarnings("UnusedVariable") // reserved for future GTD expiry scan / GTC re-validation
     private final OrderContextStore orderContextStore;
     private final DailyVolumeStore dailyVolumeStore;
+    /// T-0236 — told of each close; see [#expireGoodTillDateAtClose].
+    private volatile @Nullable GtdExpiryMonitor gtdExpiryMonitor;
 
     /// F-035 / TD-22 — per-instrument schedule (resolved from
     /// `market.instruments[*].schedule`, falling back to
@@ -392,8 +395,11 @@ public class TradingScheduler {
                         AuctionSubPhase.UNCROSSING, 0L));
         // Post-close end (CLOSED)
         scheduleBoundary(instrumentId, s.postCloseEndTime(),
-                () -> transition(instrumentId, TradingState.CLOSED,
-                        AuctionSubPhase.NONE, 0L));
+                () -> {
+                    transition(instrumentId, TradingState.CLOSED,
+                            AuctionSubPhase.NONE, 0L);
+                    expireGoodTillDateAtClose(instrumentId);
+                });
         // Intraday auctions
         for (LocalTime t : s.intradayAuctionTimesOrEmpty()) {
             scheduleBoundary(instrumentId, t,
@@ -644,6 +650,40 @@ public class TradingScheduler {
     // End-of-day reset
     // -------------------------------------------------------------------------
 
+    /// T-0236 — sets the good-till-date expiry monitor told of each instrument's close.
+    ///
+    /// @param monitor the monitor, or `null` where this JVM does not host the session layer
+    public void setGtdExpiryMonitor(final @Nullable GtdExpiryMonitor monitor) {
+        this.gtdExpiryMonitor = monitor;
+    }
+
+    /// T-0236 (F-004 Rule TIF-2) — the instrument has closed: its good-till-date orders whose
+    /// expiry falls before its next open are expired now, since they could not trade again.
+    /// Later-dated orders stay in the book overnight, as good-till-cancel orders do.
+    ///
+    /// @param instrumentId the instrument that closed
+    /// @return how many orders were expired
+    public int expireGoodTillDateAtClose(final int instrumentId) {
+        GtdExpiryMonitor monitor = gtdExpiryMonitor;
+        if (monitor == null) {
+            return 0;
+        }
+        return monitor.expireDueBefore(instrumentId, nextOpenMillis(instrumentId));
+    }
+
+    /// The next time the instrument opens for continuous trading, after now.
+    ///
+    /// @param instrumentId the instrument
+    /// @return the next open, in epoch milliseconds
+    long nextOpenMillis(final int instrumentId) {
+        ZonedDateTime now = clock.instant().atZone(zoneId);
+        ZonedDateTime open = now.with(scheduleFor(instrumentId).openTime());
+        if (!open.isAfter(now)) {
+            open = open.plusDays(1);
+        }
+        return open.toInstant().toEpochMilli();
+    }
+
     /// Executes the end-of-day reset sequence:
     ///
     ///   - Send CANCEL_ALL_DAY to matching engine (fan-out to all processors,
@@ -652,7 +692,9 @@ public class TradingScheduler {
     ///   - Transition all instruments to PRE_OPEN (next-day init)
     ///
     ///
-    /// Steps not yet implemented (stubbed as TODOs): GTD expiry scan,
+    ///   - Expire the good-till-date orders due before the next open (T-0236)
+    ///
+    /// Steps not yet implemented (stubbed as TODOs):
     /// GTC re-validation, stop list scan, OpenOrderTracker re-init.
     public void runEndOfDayReset() {
         log.info("TradingScheduler: running end-of-day reset");
@@ -670,7 +712,10 @@ public class TradingScheduler {
         dailyVolumeStore.resetAll();
         log.info("TradingScheduler: DailyVolumeStore reset");
 
-        // 3. TODO: GTD expiry scan (not yet implemented)
+        // 3. T-0236: good-till-date orders due before the next open end with the day.
+        for (Integer instrumentId : allInstrumentIds) {
+            expireGoodTillDateAtClose(instrumentId);
+        }
         // 4. TODO: GTC re-validation (not yet implemented)
         // 5. TODO: Stop list scan (not yet implemented)
         // 6. TODO: OpenOrderTracker re-init (not yet implemented)

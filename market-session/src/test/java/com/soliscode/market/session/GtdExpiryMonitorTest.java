@@ -190,6 +190,99 @@ class GtdExpiryMonitorTest {
         assertThat(monitor.pendingCount()).isZero();
     }
 
+    // ---- T-0236: the close, and orders overdue at recovery ----
+
+    @Test
+    void atTheClose_ordersDueBeforeTheNextOpen_areExpired_andLaterOnesStay() {
+        GtdExpiryMonitor closing = onAClockAt(1_000L);
+        closing.register(5_000L, 50L, 3, 1);   // due before the next open
+        closing.register(9_000L, 51L, 3, 1);   // due after it
+        closing.register(5_000L, 52L, 3, 2);   // another instrument
+
+        assertThat(closing.expireDueBefore(1, 8_000L)).isEqualTo(1);
+
+        assertThat(dispatched).extracting(c -> c.orderId).containsExactly(50L);
+        assertThat(closing.isExpiring(50L)).as("reported as Expired when confirmed").isTrue();
+        assertThat(closing.pendingCount()).isEqualTo(2);
+        assertThat(closing.overdueExpiryPending()).as("a close does not hold logons").isFalse();
+    }
+
+    @Test
+    void atTheClose_anOrderDueExactlyAtTheNextOpen_stays() {
+        GtdExpiryMonitor closing = onAClockAt(1_000L);
+        closing.register(8_000L, 53L, 3, 1);
+
+        assertThat(closing.expireDueBefore(1, 8_000L)).isZero();
+        assertThat(closing.pendingCount()).isEqualTo(1);
+    }
+
+    @Test
+    void atTheEndOfDayReset_everyInstrumentsDueOrders_areExpired() {
+        GtdExpiryMonitor closing = onAClockAt(1_000L);
+        closing.register(5_000L, 54L, 3, 1);
+        closing.register(6_000L, 55L, 3, 2);
+
+        assertThat(closing.expireDueBefore(-1, 8_000L)).isEqualTo(2);
+        assertThat(dispatched).extracting(c -> c.orderId).containsExactly(54L, 55L);
+    }
+
+    @Test
+    void ordersOverdueAtRecovery_areExpiredAtOnce_andHoldLogonsUntilConfirmed() {
+        GtdExpiryMonitor recovering = onAClockAt(10_000L);
+        MutableOrderContext overdue = order(60L, 6, 4_000L);
+        recovering.track(overdue);
+        recovering.track(order(61L, 6, 20_000L));
+        assertThat(recovering.overdueExpiryPending()).isFalse();
+
+        assertThat(recovering.expireOverdue()).isEqualTo(1);
+        assertThat(recovering.expiredAtRecovery()).isEqualTo(1);
+
+        assertThat(dispatched).extracting(c -> c.orderId).containsExactly(60L);
+        assertThat(recovering.overdueExpiryPending()).isTrue();
+        assertThat(recovering.pendingCount()).as("the order not yet due stays registered").isEqualTo(1);
+
+        recovering.onEvent(event(60L, 3, 0), overdue);
+        assertThat(recovering.overdueExpiryPending()).as("confirmed: logons may be taken").isFalse();
+    }
+
+    @Test
+    void aRefusedRecoveryExpiry_releasesTheLogonHold() {
+        GtdExpiryMonitor recovering = onAClockAt(10_000L);
+        MutableOrderContext gone = order(62L, 6, 4_000L);
+        MutableOrderContext frozen = order(63L, 6, 4_000L);
+        recovering.track(gone);
+        recovering.track(frozen);
+        recovering.expireOverdue();
+
+        recovering.onRefusal(62L, false, gone);
+        assertThat(recovering.overdueExpiryPending()).isTrue();
+        recovering.onRefusal(63L, true, frozen);
+
+        assertThat(recovering.overdueExpiryPending()).isFalse();
+        assertThat(recovering.pendingCount()).as("the order still open is tried again").isEqualTo(1);
+    }
+
+    @Test
+    void withNothingOverdueAtRecovery_logonsAreNotHeld() {
+        GtdExpiryMonitor recovering = onAClockAt(10_000L);
+        recovering.track(order(64L, 6, 20_000L));
+
+        assertThat(recovering.expireOverdue()).isZero();
+        assertThat(recovering.overdueExpiryPending()).isFalse();
+        assertThat(dispatched).isEmpty();
+    }
+
+    /// A monitor that is not running, on a clock standing at `nowMillis`.
+    private GtdExpiryMonitor onAClockAt(final long nowMillis) {
+        @SuppressWarnings("unchecked")
+        Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[] {new InertTransport()};
+        return new GtdExpiryMonitor(new SessionDispatcher(shards, new int[] {0, 0, 0}),
+                (sid, iid, oid) -> {
+                    dispatched.add(new RecordedCommand(sid, iid, oid));
+                    return new RecordingCommand(sid, iid, oid);
+                }, () -> nowMillis);
+    }
+
     private static MutableOrderContext order(final long orderId, final int timeInForce, final long expireAt) {
         return new MutableOrderContext(new com.soliscode.market.api.OrderContext(
                 orderId, "ORD-" + orderId, 1, 1, 0, 0, timeInForce, 10_000L, 100L, 0L, 0L, 1, 7, expireAt, 0L,

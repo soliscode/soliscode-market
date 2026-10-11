@@ -1,5 +1,9 @@
 package com.soliscode.market.session;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.Objects;
 import java.util.Set;
 
@@ -13,6 +17,7 @@ import com.soliscode.market.api.Principal;
 import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.refdata.InMemoryInstrumentService;
 import com.soliscode.market.refdata.InMemoryMembershipService;
 
@@ -21,6 +26,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// AC-PT-15 through AC-PT-20, AC-PT-46, AC-PT-47: time rules T-1 through T-4.
 @Tag("unit")
 class PreTradeValidatorTimeTest {
+
+    private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
+    // 2026-01-05 10:00 in New York.
+    private static final Instant NOW = Instant.parse("2026-01-05T15:00:00Z");
 
     private MarketStateManager marketStateManager;
     private PreTradeValidator validatorWithStaleness;
@@ -164,6 +173,57 @@ class PreTradeValidatorTimeTest {
         String result = validatorWithStaleness.validate(
                 gtdCtx(futureExpiry), 1, null, "D", 0, "SENDER", 0, System.currentTimeMillis());
         assertThat(result).isNull();
+    }
+
+    // --- T-4: max-gtd-days (T-0236) ---
+
+    private String validateGtdAt(final Instant expiry) {
+        validatorNoStaleness.setVenueClock(VenueClock.of(Clock.fixed(NOW, ZoneOffset.UTC)));
+        return validatorNoStaleness.validate(
+                gtdCtx(expiry.toEpochMilli()), 1, null, "D", 0, "SENDER", 0, NOW.toEpochMilli());
+    }
+
+    @Test
+    void should_accept_gtdOrder_when_expiryIsTheEndOfTheLastAllowedDay() {
+        validatorNoStaleness.setMaxGtdDays(30, NEW_YORK);
+        // The end of 2026-02-04 in New York: 30 calendar days after 2026-01-05.
+        assertThat(validateGtdAt(Instant.parse("2026-02-05T05:00:00Z"))).isNull();
+    }
+
+    @Test
+    void should_reject_gtdOrder_when_expiryIsPastTheLastAllowedDay() {
+        validatorNoStaleness.setMaxGtdDays(30, NEW_YORK);
+        assertThat(validateGtdAt(Instant.parse("2026-02-05T05:00:00.001Z")))
+                .isEqualTo("GTD expiry exceeds max-gtd-days limit");
+    }
+
+    @Test
+    void should_countCalendarDaysInTheVenueZone_notInUtc() {
+        validatorNoStaleness.setMaxGtdDays(1, NEW_YORK);
+        // 03:00 UTC on 2026-01-07 is still 2026-01-06 in New York: one day ahead.
+        assertThat(validateGtdAt(Instant.parse("2026-01-07T03:00:00Z"))).isNull();
+        // 06:00 UTC on 2026-01-07 is 2026-01-07 in New York: two days ahead.
+        assertThat(validateGtdAt(Instant.parse("2026-01-07T06:00:00Z"))).contains("max-gtd-days");
+    }
+
+    @Test
+    void should_notLimitGtdExpiry_when_maxGtdDaysIsNotSet() {
+        assertThat(validateGtdAt(Instant.parse("2036-01-01T00:00:00Z"))).isNull();
+        validatorNoStaleness.setMaxGtdDays(0, NEW_YORK);
+        assertThat(validateGtdAt(Instant.parse("2036-01-01T00:00:00Z"))).isNull();
+    }
+
+    @Test
+    void should_followTheVenueClock_when_theDayChanges() {
+        validatorNoStaleness.setMaxGtdDays(1, NEW_YORK);
+        Instant expiry = Instant.parse("2026-01-07T06:00:00Z");
+        assertThat(validateGtdAt(expiry)).contains("max-gtd-days");
+
+        // A day later the same expiry is one day ahead.
+        Instant nextDay = NOW.plusSeconds(86_400);
+        validatorNoStaleness.setVenueClock(VenueClock.of(Clock.fixed(nextDay, ZoneOffset.UTC)));
+        assertThat(validatorNoStaleness.validate(
+                gtdCtx(expiry.toEpochMilli()), 1, null, "D", 0, "SENDER", 0, nextDay.toEpochMilli())).isNull();
     }
 
     @Test

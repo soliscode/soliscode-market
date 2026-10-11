@@ -249,7 +249,7 @@ This check applies to `NewOrderSingle` and `OrderCancelReplaceRequest`. `OrderCa
 
 For `TimeInForce=GTD`, `ExpireDate` (tag 432) or `ExpireTime` (tag 126) must be present (FIX 4.4: `ExpireTime` is required when `ExpireDate` is not given), and the expiry they give (Rule TIF-2: `ExpireTime` if present, otherwise the end of `ExpireDate` in the venue's time zone) must be in the future at submission. If either condition fails, reject with `OrdRejReason=4`, `Text="GTD expiry is in the past"`.
 
-Optional `market.pre-trade.max-gtd-days` configuration: if set to a positive integer, `NewOrderSingle` with `TimeInForce=GTD` and `ExpireDate` more than `max-gtd-days` calendar days in the future is rejected with `OrdRejReason=5 (Order Not Supported)`, `Text='ExpireDate exceeds max-gtd-days limit'`. If absent (default), no maximum is enforced. **Topology A caveat:** In Topology A (no persistence), a GTD order with a far-future ExpireDate will be lost on process restart; the `GtdExpiryMonitor` is in-memory only.
+Optional `market.pre-trade.max-gtd-days` configuration (T-0236): if set to a positive integer `N`, a `NewOrderSingle` or `OrderCancelReplaceRequest` with `TimeInForce=GTD` whose expiry is later than the end of the day `N` calendar days after today is rejected with `Text="GTD expiry exceeds max-gtd-days limit"` and `OrdRejReason=11` (unsupported order characteristic) under the FIX-spec reject-code preset. "Today" and "the end of the day" are taken on the venue clock in the venue's time zone (`market.trading-schedule.timezone`), and the limit applies to the expiry however it was given (`ExpireDate` or `ExpireTime`): with `N=2` on 5 January, an order good till 7 January is accepted and one good till 8 January is rejected. If absent or not positive (default), no maximum is enforced. **Topology A caveat:** In Topology A (no persistence), a GTD order with a far-future ExpireDate will be lost on process restart; the `GtdExpiryMonitor` is in-memory only.
 
 ### Rule TM-1 — Instrument Trading Mode
 
@@ -702,15 +702,28 @@ When SMP cancellation occurs (`ExecType=Cancelled` on the aggressive or resting 
 
 ### Rule TIF-1 — TimeInForce Lifecycle: Day and GTC Orders at Market Close
 
-When the configured `close` time is reached, the `TradingScheduler` iterates all active FIX sessions and sends a `CancelAll(sessionId)` command for each session, reusing the cancel-on-disconnect mechanism. All resting orders for all sessions are cancelled. Resulting `ExecType=Cancelled` events are delivered as `ExecutionReport` messages if the session is still connected.
+Day orders end with the trading day: the end-of-day reset (Feature 029) sends `CANCEL_ALL_DAY`, which cancels every resting Day order; the resulting `ExecType=Cancelled` events are delivered as `ExecutionReport` messages if the session is still connected.
 
-GTC orders are cancelled at market close identically to Day orders.
+GTC orders are **not** cancelled at the close: they stay in the book overnight (`market.sessions.gtc-carry-over`, default true). Good-till-date orders follow Rule TIF-2.
+
+> Corrected 2026-10-11 (T-0236). This rule used to say that the scheduler cancels every resting order of every session at the close, GTC included. That was never what the venue did: since Feature 029 only Day orders are cancelled, by the end-of-day reset.
 
 ### Rule TIF-2 — GTD Orders
 
-GTD orders that are still resting at their `ExpireDate`/`ExpireTime` are cancelled by the `GtdExpiryMonitor` in the session layer. The monitor wakes at the next expiry time and sends an individual `Cancel` command for each expired order.
+A GTD order ends at the earlier of two moments:
 
-If a GTD order's expiry time is later than market close, it is cancelled at market close (by `TradingScheduler`) before the monitor would fire. **Not implemented** (as of T-0230): a GTD order rests until its own expiry or until the end-of-day sweep of Feature 029.
+1. **Its expiry time** (`ExpireTime`, or the end of `ExpireDate` in the venue's time zone). The `GtdExpiryMonitor` in the session layer wakes at the next expiry and sends an individual `Cancel` for the order.
+2. **The market close of its last trading day** (T-0236). When an instrument closes, each of its GTD orders whose expiry falls **before the instrument's next open** is expired at once: such an order could never trade again, so it ends with the trading day rather than resting in a closed book until its expiry time. In practice an order given by `ExpireDate` expires at the close of that date, not at midnight; midnight is only reached when no close runs for the instrument that day.
+
+A GTD order whose expiry is at or after the next open is **not** touched by the close: it stays in the book overnight, as a GTC order does, and ends at the close of its own last day (or at its `ExpireTime`, if that comes first during a later session).
+
+Either way the order ends as `ExecType=C (Expired)`, never as `Cancelled`.
+
+**The close, as implemented (T-0236):**
+
+- **When.** For each instrument, when the schedule's post-close ends and the instrument becomes `CLOSED` (`TradingScheduler`), and again for every instrument in the end-of-day reset (`runEndOfDayReset`), which is where Day orders are cancelled.
+- **Next open.** The instrument's next `open` time after the moment of the close, on the venue clock in the venue's time zone. There is no trading calendar here: the next open is the next day's, weekends included.
+- **How.** `GtdExpiryMonitor.expireDueBefore(instrument, nextOpen)` sends the same per-order `Cancel` as an expiry at the order's own time, so reporting, refusal and retry are those described below.
 
 **As implemented (T-0230):**
 
@@ -718,7 +731,7 @@ If a GTD order's expiry time is later than market close, it is cancelled at mark
 - **Registration.** The order is registered with the monitor when the matching engine acknowledges it (`New`), registered afresh on a confirmed cancel/replace (which may change the expiry, or the time in force), and dropped when it is filled in full, cancelled, rejected or expired.
 - **Expiry.** When the venue clock (`VenueClock`) reaches the expiry the monitor sends one `Cancel` for the order. Its confirmation is reported to the participant as `ExecType=C (Expired)`, `OrdStatus=C`, `LeavesQty=0`, with the order's `CumQty`. If the participant's own cancel or cancel/replace is pending at that moment, that request is answered as what it is, and the expiry cancel then finds no order.
 - **A refused expiry cancel** (an auction's cancel freeze, a halt) leaves the order open past its expiry; the monitor tries again after one second of venue time until the cancel is taken.
-- **Restart.** After a session-layer restart the monitor registers every good-till-date order still open in the recovered `OrderContextStore`; one whose expiry passed while the venue was down expires at once.
+- **Restart.** After a session-layer restart the monitor registers every good-till-date order still open in the recovered `OrderContextStore`; one whose expiry passed while the venue was down is expired before the venue takes a logon (Feature 009 Rule P-20, T-0236).
 
 ### Rule TIF-3 — Market Re-open
 
@@ -763,7 +776,7 @@ When an `OrderCancelReplaceRequest` is received:
 | AC-PT-21 | Day order resting at market close → ExecType=Cancelled received by client | Integration |
 | AC-PT-22 | GTC order resting at market close → ExecType=Cancelled received by client (same as Day) | Integration |
 | AC-PT-23 | GTD order expired at its ExpireTime (before market close) → ExecType=Expired, OrdStatus=Expired | Integration |
-| AC-PT-24 | GTD order whose ExpireTime > market close → cancelled at market close, not at ExpireTime | Integration |
+| AC-PT-24 | GTD order whose expiry falls after the market close and before the next open → expired (`ExecType=C`) at the close, not at its expiry time; a GTD order due after the next open stays | System (`GtdExpirySystemTest`) |
 | AC-PT-25 | Unsupported TimeInForce value → Rejected, OrdRejReason=0 | Unit |
 | AC-PT-26 | Cancel/replace modifying price to a non-tick-size value → OrderCancelReject | Unit |
 | AC-PT-27 | Cancel/replace modifying qty below min-qty → OrderCancelReject | Unit |
@@ -982,8 +995,8 @@ When `market.config.source=JDBC`, YAML `market.participants` entries are ignored
 - Order submitted at exactly `open` time: Accepted; `open` time is inclusive
 - Order submitted at exactly `close` time: Rejected; `close` time is exclusive
 - Market close fires while a CancelAll is still in-flight for a disconnect: Second CancelAll for the same sessionId is harmless; `OrderManager` no-ops if no orders remain
-- GTD order where `ExpireDate`/`ExpireTime` > market close: Cancelled at market close by `TradingScheduler`; `GtdExpiryMonitor` entry is removed
-- Resting GTC order at market close: Cancelled at close along with all other resting orders
+- GTD order whose expiry is after the market close but before the next open: expired at the close (Rule TIF-2); one due at or after the next open stays in the book overnight
+- Resting GTC order at market close: stays in the book (Rule TIF-1); only Day orders are cancelled, by the end-of-day reset
 - OrderCancelRequest during a halt: Accepted; participants must be able to cancel during halts
 - OrderCancelRequest from a suspended participant: Accepted; suspension blocks new orders, not cancels
 - Stop-buy stop price exactly equals last trade price: Rejected by C-1 (`Text="Stop price at or below current market — stop-buy would trigger immediately"`)
@@ -1117,3 +1130,4 @@ The following table maps each pre-trade rule to the `OrdRejReason` (tag 103) and
 |------|--------|--------|
 | 2026-05-04 | Rewrote applicability of P-1, P-2, P-3 to use `OrderType.requiresParticipantPrice()` rather than enumerated order-type lists; added F-035 to Dependencies. | T-0025 (F-035 design review T1-3b) |
 | 2026-10-11 | Rules T-4 and TIF-2: GTD expiry as implemented. The expiry comes from `ExpireTime` or `ExpireDate` (it used to be one day after entry whatever the order said, and an order with no date was accepted with no expiry); the monitor runs, orders are registered with it, and the expiry is reported as `ExecType=C`. Before, no GTD order ever expired. Market-close cancellation of a GTD order with a later expiry is marked not implemented. Unit: `GtdExpiryTimeTest`, `GtdExpiryMonitorTest`. System: `GtdExpirySystemTest`, `PersistenceRestartSystemTest.aGoodTillDateOrder_stillExpires_afterARestart` | T-0230 |
+| 2026-10-11 | Rule TIF-2: the market close. A GTD order due before the instrument's next open expires when the instrument closes (and in the end-of-day reset); later-dated GTD orders stay overnight. The "not implemented" marker is removed. Rule TIF-1 corrected: only Day orders are cancelled at the end of the day, GTC orders carry over. Rule T-4: `max-gtd-days` implemented (`OrdRejReason=11`, counted in the venue zone, applies to `ExpireTime` too and to replacements). AC-PT-24 reworded. Unit: `GtdExpiryMonitorTest`, `PreTradeValidatorTimeTest`, `ArtioFixTranslatorNewOrderTest`, `ArtioOutboundEventPollerGtdExpiryTest`, `TradingSchedulerTest`. System: `GtdExpirySystemTest.atTheClose_…`, `PersistenceRestartSystemTest.aGoodTillDateOrder_furtherAheadThanMaxGtdDays_isRejected` | T-0236 |

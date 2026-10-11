@@ -11,7 +11,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.session.GtdExpiryMonitor;
+import com.soliscode.market.session.SessionTradingStateCache;
 import com.soliscode.market.test.TopologyASystemTest;
 import com.soliscode.market.test.fix.ArtioFixTestClient;
 import com.soliscode.market.test.fix.FixTags;
@@ -32,6 +36,8 @@ class GtdExpirySystemTest extends TopologyASystemTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final String TODAY = "20260105";
+    private static final int AAPL = 1;
+    private static final int MSFT = 2;
 
     @Autowired
     private ConfigurableApplicationContext venue;
@@ -39,9 +45,56 @@ class GtdExpirySystemTest extends TopologyASystemTest {
     @Autowired
     private GtdExpiryMonitor monitor;
 
+    @Autowired
+    private TradingScheduler scheduler;
+
+    @Autowired
+    private SessionTradingStateCache tradingStates;
+
     @AfterEach
-    void putTheClockBack() {
+    void putTheClockAndTheMarketBack() {
         VenueTestClock.reset(venue);
+        for (int instrument : new int[] {AAPL, MSFT}) {
+            if (tradingStates.getState(instrument) != TradingState.CONTINUOUS) {
+                scheduler.transition(instrument, TradingState.HALTED, AuctionSubPhase.NONE);
+                scheduler.transition(instrument, TradingState.CONTINUOUS, AuctionSubPhase.NONE);
+            }
+        }
+    }
+
+    /// T-0236 (F-004 Rule TIF-2) — at the market close a good-till-date order due before the
+    /// next open expires; one due later stays overnight. The venue's schedule (in UTC) ends the
+    /// post-close at 16:30 and opens at 09:30. Nothing here sends a transition or a cancel: the
+    /// clock is moved to just before the close and runs across it.
+    @Test
+    void atTheClose_anOrderGoodTillToday_expires_andOneGoodTillTomorrow_staysUntilTomorrowsClose() {
+        String today = id();
+        artioOrderEntryClient.send(gtd(today, '1', "10", "80").expireDate(TODAY).build(), today);
+        assertThat(artioOrderEntryClient.awaitExecReport(today, TIMEOUT).getChar(FixTags.EXEC_TYPE)).isEqualTo('0');
+        String tomorrow = id();
+        artioOrderEntryClient.send(gtd(tomorrow, '1', "10", "79").expireDate("20260106").build(), tomorrow);
+        assertThat(artioOrderEntryClient.awaitExecReport(tomorrow, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                .isEqualTo('0');
+        awaitRegistered(2);
+
+        VenueTestClock.setTime(Instant.parse("2026-01-05T16:29:59.500Z"), venue);
+
+        FixView expired = artioOrderEntryClient.awaitExecReportWithType(today, 'C', TIMEOUT);
+        assertThat(expired.getChar(FixTags.ORD_STATUS)).as("OrdStatus").isEqualTo('C');
+        assertThat(new BigDecimal(expired.getString(FixTags.LEAVES_QTY))).isEqualByComparingTo("0");
+        assertThat(tradingStates.getState(AAPL)).as("the instrument closed").isEqualTo(TradingState.CLOSED);
+        awaitRegistered(1);
+        assertThat(artioOrderEntryClient.capturedMessages())
+                .as("the order good till tomorrow is still open after today's close")
+                .noneMatch(m -> m.isSetField(FixTags.CL_ORD_ID) && tomorrow.equals(m.getString(FixTags.CL_ORD_ID))
+                        && m.isSetField(FixTags.EXEC_TYPE) && m.getChar(FixTags.EXEC_TYPE) != '0');
+
+        // Tomorrow's close, hours before that order's own expiry at midnight.
+        VenueTestClock.setTime(Instant.parse("2026-01-06T16:29:59.500Z"), venue);
+
+        assertThat(artioOrderEntryClient.awaitExecReportWithType(tomorrow, 'C', TIMEOUT)
+                .getChar(FixTags.ORD_STATUS)).isEqualTo('C');
+        awaitRegistered(0);
     }
 
     @Test

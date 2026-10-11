@@ -5,6 +5,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
@@ -17,6 +21,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 
 import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.config.TradingScheduler;
 import com.soliscode.market.session.GtdExpiryMonitor;
@@ -297,6 +302,125 @@ class PersistenceRestartSystemTest {
         }
     }
 
+    /// T-0236 (F-009 Rule P-20) — a good-till-date order whose expiry passed while the venue was
+    /// down is expired when the venue recovers, before it takes a logon. The order rests when
+    /// the venue stops, with an expiry a few seconds ahead; the venue comes back after that
+    /// time. Once the restarted venue takes logons the order is gone: it is no longer among the
+    /// session layer's open orders, and a sell that would have matched it rests.
+    @Test
+    void aGoodTillDateOrder_overdueAtRestart_isExpiredBeforeLogons() throws Exception {
+        Path dir = Files.createTempDirectory("rc-gtd-overdue-");
+        String commandLogPath = dir + "/commands";
+        String eventLogPath   = dir + "/events";
+        String snapshotPath   = dir + "/snapshots";
+        String buyId = UUID.randomUUID().toString().substring(0, 8);
+        long placedAtNanos;
+
+        int oePort1 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx1 = startContext(
+                oePort1, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath);
+        ArtioFixTestClient client1 = null;
+        try {
+            ctx1.getBean(MarketStateManager.class).open();
+            client1 = startClient(ctx1, oePort1, ctx1.getBean(MediaDriver.class));
+            // Good for five more seconds of venue time (the clock runs at real speed).
+            String expireTime = DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss").withZone(ZoneOffset.UTC)
+                    .format(ctx1.getBean(VenueClock.class).instant().plusSeconds(5));
+            placedAtNanos = System.nanoTime();
+            client1.send(ArtioNewOrderSingleBuilder.create().clOrdId(buyId).symbol("AAPL").side('1')
+                    .orderType('2').timeInForce('6').expireTime(expireTime).quantity("10").price("1").build(),
+                    buyId);
+            Assertions.assertThat(client1.awaitExecReport(buyId, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                    .isEqualTo('0');
+        } finally {
+            if (client1 != null) {
+                client1.stop();
+            }
+            ctx1.close();
+        }
+
+        // The venue stays down until the order's expiry has passed.
+        LockSupport.parkNanos(Math.max(500_000_000L, 7_000_000_000L - (System.nanoTime() - placedAtNanos)));
+
+        int oePort2 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx2 = startContext(
+                oePort2, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath);
+        ArtioFixTestClient client2 = null;
+        try {
+            ctx2.getBean(MarketStateManager.class).open();
+            GtdExpiryMonitor monitor = ctx2.getBean(GtdExpiryMonitor.class);
+            long deadline = System.nanoTime() + TIMEOUT.toNanos();
+            while (monitor.overdueExpiryPending()) {
+                Assertions.assertThat(System.nanoTime()).as("the overdue order's expiry is confirmed")
+                        .isLessThan(deadline);
+                LockSupport.parkNanos(5_000_000L);
+            }
+            Assertions.assertThat(monitor.pendingCount()).as("nothing is left to expire").isZero();
+            Assertions.assertThat(monitor.expiredAtRecovery())
+                    .as("the recovered order was overdue and was expired at recovery").isEqualTo(1);
+
+            client2 = startClient(ctx2, oePort2, ctx2.getBean(MediaDriver.class));
+            String sellId = UUID.randomUUID().toString().substring(0, 8);
+            client2.send(limit(sellId, '2', "10", "1"), sellId);
+            Assertions.assertThat(client2.awaitExecReport(sellId, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                    .as("the sell rests: the expired buy is not in the book").isEqualTo('0');
+        } finally {
+            if (client2 != null) {
+                client2.stop();
+            }
+            ctx2.close();
+        }
+    }
+
+    /// T-0236 (F-004 Rule T-4) — `market.pre-trade.max-gtd-days` limits how far ahead a
+    /// good-till-date order's expiry may fall. Here in this class because the limit is a boot
+    /// setting, and this class starts its own venue. The test clock starts on 2026-01-05, and
+    /// the venue's zone is UTC: with a limit of two days, an order good till 2026-01-07 is
+    /// taken and one good till 2026-01-08 is rejected.
+    @Test
+    void aGoodTillDateOrder_furtherAheadThanMaxGtdDays_isRejected() throws Exception {
+        Path dir = Files.createTempDirectory("rc-gtd-max-");
+        int oePort = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx = startContext(
+                oePort, SharedPortAllocator.allocate(), dir + "/commands", dir + "/events", dir + "/snapshots",
+                "--market.pre-trade.max-gtd-days=2");
+        ArtioFixTestClient client = null;
+        try {
+            ctx.getBean(MarketStateManager.class).open();
+            client = startClient(ctx, oePort, ctx.getBean(MediaDriver.class));
+
+            String lastDay = UUID.randomUUID().toString().substring(0, 8);
+            client.send(ArtioNewOrderSingleBuilder.create().clOrdId(lastDay).symbol("AAPL").side('1')
+                    .orderType('2').timeInForce('6').expireDate("20260107").quantity("10").price("1").build(),
+                    lastDay);
+            Assertions.assertThat(client.awaitExecReport(lastDay, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                    .as("two days ahead is within the limit").isEqualTo('0');
+
+            String tooFar = UUID.randomUUID().toString().substring(0, 8);
+            client.send(ArtioNewOrderSingleBuilder.create().clOrdId(tooFar).symbol("AAPL").side('1')
+                    .orderType('2').timeInForce('6').expireDate("20260108").quantity("10").price("1").build(),
+                    tooFar);
+            FixView rejected = client.awaitExecReport(tooFar, TIMEOUT);
+            Assertions.assertThat(rejected.getChar(FixTags.EXEC_TYPE)).isEqualTo('8');
+            Assertions.assertThat(rejected.getString(FixTags.TEXT))
+                    .isEqualTo("GTD expiry exceeds max-gtd-days limit");
+            Assertions.assertThat(rejected.getInt(FixTags.ORD_REJ_REASON))
+                    .as("OrdRejReason: unsupported order characteristic").isEqualTo(11);
+
+            String byTime = UUID.randomUUID().toString().substring(0, 8);
+            client.send(ArtioNewOrderSingleBuilder.create().clOrdId(byTime).symbol("AAPL").side('1')
+                    .orderType('2').timeInForce('6').expireTime("20260108-00:00:01").quantity("10").price("1")
+                    .build(), byTime);
+            Assertions.assertThat(client.awaitExecReport(byTime, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                    .as("an ExpireTime is held to the same limit").isEqualTo('8');
+        } finally {
+            if (client != null) {
+                client.stop();
+            }
+            ctx.close();
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
@@ -310,18 +434,21 @@ class PersistenceRestartSystemTest {
 
     private static ConfigurableApplicationContext startContext(
             final int oePort, final int mdPort,
-            final String commandLogPath, final String eventLogPath, final String snapshotPath) {
+            final String commandLogPath, final String eventLogPath, final String snapshotPath,
+            final String... more) {
+        List<String> args = new ArrayList<>(List.of(
+                "--market.order-entry.port=" + oePort,
+                "--market.market-data.port=" + mdPort,
+                "--market.persistence.command-log-path=" + commandLogPath,
+                "--market.persistence.event-log-path=" + eventLogPath,
+                "--market.persistence.snapshot-path=" + snapshotPath,
+                "--market.persistence.enabled=true"));
+        args.addAll(List.of(more));
         return new SpringApplicationBuilder(MarketApplication.class)
                 .bannerMode(Banner.Mode.OFF)
                 .profiles("restart-test")
                 .web(org.springframework.boot.WebApplicationType.NONE)
-                .run(
-                        "--market.order-entry.port=" + oePort,
-                        "--market.market-data.port=" + mdPort,
-                        "--market.persistence.command-log-path=" + commandLogPath,
-                        "--market.persistence.event-log-path=" + eventLogPath,
-                        "--market.persistence.snapshot-path=" + snapshotPath,
-                        "--market.persistence.enabled=true");
+                .run(args.toArray(new String[0]));
     }
 
     private static ArtioFixTestClient startClient(final ConfigurableApplicationContext venue,

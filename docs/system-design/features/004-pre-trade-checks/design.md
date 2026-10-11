@@ -75,7 +75,7 @@ QuickFIX/J is responsible for FIX protocol-level validation (message format, req
 | `GTC` | 1 | Good Till Cancelled | Cancelled at market close (same as Day in this market) |
 | `IOC` | 3 | Immediate-or-Cancel | Resolved within the matching call |
 | `FOK` | 4 | Fill-or-Kill | Resolved within the matching call |
-| `GTD` | 6 | Good Till Date | Cancelled at the earlier of `ExpireDate`/`ExpireTime` or market close |
+| `GTD` | 6 | Good Till Date | Expires (`ExecType=C`) at its `ExpireDate`/`ExpireTime`, or at the market close of its last trading day if that comes first; stays in the book overnight while its expiry is at or after the next open (F-004 Rule TIF-2) |
 
 Any other `TimeInForce` value is rejected with `OrdRejReason=0` and `Text` indicating unsupported TIF.
 

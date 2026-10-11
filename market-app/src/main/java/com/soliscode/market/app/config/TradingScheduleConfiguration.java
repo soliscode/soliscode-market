@@ -19,6 +19,7 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.session.DailyVolumeStore;
+import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.SessionTradingStateCache;
@@ -52,6 +53,8 @@ public class TradingScheduleConfiguration {
     /// @param publishMarketOpenOnStart true to bootstrap `MARKET_STATE_OPEN`
     ///        at start (test overlays); default false
     /// @param marketStateManager this JVM's market state, when it hosts the session layer
+    /// @param gtdExpiryMonitor the good-till-date expiry monitor, when this JVM hosts the session
+    ///        layer: it is told of each instrument's close (T-0236)
     /// @param topology `market.topology`; outside `ROLE_DRIVEN` the scheduler applies market open /
     ///        close to the local market state itself (T-0195)
     /// @return trading scheduler
@@ -77,6 +80,7 @@ public class TradingScheduleConfiguration {
             final @Value("${market.trading-scheduler.publish-market-open-on-start:false}")
             boolean publishMarketOpenOnStart,
             final ObjectProvider<MarketStateManager> marketStateManager,
+            final ObjectProvider<GtdExpiryMonitor> gtdExpiryMonitor,
             final @Value("${market.topology:}") String topology) {
         List<Integer> instrumentIds = instrumentsProps.instruments() != null
                 ? instrumentsProps.instruments().stream()
@@ -103,6 +107,7 @@ public class TradingScheduleConfiguration {
                 schedules, zoneId, venueClock,
                 adminBroadcastChannel);
         scheduler.setPublishMarketOpenOnStart(publishMarketOpenOnStart);
+        scheduler.setGtdExpiryMonitor(gtdExpiryMonitor.getIfAvailable());
         // T-0195: outside role-driven deployments no broadcast consumer applies MARKET_STATE_* to this
         // JVM's session layer, so the scheduler applies it directly.
         if (!"ROLE_DRIVEN".equals(topology)) {

@@ -481,7 +481,7 @@ All new configuration keys live under `market.pre-trade.*` and `market.instrumen
 | `trading-hours.open` | UTC time | (absent) | T-3: market open time (inclusive) |
 | `trading-hours.close` | UTC time | (absent) | T-3: market close time (exclusive) |
 | `trading-hours.timezone` | ZoneId string | `UTC` | T-3: timezone for open/close cron |
-| `max-gtd-days` | int | (absent) | T-4: max forward days for GTD ExpireDate |
+| `max-gtd-days` | int | (absent) | T-4: how many calendar days ahead (venue zone) a GTD expiry may fall; beyond it the order is rejected, `OrdRejReason=11`. `PreTradeProperties.maxGtdDays` → `PreTradeValidator.setMaxGtdDays` (T-0236) |
 | `rate-limit.orders-per-second` | int | (absent) | R-1: per-session token bucket capacity |
 | `rate-limit.burst` | int | (absent) | R-1: one-time burst tokens |
 | `rate-limit.firm-orders-per-second` | int | (absent) | R-1F: global per-firm rate limit default |

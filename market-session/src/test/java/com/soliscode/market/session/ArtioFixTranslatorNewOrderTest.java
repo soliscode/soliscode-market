@@ -32,12 +32,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("unit")
 class ArtioFixTranslatorNewOrderTest {
 
+    private static final java.time.ZoneId NEW_YORK = java.time.ZoneId.of("America/New_York");
+
     private InMemoryInstrumentService instrumentService;
     private OrderContextStore orderContextStore;
     private ArtioFixTranslator translator;
     @SuppressWarnings("NullAway")
     private StubMatchingCommandFactory commandFactory;
     private List<String> rejections;
+    private PreTradeValidator preTradeValidator;
 
     @BeforeEach
     void setUp() {
@@ -69,7 +72,7 @@ class ArtioFixTranslatorNewOrderTest {
         SessionTradingStateCache tc = new SessionTradingStateCache();
         tc.setState(1, TradingState.CONTINUOUS);
 
-        PreTradeValidator preTradeValidator = new PreTradeValidator(
+        preTradeValidator = new PreTradeValidator(
                 instrumentService, new LastTradePriceCache(16), new BestPriceCache(16),
                 msm, tc, sessionRegistry,
                 new KillSwitchRegistry(),
@@ -248,6 +251,83 @@ class ArtioFixTranslatorNewOrderTest {
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
+
+    // ---- T-0230 / T-0236: a good-till-date order's expiry ----
+
+    private @Nullable MatchingCommand translateGtd(final long orderId, final @Nullable String expireDate,
+            final @Nullable String expireTime) {
+        NewOrderSingleEncoder nos = buildNosWithTif("G-" + orderId, "AAPL", '1', '2', '6', 100L, "10");
+        if (expireDate != null) {
+            nos.expireDate(expireDate.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        }
+        if (expireTime != null) {
+            nos.expireTime(expireTime.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        }
+        ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
+        translator.setVenueZone(NEW_YORK);
+        return translator.translateNewOrder(f.buffer(), f.offset(), f.length(),
+                1, orderId, 0, "CLIENT1", 0, null, rejectCallback());
+    }
+
+    @Test
+    void aGoodTillDateOrder_expiresAtTheEndOfItsExpireDate_inTheVenueZone() {
+        assertThat(translateGtd(101L, "20990105", null)).isNotNull();
+
+        assertThat(Objects.requireNonNull(orderContextStore.get(101L)).gtdExpireAt())
+                .isEqualTo(java.time.LocalDate.of(2099, 1, 6).atStartOfDay(NEW_YORK).toInstant().toEpochMilli());
+    }
+
+    @Test
+    void aGoodTillDateOrder_expiresAtItsExpireTime_whichWinsOverTheDate() {
+        assertThat(translateGtd(102L, "20990105", "20990103-14:30:00")).isNotNull();
+        assertThat(translateGtd(103L, null, "20990103-14:30:00.250")).isNotNull();
+
+        long at = java.time.Instant.parse("2099-01-03T14:30:00Z").toEpochMilli();
+        assertThat(Objects.requireNonNull(orderContextStore.get(102L)).gtdExpireAt()).isEqualTo(at);
+        assertThat(Objects.requireNonNull(orderContextStore.get(103L)).gtdExpireAt()).isEqualTo(at + 250);
+    }
+
+    @Test
+    void aGoodTillDateOrder_withNoExpiry_aPastOne_orAnUnreadableOne_isRejected() {
+        assertThat(translateGtd(104L, null, null)).isNull();
+        assertThat(translateGtd(105L, "20000105", null)).isNull();
+        assertThat(translateGtd(106L, "2099-1-5", null)).isNull();
+        assertThat(translateGtd(107L, null, "20990103 14:30:00")).isNull();
+
+        assertThat(rejections).hasSize(4).allMatch(r -> r.contains("GTD expiry is in the past"));
+        assertThat(orderContextStore.get(104L)).as("no context is kept for a rejected order").isNull();
+    }
+
+    @Test
+    void aGoodTillDateOrder_beyondMaxGtdDays_isRejectedAsAnUnsupportedOrderCharacteristic() {
+        preTradeValidator.setMaxGtdDays(30, NEW_YORK);
+        List<Integer> codes = new ArrayList<>();
+        NewOrderSingleEncoder nos = buildNosWithTif("G-108", "AAPL", '1', '2', '6', 100L, "10");
+        nos.expireDate("20990105".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        ArtioOutboundTestSupport.EncodedFrame f = encode(nos);
+
+        MatchingCommand cmd = translator.translateNewOrder(f.buffer(), f.offset(), f.length(),
+                1, 108L, 0, "CLIENT1", 0, null, new ArtioFixTranslator.RejectionCallback() {
+                    @Override
+                    public void rejectOrder(final long orderId, final String reason) {
+                        rejections.add("ORDER:" + reason);
+                    }
+                    @Override
+                    public void rejectOrderWithReason(final long orderId, final int ordRejReason,
+                            final String reason) {
+                        codes.add(ordRejReason);
+                        rejections.add("ORDER:" + reason);
+                    }
+                    @Override
+                    public void rejectCancel(final String reason) {
+                        rejections.add("CANCEL:" + reason);
+                    }
+                });
+
+        assertThat(cmd).isNull();
+        assertThat(rejections).containsExactly("ORDER:GTD expiry exceeds max-gtd-days limit");
+        assertThat(codes).containsExactly(11);
+    }
 
     private ArtioFixTranslator.RejectionCallback rejectCallback() {
         return new ArtioFixTranslator.RejectionCallback() {

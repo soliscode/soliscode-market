@@ -1,5 +1,6 @@
 package com.soliscode.market.app.config;
 
+import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -69,6 +70,7 @@ public class PreTradeConfiguration {
     /// @param dailyVolumeStore daily volume store
     /// @param preTrade pre-trade properties
     /// @param matching matching properties
+    /// @param tradingSchedule trading schedule properties (the venue's time zone)
     /// @return pre-trade validator
     @Bean
     public PreTradeValidator preTradeValidator(
@@ -87,7 +89,8 @@ public class PreTradeConfiguration {
             final PositionStore positionStore,
             final DailyVolumeStore dailyVolumeStore,
             final PreTradeProperties preTrade,
-            final MatchingProperties matching) {
+            final MatchingProperties matching,
+            final TradingScheduleProperties tradingSchedule) {
 
         int maxRestingOrders = preTrade.maxRestingOrders() > 0
                 ? preTrade.maxRestingOrders()
@@ -117,6 +120,12 @@ public class PreTradeConfiguration {
                 transactTimeFutureSkewMs,
                 maxRestingOrders,
                 entryPolicy);
+
+        // T-0236: how far ahead a good-till-date expiry may fall (Rule T-4).
+        if (preTrade.maxGtdDays() != null && preTrade.maxGtdDays() > 0) {
+            String zone = tradingSchedule.timezone();
+            validator.setMaxGtdDays(preTrade.maxGtdDays(), ZoneId.of(zone != null ? zone : "UTC"));
+        }
 
         // Feature 025: wire peg config if present
         if (matching.peg() != null) {

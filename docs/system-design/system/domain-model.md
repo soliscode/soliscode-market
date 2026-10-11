@@ -519,4 +519,4 @@ An event sent from the matching layer to each session's inbound queue whenever t
 | GTC | 1 | Good Till Cancelled | Configurable: when `market.sessions.gtc-carry-over=false` (default), cancelled at market close and EOD cut — identical to Day. When `true`, survives EOD and is re-validated at next-day PRE_OPEN. |
 | IOC | 3 | Immediate-or-Cancel | Resolved within the matching call |
 | FOK | 4 | Fill-or-Kill | Resolved within the matching call |
-| GTD | 6 | Good Till Date | Cancelled at the earlier of `ExpireDate`/`ExpireTime` or market close |
+| GTD | 6 | Good Till Date | Expires (`ExecType=C`) at its `ExpireDate`/`ExpireTime`, or at the market close of its last trading day if that comes first; stays in the book overnight while its expiry is at or after the next open (F-004 Rule TIF-2) |

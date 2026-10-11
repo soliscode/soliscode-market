@@ -87,7 +87,7 @@ Peg orders support the following TimeInForce values:
 |-------------|------------------------|
 | `Day` | Active for the current trading session; cancelled at market close |
 | `GTC` | Treated identically to `Day` in this single-session market; cancelled at market close |
-| `GTD` | Cancelled at the earlier of `ExpireDate`/`ExpireTime` or market close |
+| `GTD` | Expires (`ExecType=C`) at its `ExpireDate`/`ExpireTime`, or at the market close of its last trading day if that comes first; stays in the book overnight while its expiry is at or after the next open (F-004 Rule TIF-2) |
 
 The session layer rejects a peg order carrying `TimeInForce=IOC` or `TimeInForce=FOK` with `OrdRejReason=0`, `Text="Peg orders do not support IOC or FOK"`.
 

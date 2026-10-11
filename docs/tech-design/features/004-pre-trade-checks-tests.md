@@ -214,7 +214,7 @@ Tests Rule T-4. Uses `FixedClock`.
 | `should_reject_gtdOrder_when_expireDateIsInPast` | Past `ExpireDate` → `OrdRejReason=4`, Text contains "GTD expiry" | AC-PT-19 |
 | `should_accept_gtdOrder_when_expireDateIsInFuture` | Future `ExpireDate` → passes | AC-PT-20 |
 | `should_reject_gtdOrder_when_expireTimeIsInPast_onSameDay` | `ExpireDate` today + past `ExpireTime` → rejected | — |
-| `should_reject_gtdOrder_when_expireDateExceedsMaxGtdDays` | `ExpireDate` more than `max-gtd-days` forward → `OrdRejReason=5` | — |
+| `should_reject_gtdOrder_when_expireDateExceedsMaxGtdDays` | `ExpireDate` more than `max-gtd-days` forward → `OrdRejReason=11` (implemented in T-0236 as `PreTradeValidatorTimeTest.should_reject_gtdOrder_when_expiryIsPastTheLastAllowedDay`) | — |
 | `should_accept_gtdOrder_when_expireDateWithinMaxGtdDays` | Within max-gtd-days → accepted | — |
 | `should_skip_maxGtdDays_when_notConfigured` | `max-gtd-days` absent → no maximum enforced | — |
 

@@ -1,5 +1,8 @@
 package com.soliscode.market.session;
 
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.AuctionSubPhase;
@@ -33,6 +36,10 @@ import com.soliscode.market.api.features.ExecInstFlags;
 public final class PreTradeValidator implements VenueClockAware {
 
     // FIX MsgType constants
+    /// T-0236: the reject text for an expiry beyond `max-gtd-days`.
+    static final String GTD_TOO_FAR_AHEAD = "GTD expiry exceeds max-gtd-days limit";
+    // Longer than any venue day (a 25-hour day when clocks go back).
+    private static final long MILLIS_PER_DAY_AT_MOST = 26L * 60 * 60 * 1000;
     private static final String MSG_TYPE_CANCEL = "F";
     private static final String MSG_TYPE_CANCEL_REPLACE = "G";
 
@@ -77,6 +84,14 @@ public final class PreTradeValidator implements VenueClockAware {
 
     /// T-0218: the venue clock; see [#setVenueClock].
     private volatile VenueClock venueClock = VenueClock.SYSTEM;
+
+    /// T-0236: how many calendar days ahead a good-till-date expiry may fall; 0 for no limit.
+    private volatile int maxGtdDays;
+    private volatile ZoneId venueZone = ZoneOffset.UTC;
+    // The latest allowed expiry, worked out once per venue day. Inbound thread only.
+    private long latestGtdExpiryMillis;
+    private long latestGtdExpiryValidUntil;
+    private int latestGtdExpiryForDays;
 
     /// Creates a validator with risk stores disabled.
     ///
@@ -231,6 +246,29 @@ public final class PreTradeValidator implements VenueClockAware {
     @Override
     public void setVenueClock(final VenueClock venueClockArg) {
         this.venueClock = venueClockArg;
+    }
+
+    /// T-0236: limits how far ahead a good-till-date order's expiry may fall (F-004 Rule T-4,
+    /// `market.pre-trade.max-gtd-days`). An order is rejected when its expiry is later than the
+    /// end of the day `days` calendar days after today, in the venue's time zone.
+    ///
+    /// @param days the limit in calendar days; 0 or less for no limit
+    /// @param zone the venue's time zone
+    public void setMaxGtdDays(final int days, final ZoneId zone) {
+        this.venueZone = zone;
+        this.maxGtdDays = Math.max(0, days);
+    }
+
+    private long latestGtdExpiry(final long nowMs) {
+        int days = maxGtdDays;
+        if (nowMs >= latestGtdExpiryValidUntil || days != latestGtdExpiryForDays
+                || nowMs < latestGtdExpiryValidUntil - MILLIS_PER_DAY_AT_MOST) {
+            ZoneId zone = venueZone;
+            latestGtdExpiryMillis = GtdExpiryTime.latestAllowed(nowMs, days, zone);
+            latestGtdExpiryValidUntil = GtdExpiryTime.startOfDay(nowMs, 1, zone);
+            latestGtdExpiryForDays = days;
+        }
+        return latestGtdExpiryMillis;
     }
 
     /// Sets the peg order configuration. Called by Spring wiring after construction.
@@ -476,6 +514,10 @@ public final class PreTradeValidator implements VenueClockAware {
             if (ctx.gtdExpireAt()
                     <= nowMs) {
                 return "GTD expiry is in the past";
+            }
+            // T-0236 (Rule T-4): not further ahead than max-gtd-days allows.
+            if (maxGtdDays > 0 && ctx.gtdExpireAt() > latestGtdExpiry(nowMs)) {
+                return GTD_TOO_FAR_AHEAD;
             }
         }
 

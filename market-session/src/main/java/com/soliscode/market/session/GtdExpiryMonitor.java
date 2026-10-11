@@ -1,10 +1,15 @@
 package com.soliscode.market.session;
 
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
 import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -46,6 +51,10 @@ public final class GtdExpiryMonitor implements Runnable {
     /// T-0230: orders whose expiry cancel has been dispatched and not yet answered. The cancel's
     /// confirmation is reported to the participant as an expiry, not a cancellation.
     private final Set<Long> expiring = ConcurrentHashMap.newKeySet();
+    /// T-0236: orders already past their expiry when the session layer recovered, whose expiry
+    /// cancel has not been answered yet. Logons are held while there are any (F-009 Rule P-20).
+    private final Set<Long> overdueAtRecovery = ConcurrentHashMap.newKeySet();
+    private final AtomicInteger expiredAtRecovery = new AtomicInteger();
     private volatile @Nullable Thread thread;
 
     /// Creates a monitor with the system clock.
@@ -126,7 +135,79 @@ public final class GtdExpiryMonitor implements Runnable {
                 || (execType == ExecType.FILL.wireValue() && event.leavesQuantity() == 0)) {
             unregister(orderId);
             expiring.remove(orderId);
+            overdueAtRecovery.remove(orderId);
         }
+    }
+
+    /// T-0236 (F-009 Rule P-20): expires, on the caller's thread, every registered order whose
+    /// expiry has already passed. Called once after the session layer has recovered its orders
+    /// and before it takes logons: until each of these cancels is answered,
+    /// [#overdueExpiryPending] holds, and the acceptor refuses logons.
+    ///
+    /// @return how many orders were overdue
+    public int expireOverdue() {
+        long now = clock.getAsLong();
+        List<GtdEntry> due = take(e -> e.expireAt() <= now);
+        for (GtdEntry entry : due) {
+            overdueAtRecovery.add(entry.orderId());
+            dispatchExpiry(entry);
+        }
+        expiredAtRecovery.addAndGet(due.size());
+        if (!due.isEmpty()) {
+            log.info("GTD recovery: {} order(s) past their expiry, expiring before logons", due.size());
+        }
+        return due.size();
+    }
+
+    /// T-0236: how many orders were found past their expiry at recovery.
+    ///
+    /// @return the count
+    public int expiredAtRecovery() {
+        return expiredAtRecovery.get();
+    }
+
+    /// T-0236: whether an order that was overdue at recovery is still waiting for its expiry to
+    /// be confirmed.
+    ///
+    /// @return `true` while logons must be held
+    public boolean overdueExpiryPending() {
+        return !overdueAtRecovery.isEmpty();
+    }
+
+    /// T-0236 (F-004 Rule TIF-2): the market has closed. Expires every registered order of the
+    /// instrument whose expiry falls before `nextOpenMillis`, the next time the instrument
+    /// trades: such an order could never trade again, so it ends with the trading day, not at
+    /// its own later expiry time. Orders due at or after the next open stay.
+    ///
+    /// @param instrumentId the instrument that closed, or `-1` for every instrument
+    /// @param nextOpenMillis the instrument's next open, in epoch milliseconds
+    /// @return how many orders were expired
+    public int expireDueBefore(final int instrumentId, final long nextOpenMillis) {
+        List<GtdEntry> due = take(e -> e.expireAt() < nextOpenMillis
+                && (instrumentId < 0 || e.instrumentId() == instrumentId));
+        for (GtdEntry entry : due) {
+            dispatchExpiry(entry);
+        }
+        if (!due.isEmpty()) {
+            log.info("GTD close: {} order(s) of instrument {} due before the next open, expired",
+                    due.size(), instrumentId);
+        }
+        return due.size();
+    }
+
+    private List<GtdEntry> take(final Predicate<GtdEntry> which) {
+        List<GtdEntry> taken = new ArrayList<>();
+        synchronized (lock) {
+            for (Iterator<GtdEntry> it = expiryQueue.iterator(); it.hasNext();) {
+                GtdEntry entry = it.next();
+                if (which.test(entry)) {
+                    it.remove();
+                    taken.add(entry);
+                }
+            }
+        }
+        taken.sort(null);
+        return taken;
     }
 
     /// T-0230: registers an order for expiry if it is good-till-date with an expiry time. Used
@@ -157,6 +238,9 @@ public final class GtdExpiryMonitor implements Runnable {
     /// @param stillOpen whether the refusal leaves the order open
     /// @param ctx the order's context, or `null`
     public void onRefusal(final long orderId, final boolean stillOpen, final @Nullable MutableOrderContext ctx) {
+        // T-0236: a refused expiry no longer holds logons. If the order is gone there is nothing
+        // to wait for; if cancels are frozen it expires when they thaw, as for a running venue.
+        overdueAtRecovery.remove(orderId);
         if (!expiring.remove(orderId) || !stillOpen || ctx == null) {
             return;
         }
@@ -234,12 +318,8 @@ public final class GtdExpiryMonitor implements Runnable {
 
             // Drain all expired entries
             long now = clock.getAsLong();
-            synchronized (lock) {
-                while (!expiryQueue.isEmpty() && expiryQueue.peek().expireAt()
-                    <= now) {
-                    GtdEntry expired = expiryQueue.poll();
-                    dispatchExpiry(expired);
-                }
+            for (GtdEntry expired : take(e -> e.expireAt() <= now)) {
+                dispatchExpiry(expired);
             }
         }
     }
@@ -269,7 +349,9 @@ public final class GtdExpiryMonitor implements Runnable {
                 // order silently never expiring.
                 log.error("GTD expiry dispatch FAILED (queue full): orderId={} — requeued",
                         entry.orderId());
-                expiryQueue.add(entry);
+                synchronized (lock) {
+                    expiryQueue.add(entry);
+                }
                 return;
             }
             log.info("GTD expiry dispatched: orderId={} sessionId={}",

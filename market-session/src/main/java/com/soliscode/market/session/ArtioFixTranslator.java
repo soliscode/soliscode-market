@@ -1170,7 +1170,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
         if ("Auction freeze in effect".equals(text)) {
             return RejectCause.AUCTION_FREEZE;
         }
-        if ("Unsupported TimeInForce".equals(text)) {
+        if ("Unsupported TimeInForce".equals(text) || PreTradeValidator.GTD_TOO_FAR_AHEAD.equals(text)) {
             return RejectCause.UNSUPPORTED_TIME_IN_FORCE;
         }
         if ("Unknown instrument".equals(text)) {

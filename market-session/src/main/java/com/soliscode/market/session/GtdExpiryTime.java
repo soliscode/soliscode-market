@@ -1,6 +1,7 @@
 package com.soliscode.market.session;
 
 import java.time.DateTimeException;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -41,6 +42,29 @@ final class GtdExpiryTime {
             return INVALID;
         }
         return INVALID;
+    }
+
+    /// T-0236 — the latest expiry a good-till-date order may carry under a `max-gtd-days` limit:
+    /// the end of the day `maxDays` calendar days after today, in the venue's time zone.
+    ///
+    /// @param nowMillis the venue time, in epoch milliseconds
+    /// @param maxDays how many calendar days ahead an expiry may fall
+    /// @param venueZone the venue's time zone
+    /// @return the latest allowed expiry, in epoch milliseconds
+    static long latestAllowed(final long nowMillis, final int maxDays, final ZoneId venueZone) {
+        return startOfDay(nowMillis, maxDays + 1, venueZone);
+    }
+
+    /// T-0236 — midnight starting the day `daysAhead` days after the day of `nowMillis`, in the
+    /// venue's time zone.
+    ///
+    /// @param nowMillis a time, in epoch milliseconds
+    /// @param daysAhead days after that time's day
+    /// @param venueZone the venue's time zone
+    /// @return the start of that day, in epoch milliseconds
+    static long startOfDay(final long nowMillis, final int daysAhead, final ZoneId venueZone) {
+        return Instant.ofEpochMilli(nowMillis).atZone(venueZone).toLocalDate().plusDays(daysAhead)
+                .atStartOfDay(venueZone).toInstant().toEpochMilli();
     }
 
     private static long utcTimestamp(final CharSequence text) {

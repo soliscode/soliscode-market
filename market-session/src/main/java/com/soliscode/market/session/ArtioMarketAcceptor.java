@@ -13,6 +13,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 import org.agrona.DirectBuffer;
 import org.jspecify.annotations.Nullable;
@@ -209,6 +210,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
     private final AtomicBoolean recoveryComplete;
     private volatile boolean quiescenceWaiting;
+    /// T-0236 (F-009 Rule P-20): while this holds, good-till-date orders that were overdue at
+    /// recovery are still being expired, and logons are refused.
+    private volatile BooleanSupplier overdueExpiryPending = () -> false;
 
     // --- Per-session state ---
 
@@ -373,6 +377,16 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     public void setRecoveryComplete() {
         recoveryComplete.set(true);
         LOG.info("Recovery complete — accepting new logons");
+    }
+
+    /// T-0236 (F-009 Rule P-20): sets the condition under which logons are refused because
+    /// good-till-date orders that were overdue at recovery have not been expired yet. Set before
+    /// [#setRecoveryComplete], so that there is no moment at which a logon is taken while such
+    /// an order is still open.
+    ///
+    /// @param pending `true` while logons must be held
+    public void setOverdueExpiryHold(final BooleanSupplier pending) {
+        this.overdueExpiryPending = pending;
     }
 
     /// LEGACY fallback reseed (T-0149): only meaningful when persistence is
@@ -607,6 +621,11 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                                     final String senderCompId, final String targetCompId) {
         if (!recoveryComplete.get()) {
             LOG.warn("Rejecting logon — recovery not complete: {}", compositeKey);
+            session.logoutAndDisconnect();
+            return true;
+        }
+        if (overdueExpiryPending.getAsBoolean()) {
+            LOG.warn("Rejecting logon — overdue good-till-date orders are being expired: {}", compositeKey);
             session.logoutAndDisconnect();
             return true;
         }

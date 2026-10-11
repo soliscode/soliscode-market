@@ -1,0 +1,148 @@
+package com.soliscode.market.session;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.ExecType;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.OrderContext;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.session.fixoe.OeOutboundSender;
+import com.soliscode.market.session.fixoe.plugins.fix44standard.Fix44OeStandardPlugin;
+
+import uk.co.real_logic.artio.session.Session;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/// T-0230 / T-0236 — how the outbound-event poller reports the end of a good-till-date order:
+/// the confirmation of the cancel the expiry monitor sent is reported as `Expired`; any other
+/// cancellation is reported as what it is.
+@Tag("unit")
+class ArtioOutboundEventPollerGtdExpiryTest {
+
+    private static final long ORDER_ID = (1L << 48) | 9L;
+
+    private final List<Integer> reportedExecTypes = new ArrayList<>();
+    private final List<Long> reportedCumQty = new ArrayList<>();
+    private final OrderContextStore store = new OrderContextStore();
+    private final List<RecordedCancel> cancels = new ArrayList<>();
+    private GtdExpiryMonitor monitor;
+    private ArtioOutboundEventPoller poller;
+    private MutableOrderContext order;
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void setUp() {
+        Transport<MatchingCommand, MatchingEvent> transport = mock(Transport.class);
+        when(transport.send(any())).thenReturn(true);
+        monitor = new GtdExpiryMonitor(
+                new SessionDispatcher(new Transport[] {transport}, new int[] {0, 0}),
+                (sessionId, instrumentId, orderId) -> {
+                    cancels.add(new RecordedCancel(sessionId, instrumentId, orderId));
+                    return mock(MatchingCommand.class);
+                }, () -> 10_000L);
+
+        // The builder is asked to fill a report from the event as the poller chose to report it.
+        ArtioExecutionReportBuilder builder = mock(ArtioExecutionReportBuilder.class);
+        when(builder.fill(any(), any(), anyInt(), any())).thenAnswer(call -> {
+            MatchingEvent reported = call.getArgument(0);
+            reportedExecTypes.add(reported.execType());
+            reportedCumQty.add(reported.cumulativeQuantity());
+            return false;
+        });
+        Map<Integer, Session> sessions = new HashMap<>();
+        sessions.put(1, mock(Session.class));
+        poller = new ArtioOutboundEventPoller(transport, store, builder, sessions,
+                mock(PendingCancelAllRegistry.class), null, null, null, null,
+                mock(ArtioMarketAcceptor.class), participant -> null,
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
+        poller.setGtdExpiryMonitor(monitor);
+
+        order = new MutableOrderContext(new OrderContext(
+                ORDER_ID, "ORD-9", 1, 1, 0, 0, 6, 10_000L, 100L, 0L, 0L, 1, 7, 4_000L, 0L,
+                null, 0L, (byte) 0, 0, 0L, 0), "AAPL", "ACCT1");
+        store.put(order);
+    }
+
+    @Test
+    void theConfirmationOfTheMonitorsCancel_isReportedAsExpired_withTheOrdersCumQty() {
+        monitor.track(order);
+        assertThat(monitor.expireOverdue()).isEqualTo(1);
+        assertThat(cancels).containsExactly(new RecordedCancel(1, 1, ORDER_ID));
+
+        poller.route(event(ExecType.CANCELLED.wireValue(), 0L, 40L));
+
+        assertThat(reportedExecTypes).containsExactly(ExecType.EXPIRED.wireValue());
+        assertThat(reportedCumQty).containsExactly(40L);
+        assertThat(monitor.isExpiring(ORDER_ID)).isFalse();
+        assertThat(monitor.overdueExpiryPending()).isFalse();
+    }
+
+    @Test
+    void aCancellationTheMonitorDidNotSend_isReportedAsCancelled() {
+        monitor.track(order);
+
+        poller.route(event(ExecType.CANCELLED.wireValue(), 0L, 0L));
+
+        assertThat(reportedExecTypes).containsExactly(ExecType.CANCELLED.wireValue());
+        assertThat(monitor.pendingCount()).as("no longer registered for expiry").isZero();
+    }
+
+    @Test
+    void theParticipantsOwnPendingCancel_isAnsweredAsACancel_evenWhileTheOrderIsExpiring() {
+        monitor.track(order);
+        monitor.expireOverdue();
+        order.beginRequest(false, "CXL-9");
+
+        poller.route(event(ExecType.CANCELLED.wireValue(), 0L, 0L));
+
+        assertThat(reportedExecTypes).containsExactly(ExecType.CANCELLED.wireValue());
+    }
+
+    @Test
+    void aNewGoodTillDateOrder_isRegisteredWithTheMonitor_byItsAcknowledgement() {
+        MutableOrderContext later = new MutableOrderContext(new OrderContext(
+                ORDER_ID + 1, "ORD-10", 1, 1, 0, 0, 6, 10_000L, 100L, 0L, 0L, 1, 7, 50_000L, 0L,
+                null, 0L, (byte) 0, 0, 0L, 0), "AAPL", "ACCT1");
+        store.put(later);
+
+        poller.route(event(ORDER_ID + 1, ExecType.NEW.wireValue(), 100L, 0L));
+
+        assertThat(monitor.pendingCount()).isEqualTo(1);
+        assertThat(reportedExecTypes).containsExactly(ExecType.NEW.wireValue());
+    }
+
+    private static MatchingEvent event(final int execType, final long leaves, final long cum) {
+        return event(ORDER_ID, execType, leaves, cum);
+    }
+
+    private static MatchingEvent event(final long orderId, final int execType, final long leaves, final long cum) {
+        return new MatchingEvent() {
+            @Override public int eventType()            { return 1; }
+            @Override public long orderId()             { return orderId; }
+            @Override public int execType()             { return execType; }
+            @Override public long fillPrice()           { return 0L; }
+            @Override public long fillQuantity()        { return 0L; }
+            @Override public long leavesQuantity()      { return leaves; }
+            @Override public long cumulativeQuantity()  { return cum; }
+            @Override public long eventSeqNo()          { return 0L; }
+            @Override public long receiptTimestampNs()  { return 0L; }
+            @Override public long executionTimestampNs(){ return 0L; }
+            @Override public String clOrdId()           { return ""; }
+        };
+    }
+
+    private record RecordedCancel(int sessionId, int instrumentId, long orderId) {
+    }
+}

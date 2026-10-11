@@ -35,7 +35,7 @@ class SessionContextRecoveryHookTest {
     void persistenceDisabled_isNoOp_andLeavesStoreUntouched() {
         OrderContextStore store = new OrderContextStore();
 
-        SessionContextRecoveryHook hook = new SessionContextRecoveryHook(store, null, null, null);
+        SessionContextRecoveryHook hook = new SessionContextRecoveryHook(store, null, null, null, null);
 
         assertThat(hook.persistenceEnabled()).isFalse();
         assertThat(store.size()).isZero();
@@ -47,9 +47,49 @@ class SessionContextRecoveryHookTest {
         com.soliscode.market.session.ArtioMarketAcceptor acceptor =
                 mock(com.soliscode.market.session.ArtioMarketAcceptor.class);
 
-        new SessionContextRecoveryHook(store, null, null, acceptor);
+        new SessionContextRecoveryHook(store, null, null, acceptor, null);
 
         verify(acceptor).setRecoveryComplete();
+    }
+
+    /// T-0236 (F-009 Rule P-20): recovered good-till-date orders are registered for expiry, the
+    /// overdue ones are expired, and the logon hold is in place before the recovery gate opens.
+    @Test
+    void recoveredGoodTillDateOrders_areRegistered_andOverdueOnesHoldLogons_beforeTheGateOpens() {
+        OrderContextStore store = new OrderContextStore();
+        store.put(gtdOrder(1L, 4_000L));    // overdue at recovery
+        store.put(gtdOrder(2L, 90_000L));   // not yet due
+        java.util.List<Long> cancelled = new java.util.ArrayList<>();
+        @SuppressWarnings("unchecked")
+        com.soliscode.market.api.Transport<com.soliscode.market.api.MatchingCommand,
+                com.soliscode.market.api.MatchingEvent> transport = mock(com.soliscode.market.api.Transport.class);
+        org.mockito.Mockito.when(transport.send(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        @SuppressWarnings("unchecked")
+        com.soliscode.market.api.Transport<com.soliscode.market.api.MatchingCommand,
+                com.soliscode.market.api.MatchingEvent>[] shards = new com.soliscode.market.api.Transport[] {transport};
+        com.soliscode.market.session.GtdExpiryMonitor monitor = new com.soliscode.market.session.GtdExpiryMonitor(
+                new com.soliscode.market.session.SessionDispatcher(shards, new int[] {0, 0}),
+                (sessionId, instrumentId, orderId) -> {
+                    cancelled.add(orderId);
+                    return mock(com.soliscode.market.api.MatchingCommand.class);
+                }, () -> 10_000L);
+        com.soliscode.market.session.ArtioMarketAcceptor acceptor =
+                mock(com.soliscode.market.session.ArtioMarketAcceptor.class);
+
+        new SessionContextRecoveryHook(store, null, null, acceptor, monitor);
+
+        assertThat(cancelled).containsExactly(1L);
+        assertThat(monitor.pendingCount()).as("the order not yet due waits for its expiry").isEqualTo(1);
+        assertThat(monitor.overdueExpiryPending()).isTrue();
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(acceptor);
+        order.verify(acceptor).setOverdueExpiryHold(org.mockito.ArgumentMatchers.any());
+        order.verify(acceptor).setRecoveryComplete();
+    }
+
+    private static com.soliscode.market.session.MutableOrderContext gtdOrder(final long orderId, final long expireAt) {
+        return new com.soliscode.market.session.MutableOrderContext(new com.soliscode.market.api.OrderContext(
+                orderId, "ORD-" + orderId, 1, 1, 0, 0, 6, 10_000L, 100L, 0L, 0L, 1, 7, expireAt, 0L,
+                null, 0L, (byte) 0, 0, 0L, 0), "AAPL", "ACCT1");
     }
 
     @Test
@@ -75,7 +115,7 @@ class SessionContextRecoveryHookTest {
 
         try {
             SessionContextRecoveryHook hook =
-                    new SessionContextRecoveryHook(store, writer, reader, null);
+                    new SessionContextRecoveryHook(store, writer, reader, null, null);
 
             // (a) Hook reports persistence enabled.
             assertThat(hook.persistenceEnabled()).isTrue();

@@ -229,6 +229,15 @@ For each such order, `GtdExpiryMonitor` submits a synthetic `Cancel` command dir
 
 **Topology A:** `GtdExpiryMonitor` operates in-memory in Topology A; no recovery expiry step is needed because Topology A has no persistent state to recover.
 
+**As implemented (T-0236).** The step runs in the session layer, which is where a good-till-date order's expiry time is kept (`OrderContextStore`), not in the matching-layer recovery sequence:
+
+- **When.** In `SessionContextRecoveryHook`, after the order-context log is replayed and the event-log catch-up has run, and before `ArtioMarketAcceptor.setRecoveryComplete()` opens the Logon gate.
+- **What.** Every recovered good-till-date order is registered with `GtdExpiryMonitor` again. For each one whose expiry has passed on the venue clock, the monitor sends the ordinary per-order `Cancel` through the normal command path (the sequencer included, so the expiry is in the command log like any other), not a command injected past the sequencer.
+- **The gate.** The acceptor refuses logons ("overdue good-till-date orders are being expired") from before the recovery flag is set until the matching engine has answered each of those cancels. The hold is installed before the flag is set, so there is no moment at which a logon is taken while such an order is still open.
+- **A refused cancel releases the hold.** If the matching engine refuses the cancel because the order is no longer open, there is nothing to wait for. If it refuses because cancels are frozen (a halt, an auction's cancel freeze), the order is retried as for a running venue (Feature 004 Rule TIF-2) and logons are not held for it: a halted venue must still take logons.
+- **Idempotent.** A recovered order that is no longer open in the book is answered with a refusal, not a second `Expired`.
+- **Not delivered to an offline participant.** The `Expired` report is sent to the owning session only if it is logged on, which at this point it cannot be. The venue does not store execution reports for a participant who is offline (true of every report, not only this one), so AC-P-20b is **not met**: after logging on, the participant finds the order gone (a cancel request for it is rejected as unknown) but is not sent the `Expired` report.
+
 ## Acceptance Criteria
 
 | ID | Criterion | Verification |
@@ -277,7 +286,7 @@ For each such order, `GtdExpiryMonitor` submits a synthetic `Cancel` command dir
 | AC-P-19e | After a crash mid-IOC/FOK sweep and restart, the trade record store contains exactly the fills produced by the complete recovery-replay execution, with no duplicates from the pre-crash partial execution | Integration |
 | AC-P-19f | Session layer `EventLogCatchUpReader`: on encountering a `RECOVERY_FENCE` event during catch-up, entries in the orphan range `[safePosition, RECOVERY_FENCE_index)` are skipped and no orphan-derived `ExecutionReport` messages are stored in the QFJ `MessageStore` or delivered to reconnecting FIX clients; processing resumes from `RECOVERY_FENCE_index + 1` (see Feature 014 Rule SL-03) | Integration |
 | AC-P-20a | After recovery completes and before the Logon gate opens, all GTD orders whose `expireAt` has elapsed receive `ExecType=Expired` events appended to the event log | Integration |
-| AC-P-20b | GTD expiry events generated during recovery are visible in the QFJ message store and delivered to reconnecting clients via `ResendRequest` | Integration |
+| AC-P-20b | **Not met** (see Rule P-20, as implemented): GTD expiry events generated during recovery are visible in the QFJ message store and delivered to reconnecting clients via `ResendRequest` | Integration |
 | AC-P-20c | No expired GTD order appears as a resting order in the recovered order book when the Logon gate opens | Integration |
 | AC-P-21 | On planned handoff, the standby's last applied seqNo at promotion time equals the primary's last log entry seqNo at handoff point N; no commands are replayed that were already applied by the primary | Integration |
 

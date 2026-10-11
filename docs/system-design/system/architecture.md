@@ -909,7 +909,8 @@ Notes:
 - **Clock.** The monitor expires an order when the venue clock (`VenueClock`, T-0218) reaches its expiry, and re-reads the clock at least every 250 ms so that a moved clock takes effect.
 - The GTD monitor uses the same MPSC inbound queue as FIX client session threads; no special priority or dedicated channel.
 - If the client has disconnected by the time the expiry fires, the `ExecutionReport` is routed to the audit queue only (same behaviour as cancel-on-disconnect).
-- On session layer restart (Topology B/C crash recovery): the `GtdExpiryMonitor` rebuilds its priority queue from `OrderContextStore` during event-log catch-up; orders whose `expireAt` has already passed are expired immediately on recovery.
+- On session layer restart (Topology B/C crash recovery): the recovery hook registers the recovered good-till-date orders with the `GtdExpiryMonitor` after event-log catch-up; orders whose `expireAt` has already passed are expired at once, and the acceptor refuses logons until those expiries are confirmed (F-009 Rule P-20, T-0236).
+- **At the market close (T-0236).** When an instrument becomes `CLOSED`, and in the end-of-day reset, the `TradingScheduler` has the monitor expire that instrument's orders due before its next open (F-004 Rule TIF-2). Orders due later stay in the book overnight.
 - **Allocation-free Cancel construction:** `GtdExpiryMonitor` constructs the synthetic Cancel command by writing into a pre-allocated `DirectBuffer` using the SBE flyweight encoder — the same buffer reused on every expiry fire. No heap allocation occurs on the expiry thread. The MPSC `offer()` passes the buffer reference to the sequencer thread (Topology B/C) or matching thread (Topology A), which reads and processes it before the GTD monitor reuses the buffer on the next expiry cycle. Because the GTD monitor is single-threaded and wakes only when the next expiry has passed (not on a tight loop), the buffer is never in concurrent use.
 
 ---

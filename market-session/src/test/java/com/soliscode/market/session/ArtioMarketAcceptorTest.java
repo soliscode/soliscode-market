@@ -149,6 +149,20 @@ class ArtioMarketAcceptorTest {
         assertThat(acceptor.loggedInSessionIds()).isEmpty();
     }
 
+    /// T-0236 (F-009 Rule P-20): no logon while orders overdue at recovery are being expired.
+    @Test
+    void onSessionStart_blockedWhileOverdueGoodTillDateOrdersAreBeingExpired() {
+        java.util.concurrent.atomic.AtomicBoolean pending = new java.util.concurrent.atomic.AtomicBoolean(true);
+        acceptor.setOverdueExpiryHold(pending::get);
+
+        acceptor.onSessionStart(mockSession(SENDER, TARGET, 106L));
+        assertThat(acceptor.loggedInSessionIds()).isEmpty();
+
+        pending.set(false);
+        acceptor.onSessionStart(mockSession(SENDER, TARGET, 107L));
+        assertThat(acceptor.loggedInSessionIds()).as("taken once the expiries are confirmed").hasSize(1);
+    }
+
     @Test
     void onSessionStart_blockedByPendingCancelAll() {
         pendingCancelAllRegistry.register(/* sessionId */ 42, SENDER, TARGET, /* affectedOrders */ 0);

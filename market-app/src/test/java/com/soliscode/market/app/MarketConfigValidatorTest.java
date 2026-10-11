@@ -122,7 +122,7 @@ class MarketConfigValidatorTest {
         private CodecProperties codec = new CodecProperties(null);
         private MatchingProperties matching = validMatching();
         private MarketDataProperties marketData = validMarketData();
-        private PreTradeProperties preTrade = new PreTradeProperties(0, null, null);
+        private PreTradeProperties preTrade = new PreTradeProperties(0, null, null, null);
         private SessionStoreProperties sessionStore =
                 new SessionStoreProperties(null, null, null, null);
         private SessionsProperties sessions = new SessionsProperties(
@@ -393,7 +393,7 @@ class MarketConfigValidatorTest {
         var priceBand = new PreTradeProperties.PriceBand(
                 true, PreTradeProperties.PriceBand.PriceBandReference.LAST_TRADE, 0);
         Cfg cfg = new Cfg();
-        cfg.preTrade = new PreTradeProperties(1000, priceBand, null);
+        cfg.preTrade = new PreTradeProperties(1000, priceBand, null, null);
         assertFails(cfg, "Price band width-bps must be >= 1");
     }
 
@@ -446,7 +446,7 @@ class MarketConfigValidatorTest {
         Cfg cfg = new Cfg();
         cfg.matching = matching(1, 100, 100, 10, null,
                 MatchingProperties.MarketOrderPriceProtection.NONE);
-        cfg.preTrade = new PreTradeProperties(200, null, null); // max-resting > pool
+        cfg.preTrade = new PreTradeProperties(200, null, null, null); // max-resting > pool
         assertFails(cfg, "order-state-pool-size must be >= max-resting-orders");
     }
 
@@ -519,7 +519,7 @@ class MarketConfigValidatorTest {
         Cfg cfg = new Cfg();
         cfg.matching = matching(1, 100, 100, 10, null,
                 MatchingProperties.MarketOrderPriceProtection.NONE);
-        cfg.preTrade = new PreTradeProperties(100, null, null);
+        cfg.preTrade = new PreTradeProperties(100, null, null, null);
         assertValidates(cfg);
     }
 

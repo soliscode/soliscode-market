@@ -324,7 +324,7 @@
 | `should_rejectGtdInPast_when_T4applies` | ExpireDate is yesterday | OrdRejReason=4, T-4 text |
 | `should_acceptGtdInFuture_when_T4applies` | ExpireDate is tomorrow | null |
 | `should_skipT4_when_tifIsNotGtd` | TIF=Day | null |
-| `should_rejectGtdExceedingMaxDays_when_configured` | ExpireDate 100 days out; maxGtdDays=30 | OrdRejReason=5, max-gtd-days text |
+| `should_reject_gtdOrder_when_expiryIsPastTheLastAllowedDay` (and the boundary, venue-zone and unset cases beside it, T-0236) | Expiry one millisecond past the end of the 30th day; maxGtdDays=30 | `GTD expiry exceeds max-gtd-days limit` (`OrdRejReason=11`, asserted in `ArtioFixTranslatorNewOrderTest`) |
 
 ### `PreTradeValidatorInstrumentStateTest`
 

@@ -9,11 +9,14 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /// @param maxRestingOrders max resting orders per session
 /// @param priceBand price band settings
 /// @param tradingHours trading hours settings
+/// @param maxGtdDays how many calendar days ahead a good-till-date order's expiry may fall
+///        (F-004 Rule T-4); absent or not positive for no limit
 @ConfigurationProperties(prefix = "market.pre-trade")
 public record PreTradeProperties(
         int maxRestingOrders,
         @Nullable PriceBand priceBand,
-        @Nullable TradingHours tradingHours
+        @Nullable TradingHours tradingHours,
+        @Nullable Integer maxGtdDays
 ) {
     /// Price band validation settings.
     ///

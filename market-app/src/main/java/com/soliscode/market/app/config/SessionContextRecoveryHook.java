@@ -4,8 +4,11 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.EventLogCatchUpReader;
+import com.soliscode.market.session.GtdExpiryMonitor;
+import com.soliscode.market.session.MutableOrderContext;
 import com.soliscode.market.session.OrderContextLogWriter;
 import com.soliscode.market.session.OrderContextStore;
 
@@ -52,11 +55,13 @@ public final class SessionContextRecoveryHook {
     /// @param writer          durable Chronicle-Queue-backed writer (null when persistence disabled)
     /// @param eventLogCatchUp matching event-log catch-up reader (null when persistence disabled)
     /// @param marketAcceptor  Artio market acceptor (null in relay processes)
+    /// @param gtdExpiryMonitor the good-till-date expiry monitor (null where there is none)
     public SessionContextRecoveryHook(
             final OrderContextStore store,
             final @Nullable OrderContextLogWriter writer,
             final @Nullable EventLogCatchUpReader eventLogCatchUp,
-            final @Nullable ArtioMarketAcceptor marketAcceptor) {
+            final @Nullable ArtioMarketAcceptor marketAcceptor,
+            final @Nullable GtdExpiryMonitor gtdExpiryMonitor) {
         this.persistenceEnabled = (writer != null && eventLogCatchUp != null);
         if (writer != null && eventLogCatchUp != null) {
             store.replay();
@@ -77,6 +82,22 @@ public final class SessionContextRecoveryHook {
         // "Recovery in progress". `marketAcceptor` is null on the
         // matching-only profile narrowing — in that case there is no
         // FIX listener to unblock.
+        // T-0230 / T-0236 (F-009 Rule P-20): the recovered good-till-date orders are registered
+        // for expiry again, and those already past their expiry are expired now. Logons are held
+        // until each of those expiries is confirmed: the hold is in place before the recovery
+        // flag below opens the gate.
+        if (gtdExpiryMonitor != null) {
+            for (long orderId : store.orderIdsByTimeInForce(TimeInForce.GTD.wireValue())) {
+                MutableOrderContext ctx = store.get(orderId);
+                if (ctx != null) {
+                    gtdExpiryMonitor.track(ctx);
+                }
+            }
+            if (marketAcceptor != null) {
+                marketAcceptor.setOverdueExpiryHold(gtdExpiryMonitor::overdueExpiryPending);
+            }
+            gtdExpiryMonitor.expireOverdue();
+        }
         if (marketAcceptor != null) {
             // Re-seed the orderId allocator past every recovered order so
             // the first post-restart order cannot reuse a recovered

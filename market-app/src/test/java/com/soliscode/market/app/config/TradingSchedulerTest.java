@@ -72,6 +72,79 @@ final class TradingSchedulerTest {
                 "expected at least 5 boundaries, got " + scheduler.scheduledTaskCount());
     }
 
+    // ---------------------------------------------------------------------
+    // T-0236: good-till-date orders at the close (F-004 Rule TIF-2)
+    // ---------------------------------------------------------------------
+
+    @Test
+    void should_expireGtdOrdersDueBeforeTheNextOpen_whenTheInstrumentCloses() {
+        // 16:30 in New York on Monday 2026-01-05: the post-close has just ended.
+        Clock clock = Clock.fixed(
+                ZonedDateTime.of(2026, 1, 5, 16, 30, 0, 0, NY).toInstant(), NY);
+        newScheduler(Map.of(1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()), clock);
+        long nextOpen = ZonedDateTime.of(2026, 1, 6, 9, 30, 0, 0, NY).toInstant().toEpochMilli();
+        assertEquals(nextOpen, scheduler.nextOpenMillis(1));
+
+        @SuppressWarnings("unchecked")
+        Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[] {transport};
+        com.soliscode.market.session.GtdExpiryMonitor monitor = new com.soliscode.market.session.GtdExpiryMonitor(
+                new com.soliscode.market.session.SessionDispatcher(shards, new int[] {0, 0}),
+                (sessionId, instrumentId, orderId) ->
+                        new com.soliscode.market.transport.inprocess.MutableMatchingCommand()
+                                .commandType(CommandType.CANCEL.wireValue())
+                                .sessionId(sessionId).instrumentId(instrumentId).orderId(orderId),
+                () -> clock.millis());
+        scheduler.setGtdExpiryMonitor(monitor);
+        long endOfToday = ZonedDateTime.of(2026, 1, 6, 0, 0, 0, 0, NY).toInstant().toEpochMilli();
+        long endOfTomorrow = ZonedDateTime.of(2026, 1, 7, 0, 0, 0, 0, NY).toInstant().toEpochMilli();
+        monitor.register(endOfToday, 501L, 3, 1);      // good till today
+        monitor.register(nextOpen - 1, 502L, 3, 1);    // good till just before the next open
+        monitor.register(nextOpen, 503L, 3, 1);        // good till the next open
+        monitor.register(endOfTomorrow, 504L, 3, 1);   // good till tomorrow
+
+        assertEquals(2, scheduler.expireGoodTillDateAtClose(1));
+
+        assertEquals(List.of(501L, 502L), transport.commands.stream()
+                .filter(c -> c.commandType() == CommandType.CANCEL.wireValue())
+                .map(MatchingCommand::orderId).toList());
+        assertEquals(2, monitor.pendingCount(), "orders due at or after the next open stay");
+    }
+
+    @Test
+    void should_expireDueGtdOrders_inTheEndOfDayReset_andLeaveTheRest() {
+        Clock clock = Clock.fixed(
+                ZonedDateTime.of(2026, 1, 5, 17, 0, 0, 0, NY).toInstant(), NY);
+        newScheduler(Map.of(1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()), clock);
+        @SuppressWarnings("unchecked")
+        Transport<MatchingCommand, MatchingEvent>[] shards = new Transport[] {transport};
+        com.soliscode.market.session.GtdExpiryMonitor monitor = new com.soliscode.market.session.GtdExpiryMonitor(
+                new com.soliscode.market.session.SessionDispatcher(shards, new int[] {0, 0}),
+                (sessionId, instrumentId, orderId) ->
+                        new com.soliscode.market.transport.inprocess.MutableMatchingCommand()
+                                .commandType(CommandType.CANCEL.wireValue())
+                                .sessionId(sessionId).instrumentId(instrumentId).orderId(orderId),
+                () -> clock.millis());
+        scheduler.setGtdExpiryMonitor(monitor);
+        monitor.register(ZonedDateTime.of(2026, 1, 6, 0, 0, 0, 0, NY).toInstant().toEpochMilli(), 601L, 3, 1);
+        monitor.register(ZonedDateTime.of(2026, 1, 9, 0, 0, 0, 0, NY).toInstant().toEpochMilli(), 602L, 3, 1);
+
+        scheduler.runEndOfDayReset();
+
+        assertEquals(List.of(601L), transport.commands.stream()
+                .filter(c -> c.commandType() == CommandType.CANCEL.wireValue())
+                .map(MatchingCommand::orderId).toList());
+        assertEquals(1, monitor.pendingCount());
+    }
+
+    @Test
+    void should_doNothingAtTheClose_whenThereIsNoExpiryMonitor() {
+        Clock clock = Clock.fixed(
+                ZonedDateTime.of(2026, 1, 5, 16, 30, 0, 0, NY).toInstant(), NY);
+        newScheduler(Map.of(1, InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults()), clock);
+
+        assertEquals(0, scheduler.expireGoodTillDateAtClose(1));
+    }
+
     @Test
     void should_advanceTimeViaInjectedClock_inTests() {
         Clock t0 = Clock.fixed(

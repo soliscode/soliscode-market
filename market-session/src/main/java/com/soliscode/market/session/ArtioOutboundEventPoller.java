@@ -230,6 +230,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
                 LOG.warn("No context for orderId={} execType={} — dropping outbound event",
                         event.orderId(), event.execType());
             }
+            if (gtdExpiryMonitor != null) {
+                gtdExpiryMonitor.onEvent(event, null);
+            }
             fireDownstream(event);
             return;
         }
@@ -359,6 +362,9 @@ public final class ArtioOutboundEventPoller implements Runnable {
         if (ctx == null) {
             LOG.debug("No context for orderId={} — dropping refusal event", orderId);
             pendingCancelAllRegistry.decrementBySessionId(sessionId);
+            if (gtdExpiryMonitor != null) {
+                gtdExpiryMonitor.onRefusal(orderId, false, null);
+            }
             return;
         }
         if (!execReportBuilder.acceptOnce(event, 0)) {

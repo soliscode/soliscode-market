@@ -42,7 +42,7 @@
 | FIX 4.4 | The specific version of the FIX protocol used by this system for all external communication with participants. |
 | FOK | Fill-or-Kill. A TimeInForce value (FIX tag 59=4) requiring the order to be fully filled immediately or cancelled entirely; resolved within the matching call. |
 | GTC | Good Till Cancelled. A TimeInForce value (FIX tag 59=1). Lifetime is configurable via `market.sessions.gtc-carry-over`: when `false` (default), identical to Day — cancelled at market close and at EOD cut. When `true`, GTC orders survive the business-day boundary and are re-validated at next-day PRE_OPEN. |
-| GTD | Good Till Date. A TimeInForce value (FIX tag 59=6) meaning the order is cancelled at the earlier of the specified ExpireDate/ExpireTime or market close. |
+| GTD | Good Till Date. A TimeInForce value (FIX tag 59=6) meaning the order expires at the specified ExpireDate/ExpireTime, or at the market close of its last trading day if that comes first (it stays overnight while its expiry is at or after the next open). |
 | Iceberg order | An order that displays only a portion of its total quantity; the hidden portion refills when the displayed clip is fully consumed. Configurable display priority rule (SAME_PRIORITY or DISPLAY_FIRST). |
 | In-process transport | A transport implementation using in-memory ring buffers for single-process topology (Topology A); objects are passed by reference with no encoding. |
 | Instrument | A tradeable entity identified by a symbol (e.g. AAPL) and an integer instrument identity; each instrument has its own independent order book and may be configured for ORDER, RFQ, or BOTH trading modes. |

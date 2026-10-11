@@ -15,7 +15,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
 
@@ -28,7 +27,6 @@ import com.soliscode.market.api.RejectCause;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.SystemConfigService;
-import com.soliscode.market.api.TimeInForce;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
@@ -60,7 +58,6 @@ import com.soliscode.market.session.KillSwitchRegistry;
 import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.session.MassCancelTotalAffectedSemantics;
-import com.soliscode.market.session.MutableOrderContext;
 import com.soliscode.market.session.OpenOrderTracker;
 import com.soliscode.market.session.OrderContextLogWriter;
 import com.soliscode.market.session.OrderContextStore;
@@ -342,19 +339,16 @@ public class SessionConfiguration {
 
     /// Creates the GTD order expiry monitor.
     ///
+    /// After a session-layer restart `sessionContextRecoveryHook` registers the recovered
+    /// good-till-date orders with it and expires the overdue ones before logons (T-0236).
+    ///
     /// @param sessionDispatcher session dispatcher
-    /// @param cancelOnDisconnectHandler cancel-on-disconnect handler
     /// @param venueClock the venue clock orders expire by (T-0218)
-    /// @param orderContextStore the session's orders; after a restart its open good-till-date
-    ///        orders are registered again (T-0230)
     /// @return GTD expiry monitor
     @Bean(initMethod = "start", destroyMethod = "stop")
-    @DependsOn("sessionContextRecoveryHook")
     public GtdExpiryMonitor gtdExpiryMonitor(
             final SessionDispatcher sessionDispatcher,
-            final CancelOnDisconnectHandler cancelOnDisconnectHandler,
-            final VenueClock venueClock,
-            final OrderContextStore orderContextStore) {
+            final VenueClock venueClock) {
 
         // Per-order Cancel command factory: each expired GTD order produces a
         // single-target Cancel (commandType=2) addressed to that orderId.
@@ -366,16 +360,7 @@ public class SessionConfiguration {
                                 .instrumentId(instrumentId)
                                 .orderId(orderId);
 
-        // T-0230: the monitor runs (initMethod), and after a session-layer restart it starts with
-        // every good-till-date order still open; one whose expiry passed meanwhile expires at once.
-        GtdExpiryMonitor monitor = new GtdExpiryMonitor(sessionDispatcher, cancelFactory, venueClock);
-        for (long orderId : orderContextStore.orderIdsByTimeInForce(TimeInForce.GTD.wireValue())) {
-            MutableOrderContext ctx = orderContextStore.get(orderId);
-            if (ctx != null) {
-                monitor.track(ctx);
-            }
-        }
-        return monitor;
+        return new GtdExpiryMonitor(sessionDispatcher, cancelFactory, venueClock);
     }
 
     /// Creates the session admin command handler.
@@ -991,14 +976,17 @@ public class SessionConfiguration {
     ///                     used here as a presence signal, no setLogWriter call)
     /// @param catchUp      event-log catch-up reader (null when persistence disabled)
     /// @param marketAcceptor Artio market acceptor (null in relay processes)
+    /// @param gtdExpiryMonitor the good-till-date expiry monitor: recovered orders are registered
+    ///        with it, and overdue ones expired before logons (T-0236)
     /// @return marker bean indicating recovery is complete
     @Bean
     public SessionContextRecoveryHook sessionContextRecoveryHook(
             final OrderContextStore store,
             final @Autowired(required = false) OrderContextLogWriter writer,
             final @Autowired(required = false) EventLogCatchUpReader catchUp,
-            final @Autowired(required = false) ArtioMarketAcceptor marketAcceptor) {
-        return new SessionContextRecoveryHook(store, writer, catchUp, marketAcceptor);
+            final @Autowired(required = false) ArtioMarketAcceptor marketAcceptor,
+            final @Autowired(required = false) GtdExpiryMonitor gtdExpiryMonitor) {
+        return new SessionContextRecoveryHook(store, writer, catchUp, marketAcceptor, gtdExpiryMonitor);
     }
 
     /// Creates the event-log catch-up reader when persistence is enabled.

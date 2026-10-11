@@ -38,7 +38,8 @@ class PropertiesBindingTest {
             ArtioProperties.class,
             MatchingProperties.class,
             SessionsProperties.class,
-            SessionStoreProperties.class
+            SessionStoreProperties.class,
+            PreTradeProperties.class
     })
     static class TestConfig { }
 
@@ -50,6 +51,17 @@ class PropertiesBindingTest {
         return new SpringApplicationBuilder(TestConfig.class)
                 .web(WebApplicationType.NONE)
                 .run(args.toArray(new String[0]));
+    }
+
+    /// T-0236: `market.pre-trade.max-gtd-days` binds, and is absent (no limit) by default.
+    @Test
+    void preTradeRoot_bindsMaxGtdDays_andLeavesItUnsetByDefault() {
+        try (ConfigurableApplicationContext ctx = boot()) {
+            assertThat(ctx.getBean(PreTradeProperties.class).maxGtdDays()).isNull();
+        }
+        try (ConfigurableApplicationContext ctx = boot("--market.pre-trade.max-gtd-days=30")) {
+            assertThat(ctx.getBean(PreTradeProperties.class).maxGtdDays()).isEqualTo(30);
+        }
     }
 
     @Test
