@@ -125,6 +125,24 @@ public final class AeronChannelBinding implements MdSbeChannelBinding {
     }
 
     @Override
+    public List<String> endpoints() {
+        List<String> endpoints = new ArrayList<>(publications.size());
+        for (ExclusivePublication publication : publications) {
+            endpoints.add(publication.channel() + ";stream=" + publication.streamId());
+        }
+        return endpoints;
+    }
+
+    /// The transport kind of an Aeron channel URI (T-0232): `aeron:ipc` is [MdSbeTransportKind#AERON_IPC],
+    /// anything else (UDP) is [MdSbeTransportKind#AERON_MULTICAST].
+    ///
+    /// @param channel the Aeron channel URI
+    /// @return its transport kind
+    public static MdSbeTransportKind kindOf(final String channel) {
+        return channel.startsWith("aeron:ipc") ? MdSbeTransportKind.AERON_IPC : MdSbeTransportKind.AERON_MULTICAST;
+    }
+
+    @Override
     public long nextSeqNum() {
         return seq.incrementAndGet();
     }

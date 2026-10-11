@@ -213,6 +213,213 @@ class MdSbeArtioFixControlPlaneAcceptorTest {
     }
 
     // ------------------------------------------------------------------
+    // T-0232: a request naming several symbols
+    // ------------------------------------------------------------------
+
+    @Test
+    void multiSymbolSubscribe_subscribesEachSymbol_andAnswersEachWithItsOwnAccept() {
+        twoInstruments(FixControlPlane.Entitlements.ALLOW_ALL);
+
+        acceptor.handleMultiSymbolRequest(session, new String[] {SYMBOL, "MSFT"},
+                ascii("REQ-M1"), "REQ-M1".length(), (byte) '1');
+
+        assertThat(acceptor.captured).hasSize(2);
+        assertThat(acceptor.captured).allSatisfy(reply -> {
+            assertThat(reply.mdReqId()).isEqualTo("REQ-M1");
+            assertThat(reply.fields()).containsKey(MdSbeArtioFixControlPlaneAcceptor.TAG_LIVE_A)
+                    .doesNotContainKey(281);
+        });
+        assertThat(acceptor.captured.get(0).fields()).containsEntry(55, SYMBOL);
+        assertThat(acceptor.captured.get(1).fields()).containsEntry(55, "MSFT");
+        assertThat(controlPlane.subscribedInstruments(SESSION_KEY)).containsExactlyInAnyOrder(INSTRUMENT_ID, 6);
+    }
+
+    @Test
+    void singleSymbolAccept_carriesNoSymbolTag_asBefore() {
+        acceptor.handleMarketDataRequest(session, ascii(SYMBOL), SYMBOL.length(),
+                ascii("REQ-S"), "REQ-S".length(), (byte) '1');
+
+        assertThat(acceptor.captured.get(0).fields()).doesNotContainKey(55);
+    }
+
+    @Test
+    void multiSymbolSubscribe_withAnUnknownSymbol_isRejectedWhole() {
+        twoInstruments(FixControlPlane.Entitlements.ALLOW_ALL);
+
+        acceptor.handleMultiSymbolRequest(session, new String[] {SYMBOL, "ZZZZ", "MSFT"},
+                ascii("REQ-M2"), "REQ-M2".length(), (byte) '1');
+
+        assertThat(acceptor.captured).as("one reject").hasSize(1);
+        assertThat(acceptor.captured.get(0).fields()).containsEntry(281, "0");
+        assertThat(acceptor.captured.get(0).fields().get(58)).contains("ZZZZ");
+        assertThat(controlPlane.subscribedInstruments(SESSION_KEY)).isEmpty();
+    }
+
+    @Test
+    void multiSymbolSubscribe_withOneSymbolNotEntitled_isRejectedWhole() {
+        twoInstruments((sessionId, instrumentId) -> instrumentId == INSTRUMENT_ID);
+
+        acceptor.handleMultiSymbolRequest(session, new String[] {SYMBOL, "MSFT"},
+                ascii("REQ-M3"), "REQ-M3".length(), (byte) '1');
+
+        assertThat(acceptor.captured).hasSize(1);
+        assertThat(acceptor.captured.get(0).fields().get(58)).contains("not authorised");
+        assertThat(controlPlane.subscribedInstruments(SESSION_KEY))
+                .as("the entitled symbol is not subscribed either").isEmpty();
+    }
+
+    @Test
+    void aSymbolNamedTwice_isSubscribedAndAnsweredOnce() {
+        twoInstruments(FixControlPlane.Entitlements.ALLOW_ALL);
+
+        acceptor.handleMultiSymbolRequest(session, new String[] {SYMBOL, SYMBOL, "MSFT"},
+                ascii("REQ-M4"), "REQ-M4".length(), (byte) '1');
+
+        assertThat(acceptor.captured).hasSize(2);
+    }
+
+    @Test
+    void multiSymbolUnsubscribe_removesEachSymbol_withOneAck() {
+        twoInstruments(FixControlPlane.Entitlements.ALLOW_ALL);
+        acceptor.handleMultiSymbolRequest(session, new String[] {SYMBOL, "MSFT"},
+                ascii("REQ-M5"), "REQ-M5".length(), (byte) '1');
+        acceptor.captured.clear();
+
+        acceptor.handleMultiSymbolRequest(session, new String[] {SYMBOL, "MSFT"},
+                ascii("REQ-M6"), "REQ-M6".length(), (byte) '2');
+
+        assertThat(acceptor.captured).hasSize(1);
+        assertThat(acceptor.captured.get(0).fields()).doesNotContainKey(281);
+        assertThat(controlPlane.subscribedInstruments(SESSION_KEY)).isEmpty();
+    }
+
+    @Test
+    void aRequestNamingMoreSymbolsThanAreRead_isRejected_notTruncated() {
+        acceptor.handleMultiSymbolRequest(session, null, ascii("REQ-M7"), "REQ-M7".length(), (byte) '1');
+
+        assertThat(acceptor.captured).hasSize(1);
+        assertThat(acceptor.captured.get(0).fields()).containsEntry(281, "2");
+        assertThat(acceptor.captured.get(0).fields().get(58)).contains("Too many symbols");
+    }
+
+    @Test
+    void theDecoder_keepsEverySymbolOfARequest() {
+        twoInstruments(FixControlPlane.Entitlements.ALLOW_ALL);
+        final char soh = (char) SOH;
+        final String body = "35=V" + soh + "34=2" + soh + "49=FIRMA" + soh + "56=VENUE" + soh
+                + "52=20260105-12:00:00.000" + soh + "262=REQ-W" + soh + "263=1" + soh + "264=0" + soh
+                + "146=2" + soh + "55=" + SYMBOL + soh + "55=MSFT" + soh;
+        final String unchecked = "8=FIX.4.4" + soh + "9=" + body.length() + soh + body;
+        int sum = 0;
+        for (final byte b : unchecked.getBytes(StandardCharsets.US_ASCII)) {
+            sum += b & 0xFF;
+        }
+        final byte[] frame = (unchecked + "10=" + String.format("%03d", sum & 0xFF) + soh)
+                .getBytes(StandardCharsets.US_ASCII);
+
+        acceptor.onMessage(new org.agrona.concurrent.UnsafeBuffer(frame), 0, frame.length, 1, session, 0,
+                'V', 0L, 0L, mock(uk.co.real_logic.artio.library.OnMessageInfo.class));
+
+        assertThat(acceptor.captured).hasSize(2);
+        assertThat(acceptor.captured.get(0).fields()).containsEntry(55, SYMBOL);
+        assertThat(acceptor.captured.get(1).fields()).containsEntry(55, "MSFT");
+    }
+
+    /// T-0232: the venue's own plugin has one channel named `live` whose endpoints are the A
+    /// feed and the B feed, and one named `snapshot`. The reply carries each endpoint under its
+    /// tag. (The acceptor used to look only for channels named `live-a` / `live-b`, which the
+    /// venue's plugin does not have, so a started venue's reply named no channel.)
+    @Test
+    void accept_carriesTheEndpointsOfTheVenuesLiveAndSnapshotChannels() {
+        controlPlane.stop();
+        controlPlane = new FixControlPlane(
+                new MdSbePluginRegistry(List.of(new VenueShapedPlugin()), List.of()),
+                FixControlPlane.Entitlements.ALLOW_ALL, new SnapshotProviderStub());
+        controlPlane.start();
+        acceptor = new CapturingAcceptor(controlPlane, depthCacheStore, RETRANSMISSION_PORT);
+
+        acceptor.handleMarketDataRequest(session, ascii(SYMBOL), SYMBOL.length(),
+                ascii("REQ-E"), "REQ-E".length(), (byte) '1');
+
+        final Map<Integer, String> fields = acceptor.captured.get(0).fields();
+        assertThat(fields).containsEntry(MdSbeArtioFixControlPlaneAcceptor.TAG_TRANSPORT_KIND, "AERON_IPC")
+                .containsEntry(MdSbeArtioFixControlPlaneAcceptor.TAG_LIVE_A, "aeron:ipc;stream=1")
+                .containsEntry(MdSbeArtioFixControlPlaneAcceptor.TAG_LIVE_B, "aeron:ipc;stream=2")
+                .containsEntry(MdSbeArtioFixControlPlaneAcceptor.TAG_SNAPSHOT, "aeron:ipc;stream=3");
+    }
+
+    /// A plugin shaped like the venue's own: a `live` channel with A and B endpoints, and a
+    /// `snapshot` channel.
+    private static final class VenueShapedPlugin implements MdSbeFormatPlugin {
+        @Override public String formatId() {
+            return "venue.v1";
+        }
+
+        @Override public int schemaVersion() {
+            return 1;
+        }
+
+        @Override public List<MdSbeChannelBinding> channels() {
+            return List.of(channel("live", List.of("aeron:ipc;stream=1", "aeron:ipc;stream=2")),
+                    channel("snapshot", List.of("aeron:ipc;stream=3")));
+        }
+
+        @Override public MdSbeInstrumentRouter router() {
+            return id -> "live";
+        }
+
+        @Override public void start() { /* no-op */ }
+
+        @Override public void stop() { /* no-op */ }
+
+        @Override public void onBookChanged(final BookChanged e) { /* no-op */ }
+
+        @Override public void onBookDelta(final BookDelta e) { /* no-op */ }
+
+        @Override public void onTrade(final MdSbeTrade t) { /* no-op */ }
+
+        @Override public void onSecurityState(final MdSbeSecurityStateEvent e) { /* no-op */ }
+
+        @Override public void onSystemEvent(final MdSbeSystemEvent e) { /* no-op */ }
+
+        private static MdSbeChannelBinding channel(final String name, final List<String> endpoints) {
+            return new MdSbeChannelBinding() {
+                @Override public String channelName() {
+                    return name;
+                }
+
+                @Override public MdSbeTransportKind kind() {
+                    return MdSbeTransportKind.AERON_IPC;
+                }
+
+                @Override public long nextSeqNum() {
+                    return 1L;
+                }
+
+                @Override public void publish(final MutableDirectBuffer buffer, final int offset, final int length) {
+                }
+
+                @Override public List<String> endpoints() {
+                    return endpoints;
+                }
+            };
+        }
+    }
+
+    /// Two instruments (AAPL = 5, MSFT = 6) on a control plane with the given entitlements.
+    private void twoInstruments(final FixControlPlane.Entitlements entitlements) {
+        depthCacheStore = new DepthCacheStore(8);
+        depthCacheStore.register(INSTRUMENT_ID, new DepthCacheEntry(5, SYMBOL, EnumSet.of(FieldGroup.DEPTH)));
+        depthCacheStore.register(6, new DepthCacheEntry(5, "MSFT", EnumSet.of(FieldGroup.DEPTH)));
+        controlPlane.stop();
+        controlPlane = new FixControlPlane(
+                new MdSbePluginRegistry(List.of(new StubPlugin()), List.of()), entitlements,
+                new SnapshotProviderStub());
+        controlPlane.start();
+        acceptor = new CapturingAcceptor(controlPlane, depthCacheStore, RETRANSMISSION_PORT);
+    }
+
+    // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
 

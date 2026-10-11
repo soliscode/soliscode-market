@@ -1,5 +1,7 @@
 package com.soliscode.market.marketdata.spi;
 
+import java.util.List;
+
 import org.agrona.MutableDirectBuffer;
 
 /// Per-channel transport binding owned by an {@link MdSbeFormatPlugin}.
@@ -56,4 +58,15 @@ public interface MdSbeChannelBinding {
     /// @param offset starting offset within the buffer
     /// @param length number of valid bytes
     void publish(MutableDirectBuffer buffer, int offset, int length);
+
+    /// Where a subscriber listens for this channel (T-0232): one descriptor per underlying
+    /// transport endpoint, in the binding's order (for an A/B pair, A then B). The control plane
+    /// hands them to an accepted subscriber. A binding with nothing to tell returns an empty list.
+    ///
+    /// For an Aeron channel a descriptor is `<channel URI>;stream=<stream id>`.
+    ///
+    /// @return the endpoint descriptors, possibly empty
+    default List<String> endpoints() {
+        return List.of();
+    }
 }

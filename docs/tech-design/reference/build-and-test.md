@@ -112,6 +112,16 @@ A system-test run does not depend on the time of day. Every venue the tests star
 
 Details, the properties and the rules for venue code: [venue-clock.md](venue-clock.md).
 
+### System tests of the SBE market-data feed (T-0232)
+
+The SBE feed (F-037, `market.md-sbe.*`) is off in every shared test profile. `SbeFeedSystemTest` starts its own Topology A venue with the feed on and is the pattern for a new SBE feed test:
+
+- **Venue.** Start `MarketApplication` with profile `topology-a` plus `--market.md-sbe.enabled=true`, `--market.md-sbe.control-plane.fix.port=<free port>` and, so that no multicast is needed, `--market.md-sbe.default-plugin.channels.live-a=aeron:ipc` with a `live-a-stream-id` of the test's choosing. The feed publishes through the venue's embedded media driver.
+- **Client.** `SbeFeedTestClient` (`market-test-support`) takes the control-plane port, a CompID the venue's membership knows and the venue's Aeron directory. `request('1', symbols...)` sends one control-plane `35=V`; `awaitReplies(mdReqId, n, timeout)` returns its `35=Y` replies as tag maps. The client is not told the data channel: `listen(acceptReply)` joins the live channel the reply names in tag `10001`, as a real subscriber must. `awaitTrade(predicate, timeout)` and `awaitSnapshot(instrumentId, timeout)` then wait for SBE messages on it.
+- A trade's SBE `tradeId` is the fill id the order-entry execution report carries as `TradeReportID (571)`, which is how a test ties a print to the trade that caused it.
+
+Until T-0232 the feed could not start in a venue process at all outside the Topology C relay: its publications needed an Aeron client only the relay profile declared, and the control plane and the plugin registry depended on each other in a cycle.
+
 ### The machine must stay awake during a system-test run (T-0224)
 
 A system-test run is invalid if the machine is suspended while it runs (idle sleep, closing a

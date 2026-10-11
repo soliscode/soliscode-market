@@ -48,6 +48,31 @@ final class AeronChannelBindingTest {
         assertThat(binding.publicationCount()).isEqualTo(2);
     }
 
+    /// T-0232: a binding says where a subscriber listens, one descriptor per publication.
+    @Test
+    void endpointsNameEachPublicationsChannelAndStream() {
+        final ExclusivePublication a = mock(ExclusivePublication.class);
+        final ExclusivePublication b = mock(ExclusivePublication.class);
+        org.mockito.Mockito.when(a.channel()).thenReturn("aeron:udp?endpoint=239.10.0.1:14001");
+        org.mockito.Mockito.when(a.streamId()).thenReturn(1);
+        org.mockito.Mockito.when(b.channel()).thenReturn("aeron:udp?endpoint=239.10.0.2:14002");
+        org.mockito.Mockito.when(b.streamId()).thenReturn(2);
+
+        final AeronChannelBinding binding = new AeronChannelBinding("live",
+                MdSbeTransportKind.AERON_MULTICAST, a, b);
+
+        assertThat(binding.endpoints()).containsExactly(
+                "aeron:udp?endpoint=239.10.0.1:14001;stream=1", "aeron:udp?endpoint=239.10.0.2:14002;stream=2");
+    }
+
+    @Test
+    void theTransportKindFollowsTheChannel() {
+        assertThat(AeronChannelBinding.kindOf("aeron:ipc")).isEqualTo(MdSbeTransportKind.AERON_IPC);
+        assertThat(AeronChannelBinding.kindOf("aeron:ipc?term-length=64k")).isEqualTo(MdSbeTransportKind.AERON_IPC);
+        assertThat(AeronChannelBinding.kindOf("aeron:udp?endpoint=239.10.0.1:14001"))
+                .isEqualTo(MdSbeTransportKind.AERON_MULTICAST);
+    }
+
     @Test
     void nextSeqNumIsMonotonic() {
         final ExclusivePublication a = mock(ExclusivePublication.class);

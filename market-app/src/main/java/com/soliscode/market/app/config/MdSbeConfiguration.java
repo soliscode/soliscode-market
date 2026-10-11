@@ -12,9 +12,11 @@ import java.util.concurrent.locks.LockSupport;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -144,6 +146,24 @@ public class MdSbeConfiguration {
         return new MdSbePluginsInfoContributor(registry);
     }
 
+    /// T-0232 — the Aeron client the SBE feed publishes through, on the venue's embedded media
+    /// driver. Created only when the process has no Aeron client already (the Topology C relay
+    /// process has its own). Before this the feed's publications needed an `Aeron` bean that
+    /// only the relay profile declared, so `market.md-sbe.enabled=true` failed to start in any
+    /// other process.
+    ///
+    /// @param mediaDriver the venue's embedded media driver
+    /// @param guard stops the process in an orderly way if this Aeron client terminates (T-0225)
+    /// @return the connected client
+    @Bean(name = "mdSbeAeronClient", destroyMethod = "close")
+    @ConditionalOnMissingBean(Aeron.class)
+    @ConditionalOnBean(MediaDriver.class)
+    public Aeron mdSbeAeronClient(final MediaDriver mediaDriver, final AeronClientTerminationGuard guard) {
+        final Aeron.Context ctx = new Aeron.Context().aeronDirectoryName(mediaDriver.aeronDirectoryName());
+        guard.protect(ctx, "md-sbe", 0L);
+        return Aeron.connect(ctx);
+    }
+
     /// Opens an Aeron `ExclusivePublication` on the default plugin's
     /// live **A** stream. Always present when the default plugin is
     /// enabled. Destroyed via Spring's `destroyMethod`.
@@ -198,12 +218,12 @@ public class MdSbeConfiguration {
             @Autowired(required = false)
             @Qualifier("mdSbeLiveChannelBPublication")
             final @Nullable ExclusivePublication publicationB) {
+        // T-0232: the kind follows the channel (it used to say multicast for an IPC channel too).
+        final MdSbeTransportKind kind = AeronChannelBinding.kindOf(publicationA.channel());
         if (publicationB == null) {
-            return new AeronChannelBinding("live",
-                    MdSbeTransportKind.AERON_MULTICAST, publicationA);
+            return new AeronChannelBinding("live", kind, publicationA);
         }
-        return new AeronChannelBinding("live",
-                MdSbeTransportKind.AERON_MULTICAST, publicationA, publicationB);
+        return new AeronChannelBinding("live", kind, publicationA, publicationB);
     }
 
     /// T-0099 N3 — retransmission ring buffer bean.
@@ -263,7 +283,7 @@ public class MdSbeConfiguration {
             @Qualifier("mdSbeSnapshotChannelPublication")
             final ExclusivePublication publication) {
         return new AeronChannelBinding("snapshot",
-                MdSbeTransportKind.AERON_MULTICAST, publication);
+                AeronChannelBinding.kindOf(publication.channel()), publication);
     }
 
     /// T-0099 N5 — retransmission ring buffer for the snapshot channel.
@@ -391,7 +411,7 @@ public class MdSbeConfiguration {
     @ConditionalOnProperty(prefix = "market.md-sbe.control-plane",
             name = "type", havingValue = "FIX", matchIfMissing = true)
     public FixControlPlane fixControlPlane(
-            final MdSbePluginRegistry registry,
+            final ObjectProvider<MdSbePluginRegistry> registry,
             @Autowired(required = false) final FixControlPlane.Entitlements entitlements,
             @Autowired(required = false) final MdSbeSnapshotProvider snapshotProvider) {
         final FixControlPlane.Entitlements ent = entitlements == null
@@ -400,7 +420,10 @@ public class MdSbeConfiguration {
         final MdSbeSnapshotProvider snap = snapshotProvider == null
                 ? (instId) -> null
                 : snapshotProvider;
-        return new FixControlPlane(registry, ent, snap);
+        // T-0232: the registry is built from every control plane, this one included, so it is
+        // looked up when a request arrives, not injected (that was a circular reference, and the
+        // feed could not start).
+        return new FixControlPlane(() -> registry.getObject().formatPlugins(), ent, snap);
     }
 
     /// T-0103 — `MembershipService`-backed

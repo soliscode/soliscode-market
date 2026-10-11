@@ -1,0 +1,210 @@
+package com.soliscode.market.systemtest;
+
+import java.nio.file.Files;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.Banner;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
+
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.app.MarketApplication;
+import com.soliscode.market.app.config.TradingScheduler;
+import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.test.ArtioVenueSessions;
+import com.soliscode.market.test.SharedPortAllocator;
+import com.soliscode.market.test.fix.ArtioFixTestClient;
+import com.soliscode.market.test.fix.FixTags;
+import com.soliscode.market.test.fix.FixView;
+import com.soliscode.market.test.fix.builder.ArtioNewOrderSingleBuilder;
+import com.soliscode.market.test.marketdata.SbeFeedTestClient;
+
+import io.aeron.driver.MediaDriver;
+import uk.co.real_logic.artio.builder.Encoder;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// T-0232 — the SBE market-data feed (F-037) over the wire: its FIX control plane and its SBE
+/// data channel, on a venue started with `market.md-sbe.enabled=true`.
+///
+/// This is the first test to run the feed in a started venue. It boots its own Topology A
+/// venue (the shared one runs without the feed) with the feed's live channel on Aeron IPC, and
+/// talks to it with [SbeFeedTestClient].
+@Tag("system")
+class SbeFeedSystemTest {
+
+    private static final Duration TIMEOUT = Duration.ofSeconds(20);
+    private static final String VENUE = "MARKET";
+    private static final String LIVE_CHANNEL = "aeron:ipc";
+    private static final int LIVE_STREAM_ID = 5001;
+    private static final int OE_INBOUND_STREAM_ID = 13;
+    private static final int OE_OUTBOUND_STREAM_ID = 14;
+    private static final int AAPL = 1;
+    private static final int MSFT = 2;
+
+    private static ConfigurableApplicationContext venue;
+    private static ArtioFixTestClient buyer;
+    private static ArtioFixTestClient seller;
+    private static SbeFeedTestClient feed;
+    private static SbeFeedTestClient.Reply subscribed;
+
+    @BeforeAll
+    static void startVenueWithTheSbeFeed() throws Exception {
+        int oePort = SharedPortAllocator.allocate();
+        int controlPort = SharedPortAllocator.allocate();
+        venue = new SpringApplicationBuilder(MarketApplication.class)
+                .bannerMode(Banner.Mode.OFF)
+                .profiles("topology-a")
+                .web(WebApplicationType.NONE)
+                .run(
+                        "--market.order-entry.port=" + oePort,
+                        "--market.market-data.port=" + SharedPortAllocator.allocate(),
+                        "--market.drop-copy.port=" + SharedPortAllocator.allocate(),
+                        "--market.drop-copy.store-path=" + Files.createTempDirectory("sbe-feed-dc-"),
+                        "--market.transport.type=IN_PROCESS",
+                        "--market.persistence.enabled=false",
+                        "--market.metrics.enabled=false",
+                        "--market.md-sbe.enabled=true",
+                        "--market.md-sbe.control-plane.fix.port=" + controlPort,
+                        "--market.md-sbe.default-plugin.channels.live-a=" + LIVE_CHANNEL,
+                        "--market.md-sbe.default-plugin.channels.live-a-stream-id=" + LIVE_STREAM_ID);
+        venue.getBean(MarketStateManager.class).open();
+        String aeronDirectory = venue.getBean(MediaDriver.class).aeronDirectoryName();
+        buyer = orderEntryClient(oePort, "ARTIOCLIENT1", aeronDirectory);
+        seller = orderEntryClient(oePort, "ARTIOCLIENT2", aeronDirectory);
+        feed = new SbeFeedTestClient("localhost", controlPort, "ARTIOCLIENT3", VENUE, aeronDirectory);
+        feed.start();
+        // The client is told nothing about the data channel: it subscribes, and joins the
+        // channel the venue's accept reply names.
+        String mdReqId = feed.request('1', "AAPL");
+        subscribed = feed.awaitReplies(mdReqId, 1, TIMEOUT).get(0);
+        feed.listen(subscribed);
+    }
+
+    @AfterAll
+    static void stopVenue() {
+        if (feed != null) {
+            feed.close();
+        }
+        for (ArtioFixTestClient client : new ArtioFixTestClient[] {buyer, seller}) {
+            if (client != null) {
+                client.stop();
+            }
+        }
+        if (venue != null) {
+            venue.close();
+        }
+    }
+
+    /// T-0232: the accept reply tells a subscriber where to listen: the transport kind and the
+    /// live channel's Aeron URI and stream id. (It used to carry only a transport kind, and that
+    /// said multicast whatever the channel was.) The trade tests below receive the feed on the
+    /// channel this reply names.
+    @Test
+    void theAcceptReply_namesTheLiveChannelASubscriberListensOn() {
+        assertThat(subscribed.isReject()).isFalse();
+        assertThat(subscribed.fields()).containsEntry(10000, "AERON_IPC")
+                .containsEntry(10001, LIVE_CHANNEL + ";stream=" + LIVE_STREAM_ID)
+                .as("no B feed and no snapshot channel are configured").doesNotContainKeys(10002, 10003);
+        assertThat(feed.isLiveChannelConnected()).isTrue();
+    }
+
+    /// T-0232: one control-plane request naming two symbols is answered for both, each with its
+    /// own accept reply naming its symbol. (Only the last symbol used to be served.)
+    @Test
+    void aControlPlaneRequestNamingTwoSymbols_isAnsweredForBoth() {
+        String mdReqId = feed.request('1', "AAPL", "MSFT");
+
+        List<SbeFeedTestClient.Reply> replies = feed.awaitReplies(mdReqId, 2, TIMEOUT);
+
+        assertThat(replies).hasSize(2).noneMatch(SbeFeedTestClient.Reply::isReject);
+        assertThat(replies.stream().map(r -> r.fields().get(55)).toList()).containsExactly("AAPL", "MSFT");
+        assertThat(replies).allSatisfy(r -> assertThat(r.fields()).as("transport kind (10000)").containsKey(10000));
+    }
+
+    /// T-0232: a request is all or nothing. One unknown symbol rejects it whole, once.
+    @Test
+    void aControlPlaneRequestWithAnUnknownSymbol_isRejectedWhole() {
+        String mdReqId = feed.request('1', "AAPL", "ZZZZ");
+
+        List<SbeFeedTestClient.Reply> replies = feed.awaitReplies(mdReqId, 1, TIMEOUT);
+
+        assertThat(replies.get(0).isReject()).isTrue();
+        assertThat(replies.get(0).fields()).containsEntry(281, "0");
+        assertThat(replies.get(0).fields().get(58)).contains("ZZZZ");
+        String probe = feed.request('2', "MSFT");
+        feed.awaitReplies(probe, 1, TIMEOUT);
+        assertThat(feed.repliesTo(mdReqId)).as("no accept followed the reject").hasSize(1);
+    }
+
+    /// A trade in continuous trading is published on the SBE feed with its trade id, price and
+    /// quantity.
+    @Test
+    void aContinuousTrade_isPublishedOnTheSbeFeed() {
+        String buyId = id();
+        String sellId = id();
+        buyer.send(limit(buyId, "MSFT", '1', "7", "50"), buyId);
+        buyer.awaitExecReport(buyId, TIMEOUT);
+        seller.send(limit(sellId, "MSFT", '2', "7", "50"), sellId);
+        FixView fill = seller.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        long tradeId = Long.parseLong(fill.getString(FixTags.TRADE_REPORT_ID));
+
+        SbeFeedTestClient.Trade trade = feed.awaitTrade(t -> t.tradeId() == tradeId, TIMEOUT);
+
+        assertThat(trade.instrumentId()).isEqualTo(MSFT);
+        assertThat(trade.price()).isEqualTo(50 * 10_000L);
+        assertThat(trade.quantity()).isEqualTo(7);
+    }
+
+    /// T-0234 (wire test moved here): a trade made by an auction uncross is published on the SBE
+    /// feed like any other, at the auction price.
+    @Test
+    void anAuctionTrade_isPublishedOnTheSbeFeed() {
+        TradingScheduler scheduler = venue.getBean(TradingScheduler.class);
+        scheduler.transition(AAPL, TradingState.INTRADAY_AUCTION, AuctionSubPhase.COLLECTING);
+        String buyId = id();
+        String sellId = id();
+        buyer.send(limit(buyId, "AAPL", '1', "9", "104"), buyId);
+        buyer.awaitExecReport(buyId, TIMEOUT);
+        seller.send(limit(sellId, "AAPL", '2', "9", "104"), sellId);
+        seller.awaitExecReport(sellId, TIMEOUT);
+
+        scheduler.transition(AAPL, TradingState.INTRADAY_AUCTION, AuctionSubPhase.UNCROSSING);
+
+        FixView fill = seller.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        long tradeId = Long.parseLong(fill.getString(FixTags.TRADE_REPORT_ID));
+        SbeFeedTestClient.Trade trade = feed.awaitTrade(t -> t.tradeId() == tradeId, TIMEOUT);
+        assertThat(trade.instrumentId()).isEqualTo(AAPL);
+        assertThat(trade.price()).isEqualTo(104 * 10_000L);
+        assertThat(trade.quantity()).isEqualTo(9);
+    }
+
+    private static ArtioFixTestClient orderEntryClient(final int port, final String compId,
+            final String aeronDirectory) {
+        ArtioFixTestClient client = new ArtioFixTestClient("localhost", port, compId, VENUE,
+                ArtioFixTestClient.DEFAULT_HEARTBEAT_INTERVAL_SECONDS, aeronDirectory);
+        client.libraryStreamIds(OE_INBOUND_STREAM_ID, OE_OUTBOUND_STREAM_ID);
+        client.start();
+        ArtioVenueSessions.awaitAcquired(venue, VENUE, compId, Duration.ofSeconds(10));
+        return client;
+    }
+
+    private static String id() {
+        return UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    private static Encoder limit(final String clOrdId, final String symbol, final char side, final String qty,
+            final String price) {
+        return ArtioNewOrderSingleBuilder.create()
+                .clOrdId(clOrdId).symbol(symbol).side(side).orderType('2')
+                .quantity(qty).price(price).build();
+    }
+}

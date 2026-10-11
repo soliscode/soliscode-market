@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -63,7 +64,7 @@ public final class FixControlPlane implements MdSbeControlPlane {
 
     private static final Logger log = LoggerFactory.getLogger(FixControlPlane.class);
 
-    private final MdSbePluginRegistry registry;
+    private final Supplier<List<MdSbeFormatPlugin>> formatPlugins;
     private final Entitlements entitlements;
     private final MdSbeSnapshotProvider snapshotProvider;
     private final Map<String, Set<Integer>> subscriptionsBySession =
@@ -82,7 +83,21 @@ public final class FixControlPlane implements MdSbeControlPlane {
     public FixControlPlane(final MdSbePluginRegistry registryArg,
                             final Entitlements entitlementsArg,
                             final MdSbeSnapshotProvider snapshotProviderArg) {
-        this.registry = registryArg;
+        this(registryArg::formatPlugins, entitlementsArg, snapshotProviderArg);
+    }
+
+    /// Constructs the control plane on a supplier of the format plugins (T-0232). The plugin
+    /// registry holds every control plane, this one included, so a wiring that builds both
+    /// cannot hand the finished registry to this constructor; it hands a supplier that is first
+    /// called when a subscriber's request arrives.
+    ///
+    /// @param formatPluginsArg supplies the registered format plugins, at request time
+    /// @param entitlementsArg authorisation check
+    /// @param snapshotProviderArg adapter to fetch a current-state snapshot at subscribe time
+    public FixControlPlane(final Supplier<List<MdSbeFormatPlugin>> formatPluginsArg,
+                            final Entitlements entitlementsArg,
+                            final MdSbeSnapshotProvider snapshotProviderArg) {
+        this.formatPlugins = formatPluginsArg;
         this.entitlements = entitlementsArg;
         this.snapshotProvider = snapshotProviderArg;
     }
@@ -97,8 +112,7 @@ public final class FixControlPlane implements MdSbeControlPlane {
         if (!started.compareAndSet(false, true)) {
             return;
         }
-        log.info("FixControlPlane started: registered-plugins={}",
-                registry.formatPlugins().size());
+        log.info("FixControlPlane started");
     }
 
     @Override
@@ -133,19 +147,11 @@ public final class FixControlPlane implements MdSbeControlPlane {
     ///         {@link SubscribeRejection}
     public SubscribeOutcome requestSubscribe(final String sessionId,
                                               final int instrumentId) {
-        if (!entitlements.isAuthorised(sessionId, instrumentId)) {
-            log.info("FIX control plane reject (unauthorised): session={} instrumentId={}",
-                    sessionId, instrumentId);
-            return new SubscribeRejection(MDREQ_REJ_REASON_UNAUTHORISED,
-                    "session not authorised for instrument " + instrumentId);
+        SubscribeRejection rejection = checkSubscribe(sessionId, instrumentId);
+        if (rejection != null) {
+            return rejection;
         }
         List<MdSbeChannelAccess> channels = channelsForInstrument(instrumentId);
-        if (channels.isEmpty()) {
-            log.info("FIX control plane reject (no channel): session={} instrumentId={}",
-                    sessionId, instrumentId);
-            return new SubscribeRejection(MDREQ_REJ_REASON_NO_CHANNEL,
-                    "no plugin channel for instrument " + instrumentId);
-        }
         subscriptionsBySession
                 .computeIfAbsent(sessionId, k -> ConcurrentHashMap.newKeySet())
                 .add(instrumentId);
@@ -156,6 +162,29 @@ public final class FixControlPlane implements MdSbeControlPlane {
         // where to listen.
         deliverSnapshot(sessionId, instrumentId);
         return new SubscribeAcceptance(channels);
+    }
+
+    /// T-0232 — says whether [#requestSubscribe] would accept, without subscribing. A request
+    /// naming several instruments is checked for all of them first, so that it is served whole
+    /// or rejected whole.
+    ///
+    /// @param sessionId the FIX session identifier
+    /// @param instrumentId the instrument
+    /// @return the rejection the subscribe would get, or `null` if it would be accepted
+    public @Nullable SubscribeRejection checkSubscribe(final String sessionId, final int instrumentId) {
+        if (!entitlements.isAuthorised(sessionId, instrumentId)) {
+            log.info("FIX control plane reject (unauthorised): session={} instrumentId={}",
+                    sessionId, instrumentId);
+            return new SubscribeRejection(MDREQ_REJ_REASON_UNAUTHORISED,
+                    "session not authorised for instrument " + instrumentId);
+        }
+        if (channelsForInstrument(instrumentId).isEmpty()) {
+            log.info("FIX control plane reject (no channel): session={} instrumentId={}",
+                    sessionId, instrumentId);
+            return new SubscribeRejection(MDREQ_REJ_REASON_NO_CHANNEL,
+                    "no plugin channel for instrument " + instrumentId);
+        }
+        return null;
     }
 
     /// Handles an unsubscribe request. Idempotent — repeated calls for
@@ -181,11 +210,11 @@ public final class FixControlPlane implements MdSbeControlPlane {
         // channels (every plugin's channels). Sharded plugins (Phase 3)
         // produce a per-session-filtered view here.
         List<MdSbeChannelAccess> out = new ArrayList<>();
-        for (MdSbeFormatPlugin plugin : registry.formatPlugins()) {
+        for (MdSbeFormatPlugin plugin : formatPlugins.get()) {
             for (MdSbeChannelBinding binding : plugin.channels()) {
                 out.add(new MdSbeChannelAccess(plugin.formatId(), plugin.schemaVersion(),
                         binding.channelName(), binding.kind(),
-                        Collections.emptyList()));
+                        binding.endpoints()));
             }
         }
         return Collections.unmodifiableList(out);
@@ -201,7 +230,7 @@ public final class FixControlPlane implements MdSbeControlPlane {
                     instrumentId);
             return;
         }
-        for (MdSbeFormatPlugin plugin : registry.formatPlugins()) {
+        for (MdSbeFormatPlugin plugin : formatPlugins.get()) {
             String channelName = plugin.router().channelFor(instrumentId);
             if (channelName == null) {
                 continue;
@@ -237,7 +266,7 @@ public final class FixControlPlane implements MdSbeControlPlane {
         // tune in to each one (live multicast for incremental updates,
         // snapshot multicast for the periodic refresh, etc.).
         List<MdSbeChannelAccess> out = new ArrayList<>();
-        for (MdSbeFormatPlugin plugin : registry.formatPlugins()) {
+        for (MdSbeFormatPlugin plugin : formatPlugins.get()) {
             String routerSelected = plugin.router().channelFor(instrumentId);
             if (routerSelected == null) {
                 // Plugin does not own this instrument; skip.
@@ -247,7 +276,7 @@ public final class FixControlPlane implements MdSbeControlPlane {
                 out.add(new MdSbeChannelAccess(
                         plugin.formatId(), plugin.schemaVersion(),
                         binding.channelName(), binding.kind(),
-                        Collections.emptyList()));
+                        binding.endpoints()));
             }
         }
         return out;

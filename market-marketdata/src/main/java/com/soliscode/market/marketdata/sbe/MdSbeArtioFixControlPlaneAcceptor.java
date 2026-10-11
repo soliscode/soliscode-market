@@ -1,7 +1,9 @@
 package com.soliscode.market.marketdata.sbe;
 
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import org.agrona.DirectBuffer;
@@ -82,8 +84,11 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
     /// Custom FIX tag carrying the venue-wide retransmission port.
     public static final int TAG_RETRANSMISSION_PORT = 10004;
 
-    /// Channel name the F-037 default plugin uses for the primary live
-    /// channel. Mapped to {@link #TAG_LIVE_A}.
+    /// Channel name of the venue's own plugin's live channel, which carries the A feed and,
+    /// when configured, the B feed (T-0232). Its first endpoint maps to {@link #TAG_LIVE_A}, its
+    /// second to {@link #TAG_LIVE_B}.
+    public static final String CHANNEL_LIVE = "live";
+    /// Channel name a plugin may use for the primary live channel. Mapped to {@link #TAG_LIVE_A}.
     public static final String CHANNEL_LIVE_A = "live-a";
     /// Channel name for the redundant `B` live feed. Mapped to
     /// {@link #TAG_LIVE_B}.
@@ -104,6 +109,12 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
     /// FIX `MDReqRejReason` value (char `'4'`) — Unsupported
     /// SubscriptionRequestType.
     private static final int REJ_UNSUPPORTED_SUBSCRIPTION_REQUEST_TYPE = 4;
+
+    /// FIX `MDReqRejReason` value (char `'2'`) — insufficient bandwidth, the nearest FIX 4.4
+    /// value for a limit (as on the FIX market-data feed).
+    private static final int REJ_LIMIT_EXCEEDED = 2;
+    /// `Symbol (55)` on an accept reply to a request that named several symbols (T-0232).
+    private static final int TAG_SYMBOL_REPLY = 55;
 
     private static final byte[] MSG_TYPE_REPLY_PREFIX =
             "35=Y".getBytes(StandardCharsets.US_ASCII);
@@ -156,6 +167,14 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
         parserAcceptor.reset();
         parser.onMessage(buffer, offset, length);
         try {
+            if (parserAcceptor.symbolCount() > 1 || parserAcceptor.symbolOverflow()) {
+                // T-0232: a request naming several symbols is served for all of them.
+                handleMultiSymbolRequest(session,
+                        parserAcceptor.symbolOverflow() ? null : parserAcceptor.symbols(),
+                        parserAcceptor.mdReqIdBuffer(), parserAcceptor.mdReqIdLength(),
+                        parserAcceptor.subscriptionRequestType());
+                return Action.CONTINUE;
+            }
             handleMarketDataRequest(session,
                     parserAcceptor.symbolBuffer(), parserAcceptor.symbolLength(),
                     parserAcceptor.mdReqIdBuffer(), parserAcceptor.mdReqIdLength(),
@@ -235,6 +254,81 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
         }
     }
 
+    /// T-0232 — handles a `35=V` naming more than one symbol. The request is one unit: it is
+    /// served for every symbol or rejected whole with one reject. (Each `Symbol (55)` used to
+    /// overwrite the one before, so only the last was served.)
+    ///
+    ///   - Subscribe: every symbol must be known, entitled and have a channel. Then each is
+    ///     subscribed and answered with its own accept reply, which carries the request's
+    ///     `MDReqID` and the instrument's `Symbol (55)` ahead of the channel tags; instruments
+    ///     may be on different channels.
+    ///   - Unsubscribe: every symbol must be known; all are unsubscribed, with one ack.
+    ///
+    /// Package-private for unit tests.
+    ///
+    /// @param session    the originating Artio session
+    /// @param symbols    the request's symbols in request order, or `null` if it named more than
+    ///                   the acceptor reads from one request
+    /// @param mdReqId    `MDReqID (262)` bytes (US-ASCII)
+    /// @param mdReqIdLen valid bytes in `mdReqId`
+    /// @param subType    `SubscriptionRequestType (263)` byte
+    void handleMultiSymbolRequest(final Session session, final String @Nullable [] symbols,
+                                   final byte[] mdReqId, final int mdReqIdLen, final byte subType) {
+        if (mdReqIdLen == 0) {
+            LOG.warn("SBE control plane: discarding 35=V with no MDReqID, session={}", session.id());
+            return;
+        }
+        if (symbols == null) {
+            LOG.info("SBE control plane reject (more than {} symbols): session={}",
+                    RequestParserAcceptor.MAX_SYMBOLS, session.id());
+            sendReject(session, mdReqId, mdReqIdLen, REJ_LIMIT_EXCEEDED, "Too many symbols in request");
+            return;
+        }
+        if (subType != (byte) '1' && subType != (byte) '2') {
+            sendReject(session, mdReqId, mdReqIdLen, REJ_UNSUPPORTED_SUBSCRIPTION_REQUEST_TYPE,
+                    "Unsupported SubscriptionRequestType");
+            return;
+        }
+        final LinkedHashMap<String, Integer> instruments = new LinkedHashMap<>();
+        for (String symbol : symbols) {
+            final int instrumentId = resolveInstrumentId(symbol);
+            if (instrumentId < 0) {
+                LOG.info("SBE control plane reject (unknown symbol): session={} symbol={}", session.id(), symbol);
+                sendReject(session, mdReqId, mdReqIdLen, REJ_UNKNOWN_SYMBOL, "Unknown symbol: " + symbol);
+                return;
+            }
+            instruments.put(symbol, instrumentId);
+        }
+        final String sessionKey = sessionKey(session);
+        if (subType == (byte) '2') {
+            for (int instrumentId : instruments.values()) {
+                controlPlane.requestUnsubscribe(sessionKey, instrumentId);
+            }
+            LOG.info("SBE control plane unsubscribe: session={} symbols={}", session.id(), instruments.keySet());
+            sendUnsubscribeAck(session, mdReqId, mdReqIdLen);
+            return;
+        }
+        for (Map.Entry<String, Integer> instrument : instruments.entrySet()) {
+            final FixControlPlane.SubscribeRejection rejection =
+                    controlPlane.checkSubscribe(sessionKey, instrument.getValue());
+            if (rejection != null) {
+                final String text = rejection.reasonText() != null ? rejection.reasonText() : "Subscribe rejected";
+                LOG.info("SBE control plane reject: session={} symbol={} reason={} text={}",
+                        session.id(), instrument.getKey(), rejection.mdReqRejReason(), text);
+                sendReject(session, mdReqId, mdReqIdLen, rejection.mdReqRejReason(), text);
+                return;
+            }
+        }
+        for (Map.Entry<String, Integer> instrument : instruments.entrySet()) {
+            final FixControlPlane.SubscribeOutcome outcome =
+                    controlPlane.requestSubscribe(sessionKey, instrument.getValue());
+            if (outcome instanceof FixControlPlane.SubscribeAcceptance accept) {
+                sendAccept(session, mdReqId, mdReqIdLen, accept.channels(), instrument.getKey());
+            }
+        }
+        LOG.info("SBE control plane accept: session={} symbols={}", session.id(), instruments.keySet());
+    }
+
     private void handleSubscribe(final Session session,
                                   final byte[] symbolAscii, final int symbolLen,
                                   final byte[] mdReqId, final int mdReqIdLen) {
@@ -269,7 +363,7 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
                 (FixControlPlane.SubscribeAcceptance) outcome;
         LOG.info("SBE control plane accept: session={} symbol={} channels={}",
                 session.id(), symbol, accept.channels().size());
-        sendAccept(session, mdReqId, mdReqIdLen, accept.channels());
+        sendAccept(session, mdReqId, mdReqIdLen, accept.channels(), null);
     }
 
     private void handleUnsubscribe(final Session session,
@@ -298,17 +392,30 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
     // ------------------------------------------------------------------
 
     private void sendAccept(final Session session, final byte[] mdReqId, final int mdReqIdLen,
-                             final List<MdSbeChannelAccess> channels) {
+                             final List<MdSbeChannelAccess> channels, final @Nullable String symbol) {
         int pos = writeReplyPrefix();
+        if (symbol != null) {
+            // T-0232: one reply per instrument of a multi-symbol request; this says which.
+            pos = writeStringField(pos, TAG_SYMBOL_REPLY, symbol);
+        }
         final String transportKind = pickTransportKind(channels);
         if (transportKind != null) {
             pos = writeStringField(pos, TAG_TRANSPORT_KIND, transportKind);
         }
-        final String liveA = endpointFor(channels, CHANNEL_LIVE_A);
+        // T-0232: the venue's own plugin has one `live` channel carrying the A feed and, when
+        // configured, the B feed; its endpoints are A then B. A plugin may instead name them
+        // `live-a` and `live-b`.
+        String liveA = endpointFor(channels, CHANNEL_LIVE_A);
+        if (liveA == null) {
+            liveA = endpointAt(channels, CHANNEL_LIVE, 0);
+        }
         if (liveA != null) {
             pos = writeStringField(pos, TAG_LIVE_A, liveA);
         }
-        final String liveB = endpointFor(channels, CHANNEL_LIVE_B);
+        String liveB = endpointFor(channels, CHANNEL_LIVE_B);
+        if (liveB == null) {
+            liveB = endpointAt(channels, CHANNEL_LIVE, 1);
+        }
         if (liveB != null) {
             pos = writeStringField(pos, TAG_LIVE_B, liveB);
         }
@@ -517,6 +624,17 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
         return null;
     }
 
+    /// The `index`-th endpoint of the channel named `channelName`, or `null`.
+    private static @Nullable String endpointAt(final List<MdSbeChannelAccess> channels,
+                                                 final String channelName, final int index) {
+        for (final MdSbeChannelAccess c : channels) {
+            if (channelName.equals(c.channelName()) && c.transportDetails().size() > index) {
+                return c.transportDetails().get(index);
+            }
+        }
+        return null;
+    }
+
     /// Visible for tests — exposes the accumulated `35=V` field state from
     /// the most recent parse.
     RequestParserAcceptor parserAcceptor() {
@@ -544,6 +662,9 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
     /// reusable buffers. The handler resets state between messages.
     static final class RequestParserAcceptor implements OtfMessageAcceptor {
 
+        /// T-0232: the most symbols read from one request; a request naming more is rejected.
+        static final int MAX_SYMBOLS = 256;
+
         private static final int FIELD_BUFFER_SIZE = 64;
         private static final int TAG_SYMBOL = 55;
         private static final int TAG_MD_REQ_ID = 262;
@@ -551,6 +672,11 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
 
         private final byte[] symbolBuffer = new byte[FIELD_BUFFER_SIZE];
         private final byte[] mdReqIdBuffer = new byte[FIELD_BUFFER_SIZE];
+        /// T-0232: every `Symbol (55)` of the request, `FIELD_BUFFER_SIZE` bytes apart.
+        private final byte[] symbolsBuffer = new byte[MAX_SYMBOLS * FIELD_BUFFER_SIZE];
+        private final int[] symbolLengths = new int[MAX_SYMBOLS];
+        private int symbolCount;
+        private boolean symbolOverflow;
         private int symbolLength;
         private int mdReqIdLength;
         private byte subscriptionRequestType;
@@ -559,6 +685,8 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
 
         void reset() {
             symbolLength = 0;
+            symbolCount = 0;
+            symbolOverflow = false;
             mdReqIdLength = 0;
             subscriptionRequestType = 0;
         }
@@ -569,6 +697,26 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
 
         int symbolLength() {
             return symbolLength;
+        }
+
+        /// How many `Symbol (55)` values the request carried, up to [#MAX_SYMBOLS] (T-0232).
+        int symbolCount() {
+            return symbolCount;
+        }
+
+        /// Whether the request named more than [#MAX_SYMBOLS] symbols (T-0232).
+        boolean symbolOverflow() {
+            return symbolOverflow;
+        }
+
+        /// The request's symbols in request order (T-0232). Allocates.
+        String[] symbols() {
+            String[] out = new String[symbolCount];
+            for (int i = 0; i < symbolCount; i++) {
+                out[i] = new String(symbolsBuffer, i * FIELD_BUFFER_SIZE, symbolLengths[i],
+                        StandardCharsets.US_ASCII);
+            }
+            return out;
         }
 
         byte[] mdReqIdBuffer() {
@@ -601,6 +749,12 @@ public class MdSbeArtioFixControlPlaneAcceptor implements SessionHandler {
                     final int copy = Math.min(length, symbolBuffer.length);
                     buffer.getBytes(symbolBuffer, offset, copy);
                     symbolLength = copy;
+                    if (symbolCount < MAX_SYMBOLS) {
+                        buffer.getBytes(offset, symbolsBuffer, symbolCount * FIELD_BUFFER_SIZE, copy);
+                        symbolLengths[symbolCount++] = copy;
+                    } else {
+                        symbolOverflow = true;
+                    }
                 }
                 case TAG_MD_REQ_ID -> {
                     final int copy = Math.min(length, mdReqIdBuffer.length);

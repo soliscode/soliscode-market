@@ -845,6 +845,26 @@ type=RfqCancelled|targSessId=1|rfqId=9000000001|status=0
   | A replay request naming more than one symbol | omitted | `A replay request names one instrument` |
 
   `2` is the nearest FIX 4.4 value for a limit: the standard has no "limit exceeded". The SBE feed's FIX control plane uses the same rule: `0` for an unknown or not-entitled instrument (entitlement failures are reported as unknown symbols), `4` for an unsupported SubscriptionRequestType, and no `281` when the feed has no channel for the instrument.
+
+- **SBE feed control plane: several symbols in one request (T-0232).** The SBE feed's FIX control plane answers a `MarketDataRequest` with `35=Y` replies: an accept carries the request's `MDReqID` and the channel tags `10000`–`10004`, a reject carries `281` and `58`, an unsubscribe ack carries only the `MDReqID`. A request naming several instruments in `NoRelatedSym (146)` is one unit, as on the FIX feed:
+  - **Subscribe:** every symbol must be known, entitled and have a channel. Then each is subscribed and answered with **its own accept reply**, in request order, carrying the request's `MDReqID` and that instrument's `Symbol (55)` ahead of the channel tags (instruments may be on different channels). A symbol named twice is answered once. The accept to a single-symbol request is unchanged and carries no `55`.
+  - **All or nothing:** if any symbol fails, one reject is sent and none of the request's symbols is subscribed.
+  - **Unsubscribe:** every symbol must be known; all are unsubscribed, with one ack.
+  - More than 256 symbols in one request is rejected (`281=2`, `Too many symbols in request`).
+
+  Before T-0232 the control plane read only the last symbol of such a request and answered for that one alone.
+
+- **SBE feed control plane: what an accept reply carries (T-0232).** An accept tells the subscriber where to listen:
+
+  | Tag | Meaning |
+  |-----|---------|
+  | `10000` | Transport kind of the live channel: `AERON_IPC` for an `aeron:ipc` channel, `AERON_MULTICAST` for an Aeron UDP channel |
+  | `10001` | Live channel, A feed: `<Aeron channel URI>;stream=<stream id>`, e.g. `aeron:udp?endpoint=239.10.0.1:14001;stream=1` |
+  | `10002` | Live channel, B feed, in the same form; present only when a B feed is configured |
+  | `10003` | Snapshot channel, in the same form; present only when a snapshot channel is configured |
+  | `10004` | Retransmission port; present only when one is configured |
+
+  Before T-0232 a started venue's reply carried only `10000`, and that said `AERON_MULTICAST` whatever the channel was: the endpoints were never filled in, and the acceptor looked for channels under names the venue's own plugin does not use.
 - **MDReqID echo requirement:** tag 262 (`MDReqID`) MUST be echoed from the original `MarketDataRequest` in every `MarketDataRequestReject (35=Y)` message. FIX 4.4 requires this for client correlation. No `MarketDataRequestReject` is sent without the original `MDReqID` value present.
 - **Error (wrong port):** FIX BusinessMessageReject (MsgType=j), `BusinessRejectReason=3 (UnsupportedMessageType)` — `MarketDataRequest` received on the order-entry port (port A)
 - **Idempotency:** Conditional. Repeated subscription requests for the same instrument are idempotent.
