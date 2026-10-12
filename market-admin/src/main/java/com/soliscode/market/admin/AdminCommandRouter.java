@@ -36,6 +36,7 @@ public class AdminCommandRouter {
     private final AdminHealthAggregator healthAggregator;
     private final AdminCorrelationIdGenerator correlationIdGenerator;
     private final AdminAuditSink auditSink;
+    private volatile @Nullable AdminTransport endOfDayTransport;
 
     /// Creates the command router with the given transports and collaborators.
     ///
@@ -213,7 +214,18 @@ public class AdminCommandRouter {
         }
     }
 
+    /// T-0238: sets where `END_OF_DAY` goes: the end-of-day run of this process. Without it the
+    /// command is answered "no target".
+    ///
+    /// @param transport the end-of-day target, or `null` for none
+    public void setEndOfDayTransport(final @Nullable AdminTransport transport) {
+        this.endOfDayTransport = transport;
+    }
+
     private @Nullable AdminTransport selectTarget(final int commandType) {
+        if (commandType == AdminCommandType.END_OF_DAY.wireValue()) {
+            return endOfDayTransport;
+        }
         // Instrument state transitions + other sequenced commands (1–9)
         if (commandType >= 1 && commandType <= 9) {
             return sequencerTransport;

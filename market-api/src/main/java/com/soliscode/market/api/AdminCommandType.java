@@ -212,7 +212,14 @@ public enum AdminCommandType {
     /// correction), which otherwise leaves no record of who issued it and why. Broadcast-only (never
     /// routed); the frame carries the principal and reason in its header and the original command's
     /// type, target and outcome as entries. Consumers other than the audit trail ignore it.
-    ADMIN_AUDIT(70, false, false, false);
+    ADMIN_AUDIT(70, false, false, false),
+
+    /// T-0238 (ADR-040 decision 5): run the venue's end of day for a business date. `parameter`
+    /// carries the date as `YYYYMMDD`, or 0 for the latest trading day that has ended. Not
+    /// sequenced: it is applied by the end-of-day run in the session layer's process, which is
+    /// idempotent per business date and sends the sequenced commands (`CANCEL_ALL_DAY`, the
+    /// transitions to `PRE_OPEN`) itself.
+    END_OF_DAY(71, false, true, false);
 
     private final int wireValue;
     private final boolean sequenced;

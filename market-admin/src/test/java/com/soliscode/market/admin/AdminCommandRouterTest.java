@@ -41,6 +41,54 @@ class AdminCommandRouterTest {
             marketDataTransport, logger, healthAggregator, correlationIdGen);
     }
 
+    /// T-0238: `END_OF_DAY` goes to the end-of-day target of this process and is audited like
+    /// every other mutation; with no such target it is answered "not found".
+    @Test
+    void endOfDay_goesToItsTarget_andIsAudited() {
+        java.util.List<String> audited = new java.util.ArrayList<>();
+        java.util.List<Long> received = new java.util.ArrayList<>();
+        AdminCommandRouter auditing = new AdminCommandRouter(sequencerTransport, sessionTransport,
+            matchingTransport, marketDataTransport, new AdminCommandLogger(),
+            new AdminHealthAggregator(sequencerTransport, sessionTransport, matchingTransport,
+                marketDataTransport, 5000),
+            new AdminCorrelationIdGenerator(),
+            (command, response) -> audited.add(command.commandType() + ":" + response.status()));
+        SimpleAdminCommand endOfDay = new SimpleAdminCommand()
+            .withCommandType(AdminCommandType.END_OF_DAY.wireValue()).withParameter(20260105L)
+            .withCorrelationId(4L);
+
+        com.soliscode.market.api.AdminResponse noTarget = auditing.route(endOfDay, "op");
+        org.assertj.core.api.Assertions.assertThat(noTarget.status())
+            .isEqualTo(com.soliscode.market.api.AdminResponseStatus.NOT_FOUND.wireValue());
+
+        auditing.setEndOfDayTransport(new com.soliscode.market.transport.admin.AdminTransport() {
+            @Override
+            public com.soliscode.market.api.AdminResponse send(final com.soliscode.market.api.AdminCommand command) {
+                received.add(command.parameter());
+                return SimpleAdminResponse.ok(command.correlationId(), 0L);
+            }
+
+            @Override
+            public String targetName() {
+                return "end-of-day";
+            }
+
+            @Override
+            public void close() {
+            }
+        });
+        com.soliscode.market.api.AdminResponse routed = auditing.route(endOfDay, "op");
+
+        org.assertj.core.api.Assertions.assertThat(routed.status())
+            .isEqualTo(com.soliscode.market.api.AdminResponseStatus.OK.wireValue());
+        org.assertj.core.api.Assertions.assertThat(received).containsExactly(20260105L);
+        org.assertj.core.api.Assertions.assertThat(audited).as("both attempts are on the audit trail")
+            .containsExactly(AdminCommandType.END_OF_DAY.wireValue() + ":"
+                    + com.soliscode.market.api.AdminResponseStatus.NOT_FOUND.wireValue(),
+                AdminCommandType.END_OF_DAY.wireValue() + ":"
+                    + com.soliscode.market.api.AdminResponseStatus.OK.wireValue());
+    }
+
     @Test
     void everyMutation_isAudited_withItsOutcome_butNotAQuery() {
         java.util.List<String> audited = new java.util.ArrayList<>();

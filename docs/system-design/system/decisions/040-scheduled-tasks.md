@@ -2,8 +2,8 @@
 
 **Status:** Accepted (2026-10-11) — decided by the user on #239. Implemented in part: the
 trading calendar from the config files (#240) and the misfire policies, the session-layer close
-expiry and task visibility (#242) are done; the database calendar (#241) and end of day (#238)
-are not. See "Implementation". Amends the end-of-day trigger in
+expiry and task visibility (#242) and end of day (#238) are done; the database calendar (#241)
+is not. See "Implementation". Amends the end-of-day trigger in
 Feature 029 and the schedule description in `architecture.md` §4.
 
 ## Context
@@ -175,6 +175,10 @@ What does not hold:
      other admin commands have. The same call is what an outside scheduler uses.
    - Where instruments close at different times, Day orders of an instrument are cancelled
      when that instrument closes; the cut and settlement wait for the last one.
+   - *As implemented (#238):* the run lives in the session layer's process (`EndOfDayRun`); the
+     schedule's trigger is the instruments' `PHASE_CHANGE` to `CLOSED`, by rule 2.3. The
+     business-date guard is a small durable record of the last completed date, not a marker in
+     the command log. Feature 029 Rule EOD-1a has the detail.
    - *Rejected:* an outside scheduler as the only trigger. The venue would not complete its
      own trading day without another system being up.
 

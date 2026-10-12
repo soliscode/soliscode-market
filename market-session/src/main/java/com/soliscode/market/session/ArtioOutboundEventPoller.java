@@ -3,6 +3,7 @@ package com.soliscode.market.session;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.IntConsumer;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -85,6 +86,7 @@ public final class ArtioOutboundEventPoller implements Runnable {
     private final MutableOeExecReportView reportView = new MutableOeExecReportView();
     /// T-0230: see [#setGtdExpiryMonitor].
     private volatile @Nullable GtdExpiryMonitor gtdExpiryMonitor;
+    private volatile @Nullable IntConsumer instrumentClosedListener;
     private final ExpiredView expiredView = new ExpiredView();
     /// Reusable cancel-reject view (T-0219); owned by the poll thread.
     private final MutableOeCancelRejectView cancelRejectView = new MutableOeCancelRejectView();
@@ -305,6 +307,14 @@ public final class ArtioOutboundEventPoller implements Runnable {
         fireDownstream(reported);
     }
 
+    /// T-0238: sets a listener told, on this poller's thread, each time an instrument is reported
+    /// `CLOSED` by the matching layer. It must not block.
+    ///
+    /// @param listener the listener (it is given the instrument id), or `null` for none
+    public void setInstrumentClosedListener(final @Nullable IntConsumer listener) {
+        this.instrumentClosedListener = listener;
+    }
+
     /// T-0230: sets the good-till-date expiry monitor this poller keeps informed of each order's
     /// events, and whose expiry cancels it reports as `Expired`.
     ///
@@ -465,6 +475,11 @@ public final class ArtioOutboundEventPoller implements Runnable {
         final GtdExpiryMonitor gtd = gtdExpiryMonitor;
         if (gtd != null && state == TradingState.CLOSED) {
             gtd.onInstrumentClosed(instrumentId);
+        }
+        // T-0238: whoever else acts on an instrument's close (the end-of-day run).
+        final IntConsumer closed = instrumentClosedListener;
+        if (closed != null && state == TradingState.CLOSED) {
+            closed.accept(instrumentId);
         }
     }
 }

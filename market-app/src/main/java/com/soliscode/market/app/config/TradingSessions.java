@@ -119,6 +119,42 @@ public final class TradingSessions {
         return Long.MAX_VALUE;
     }
 
+    /// The latest trading day whose session has ended for the instrument by `at`: the day's
+    /// post-close end is not later than `at`.
+    ///
+    /// @param instrumentId the instrument
+    /// @param at the moment
+    /// @return that date, or `null` if there is none within a year back
+    public @Nullable LocalDate lastSessionEnded(final int instrumentId, final Instant at) {
+        TradingCalendar days = calendar.get();
+        LocalDate date = at.atZone(zone).toLocalDate();
+        for (int i = 0; i <= DAYS_AHEAD; i++, date = date.minusDays(1)) {
+            if (!days.isTradingDay(date)) {
+                continue;
+            }
+            LocalTime end;
+            try {
+                end = scheduleOn(instrumentId, date).postCloseEndTime();
+            } catch (IllegalArgumentException e) {
+                continue;
+            }
+            if (!date.atTime(end).atZone(zone).toInstant().isAfter(at)) {
+                return date;
+            }
+        }
+        return null;
+    }
+
+    /// When the instrument's trading day `date` ends: its post-close end on that date.
+    ///
+    /// @param instrumentId the instrument
+    /// @param date a trading day
+    /// @return the instant
+    /// @throws IllegalArgumentException if the date's special session leaves the instrument no valid day
+    public Instant sessionEnd(final int instrumentId, final LocalDate date) {
+        return date.atTime(scheduleOn(instrumentId, date).postCloseEndTime()).atZone(zone).toInstant();
+    }
+
     /// The venue's time zone.
     ///
     /// @return the zone

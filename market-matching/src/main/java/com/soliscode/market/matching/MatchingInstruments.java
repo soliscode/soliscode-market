@@ -32,6 +32,10 @@ import com.soliscode.market.api.MatchingCommand;
 /// on other threads ([#processor], [#all]) see a consistent snapshot through the volatile arrays.
 public final class MatchingInstruments {
 
+    /// T-0238: `quantity` of a `CANCEL_ALL_DAY` that cancels the Day orders of one instrument, the
+    /// one in `instrumentId`. With any other value the command reaches every instrument.
+    public static final long ONE_INSTRUMENT = 1L;
+
     private static final Logger LOG = LoggerFactory.getLogger(MatchingInstruments.class);
 
     private static final int INITIAL_CAPACITY = 64;
@@ -176,6 +180,14 @@ public final class MatchingInstruments {
         fillIds.beginCommand(seqNo); // T-0209: this command's fills are numbered under its seqNo
         int commandType = command.commandType();
         int instrumentId = command.instrumentId();
+        if (commandType == CommandType.CANCEL_ALL_DAY.wireValue() && command.quantity() == ONE_INSTRUMENT) {
+            // T-0238: the Day orders of one instrument, cancelled when that instrument closes.
+            InstrumentProcessor only = processor(instrumentId);
+            if (only != null) {
+                only.processCommand(seqNo, command);
+            }
+            return;
+        }
         if (isFanOut(commandType)
                 || (commandType == CommandType.STATE_TRANSITION.wireValue() && instrumentId == -1)) {
             InstrumentProcessor[] targets = all;

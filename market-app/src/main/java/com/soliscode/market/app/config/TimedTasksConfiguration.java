@@ -18,17 +18,20 @@ public class TimedTasksConfiguration {
     public TimedTasksConfiguration() {}
 
     /// The timed tasks of this process: the trading scheduler's boundaries, the good-till-date
-    /// expiry monitor, and the settlement and end-of-day polls, each where it is present.
+    /// expiry monitor, the settlement and end-of-day polls and the end-of-day run, each where
+    /// it is present.
     ///
     /// @param scheduler the trading scheduler, where this process hosts it
     /// @param gtdExpiryMonitor the good-till-date expiry monitor, where this process hosts it
     /// @param polls the scheduled polls, where this process hosts them
+    /// @param endOfDay the end-of-day run, where this process hosts it
     /// @return the timed tasks
     @Bean
     public TimedTasks timedTasks(
             final ObjectProvider<TradingScheduler> scheduler,
             final ObjectProvider<GtdExpiryMonitor> gtdExpiryMonitor,
-            final ObjectProvider<SchedulingConfiguration> polls) {
+            final ObjectProvider<SchedulingConfiguration> polls,
+            final ObjectProvider<EndOfDayRun> endOfDay) {
         TimedTasks tasks = new TimedTasks();
         tasks.add(() -> {
             TradingScheduler s = scheduler.getIfAvailable();
@@ -41,6 +44,10 @@ public class TimedTasksConfiguration {
         tasks.add(() -> {
             SchedulingConfiguration p = polls.getIfAvailable();
             return p == null ? List.of() : p.timedTasks();
+        });
+        tasks.add(() -> {
+            EndOfDayRun run = endOfDay.getIfAvailable();
+            return run == null ? List.of() : List.of(run.timedTask());
         });
         return tasks;
     }

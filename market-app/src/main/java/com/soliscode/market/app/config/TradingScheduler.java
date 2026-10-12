@@ -877,20 +877,20 @@ public class TradingScheduler {
         return sessions.nextOpenMillis(instrumentId, clock.instant());
     }
 
-    /// Executes the end-of-day reset sequence:
+    /// The end-of-day reset, applied at once, from this process: cancels Day orders
+    /// (`CANCEL_ALL_DAY`, which leaves GTC and GTD orders), resets the daily volume counters this
+    /// process holds, and moves every instrument to `PRE_OPEN`.
     ///
-    ///   - Send CANCEL_ALL_DAY to matching engine (fan-out to all processors,
-    ///       cancels DAY orders while preserving GTC/GTD)
-    ///   - Reset `DailyVolumeStore` counters
-    ///   - Transition all instruments to PRE_OPEN (next-day init)
+    /// The venue's end of day is `EndOfDayRun` (T-0238), in the session layer's process: it is
+    /// triggered by the instruments closing, by an operator or at start-up, runs once per
+    /// business date, and includes the settlement cut. This method is the bare reset, kept for
+    /// callers that want it unconditionally (tests, and the settlement controller's callback).
     ///
-    ///
-    ///
-    /// Good-till-date orders due before the next open are expired by the session layer when an
-    /// instrument becomes `CLOSED` (T-0242), not here.
-    ///
-    /// Steps not yet implemented (stubbed as TODOs):
-    /// GTC re-validation, stop list scan, OpenOrderTracker re-init.
+    /// What is not done here, and why (Feature 029 Rule EOD-16):
+    ///   - Good-till-date orders: expired by the session layer when an instrument closes (T-0242).
+    ///   - `OpenOrderTracker`: kept up to date by the `Cancelled` events of the Day orders; it
+    ///     needs no rebuilding.
+    ///   - GTC re-validation and the stop list scan: not implemented (#245).
     public void runEndOfDayReset() {
         log.info("TradingScheduler: running end-of-day reset");
 
@@ -907,11 +907,7 @@ public class TradingScheduler {
         dailyVolumeStore.resetAll();
         log.info("TradingScheduler: DailyVolumeStore reset");
 
-        // 4. TODO: GTC re-validation (not yet implemented)
-        // 5. TODO: Stop list scan (not yet implemented)
-        // 6. TODO: OpenOrderTracker re-init (not yet implemented)
-
-        // 7. Transition all instruments to PRE_OPEN.
+        // 3. Transition all instruments to PRE_OPEN.
         transitionAll(TradingState.PRE_OPEN, AuctionSubPhase.NONE);
         log.info("TradingScheduler: end-of-day reset complete, all instruments PRE_OPEN");
     }

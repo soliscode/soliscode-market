@@ -272,6 +272,8 @@ public class AdminConfiguration {
     /// @param broadcastMode `market.admin.broadcast.mode` (PRIMARY writes the broadcast)
     /// @param environment the active profiles (`admin-active` writes the role-driven broadcast)
     /// @param venueJavaClock the venue clock, which stamps the audit records (T-0218)
+    /// @param endOfDayRun the end-of-day run, where this process hosts the session layer: the
+    ///        target of `END_OF_DAY` (T-0238)
     /// @return command router
     @Bean
     public AdminCommandRouter adminCommandRouter(
@@ -285,8 +287,9 @@ public class AdminConfiguration {
             final ObjectProvider<AdminBroadcastChannel> broadcastChannel,
             final @Value("${market.admin.broadcast.mode:}") String broadcastMode,
             final Environment environment,
-            final Clock venueJavaClock) {
-        return new AdminCommandRouter(
+            final Clock venueJavaClock,
+            final ObjectProvider<EndOfDayRun> endOfDayRun) {
+        AdminCommandRouter router = new AdminCommandRouter(
                 sequencerAdminTransport,
                 sessionAdminTransport,
                 matchingAdminTransport,
@@ -295,6 +298,9 @@ public class AdminConfiguration {
                 adminHealthAggregator,
                 adminCorrelationIdGenerator,
                 adminAuditSink(broadcastChannel.getIfAvailable(), broadcastMode, environment, venueJavaClock));
+        // T-0238: END_OF_DAY goes to the end-of-day run, where this process hosts the session layer.
+        endOfDayRun.ifAvailable(run -> router.setEndOfDayTransport(new EndOfDayAdminTransport(run)));
+        return router;
     }
 
     /// T-0192: the router records every admin mutation on the admin broadcast (`ADMIN_AUDIT`) when

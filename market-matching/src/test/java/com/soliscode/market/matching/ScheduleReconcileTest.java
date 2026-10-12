@@ -30,10 +30,14 @@ class ScheduleReconcileTest {
 
             venue.apply(reconcile(scheduled, AuctionSubPhase.NONE, 0L));
 
-            assertThat(venue.state()).as("left %s, scheduled %s", left, scheduled).isEqualTo(scheduled);
+            // T-0238: PRE_OPEN, where the end-of-day run leaves an instrument, stands for CLOSED.
+            boolean alreadyThere = left == scheduled
+                    || (left == TradingState.PRE_OPEN && scheduled == TradingState.CLOSED);
+            assertThat(venue.state()).as("left %s, scheduled %s", left, scheduled)
+                    .isEqualTo(alreadyThere ? left : scheduled);
             assertThat(venue.engine().isMatchingEnabled()).isEqualTo(scheduled == TradingState.CONTINUOUS);
             assertThat(phaseChanges(venue)).as("announced once, unless it was already there")
-                    .isEqualTo(left == scheduled ? List.of() : List.of(scheduled));
+                    .isEqualTo(alreadyThere ? List.of() : List.of(scheduled));
         }
     }
 

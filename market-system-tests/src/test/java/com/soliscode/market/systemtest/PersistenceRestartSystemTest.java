@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -25,6 +26,7 @@ import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.MarketApplication;
+import com.soliscode.market.app.config.EndOfDayRun;
 import com.soliscode.market.app.config.TimedTaskStatus;
 import com.soliscode.market.app.config.TimedTasks;
 import com.soliscode.market.app.config.TradingScheduler;
@@ -381,8 +383,9 @@ class PersistenceRestartSystemTest {
     }
 
     /// T-0242 (ADR-040, misfire policies "Reconcile" and "Catch up") — a venue restarted after the
-    /// close comes up closed, and expires before logons the good-till-date orders that the close
-    /// it missed would have expired.
+    /// close comes up closed to trading, and expires before logons the good-till-date orders that
+    /// the close it missed would have expired. Since T-0238 it also runs the end of day it
+    /// missed, which leaves each instrument in `PRE_OPEN` for its next trading day.
     ///
     /// The venue is stopped mid-session (the test clock: Monday 2026-01-05, 12:00 UTC) with two
     /// good-till-date orders resting. It is started again with its clock at 18:00 the same day,
@@ -432,7 +435,13 @@ class PersistenceRestartSystemTest {
             Assertions.assertThat(monitor.expiredAtRecovery())
                     .as("the order good till today was expired at recovery: the close was missed").isEqualTo(1);
             Assertions.assertThat(monitor.pendingCount()).as("next week's order stays").isEqualTo(1);
-            awaitState(ctx2, TradingState.CLOSED);
+            // Closed, and closed out: the end of day of the day that just ended ran at start-up
+            // (T-0238), which leaves the instrument in PRE_OPEN for its next trading day.
+            EndOfDayRun.Result closedOut = ctx2.getBean(EndOfDayRun.class).lastResult();
+            Assertions.assertThat(closedOut).isNotNull();
+            Assertions.assertThat(closedOut.outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
+            Assertions.assertThat(closedOut.businessDate()).isEqualTo(LocalDate.of(2026, 1, 5));
+            awaitState(ctx2, TradingState.PRE_OPEN);
 
             // The venue says what its timed tasks did and when they next fire.
             Map<String, TimedTaskStatus> tasks = new HashMap<>();
@@ -457,9 +466,97 @@ class PersistenceRestartSystemTest {
                 "--market.clock.anchor=" + Instant.ofEpochMilli(System.currentTimeMillis()));
         try {
             awaitNoOverdueExpiry(ctx3.getBean(GtdExpiryMonitor.class));
-            awaitState(ctx3, TradingState.CLOSED);
+            // Friday's end of day was missed too; it is run, and the instrument waits in PRE_OPEN.
+            Assertions.assertThat(ctx3.getBean(EndOfDayRun.class).lastResult().businessDate())
+                    .isEqualTo(LocalDate.of(2026, 1, 9));
+            awaitState(ctx3, TradingState.PRE_OPEN);
             Assertions.assertThat(ctx3.getBean(GtdExpiryMonitor.class).pendingCount())
                     .as("the order good till Monday can still trade then").isEqualTo(1);
+        } finally {
+            ctx3.close();
+        }
+    }
+
+    /// T-0238 (ADR-040 decision 5) — end of day happens once per business date across restarts,
+    /// and a venue that was down when a trading day ended runs that day's end of day when it
+    /// comes back.
+    ///
+    /// The venue (persistence on, so the last completed business date is kept on disk) runs end
+    /// of day for Monday 2026-01-05 and stops. Restarted the same day, a second run for that
+    /// date does nothing: a Day order entered after the first run is still open. Restarted on
+    /// Tuesday evening, it runs Tuesday's end of day at start-up by itself.
+    @Test
+    void endOfDay_runsOncePerBusinessDate_acrossRestarts_andAMissedOneIsCaughtUp() throws Exception {
+        Path dir = Files.createTempDirectory("rc-eod-");
+        String commandLogPath = dir + "/commands";
+        String eventLogPath   = dir + "/events";
+        String snapshotPath   = dir + "/snapshots";
+        LocalDate monday = LocalDate.of(2026, 1, 5);
+        String laterId = UUID.randomUUID().toString().substring(0, 8);
+
+        int oePort1 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx1 = startContext(
+                oePort1, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath);
+        ArtioFixTestClient client1 = null;
+        try {
+            ctx1.getBean(MarketStateManager.class).open();
+            client1 = startClient(ctx1, oePort1, ctx1.getBean(MediaDriver.class));
+            EndOfDayRun endOfDay = ctx1.getBean(EndOfDayRun.class);
+
+            Assertions.assertThat(endOfDay.run(monday, "test-operator", "first run").outcome())
+                    .isEqualTo(EndOfDayRun.Outcome.COMPLETED);
+            Assertions.assertThat(dir.resolve("end-of-day").resolve("end-of-day.last"))
+                    .as("the completed date is recorded beside the snapshots").hasContent("2026-01-05");
+
+            // A Day order entered after the run: it belongs to the next end of day.
+            client1.send(limit(laterId, '1', "10", "1"), laterId);
+            Assertions.assertThat(client1.awaitExecReport(laterId, TIMEOUT).getChar(FixTags.EXEC_TYPE))
+                    .isEqualTo('0');
+        } finally {
+            if (client1 != null) {
+                client1.stop();
+            }
+            ctx1.close();
+        }
+
+        LockSupport.parkNanos(500_000_000L);
+
+        // The same day.
+        int oePort2 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx2 = startContext(
+                oePort2, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath);
+        ArtioFixTestClient client2 = null;
+        try {
+            ctx2.getBean(MarketStateManager.class).open();
+            EndOfDayRun endOfDay = ctx2.getBean(EndOfDayRun.class);
+            Assertions.assertThat(endOfDay.lastResult()).as("nothing was run at start-up").isNull();
+
+            Assertions.assertThat(endOfDay.run(monday, "test-operator", "after the restart").outcome())
+                    .as("not run again on the same day").isEqualTo(EndOfDayRun.Outcome.ALREADY_COMPLETED);
+
+            client2 = startClient(ctx2, oePort2, ctx2.getBean(MediaDriver.class));
+            String sellId = UUID.randomUUID().toString().substring(0, 8);
+            client2.send(limit(sellId, '2', "10", "1"), sellId);
+            client2.awaitExecReportWithType(sellId, 'F', TIMEOUT);
+        } finally {
+            if (client2 != null) {
+                client2.stop();
+            }
+            ctx2.close();
+        }
+
+        // Tuesday, 18:00: Tuesday's trading day ended while the venue was down.
+        int oePort3 = SharedPortAllocator.allocate();
+        ConfigurableApplicationContext ctx3 = startContext(
+                oePort3, SharedPortAllocator.allocate(), commandLogPath, eventLogPath, snapshotPath,
+                "--market.clock.start=2026-01-06T18:00:00Z",
+                "--market.clock.anchor=" + Instant.ofEpochMilli(System.currentTimeMillis()));
+        try {
+            EndOfDayRun.Result caughtUp = ctx3.getBean(EndOfDayRun.class).lastResult();
+            Assertions.assertThat(caughtUp).as("the missed end of day was run at start-up").isNotNull();
+            Assertions.assertThat(caughtUp.outcome()).isEqualTo(EndOfDayRun.Outcome.COMPLETED);
+            Assertions.assertThat(caughtUp.businessDate()).isEqualTo(LocalDate.of(2026, 1, 6));
+            Assertions.assertThat(dir.resolve("end-of-day").resolve("end-of-day.last")).hasContent("2026-01-06");
         } finally {
             ctx3.close();
         }

@@ -82,7 +82,9 @@ class GtdExpirySystemTest extends TopologyASystemTest {
         FixView expired = artioOrderEntryClient.awaitExecReportWithType(today, 'C', TIMEOUT);
         assertThat(expired.getChar(FixTags.ORD_STATUS)).as("OrdStatus").isEqualTo('C');
         assertThat(new BigDecimal(expired.getString(FixTags.LEAVES_QTY))).isEqualByComparingTo("0");
-        assertThat(tradingStates.getState(AAPL)).as("the instrument closed").isEqualTo(TradingState.CLOSED);
+        // Closed; the end-of-day run that follows the close moves it on to PRE_OPEN (T-0238).
+        assertThat(tradingStates.getState(AAPL)).as("the instrument closed")
+                .isIn(TradingState.CLOSED, TradingState.PRE_OPEN);
         awaitRegistered(1);
         assertThat(artioOrderEntryClient.capturedMessages())
                 .as("the order good till tomorrow is still open after today's close")

@@ -702,10 +702,12 @@ When SMP cancellation occurs (`ExecType=Cancelled` on the aggressive or resting 
 
 ### Rule TIF-1 — TimeInForce Lifecycle: Day and GTC Orders at Market Close
 
-Day orders end with the trading day: the end-of-day reset (Feature 029) sends `CANCEL_ALL_DAY`, which cancels every resting Day order; the resulting `ExecType=Cancelled` events are delivered as `ExecutionReport` messages if the session is still connected.
+Day orders end with the trading day: the end-of-day run (Feature 029 Rule EOD-1a, T-0238) sends `CANCEL_ALL_DAY`, for an instrument when its trading day ends and for the whole venue when the run starts, which cancels every resting Day order; the resulting `ExecType=Cancelled` events are delivered as `ExecutionReport` messages if the session is still connected.
 
 GTC orders are **not** cancelled at the close: they stay in the book overnight (`market.sessions.gtc-carry-over`, default true). Good-till-date orders follow Rule TIF-2.
 
+> Until T-0238 nothing triggered this in a running venue: a Day order stayed in the book across the close. It is now triggered by the schedule, by an operator, or at start-up for a missed day (Feature 029 Rule EOD-1a).
+>
 > Corrected 2026-10-11 (T-0236). This rule used to say that the scheduler cancels every resting order of every session at the close, GTC included. That was never what the venue did: since Feature 029 only Day orders are cancelled, by the end-of-day reset.
 
 ### Rule TIF-2 — GTD Orders
@@ -1133,3 +1135,4 @@ The following table maps each pre-trade rule to the `OrdRejReason` (tag 103) and
 | 2026-10-11 | Rule TIF-2: the market close. A GTD order due before the instrument's next open expires when the instrument closes (and in the end-of-day reset); later-dated GTD orders stay overnight. The "not implemented" marker is removed. Rule TIF-1 corrected: only Day orders are cancelled at the end of the day, GTC orders carry over. Rule T-4: `max-gtd-days` implemented (`OrdRejReason=11`, counted in the venue zone, applies to `ExpireTime` too and to replacements). AC-PT-24 reworded. Unit: `GtdExpiryMonitorTest`, `PreTradeValidatorTimeTest`, `ArtioFixTranslatorNewOrderTest`, `ArtioOutboundEventPollerGtdExpiryTest`, `TradingSchedulerTest`. System: `GtdExpirySystemTest.atTheClose_…`, `PersistenceRestartSystemTest.aGoodTillDateOrder_furtherAheadThanMaxGtdDays_isRejected` | T-0236 |
 | 2026-10-12 | Rule TIF-2: "the next open" is taken from the trading calendar (next trading day, special open included). It was the next day's open time, weekends included. Unit: `TradingSchedulerCalendarTest`. System: `TradingCalendarSystemTest.anOrderGoodTillADayThatDoesNotTrade_…` | T-0240 |
 | 2026-10-12 | Rule TIF-2: the close expiry is done by the session layer on the instrument's `PHASE_CHANGE` to `CLOSED`, and caught up at recovery. It was a call from the trading scheduler, which did nothing where the scheduler runs in another process. Unit: `GtdExpiryMonitorTest`, `ArtioOutboundEventPollerGtdExpiryTest`, `SessionContextRecoveryHookTest`. System: `TopologyBMultiProcessSystemTest.aGoodTillDateOrder_expiresAtTheClose_…`, `PersistenceRestartSystemTest.aVenueRestartedAfterTheClose_…` | T-0242 |
+| 2026-10-12 | Rule TIF-1: Day orders are now in fact cancelled at the end of the trading day (the end-of-day run has triggers, Feature 029 Rule EOD-1a). System: `EndOfDayTriggerSystemTest` | T-0238 |

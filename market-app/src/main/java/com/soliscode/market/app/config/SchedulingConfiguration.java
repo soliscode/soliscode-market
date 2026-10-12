@@ -72,8 +72,8 @@ public class SchedulingConfiguration {
         try {
             if (eodController != null) {
                 eodController.recoverOnStartup();
-                // Nothing starts an end-of-day run from here yet (#238).
-                outcome = "checked; this poll triggers no end-of-day run";
+                // The end-of-day run has its own triggers (EndOfDayRun, T-0238); this poll starts none.
+                outcome = "checked; the end-of-day run is triggered elsewhere (end-of-day/run)";
             }
         } catch (RuntimeException e) {
             outcome = "failed: " + e;

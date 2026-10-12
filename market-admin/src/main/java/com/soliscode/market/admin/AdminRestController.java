@@ -1,9 +1,12 @@
 package com.soliscode.market.admin;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Set;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -118,6 +121,38 @@ public class AdminRestController {
     @PostMapping("/instruments/{symbol}/trigger-auction")
     public ResponseEntity<?> triggerIntradayAuction(final @PathVariable String symbol) {
         return routeInstrumentCommand(symbol, AdminCommandType.TRIGGER_INTRADAY_AUCTION, "trigger-auction");
+    }
+
+    // --- End of day ---
+
+    /// Runs the venue's end of day for a business date (T-0238, ADR-040 decision 5): cancels Day
+    /// orders, runs the settlement cut, resets the daily counters and prepares the next trading
+    /// day. Once per business date: a second call for the same date changes nothing and says so.
+    ///
+    /// @param businessDate the business date (`YYYY-MM-DD`); absent for the latest trading day
+    ///        that has ended
+    /// @return `{"businessDate":…,"outcome":"COMPLETED"|"ALREADY_COMPLETED","detail":…}`, or an
+    ///         error if the date cannot be read or the run did not complete
+    @PostMapping("/end-of-day")
+    public ResponseEntity<?> runEndOfDay(
+            final @RequestParam(name = "businessDate", required = false) @Nullable String businessDate) {
+        long correlationId = correlationIdGenerator.next();
+        long date = 0L;
+        if (businessDate != null && !businessDate.isBlank()) {
+            try {
+                LocalDate parsed = LocalDate.parse(businessDate.trim());
+                date = parsed.getYear() * 10_000L + parsed.getMonthValue() * 100L + parsed.getDayOfMonth();
+            } catch (DateTimeParseException e) {
+                return converter.toResponseEntity(SimpleAdminResponse.badRequest(correlationId,
+                        "businessDate '" + businessDate + "' is not a date (YYYY-MM-DD)"), "end-of-day", null);
+            }
+        }
+        SimpleAdminCommand command = new SimpleAdminCommand()
+            .withCommandType(AdminCommandType.END_OF_DAY.wireValue())
+            .withInstrumentId(-1)
+            .withParameter(date)
+            .withCorrelationId(correlationId);
+        return converter.toQueryResponseEntity(route(command, "rest@end-of-day"), "end-of-day");
     }
 
     // --- Kill switch endpoints ---

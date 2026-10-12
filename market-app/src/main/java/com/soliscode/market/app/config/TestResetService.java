@@ -77,6 +77,8 @@ public class TestResetService implements VenueClockAware {
     private static final Logger log =
             LoggerFactory.getLogger(TestResetService.class);
 
+    private volatile @Nullable EndOfDayRun endOfDayRun;
+
     private final OrderContextStore orderContextStore;
     private final PendingCancelAllRegistry
             pendingCancelAllRegistry;
@@ -240,8 +242,21 @@ public class TestResetService implements VenueClockAware {
         this.venueClock = venueClockArg;
     }
 
+    /// T-0238: sets the end-of-day run that [#resetAll] starts afresh.
+    ///
+    /// @param endOfDayRunArg the end-of-day run, or `null` where there is none
+    public void setEndOfDayRun(final @Nullable EndOfDayRun endOfDayRunArg) {
+        this.endOfDayRun = endOfDayRunArg;
+    }
+
     /// Resets all system state to initial.
     public void resetAll() {
+        // T-0238: end of day starts afresh. Tests move the venue clock across business dates in
+        // both directions, and a date completed by one test must not hold back the next.
+        EndOfDayRun endOfDayToReset = endOfDayRun;
+        if (endOfDayToReset != null) {
+            endOfDayToReset.reset();
+        }
         // 1. Pause the Artio outbound poller so it does not race with our
         //    state clearing. It is the live consumer of the SPSC
         //    matching-event queue; leaving it running while step 7/9 drain

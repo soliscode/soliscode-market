@@ -17,6 +17,8 @@ import com.soliscode.market.api.TradingState;
 ///   - An instrument that an operator halted or suspended stays so. The schedule does not
 ///     override an operator.
 ///   - An instrument already in the scheduled state is left alone, and nothing is announced.
+///     So is one in `PRE_OPEN` when the schedule gives `CLOSED`: the end-of-day run put it
+///     there for its next trading day (T-0238).
 ///     (An auction call gets the deadline the scheduler worked out: the one in the command log
 ///     is a `nanoTime` of a process that no longer runs.)
 ///   - Otherwise the instrument is put into the scheduled state directly, whether or not the
@@ -57,6 +59,11 @@ final class ScheduleReconcile {
             return false;
         }
         if (store.isAuctionState() && store.getSubPhase() == AuctionSubPhase.UNCROSSING) {
+            return false;
+        }
+        if (target == TradingState.CLOSED && from == TradingState.PRE_OPEN) {
+            // T-0238: the end-of-day run leaves an instrument in PRE_OPEN for its next trading
+            // day. Outside trading hours that is where it belongs: matching is off either way.
             return false;
         }
         if (from == target && store.getSubPhase() == subPhase) {

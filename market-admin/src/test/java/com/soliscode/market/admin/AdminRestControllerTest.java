@@ -55,6 +55,40 @@ class AdminRestControllerTest {
     }
 
     // ------------------------------------------------------------------
+    // End of day (T-0238)
+    // ------------------------------------------------------------------
+
+    @Test
+    void endOfDay_routesTheCommand_withTheBusinessDateAsItsParameter() {
+        Mockito.doReturn(OK_ENTITY).when(converter).toQueryResponseEntity(Mockito.any(), Mockito.anyString());
+        org.mockito.ArgumentCaptor<com.soliscode.market.api.AdminCommand> sent =
+                org.mockito.ArgumentCaptor.forClass(com.soliscode.market.api.AdminCommand.class);
+
+        controller.runEndOfDay("2026-01-05");
+        controller.runEndOfDay(null);
+
+        Mockito.verify(router, Mockito.times(2)).route(sent.capture(), Mockito.eq("rest@end-of-day"));
+        org.assertj.core.api.Assertions.assertThat(sent.getAllValues())
+                .allMatch(c -> c.commandType() == AdminCommandType.END_OF_DAY.wireValue())
+                .extracting(com.soliscode.market.api.AdminCommand::parameter)
+                .containsExactly(20260105L, 0L);
+    }
+
+    @Test
+    void endOfDay_withADateThatCannotBeRead_isRefused_andNothingIsRouted() {
+        org.mockito.ArgumentCaptor<com.soliscode.market.api.AdminResponse> refused =
+                org.mockito.ArgumentCaptor.forClass(com.soliscode.market.api.AdminResponse.class);
+
+        controller.runEndOfDay("05/01/2026");
+
+        Mockito.verify(router, Mockito.never()).route(Mockito.any(), Mockito.anyString());
+        Mockito.verify(converter).toResponseEntity(refused.capture(), Mockito.eq("end-of-day"), Mockito.isNull());
+        org.assertj.core.api.Assertions.assertThat(refused.getValue().status())
+                .isEqualTo(com.soliscode.market.api.AdminResponseStatus.BAD_REQUEST.wireValue());
+        org.assertj.core.api.Assertions.assertThat(refused.getValue().payload()).contains("05/01/2026");
+    }
+
+    // ------------------------------------------------------------------
     // Instrument endpoints
     // ------------------------------------------------------------------
 

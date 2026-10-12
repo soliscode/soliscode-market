@@ -1,0 +1,378 @@
+package com.soliscode.market.app.config;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.market.api.AuctionSubPhase;
+import com.soliscode.market.api.CommandType;
+import com.soliscode.market.api.MatchingCommand;
+import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.TradingState;
+import com.soliscode.market.api.Transport;
+import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.session.DailyVolumeStore;
+import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
+
+/// The venue's end of day (ADR-040 decision 5, Feature 029): one run per business date, started
+/// by the schedule, by an operator, or at start-up for a day that was missed.
+///
+/// **What a run does**, for business date `D`:
+///
+///   1. cancels every resting Day order (`CANCEL_ALL_DAY`); GTC and later-dated GTD orders stay,
+///   2. runs the settlement cut for `D`, where settlement is configured,
+///   3. resets the daily volume counters,
+///   4. moves each instrument that is outside its trading hours to `PRE_OPEN`, for its next
+///      trading day,
+///   5. records `D` in the [EndOfDayLedger].
+///
+/// A run for a date the ledger already holds does nothing and says so. That is what makes the
+/// three triggers safe together, and a restart on the same day harmless.
+///
+/// **The triggers.**
+///
+///   - *The schedule* ([#onInstrumentClosed]): the session layer reports each instrument's
+///     `PHASE_CHANGE` to `CLOSED`. When that comes at or after the end of the instrument's
+///     trading day, the instrument's Day orders are cancelled at once; when every instrument's
+///     trading day has ended, the run for that date is started. Off with trigger `MANUAL`.
+///   - *An operator* ([#run]), at any time, for any date.
+///   - *Start-up* ([#catchUp]): if the ledger's date is earlier than the latest trading day that
+///     has ended, the run for that day is started.
+///
+/// It lives in the session layer's process: that is where the daily volume counters and the
+/// settlement are, and an instrument's close reaches it there whichever process runs the
+/// trading scheduler (ADR-040 rule 2.3).
+///
+/// Thread safety: [#run] is serialised; [#onInstrumentClosed] does not block.
+public final class EndOfDayRun {
+
+    private static final Logger log = LoggerFactory.getLogger(EndOfDayRun.class);
+    /// `quantity` of a `CANCEL_ALL_DAY` for one instrument (`MatchingInstruments.ONE_INSTRUMENT`).
+    private static final long ONE_INSTRUMENT = 1L;
+
+    private final Transport<MatchingCommand, MatchingEvent> matchingTransport;
+    private final DailyVolumeStore dailyVolumeStore;
+    private final List<Integer> instrumentIds;
+    private final TradingSessions sessions;
+    private final VenueClock venueClock;
+    private final EndOfDayLedger ledger;
+    private final @Nullable Consumer<LocalDate> settlement;
+    private final Trigger trigger;
+
+    private final Object closedLock = new Object();
+    /// The business date the instruments in [#closedInstruments] have ended.
+    private @Nullable LocalDate closingDate;
+    private final Set<Integer> closedInstruments = new HashSet<>();
+    private @Nullable ExecutorService executor;
+    private volatile @Nullable Result lastResult;
+    private volatile @Nullable Instant lastRunAt;
+
+    /// Creates the end-of-day run.
+    ///
+    /// @param matchingTransportArg the session-side matching transport
+    /// @param dailyVolumeStoreArg the daily volume counters
+    /// @param instrumentIdsArg every instrument of the venue
+    /// @param sessionsArg the schedules and the trading calendar
+    /// @param venueClockArg the venue clock
+    /// @param ledgerArg the record of the last completed business date
+    /// @param settlementArg runs the settlement cut for a business date, or `null` where
+    ///        settlement is not configured
+    /// @param triggerArg whether the schedule starts the run
+    public EndOfDayRun(
+            final Transport<MatchingCommand, MatchingEvent> matchingTransportArg,
+            final DailyVolumeStore dailyVolumeStoreArg,
+            final List<Integer> instrumentIdsArg,
+            final TradingSessions sessionsArg,
+            final VenueClock venueClockArg,
+            final EndOfDayLedger ledgerArg,
+            final @Nullable Consumer<LocalDate> settlementArg,
+            final Trigger triggerArg) {
+        this.matchingTransport = matchingTransportArg;
+        this.dailyVolumeStore = dailyVolumeStoreArg;
+        this.instrumentIds = List.copyOf(instrumentIdsArg);
+        this.sessions = sessionsArg;
+        this.venueClock = venueClockArg;
+        this.ledger = ledgerArg;
+        this.settlement = settlementArg;
+        this.trigger = triggerArg;
+    }
+
+    /// Runs end of day for `businessDate`, unless it was already completed for that date or a
+    /// later one.
+    ///
+    /// @param businessDate the business date
+    /// @param principal who started it (an operator, `schedule`, `start-up`)
+    /// @param reason why
+    /// @return what happened
+    public synchronized Result run(final LocalDate businessDate, final String principal, final String reason) {
+        Instant now = venueClock.instant();
+        Result result;
+        if (ledger.isCompleted(businessDate)) {
+            result = new Result(Outcome.ALREADY_COMPLETED, businessDate,
+                    "end of day was already completed for " + ledger.lastCompleted());
+            log.info("END_OF_DAY: businessDate={} principal={} reason='{}': {}", businessDate, principal, reason,
+                    result.detail());
+        } else {
+            result = doRun(businessDate, principal, reason, now);
+        }
+        lastResult = result;
+        lastRunAt = now;
+        return result;
+    }
+
+    private Result doRun(final LocalDate businessDate, final String principal, final String reason,
+            final Instant now) {
+        log.info("END_OF_DAY: businessDate={} principal={} reason='{}': started", businessDate, principal, reason);
+        if (!matchingTransport.send(new MutableMatchingCommand()
+                .commandType(CommandType.CANCEL_ALL_DAY.wireValue()))) {
+            log.error("END_OF_DAY: businessDate={}: the Day-order cancel was not taken (queue full); not completed",
+                    businessDate);
+            return new Result(Outcome.FAILED, businessDate, "the Day-order cancel was not taken; try again");
+        }
+        Consumer<LocalDate> settle = settlement;
+        if (settle != null) {
+            try {
+                settle.accept(businessDate);
+            } catch (RuntimeException e) {
+                log.error("END_OF_DAY: businessDate={}: settlement failed; not completed", businessDate, e);
+                return new Result(Outcome.FAILED, businessDate, "settlement failed: " + e);
+            }
+        }
+        dailyVolumeStore.resetAll();
+        int preOpened = 0;
+        for (Integer instrumentId : instrumentIds) {
+            // An instrument still in its session (an operator ran end of day early, or a day
+            // that was missed is caught up mid-session) keeps trading; the schedule moves it.
+            if (sessions.stateAt(instrumentId, now).state() == TradingState.CLOSED) {
+                MutableMatchingCommand preOpen = new MutableMatchingCommand()
+                        .commandType(CommandType.STATE_TRANSITION.wireValue())
+                        .instrumentId(instrumentId)
+                        .quantity(TradingState.PRE_OPEN.wireValue())
+                        .displayQuantity(AuctionSubPhase.NONE.wireValue() + 1L);
+                if (matchingTransport.send(preOpen)) {
+                    preOpened++;
+                }
+            }
+        }
+        ledger.markCompleted(businessDate);
+        String detail = "Day orders cancelled" + (settle != null ? ", settlement cut run" : "")
+                + ", daily volumes reset, " + preOpened + " instrument(s) moved to PRE_OPEN";
+        log.info("END_OF_DAY: businessDate={}: completed ({})", businessDate, detail);
+        return new Result(Outcome.COMPLETED, businessDate, detail);
+    }
+
+    /// The schedule's trigger: the matching layer has reported the instrument `CLOSED`. Called
+    /// on the thread that delivers the instrument's `PHASE_CHANGE`; does not block.
+    ///
+    /// Nothing happens unless the instrument's trading day has ended by the schedule: an
+    /// instrument closed by an operator inside its session, or after the closing uncross but
+    /// before the post-close end, is not at its end of day.
+    ///
+    /// @param instrumentId the instrument that closed
+    public void onInstrumentClosed(final int instrumentId) {
+        if (trigger != Trigger.SCHEDULE) {
+            return;
+        }
+        Instant now = venueClock.instant();
+        if (sessions.stateAt(instrumentId, now).state() != TradingState.CLOSED) {
+            return;
+        }
+        LocalDate ended = sessions.lastSessionEnded(instrumentId, now);
+        if (ended == null || ledger.isCompleted(ended)) {
+            return;
+        }
+        // A later session has opened since that day ended: this close belongs to the session
+        // now running (its closing uncross, before its post-close end), not to that day.
+        if (sessions.nextOpenMillis(instrumentId, sessions.sessionEnd(instrumentId, ended)) <= now.toEpochMilli()) {
+            return;
+        }
+        boolean first;
+        boolean all;
+        synchronized (closedLock) {
+            if (!ended.equals(closingDate)) {
+                closingDate = ended;
+                closedInstruments.clear();
+            }
+            first = closedInstruments.add(instrumentId);
+            all = closedInstruments.containsAll(instrumentIds);
+        }
+        if (first) {
+            // The instrument's own Day orders go when it closes; the rest waits for the last one.
+            matchingTransport.send(new MutableMatchingCommand()
+                    .commandType(CommandType.CANCEL_ALL_DAY.wireValue())
+                    .instrumentId(instrumentId).quantity(ONE_INSTRUMENT));
+            log.info("END_OF_DAY: instrument {} closed for {}; its Day orders are cancelled", instrumentId, ended);
+        }
+        if (all) {
+            submit(ended, "schedule", "every instrument's trading day has ended");
+        }
+    }
+
+    /// The start-up trigger (ADR-040 "Catch up"): if a trading day ended while the venue was
+    /// down, its end of day is run now.
+    ///
+    /// A venue with no record of a completed end of day has nothing to catch up. Started inside
+    /// trading hours, it records the latest trading day that has ended as its starting point
+    /// and runs nothing. Started outside them, it runs the end of day of the day that just
+    /// ended: its instruments are about to be reported closed, and that day is closed out once.
+    ///
+    /// @return what was done, or `null` if nothing was due
+    public @Nullable Result catchUp() {
+        LocalDate due = lastDayEnded(venueClock.instant());
+        if (due == null) {
+            return null;
+        }
+        if (ledger.lastCompleted() == null) {
+            Instant now = venueClock.instant();
+            boolean allClosed = true;
+            for (Integer instrumentId : instrumentIds) {
+                allClosed &= sessions.stateAt(instrumentId, now).state() == TradingState.CLOSED;
+            }
+            if (allClosed) {
+                // Started outside trading hours with no record: the day that just ended is closed
+                // out now, as its close would have done, instead of leaving it to chance whether
+                // an instrument's CLOSED report gets here first.
+                return run(due, "start-up", "started after the trading day ended, with no end of day on record");
+            }
+            ledger.markCompleted(due);
+            log.info("END_OF_DAY: no end of day on record; starting from {} ({})", due,
+                    ledger.isDurable() ? "recorded" : "in memory only: a restart starts afresh");
+            return null;
+        }
+        if (ledger.isCompleted(due)) {
+            return null;
+        }
+        return run(due, "start-up", "end of day for " + due + " was missed");
+    }
+
+    /// The latest trading day that has ended for every instrument by `at`.
+    ///
+    /// @param at the moment
+    /// @return that date, or `null` if there is none
+    public @Nullable LocalDate lastDayEnded(final Instant at) {
+        LocalDate latest = null;
+        for (Integer instrumentId : instrumentIds) {
+            LocalDate ended = sessions.lastSessionEnded(instrumentId, at);
+            if (ended == null) {
+                return null;
+            }
+            if (latest == null || ended.isBefore(latest)) {
+                latest = ended;
+            }
+        }
+        return latest;
+    }
+
+    /// The business date an operator's run is for when none is named: the latest trading day
+    /// that has ended, or today if none has.
+    ///
+    /// @return the date
+    public LocalDate defaultBusinessDate() {
+        Instant now = venueClock.instant();
+        LocalDate ended = lastDayEnded(now);
+        return ended != null ? ended : now.atZone(sessions.zone()).toLocalDate();
+    }
+
+    /// Whether the schedule starts the run.
+    ///
+    /// @return the trigger
+    public Trigger trigger() {
+        return trigger;
+    }
+
+    /// The result of the last run in this process.
+    ///
+    /// @return the result, or `null` if none has run
+    public @Nullable Result lastResult() {
+        return lastResult;
+    }
+
+    /// The end-of-day run as a timed task (ADR-040 rule 2.7).
+    ///
+    /// @return its status
+    public TimedTaskStatus timedTask() {
+        Result last = lastResult;
+        LocalDate completed = ledger.lastCompleted();
+        return new TimedTaskStatus(
+                "end-of-day/run/" + trigger + "/last-completed-" + (completed == null ? "none" : completed),
+                null, lastRunAt,
+                last == null ? TimedTaskStatus.NOT_YET
+                        : last.outcome() + " for " + last.businessDate() + ": " + last.detail());
+    }
+
+    /// Forgets every completed end of day and every close seen. For the test reset between
+    /// system tests (`TestResetService`), which move the venue clock across business dates in
+    /// both directions; never called in a venue that is not under test.
+    public synchronized void reset() {
+        synchronized (closedLock) {
+            closingDate = null;
+            closedInstruments.clear();
+        }
+        ledger.reset();
+        lastResult = null;
+        lastRunAt = null;
+    }
+
+    /// Stops the thread that runs schedule-triggered end of days.
+    public synchronized void stop() {
+        ExecutorService running = executor;
+        if (running != null) {
+            running.shutdownNow();
+            executor = null;
+        }
+    }
+
+    private synchronized void submit(final LocalDate businessDate, final String principal, final String reason) {
+        ExecutorService runOn = executor;
+        if (runOn == null) {
+            runOn = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "end-of-day");
+                t.setDaemon(true);
+                return t;
+            });
+            executor = runOn;
+        }
+        runOn.execute(() -> {
+            try {
+                run(businessDate, principal, reason);
+            } catch (RuntimeException e) {
+                log.error("END_OF_DAY: businessDate={}: failed", businessDate, e);
+            }
+        });
+    }
+
+    /// Whether the schedule starts the end-of-day run (`market.eod.trigger`).
+    public enum Trigger {
+        /// The run starts when every instrument's trading day has ended.
+        SCHEDULE,
+        /// Only an operator (or a scheduler outside the venue, through the admin API) starts it.
+        MANUAL
+    }
+
+    /// How a run ended.
+    public enum Outcome {
+        /// The run was done.
+        COMPLETED,
+        /// End of day had already been completed for the date; nothing was done.
+        ALREADY_COMPLETED,
+        /// The run did not complete; it can be started again.
+        FAILED
+    }
+
+    /// The result of a run.
+    ///
+    /// @param outcome how it ended
+    /// @param businessDate the business date it was for
+    /// @param detail what was done, or why not
+    public record Result(Outcome outcome, LocalDate businessDate, String detail) {
+    }
+}

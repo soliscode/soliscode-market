@@ -31,6 +31,37 @@ End-of-day processing is triggered by one of two modes, configured independently
 
 Both modes produce the same settlement output format and follow the same pipeline stages. The difference is solely in how the cut position is established and whether trading continues during settlement.
 
+### Rule EOD-1a — The End-of-Day Run and Its Triggers, As Implemented (T-0238, ADR-040)
+
+Until T-0238 nothing started end of day in a running venue: the run and the reset were called only by tests. Day orders stayed in the book across the close, the daily volume counters were never reset, and no settlement file was written.
+
+**One run per business date.** End of day is one operation, `EndOfDayRun`, for a business date `D`:
+
+1. cancel every resting Day order (`CANCEL_ALL_DAY`; GTC and later-dated GTD orders stay, Feature 004 Rules TIF-1 and TIF-2),
+2. run the settlement cut for `D` (Rules EOD-2 to EOD-7), where settlement is configured (`market.eod.output-dir`),
+3. reset the daily volume counters (Rule EOD-8),
+4. move each instrument that is outside its trading hours to `PRE_OPEN`, for its next trading day (Rule EOD-16),
+5. record `D` as completed.
+
+A run for a date already completed, or for an earlier date, does nothing and answers "already completed". The record of the last completed date is one small file (`end-of-day.last`) in `market.eod.state-dir`; if that is not set and persistence is enabled it is kept in a directory `end-of-day` beside the snapshot directory; otherwise it is kept in memory, and a restart starts afresh. A run that fails part-way (the cancel not taken, settlement throwing) is not recorded and can be started again: each step is harmless when repeated.
+
+**Three triggers.**
+
+| Trigger | When | Configuration |
+|---------|------|---------------|
+| The schedule | Each instrument's Day orders are cancelled when that instrument's trading day ends (its post-close end, on a trading day of the calendar). When every instrument's trading day has ended, the run for that date starts. | `market.eod.trigger=SCHEDULE` (default) |
+| An operator | At any time, for any date: `POST /admin/end-of-day[?businessDate=YYYY-MM-DD]` (admin command `END_OF_DAY`, audited like every admin mutation). Without a date it is for the latest trading day that has ended. An outside scheduler uses the same call. | always available; the only trigger with `market.eod.trigger=MANUAL` |
+| Start-up | If the last completed date is earlier than the latest trading day that has ended for every instrument, the run for that day starts when the venue has started (ADR-040 "Catch up"). A venue with no record at all, started inside trading hours, records that day as its starting point and runs nothing; started outside trading hours, it runs the end of day of the day that just ended. | follows the record above |
+
+**Where it runs.** In the session layer's process (profile `session-active`): the daily volume counters and the settlement are there. It learns that an instrument closed from the instrument's `PHASE_CHANGE` to `CLOSED`, which reaches the session layer whichever process runs the trading scheduler (ADR-040 rule 2.3). A `CLOSED` reported before the instrument's trading day has ended by its schedule (an operator closing it mid-session, or the closing uncross before the post-close end) is not an end of day. Nor is one reported after a later session has opened: it belongs to that session. The operator's command is taken by the admin API of the same process; an admin API in another process answers "no target".
+
+**Not implemented, and how the venue differs from the rules below:**
+
+- *The administrative cut at a wall-clock time* (Rule EOD-1, `market.eod.trigger-mode=ADMIN_CUT`, `market.eod.admin-cut-time`, `market.eod.reset-time`). There is no timer for it. A venue that never closes sets `market.eod.trigger=MANUAL` and has an outside scheduler call the admin API. `market.eod.trigger-mode` is not read.
+- *The `EOD_CUT` marker* (Rules EOD-2, EOD-11, EOD-14). The injection port the settlement controller writes to is a no-op in every topology, so no `EOD_CUT` is in the command log, and the recovery rules that scan for it do not apply. Once per business date is guaranteed by the record of the last completed date, not by the marker.
+- *The settlement file's content* (Rules EOD-4 to EOD-6). The settlement event source is a stub that yields no events: the file is written, atomically, with no records. This predates T-0238.
+- *Steps 3 and 4 of the next-day open sequence* (Rule EOD-16): GTC re-validation and the stop list scan (#245).
+
 ### Rule EOD-2 — EOD_CUT Marker Injection
 
 At the administrative cut time (or immediately upon `CLOSED` transition for scheduled close), a synthetic `EOD_CUT` marker command is injected into the sequencer log for each affected matching shard. The marker carries:
@@ -227,6 +258,8 @@ After EOD processing completes, the system enters PRE_OPEN for the next business
 
 This sequence must complete before the FIX acceptor begins accepting new orders for the next day.
 
+**As implemented (T-0238):** steps 1 and 5 are part of the end-of-day run (Rule EOD-1a). Step 2 is not a step of the run: good-till-date orders due before the next open are expired by the session layer when their instrument closes, as `Expired`, and caught up at recovery (Feature 004 Rule TIF-2, T-0236/T-0242). Step 6 is not needed: the `OpenOrderTracker` follows the `Cancelled` events of the Day orders as they are cancelled and holds what is open at every moment. Steps 3 and 4 are **not implemented** (#245). The run does not hold back the FIX acceptor: orders are taken in `PRE_OPEN` as the phase rules allow.
+
 **Scheduled-close markets:** the next-day PRE_OPEN transition time is governed by the `TradingScheduler` (Feature 016); no additional minimum wait is imposed by the EOD module. **24/7 markets** using administrative cut mode: the instrument remains in `CONTINUOUS` throughout EOD processing; no PRE_OPEN transition is required after an administrative cut. Steps 1–6 still execute at `market.eod.reset-time`; the FIX acceptor continues to accept orders without interruption.
 
 ### Rule EOD-15 — Observability
@@ -329,7 +362,9 @@ fan-out land, the deferred tests should be added.
 
 | Parameter | Values | Default | Description |
 |-----------|--------|---------|-------------|
-| `market.eod.trigger-mode` | `SCHEDULED_CLOSE`, `ADMIN_CUT` | `SCHEDULED_CLOSE` | EOD trigger mode. `SCHEDULED_CLOSE` fires when the instrument transitions to `CLOSED`. `ADMIN_CUT` fires at the configured wall-clock time regardless of trading state. |
+| `market.eod.trigger` | `SCHEDULE`, `MANUAL` | `SCHEDULE` | What starts the end-of-day run (Rule EOD-1a). `SCHEDULE`: every instrument's trading day has ended. `MANUAL`: only the admin command. (T-0238) |
+| `market.eod.state-dir` | filesystem path | beside the snapshot directory when persistence is enabled, otherwise in memory | Where the last completed business date is recorded (`end-of-day.last`). (T-0238) |
+| `market.eod.trigger-mode` | `SCHEDULED_CLOSE`, `ADMIN_CUT` | `SCHEDULED_CLOSE` | **Not read** (see Rule EOD-1a; `market.eod.trigger` is what the venue reads). EOD trigger mode. `SCHEDULED_CLOSE` fires when the instrument transitions to `CLOSED`. `ADMIN_CUT` fires at the configured wall-clock time regardless of trading state. |
 | `market.eod.admin-cut-time` | HH:mm (local) | required if `trigger-mode=ADMIN_CUT` | Wall-clock time at which the administrative cut is performed. Ignored when `trigger-mode=SCHEDULED_CLOSE`. |
 | `market.eod.reset-time` | HH:mm (local) | none (uses Feature 018 market-open reset) | Time at which `DailyVolumeStore` is reset, independent of settlement pipeline progress. When absent, Feature 018 Rule DV-2 market-open reset applies. |
 | `market.eod.settlement-mode` | `EOD_BATCH`, `CONTINUOUS` | `EOD_BATCH` | Settlement mode. May be overridden per instrument via `market.instruments[*].eod.settlement-mode`. |
@@ -387,3 +422,4 @@ fan-out land, the deferred tests should be added.
 |------|--------|--------|
 | 2026-05-04 | Flipped `market.sessions.gtc-carry-over` default from `false` to `true`; updated Rule EOD-3 scope table and Configuration table accordingly; added FIX-spec / industry-convention rationale and ADR-019 cross-reference; added test-profile note flagging that pre-existing system tests need an explicit `gtc-carry-over: false` override. | T-0025 (F-035 design review T1-4) |
 | 2026-10-12 | Settlement dates use the venue's trading calendar; `market.eod.business-calendar` (never implemented) removed from the configuration table. Before, weekends were skipped and no holiday could be configured. Unit: `BusinessCalendarTest`, `ContinuousSettlementJobTest.should_deferFill_pastAHolidayOfTheTradingCalendar` (AC-EOD-18) | T-0240 (ADR-040) |
+| 2026-10-12 | Rule EOD-1a (new): the end-of-day run and its triggers as implemented. One run per business date (Day-order cancel, settlement cut, volume reset, `PRE_OPEN`), started by the schedule, by an operator (`POST /admin/end-of-day`, admin command `END_OF_DAY`) or at start-up for a missed day; a durable record of the last completed date. Before, nothing started end of day in a running venue. States what of Rules EOD-1/2/4–6/11/14/16 is not implemented. Configuration: `market.eod.trigger`, `market.eod.state-dir`. Unit: `EndOfDayRunTest`, `EndOfDayLedgerTest`, `EndOfDayAdminTransportTest`, `CancelAllDayScopeTest`, `AdminCommandRouterTest`, `AdminRestControllerTest`. System: `EndOfDayTriggerSystemTest`, `PersistenceRestartSystemTest.endOfDay_runsOncePerBusinessDate_…` | T-0238 (ADR-040) |
