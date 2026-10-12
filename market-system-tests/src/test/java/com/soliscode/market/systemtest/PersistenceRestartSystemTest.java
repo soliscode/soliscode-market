@@ -339,8 +339,11 @@ class PersistenceRestartSystemTest {
             ctx1.close();
         }
 
-        // The venue stays down until the order's expiry has passed.
-        LockSupport.parkNanos(Math.max(500_000_000L, 7_000_000_000L - (System.nanoTime() - placedAtNanos)));
+        // The venue stays down until the order's expiry has passed. (A loop: `parkNanos` may
+        // return early, and then the order would not be overdue at recovery.)
+        while (System.nanoTime() - placedAtNanos < 7_000_000_000L) {
+            LockSupport.parkNanos(50_000_000L);
+        }
 
         int oePort2 = SharedPortAllocator.allocate();
         ConfigurableApplicationContext ctx2 = startContext(

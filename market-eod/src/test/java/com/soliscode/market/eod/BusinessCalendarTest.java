@@ -1,10 +1,11 @@
 package com.soliscode.market.eod;
 
 import java.time.LocalDate;
-import java.util.Set;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+
+import com.soliscode.market.api.TradingCalendar;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -31,7 +32,7 @@ class BusinessCalendarTest {
     @Test
     void should_recognizeHoliday_as_nonBusinessDay() {
         LocalDate holiday = LocalDate.of(2025, 1, 20); // Monday
-        BusinessCalendar cal = new BusinessCalendar(Set.of(holiday));
+        BusinessCalendar cal = new BusinessCalendar(weekdaysExcept(holiday));
         assertThat(cal.isBusinessDay(holiday)).isFalse();
     }
 
@@ -64,8 +65,28 @@ class BusinessCalendarTest {
         /// Thursday 2025-01-16, T+1 = Friday 2025-01-17 normally,
         /// but if 2025-01-17 is holiday, then Monday 2025-01-20
         LocalDate holiday = LocalDate.of(2025, 1, 17);
-        BusinessCalendar cal = new BusinessCalendar(Set.of(holiday));
+        BusinessCalendar cal = new BusinessCalendar(weekdaysExcept(holiday));
         LocalDate result = cal.settlementDate(LocalDate.of(2025, 1, 16), 1);
         assertThat(result).isEqualTo(LocalDate.of(2025, 1, 20)); // Monday
+    }
+
+    /// T-0240 / ADR-040: a business day is a trading day of the venue's calendar, whatever its
+    /// weekly pattern.
+    @Test
+    void should_followTheTradingCalendar_whenItsWeekIsNotMondayToFriday() {
+        // Trades Sunday to Thursday.
+        TradingCalendar sundayToThursday = date -> date.getDayOfWeek() != java.time.DayOfWeek.FRIDAY
+                && date.getDayOfWeek() != java.time.DayOfWeek.SATURDAY;
+        BusinessCalendar cal = new BusinessCalendar(sundayToThursday);
+
+        assertThat(cal.isBusinessDay(LocalDate.of(2025, 1, 17))).as("Friday").isFalse();
+        assertThat(cal.isBusinessDay(LocalDate.of(2025, 1, 19))).as("Sunday").isTrue();
+        // Thursday 2025-01-16, T+1 = Sunday 2025-01-19.
+        assertThat(cal.settlementDate(LocalDate.of(2025, 1, 16), 1)).isEqualTo(LocalDate.of(2025, 1, 19));
+    }
+
+    /// A Monday-to-Friday trading calendar with one closed date.
+    private static TradingCalendar weekdaysExcept(final LocalDate holiday) {
+        return date -> TradingCalendar.WEEKDAYS.isTradingDay(date) && !date.equals(holiday);
     }
 }

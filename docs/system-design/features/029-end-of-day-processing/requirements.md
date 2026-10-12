@@ -189,7 +189,7 @@ In continuous (rolling) settlement mode, the EOD processor runs a daily settleme
 
 1. The fill is included in today's rolling settlement file.
 2. If the fill has been busted before the settlement file is written, it is excluded from the settlement file (the bust is already applied per Rule EOD-4).
-3. If a fill's settlement date falls on a non-business day (weekend or configured holiday), it matures on the next configured business day.
+3. If a fill's settlement date falls on a non-business day (weekend or configured holiday), it matures on the next configured business day. A business day is a trading day of the venue's trading calendar (Feature 016 Rule PH-14): there is one calendar, not a separate settlement one.
 
 The settlement lag `N` (in calendar days) is configured per instrument via `market.instruments[*].eod.settlement-lag-days`. The default is 2 (T+2).
 
@@ -338,7 +338,7 @@ fan-out land, the deferred tests should be added.
 | `market.eod.correction-output-dir` | filesystem path | same as `output-dir` | Directory to which post-snapshot bust/correction records are written. Defaults to the same directory as settlement files. |
 | `market.instruments[*].eod.settlement-mode` | `EOD_BATCH`, `CONTINUOUS` | inherits global `settlement-mode` | Per-instrument settlement mode override. |
 | `market.instruments[*].eod.settlement-lag-days` | integer >= 0 | `2` | Number of calendar days from execution date to settlement value date (T+N). Used only when `settlement-mode=CONTINUOUS`. |
-| `market.eod.business-calendar` | calendar identifier or list of holiday dates | none (all calendar days are business days) | Business calendar used to adjust settlement dates that fall on non-business days. |
+| `market.trading-calendar.*` | see Feature 016 Rule PH-14 | Monday to Friday, no closed dates | The venue's trading calendar is the business calendar for settlement dates: a settlement date that falls on a day that does not trade is moved to the next trading day (T-0240, ADR-040). The key `market.eod.business-calendar`, which this table used to list, was never read and does not exist. |
 | `market.sessions.gtc-carry-over` | boolean | `true` | When `true` (default), GTC orders survive the business-day boundary; PRE_OPEN re-validation is applied at next-day open. When `false`, GTC orders are cancelled at EOD cut alongside Day orders (GTC = Day). The `true` default matches FIX 4.4 GTC semantics and industry convention (NYSE/Nasdaq/LSE). Must be consistent with the TradingScheduler configuration and `cancel-on-disconnect` settings. See [ADR-019](../../system/decisions/019-gtc-carry-over-default.md). |
 
 ---
@@ -363,7 +363,7 @@ fan-out land, the deferred tests should be added.
 
 - **Settlement file already exists at the target path (re-run scenario):** The EOD processor logs a WARN and does not overwrite the file. The operator must manually remove or rename the existing file before triggering a re-run. This prevents silent overwriting of a settlement file that may already have been delivered to the clearing counterparty.
 
-- **Continuous mode: fill maturity date falls on a non-business day:** The settlement date is adjusted to the next configured business day per `market.eod.business-calendar`. If no business calendar is configured, all calendar days are treated as business days and no adjustment is made (Rule EOD-12).
+- **Continuous mode: fill maturity date falls on a non-business day:** The settlement date is the next trading day of the venue's trading calendar (`market.trading-calendar.*`). With no calendar configured, Monday to Friday are business days.
 
 ---
 
@@ -386,3 +386,4 @@ fan-out land, the deferred tests should be added.
 | Date | Change | Driver |
 |------|--------|--------|
 | 2026-05-04 | Flipped `market.sessions.gtc-carry-over` default from `false` to `true`; updated Rule EOD-3 scope table and Configuration table accordingly; added FIX-spec / industry-convention rationale and ADR-019 cross-reference; added test-profile note flagging that pre-existing system tests need an explicit `gtc-carry-over: false` override. | T-0025 (F-035 design review T1-4) |
+| 2026-10-12 | Settlement dates use the venue's trading calendar; `market.eod.business-calendar` (never implemented) removed from the configuration table. Before, weekends were skipped and no holiday could be configured. Unit: `BusinessCalendarTest`, `ContinuousSettlementJobTest.should_deferFill_pastAHolidayOfTheTradingCalendar` (AC-EOD-18) | T-0240 (ADR-040) |

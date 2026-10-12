@@ -268,6 +268,36 @@ An auction `UNCROSSING` that leaves the book crossed does not auto-transition to
 
 The rule is applied by the matching layer as part of the sequenced state-transition command, so a replay of the command log reproduces it. See Feature 001 Rule 10 and ADR-039.
 
+### Rule PH-14 — Trading Calendar (ADR-040, T-0240)
+
+The daily lifecycle of Rule PH-1 runs on **trading days** only, and a trading day may open or close at another time than usual. Both come from the venue's trading calendar.
+
+**The calendar** is venue-wide and is made of:
+
+- a **weekly pattern**: the days of the week the market trades on (default Monday to Friday),
+- **closed dates**: dates the market does not trade on although their day of the week is a trading day,
+- **special sessions**: dates on which the market opens at another time, closes at another time, or both, each earlier or later than usual.
+
+Dates are dates in the venue's time zone (`market.trading-schedule.timezone`).
+
+**A day that does not trade.** The scheduler fires no boundary for any instrument: no open, no auction, no close. An instrument that is `CLOSED` stays `CLOSED`. Each boundary is armed for its next occurrence on a trading day. (What state an instrument is put into when the venue *starts* on such a day is Rule "Reconcile" of ADR-040, T-0242; this rule is about what the schedule fires.)
+
+**A special close** names one time, the close: the moment of the closing uncross. For each instrument, the pre-close starts as long before the special close as it usually starts before the instrument's own close, and the post-close ends as long after. One entry moves every instrument, and instruments with different closing-auction lengths keep them.
+
+**A special open** names one time, the open: the start of continuous trading. For each instrument, the opening uncross moves by the same amount as its open.
+
+**On a day with either:**
+
+- An intraday auction is held only if its time is at or after the day's open and before the day's pre-close.
+- Every instrument's open must be earlier than its pre-close, and no boundary may be moved past midnight. A calendar with a special session that breaks this for any instrument is refused at start-up, naming the date and the instrument.
+- What is tied to the open or the close follows: the auction uncross deadlines, "the next open" of Feature 004 Rule TIF-2, the good-till-date expiry at the close.
+
+A special session must fall on a trading day, must give an open, a close or both, and an open it gives must be earlier than a close it gives.
+
+**Where the calendar comes from.** `market.trading-calendar.*` in the config files (see Configuration). It is fixed for the life of the process. Loading it from the database and changing it without a restart is T-0241.
+
+**As implemented.** `TradingCalendar` (`market-api`), `InMemoryTradingCalendar` (`market-refdata`), wired by `TradingCalendarConfiguration`. `TradingScheduler` arms each boundary for its next occurrence on a trading day, at the time that day's schedule gives (`DailySchedule`), and after firing arms the occurrence after it.
+
 ### Rule PH-12 — Indicative Equilibrium Price (IEP) — Not In Scope for v1
 
 IEP publication is not in scope for v1. During the order accumulation phases (`PRE_OPEN`, `INTRADAY_AUCTION` collection, `PRE_CLOSE`), no Indicative Equilibrium Price is published to the market data feed. Subscribers see only the standard depth snapshot (bid/ask price levels per Rule D-03 in Feature 006) reflecting current book state. The expected auction clearing price is not broadcast until uncrossing completes and the final auction price is published per Rule PH-3 step 7, Rule PH-5, or Rule PH-7.
@@ -473,6 +503,30 @@ description.
 | `market.instruments[*].auction-strategy` | `MAX_VOLUME`, `MAX_VOLUME_MIDPOINT` | global default | Per-instrument auction strategy override |
 | `market.instruments[*].max-intraday-auctions` | integer >= 0 (0 = unlimited) | `0` | Per-instrument daily intraday auction cap |
 
+### Trading calendar (Rule PH-14)
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `market.trading-calendar.trading-days` | list of `MONDAY` … `SUNDAY` | Monday to Friday | The days of the week the market trades on. Must not be empty. |
+| `market.trading-calendar.closed-dates` | list of `YYYY-MM-DD` | none | Dates the market does not trade on. |
+| `market.trading-calendar.special-sessions[].date` | `YYYY-MM-DD` | — | A trading day that opens or closes at another time than usual. Each date once. |
+| `market.trading-calendar.special-sessions[].open` | `HH:MM[:SS]` | usual open | The time continuous trading starts that day. |
+| `market.trading-calendar.special-sessions[].close` | `HH:MM[:SS]` | usual close | The time of the closing uncross that day. |
+
+A value that cannot be read, or a calendar that is not valid, stops the venue at start-up with the key and the value in the message.
+
+```yaml
+market:
+  trading-calendar:
+    closed-dates:
+      - 2026-12-25
+    special-sessions:
+      - date: 2026-12-24
+        close: "13:00"
+      - date: 2027-01-04
+        open: "11:00"
+```
+
 ## Edge Cases
 
 - Circuit breaker triggers during a multi-level sweep (CB-1): Current `submit()` completes; remaining incoming quantity is cancelled; instrument transitions to INTRADAY_AUCTION after the call returns.
@@ -507,3 +561,4 @@ description.
 | 2026-10-08 | Added Rule PH-13: a transition into a matching state uncrosses a crossed book first and is refused if the book cannot be uncrossed; an auction that cannot uncross ends in `HALTED`. Before this, any order that crossed the book during an auction call threw on the matching thread (the crossed-book check ran in every state), and the command stopped the venue from booting. Unit: `CrossedBookGuardTest` (one case per route). System: `PersistenceRestartSystemTest.restartAfterACrossedAuctionBook_replaysLog_andTrades`, `MarketPhasesAuctionsSystemTest.auctionCollection_acceptsOrdersThatCross_andUncrossesThem` | T-0213 |
 | 2026-10-09 | Rule AU-4: an auction fill updates the order's state in the matching engine and is reported with its true open and cumulative quantity; a partly filled order keeps its queue position. Before, an uncross changed only the book: a filled order stayed open and could be cancelled, every auction fill was reported as a complete fill, a partly filled order went to the back of its level, and filled entries were not returned to the pool. Unit: `AuctionFillBookkeepingTest`. System: `MarketPhasesAuctionsSystemTest.auctionFill_reportsOpenAndCumulativeQuantity_andTheRemainderCanBeCancelled` | T-0229 |
 | 2026-10-09 | Rule AU-4: auction fill pairs have fill ids, are bustable and are printed to market data; the auction price becomes the last trade price; stops it crosses are triggered after an uncross that ends in continuous trading; an uncross is no longer limited to 512 fill pairs. Unit: `AuctionTradeTest`. System: `TradeBustSystemTest.bustOfAnAuctionTrade_emitsBustCancelOnBothSides`, `MarketDataDeliveryContractSystemTest.auctionTrade_reachesSubscribersThatAskedForTrades` (FIX feed) | T-0234 |
+| 2026-10-12 | Rule PH-14 (new): the trading calendar. The schedule fires on trading days only (weekly pattern, closed dates); a special session moves a day's open or close, each instrument keeping its own auction lengths. Before, boundaries fired every day at their local time. Configuration: `market.trading-calendar.*`. Unit: `InMemoryTradingCalendarTest`, `DailyScheduleTest`, `TradingCalendarConfigurationTest`, `TradingSchedulerCalendarTest`. System: `TradingCalendarSystemTest` | T-0240 (ADR-040) |

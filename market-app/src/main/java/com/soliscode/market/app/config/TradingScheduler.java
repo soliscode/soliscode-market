@@ -3,12 +3,13 @@ package com.soliscode.market.app.config;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -26,6 +27,7 @@ import com.soliscode.market.api.AuctionSubPhase;
 import com.soliscode.market.api.CommandType;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.TradingCalendar;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
@@ -72,6 +74,8 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 public class TradingScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(TradingScheduler.class);
+    /// How many days ahead a boundary's next occurrence is looked for.
+    private static final int DAYS_AHEAD = 366;
 
     private final Transport<MatchingCommand, MatchingEvent> matchingTransport;
     private final SessionTradingStateCache sessionTradingStateCache;
@@ -79,6 +83,8 @@ public class TradingScheduler {
     @SuppressWarnings("UnusedVariable") // reserved for future GTD expiry scan / GTC re-validation
     private final OrderContextStore orderContextStore;
     private final DailyVolumeStore dailyVolumeStore;
+    /// ADR-040 — the trading calendar; see [#setTradingCalendar].
+    private volatile TradingCalendar calendar = TradingCalendar.WEEKDAYS;
     /// T-0236 — told of each close; see [#expireGoodTillDateAtClose].
     private volatile @Nullable GtdExpiryMonitor gtdExpiryMonitor;
 
@@ -286,6 +292,47 @@ public class TradingScheduler {
         return s != null ? s : InstrumentsProperties.InstrumentConfig.Schedule.equityDefaults();
     }
 
+    /// The instrument's schedule on `date` (ADR-040): its usual schedule, with that date's
+    /// special open or close applied.
+    ///
+    /// @param instrumentId the instrument id
+    /// @param date a date in the venue's time zone
+    /// @return the schedule for that date
+    /// @throws IllegalArgumentException if the special session leaves the instrument no valid day
+    public InstrumentsProperties.InstrumentConfig.Schedule scheduleFor(final int instrumentId, final LocalDate date) {
+        return DailySchedule.on(scheduleFor(instrumentId), calendar, date);
+    }
+
+    /// Sets the trading calendar (ADR-040): boundaries are armed on trading days only, at the
+    /// times each day's schedule gives. Monday to Friday until set. Every special session is
+    /// checked against every instrument's schedule first.
+    ///
+    /// @param calendarArg the calendar
+    /// @throws IllegalStateException if a special session leaves an instrument no valid day
+    public synchronized void setTradingCalendar(final TradingCalendar calendarArg) {
+        for (LocalDate date : new TreeSet<>(calendarArg.specialSessionDates())) {
+            for (Integer instrumentId : allInstrumentIds) {
+                try {
+                    DailySchedule.on(scheduleFor(instrumentId), calendarArg, date);
+                } catch (IllegalArgumentException e) {
+                    throw new IllegalStateException("Trading calendar: the special session on " + date
+                            + " does not fit instrument " + instrumentId + ": " + e.getMessage(), e);
+                }
+            }
+        }
+        this.calendar = calendarArg;
+        if (executor != null) {
+            rearm();
+        }
+    }
+
+    /// The trading calendar in use.
+    ///
+    /// @return the calendar
+    public TradingCalendar tradingCalendar() {
+        return calendar;
+    }
+
     /// Returns the venue zone the scheduler is bound to. Test-only.
     ///
     /// @return the venue time zone
@@ -365,90 +412,156 @@ public class TradingScheduler {
         }
     }
 
-    /// Schedules every boundary in the instrument's `Schedule` against
-    /// the executor. Each task fires the corresponding transition and
-    /// then re-arms itself for the next occurrence.
+    /// Arms every boundary of the instrument's schedule: for each, its next occurrence on a
+    /// trading day (ADR-040). Each task fires the corresponding transition and then arms the
+    /// occurrence after it.
     private void scheduleAllBoundariesFor(final int instrumentId) {
-        InstrumentsProperties.InstrumentConfig.Schedule s = scheduleFor(instrumentId);
-        // Open continuous trading
-        scheduleBoundary(instrumentId, s.openTime(),
-                () -> transition(instrumentId, TradingState.CONTINUOUS,
-                        AuctionSubPhase.NONE, 0L));
-        // Opening uncross — emits the UNCROSSING transition; CONTINUOUS
-        // auto-follows in the matching layer's handleStateTransition.
-        scheduleBoundary(instrumentId, s.openingUncrossTime(),
-                () -> transition(instrumentId, TradingState.OPENING_AUCTION,
-                        AuctionSubPhase.UNCROSSING, 0L));
-        // Pre-close — flips to PRE_CLOSE then CLOSING_AUCTION COLLECTING.
-        scheduleBoundary(instrumentId, s.preCloseTime(),
-                () -> {
-                    transition(instrumentId, TradingState.PRE_CLOSE,
-                            AuctionSubPhase.NONE, 0L);
-                    long deadlineNanos = deadlineCalculator
-                            .nextClosingUncrossNanos(s.closingUncrossTime());
-                    transition(instrumentId, TradingState.CLOSING_AUCTION,
-                            AuctionSubPhase.COLLECTING, deadlineNanos);
-                });
-        // Closing uncross
-        scheduleBoundary(instrumentId, s.closingUncrossTime(),
-                () -> transition(instrumentId, TradingState.CLOSING_AUCTION,
-                        AuctionSubPhase.UNCROSSING, 0L));
-        // Post-close end (CLOSED)
-        scheduleBoundary(instrumentId, s.postCloseEndTime(),
-                () -> {
-                    transition(instrumentId, TradingState.CLOSED,
-                            AuctionSubPhase.NONE, 0L);
-                    expireGoodTillDateAtClose(instrumentId);
-                });
-        // Intraday auctions
-        for (LocalTime t : s.intradayAuctionTimesOrEmpty()) {
-            scheduleBoundary(instrumentId, t,
-                    () -> {
-                        long deadlineNanos = deadlineCalculator.nextDeadlineNanos(t);
-                        transition(instrumentId, TradingState.INTRADAY_AUCTION,
-                                AuctionSubPhase.COLLECTING, deadlineNanos);
-                    });
+        Instant now = clock.instant();
+        for (Boundary boundary : Boundary.DAILY) {
+            arm(instrumentId, boundary, null, now);
+        }
+        for (LocalTime auction : scheduleFor(instrumentId).intradayAuctionTimesOrEmpty()) {
+            arm(instrumentId, Boundary.INTRADAY_AUCTION, auction, now);
         }
     }
 
-    private synchronized void scheduleBoundary(final int instrumentId, final LocalTime targetTime,
-                                   final Runnable action) {
-        if (executor == null) {
+    /// Arms the next occurrence of a boundary after `after`.
+    private synchronized void arm(final int instrumentId, final Boundary boundary,
+            final @Nullable LocalTime intradayAuction, final Instant after) {
+        ScheduledExecutorService armOn = executor;
+        if (armOn == null) {
             return;
         }
-        long delayNanos = computeWallClockDelayNanos(targetTime);
+        Occurrence next = nextOccurrence(instrumentId, boundary, intradayAuction, after);
+        if (next == null) {
+            log.warn("TradingScheduler: no trading day ahead for {} of instrument {}; not armed",
+                    boundary, instrumentId);
+            return;
+        }
+        long venueNanos = Math.max(0L, Duration.between(clock.instant(), next.at()).toNanos());
         final int armedIn = armGeneration.get();
         Runnable task = () -> {
             try {
-                action.run();
+                fire(instrumentId, boundary, next);
             } catch (RuntimeException e) {
-                log.error("TradingScheduler boundary task failed for instrument {} at {}",
-                        instrumentId, targetTime, e);
+                log.error("TradingScheduler boundary task failed for instrument {} at {} ({})",
+                        instrumentId, next.at(), boundary, e);
             } finally {
-                // Re-arm for the next day's occurrence, unless a clock adjustment has re-armed
-                // every boundary since this one was armed (T-0218).
+                // Arm the occurrence after this one, unless a clock adjustment has re-armed every
+                // boundary since this one was armed (T-0218).
                 if (armedIn == armGeneration.get()) {
-                    scheduleBoundary(instrumentId, targetTime, action);
+                    arm(instrumentId, boundary, intradayAuction, next.at());
                 }
             }
         };
-        ScheduledFuture<?> future = executor.schedule(
-                task, delayNanos, TimeUnit.NANOSECONDS);
-        scheduledTasks.add(future);
+        scheduledTasks.removeIf(ScheduledFuture::isDone);
+        scheduledTasks.add(armOn.schedule(task, venueClock.toRealNanos(venueNanos), TimeUnit.NANOSECONDS));
     }
 
-    private long computeWallClockDelayNanos(final LocalTime targetTime) {
-        Instant now = clock.instant();
-        ZonedDateTime nowZoned = now.atZone(zoneId);
-        ZonedDateTime targetZoned = nowZoned
-                .withHour(targetTime.getHour())
-                .withMinute(targetTime.getMinute())
-                .withSecond(targetTime.getSecond())
-                .withNano(targetTime.getNano());
-        if (!targetZoned.isAfter(nowZoned)) {
-            targetZoned = targetZoned.plusDays(1);
+    /// The first occurrence of a boundary later than `after`: on a trading day, at the time
+    /// that day's schedule gives it (which a special open or close may have moved).
+    ///
+    /// @return the occurrence, or `null` if no trading day within a year holds it
+    private @Nullable Occurrence nextOccurrence(final int instrumentId, final Boundary boundary,
+            final @Nullable LocalTime intradayAuction, final Instant after) {
+        TradingCalendar days = calendar;
+        LocalDate date = after.atZone(zoneId).toLocalDate();
+        for (int i = 0; i <= DAYS_AHEAD; i++, date = date.plusDays(1)) {
+            if (!days.isTradingDay(date)) {
+                continue;
+            }
+            InstrumentsProperties.InstrumentConfig.Schedule schedule;
+            try {
+                schedule = scheduleFor(instrumentId, date);
+            } catch (IllegalArgumentException e) {
+                log.error("TradingScheduler: no valid schedule for instrument {} on {}: {}",
+                        instrumentId, date, e.getMessage());
+                continue;
+            }
+            LocalTime time = boundary.timeIn(schedule, intradayAuction);
+            if (time == null) {
+                continue;
+            }
+            Instant at = date.atTime(time).atZone(zoneId).toInstant();
+            if (at.isAfter(after)) {
+                return new Occurrence(at, schedule, time);
+            }
         }
-        return venueClock.toRealNanos(Duration.between(now, targetZoned.toInstant()).toNanos());
+        return null;
+    }
+
+    /// When a boundary of the instrument next fires, after now. For tests and for showing what
+    /// is armed.
+    ///
+    /// @param instrumentId the instrument
+    /// @param boundary the boundary
+    /// @param intradayAuction for [Boundary#INTRADAY_AUCTION], the auction's usual time
+    /// @return the instant, or `null` if no trading day within a year holds it
+    @Nullable Instant nextFiring(final int instrumentId, final Boundary boundary,
+            final @Nullable LocalTime intradayAuction) {
+        Occurrence next = nextOccurrence(instrumentId, boundary, intradayAuction, clock.instant());
+        return next == null ? null : next.at();
+    }
+
+    private void fire(final int instrumentId, final Boundary boundary, final Occurrence occurrence) {
+        switch (boundary) {
+            // Open continuous trading
+            case OPEN -> transition(instrumentId, TradingState.CONTINUOUS, AuctionSubPhase.NONE, 0L);
+            // Opening uncross — emits the UNCROSSING transition; CONTINUOUS
+            // auto-follows in the matching layer's handleStateTransition.
+            case OPENING_UNCROSS -> transition(instrumentId, TradingState.OPENING_AUCTION,
+                    AuctionSubPhase.UNCROSSING, 0L);
+            // Pre-close — flips to PRE_CLOSE then CLOSING_AUCTION COLLECTING.
+            case PRE_CLOSE -> {
+                transition(instrumentId, TradingState.PRE_CLOSE, AuctionSubPhase.NONE, 0L);
+                long deadlineNanos = deadlineCalculator
+                        .nextClosingUncrossNanos(occurrence.schedule().closingUncrossTime());
+                transition(instrumentId, TradingState.CLOSING_AUCTION,
+                        AuctionSubPhase.COLLECTING, deadlineNanos);
+            }
+            case CLOSING_UNCROSS -> transition(instrumentId, TradingState.CLOSING_AUCTION,
+                    AuctionSubPhase.UNCROSSING, 0L);
+            // Post-close end (CLOSED)
+            case POST_CLOSE_END -> {
+                transition(instrumentId, TradingState.CLOSED, AuctionSubPhase.NONE, 0L);
+                expireGoodTillDateAtClose(instrumentId);
+            }
+            case INTRADAY_AUCTION -> {
+                long deadlineNanos = deadlineCalculator.nextDeadlineNanos(occurrence.time());
+                transition(instrumentId, TradingState.INTRADAY_AUCTION,
+                        AuctionSubPhase.COLLECTING, deadlineNanos);
+            }
+            default -> throw new IllegalStateException("Unknown boundary " + boundary);
+        }
+    }
+
+    /// A boundary of an instrument's trading day.
+    enum Boundary {
+        OPEN, OPENING_UNCROSS, PRE_CLOSE, CLOSING_UNCROSS, POST_CLOSE_END, INTRADAY_AUCTION;
+
+        /// The boundaries every trading day has.
+        static final List<Boundary> DAILY =
+                List.of(OPEN, OPENING_UNCROSS, PRE_CLOSE, CLOSING_UNCROSS, POST_CLOSE_END);
+
+        /// When this boundary falls in `schedule`, or `null` if that day does not hold it (an
+        /// intraday auction outside a special session's hours).
+        @Nullable LocalTime timeIn(final InstrumentsProperties.InstrumentConfig.Schedule schedule,
+                final @Nullable LocalTime intradayAuction) {
+            return switch (this) {
+                case OPEN -> schedule.openTime();
+                case OPENING_UNCROSS -> schedule.openingUncrossTime();
+                case PRE_CLOSE -> schedule.preCloseTime();
+                case CLOSING_UNCROSS -> schedule.closingUncrossTime();
+                case POST_CLOSE_END -> schedule.postCloseEndTime();
+                case INTRADAY_AUCTION -> intradayAuction != null
+                        && schedule.intradayAuctionTimesOrEmpty().contains(intradayAuction) ? intradayAuction : null;
+            };
+        }
+    }
+
+    /// One firing of a boundary: when, under which day's schedule, and at what time of day.
+    private record Occurrence(Instant at, InstrumentsProperties.InstrumentConfig.Schedule schedule,
+            LocalTime time) {
     }
 
     /// Transitions a single instrument to the given state + sub-phase.
@@ -671,17 +784,14 @@ public class TradingScheduler {
         return monitor.expireDueBefore(instrumentId, nextOpenMillis(instrumentId));
     }
 
-    /// The next time the instrument opens for continuous trading, after now.
+    /// The next time the instrument opens for continuous trading, after now: on the next
+    /// trading day, at that day's open (ADR-040).
     ///
     /// @param instrumentId the instrument
-    /// @return the next open, in epoch milliseconds
+    /// @return the next open, in epoch milliseconds; `Long.MAX_VALUE` if no trading day is ahead
     long nextOpenMillis(final int instrumentId) {
-        ZonedDateTime now = clock.instant().atZone(zoneId);
-        ZonedDateTime open = now.with(scheduleFor(instrumentId).openTime());
-        if (!open.isAfter(now)) {
-            open = open.plusDays(1);
-        }
-        return open.toInstant().toEpochMilli();
+        Occurrence open = nextOccurrence(instrumentId, Boundary.OPEN, null, clock.instant());
+        return open == null ? Long.MAX_VALUE : open.at().toEpochMilli();
     }
 
     /// Executes the end-of-day reset sequence:

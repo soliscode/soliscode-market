@@ -115,6 +115,24 @@ class ContinuousSettlementJobTest {
         assertThat(content).doesNotContain("999");
     }
 
+    /// AC-EOD-18 with the venue's trading calendar (T-0240 / ADR-040): a fill whose settlement
+    /// date would fall on a closed date settles on the next trading day instead.
+    @Test
+    void should_deferFill_pastAHolidayOfTheTradingCalendar() throws IOException {
+        // Friday 2025-03-07 is closed. A T+1 fill of Thursday 2025-03-06 settles on Monday
+        // 2025-03-10 (TODAY), not on the Friday.
+        java.time.LocalDate holiday = java.time.LocalDate.of(2025, 3, 7);
+        calendar = new BusinessCalendar(date ->
+                com.soliscode.market.api.TradingCalendar.WEEKDAYS.isTradingDay(date) && !date.equals(holiday));
+        eventSource.events.add(new FillEvent(1L, 100L, 1, 42, 0, 10000L, 321L, 20250306L));
+        eventSource.events.add(new EodCutEvent(2L, 20250310L, System.nanoTime()));
+
+        job(Map.of(42, 1)).run(TODAY);
+
+        String content = Files.readString(tempDir.resolve("continuous-settlement-" + TODAY + ".csv"));
+        assertThat(content).as("settles today, the first trading day after the holiday").contains("321");
+    }
+
     @Test
     void should_useDefaultLag_forUnknownInstrument() throws IOException {
         // Instrument 99 not in lag map → defaults to 2 days

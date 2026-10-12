@@ -15,6 +15,7 @@ import com.soliscode.market.api.BustEventListener;
 import com.soliscode.market.api.EodEventSource;
 import com.soliscode.market.api.InjectionResult;
 import com.soliscode.market.api.SequencerInjectionPort;
+import com.soliscode.market.api.TradingCalendar;
 import com.soliscode.market.eod.BusinessCalendar;
 import com.soliscode.market.eod.ContinuousSettlementJob;
 import com.soliscode.market.eod.CsvSettlementFormat;
@@ -45,12 +46,14 @@ public class EodConfiguration {
         return new EodMetrics(true);
     }
 
-    /// Creates the business calendar with no holiday overrides.
+    /// Creates the business calendar for settlement dates: its business days are the trading
+    /// days of the venue's trading calendar (ADR-040).
     ///
+    /// @param tradingCalendar the venue's trading calendar
     /// @return business calendar
     @Bean
-    public BusinessCalendar businessCalendar() {
-        return new BusinessCalendar(); // no holiday overrides by default
+    public BusinessCalendar businessCalendar(final TradingCalendar tradingCalendar) {
+        return new BusinessCalendar(tradingCalendar);
     }
 
     /// Creates the CSV settlement output format.

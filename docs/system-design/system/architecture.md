@@ -1185,6 +1185,9 @@ Always read from the static configuration file regardless of config source:
 | Key | Type | Description |
 |-----|------|-------------|
 | `market.config.source` | enum | `YAML` or `JDBC` — selects where all `market.*` config is loaded from |
+| `market.trading-calendar.trading-days` | list of day names | The days of the week the market trades on; default Monday to Friday (ADR-040, F-016 Rule PH-14) |
+| `market.trading-calendar.closed-dates` | list of dates | Dates (`YYYY-MM-DD`, venue time zone) the market does not trade on |
+| `market.trading-calendar.special-sessions[]` | list of `{date, open, close}` | Trading days that open or close at another time than usual; each instrument keeps its own auction lengths around the moved time |
 | `market.config.datasource.*` | block | Connection details for JDBC config source |
 | `management.server.port` | integer | Dedicated management/metrics port |
 | `management.metrics.export.*` | block | Prometheus and StatsD backend configuration |

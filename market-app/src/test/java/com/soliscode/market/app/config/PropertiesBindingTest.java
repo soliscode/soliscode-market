@@ -39,7 +39,8 @@ class PropertiesBindingTest {
             MatchingProperties.class,
             SessionsProperties.class,
             SessionStoreProperties.class,
-            PreTradeProperties.class
+            PreTradeProperties.class,
+            TradingCalendarProperties.class
     })
     static class TestConfig { }
 
@@ -51,6 +52,23 @@ class PropertiesBindingTest {
         return new SpringApplicationBuilder(TestConfig.class)
                 .web(WebApplicationType.NONE)
                 .run(args.toArray(new String[0]));
+    }
+
+    /// T-0240: `market.trading-calendar.*` binds from YAML (lists and a list of nested records),
+    /// with a command-line list on the same root (which replaces the YAML list whole).
+    @Test
+    void tradingCalendarRoot_bindsItsListsAndSpecialSessions() {
+        try (ConfigurableApplicationContext ctx = boot(
+                "--market.trading-calendar.closed-dates=2026-01-13,2026-12-25")) {
+            TradingCalendarProperties calendar = ctx.getBean(TradingCalendarProperties.class);
+
+            assertThat(calendar.tradingDays()).containsExactly("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY");
+            assertThat(calendar.closedDates()).containsExactly("2026-01-13", "2026-12-25");
+            assertThat(calendar.specialSessions()).containsExactly(
+                    new TradingCalendarProperties.SpecialSession("2026-01-14", null, "13:00"),
+                    new TradingCalendarProperties.SpecialSession("2026-01-15", "11:00", null));
+            assertThat(TradingCalendarConfiguration.fromProperties(calendar).specialSessionDates()).hasSize(2);
+        }
     }
 
     /// T-0236: `market.pre-trade.max-gtd-days` binds, and is absent (no limit) by default.
@@ -150,7 +168,8 @@ class PropertiesBindingTest {
                 RateLimitProperties.class, RiskProperties.class,
                 DropCopyProperties.class, EodProperties.class,
                 InstrumentsProperties.class, FirmsProperties.class,
-                TradingScheduleProperties.class, QuiescenceProperties.class,
+                TradingScheduleProperties.class, TradingCalendarProperties.class,
+                QuiescenceProperties.class,
                 InstrumentGroupsProperties.class, FeaturesProperties.class,
                 OeFixProperties.class);
 

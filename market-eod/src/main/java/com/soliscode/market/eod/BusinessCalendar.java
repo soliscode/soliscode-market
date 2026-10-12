@@ -1,28 +1,27 @@
 package com.soliscode.market.eod;
 
-import java.time.DayOfWeek;
 import java.time.LocalDate;
-import java.util.HashSet;
-import java.util.Set;
 
-/// Simple business calendar for settlement date calculation.
+import com.soliscode.market.api.TradingCalendar;
+
+/// Business calendar for settlement date calculation.
 ///
-/// Default implementation: weekends (Saturday, Sunday) are non-business days.
-/// Holiday lists can be injected at construction.
+/// A business day is a trading day of the venue's trading calendar (ADR-040): the venue has
+/// one answer to "is this a business day". This class adds the settlement lag on top.
 public class BusinessCalendar {
 
-    private final Set<LocalDate> holidays;
+    private final TradingCalendar tradingCalendar;
 
-    /// Creates a calendar with no holidays.
+    /// Creates a calendar on which Monday to Friday are business days.
     public BusinessCalendar() {
-        this.holidays = new HashSet<>();
+        this(TradingCalendar.WEEKDAYS);
     }
 
-    /// Creates a calendar with the given set of holidays.
+    /// Creates a calendar whose business days are the venue's trading days.
     ///
-    /// @param holidaysArg dates to treat as non-business days
-    public BusinessCalendar(final Set<LocalDate> holidaysArg) {
-        this.holidays = new HashSet<>(holidaysArg);
+    /// @param tradingCalendarArg the venue's trading calendar
+    public BusinessCalendar(final TradingCalendar tradingCalendarArg) {
+        this.tradingCalendar = tradingCalendarArg;
     }
 
     /// Returns the settlement date for the given execution date with the given lag.
@@ -33,12 +32,8 @@ public class BusinessCalendar {
     /// @return the settlement date
     public LocalDate settlementDate(final LocalDate executionDate, final int settlementLagDays) {
         LocalDate date = executionDate;
-        int daysAdded = 0;
-        while (daysAdded < settlementLagDays) {
-            date = date.plusDays(1);
-            if (isBusinessDay(date)) {
-                daysAdded++;
-            }
+        for (int daysAdded = 0; daysAdded < settlementLagDays; daysAdded++) {
+            date = tradingCalendar.nextTradingDay(date);
         }
         return date;
     }
@@ -46,12 +41,8 @@ public class BusinessCalendar {
     /// Returns true if the given date is a business day.
     ///
     /// @param date the date to check
-    /// @return `true` if the date is neither a weekend nor a holiday
+    /// @return `true` if the date is a trading day of the venue's calendar
     public boolean isBusinessDay(final LocalDate date) {
-        DayOfWeek dow = date.getDayOfWeek();
-        if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) {
-            return false;
-        }
-        return !holidays.contains(date);
+        return tradingCalendar.isTradingDay(date);
     }
 }

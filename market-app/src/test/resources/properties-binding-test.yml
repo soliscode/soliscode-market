@@ -16,3 +16,13 @@ market:
     store-type: MEMORY
     exec-inst:
       cancel-replace-policy: REJECT_ON_CHANGE
+  # T-0240 — the trading calendar: lists and a list of nested records.
+  trading-calendar:
+    trading-days: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY]
+    closed-dates:
+      - 2026-01-13
+    special-sessions:
+      - date: 2026-01-14
+        close: "13:00"
+      - date: 2026-01-15
+        open: "11:00"

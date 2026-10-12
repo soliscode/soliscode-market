@@ -97,7 +97,7 @@ Every time-of-day read in venue production code, as classified and left by T-021
 
 **Departures from the original design that this closes:** `QuoteWindowManager` took no clock; new time-of-day code had been added without one (about fifty call sites); nothing enforced the rule. `QuiescenceMonitor`'s two reads are elapsed time and are now marked as such.
 
-**Found then, fixed since:** good-till-date orders never expired in a running venue (the monitor was not started, no order was registered with it, and the expiry time ignored `ExpireDate`). Fixed by T-0230; `GtdExpirySystemTest` moves the venue clock to an order's expiry, and (T-0236) across the market close, where an order due before the next open expires.
+**Found then, fixed since:** good-till-date orders never expired in a running venue (the monitor was not started, no order was registered with it, and the expiry time ignored `ExpireDate`). Fixed by T-0230; `GtdExpirySystemTest` moves the venue clock to an order's expiry, and (T-0236) across the market close, where an order due before the next open expires. `TradingCalendarSystemTest` (T-0240) moves it across a weekend, a closed date, an early close and a late open.
 
 ## 4. System tests
 

@@ -16,6 +16,7 @@ import org.springframework.context.annotation.Profile;
 
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.TradingCalendar;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.session.DailyVolumeStore;
@@ -55,6 +56,7 @@ public class TradingScheduleConfiguration {
     /// @param marketStateManager this JVM's market state, when it hosts the session layer
     /// @param gtdExpiryMonitor the good-till-date expiry monitor, when this JVM hosts the session
     ///        layer: it is told of each instrument's close (T-0236)
+    /// @param tradingCalendar the trading calendar (ADR-040)
     /// @param topology `market.topology`; outside `ROLE_DRIVEN` the scheduler applies market open /
     ///        close to the local market state itself (T-0195)
     /// @return trading scheduler
@@ -81,6 +83,7 @@ public class TradingScheduleConfiguration {
             boolean publishMarketOpenOnStart,
             final ObjectProvider<MarketStateManager> marketStateManager,
             final ObjectProvider<GtdExpiryMonitor> gtdExpiryMonitor,
+            final TradingCalendar tradingCalendar,
             final @Value("${market.topology:}") String topology) {
         List<Integer> instrumentIds = instrumentsProps.instruments() != null
                 ? instrumentsProps.instruments().stream()
@@ -106,6 +109,7 @@ public class TradingScheduleConfiguration {
                 orderContextStore, dailyVolumeStore,
                 schedules, zoneId, venueClock,
                 adminBroadcastChannel);
+        scheduler.setTradingCalendar(tradingCalendar);
         scheduler.setPublishMarketOpenOnStart(publishMarketOpenOnStart);
         scheduler.setGtdExpiryMonitor(gtdExpiryMonitor.getIfAvailable());
         // T-0195: outside role-driven deployments no broadcast consumer applies MARKET_STATE_* to this

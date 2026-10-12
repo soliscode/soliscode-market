@@ -2,6 +2,16 @@ market:
   config:
     source: YAML
   topology: SINGLE_PROCESS
+  # T-0240 — a trading calendar for TradingCalendarSystemTest. The test clock starts on Monday
+  # 2026-01-05; these dates are in the following week, where no other test moves the clock.
+  trading-calendar:
+    closed-dates:
+      - 2026-01-13
+    special-sessions:
+      - date: 2026-01-14
+        close: "13:00"
+      - date: 2026-01-15
+        open: "11:00"
   transport:
     type: IN_PROCESS
     inbound-queue-capacity: 128
